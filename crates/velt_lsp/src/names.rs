@@ -41,8 +41,10 @@ pub enum What {
 pub enum Role {
     /// A name of another module, or a property's.
     Outer,
-    /// A name of this module: a declaration or a use.
+    /// A name of this module: a declaration, or a use as a value.
     Own,
+    /// A use as a type. The class of `new C()` is one and a value as well.
+    Type,
 }
 
 /// The names of one module, by where they stand.
@@ -211,17 +213,21 @@ impl<'a> Program<'a> {
             };
             out.at.insert((id.span.lo, Role::Own), what);
         }
-        for id in &found.letters {
+        // (`[KEY]` is a constant's name in a scope, and which one isn't said here: no letters.)
+        let is_letters = |id: &&&Ident| velt_syntax::computed_key_name(id).is_none();
+        for id in found.letters.iter().filter(is_letters) {
             out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
         }
         for path in &found.types {
             let first = &path[0].name;
             // By its letters where an inner declaration may be meant.
-            let what = match found.inner_types.contains(first.as_str()) {
+            let by_letters = found.inner_types.contains(first.as_str())
+                || path.len() == 1 && velt_sema::is_built_in_type_name(first);
+            let what = match by_letters {
                 true => letters(first),
                 false => own(first),
             };
-            out.at.insert((path[0].span.lo, Role::Own), what.clone());
+            out.at.insert((path[0].span.lo, Role::Type), what.clone());
             if let Some(id) = path.get(1) {
                 let what = match what {
                     What::Namespace(from) => exported(from, &id.name),
@@ -308,9 +314,13 @@ struct Found<'a> {
 
 impl<'a> Found<'a> {
     fn generics(&mut self, params: &'a [ast::GenericParam]) {
-        self.inner_types
-            .extend(params.iter().map(|p| p.name.name.as_str()));
-        self.letters.extend(params.iter().map(|p| &p.name));
+        params.iter().for_each(|p| self.inner_type(&p.name));
+    }
+
+    /// A name that is a type somewhere inside the module.
+    fn inner_type(&mut self, id: &'a Ident) {
+        self.inner_types.insert(&id.name);
+        self.letters.push(id);
     }
 
     fn pattern(&mut self, p: &'a ast::Pattern) {
@@ -450,19 +460,37 @@ impl<'a> Visit<'a> for Found<'a> {
         }
     }
 
+    // Each kind of node is named here, without an arm for the rest: a new one has to say which names
+    // it holds before this compiles.
     fn stmt(&mut self, s: &'a ast::Stmt) {
+        use ast::StmtKind as S;
         match &s.kind {
-            ast::StmtKind::ForOf { pattern, .. } => self.pattern(pattern),
-            ast::StmtKind::Try {
-                catch: Some((Some(pattern), _)),
-                ..
-            } => self.pattern(pattern),
-            ast::StmtKind::Item(item) => {
+            S::ForOf { pattern, .. } => self.pattern(pattern),
+            S::Try { catch, .. } => {
+                if let Some((Some(pattern), _)) = catch {
+                    self.pattern(pattern);
+                }
+            }
+            S::Item(item) => {
                 let names = index::item_names(item);
                 self.inner_types
                     .extend(names.into_iter().map(|id| id.name.as_str()));
             }
-            _ => {}
+            S::Labeled { label, .. } => self.letters.push(label),
+            S::Break(label) | S::Continue(label) => self.letters.extend(label),
+            // What these hold are expressions, statements and declarations.
+            S::Var(_)
+            | S::Expr(_)
+            | S::Return(_)
+            | S::If { .. }
+            | S::While { .. }
+            | S::DoWhile { .. }
+            | S::For { .. }
+            | S::Block(_)
+            | S::Throw(_)
+            | S::Switch { .. }
+            | S::Unsafe(_)
+            | S::Empty => {}
         }
     }
 
@@ -471,12 +499,43 @@ impl<'a> Visit<'a> for Found<'a> {
     }
 
     fn ty(&mut self, t: &'a ast::TypeExpr) {
+        use ast::TypeExprKind as T;
         match &t.kind {
-            ast::TypeExprKind::Named { path, .. } => self.types.push(path),
-            ast::TypeExprKind::Object(fields) => {
-                self.letters.extend(fields.iter().map(|f| &f.name));
+            T::Named { path, .. } => self.types.push(path),
+            // `typeof a.b`: `a` is a value (`velt_syntax::scope::uses`).
+            T::Query(path) => {
+                for (i, id) in path.iter().enumerate().skip(1) {
+                    self.members.push(((i == 1).then(|| &path[0]), id));
+                }
             }
-            _ => {}
+            T::Object(fields) => self.letters.extend(fields.iter().map(|f| &f.name)),
+            T::IndexSig { fields, key, .. } => {
+                self.letters.extend(fields.iter().map(|f| &f.name));
+                self.letters.push(&key.name);
+            }
+            T::GenericFunction { type_params, .. } => self.generics(type_params),
+            T::Callable { sigs, .. } => sigs.iter().for_each(|s| self.signature(&s.sig)),
+            T::Infer(id) => self.inner_type(id),
+            T::Mapped(m) => self.inner_type(&m.param),
+            // What these hold are types, or (a predicate's parameter) a value.
+            T::Array(_)
+            | T::Tuple { .. }
+            | T::TupleRest(_)
+            | T::TupleOptional(_)
+            | T::Function { .. }
+            | T::Construct { .. }
+            | T::Union(_)
+            | T::Intersection(_)
+            | T::Indexed { .. }
+            | T::Literal(_)
+            | T::KeyOf(_)
+            | T::Conditional(_)
+            | T::TemplateLiteral { .. }
+            | T::Null
+            | T::Undefined
+            | T::Void
+            | T::Predicate { .. }
+            | T::Weak(_) => {}
         }
     }
 
@@ -521,7 +580,32 @@ impl<'a> Visit<'a> for Found<'a> {
                 }
             }
             E::Jsx(element) => self.element(element),
-            _ => {}
+            // A value by its name, and the class of `new` and `instanceof` as one, are
+            // `velt_syntax::scope::uses`'s; what else these hold are expressions and types.
+            E::Ident(_)
+            | E::New { .. }
+            | E::InstanceOf { .. }
+            | E::Lit(_)
+            | E::Template { .. }
+            | E::This
+            | E::Super
+            | E::Unary { .. }
+            | E::Binary { .. }
+            | E::Assign { .. }
+            | E::Update { .. }
+            | E::Cond { .. }
+            | E::Call { .. }
+            | E::Index { .. }
+            | E::Array(_)
+            | E::NumArray(_)
+            | E::Spread(_)
+            | E::Await(_)
+            | E::Yield { .. }
+            | E::Cast { .. }
+            | E::Paren(_)
+            | E::Comma(_)
+            | E::NonNull(_)
+            | E::Unsafe(_) => {}
         }
     }
 }

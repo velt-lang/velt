@@ -491,12 +491,84 @@ fn what_is_not_a_use_counts_too() {
         "two",
         "would mean something else",
     );
+    // A label is no name in scope.
     let label =
         "function main() { const one = 1; two: while (true) { break two; } console.log(one); }\n";
+    gives(label, &["one = 1"], "two", &label.replace("one", "two"));
+}
+
+/// The check takes these for its own types before it asks the program, and the parser some words.
+#[test]
+fn the_name_of_a_built_in_type_is_refused() {
+    let src = "type Count = number;\nfunction take(v: Count): number { return v; }\nfunction main() { console.log(take(7)); }\n";
+    let built_in =
+        "i8 i16 i32 i64 isize u8 u16 u32 u64 usize f16 bf16 f32 f64 number bool boolean string \
+                    symbol bigint void never null undefined i32x4 u8x16 typeof keyof readonly Array Promise \
+                    ReadonlyArray ReturnType Partial Awaited";
+    for name in built_in.split_whitespace() {
+        refused(
+            &[("renames_types.velt", src)],
+            "Count = number",
+            name,
+            "cannot be a name",
+        );
+    }
+    gives(
+        src,
+        &["Count = number", "Count): number"],
+        "Amount",
+        &src.replace("Count", "Amount"),
+    );
+    let class = "class Box { width = 1; }\nfunction main() { console.log(new Box().width); }\n";
     refused(
-        &[("renames_one.velt", label)],
-        "one = 1",
-        "two",
-        "renames_one.velt:1",
+        &[("renames_types.velt", class)],
+        "Box {",
+        "boolean",
+        "cannot be a name",
+    );
+}
+
+/// Where a name is a value and a type at once, both have to be what they were: each row has a use of `A`
+/// that the renamed `other` would hide, or be hidden by.
+#[test]
+fn a_name_that_is_a_value_and_a_type_is_both() {
+    let class = "class A { tag = 1; }\n";
+    let rows = [
+        // (A class as a value needs std: `lsp_renames` of veltc.)
+        "return new A().tag;",
+        "const a: A | null = new A(); return a instanceof A ? other : 0;",
+    ];
+    for row in rows {
+        let src = format!("{class}function pick(other: number): number {{ {row} }}\nfunction main() {{ console.log(pick(1)); }}\n");
+        let files = [("renames_both.velt", src.as_str())];
+        refused(&files, "other: number", "A", "would mean something else");
+    }
+    // As a type alone it isn't hidden by a value.
+    let src = format!("{class}function pick(other: number): number {{ const a = null as A | null; return a == null ? other : 0; }}\nfunction main() {{ console.log(pick(1)); }}\n");
+    gives(&src, &["other: number"], "A", &src.replace("other", "A"));
+}
+
+/// A parameter's name in the type predicate that tells of it.
+#[test]
+fn a_predicate_tells_of_its_parameter() {
+    let src = "function isText(value: string | number): value is string { return typeof value == \"string\"; }\nfunction main() { console.log(isText(\"a\")); }\n";
+    let after = src.replace("value", "given");
+    match renamed(&[("renames_predicate.velt", src)], "value: string", "given") {
+        Ok(texts) => assert_eq!(texts, [after]),
+        Err(why) => assert!(why.contains("would mean something else"), "{why}"),
+    }
+}
+
+/// The default of a type parameter is a type like another, in the scope of the ones before it.
+#[test]
+fn the_default_of_a_type_parameter_is_not_captured() {
+    let src = "type Count = number;\ntype Pair<T, U = Count> = [T, U];\nfunction main() { const p: Pair<string> = [\"x\", 7]; console.log(p[1]); }\n";
+    let files = [("renames_default.velt", src)];
+    refused(&files, "Count = number", "T", "would mean something else");
+    gives(
+        src,
+        &["Count = number", "Count> ="],
+        "Amount",
+        &src.replace("Count", "Amount"),
     );
 }

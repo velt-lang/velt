@@ -14,16 +14,18 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use velt_common::{FileId, SourceMap, Span};
+use velt_common::{SourceMap, Span};
 use velt_sema::ide::{DefKind, DefRef};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I};
 use velt_syntax::visit::{self, Visit};
 
 use crate::analysis::Analysis;
 use crate::index;
-use crate::names::{self, Role, What};
 use crate::references::{declarations, named_at, uses};
-use crate::text_scan;
+
+mod same;
+
+use same::parsed_as;
 
 /// The texts that rename the definition at `offset` to `new_name`, or why it cannot be renamed.
 pub fn rename(
@@ -41,8 +43,15 @@ pub fn rename(
         },
     };
     check_kind(analysis, &def)?;
-    // (A type's name may not be a built-in type's either.)
-    if !is_name(new_name) || def.kind.is_type() && crate::completion::is_keyword(new_name) {
+    let of_prelude = || {
+        let ide = analysis.ide.as_ref()?;
+        let visible = ide.scope_at(analysis.file(), offset);
+        visible
+            .into_iter()
+            .find(|(n, d)| n == new_name && d.kind.is_type() && analysis.is_std(d.module))
+    };
+    let of_types = || !is_type_name(new_name) || of_prelude().is_some();
+    if !is_name(new_name) || def.kind.is_type() && of_types() {
         return Err(format!("`{new_name}` cannot be a name"));
     }
     let file = analysis.file();
@@ -53,7 +62,6 @@ pub fn rename(
     let declared = declarations(analysis, &def);
     let what = Renamed {
         analysis,
-        ide,
         refs: uses(ide, &def, &declared),
         name: analysis.snippet(def.span),
         declared,
@@ -168,7 +176,6 @@ fn names_of(analysis: &Analysis, m: usize) -> impl Iterator<Item = Name<'_>> {
 
 struct Renamed<'a> {
     analysis: &'a Analysis,
-    ide: &'a velt_sema::ide::Analysis,
     def: DefRef,
     declared: Vec<Span>,
     /// Where it is named.
@@ -391,183 +398,6 @@ impl<'a> Renamed<'a> {
         }
         Ok(())
     }
-
-    /// Refuses `edits` unless the program is what it was after them, but for the name: read again, each
-    /// name in it denotes what it did ([`names`]), none is given twice that wasn't, and every word that
-    /// is spelled as the old name or the new one is understood.
-    fn is_the_same(&self, edits: &[(Span, String)], new: &str) -> Result<(), String> {
-        let modules = &self.analysis.modules;
-        let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
-            .map(|(i, m)| (m.path.as_str(), i))
-            .collect();
-        let imports = |m: usize| {
-            let to = modules[m].imports.iter();
-            to.filter_map(|(spec, path)| Some((spec.as_str(), *by_path.get(path.as_str())?)))
-                .collect::<HashMap<_, _>>()
-        };
-        let moves: Vec<Moves> = (0..modules.len())
-            .map(|m| Moves::of(edits, modules[m].file, new))
-            .collect();
-        let mut parsed: HashMap<usize, ast::Module> = HashMap::new();
-        for (m, moves) in moves.iter().enumerate().filter(|(_, e)| !e.0.is_empty()) {
-            let file = self.analysis.sm.get(modules[m].file);
-            let (_, before) = parsed_as(&file.path, file.text());
-            let (after, errors) = parsed_as(&file.path, &moves.applied(file.text()));
-            if errors > before {
-                return Err(self.refusal(new, m, moves.0[0].lo));
-            }
-            parsed.insert(m, after);
-        }
-        let own: Vec<usize> = (0..modules.len())
-            .filter(|m| !analysis_is_library(self.analysis, *m))
-            .collect();
-        let resolved = |after: bool| {
-            let ast = |m: usize| match parsed.get(&m).filter(|_| after) {
-                Some(parsed) => parsed,
-                None => &*modules[m].ast,
-            };
-            let modules: Vec<names::Module> = (0..modules.len())
-                .map(|m| names::Module {
-                    ast: ast(m),
-                    imports: imports(m),
-                })
-                .collect();
-            names::resolve(&modules, &own)
-        };
-        let (before, after) = (resolved(false), resolved(true));
-        for &m in &own {
-            let (before, after) = (&before[&m], &after[&m]);
-            let moved = |what: &What| match what {
-                What::Declared(at) => {
-                    let to = at.iter().map(|(m, lo)| (*m, moves[*m].to(*lo, Role::Own)));
-                    What::Declared(to.collect())
-                }
-                other => other.clone(),
-            };
-            let mut left = after.at.clone();
-            for ((lo, role), what) in &before.at {
-                let to = left.remove(&(moves[m].to(*lo, *role), *role));
-                if to != Some(moved(what)) {
-                    return Err(self.refusal(new, m, *lo));
-                }
-            }
-            // The definition's own name is another for those who import it, and no other is.
-            let mut renamed: Vec<&str> = (before.public.iter())
-                .map(|n| if *n == self.name { new } else { n })
-                .collect();
-            renamed.sort_unstable();
-            let public = after.public == before.public || after.public == renamed;
-            if !left.is_empty() || !public || after.twice.len() > before.twice.len() {
-                let lo = moves[m].0.first().map_or(0, |e| e.lo);
-                return Err(self.refusal(new, m, lo));
-            }
-            if !moves[m].0.is_empty() {
-                self.is_understood(m, before, new)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Refuses a word of module `m` spelled as the old name or as `new` that neither its syntax nor its
-    /// check says anything of.
-    fn is_understood(&self, m: usize, names: &names::Names, new: &str) -> Result<(), String> {
-        let file = self.analysis.modules[m].file;
-        let text = self.analysis.sm.get(file).text();
-        let checked: HashSet<(u32, u32)> = (self.ide.names_in(file))
-            .map(|(s, _)| (s.lo, s.hi))
-            .collect();
-        for t in text_scan::scan(text, text.len()) {
-            let word = &text[t.lo as usize..t.hi as usize];
-            let known = || {
-                let at = |role| names.at.contains_key(&(t.lo, role));
-                let in_text = |s: &Span| s.lo <= t.lo && t.hi <= s.hi;
-                at(Role::Own)
-                    || at(Role::Outer)
-                    || names.given_outside.contains(&t.lo)
-                    || checked.contains(&(t.lo, t.hi))
-                    || names.texts.iter().any(in_text)
-            };
-            if (word == new || word == self.name) && !known() {
-                return Err(self.refusal(new, m, t.lo));
-            }
-        }
-        Ok(())
-    }
-
-    fn refusal(&self, new: &str, m: usize, at: u32) -> String {
-        let (sm, file) = (&self.analysis.sm, self.analysis.modules[m].file);
-        let name = sm.get(file).path.file_name().unwrap_or_default();
-        let (line, _) = sm.line_col(file, at);
-        format!(
-            "`{new}` cannot take the place of `{}`: {}:{line} would mean something else",
-            self.name,
-            name.display()
-        )
-    }
-}
-
-/// `text` parsed as the file at `path`, and how many errors that gives.
-fn parsed_as(path: &std::path::Path, text: &str) -> (ast::Module, usize) {
-    let mut sm = SourceMap::new();
-    let file = sm.add(path, text);
-    let text = sm.get(file).text();
-    let (module, diags) = match vpm::sources::is_plain_ts(path) {
-        true => velt_syntax::parse_ts_file(file, text),
-        false => velt_syntax::parse_file(file, text),
-    };
-    (module, diags.iter().filter(|d| d.is_error()).count())
-}
-
-/// The edits of one file, in order, with where each one's new name is in its text.
-struct Moves<'a>(Vec<Move<'a>>);
-
-struct Move<'a> {
-    lo: u32,
-    hi: u32,
-    text: &'a str,
-    /// Where this module's own name is in `text`: after the property's or the other module's, if that is
-    /// written too.
-    own: u32,
-}
-
-impl<'a> Moves<'a> {
-    fn of(edits: &'a [(Span, String)], file: FileId, new: &str) -> Moves<'a> {
-        let here = edits.iter().filter(|(at, _)| at.file == file);
-        let mut moves: Vec<Move> = here
-            .map(|(at, text)| {
-                let first = text.strip_prefix(new);
-                let first = first.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
-                Move {
-                    lo: at.lo,
-                    hi: at.hi,
-                    text,
-                    own: if first {
-                        0
-                    } else {
-                        (text.len() - new.len()) as u32
-                    },
-                }
-            })
-            .collect();
-        moves.sort_by_key(|e| e.lo);
-        Moves(moves)
-    }
-
-    fn applied(&self, text: &str) -> String {
-        let mut out = text.to_string();
-        for e in self.0.iter().rev() {
-            out.replace_range(e.lo as usize..e.hi as usize, e.text);
-        }
-        out
-    }
-
-    /// Where the name at `lo`, which stands there as `role`, is after the edits.
-    fn to(&self, lo: u32, role: Role) -> u32 {
-        let before = self.0.iter().take_while(|e| e.lo < lo);
-        let at = before.fold(lo, |at, e| at + e.text.len() as u32 - (e.hi - e.lo));
-        let here = self.0.iter().find(|e| e.lo == lo && role == Role::Own);
-        at + here.map_or(0, |e| e.own)
-    }
 }
 
 fn analysis_is_library(analysis: &Analysis, m: usize) -> bool {
@@ -754,6 +584,28 @@ impl<'a> Visit<'a> for Places {
             _ => {}
         }
     }
+}
+
+/// Is `name` one a program may give a type and use as one? The parser says, as of a value's
+/// ([`is_name`]), and the check, which knows some by their names. (Those of the prelude, such as `any`,
+/// are asked for besides.)
+fn is_type_name(name: &str) -> bool {
+    struct Named<'n>(&'n str, usize);
+    impl<'a> Visit<'a> for Named<'_> {
+        fn ty(&mut self, t: &'a ast::TypeExpr) {
+            if let ast::TypeExprKind::Named { path, .. } = &t.kind {
+                self.1 += usize::from(path.len() == 1 && path[0].name == self.0);
+            }
+        }
+    }
+    let uses = format!(
+        "type {name} = 1;\nfunction f(a: {name}, b: {name}[], c: {name} | 2, d: () => {name}): {name} {{ return a as {name}; }}\n"
+    );
+    let (module, errors) = parsed_as("name.velt".as_ref(), &uses);
+    let mut found = Named(name, 0);
+    visit::walk_module(&module, &mut found);
+    let built_in = velt_sema::is_built_in_type_name(name) || velt_sema::is_built_in_generic(name);
+    errors == 0 && found.1 == 6 && !built_in
 }
 
 /// Is `name` one a program may give a value and use as one? The parser says: the words it reads as

@@ -36,8 +36,10 @@ pub fn declares(module: &Module, name: &str) -> bool {
 /// inner one's (`None`: nothing in the module).
 pub type Use<'a> = (&'a Ident, Option<&'a Ident>);
 
-/// Every use of a value by its name alone in `module` ([`free_values`] says what counts), in source
-/// order, and the names a scope declares again.
+/// Every use of a value by its name in `module`, in source order, and the names a scope declares again.
+/// More counts than for [`free_values`]: the class of `new`, `instanceof`, `extends` and a struct's
+/// literal, which is looked up as a value as well as a type, the names in decorators, the first name of
+/// `typeof a.b` in a type, and the parameter a type predicate tells of.
 pub fn uses(module: &Module) -> (Vec<Use<'_>>, Vec<&Ident>) {
     crate::on_parser_thread(|| {
         let mut w = Walker::new(&|_| true);
@@ -126,6 +128,21 @@ impl<'a, 'w> Walker<'a, 'w> {
         here.next().copied()
     }
 
+    /// The class at the head of type `t`, a value too.
+    fn class(&mut self, t: &'a TypeExpr) {
+        if self.uses.is_some() {
+            if let TypeExprKind::Named { path, .. } = &t.kind {
+                path.first().into_iter().for_each(|id| self.reference(id));
+            }
+        }
+    }
+
+    fn decorators(&mut self, ds: &'a [Decorator]) {
+        if self.uses.is_some() {
+            ds.iter().for_each(|d| self.expr(&d.expr));
+        }
+    }
+
     fn reference(&mut self, id: &'a Ident) {
         if !(self.wanted)(&id.name) {
             return;
@@ -203,7 +220,10 @@ impl<'a, 'w> Walker<'a, 'w> {
         match &item.kind {
             ItemKind::Function(f) => self.function(f, None),
             ItemKind::Struct(t) | ItemKind::Class(t) => {
+                self.decorators(&t.decorators);
+                t.extends.iter().for_each(|t| self.class(t));
                 for field in &t.fields {
+                    self.decorators(&field.decorators);
                     self.ty(&field.ty);
                     if let Some(e) = &field.default {
                         self.expr(e);
@@ -229,6 +249,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .iter()
                 .for_each(|m| self.function(&m.decl, None)),
             ItemKind::Enum(e) => {
+                self.decorators(&e.decorators);
                 for v in &e.variants {
                     if let Some(d) = &v.discriminant {
                         self.expr(d);
@@ -260,6 +281,10 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     /// The parameter, return and `throws` types of `sig`.
     fn sig_types(&mut self, sig: &'a FnSig) {
+        self.decorators(&sig.decorators);
+        sig.params
+            .iter()
+            .for_each(|p| self.decorators(&p.decorators));
         sig.params.iter().for_each(|p| self.ty(&p.ty));
         sig.ret.iter().chain(&sig.throws).for_each(|t| self.ty(t));
     }
@@ -268,11 +293,11 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn ty(&mut self, t: &'a TypeExpr) {
         use TypeExprKind as T;
         match &t.kind {
-            T::Query(path) => {
-                if let [id] = path.as_slice() {
-                    self.reference(id);
-                }
-            }
+            T::Query(path) => match path.as_slice() {
+                [id] => self.reference(id),
+                [id, ..] if self.uses.is_some() => self.reference(id),
+                _ => {}
+            },
             T::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             T::Array(x)
             | T::Construct { ty: x, .. }
@@ -306,7 +331,12 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.ty(&key.ty);
                 self.ty(value);
             }
-            T::Predicate { ty, .. } => ty.iter().for_each(|x| self.ty(x)),
+            T::Predicate { param, ty, .. } => {
+                if self.uses.is_some() {
+                    self.reference(param);
+                }
+                ty.iter().for_each(|x| self.ty(x));
+            }
             T::Callable { sigs, members } => {
                 sigs.iter().for_each(|s| self.signature(&s.sig));
                 self.ty(members);
@@ -503,8 +533,13 @@ impl<'a, 'w> Walker<'a, 'w> {
             | E::NonNull(expr)
             | E::Unsafe(expr)
             | E::Member { object: expr, .. } => self.expr(expr),
-            E::Cast { expr, ty } | E::InstanceOf { expr, ty } => {
+            E::Cast { expr, ty } => {
                 self.expr(expr);
+                self.ty(ty);
+            }
+            E::InstanceOf { expr, ty } => {
+                self.expr(expr);
+                self.class(ty);
                 self.ty(ty);
             }
             E::Binary { lhs, rhs, .. } => {
@@ -530,7 +565,10 @@ impl<'a, 'w> Walker<'a, 'w> {
                 type_args.iter().for_each(|t| self.ty(t));
                 self.exprs(args);
             }
-            E::New { args, .. } => self.exprs(args),
+            E::New { class, args } => {
+                self.class(class);
+                self.exprs(args);
+            }
             E::Yield { arg, .. } => {
                 if let Some(a) = arg {
                     self.expr(a);
@@ -549,6 +587,9 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             E::Object(props) | E::StructLit { props, .. } => {
+                if let E::StructLit { name, .. } = &e.kind {
+                    self.class(name);
+                }
                 for p in props {
                     match p {
                         ObjectProp::KeyValue(_, x) | ObjectProp::Spread(x) => self.expr(x),

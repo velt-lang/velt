@@ -147,3 +147,104 @@ fn a_renamed_program_is_the_same_program() {
         assert_eq!(run(tmp.path()), before, "`{needle}`:\n{lib}\n{main}");
     }
 }
+
+/// What the server says to the rename of what stands at `needle` in `src`: the text then, or why not.
+fn renamed(src: &str, needle: &str, new: &str) -> Result<String, String> {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    std::fs::write(tmp.path().join("main.velt"), src).expect("main");
+    let main = url(&tmp.path().join("main.velt"));
+    let mut server = Server::start(tmp.path());
+    server.request(1, "initialize", json!({ "capabilities": {} }));
+    server.notify("initialized", json!({}));
+    let doc = json!({ "uri": main, "languageId": "velt", "version": 1, "text": src });
+    server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    let params = json!({
+        "textDocument": { "uri": main },
+        "position": position(src, src.find(needle).expect(needle)),
+        "newName": new,
+    });
+    let answer = server.request(2, "textDocument/rename", params);
+    server.request(3, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+    match answer["error"]["message"].as_str() {
+        Some(why) => Err(why.to_string()),
+        None => Ok(applied(src, &answer["result"]["changes"][&main])),
+    }
+}
+
+/// `src` is a program without an error.
+fn is_right(src: &str) {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    std::fs::write(tmp.path().join("main.velt"), src).expect("main");
+    run(tmp.path());
+}
+
+/// The constant in a computed key, and a class held as a value, by itself or in a
+/// shorthand, and a constant whose type is asked for: a local of that name would hide it.
+#[test]
+fn a_name_that_would_hide_a_value_is_refused() {
+    let rows = [
+        ("const two = \"k\";\n", "console.log({ [two]: 1 });", "two"),
+        (
+            "class A { tag = 1; }\n",
+            "const c: new () => A = A; console.log(new c().tag);",
+            "A",
+        ),
+        (
+            "const two = 2;\n",
+            "const c: typeof two = two; console.log(c);",
+            "two",
+        ),
+        (
+            "class A { tag = 1; }\n",
+            "const o: { A: new () => A } = { A }; console.log(new o.A().tag);",
+            "A",
+        ),
+    ];
+    for (declared, row, new) in rows {
+        let src = format!(
+            "{declared}function main() {{ const one = 1; {row} console.log(one); }}\nmain();\n"
+        );
+        is_right(&src);
+        let said = renamed(&src, "one = 1", new);
+        assert!(
+            said.as_ref().is_err_and(|why| why.contains("main.velt:2")),
+            "{said:?}"
+        );
+        let after = src.replace("one", "three");
+        assert_eq!(renamed(&src, "one = 1", "three"), Ok(after));
+    }
+}
+
+/// A class goes along wherever it is named: as a value, as a type, after `new` and `instanceof`.
+#[test]
+fn a_class_is_renamed_as_a_value_and_as_a_type() {
+    let src = "class A { tag = 1; }
+class C extends A {}
+function pick(a: A): boolean { const c: new () => A = A; return a instanceof A && new A().tag == new c().tag && new C() instanceof A; }
+function main() { console.log(pick(new A())); }
+export { A };
+main();
+";
+    is_right(src);
+    let named = |text: &str| {
+        let word = |at: usize| {
+            text[at..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric())
+        };
+        (text.match_indices('A').map(|(i, _)| i))
+            .filter(|&i| !word(i + 1) && !text[..i].ends_with(|c: char| c.is_alphanumeric()))
+            .collect::<Vec<_>>()
+    };
+    let mut after = src.to_string();
+    named(src)
+        .into_iter()
+        .for_each(|i| after.replace_range(i..i + 1, "D"));
+    for needle in ["A { tag", "A().tag", "A }"] {
+        let said = renamed(src, needle, "D");
+        assert_eq!(said.as_ref(), Ok(&after), "from `{needle}`");
+    }
+    is_right(&after);
+}
