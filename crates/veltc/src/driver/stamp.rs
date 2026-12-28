@@ -17,6 +17,8 @@
 //!   the importer) is a change, and where each symbolic link to an npm package led; and the
 //!   manifests and lockfile the package graph came from, with the workspace's file, member
 //!   listings and lockfile when the package is in one;
+//! - a build by std's unit rests on every file of std: one print of the names, sizes and times of all
+//!   (`all_std::StdFiles::print`) stands for them, beside the entries of the modules it loaded;
 //! - the C headers its declarations were checked against and its constants read from, by content hash
 //!   alone (`native/headers/digest.rs` knows an unchanged one's without reading it);
 //! - extra inputs of the link, by size and time;
@@ -230,10 +232,16 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         {
             continue;
         }
+        let path = vpm::relpath::absolute(&file.path);
+        // A stub of a std module that wasn't loaded: the print of all of std has it.
+        let noted = || seen.read.contains_key(path.as_os_str());
+        if seen.trees.keys().any(|std| path.starts_with(std)) && !noted() {
+            continue;
+        }
         // Read other than through `probe` (none is): no time, so it is always hashed. A file
         // `probe` read is recorded with its hash already, and is not hashed again.
         files
-            .entry(vpm::relpath::absolute(&file.path).into_os_string())
+            .entry(path.into_os_string())
             .or_insert_with(|| probe::Read {
                 stat: None,
                 hash: probe::content_hash(file.written().as_bytes()),
@@ -263,7 +271,7 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
         files.entry(OsString::from(path)).or_insert(read);
     }
     let shown = |path: &OsString| path.to_string_lossy().into_owned();
-    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len();
+    let seen_paths = seen.listed.len() + seen.probed.len() + seen.resolved.len() + seen.trees.len();
     let mut lines: Vec<(String, String)> = Vec::with_capacity(files.len() + seen_paths);
     for (path, read) in &files {
         let time = read
@@ -281,6 +289,9 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
     }
     for (path, hash) in &seen.resolved {
         lines.push((["real ", hash].concat(), shown(path)));
+    }
+    for (dir, print) in &seen.trees {
+        lines.push((["std-tree ", print].concat(), shown(dir)));
     }
     for line in generator_lookups {
         if let Some((head, path)) = line.split_once('\t') {
@@ -482,7 +493,7 @@ pub(crate) fn check_text(key: &Key, sm: &SourceMap, seen: &Seen, inputs: &[Strin
 }
 
 /// The entries of stamp `text` that say what a generator host's build read (`file`, `c-file`, `dir`,
-/// `probe` and `real`): what the program's stamp and the caches built on the generators' output
+/// `probe`, `real` and `std-tree`): what the program's stamp and the caches built on the generators' output
 /// check. A stamp whose entries aren't known (none, or a path with a line break) can't say what
 /// the generators read: one entry that never matches (naming `what`) stands for them. An empty
 /// list would say "nothing".
@@ -490,7 +501,7 @@ pub(crate) fn generator_inputs_of(text: &str, what: &Path) -> Vec<String> {
     match entry_lines(text) {
         Some(lines) => (lines.into_iter())
             .filter(|l| {
-                ["file ", "c-file ", "dir ", "probe ", "real "]
+                ["file ", "c-file ", "dir ", "probe ", "real ", "std-tree "]
                     .iter()
                     .any(|k| l.starts_with(k))
             })
@@ -641,6 +652,7 @@ fn check_all(
                 Some(Kind::of(path)) == letter.next().and_then(Kind::from_letter)
             }
             "real" => probe::resolved_hash(path) == fields.next()?,
+            "std-tree" => super::all_std::std_print(path).as_deref() == Some(fields.next()?),
             "link" | "std" => {
                 let rest: Vec<&str> = fields.collect();
                 let now = probe::stat(path).map(|(n, t)| format!("{n} {t}"));

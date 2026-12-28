@@ -28,6 +28,7 @@ mod options;
 mod other_release;
 mod output;
 pub(crate) mod outside;
+pub(crate) mod package_program;
 mod packages_left_out;
 mod pipeline;
 mod recover;
@@ -46,6 +47,7 @@ mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
+pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -142,7 +144,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
+    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -234,6 +236,10 @@ pub struct Session {
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
+    /// The process ends with this build, so what the check of a small program made is left to the system
+    /// ([`units_pay::is_large`]): freeing it node by node was 3 % of its build. `velt run` frees it, as it
+    /// waits for the program.
+    pub ends: bool,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).
     pub verbose: bool,
     /// Reports the build was asked for (`--report`), printed after the diagnostics.
@@ -422,7 +428,7 @@ fn compile_to_vir_linking(
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts, true);
+        rounds.note(sess, opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -454,7 +460,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
-    let last = last_counted::LastCounted::of(sess, opts, dest);
+    let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
@@ -560,8 +566,12 @@ fn lower_checked(
     host_modules::check_build(sess, opts, lowered_hir, &program)?;
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
-    drop(hir);
-    memory::give_back();
+    if sess.ends {
+        std::mem::forget(hir.take());
+    } else {
+        drop(hir);
+        memory::give_back();
+    }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
@@ -624,6 +634,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
@@ -678,6 +689,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 

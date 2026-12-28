@@ -1,0 +1,14 @@
+const alone: { v: number | string } = { v: "kept" };
+let saved = "";
+let recall: () => string = () => "";
+function grab(): string {
+    if (typeof alone.v === "string") {
+        const s = alone.v;
+        saved = s;
+        recall = () => s.toUpperCase();
+        return s;
+    }
+    return "";
+}
+const result = grab();
+console.log(saved, result, recall());

@@ -168,6 +168,7 @@ fn build_with_input(
     let mut sess = Session::new();
     sess.show_details = args.timings;
     sess.verbose = args.verbose;
+    sess.ends = !runs_here;
     let result = driver::build(&mut sess, &opts);
     report(&sess, args.verbose);
     let artifact = result.map_err(|e| failure_code(&e))?;
@@ -209,6 +210,7 @@ fn finish_executable(opts: &BuildOptions, artifact: &Artifact) -> Result<(), Str
 /// `velt_lldb.py` (`null` if missing). Exit codes are those of `velt build`.
 fn build_json(args: &BuildArgs) -> ExitCode {
     let mut sess = Session::new();
+    sess.ends = true;
     let checked = match &args.input {
         Some(file) => super::project::check_input_file(file),
         None => Ok(()),
