@@ -1,0 +1,21 @@
+// check: no leaks
+// Each variant keeps its value through a method with two type arguments of its own.
+interface Picks<T> {
+  pick<U, V>(n: number, x: U, y: V): T | U | V;
+}
+
+function picks<T>(t: T): Picks<T> {
+  return {
+    pick(n, x, y) {
+      if (n === 0) return t;
+      if (n === 1) return x;
+      return y;
+    },
+  };
+}
+
+const list: Picks<any> = picks(13) as Picks<number>;
+for (let i = 0; i < 3; i++) {
+  const x = list.pick(i, "hi", false);
+  console.log(typeof x, x);
+}
