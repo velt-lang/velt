@@ -15,7 +15,7 @@ function sorted(from: number[] | null): number[] {
 }
 
 async function later(from: number[] | null): Promise<number[]> {
-  await sleep(0);
+  await Promise.resolve();
   const xs = (from || held.xs) as number[];
   xs.sort((a, b) => b - a);
   return xs.toSorted((a, b) => a - b);
