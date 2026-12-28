@@ -380,6 +380,8 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
             }
             assert!(std::time::Instant::now() < limit, "{said:?}");
         }
+        // Which says so at once where the cache was warm before.
+        unit_makers::warm_up_ended(&cache);
     };
     in_background();
     assert_eq!(velt(&run, false), right);

@@ -28,7 +28,6 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::class_statics::any_param;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::{FnCx, Want};
@@ -334,7 +333,7 @@ impl FnCx<'_, '_> {
         // of them, and what they throw is asked of their bodies, which may read the constant.
         let late = self.cx.literal_hosts.in_constants > 0 && self.answers_statics(d, statics);
         let ask = match late {
-            true => Some(any_param(span)),
+            true => Some(synth(ast::ExprKind::Lit(ast::Lit::Undefined), span)),
             false => self.class_statics(d, statics, span),
         };
         let object = ClassText {

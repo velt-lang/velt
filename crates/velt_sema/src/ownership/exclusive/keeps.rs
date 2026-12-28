@@ -172,7 +172,7 @@ impl<'a, 'm> Walk<'a, 'm> {
         let stores = self.stores;
         let mut found = Found::default();
         // std checked before the program is known (`crate::units`): the value may be any of its.
-        if cx.units_stage == crate::units::Stage::Std {
+        if cx.makes_unit() {
             return KEPT;
         }
         for d in &stores.values {
@@ -229,7 +229,7 @@ impl<'a, 'm> Walk<'a, 'm> {
     fn hooks_keep(&mut self) -> bool {
         let cx = self.cx;
         // std checked before the program is known, as in [`Self::values`].
-        if cx.units_stage == crate::units::Stage::Std {
+        if cx.makes_unit() {
             return true;
         }
         let of_program = |d: &DefId| !cx.modules[cx.fn_info(*d).module].is_std;

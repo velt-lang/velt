@@ -64,7 +64,9 @@ pub(crate) fn of(f: &FnInfo) -> Option<BodyFacts> {
 pub(super) fn note(cx: &mut Ctx) {
     for i in 0..cx.info.len() {
         if let DefInfo::Fn(f) = &mut cx.info[i] {
-            f.body_facts = f.source.get().map(read);
+            // A unit made over std's finished one has std's as they were noted: their bodies are
+            // left out of it.
+            f.body_facts = of(f);
         }
     }
 }

@@ -307,7 +307,7 @@ impl FnCx<'_, '_> {
     /// unit keeps those sources with the body: a program may make them throw more
     /// (`throws::std_callers`).
     pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
-        if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+        if let (true, Some(d)) = (self.cx.makes_unit(), self.body_def) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
                 .map(|s| (s.clone(), check.observed))
