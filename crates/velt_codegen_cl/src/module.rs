@@ -31,7 +31,7 @@ use rustc_hash::FxHashMap;
 use target_lexicon::BinaryFormat;
 use velt_vir::vir;
 
-use crate::abi::{make_signature, validate_aggregates};
+use crate::abi::{func_signature, make_signature, validate_aggregates, Reached};
 use crate::bodies::Program;
 use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome};
@@ -616,7 +616,7 @@ fn declare_program_functions<M: Module>(
             vir::Linkage::Import => Linkage::Import,
         };
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(module.isa(), program, f)
+        let sig = func_signature(module.isa(), Reached::Directly, program, f)
             .map_err(|e| format!("codegen: function `{}`: {e}", f.symbol))?;
         let id = (module.declare_function(&f.symbol, linkage, &sig))
             .map_err(|e| format!("codegen: declaring function `{}`: {e}", f.symbol))?;
@@ -649,7 +649,7 @@ fn declare_dev_functions<M: Module>(
         };
         let sym = &name.reference;
         // A function C calls with C structs by value has its C signature (abi.rs).
-        let sig = crate::abi::func_signature(module.isa(), program, f)
+        let sig = func_signature(module.isa(), Reached::ByTrampoline, program, f)
             .map_err(|e| format!("codegen: function `{sym}`: {e}"))?;
         let declare = |module: &mut M, sym: &str, linkage| {
             module

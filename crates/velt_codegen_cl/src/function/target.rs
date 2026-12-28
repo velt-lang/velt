@@ -7,7 +7,7 @@ use cranelift_codegen::isa::{CallConv, TargetFrontendConfig, TargetIsa};
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
-use crate::abi::func_signature;
+use crate::abi::{func_signature, Reached};
 use crate::dev::notes::NoteCode;
 use crate::eh_pads::raise_signature;
 use crate::externs::Kind;
@@ -72,13 +72,21 @@ impl<'a> Target<'a> {
         self.tls.get(&key).copied().map(Data::Tls)
     }
 
+    /// How the functions of this module are reached by its calls.
+    pub(crate) fn reached(&self) -> Reached {
+        match self.naming {
+            Naming::Dev(..) => Reached::ByTrampoline,
+            Naming::Program => Reached::Directly,
+        }
+    }
+
     /// The signature of `func`, and whether this module defines it (`colocated`).
     fn callable(&self, func: Func) -> CodegenResult<(ir::Signature, bool)> {
         let unknown = || format!("ICE: {func:?} is not declared");
         Ok(match func {
             Func::Vir(n) => {
                 let f = self.program.funcs.get(n as usize).ok_or_else(unknown)?;
-                let sig = func_signature(self.isa, self.program, f)?;
+                let sig = func_signature(self.isa, self.reached(), self.program, f)?;
                 (sig, self.naming.defines(n as usize, f))
             }
             Func::Extern(n) => {

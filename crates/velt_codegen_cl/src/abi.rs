@@ -89,16 +89,29 @@ pub(crate) fn c_signature(
     Ok(sig)
 }
 
+/// How the calls of a module's functions get to them ([`convention`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Reached {
+    /// By the call alone.
+    Directly,
+    /// Through a trampoline, which a `velt dev` version has for each (dev/trampoline.rs).
+    ByTrampoline,
+}
+
 /// The convention of function `f`. One that keeps its callers' registers
 /// (`vir::Function::keeps_registers`) has Cranelift's own for it on x86-64 outside Windows, where no
 /// float register is kept over a call: the allocator gives a value two pieces, then reads it from memory
-/// at each use, also in a loop that has no call. Not one defined elsewhere, which another backend may have
-/// compiled: called in the module's convention, it is right either way.
-fn convention(isa: &dyn TargetIsa, f: &vir::Function) -> CallConv {
+/// at each use, also in a loop that has no call.
+///
+/// Its caller may have a live value in any register, so nothing between the two may use one. A dev
+/// version's trampoline and a linker's stub (of a symbol another object may define) use `r11`: only a
+/// function internal to the module has it, whose calls are relative to its code (x86-64 has no thunks
+/// for a call too far: the link fails). One defined elsewhere may be another backend's besides.
+fn convention(isa: &dyn TargetIsa, reached: Reached, f: &vir::Function) -> CallConv {
     let cc = isa.default_call_conv();
     let x86_64 = isa.triple().architecture == Architecture::X86_64;
-    let told = f.keeps_registers && f.linkage != vir::Linkage::Import;
-    if !told || cc != CallConv::SystemV || !x86_64 {
+    let direct = reached == Reached::Directly && f.linkage == vir::Linkage::Internal;
+    if !f.keeps_registers || !direct || cc != CallConv::SystemV || !x86_64 {
         return cc;
     }
     // It has no results: the registers they would be in are given back.
@@ -114,11 +127,12 @@ fn convention(isa: &dyn TargetIsa, f: &vir::Function) -> CallConv {
 /// (`vir::Function::c_abi`) has its C one, as a C function Velt calls does ([`c_signature`]).
 pub(crate) fn func_signature(
     isa: &dyn TargetIsa,
+    reached: Reached,
     program: &vir::Program,
     f: &vir::Function,
 ) -> CodegenResult<Signature> {
     let Some(c) = &f.c_abi else {
-        return make_signature(convention(isa, f), &f.params, f.ret);
+        return make_signature(convention(isa, reached, f), &f.params, f.ret);
     };
     let mut sig = Signature::new(isa.default_call_conv());
     for (&p, &cp) in f.params.iter().zip(&c.params) {
