@@ -7,8 +7,7 @@ import { anyJoin, anyString, anyText } from "./any_text";
 import { anySort } from "./any_array_sort";
 import { anyBytes, anyToKept, hookCall } from "velt/lang/intrinsics";
 import { ViewBytes } from "velt/lang/bytes/view_bytes";
-import { writeIn } from "velt/lang/bytes/encodings";
-import { received } from "velt/lang/bytes/text";
+import { writeBuffer } from "./any_buffer_write";
 import { VIEW_RANGE, VIEW_UINT8 } from "./keys";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
@@ -344,44 +343,9 @@ export function anyBytes_toString(a: u8[], args: any[]): any {
   );
 }
 
-/** Buffer.write(text[, offset][, length][, encoding]) through any. */
+/** Write into the requested range in the caller's encoding. */
 export function anyBytes_write(a: u8[], args: any[]): any {
-  const text = anyArg(args, 0);
-  if (typeof text !== "string") {
-    throw new TypeError('The "string" argument must be of type string');
-  }
-  const offset = anyArg(args, 1);
-  const length = anyArg(args, 2);
-  if (offset === undefined) {
-    return a.write(text as string) as number;
-  }
-  if (typeof offset === "string" && length === undefined) {
-    return writeIn(a, text as string, 0, a.length, offset as string) as number;
-  }
-  const at = position(offset, "offset", a.length);
-  const room = a.length - at;
-  if (typeof length === "string") {
-    return writeIn(a, text as string, at, room, length as string) as number;
-  }
-  // Node checks against the entire buffer, then limits the write to the space left.
-  const n = length === undefined ? room : position(length, "length", a.length);
-  const enc = anyArg(args, 3);
-  const name = !enc ? "utf8" : anyString(enc, "");
-  return writeIn(a, text as string, at, n < room ? n : room, name) as number;
-}
-
-function position(value: any, name: string, n: usize): usize {
-  if (typeof value !== "number") {
-    throw new TypeError(`The "${name}" argument must be of type number`);
-  }
-  const x = value as number;
-  if (!(x >= 0 && x <= (n as number) && Number.isInteger(x))) {
-    const must = Number.isInteger(x) ? `>= 0 && <= ${n}` : "an integer";
-    throw new RangeError(
-      `The value of "${name}" is out of range. It must be ${must}. Received ${received(x)}`,
-    );
-  }
-  return x as usize;
+  return writeBuffer(a, args);
 }
 
 /** Compare the bytes with another Buffer or the visible range of a Uint8Array. */

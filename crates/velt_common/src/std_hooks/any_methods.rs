@@ -222,7 +222,7 @@ macro_rules! with_any_method_hooks {
             any_arr_flat_map => lang_hooks_any_array_methods, "anyArr_flatMap", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_to_string => lang_hooks_any_array_methods, "anyArr_toString", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_bytes_to_string => lang_hooks_any_array_methods, "anyBytes_toString", sig((move [u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
-            any_bytes_write => lang_hooks_any_array_methods, "anyBytes_write", sig((&mut [u8], &[any]) -> any throws RangeError), lowered, method(Bytes);
+            any_bytes_write => lang_hooks_any_array_methods, "anyBytes_write", sig((&mut [u8], &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Bytes);
             any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             // A map's (also its file's) and a set's (collections/set.velt), with the value as an
             // `any` of its own class.
