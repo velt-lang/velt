@@ -27,6 +27,7 @@ mod quiet;
 mod readers;
 mod same_types;
 mod std_modules;
+mod tested;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

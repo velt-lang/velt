@@ -195,7 +195,7 @@ fn checks() -> bool {
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`).
-const UNREAD: [&str; 18] = [
+const UNREAD: [&str; 19] = [
     "closure_changes",
     "closure_counts",
     "def_spans",
@@ -212,6 +212,7 @@ const UNREAD: [&str; 18] = [
     "object_copies",
     "object_impls",
     "objects",
+    "tested_reads",
     "throwing_ops",
     "union_written",
 ];

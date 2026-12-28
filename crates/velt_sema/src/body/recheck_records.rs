@@ -284,6 +284,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.generic_defaults.retain(|s, _| !inside(s));
     cx.delegate_closes.retain(|s, _| !inside(s));
     cx.super_calls.retain(|s| !inside(s));
+    cx.tested_reads.retain(|s| !inside(s));
+    cx.throwing_ops.retain(|s| !inside(s));
     cx.catch_spans.retain(|s| !inside(s));
     cx.any_off_catches.retain(|s| !inside(s));
     for (def, r) in &records {
