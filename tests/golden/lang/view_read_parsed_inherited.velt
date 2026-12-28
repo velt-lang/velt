@@ -1,0 +1,11 @@
+// A view's field whose name every object inherits: the entry's value while the parsed object has one,
+// and after its `delete` not `undefined`, but what a read of the object itself answers (#924).
+type Named = { id: number; valueOf?: string; note?: string };
+const parsed: any = JSON.parse(`{"id":2,"valueOf":"mine","note":"n"}`);
+const o = parsed as Named;
+o.id += 1;
+console.log(o.id, o.valueOf, o.note);
+delete parsed.note;
+delete parsed.valueOf;
+console.log(o.id, o.note);
+console.log(typeof o.valueOf);
