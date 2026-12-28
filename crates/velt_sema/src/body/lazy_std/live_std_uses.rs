@@ -2,7 +2,10 @@
 //! [`super::ANY_BIGINT`], [`super::ANY_COLLECTIONS`], [`super::OWN_TO_JSON`]), and the definitions with
 //! a block that waits for one.
 
+use super::constructs::mark_hook;
 use super::{def_name, live_classes, OWN_TO_JSON};
+use velt_common::std_hooks::hook_index;
+
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
@@ -50,6 +53,7 @@ pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     let Some(class) = cx.prelude_adt("TypeError") else {
         return;
     };
+    mark_hook(cx, hook_index::made_type_error);
     let t = cx.ty.intern(TyKind::Adt(class, vec![]));
     w.types.push(t);
     w.formats.push(t);

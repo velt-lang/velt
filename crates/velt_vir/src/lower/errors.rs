@@ -317,13 +317,24 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
-        if !self.hands_on_error(inner) {
-            self.record_throw_loc();
+        if self.hands_on_error(inner) {
+            self.throw_on(v, from);
+        } else {
+            self.throw_made(v, from);
         }
+        unit()
+    }
+
+    /// `throw` of the new error `v` of type `from`, from here.
+    pub(super) fn throw_made(&mut self, v: Operand, from: TyId) {
+        self.record_throw_loc();
+        self.throw_on(v, from);
+    }
+
+    fn throw_on(&mut self, v: Operand, from: TyId) {
         if !self.throw_fault(&v, from) {
             self.route_error(v, from);
         }
-        unit()
     }
 
     /// `throw e` of a `catch` variable that holds the `TypeError` of one of Velt's own checks

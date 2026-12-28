@@ -1,0 +1,1 @@
+Uncaught TypeError: type assertion failed: the value is not of type `Square` at failed_cast_place_uncaught.velt:14:11

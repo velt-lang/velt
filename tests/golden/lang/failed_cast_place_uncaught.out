@@ -1,0 +1,7 @@
+right 4
+called TypeError type assertion failed: the value is not of type `Square` true TypeError: type assertion failed: the value is not of type `Square` TypeError: type assertion failed: the value is not of type `Square`
+number TypeError type assertion failed: the value is not of type `Square` true TypeError: type assertion failed: the value is not of type `Square` TypeError: type assertion failed: the value is not of type `Square`
+held TypeError the value is not a Square (it is an object) true TypeError: the value is not a Square (it is an object) TypeError: the value is not a Square (it is an object)
+no function TypeError held.text.missing is not a function true TypeError: held.text.missing is not a function TypeError: held.text.missing is not a function
+again TypeError type assertion failed: the value is not of type `Square` true TypeError: type assertion failed: the value is not of type `Square` TypeError: type assertion failed: the value is not of type `Square`
+TypeError: type assertion failed: the value is not of type `Square`

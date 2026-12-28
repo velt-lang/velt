@@ -1,0 +1,48 @@
+// The error of an assertion that fails: its message, name, class and stack in a `catch`, of the function
+// itself and of one that calls it, thrown again, and the place an uncaught one is reported with.
+class Circle {
+  constructor(public r: number) {}
+}
+
+class Square {
+  constructor(public side: number) {}
+}
+
+type Shape = Circle | Square | number;
+
+function side(s: Shape): number {
+  return (s as Square).side;
+}
+
+function told(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    const x = e as Error;
+    console.log(what, x.name, x.message, x instanceof TypeError, String(x), x.stack);
+  }
+}
+
+const held: any = { shape: new Circle(1), text: "t" };
+told("right", () => side(new Square(4)));
+told("called", () => side(new Circle(2)));
+told("number", () => side(3));
+told("held", () => (held.shape as Square).side);
+told("no function", () => held.text.missing());
+told("again", () => {
+  try {
+    return side(1);
+  } catch (e) {
+    throw e;
+  }
+});
+let kept: unknown = null;
+for (let i = 0; i < 3; i++) {
+  try {
+    side(i);
+  } catch (e) {
+    kept = e;
+  }
+}
+console.log(String(kept));
+console.log(side(new Circle(5)));

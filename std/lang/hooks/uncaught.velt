@@ -59,6 +59,17 @@ export function clearThrownAt(): void {
   setSlot(0);
 }
 
+/**
+ * `new TypeError(msg)`, for the `throw` of an assertion of the program that fails (velt_vir
+ * `any_not_fn.rs` `throw_type_error`). One call and not the object made at each: what follows a check
+ * must not make the function around it larger.
+ */
+@cold
+@noInline
+export function madeTypeError(msg: string): Error {
+  return new TypeError(msg);
+}
+
 /** The mark of the thread reporting an uncaught error (`uncaughtReport`); 0: none yet. */
 const REPORTER = new Atomic<u64>(0);
 /** The last mark handed to a thread. */

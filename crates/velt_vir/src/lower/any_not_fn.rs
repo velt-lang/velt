@@ -42,8 +42,20 @@ impl FnLower<'_, '_> {
         };
         // With one error type for all most such errors leave the function: a call each, where the
         // error made here, eight times for one read of a member, kept it from being inlined.
-        let hook = velt_common::std_hook!(text_type_error);
         let one = self.cx.hir.types().one_error.is_some();
+        let made = velt_common::std_hook!(made_type_error);
+        if let Some(h) = one.then(|| self.cx.std_hook_live(made)).flatten() {
+            let text = self.str_lit(msg);
+            let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+            let fid = self.cx.func_for(h, vec![]);
+            let (ret, throws) = self.cx.call_sig(h, &[]);
+            let err = self.finish_call(Callee::Func(fid), vec![text], ret, throws);
+            // No temporary of the statement any more: every later exit of it would drop it.
+            let err = self.take_owned(err);
+            self.throw_made(err, te);
+            return true;
+        }
+        let hook = velt_common::std_hook!(text_type_error);
         if let Some(h) = one.then(|| self.cx.std_hook_live(hook)).flatten() {
             let text = self.str_lit(msg);
             let text = self.operand_addr(text, Ty::Agg(STR_AGG));
