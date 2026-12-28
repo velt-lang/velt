@@ -1,8 +1,11 @@
 //! The operations of std's that velt_sema marks as ones that may throw, whatever the type, and what
 //! lowering leaves out for a class.
 
-use velt_sema::hir::{Callee, Def, Expr, ExprKind as E, Intrinsic as I, Mentions, TyId, TyKind};
+use velt_sema::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, LogicOp, Mentions, TyId, TyKind, UnOp,
+};
 
+use super::super::standing::shape;
 use super::{record_views, Scan, Source};
 
 impl Scan<'_, '_> {
@@ -25,32 +28,51 @@ impl Scan<'_, '_> {
                 .is_some_and(|(v, r)| record_views::never(self.p, v, r.ty))
     }
 
-    /// Is `cond` a `!isExactClass(x)` of a class nothing extends, which lowering leaves out with what it
-    /// guards (`FnLower::const_cond`)?
-    pub(super) fn never_extended(&self, cond: &Expr) -> bool {
-        let E::Unary {
-            op: velt_sema::hir::UnOp::Not,
-            expr,
-        } = &cond.kind
-        else {
-            return false;
-        };
-        let E::Call {
-            callee: Callee::Intrinsic(I::IsExactClass),
-            args,
-        } = &expr.kind
-        else {
-            return false;
-        };
-        let class = |t: TyId| match self.p.types.kind(t) {
-            TyKind::Adt(d, _) => Some(*d),
+    /// Is `cond` false in this program, so that lowering leaves out what it guards
+    /// (`FnLower::const_cond`): `!isExactClass(x)` of a class nothing extends, or `keepsKeys(x)` of a type
+    /// none of whose objects keeps a key it lacks (extra_keys.rs)?
+    pub(super) fn known_false(&self, cond: &Expr) -> bool {
+        match &cond.kind {
+            E::Logical {
+                op: LogicOp::Or,
+                lhs,
+                rhs,
+            } => self.known_false(lhs) && self.known_false(rhs),
+            E::Unary {
+                op: UnOp::Not,
+                expr,
+            } => matches!(self.asked_class(expr, I::IsExactClass), Some(d) if !self.extended(d)),
+            _ => matches!(self.asked_class(cond, I::KeepsKeys), Some(d) if !self.keeps_keys(d)),
+        }
+    }
+
+    /// The definition of the type of `x`, where `e` is the intrinsic `i` of an `x`.
+    fn asked_class(&self, e: &Expr, i: I) -> Option<DefId> {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Intrinsic(is),
+                args,
+            } if *is == i => match self.p.types.kind(args.first()?.ty) {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            },
             _ => None,
+        }
+    }
+
+    fn extended(&self, d: DefId) -> bool {
+        let is = |t: TyId| matches!(self.p.types.kind(t), TyKind::Adt(b, _) if *b == d);
+        (self.p.defs.iter()).any(|a| matches!(a, Def::Adt(a) if a.base.is_some_and(is)))
+    }
+
+    /// May an object of `d`, or of a type of the same fields that lowering has for it, keep a key?
+    fn keeps_keys(&self, d: DefId) -> bool {
+        let names = |d: DefId| match self.p.def(d) {
+            Def::Adt(a) => shape(a),
+            _ => vec![],
         };
-        let Some(d) = args.first().and_then(|x| class(x.ty)) else {
-            return false;
-        };
-        let extends = |a: &Def| matches!(a, Def::Adt(a) if a.base.and_then(class) == Some(d));
-        !self.p.defs.iter().any(extends)
+        let own = names(d);
+        (self.p.extra_keys.iter()).any(|&k| k == d || names(k) == own)
     }
 
     /// What the operation `e` on a record that velt_sema marks throws, where the record is of a type

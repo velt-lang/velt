@@ -28,7 +28,7 @@ pub(in crate::lower) struct Standing {
     pub records: Viewed,
 }
 
-fn shape(a: &hir::AdtDef) -> Vec<String> {
+pub(super) fn shape(a: &hir::AdtDef) -> Vec<String> {
     let mut names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
     names.sort_unstable();
     names

@@ -1,7 +1,7 @@
 // velt/encoding/json (internal): the generator of `jsonThrowKept<T>` (velt/encoding/json/generated),
 // which knows of each type whether writing a value of it can meet an error `JSON.stringify` throws.
 
-import { InstanceRequest, Model, Output } from "velt/generate";
+import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
   isDynamic,
   isRecursive,
@@ -18,9 +18,10 @@ import { isError } from "velt/encoding/json/generate/write";
  * Can writing a value of type `id` meet an error that `JSON.stringify` throws at its end
  * (std/lang/hooks/json_fault): a value inside itself, or nested as deep, a bigint an `any` holds,
  * and what the program's own code throws, a `toJSON`, a getter or a proxy's trap? "No" only of what
- * is known: a value written as an `any`, for whatever reason, can.
+ * is known: a value written as an `any`, for whatever reason, can. `keepers`: the types on the way whose
+ * objects can where they keep a key their type lacks (`Type.keepsKeys`), which are then written so.
  */
-function canFault(model: Model, id: i64, seen: i64[]): bool {
+function canFault(model: Model, id: i64, seen: i64[], keepers: Type[]): bool {
   if (seen.includes(id)) {
     // (One that holds itself is recursive, which is asked below.)
     return false;
@@ -34,17 +35,23 @@ function canFault(model: Model, id: i64, seen: i64[]): bool {
   if (unwritten(t) || k == "never") {
     return false;
   }
-  if (isDynamic(t) || k == "interface" || t.mayBeProxy || t.keepsKeys || isRecursive(model, t)) {
+  if (isDynamic(t) || k == "interface" || t.mayBeProxy || isRecursive(model, t)) {
     return true;
   }
+  if (t.keepsKeys) {
+    if (t.spelling.length == 0) {
+      return true;
+    }
+    keepers.push(t);
+  }
   if (k == "option" || k == "array" || k == "tuple") {
-    return t.args.some((a) => canFault(model, a, seen));
+    return t.args.some((a) => canFault(model, a, seen, keepers));
   }
   if (k == "union") {
-    return t.arms.some((a) => canFault(model, a, seen));
+    return t.arms.some((a) => canFault(model, a, seen, keepers));
   }
   if (k == "record") {
-    return ownRecordHook(model, t) || canFault(model, t.args[1], seen);
+    return ownRecordHook(model, t) || canFault(model, t.args[1], seen, keepers);
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
     return false;
@@ -53,7 +60,7 @@ function canFault(model: Model, id: i64, seen: i64[]): bool {
   if (
     // (One with std's private state is written as the class it is seen as: `genericTest`.)
     t.genericSubclasses.some((s) => model.type(s).privateField.length == 0) ||
-    t.subclasses.some((s) => writable(model, s, []) && canFault(model, s, seen))
+    t.subclasses.some((s) => writable(model, s, []) && canFault(model, s, seen, keepers))
   ) {
     return true;
   }
@@ -68,7 +75,7 @@ function canFault(model: Model, id: i64, seen: i64[]): bool {
     ownToJson(model, t) ||
     toJsonMethod(t) >= 0 ||
     isError(model, t) ||
-    writtenFields(model, t).some((f) => f.isGetter || canFault(model, f.type, seen))
+    writtenFields(model, t).some((f) => f.isGetter || canFault(model, f.type, seen, keepers))
   );
 }
 
@@ -76,8 +83,12 @@ function canFault(model: Model, id: i64, seen: i64[]): bool {
 export function jsonThrowKept(req: InstanceRequest, out: Output): void {
   const id = req.args[0];
   // (A type with no JSON form is `writeJsonTop<T>`'s to report.)
-  if (writable(req.model, id, []) && !canFault(req.model, id, [])) {
-    return;
+  const keepers: Type[] = [];
+  if (!writable(req.model, id, []) || canFault(req.model, id, [], keepers)) {
+    out.line("if (jsonFaulted()) { jsonThrow(); }");
+  } else if (keepers.length > 0) {
+    // Whether an object of the type keeps a key is known once the whole program is: a constant.
+    const kept = keepers.map((t) => `keepsKeys(nullAs<${t.spelling}>())`).join(" || ");
+    out.line(`if (${kept}) { if (jsonFaulted()) { jsonThrow(); } }`);
   }
-  out.line("if (jsonFaulted()) { jsonThrow(); }");
 }
