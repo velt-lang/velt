@@ -8,3 +8,5 @@ what it reads written: on on 3
 an accessor of a string or number: off off 4
 one that throws: RangeError no kind
 a class's field: off off 5
+no any at all: off off 6
+on 7 on

@@ -641,9 +641,9 @@ impl Ctx<'_> {
             (false, true) if wo && !ho && self.undefined_option(want) => true,
             _ => return None,
         };
-        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`. So is a
-        // generator, whatever it throws.
-        if self.holds_literals_of(h, w) || self.one_generator(h, w) {
+        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`, `"a"` of a
+        // `string | number`. So is a generator, whatever it throws.
+        if self.primitive_tags(h, w) || self.one_generator(h, w) {
             return Some(match self.view_writes(have) {
                 true => Fit::Checked(None),
                 false => Fit::Read,

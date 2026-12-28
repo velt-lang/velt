@@ -207,7 +207,12 @@ impl Ctx<'_> {
             return true;
         }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
-        nothing && self.holds_literals_of(h, v)
+        nothing && self.primitive_tags(h, v)
+    }
+
+    /// [`Self::holds_tags`] of a field whose type `have` names what it holds.
+    pub(super) fn primitive_tags(&mut self, have: TyId, want: TyId) -> bool {
+        self.dynamic(have).is_none() && self.holds_tags(have, want)
     }
 
     /// Is `t` a literal type, or a union of them, whose values all are of the type `of`: a primitive
