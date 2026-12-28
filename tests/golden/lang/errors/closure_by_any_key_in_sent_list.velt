@@ -1,0 +1,27 @@
+// As closure_by_any_in_sent_list, where the name of the field isn't known: it may be any field.
+import { channel } from "velt/sync";
+
+class Other {
+  cb: ((s: string) => number) | null = null;
+}
+
+class Parcel {
+  work: (() => void) | null = null;
+}
+
+function put(o: any, key: string, f: () => void) {
+  o[key] = f;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+  const p = new Parcel();
+  put(p, "work", () => {
+    n += 1;
+  });
+  const list: Parcel[] = [p];
+  channel<Parcel[]>(1).trySend(list);
+  console.log(n);
+}

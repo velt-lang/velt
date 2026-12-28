@@ -25,6 +25,7 @@ use crate::hir::{
     Block, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId,
 };
 
+mod any_stores;
 mod bind;
 mod call;
 mod dynamic;
