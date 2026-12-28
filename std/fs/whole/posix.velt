@@ -19,7 +19,7 @@ import { utf8Encode } from "velt/encoding/utf8";
 function readRest(fd: i32): Done<u8[]> {
   const st = fstatFd(fd);
   const hint: usize = st === null || st.st_size < 0 ? 0 : st.st_size as usize;
-  const bytes = readAll(hint, fd);
+  const bytes = readAll(hint, { fd: fd, handle: null, failed: [] });
   if (bytes === null) {
     // errno is this thread's slot, stored right after the failed read.
     return { value: null, error: osError(lastError(), "read") };

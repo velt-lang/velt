@@ -52,7 +52,7 @@ function readRest(h: Ptr<void>): Done<u8[]> {
   const size = ((info[3] as i64) << 32) | (info[2] as i64);
   const hint: usize = known && size > 0 ? size as usize : 0;
   const failed: u32[] = [0];
-  const bytes = readAll(hint, { h: h, failed: failed });
+  const bytes = readAll(hint, { fd: -1, handle: h, failed: failed });
   if (bytes === null) {
     return { value: null, error: osError(errnoOfWin32(failed[0]), "read") };
   }

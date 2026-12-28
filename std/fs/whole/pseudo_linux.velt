@@ -80,7 +80,7 @@ export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | nu
     return null;
   }
   const first: usize = PAGE;
-  const bytes = readAll(first, fd);
+  const bytes = readAll(first, { fd: fd, handle: null, failed: [] });
   const r: Done<u8[]> =
     bytes === null
       ? { value: null, error: osError(lastError(), "read") }
