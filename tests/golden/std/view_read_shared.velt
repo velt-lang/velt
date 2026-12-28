@@ -1,0 +1,33 @@
+// check: no leaks
+// Fields of parsed objects read through views of them by several threads at once, under an `RwLock`
+// whose readers run together: a read writes nothing they share but the count of a text's owners.
+import { workerCount } from "velt/task";
+type Row = { id: number; n: number; name: string };
+class Table {
+  rows: Row[] = [];
+}
+const table = shared(new RwLock(new Table()));
+function fill(t: Table): void {
+  let text = "[";
+  for (let i = 0; i < 200; i++) text += (i > 0 ? "," : "") + `{"id":${i},"n":${i % 7},"name":"the name of row ${i}"}`;
+  const parsed: any = JSON.parse(text + "]");
+  for (let i = 0; i < 200; i++) t.rows.push(parsed[i] as Row);
+  t.rows[0].n = 7;
+}
+table.write(fill);
+function sum(t: Table): number {
+  let s = 0;
+  for (const r of t.rows) s += r.n + r.name.length;
+  return s;
+}
+async function work(k: number): Promise<number> {
+  let all = 0;
+  for (let i = 0; i < k; i++) all += table.read(sum);
+  return all;
+}
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 4; i++) tasks.push(spawn(work(20), { worker: (i as i64) % workerCount() }));
+  for (const t of await Promise.all(tasks)) console.log(t);
+}
+main();
