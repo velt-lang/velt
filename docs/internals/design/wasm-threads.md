@@ -89,16 +89,26 @@ a value arrived meets that. So LLVM emits none of the bulk instructions in such 
 feature is off, and LLVM's `thread_local`, which needs it, is not used): copies are calls, the
 linker puts std's `memcpy`, `memmove` and `memset` before the C library's (`--wrap`), and those, the
 waits and the wakes first compare the address with `memory.size`, and wait where the thread has not
-seen the growth. The glue does the same before it makes a view.
+seen the growth. The glue does the same before it makes a view. An end that no growth reaches, a
+wrong address or length, is not waited for longer than a moment: the engine stops the thread at it,
+the glue throws a `RangeError`.
 
 ### The heap
 
-`std/lang/hooks/heap_threads.velt` (over `heap_spans.velt` and `heap_pages.velt`) replaces wasi-libc's allocator, which is made for one thread. A
-thread owns spans of 64 KiB (512 KiB for blocks above 1 KiB) of one size class each; it takes and
+`std/lang/hooks/heap_threads.velt` (over `heap_spans.velt` and `heap_pages.velt`) replaces
+wasi-libc's allocator, which is made for one thread. A thread owns spans of 64 KiB (512 KiB for blocks above 1 KiB) of one size class each; it takes and
 gives back its own blocks without an atomic instruction. A block freed by another thread goes on a
 stack of its owner's. Spans and large blocks come from one list of free runs under a lock, and that
-list from `memory.grow`, at least 4 MiB at a time. The module defines `malloc` and the rest, so
-std's `declare c` of them use the same heap.
+list from `memory.grow`, at least 4 MiB at a time. The module defines `malloc` and the rest
+(`heap_threads_c.velt`), so std's `declare c` of them use the same heap.
+
+In a program that a debug-built `velt` makes, `VELT_DEBUG_ALLOC` changes nothing: this heap always
+checks its blocks there (`heap_marks.velt`). A block or a run of pages given back is filled and
+marked. Giving it back again, giving back an address where no block starts, and a byte that changed
+before the memory is handed out next each end the program with a sentence that starts with
+`velt heap:` and exit code 134. With `VELT_RC_STATS=1` in `runVelt`'s `env` the end of the program
+says how many blocks were made and given back; what C's names take, and the threads' stacks, are not
+counted. A program that a released `velt` makes has none of this code.
 
 ### How many workers
 
@@ -115,6 +125,9 @@ and a task that waits for a host's promise, stay on worker 0.
   glue tells the page, which stops every worker and settles `runVelt` with the exit code.
 - **A trap** (a stack overflow, an `unreachable`) or a worker that fails to load ends the program
   in the same way, so no page waits for ever.
+- **An error of the page**: one its `write` throws, or a start that fails (an object that can't be
+  transferred), rejects `runVelt` and stops every worker too. `workers` is a whole number from 1 to
+  256, else a `RangeError`.
 
 ### What is refused
 
