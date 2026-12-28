@@ -3,10 +3,8 @@
 //! alone isn't checked again: with the last `new Proxy` gone it would still read every object as one that
 //! may be a proxy.
 //!
-//! Each module's part is kept with the other scans of it (`crate::kept_scans`), so a save looks
-//! through the edited files alone.
-
-use std::sync::Arc;
+//! Each module's part is kept with the check (`ForReload::answers`), so a save looks through the edited
+//! files alone: the reload has compared the others' trees by then.
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -29,16 +27,19 @@ pub(crate) struct OfModule {
 }
 
 impl OfModule {
-    /// Those of the program's own modules.
-    pub(crate) fn each(modules: &[SourceModule]) -> Vec<Arc<Option<OfModule>>> {
-        crate::kept_scans::each("source answers", modules, |_, m| {
-            (!m.is_std).then(|| OfModule {
-                makes_proxies: makes_proxies(&m.ast),
-                facts: Finds::of_module(&m.ast),
-                traps: ModuleTraps::of(&m.ast),
-                params: ModuleParams::of(&m.ast),
-            })
+    /// That of `m`, one of the program's own modules.
+    fn of(m: &SourceModule) -> Option<OfModule> {
+        (!m.is_std).then(|| OfModule {
+            makes_proxies: makes_proxies(&m.ast),
+            facts: Finds::of_module(&m.ast),
+            traps: ModuleTraps::of(&m.ast),
+            params: ModuleParams::of(&m.ast),
         })
+    }
+
+    pub(crate) fn each(modules: &[SourceModule]) -> Vec<Option<OfModule>> {
+        let weight = crate::par::module_weight(modules.iter().filter(|m| !m.is_std));
+        crate::par::map(modules, weight, OfModule::of)
     }
 }
 
@@ -53,8 +54,9 @@ struct Answers {
 }
 
 impl Answers {
-    fn of(modules: &[Arc<Option<OfModule>>]) -> Answers {
-        let all = || modules.iter().filter_map(|m| m.as_ref().as_ref());
+    fn of<'a>(modules: impl Iterator<Item = &'a OfModule>) -> Answers {
+        let modules: Vec<&OfModule> = modules.collect();
+        let all = || modules.iter().copied();
         let facts = all().fold((0, 0), |f, m| (f.0 | m.facts.0, f.1 | m.facts.1));
         let read = if Finds::read_too(facts.0) { facts.1 } else { 0 };
         Answers {
@@ -65,22 +67,29 @@ impl Answers {
     }
 }
 
-/// `Err` where an edit gives the program's source another answer (`now`, by module) than the bodies of
-/// a kept check went by (`was`). `cx` is a clone of that check with the edited modules in place. A
-/// question nobody asked is left open, for whoever asks it now.
-pub(crate) fn ask_again(
-    cx: &mut Ctx,
-    was: &[Arc<Option<OfModule>>],
-    now: &[Arc<Option<OfModule>>],
-) -> Result<(), String> {
+/// `Err` where an edit gives the program's source another answer than the bodies of a kept check went
+/// by. `cx` is a clone of that check with the `edited` modules in place, each with its index. A question
+/// nobody asked is left open, for whoever asks it now.
+pub(crate) fn ask_again(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Result<(), String> {
+    crate::timings::pass("kept: source answers", || same_answers(cx, edited))
+}
+
+fn same_answers(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Result<(), String> {
     // One walk's answers, of the modules there were.
     cx.source_facts = None;
-    if was == now {
+    let was = cx.for_reload.answers.clone();
+    let new: Vec<(usize, OfModule)> = (edited.iter())
+        .filter_map(|(i, m)| Some((*i, OfModule::of(m)?)))
+        .filter(|(i, m)| was.get(*i).and_then(Option::as_ref) != Some(m))
+        .collect();
+    if new.is_empty() {
         return Ok(());
     }
-    let (was, now, own) = (Answers::of(was), Answers::of(now), was);
+    let is = |i: usize| new.iter().find(|n| n.0 == i).map(|n| &n.1);
+    let now = (was.iter().enumerate()).filter_map(|(i, m)| is(i).or(m.as_ref()));
+    let own = was.iter().flatten().count();
+    let (was, now) = (Answers::of(was.iter().flatten()), Answers::of(now));
     // By module as by one walk, where no generated module came after them.
-    let own = own.iter().filter(|m| m.is_some()).count();
     debug_assert!(
         cx.modules.iter().filter(|m| !m.is_std).count() != own
             || cx.object_copies.makes_proxies != Some(true)

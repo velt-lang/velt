@@ -24,9 +24,6 @@ use velt_common::Span;
 pub(crate) struct Facts {
     pub modules: Vec<u64>,
     pub rest: u64,
-    /// What the check's bodies go by of each module's source (`crate::source_answers`), of which an
-    /// edited module may give others.
-    pub answers: Vec<std::sync::Arc<Option<OfModule>>>,
 }
 
 /// Hashes what it is written (`Debug` output) without keeping it, but for the numbers of the
@@ -101,6 +98,9 @@ pub(crate) struct ForReload {
     pub rounds_warned: bool,
     /// What the source rewrites and scans found; `None` unless the check keeps itself.
     pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// What the bodies go by of each module's source, of which an edited module may give others.
+    /// Empty unless the check keeps itself.
+    pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -112,7 +112,6 @@ impl Facts {
                 .map(|h| **h)
                 .collect(),
             rest: hash_of(&rest),
-            answers: OfModule::each(modules),
         }
     }
 }

@@ -208,6 +208,10 @@ fn check_renaming(
     if kept_probe::probed(facts.as_deref(), modules) {
         return ((None, vec![]), Default::default());
     }
+    let answers = facts
+        .as_ref()
+        .map(|_| source_answers::OfModule::each(modules));
+    let answers = std::sync::Arc::new(answers.unwrap_or_default());
     // What a round found it needed once it was too late to demand or check it.
     let assumed = std::cell::RefCell::new(body::lazy_std::Assumed::default());
     // A check by units with std as a check of its own (`units::stage2`): the stage the next
@@ -294,6 +298,7 @@ fn check_renaming(
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
         cx.for_reload.source_facts = facts.clone();
+        cx.for_reload.answers = answers.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         ask_of_program(cx);

@@ -557,7 +557,7 @@ impl KeptCheck {
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
             let (Some(kept_facts), Some(answer)) = (
-                cx.for_reload.source_facts.clone(),
+                &cx.for_reload.source_facts,
                 crate::timings::pass("kept: probe", || {
                     probe(modules, root, opts, &edited_modules, scans)
                 }),
@@ -626,7 +626,7 @@ impl KeptCheck {
                 cx.decorator_scopes.borrow_mut().remove(m);
             }
             // Bodies that aren't checked again go by the answers there were.
-            crate::source_answers::ask_again(&mut cx, &kept_facts.answers, &facts.answers)?;
+            crate::source_answers::ask_again(&mut cx, &probed.modules)?;
             if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
                 return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
             }
