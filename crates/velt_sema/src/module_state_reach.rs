@@ -108,7 +108,7 @@ pub(super) fn none_reaches<'e>(
         }
         todo.extend(&f.edges);
         for &t in &f.tys {
-            todo.extend(im.hooks_reached(cx, t));
+            todo.extend(im.hooks_reached(cx, t).iter());
         }
         if f.resumes && !generators {
             generators = true;
