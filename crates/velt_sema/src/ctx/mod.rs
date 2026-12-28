@@ -501,8 +501,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
-    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
-    /// threads, so module state is refused in them as in `c_thunks`.
+    pub locks_held: bool, // Has a body checked so far a call of a lock's `with`, `read` or `write`?
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where (as `c_thunks`).
     pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// Where each `NativeCallback` is made (`hir::Program::c_callbacks`).
     pub native_callbacks: Vec<velt_common::Span>,

@@ -413,11 +413,15 @@ pub(crate) fn modes(cx: &mut Ctx) {
         return;
     };
     #[cfg(test)]
-    super::tests::note(
-        (cx.std_known.skips.keys())
-            .map(|&d| cx.fn_info(d).name.clone())
-            .collect(),
-    );
+    {
+        let name = |d: DefId| cx.fn_info(d).name.clone();
+        let skipped = cx.std_known.skips.keys().map(|&d| name(d)).collect();
+        let checked = (0..cx.info.len() as u32).map(DefId).filter(|&d| {
+            cx.try_fn(d)
+                .is_some_and(|f| cx.modules[f.module].is_std && f.state != BodyState::Unchecked)
+        });
+        super::tests::note(skipped, checked.map(name).collect());
+    }
     let modes = |(&d, r): (&DefId, &Record)| (d, u32::from(r.modes));
     let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(modes).collect();
     for (d, modes) in skips {

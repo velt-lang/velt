@@ -172,11 +172,8 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         // The last check's rounds are those of another program: whole once more, then not.
         ("no rounds", more.clone(), whole("rounds, more than")),
         ("no rounds noted", edited(&more), Ok(())),
-        (
-            "large",
-            large.clone(),
-            whole("no whole build or check before"),
-        ),
+        // The whole build before took few rounds.
+        ("large", large.clone(), Ok(())),
         ("large noted", edited(&large), Ok(())),
         ("small", more, Ok(())),
     ];
@@ -264,6 +261,12 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     assert_eq!(builds("edits.velt", &edits), by_unit);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // Its text says so, the unit is left less than what sends a program by it, and a whole build looks at
+    // more: it is built whole once at the most, and goes one way from then on.
+    let groups = "const m = \"a1 b22 c333\".match(/([a-z])(\\d+)/);\n\
+                  console.log(m?.[1] ?? \"none\", \"a1\".replace(/\\d+/g, \"#\"));\n";
+    let went = builds("groups.velt", &[groups; 6]);
+    assert_eq!(went[2..], [true; 4], "{went:?}");
     // All of a server's std, and hardly a function of it.
     let modules = "console.log(typeof fetch);\n";
     let first = |command: &str| {

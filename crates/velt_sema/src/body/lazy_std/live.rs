@@ -764,7 +764,7 @@ mod impls;
 #[path = "live_kept.rs"]
 pub(crate) mod kept;
 pub(crate) use again::{mark_live, reach_again};
-pub(crate) use class_methods::by_owner as methods_by_owner;
+pub(crate) use class_methods::{by_owner as methods_by_owner, no_any_live};
 pub(crate) use defs::live_defs;
 pub(super) use defs::{fn_module, loaded_for};
 #[path = "live_methods.rs"]

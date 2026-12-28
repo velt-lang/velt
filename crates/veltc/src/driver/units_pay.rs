@@ -617,7 +617,11 @@ impl Rounds {
             true => note.checks.tells() && note.std.is_some(),
             false => note.many_rounds(false).is_some() || self.large && !little,
         };
-        let tells = tells || little != self.little_by_load;
+        // What a whole one looked at isn't what the unit is left: without it the next would be judged by the
+        // smaller number alone, and go to and fro.
+        let whole = |u: Used| !u.by_unit || u.whole.is_some();
+        let tells =
+            tells || little != self.little_by_load || !little && note.used.is_some_and(whole);
         if !tells && note.first.is_none() {
             let _ = std::fs::remove_file(&path);
         } else if cache.own_dir_for_write(KIND).is_ok() {

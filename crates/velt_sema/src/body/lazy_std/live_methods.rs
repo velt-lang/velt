@@ -114,6 +114,13 @@ fn any_live(cx: &Ctx) -> bool {
     cx.lazy.live.kinds & super::DYNAMIC != 0
 }
 
+/// Is this a whole program whose live code is known, and has no `any`? Then none converts a value to one.
+/// (By units a walk over std's part is another's.)
+pub(crate) fn no_any_live(cx: &Ctx) -> bool {
+    let whole = !cx.units && cx.units_stage != crate::units::Stage::App;
+    whole && cx.lazy.live.finishing && !any_live(cx)
+}
+
 /// The methods (and constructors) of class or struct `d` that are live with it (module docs).
 pub(super) fn with_class(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     let ms = methods(cx).get(&d).cloned().unwrap_or_default();

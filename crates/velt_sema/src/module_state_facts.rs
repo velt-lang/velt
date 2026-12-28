@@ -155,6 +155,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         false => Default::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
+    super::count_work(fns.len());
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
     // What the program's bodies do with an `any`, and what one may run of an object.
@@ -244,6 +245,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         facts.insert(DefId(i as u32), fd);
     }
     let nothing = withs.is_empty() && callbacks.is_empty() && init_callbacks.is_empty();
+    debug_assert!(nothing || cx.locks_held || app, "ICE: a lock held unsaid");
     if nothing && !every && !super::c_calls(cx) && !of_std {
         return None;
     }

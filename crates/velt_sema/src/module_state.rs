@@ -514,6 +514,11 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state && !props && !for_later {
         return;
     }
+    // Most programs hold no lock: there is nothing to follow then. (A unit's own calls are in its facts.)
+    let over_unit = cx.units_stage == crate::units::Stage::App;
+    if !cx.locks_held && !over_unit && !for_later && !c_calls(cx) {
+        return;
+    }
     locked_props::reset();
     // By units, the std classes the program has (`Dispatch::new`).
     crate::body::lazy_std::prepare_walk(cx);

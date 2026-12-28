@@ -254,6 +254,7 @@ impl<'m> Ctx<'m> {
             c_exports: vec![],
             decorated_checked: Default::default(),
             c_thunks: vec![],
+            locks_held: false,
             any_thread_callbacks: vec![],
             native_callbacks: vec![],
             key_orders: vec![],

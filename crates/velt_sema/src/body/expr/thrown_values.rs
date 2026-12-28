@@ -377,6 +377,11 @@ impl FnCx<'_, '_> {
 
     /// Is `obj` a caught error tested for a generic class (`caught_generic`)?
     pub(super) fn is_generic_instance(&self, obj: &hir::Expr) -> bool {
+        // `(e as any).k` is asked of the thrown value, whatever its class. (Every member read asks
+        // this of its object: first what few are.)
+        if !self.f.generic_tested.contains(&obj.span) {
+            return false;
+        }
         let inside = match crate::throws::common::common().rules {
             true => self.cx.prelude_fn(HOOKS[ix::thrown_inside].qualified()),
             false => return false,
@@ -389,10 +394,6 @@ impl FnCx<'_, '_> {
             } => args.iter().any(|a| self.is_plain_catch(a)),
             _ => self.is_plain_catch(a),
         };
-        // `(e as any).k` is asked of the thrown value, whatever its class.
-        if !self.f.generic_tested.contains(&obj.span) {
-            return false;
-        }
         match &obj.kind {
             H::Call {
                 callee: hir::Callee::Def(d, _),

@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xd9";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xdc";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -160,6 +160,8 @@ unit_fields! {
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         never_call_memo, open_unions,
         missing_hooks,
+        // Of the bodies checked in this check; a later one asks the unit's facts.
+        locks_held,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).

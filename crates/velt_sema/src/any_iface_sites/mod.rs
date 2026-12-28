@@ -182,6 +182,10 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
             start.push((*d, t, 0, Span::DUMMY));
         }
     }
+    debug_assert!(
+        start.is_empty() || !crate::body::lazy_std::no_any_live(cx),
+        "ICE: a value is converted to `any` where no live code has one"
+    );
     assert!(
         converts || start.is_empty(),
         "ICE: a value is converted to `any` where `converts_any` found none"
@@ -208,6 +212,9 @@ fn own_value(cx: &Ctx, d: DefId, t: TyId) -> bool {
 /// Does any code convert such a value? Of a small program none does, and nobody has to know then who
 /// instantiates what. (What is read here is read once: `DefTable::kept`.)
 fn converts_any(cx: &mut Ctx) -> bool {
+    if crate::body::lazy_std::no_any_live(cx) && !cfg!(debug_assertions) {
+        return false;
+    }
     crate::body::lazy_std::prepare_walk(cx);
     let scanner = Scanner::of(cx);
     cx.defs.kept_for(&scanner.key);

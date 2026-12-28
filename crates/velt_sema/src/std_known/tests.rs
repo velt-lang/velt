@@ -13,11 +13,14 @@ use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
 thread_local! {
     /// The names of the functions the last check on this thread did without the bodies of.
     static SKIPPED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    /// The functions of std whose bodies it checked.
+    static LOOKED_AT: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
 }
 
 /// The check on this thread is about to look at its bodies' modes (`apply::modes`).
-pub(super) fn note(names: Vec<String>) {
+pub(super) fn note(names: Vec<String>, looked_at: Vec<String>) {
     SKIPPED.set(names);
+    LOOKED_AT.set(looked_at);
 }
 
 #[path = "tests_probe.rs"]
@@ -322,6 +325,49 @@ fn skipped(src: &str, known: &StdKnown) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// An `any` opens the implementations of every type it may hold. The methods of std's whose bodies
+/// can't matter stay unchecked all the same; those of the program are checked.
+#[test]
+fn what_an_any_opens_of_std_is_not_looked_at() {
+    let known = open(table("function main() {}"));
+    let opts = CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    };
+    let check = |src: &str, known| {
+        let read = || (SKIPPED.take(), LOOKED_AT.take());
+        checked(&load(src), opts, known, read)
+    };
+    let own = |body: &str| {
+        format!(
+            "class Own implements Comparable<Own>, Iterable<number> {{\n  n = 1;\n  \
+             compareTo(other: Own): i64 {{ {body} }}\n  \
+             [Symbol.iterator](): Iterator<number> {{ {body} }}\n}}\n\
+             function main() {{ const o: any = new Own(); console.log(o != null); }}\n"
+        )
+    };
+    let throws = own("throw new RangeError(\"own\");");
+    let (errors, (_, looked_at)) = check(&throws, Some(&known));
+    assert_eq!(errors, Vec::<String>::new());
+    let opened = |names: &[String]| {
+        let of = |n: &&String| n.ends_with(".compareTo") || n.contains("::ArrayIterator.");
+        names.iter().filter(of).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(opened(&looked_at), Vec::<String>::new());
+    // Once code has the interface, its implementations are looked at.
+    let calls =
+        "function main() {\n  const o: any = 1;\n  const all: Iterable<number> = [1, 2];\n  \
+                 for (const x of all) console.log(x, o != null);\n}\n";
+    let (errors, (_, looked_at)) = check(calls, Some(&known));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_ne!(opened(&looked_at), Vec::<String>::new());
+    // What is wrong in the program's own is said as without the table.
+    let wrong = own("return \"no number\";");
+    let (with, _) = check(&wrong, Some(&known));
+    assert_eq!(with.len(), 2, "{with:?}");
+    assert_eq!(with, check(&wrong, None).0);
 }
 
 /// What a program brings that std's own check hasn't seen turns the answers off: all of them, or

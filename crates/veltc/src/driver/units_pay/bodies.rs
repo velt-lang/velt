@@ -34,8 +34,8 @@ const FEW_FOR_BUILD: (usize, usize) = (600, 610);
 /// unit is left: of 0 functions 44 and 56, 67: 57 and 65 (67), 94: 59 and 67 (95), 99: 63 and 73 (80),
 /// 103: 66 and 74 (84), 122: 68 and 73 (90), 123: 73 and 70 (92), 145: 73 and 68 (117), 176: 87 and 65
 /// (59), 197: 154 and 73 (115), 235: 168 and 77 (153). The second is for a program that never was checked
-/// whole: `Promise.all` leaves 52 and costs 20 ms more by the unit, one regular expression leaves 89
-/// and costs 20 less.
+/// whole: `Promise.all` leaves 52 and costs 20 ms more by the unit. One with a regular expression goes by
+/// the unit whatever it uses: the smallest leaves 29, and by the clock takes 95 ms whole and 65 by the unit.
 const FEW_FOR_CHECK: (usize, usize) = (130, 86);
 
 /// How much of std a program used in its last check.
@@ -130,7 +130,8 @@ impl Used {
             Some(n) => (n, whole),
             None => (self.functions, by_unit),
         };
-        (n < few && !self.executor)
+        let regex = check_only && self.much.0;
+        (n < few && !self.executor && !regex)
             .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
 }

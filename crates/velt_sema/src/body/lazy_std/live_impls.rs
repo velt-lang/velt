@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 use super::roots::{kind_bit, DYNAMIC};
 use super::{loaded_for, mark};
 use crate::ctx::Ctx;
-use crate::hir::TyKind;
+use crate::hir::{DefId, TyKind};
 
 /// The implementations of a live interface for a live type: their methods are (lowering calls
 /// them through a bound or a table). An interface is live where live code holds a value of it or
@@ -13,9 +13,13 @@ use crate::hir::TyKind;
 /// whose tables reach them. A type parameter's implementation (`impl<T> any for T`) is for every
 /// type. An interface adapter's (`iface_adapt`) is once live code holds an `any` and the
 /// interface: lowering wraps what an `any` converted to the interface holds in one, a type no
-/// code names (#4216: `x as Iterable<any>` in std code).
+/// code names (#4216: `x as Iterable<any>` in std code). In a check nothing lowers no code calls the
+/// methods std has for an `any` alone: what they throw is asked of each where something calls it.
 pub(super) fn live_impls(cx: &mut Ctx) {
     let mut marked = vec![];
+    let whole = cx.units_stage != crate::units::Stage::App;
+    let idle = whole && !super::super::lowers(cx) && crate::std_known::in_use(cx);
+    let of_std = |m: DefId| cx.try_fn(m).is_some_and(|f| cx.modules[f.module].is_std);
     let live = &cx.lazy.live;
     let adapters: FxHashSet<usize> = (cx.iface_adapters.values())
         .map(|a| a.impl_index as usize)
@@ -24,6 +28,10 @@ pub(super) fn live_impls(cx: &mut Ctx) {
         if live.impls.contains(&k)
             || !(live.kinds & DYNAMIC != 0 || live.ifaces.contains(&imp.iface))
         {
+            continue;
+        }
+        // (Considered again once live code has the interface.)
+        if idle && !live.ifaces.contains(&imp.iface) && imp.methods.iter().all(|&m| of_std(m)) {
             continue;
         }
         let adapted =
