@@ -168,7 +168,7 @@ pub(crate) fn note(
     facts: Option<&crate::units::std_facts::StdFacts>,
 ) {
     let names = match found {
-        Some(o) if cx.units_stage == crate::units::Stage::Std => o.std_methods.as_ref(),
+        Some(o) if cx.makes_unit() => o.std_methods.as_ref(),
         Some(o) => Some(&o.found.methods),
         None => None,
     };

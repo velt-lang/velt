@@ -55,6 +55,31 @@ pub(crate) fn declared(cx: &mut Ctx) {
     cx.unit_sums.declared_modes = all;
 }
 
+/// The same for the definitions of packages, checked over std's finished unit, which has std's.
+pub(crate) fn declared_over(cx: &mut Ctx) {
+    let more: Vec<Modes> = (cx.unit_base..cx.info.len() as u32)
+        .flat_map(|i| of(cx, DefId(i)))
+        .collect();
+    cx.unit_sums.declared_modes.extend(more);
+}
+
+/// The declared modes of std's definitions that the packages' inference raised (`Raised`), before they
+/// are written onto them: a program's bodies read those, as over a unit made whole.
+pub(crate) fn declared_of_raised(cx: &mut Ctx) {
+    let raised = &cx.unit_sums.raised;
+    let defs: std::collections::BTreeSet<DefId> = (raised.fns.keys().copied())
+        .chain(raised.slots.keys().map(|s| s.0))
+        .collect();
+    let has: rustc_hash::FxHashSet<(DefId, Option<u32>)> = (cx.unit_sums.declared_modes.iter())
+        .map(|m| (m.def, m.slot))
+        .collect();
+    let more: Vec<Modes> = (defs.into_iter())
+        .flat_map(|d| of(cx, d))
+        .filter(|m| !has.contains(&(m.def, m.slot)))
+        .collect();
+    cx.unit_sums.declared_modes.extend(more);
+}
+
 /// End of std's stage: the declared modes of what its inference raised, sorted for the app's
 /// lookups; the unit itself keeps the raised modes.
 pub(crate) fn keep_declared(cx: &mut Ctx) {

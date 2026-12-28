@@ -45,16 +45,24 @@ pub(crate) fn check_timed(
     stack_budget: usize,
 ) -> script_locals::Checked {
     let mut renamed = rustc_hash::FxHashSet::default();
-    let mut out = check_renaming(
-        modules,
-        root,
-        opts,
-        recovered,
-        gen,
-        loads,
-        stack_budget,
-        &mut renamed,
-    );
+    let check = |renamed: &mut rustc_hash::FxHashSet<String>| {
+        check_renaming(
+            modules,
+            root,
+            opts,
+            recovered,
+            gen,
+            loads,
+            stack_budget,
+            renamed,
+        )
+    };
+    let mut out = check(&mut renamed);
+    // One of packages that aren't served over std's unit is made whole, and a program starts from it.
+    if units::over::end() {
+        renamed.clear();
+        out = check(&mut renamed);
+    }
     // A parameter `param_copies` renamed is shown by its own name.
     param_copies::source_names(&mut (out.0).1, &renamed);
     out
@@ -324,6 +332,18 @@ fn check_renaming(
             cx.diags.extend(c.diags.iter().cloned());
         }
     });
+    // The unit with the packages is made over std's finished one where it can be (`units::over`): `over` is where
+    // it goes, and what follows loads std's.
+    let mut over = None;
+    if units::over::wanted() && packages(&order) && units::at::making() && !kept {
+        let alone = units::disk::path(opts, voids, &[], &digests)
+            .filter(|p| p.is_file() || units::over::forced());
+        if let (Some(alone), Some(all)) = (alone, disk.clone()) {
+            order = order.map(|o| o.over_std(modules));
+            over = Some(all);
+            disk = Some(alone);
+        }
+    }
     // std's unit from disk, with the program's facts installed as in a fresh context. Its AST
     // lives as long as the process: the program built from the check keeps references to it.
     let loaded_std = match (&disk, order.take()) {
@@ -535,6 +555,22 @@ fn check_renaming(
                 std_cx
             }
         };
+        if let Some(to) = &over {
+            units::over::begin(&std_cx);
+            *std_snap.borrow_mut() = Some(std_cx);
+            stage.set(units::Stage::App);
+            let ended = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
+            // What a check of both together says of packages counts, also of their errors: this one may
+            // know less.
+            let made = match ended {
+                Ok((cx, _, _)) => units::over::finish(cx, &assumed.borrow(), &brands, to),
+                Err(_) => Err("they have errors".into()),
+            };
+            if let Err(why) = made {
+                units::over::refuse(&why);
+            }
+            return ((None, vec![]), Default::default());
+        }
         // The program itself is nobody's to check now, nor its generators to run.
         if units::made::makes_only_packages() {
             return ((None, vec![]), Default::default());

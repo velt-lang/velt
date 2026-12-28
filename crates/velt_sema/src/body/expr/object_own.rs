@@ -523,7 +523,7 @@ impl FnCx<'_, '_> {
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
                 // A record the program may have written a tag to: std asks it (`stdUsed`), and in
                 // std's own unit, which knows no program, whether one does.
-                let std_unit = lw.cx.units_stage == crate::units::Stage::Std;
+                let std_unit = lw.cx.makes_unit();
                 let record = lw.cx.prelude_adt("Record") == Some(c)
                     && (std_unit || lw.cx.names_string_tag());
                 let tag = lw.string_tag(t).filter(|_| !record);
