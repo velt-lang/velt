@@ -1611,6 +1611,7 @@ version = "0.6.0"
 dependencies = [
  "semver",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

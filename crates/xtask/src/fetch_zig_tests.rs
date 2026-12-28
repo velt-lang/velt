@@ -164,3 +164,35 @@ fn a_connection_slow_to_every_host_still_gets_it() {
     assert!(urls.len() > 3, "{urls:?}");
     assert!(urls.last().unwrap().starts_with(OFFICIAL), "{urls:?}");
 }
+
+/// On Windows the machine's own processor picks zig, as Windows keeps it in the registry: Git Bash is an
+/// x86_64 program on an arm64 machine too, and so is what its `uname -m` says (#7396).
+#[test]
+fn an_arm64_windows_gets_its_own_zig_from_an_x86_64_shell() {
+    let fake = Fake::new("windows");
+    fake.write(
+        "bin/uname",
+        "#!/usr/bin/env bash\n[ \"$1\" = -m ] && echo x86_64 || echo MINGW64_NT-10.0-26200\n",
+    );
+    fake.write(
+        "bin/reg",
+        "#!/usr/bin/env bash\n[ -n \"$MACHINE\" ] || exit 1\n\
+         printf '    PROCESSOR_ARCHITECTURE    REG_SZ    %s\\r\\n' \"$MACHINE\"\n",
+    );
+    fake.bash("chmod +x bin/uname bin/reg");
+    let picks = |machine: &str| {
+        // Nothing is pinned for Windows here, so the script says for which host it looked.
+        let line = format!(
+            "PATH=\"$PWD/bin:$PATH\" MACHINE={machine} bash scripts/fetch-zig.sh home 2>&1 || true"
+        );
+        let said = fake.bash(&line);
+        let host = said.split("no zig pinned for ").nth(1);
+        host.and_then(|h| h.split(' ').next())
+            .unwrap_or(&said)
+            .to_string()
+    };
+    assert_eq!(picks("ARM64"), "aarch64-windows");
+    assert_eq!(picks("AMD64"), "x86_64-windows");
+    // A registry that can't be read: as `uname` says.
+    assert_eq!(picks(""), "x86_64-windows");
+}

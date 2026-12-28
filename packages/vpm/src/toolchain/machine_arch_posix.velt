@@ -1,0 +1,8 @@
+// vpm (internal): the `#machine-arch` variant of macOS and Linux (package.velt `imports`).
+
+import { hostArch } from "./host";
+
+/** The machine's processor as target triples name it. */
+export function machineArch(): string {
+  return hostArch();
+}
