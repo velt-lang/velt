@@ -1,0 +1,10 @@
+// A field of a parsed object read through a view, whose value another name made one of another type:
+// no text is given out as a number.
+type User = { name: string; id: number };
+const parsed: any = JSON.parse(`{"id":7,"name":"zed"}`);
+const user = parsed as User;
+user.name = "ada";
+console.log(user.id, user.name);
+parsed.id = "7";
+console.log(parsed.id, user.name);
+console.log(user.id);
