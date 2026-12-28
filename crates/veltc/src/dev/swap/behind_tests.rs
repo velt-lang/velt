@@ -79,6 +79,13 @@ fn turned(p: &mut Program) {
     assert!(found > 0, "no such constant");
 }
 
+/// Puts the code of `told` a line further down.
+fn moved(p: &mut Program) {
+    let told = p.funcs.iter_mut().filter(|f| f.symbol.contains("told"));
+    let places = told.flat_map(|f| f.locs.iter_mut().flatten().flatten());
+    assert!(places.map(|at| at.line += 1).count() > 0, "no places");
+}
+
 #[test]
 fn the_check_behind_finds_the_version_or_says_what_differs() {
     let (ended, carried) = checked(|_| (), |_| ());
@@ -91,6 +98,13 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
         other => panic!("{other:?}"),
     }
     assert!(carried.kept.is_none() && carried.own.is_none());
+
+    // The same code and texts, and a line further down in what a debugger is told alone.
+    let (ended, _) = checked(moved, |_| ());
+    match &ended {
+        Ended::Another(why) => assert!(why.contains("told"), "{why}"),
+        other => panic!("{other:?}"),
+    }
 
     // The same code, another line in the message: the sources changed.
     let (ended, carried) = checked(
