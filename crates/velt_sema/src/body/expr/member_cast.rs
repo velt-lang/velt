@@ -351,6 +351,9 @@ impl FnCx<'_, '_> {
             self.f.generic_tested.remove(&h.span);
         }
         self.note_view_cast(&h);
+        if let Some(read) = self.tested_read(&h, target) {
+            self.cx.tested_reads.insert(read);
+        }
         if let Some(site) = site {
             self.cx.note_cast_site(h.span, site);
         }
@@ -361,6 +364,31 @@ impl FnCx<'_, '_> {
             true => hir::Expr { span, ..h },
             false => h,
         }
+    }
+
+    /// The read in `h`, a cast of a variable that a test before it found to hold a `target`, a string, a
+    /// number or a `bool` (`if (typeof v === "string") { f(v as string); }`).
+    fn tested_read(&mut self, h: &hir::Expr, target: TyId) -> Option<Span> {
+        let H::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
+            args,
+        } = &h.kind
+        else {
+            return None;
+        };
+        let of = args.first()?;
+        let read = match &of.kind {
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } => args.first()?,
+            _ => of,
+        };
+        let H::Local(l, _) = read.kind else {
+            return None;
+        };
+        let tested = self.is_value_type(target) && self.narrowed_to(l) == Some(target);
+        tested.then_some(of.span)
     }
 
     /// `expr` checked as the operand of an assertion, in the context of `hint`. The result of a

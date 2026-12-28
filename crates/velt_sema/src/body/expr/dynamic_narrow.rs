@@ -322,7 +322,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` a string, number, boolean or literal type, or a union of those?
-    fn is_value_type(&mut self, t: TyId) -> bool {
+    pub(super) fn is_value_type(&mut self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             hir::TyKind::Str
             | hir::TyKind::Bool

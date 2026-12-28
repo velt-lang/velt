@@ -12,6 +12,7 @@ use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
 pub(super) use super::which::{is_std, quiet_call, slot_class};
+use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
 use super::{may_throw, scan, texts, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
@@ -196,6 +197,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
                         w.ctor = ctor;
+                        w.locals = &f.body.locals;
                         if let Some(k) = &mut w.walked {
                             k.reject = reject_param(p, f);
                         }
@@ -234,6 +236,10 @@ impl<'p, 't> Solver<'p, 't> {
                         if f.name == IS_GONE {
                             found.clear();
                         }
+                        // (It casts to what `Array.isArray` has just told.)
+                        if f.name == FLAT_MAP {
+                            found.retain(|s| !matches!(s, Source::Always));
+                        }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
                         // it runs. (Not of one an earlier pass found to throw.)
@@ -260,7 +266,12 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                 }
                 Def::Adt(a) => {
-                    let found = self.body(Node::Inits(d), |w| firsts(a).for_each(|e| w.value(e)));
+                    let found = self.body(Node::Inits(d), |w| {
+                        firsts(a).for_each(|e| {
+                            w.stored(e);
+                            w.value(e);
+                        });
+                    });
                     if !found.is_empty() {
                         self.sources.push((Node::Inits(d), found));
                     }
@@ -330,7 +341,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Reads a body or a value: its sources, and the functions it makes values.
-    fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
+    fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'p, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
         w.never_proxies = Some(&self.never_proxies);
@@ -783,17 +794,3 @@ fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
     (a.fields.iter().filter_map(|f| f.default.as_ref()))
         .chain(a.inherited_inits.iter().map(|i| &i.init))
 }
-
-/// Whether a key in a map is a deleted one's (std/lang/map/gone.velt).
-const IS_GONE: &str = velt_common::std_item!(lang_map_gone, "isGone");
-
-/// The functions of std that lowering calls at places of its own choosing (a function's start and
-/// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
-/// `CString`, which is asked to be no proxy first (c_call.rs).
-const BARE_CALLS: &[&str] = &[
-    super::super::epoch_sections::PIN,
-    super::super::epoch_sections::UNPIN,
-    super::super::tuple_view::VIEWS_LIVE,
-    velt_common::std_hook!(view_cold),
-    velt_common::std_hook!(ffi_c_string_bytes),
-];

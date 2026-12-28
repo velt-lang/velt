@@ -33,6 +33,7 @@ mod solve;
 mod standing;
 #[cfg(debug_assertions)]
 mod stored;
+mod stored_lists;
 mod texts;
 mod traps;
 mod types;

@@ -28,3 +28,18 @@ pub(super) fn is_std(name: &str) -> bool {
     (name.strip_prefix("<generated>/").unwrap_or(name))
         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
 }
+
+/// Whether a key in a map is a deleted one's (std/lang/map/gone.velt).
+pub(super) const IS_GONE: &str = velt_common::std_item!(lang_map_gone, "isGone");
+pub(super) const FLAT_MAP: &str = velt_common::std_item!(prelude_array_nested, "T[].flatMap");
+
+/// The functions of std that lowering calls at places of its own choosing (a function's start and
+/// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
+/// `CString`, which is asked to be no proxy first (c_call.rs).
+pub(super) const BARE_CALLS: &[&str] = &[
+    crate::lower::epoch_sections::PIN,
+    crate::lower::epoch_sections::UNPIN,
+    crate::lower::tuple_view::VIEWS_LIVE,
+    velt_common::std_hook!(view_cold),
+    velt_common::std_hook!(ffi_c_string_bytes),
+];

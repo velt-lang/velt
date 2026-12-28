@@ -60,6 +60,7 @@ mod check_work;
 mod class_views;
 mod closure_names;
 pub mod closure_sites;
+pub mod closure_uses;
 mod collect;
 mod contained_closures;
 mod copy_flow;

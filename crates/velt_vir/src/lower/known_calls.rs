@@ -179,6 +179,18 @@ fn literal(e: &hir::Expr) -> Option<DefId> {
     }
 }
 
+/// The member of a recursive group of closures that `e` is, made by another of them
+/// (`Intrinsic::ClosureSibling`).
+fn sibling(e: &hir::Expr) -> Option<DefId> {
+    match &e.kind {
+        K::Call {
+            callee: Callee::Intrinsic(Intrinsic::ClosureSibling(d)),
+            ..
+        } => Some(*d),
+        _ => None,
+    }
+}
+
 /// The closure that the constant `l`, declared without its value, is given by one of the statements
 /// `then` of its block: closures written before it use it (velt_sema `forward_consts.rs`), and none
 /// calls it earlier.
@@ -238,6 +250,11 @@ impl Walk<'_, '_> {
                     self.out.named.insert(d);
                     names.insert(*local, Held::Closure(d));
                     return self.closure(d, names);
+                }
+                // In a member of a recursive group: another member, or itself, by its name.
+                if let (Some(d), false, false) = (sibling(init), l.mutable, l.boxed) {
+                    names.insert(*local, Held::Closure(d));
+                    return;
                 }
                 self.expr(init, f, names);
                 if let (Some(c), false, false) = (self.holds(init, names), l.mutable, l.boxed) {
@@ -303,6 +320,10 @@ impl Walk<'_, '_> {
                 self.out.values.insert(*d);
                 return self.closure(*d, names);
             }
+            K::Call {
+                callee: Callee::Intrinsic(Intrinsic::ClosureSibling(d)),
+                ..
+            } => _ = self.out.values.insert(*d),
             K::Local(l, _) => {
                 if let Some(Held::Closure(d)) = names.get(l) {
                     self.out.values.insert(*d);

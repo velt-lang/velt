@@ -104,6 +104,16 @@ impl Cx<'_> {
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
         }
+        if cfg!(debug_assertions) || strict() {
+            let p = self.hir.program(o);
+            let knows = |e: &_| known.closure(hir, e);
+            if let Some((d, at)) = velt_sema::closure_uses::used_otherwise(p, &c.by_name, &knows) {
+                let name = &self.fn_def(d).name;
+                ice(format_args!(
+                    "`{name}` is a value at {at:?}, or called as one, and has the form of none"
+                ));
+            }
+        }
         self.can_throw = Some(c.clone());
         c
     }

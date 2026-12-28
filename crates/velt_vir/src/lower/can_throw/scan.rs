@@ -4,13 +4,15 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
-    LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
+    LocalDef, LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
+use super::super::any_eq::nothing_lit;
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
+use super::stored_lists::place;
 use super::types::viewable;
 use super::{texts, Closures, Source, Viewed};
 
@@ -61,6 +63,8 @@ pub(super) struct Scan<'p, 'v> {
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
+    /// The body's variables, where it is a function's.
+    pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
     /// The array types whose values may be views (array_view.rs), in a program with traps that may
@@ -82,6 +86,8 @@ pub(super) struct Scan<'p, 'v> {
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
+    /// The list literals that are only stored ([`Scan::stored`]), by their place.
+    pub(super) fresh: FxHashSet<usize>,
 }
 
 /// Is there a `finally` block in `b`, the body of a generator, that has something that may throw,
@@ -105,6 +111,7 @@ impl<'p> Scan<'p, '_> {
             never_proxies: None,
             traps: false,
             ctor: false,
+            locals: &[],
             loose_eq: None,
             arrays: None,
             known: None,
@@ -115,6 +122,7 @@ impl<'p> Scan<'p, '_> {
             raw: vec![],
             walked: None,
             caught: 0,
+            fresh: FxHashSet::default(),
             finally_throws: false,
         }
     }
@@ -196,6 +204,7 @@ impl<'p> Scan<'p, '_> {
         match s {
             S::Let { init, .. } | S::Return(init) => {
                 if let Some(e) = init {
+                    self.stored(e);
                     self.value(e);
                 }
             }
@@ -277,8 +286,10 @@ impl<'p> Scan<'p, '_> {
         if self.p.throwing_ops.contains(&e.span) && !trapless {
             self.source(Source::Always);
         }
-        if let Some(s) = self.viewed_array(e.ty) {
-            self.source(s);
+        if !self.fresh.remove(&place(e)) {
+            if let Some(s) = self.viewed_array(e.ty) {
+                self.source(s);
+            }
         }
         if let Some(w) = &mut self.walked {
             walk(self.p, w, e);
@@ -298,9 +309,18 @@ impl<'p> Scan<'p, '_> {
             }
             // A write a view may refuse (any_set_tested.rs).
             E::Assign { place, .. } if self.refused_write(place) => self.source(Source::Always),
+            E::Assign { place, value } => self.assigned(place, value),
+            E::AdtLit { fields, .. } | E::ArrayLit(fields) | E::Tuple(fields) => {
+                fields.iter().for_each(|x| self.stored(x));
+            }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
-            E::New { def, type_args, .. } => {
+            E::New {
+                def,
+                type_args,
+                args,
+            } => {
+                args.iter().for_each(|x| self.stored(x));
                 if let Def::Adt(a) = self.p.def(*def) {
                     if let Some(c) = a.ctor {
                         // An inherited one has the base's arguments: asked for any.
@@ -470,7 +490,9 @@ impl<'p> Scan<'p, '_> {
         for (view, found) in self.views.into_iter().flatten() {
             let may = match (t, view) {
                 (Some(t), Some(v)) => viewable(self.p, &self.p.types, t, *v),
-                _ => true,
+                // (A view of any type: of an object, as a proxy is.)
+                (Some(t), None) => object(t),
+                (None, _) => true,
             };
             if may {
                 found.iter().for_each(|s| self.source(s.clone()));
@@ -514,6 +536,7 @@ impl<'p> Scan<'p, '_> {
         }
         match callee {
             Callee::Def(d, targs) => {
+                args.iter().for_each(|x| self.stored(x));
                 if let Def::Fn(f) = self.p.def(*d) {
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args
@@ -602,6 +625,10 @@ impl<'p> Scan<'p, '_> {
                     }
                     self.generator(a.ty);
                 }
+                // (`x == null` compares no object with anything.)
+                if matches!(i, I::AnyLooseEq | I::LooseEq) && args.iter().any(nothing_lit) {
+                    return;
+                }
                 if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {
                     return self.source(Source::Fn(d, vec![]));
                 }
@@ -610,15 +637,33 @@ impl<'p> Scan<'p, '_> {
                     return;
                 }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
-                    // (Handed on or moved as it is; only `object` asks what it is.)
+                    // (Handed on, moved or compared as it is; only `object` asks what it is.)
                     let moved = matches!(i, I::AnyTo) && self.any(ret) && !self.object(ret)
-                        || matches!(i, I::SlotTake | I::SlotPut | I::SlotStore | I::SlotTransfer);
-                    if !moved {
+                        || matches!(i, I::SlotTake | I::SlotPut | I::SlotStore | I::SlotTransfer)
+                        || matches!(i, I::SameValue);
+                    if !moved && !self.tested(*i, args) {
                         self.source(Source::Always);
                     }
                 }
             }
         }
+    }
+
+    /// Is it the read of a variable that holds what a test before it found, as nothing assigns it?
+    fn tested(&self, i: I, args: &[Expr]) -> bool {
+        let [x] = args else { return false };
+        let read = match &x.kind {
+            E::Call {
+                callee: Callee::Intrinsic(I::Share),
+                args,
+            } => args.first(),
+            _ => Some(x),
+        };
+        let kept = |x: &Expr| {
+            matches!(x.kind, E::Local(l, _)
+                if self.locals.get(l.0 as usize).is_some_and(|l| !l.mutable && !l.boxed))
+        };
+        i == I::AnyTo && self.p.tested_reads.contains(&x.span) && read.is_some_and(kept)
     }
 
     /// What steps a generator of type `t` throws its errors.

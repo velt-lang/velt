@@ -160,3 +160,28 @@ fn a_field_no_trap_answers_for_throws_nothing() {
         assert!(!throws(name), "{name}");
     }
 }
+
+/// A list made on the spot is no view of a proxy: making an object that starts with one runs no trap.
+#[test]
+fn a_new_list_that_is_stored_is_no_view() {
+    let v = lower_src(
+        "class Bag { items: string[] = []; count: number = 0; }
+class Named { items: string[]; constructor() { this.items = []; } }
+function bag(depth: number): number { return depth > 0 ? bag(depth - 1) : new Bag().count; }
+function named(depth: number): number { new Named(); return depth; }
+function shape(depth: number): number { const s = { items: [\"a\"], n: 1 }; const l: string[] = depth > 1 ? [] : [\"b\"]; return s.n; }
+function first(list: string[], depth: number): number { return depth > 0 ? first(list, depth - 1) : list[0].length; }
+const list: any = new Proxy([\"x\", \"y\"], { get(t: any, k: string | symbol): any { if (k === \"1\") { throw new TypeError(\"trap\"); } return t[k]; } });
+const names = list as string[];
+try { console.log(bag(2), named(2), shape(2), first(names, 2), first([\"a\"], 1)); } catch { console.log(\"caught\"); }
+",
+    );
+    let throws = |end: &str| {
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(end));
+        f.unwrap_or_else(|| panic!("no `{end}`:\n{v}")).ret != vir::Ty::F64
+    };
+    for name in ["_V3bag", "_V5named", "_V5shape"] {
+        assert!(!throws(name), "{name}");
+    }
+    assert!(throws("_V5first"));
+}

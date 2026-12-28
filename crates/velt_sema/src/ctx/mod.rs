@@ -675,11 +675,12 @@ pub(crate) struct Ctx<'m> {
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// The same of those that make a `Proxy` of it (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    /// The spans of `hir::Program::throwing_ops`, and of the `super.m(args)` calls (its `super_calls`).
+    /// The spans of `hir::Program::throwing_ops`, `tested_reads` and `super_calls`.
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
-    /// Those of `throwing_ops` that throw for a proxy, a view or an iterable of the program
-    /// (`FnCx::note_throwing`): never a compile error, as nothing at the place says so.
+    /// Those of `throwing_ops` that throw for a proxy, a view or an iterable (`FnCx::note_throwing`):
+    /// never a compile error, as nothing at the place says so.
     pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,

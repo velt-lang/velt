@@ -334,6 +334,7 @@ impl<'m> Ctx<'m> {
             param_field_writes: vec![],
             param_proxy_targets: vec![],
             throwing_ops: Default::default(),
+            tested_reads: Default::default(),
             super_calls: Default::default(),
             hidden_throws: Default::default(),
             type_defaults: Default::default(),

@@ -59,6 +59,7 @@ table! {
     /// The prelude's folder.
     prelude => "prelude",
     prelude_array => "prelude/array",
+    prelude_array_nested => "prelude/array_nested",
     prelude_bigint_convert => "prelude/bigint/convert",
     prelude_bits => "prelude/bits",
     prelude_compare => "prelude/compare",

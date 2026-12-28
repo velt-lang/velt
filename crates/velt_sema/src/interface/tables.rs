@@ -41,6 +41,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         object,                 // "implementations"
         function,               // "implementations"
         throwing_ops: _,        // Spans of operations in bodies, as `super_calls`.
+        tested_reads: _,        // The same.
         super_calls: _,         // Spans of calls in bodies: read when that body is lowered.
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"

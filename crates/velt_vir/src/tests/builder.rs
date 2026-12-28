@@ -582,6 +582,7 @@ impl PB {
             function: None,
             unknown: None,
             throwing_ops: Default::default(),
+            tested_reads: Default::default(),
             super_calls: Default::default(),
             upcasts: Default::default(),
             upcast_impls: Default::default(),

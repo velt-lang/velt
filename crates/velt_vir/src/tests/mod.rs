@@ -94,6 +94,7 @@ mod throw_sites;
 mod throws_by_array;
 mod throws_by_closure;
 mod throws_by_generator;
+mod throws_by_tested;
 mod throws_by_text;
 mod throws_past_finally;
 mod transfer_passes;

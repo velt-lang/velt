@@ -288,6 +288,10 @@ pub struct Program {
     /// `JSON.stringify` of a value whose `toJSON` does, a closed handle given to C. A call of a
     /// function value isn't one: its type says what it throws. Additive.
     pub throwing_ops: HashSet<Span>,
+    /// The spans of the reads of a variable that holds an `any`, as the string, number or `bool` a test
+    /// before it found (`typeof x === "string"`): the conversion fails only where the variable was
+    /// assigned since. Additive.
+    pub tested_reads: HashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript
     /// makes without reading `m` from `this` (so no proxy trap runs, typed proxies, #823).

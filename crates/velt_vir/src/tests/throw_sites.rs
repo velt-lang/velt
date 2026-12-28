@@ -51,7 +51,7 @@ use Cover::{Ends, Handed, Helper, Marked, Nothing, Scan};
 const OF_ANY: Cover = Scan("What is done with an `any` may run any code");
 /// The text of a value that may have none: a symbol, a record without a prototype. Where a type
 /// parameter's has none, its instance is found to throw (any_not_fn.rs `no_text_error`).
-const NO_TEXT: Cover = Scan("self.refuses_text(a.ty, 0)");
+const NO_TEXT: Cover = Scan("self.text(a.ty)");
 /// The text of an object.
 const TEXT: Cover = Scan("Source::Text");
 
