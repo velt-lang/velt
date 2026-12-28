@@ -25,7 +25,8 @@ pub(crate) fn dynamic_classes(cx: &mut Ctx) -> Option<FxHashSet<DefId>> {
 
 /// The classes of which an object may be in a dynamic value: made one, held in one, or taken or
 /// given by a function or a method called on one. `None` where any may be: a value of a type
-/// parameter no call tells is made dynamic.
+/// parameter no call tells is made dynamic, or an object whose type arguments its type there hides
+/// ([`hides_arguments`]).
 pub(super) fn in_dynamic_values(
     cx: &mut Ctx,
     g: &Graph,
@@ -58,6 +59,9 @@ pub(super) fn in_dynamic_values(
             .collect();
         let dynamic = &mut types::Dynamic::default();
         types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, dynamic);
+        if seen.keys().any(|&t| hides_arguments(cx, t, below)) {
+            return None;
+        }
         for &t in fns.keys() {
             if let TyKind::FnPtr {
                 params,
@@ -85,6 +89,19 @@ pub(super) fn in_dynamic_values(
         work.retain(|t| !seen_types.contains(t));
     }
     Some(out)
+}
+
+/// May a value of type `t` be an object of a generic class though `t` doesn't tell its type arguments:
+/// a `Base` that is a `Box<Parcel>`, for `class Box<T> extends Base`, or the same behind an interface?
+/// What it holds may be of any class then.
+fn hides_arguments(cx: &Ctx, t: TyId, below: &FxHashMap<DefId, Vec<DefId>>) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => (below.get(d).into_iter().flatten())
+            .any(|&s| cx.adt(s).is_some_and(|a| a.generics.len() > 0)),
+        TyKind::Dyn(iface, _) if !types::is_dynamic(cx, t) => (cx.impls.iter())
+            .any(|i| i.iface == *iface && cx.has_impl(i) && types::mentions_param(cx, i.ty)),
+        _ => false,
+    }
 }
 
 /// The types of what the initializers of the program's constants, static members and fields make
