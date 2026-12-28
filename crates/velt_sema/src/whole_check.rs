@@ -15,8 +15,7 @@ pub(crate) fn check_on_current_thread(
 ) -> (Option<Checked>, Diagnostics) {
     timings::start();
     if opts.units {
-        // Of a check that was told to stop before anyone took them (`velt_common::give_up`).
-        units::take_stubs_refused();
+        units::forget_refusal();
     }
     let out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
