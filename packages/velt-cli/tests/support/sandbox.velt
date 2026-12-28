@@ -67,6 +67,8 @@ export class Sandbox {
       VELT_LAUNCHER: "",
       VELT_TOOLCHAIN_SELECTED: "",
       CI: "",
+      // Nothing works on after a command, in a directory the test changes or removes.
+      VELT_CACHE_WARM: "off",
       CLICOLOR_FORCE: "",
       NO_COLOR: "",
       // A debug build would print its counts.

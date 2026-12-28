@@ -87,6 +87,13 @@ impl Visit for Sites<'_, '_> {
     }
 }
 
+/// Does `b` hand a value to a task or the workers, or get a copy of one?
+pub(super) fn hands_over(cx: &Ctx, b: &Block) -> bool {
+    let mut sites = Sites(cx, vec![]);
+    walk::block(b, &mut sites);
+    !sites.1.is_empty()
+}
+
 /// Report such changes (module docs).
 pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())

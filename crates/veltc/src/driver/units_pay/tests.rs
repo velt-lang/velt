@@ -88,6 +88,25 @@ fn a_check_of_another_std_takes_no_rounds_from_the_note() {
     for other in [Some(9), None] {
         assert!(read.clone().of_std(other).many_rounds(true).is_none());
     }
+    // Nor what the unit was left and a whole check looked at; what a whole one counted stays.
+    for (used, stays) in [
+        ("u---86:118:90", false),
+        ("u---86", false),
+        ("w---118", true),
+    ] {
+        let note = Note {
+            std: Some(8),
+            used: Used::parse(used),
+            ..Note::default()
+        };
+        let read = Note::parse(&note.text()).unwrap();
+        assert_eq!(read.used, note.used);
+        assert_eq!(read.std, note.std.filter(|_| !stays), "{used}");
+        if !stays {
+            assert_eq!(read.clone().of_std(Some(8)).used, note.used, "{used}");
+        }
+        assert_eq!(read.of_std(Some(9)).used.is_some(), stays, "{used}");
+    }
 }
 
 #[test]
