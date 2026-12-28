@@ -58,8 +58,7 @@ impl FnLower<'_, '_> {
         let plain = self.cx.intern(TyKind::Promise(t, never));
         let plain = self.cx.canon(plain);
         if plain != ty {
-            let imp = self.cx.hir.any_impl().unwrap_or(0);
-            let table = self.vtable_addr(super::VtableKey::Impl(imp, plain));
+            let table = self.any_mark(plain);
             let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(same, yes, no);
@@ -124,7 +123,7 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let imp = self.cx.hir.any_impl()?;
+        self.cx.hir.any_impl()?;
         // An `any` read where it stays (`for (const p of held)`): its promise is shared out of
         // the box it stays in, with no copy of the box (any_borrowed.rs).
         let borrowed = match &a.kind {
@@ -155,7 +154,7 @@ impl FnLower<'_, '_> {
         };
         let out = (vt != Ty::Unit).then(|| Place::local(self.temp(vt)));
         let desc = Operand::Copy(proj(&p, Proj::Field(1)));
-        let table = self.vtable_addr(super::VtableKey::Impl(imp, plain));
+        let table = self.any_mark(plain);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
         let (held, cast, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, held, cast);

@@ -24,7 +24,6 @@
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::any_ready::Ready;
-use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cfunc, cint, Cx, FnLower, Glue, ScopeKind, ThunkKind, Work};
 use crate::vir::{
@@ -341,13 +340,12 @@ impl FnLower<'_, '_> {
             ok.clone(),
             Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
         );
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for (def, targs) in cands {
             let Some(fty) = self.cx.method_value_ty(*def, targs) else {
                 continue;
             };
             let next = self.new_block();
-            let want = self.vtable_addr(VtableKey::Impl(imp, fty));
+            let want = self.any_mark(fty);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc.clone(), want));
             let yes = self.new_block();
             self.branch(is, yes, next);

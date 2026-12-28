@@ -603,6 +603,12 @@ impl FnLower<'_, '_> {
         Operand::Const(Const::Static(self.cx.vtable(key)), Ty::Ptr)
     }
 
+    /// What to compare the descriptor of an `any` with to tell whether it holds a value of exactly `ty`:
+    /// asking makes no value of the type held ([`Cx::table_mark`]).
+    pub(in crate::lower) fn any_mark(&mut self, ty: TyId) -> Operand {
+        Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr)
+    }
+
     /// Load the entry point of `slot` from the table at `vtable`.
     pub(in crate::lower) fn dispatch(&mut self, vtable: Operand, slot: i128) -> Operand {
         let off = cint(8 * (slot + HIDDEN), Ty::U64);

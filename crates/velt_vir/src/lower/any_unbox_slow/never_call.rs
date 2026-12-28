@@ -9,7 +9,7 @@
 
 use velt_sema::hir::{Def, TyId, TyKind};
 
-use crate::lower::glue::{Glue, VtableKey};
+use crate::lower::glue::Glue;
 use crate::lower::operand::proj;
 use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -126,7 +126,6 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) {
         let dest = self.deref_param(out, ty);
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for s in self.cx.types_held_as_any() {
             if s == ty || !(self.callable_retyped(s, ty) || self.same_def(s, ty)) {
                 continue;
@@ -137,7 +136,7 @@ impl FnLower<'_, '_> {
             if !(self.cx.boxed(s) && self.cx.boxed(ty)) {
                 continue;
             }
-            let own = self.vtable_addr(VtableKey::Impl(imp, s));
+            let own = self.any_mark(s);
             let desc = Operand::Copy(Place::local(desc));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
             let (yes, no) = (self.new_block(), self.new_block());

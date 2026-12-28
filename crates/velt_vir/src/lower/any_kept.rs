@@ -145,12 +145,12 @@ impl FnLower<'_, '_> {
         }
         sources.sort_unstable();
         sources.dedup();
-        let Some(imp) = self.cx.hir.any_impl() else {
+        if self.cx.hir.any_impl().is_none() {
             return;
-        };
+        }
         for s in sources {
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let own = self.vtable_addr(super::glue::VtableKey::Impl(imp, s));
+            let own = self.any_mark(s);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
             let (stop, next) = (self.new_block(), self.new_block());
             self.branch(is, stop, next);

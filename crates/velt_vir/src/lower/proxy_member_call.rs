@@ -27,7 +27,6 @@ use super::any_awaited::Awaits;
 use super::any_member::{SLOT_APPLY, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_ready::Ready;
-use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -277,8 +276,7 @@ impl FnLower<'_, '_> {
         };
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let mdesc = self.vtable_addr(VtableKey::Impl(imp, m));
+        let mdesc = self.any_mark(m);
         let is_m = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc.clone(), mdesc));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_m, yes, no);
@@ -319,8 +317,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let st = self.temp(Ty::U8);
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let mdesc = self.vtable_addr(VtableKey::Impl(imp, m));
+        let mdesc = self.any_mark(m);
         let is_m = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), mdesc));
         let (yes, slot, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(is_m, yes, slot);

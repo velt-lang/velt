@@ -205,7 +205,7 @@ impl FnLower<'_, '_> {
         }
         let (data, desc) = self.any_parts(v, t);
         let out = Place::local(self.temp(vt));
-        let want = Operand::Const(Const::Static(self.cx.table_mark(f)), Ty::Ptr);
+        let want = self.any_mark(f);
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, yes, no);

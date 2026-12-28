@@ -243,8 +243,7 @@ impl FnLower<'_, '_> {
         let Some(t) = self.this_fn_ty() else {
             return;
         };
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let tdesc = self.vtable_addr(VtableKey::Impl(imp, t));
+        let tdesc = self.any_mark(t);
         let is_t = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, fdesc.clone(), tdesc));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_t, yes, no);
@@ -284,8 +283,7 @@ impl FnLower<'_, '_> {
         let d = Operand::Copy(Place::local(desc));
         let this_fn = self.this_fn_ty().filter(|&t| t == ty);
         for t in this_fn.into_iter().chain(self.array_method_ty()) {
-            let imp = self.cx.hir.any_impl().unwrap_or(0);
-            let tdesc = self.vtable_addr(VtableKey::Impl(imp, t));
+            let tdesc = self.any_mark(t);
             let is_t = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), tdesc));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is_t, yes, no);
