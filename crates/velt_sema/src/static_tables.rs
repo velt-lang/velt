@@ -5,9 +5,10 @@
 //! changes what the program's own calls of it may be given, throw and take to another task. So a
 //! class has it only where the program can get to its object: the program names the class where an
 //! `any` is expected, or an object of the class may be in a dynamic value
-//! (`ownership/local_async/dynamic_classes.rs`), whose `constructor` it is.
+//! (`ownership/local_async/dynamic_classes.rs`), whose `constructor` it is. And only where it does
+//! more with the object than compare it ([`kept`]): `v.constructor === Shape` asks for no member.
 //!
-//! The second is only known once the bodies are checked. They take a class as out of reach, and no
+//! Both are only known once the bodies are checked. They take a class as out of reach, and no
 //! body asks: only the class's object differs. So [`decide`] asks right after them, before any pass
 //! has seen the objects, and makes those of the classes in reach answer: until no more are found,
 //! as an answer holds the static members, which may be objects of other classes.
@@ -20,6 +21,8 @@
 //!
 //! `VELT_STATICS_ROUND=1` leaves the question to the local-async pass (for the tests, which compare).
 
+mod kept;
+
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
@@ -30,8 +33,6 @@ use crate::hir::DefId;
 pub(crate) struct StaticTables {
     /// The keys ([`key`]) of the classes the rounds before found in reach.
     pub(crate) reached: FxHashSet<String>,
-    /// The classes named where a dynamic value is expected.
-    pub(crate) named: Vec<DefId>,
     /// The classes with static members whose object doesn't answer for them.
     pub(crate) without: Vec<DefId>,
     /// Those of `without` found in reach.
@@ -54,22 +55,10 @@ fn key(cx: &Ctx, d: DefId) -> Option<String> {
 }
 
 impl Ctx<'_> {
-    /// The program names class `d` where a dynamic value is expected.
-    pub(crate) fn note_named_class(&mut self, d: DefId) {
-        let tables = &mut self.objects.static_tables;
-        if !tables.named.contains(&d) {
-            tables.named.push(d);
-        }
-        if tables.without.contains(&d) && !tables.late.contains(&d) {
-            tables.late.push(d);
-        }
-    }
-
     /// Does the object of class `d`, which has static members, answer for them, as far as this
     /// round assumes (module docs)?
     pub(crate) fn has_static_table(&mut self, d: DefId) -> bool {
-        let known = self.objects.static_tables.named.contains(&d)
-            || key(self, d).is_some_and(|k| self.objects.static_tables.reached.contains(&k));
+        let known = key(self, d).is_some_and(|k| self.objects.static_tables.reached.contains(&k));
         if !known && !self.objects.static_tables.without.contains(&d) {
             self.objects.static_tables.without.push(d);
         }
@@ -81,11 +70,21 @@ impl Ctx<'_> {
         self.objects.static_tables.without.contains(&d)
     }
 
-    /// The classes of which an object may be in a dynamic value; `None`: any may.
-    pub(crate) fn note_dynamic_classes(&mut self, held: Option<FxHashSet<DefId>>) {
+    /// Finds the classes in reach among those whose objects don't answer ([`StaticTables::late`]).
+    /// `held` gives those of which an object may be in a dynamic value (`None`: any may); it isn't
+    /// asked where the program keeps no object that `x.constructor` gives.
+    pub(crate) fn find_static_tables(
+        &mut self,
+        held: impl FnOnce(&mut Self) -> Option<FxHashSet<DefId>>,
+    ) {
+        let kept = kept::find(self, &self.objects.static_tables.without);
+        let held = match kept.read {
+            true => held(self),
+            false => Some(FxHashSet::default()),
+        };
         let tables = &mut self.objects.static_tables;
         for &d in &tables.without {
-            let reached = held.as_ref().is_none_or(|h| h.contains(&d));
+            let reached = kept.named.contains(&d) || held.as_ref().is_none_or(|h| h.contains(&d));
             if reached && !tables.late.contains(&d) {
                 tables.late.push(d);
             }
@@ -104,7 +103,7 @@ pub(crate) fn decide(cx: &mut Ctx) {
     }
     let mut made = false;
     while cx.objects.static_tables.asks() {
-        crate::ownership::find_dynamic_classes(cx);
+        cx.find_static_tables(crate::ownership::dynamic_classes);
         let late = std::mem::take(&mut cx.objects.static_tables.late);
         if late.is_empty() {
             break;
@@ -147,5 +146,5 @@ pub(crate) fn grown(cx: &Ctx, reached: &mut Vec<String>) -> bool {
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
-    StaticTables { reached, named, without, late, early, }
+    StaticTables { reached, without, late, early, }
 }
