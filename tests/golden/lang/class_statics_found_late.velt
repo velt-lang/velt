@@ -1,0 +1,103 @@
+// check: no leaks
+// The static members of twelve classes asked for through an `any`, each in reach of one only by what
+// a body does: fields, methods, getters, `this`, inherited ones, and a chain of classes in which the
+// static member of one is the only thing that holds an object of the next. What Node prints.
+class Field {
+  static label = "field";
+}
+
+class Counted {
+  static made = 0;
+  constructor() {
+    Counted.made += 1;
+  }
+}
+
+class Method {
+  static twice(n: number): number {
+    return n * 2;
+  }
+}
+
+class Getter {
+  static get label(): string {
+    return "getter";
+  }
+}
+
+class Own {
+  static label = "own";
+  static self(): string {
+    return "self " + this.label;
+  }
+}
+
+class Base {
+  static label = "base";
+  static get shown(): string {
+    return "shown " + this.label;
+  }
+  static twice(n: number): number {
+    return n + n;
+  }
+}
+
+class Inherits extends Base {}
+
+class Hides extends Base {
+  static label = "hides";
+}
+
+class Last {
+  static label = "last";
+}
+
+class Third {
+  static get next(): any {
+    return new Last();
+  }
+}
+
+class Second {
+  static next(): any {
+    return new Third();
+  }
+}
+
+class First {
+  static get next(): any {
+    return new Second();
+  }
+}
+
+function held(of: number): any {
+  switch (of) {
+    case 0: return new Field();
+    case 1: return new Counted();
+    case 2: return new Method();
+    case 3: return new Getter();
+    case 4: return new Own();
+    case 5: return new Inherits();
+    case 6: return new Hides();
+    default: return new First();
+  }
+}
+
+function main(): void {
+  console.log(held(0).constructor.label);
+  held(1);
+  console.log(held(1).constructor.made);
+  console.log(held(2).constructor.twice(21));
+  console.log(held(3).constructor.label);
+  console.log(held(4).constructor.self());
+  const inherits = held(5).constructor;
+  console.log(inherits.label, inherits.shown, inherits.twice(4), inherits === Inherits);
+  const hides = held(6).constructor;
+  console.log(hides.label, hides.shown, hides.twice(5));
+  const second = held(7).constructor.next;
+  const third = second.constructor.next();
+  const last = third.constructor.next;
+  console.log(last.constructor.label, last.constructor.name, Object.keys(last.constructor).join());
+}
+
+main();
