@@ -20,6 +20,12 @@
 //! A program without a package never looks for one. `VELT_COUNTED_START=<package>` has every build of any
 //! program start from that package's (to compare what the programs do), and `off` from nothing.
 //!
+//! `velt dev` has an entry of its own, which each lowering of the whole program leaves: the first
+//! version starts from it, and so does the one a restart begins with, a new process. It lowers more
+//! than a build does (every table keeps every entry, for the versions after it), so it counts more, and
+//! a build that started from its types would be larger than one from its own. The other way round
+//! costs a pass at most: without an entry to start from, `velt dev` starts from the last build's.
+//!
 //! An entry that is missing, damaged or another compiler's costs the passes of a first build.
 
 use std::path::Path;
@@ -82,11 +88,16 @@ impl Entry {
                 first: self.first,
                 seed,
             },
-            false => Entry {
-                builds: 0,
-                first: seed.count(),
-                seed,
-            },
+            false => Entry::first(seed),
+        }
+    }
+
+    /// The entry of a build that started from none of the program's own.
+    fn first(seed: CountedSeed) -> Entry {
+        Entry {
+            builds: 0,
+            first: seed.count(),
+            seed,
         }
     }
 }
@@ -97,6 +108,8 @@ pub(super) struct LastCounted {
     last: Entry,
     /// What to start from where `last` isn't fit to.
     starter: Option<CountedSeed>,
+    /// It is of a version of a running program, which starts from the version before.
+    version: bool,
 }
 
 /// The key of what is kept for `what` (a program's file, or a package) in builds for `target`.
@@ -188,8 +201,9 @@ pub(crate) fn leave_starter(package: &str, start: Start, programs: &[impl AsRef<
 }
 
 impl LastCounted {
-    /// For a debug build of an executable with a build cache; `None` for any other. A build that
-    /// gives its key (`vir_key`) lowers as if it were the first.
+    /// For a debug build of an executable and a whole lowering of `velt dev`
+    /// ([`Session::leaves_counted`]), with a build cache; `None` for any other. A build that gives its
+    /// key (`vir_key`) lowers as if it were the first.
     pub(super) fn of(
         sess: &Session,
         opts: &BuildOptions,
@@ -197,13 +211,21 @@ impl LastCounted {
         program: &hir::Program,
     ) -> Option<LastCounted> {
         let linked = dest == VirFor::Link && opts.emit == Emit::Exe && !sess.generator_build;
-        if !linked || opts.release || sess.counted_seed.is_some() || vir_key::wanted() {
+        let dev = dest == VirFor::Jit && sess.leaves_counted;
+        let build = linked && sess.counted_seed.is_none() && !vir_key::wanted();
+        if opts.release || !(build || dev) {
             return None;
         }
         let cache = build_cache::cache()?;
         let input = std::path::absolute(&opts.input).ok()?;
         let target = opts.target();
-        let key = key(&target, input.as_os_str().as_encoded_bytes());
+        let input = input.as_os_str().as_encoded_bytes();
+        let built = key(&target, input);
+        let key = match dev {
+            true => key(&target, &[input, b"\0dev"].concat()),
+            false => built,
+        };
+        let version = dev && sess.counted_seed.as_ref().is_some_and(|s| !s.is_empty());
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Entry::default(), None),
             Ok(package) => {
@@ -214,12 +236,20 @@ impl LastCounted {
             }
             Err(_) => {
                 let last = entry(cache, &key).unwrap_or_default();
-                let first = !last.is_fit();
-                let starter = first.then(|| starter_for(cache, &target, program));
-                (last, starter.flatten())
+                let first = !last.is_fit() && !version;
+                let build = (dev && first).then(|| entry(cache, &built)).flatten();
+                let build = build.filter(Entry::is_fit).map(|e| e.seed);
+                let package = || starter_for(cache, &target, program);
+                let starter = build.or_else(|| first.then(package).flatten());
+                (last, starter)
             }
         };
-        Some(LastCounted { key, last, starter })
+        Some(LastCounted {
+            key,
+            last,
+            starter,
+            version,
+        })
     }
 
     /// The types to start from; `None` for a build from nothing.
@@ -233,7 +263,13 @@ impl LastCounted {
     /// Keeps what this build left for the next one.
     pub(super) fn keep(&self, seed: CountedSeed) {
         if let Some(cache) = build_cache::cache() {
-            let text = self.last.next(seed).to_text();
+            // One that started from another's entry, or from nothing, is the first of its own.
+            let first = !self.version && !self.last.is_fit();
+            let next = match first {
+                true => Entry::first(seed),
+                false => self.last.next(seed),
+            };
+            let text = next.to_text();
             cache.replace_key(KIND, &self.key, text.as_bytes());
         }
     }
