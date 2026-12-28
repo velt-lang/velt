@@ -1,0 +1,85 @@
+// churn.velt <addresses>: 4,096 short connections, 64 at a time, over 127.0.0.1 .. 127.0.0.<addresses>.
+import { connect, listen, TcpListener, TcpStream } from "velt/net";
+import { IoError } from "velt/io";
+
+const CONNS = 4096;
+const AT_ONCE = 64;
+const errors = shared(new Mutex(new Map<string, number>()));
+
+async function answer(conn: TcpStream): Promise<void> {
+  try {
+    const got = await conn.readString();
+    await conn.write(got.length > 0 ? "y" : "n");
+  } catch (e) {}
+  conn.close();
+}
+
+async function acceptLoop(server: TcpListener): Promise<string> {
+  while (true) {
+    try {
+      const conn = await server.accept();
+      spawn(answer(conn));
+    } catch (e) {
+      return "closed";
+    }
+  }
+}
+
+async function once(address: string): Promise<bool> {
+  let c: TcpStream | null = null;
+  let ok = false;
+  try {
+    c = await connect(address);
+    await c.write("x");
+    ok = (await c.readString()) == "y";
+  } catch (e) {
+    const what = `${c == null ? "connect" : "after connect"}: ${e instanceof IoError ? e.code : ""} ${e}`;
+    errors.with((m) => m.set(what, (m.get(what) ?? 0) + 1));
+  }
+  c?.close();
+  return ok;
+}
+
+async function client(address: string, n: number): Promise<number> {
+  let ok = 0;
+  for (let i = 0; i < n; i++) {
+    if (await once(address)) {
+      ok++;
+    }
+  }
+  return ok;
+}
+
+async function main() {
+  const addresses = Number(process.argv[2] ?? "1");
+  const servers: TcpListener[] = [];
+  const loops: Promise<string>[] = [];
+  for (let a = 0; a < addresses; a++) {
+    const server = await listen(`127.0.0.${a + 1}:0`);
+    servers.push(server);
+    for (let w = 0; w < 4; w++) {
+      loops.push(spawn(acceptLoop(server), { worker: w }));
+    }
+  }
+  const clients: Promise<number>[] = [];
+  for (let i = 0; i < AT_ONCE; i++) {
+    const a = i % addresses;
+    clients.push(spawn(client(`127.0.0.${a + 1}:${servers[a].port}`, CONNS / AT_ONCE)));
+  }
+  let answered = 0;
+  for (const c of clients) {
+    answered += await c;
+  }
+  for (const s of servers) {
+    s.close();
+  }
+  for (const l of loops) {
+    await l;
+  }
+  console.log(`addresses ${addresses}: answered ${answered}, failed ${CONNS - answered}`);
+  errors.with((m) => {
+    for (const [k, v] of m) {
+      console.log(`  ${v} x ${k}`);
+    }
+  });
+}
