@@ -9,7 +9,11 @@ impl FnCx<'_, '_> {
     /// `any` at a particular call. A generic class containing a field of type
     /// `T` still has the text of the class.
     pub(super) fn param_or_member(&mut self, t: TyId) -> bool {
-        let t = self.without_nothing(t);
+        // Nested arrays join their elements too, at every depth.
+        let mut t = self.without_nothing(t);
+        while let TyKind::Array(elem) = *self.cx.ty.kind(t) {
+            t = self.without_nothing(elem);
+        }
         match self.cx.ty.kind(t) {
             TyKind::Param(_) => true,
             TyKind::Adt(_, args) if !args.is_empty() => {

@@ -4,6 +4,9 @@ class Primitive {
 }
 
 function show(x) {
+  const xs = [x, x];
+  const nested = [xs, xs];
+  console.log(nested.join("/"), nested.toString(), String(xs), xs.concat(xs).join(":"));
   console.log(String(x), `${x}`, x + "", "[" + [x].join("-") + "]");
 }
 
