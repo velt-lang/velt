@@ -497,15 +497,15 @@ impl Ctx<'_> {
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
             let own = undeletable && !matches!(fit, Fit::Missing { .. });
-            if own && !known.tested.on && uses.writes_of(name).any(|w| w.delete) {
+            if own && uses.writes_of(name).any(|w| w.delete) && !known.tested.stops_delete(to) {
                 return false;
             }
             let part = match fit {
                 // A dynamic field that always is there is not deleted.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
                     let kept = !held.iter().any(|f| f.0 == *name && f.2);
-                    let kept = kept && !known.tested.on;
-                    if kept && (uses.writes_of(name)).any(|w| w.delete && w.name == *name) {
+                    let mut deletes = uses.writes_of(name).filter(|w| w.delete && w.name == *name);
+                    if kept && deletes.next().is_some() && !known.tested.stops_delete(to) {
                         return false;
                     }
                     continue;
@@ -536,7 +536,7 @@ impl Ctx<'_> {
                     || w.delete && kept && matches!(fit, Fit::Wide(_));
                 let absent = optional.is_none() || optional == Some(true) && !never;
                 // Where a copy could be told, the object itself answers: what can't be deleted stops.
-                if w.delete && record.is_none() && (absent || known.tested.on) {
+                if w.delete && record.is_none() && (absent || known.tested.stops_delete(to)) {
                     continue;
                 }
                 let takes = match (record, w.value) {

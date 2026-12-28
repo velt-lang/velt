@@ -44,6 +44,8 @@ pub(super) struct Tested {
     /// The types of the objects of `found` with the field that a write names which doesn't fit.
     unfit: Vec<(TyId, String)>,
     unfit_here: Vec<(TyId, String)>,
+    /// The types of the views through which a `delete` of a field that the object can't lose stops.
+    deleted: FxHashSet<TyId>,
     /// The fields of literals that tell the members of a union.
     tags: FxHashSet<String>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
@@ -60,6 +62,15 @@ impl Tested {
             self.note(pair, name);
         }
         tested
+    }
+
+    /// Does a `delete` through a view at `to` of a field that its object can't lose stop there? Else
+    /// the pair is no view.
+    pub(super) fn stops_delete(&mut self, to: TyId) -> bool {
+        if self.on {
+            self.deleted.insert(to);
+        }
+        self.on
     }
 
     /// The write that [`Self::takes`] takes is of a value the object, of type `from`, can't hold.
@@ -236,11 +247,11 @@ impl Ctx<'_> {
         found.seen
     }
 
-    /// The casts of an object that nothing else sees, to a type whose views test a write, stay
-    /// copies: what they write is read back from them alone.
+    /// The casts of an object that nothing else sees, to a type whose views test a write or stop a
+    /// `delete`, stay copies: what they write is read back from them alone.
     pub(super) fn keep_unseen_copies(&mut self, tested: &Tested) {
         let unseen: FxHashSet<Span> = (tested.copies.iter())
-            .filter(|(_, t)| tested.found.iter().any(|f| f.1 == *t))
+            .filter(|(_, t)| tested.deleted.contains(t) || tested.found.iter().any(|f| f.1 == *t))
             .map(|c| c.0)
             .collect();
         let casts = &mut self.object_impls.views.casts;

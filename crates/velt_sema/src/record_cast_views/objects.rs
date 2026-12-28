@@ -44,6 +44,8 @@ pub(super) enum Look {
     Then,
     /// The value of this field, of a plain type.
     Field(String),
+    /// The value at the end of this path of fields, of a plain type (`o.at.x`).
+    Path(Vec<String>),
 }
 
 /// What a call names.
@@ -265,6 +267,16 @@ impl Walk<'_, '_> {
         Some(f.name.clone())
     }
 
+    /// The variable that `e`, a field of an object within another, starts at, and the names on the way.
+    fn field_path<'e>(&self, mut e: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
+        let mut names = vec![];
+        while let E::Field { base, index, .. } = &e.kind {
+            names.push(self.field(base.ty, *index)?);
+            e = base;
+        }
+        (names.len() > 1 && matches!(e.kind, E::Local(..))).then_some((e, names))
+    }
+
     fn call(&mut self, to: Callable, at: Span, args: Vec<Option<Made>>) {
         let f = self.f;
         let calls = self.out.calls.entry(to).or_default();
@@ -462,6 +474,9 @@ impl Visit for Walk<'_, '_> {
             }
             E::Field { base, index, .. } if self.cx.plain_value(e.ty) => {
                 let known = self.passes.contains_key(&std::ptr::from_ref(&**base));
+                if let Some((root, path)) = self.field_path(e).filter(|_| !known) {
+                    self.passes(root, Look::Path(path));
+                }
                 let name = self.field(base.ty, *index).filter(|_| !known);
                 if let Some(name) = name {
                     self.passes(base, Look::Field(name));
