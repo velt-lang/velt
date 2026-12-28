@@ -87,6 +87,11 @@ fn is_named(name: &str, f: &str) -> bool {
 impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            // A copy for some calls that came or went (`crate::call_copies`).
+            Change::Fn(name) if name.contains(crate::call_copies::COPY) => {
+                let of = name.split('#').next().unwrap_or(name);
+                write!(f, "which members of a union the calls of {of} pass")
+            }
             Change::Fn(name) => write!(f, "{name}"),
             Change::Fact(what) => write!(f, "the program's {what}"),
         }

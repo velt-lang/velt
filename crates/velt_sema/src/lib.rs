@@ -28,6 +28,7 @@ pub mod lazy_bodies;
 mod absent_fields;
 mod added_define_fns;
 mod analysis;
+mod call_copies;
 mod ctx_lookup;
 mod lib_dom_names;
 mod literal_ifaces_via_any;

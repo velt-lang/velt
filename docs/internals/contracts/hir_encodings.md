@@ -2672,6 +2672,19 @@ function they were made from (`velt_sema` `typeof_generic.rs`). A set converted 
 in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
 doesn't evaluate its value, which has no effects.
 
+## Copies for calls that say a union's member (additive)
+
+No new HIR form. Where a failed type assertion is an error to catch, a function whose body tells the
+members of a union (or a value from `undefined`) apart with assertions may throw, and every function
+that calls it. A call whose arguments say which member they are (a `Variant`, a `WrapSome`, `null`)
+calls a copy of the function in which the tests they decide and what those rule out are gone, if no
+assertion that may fail is left (`velt_sema` `call_copies.rs`). A copy is a `Def::Fn` after all others
+of the program, named after its function (`vec3#!0v1_1s`: `#!`, then what is known of each parameter
+the body asks about), with the same parameters, modes and span. A signature of an overload set
+(`vec3#1`, a function that calls the shared body) is such a call. Copies are made last, when the
+program is checked: no rule of the checker sees them, and a save under `velt dev` after which another
+one is needed, or one isn't, is built anew.
+
 ## Classes as values (issue #943)
 
 No new HIR form. A construct signature type (`new (n: number) => A`) is an `AdtKind::Anon`

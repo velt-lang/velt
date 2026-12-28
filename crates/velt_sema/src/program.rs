@@ -539,6 +539,7 @@ fn build(
         },
     };
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    crate::call_copies::run(&mut program);
     sort_c_exports(&mut program);
     (program, diags)
 }
