@@ -24,6 +24,7 @@ import {
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
   MAP_MARK,
+  MAP_NEAR,
   MAP_VALUE_AT,
   MAP_WALK,
 } from "velt/lang/hooks/keys";
@@ -58,7 +59,7 @@ import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
-import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
+import { COMPACT_MIN_DEAD, FIB, NEAR_KEYS, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * A collection of key/value pairs that remembers insertion order, with JS `Map` semantics:
@@ -415,6 +416,21 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    */
   [MAP_LIVE_AT](e: usize): bool {
     return this.entryValues[e] != null || (holdsNull(nullAs<V>()) && mapLiveNull(this, e));
+  }
+
+  /**
+   * The position of the entry of `key` where it is one of the first few, `-1` for any other: found by
+   * the keys alone, without a hash. A field read through a view of parsed data asks it first (velt_vir
+   * `view_record.rs`): such an object has few keys. The entry may be a deleted one, whose value is null.
+   */
+  [MAP_NEAR](key: K): i64 {
+    const n = this.entryKeys.length < NEAR_KEYS ? this.entryKeys.length : NEAR_KEYS;
+    for (let e: usize = 0; e < n; e++) {
+      if (keyEq(this.entryKeys[e], key)) {
+        return e as i64;
+      }
+    }
+    return -1;
   }
 
   // Probes for `key` (scrambled hash `p`): its entry position if present, else -(stop + 1)

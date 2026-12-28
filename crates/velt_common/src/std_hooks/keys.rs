@@ -84,6 +84,7 @@ keys! {
     map_value_at => "MAP_VALUE_AT", "mapValueAt";
     map_entry_at => "MAP_ENTRY_AT", "mapEntryAt";
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
+    map_near => "MAP_NEAR", "mapNear";
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
     map_load => "MAP_LOAD", "mapLoad";
