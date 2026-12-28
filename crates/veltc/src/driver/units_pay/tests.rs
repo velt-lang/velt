@@ -167,7 +167,7 @@ fn either_way_tells_how_much_of_std_the_program_used() {
         ..Note::default()
     };
     let used = |by_unit, looked_at, left, ended| {
-        let used = counted(by_unit, before.clone()).used(looked_at, left, false, ended);
+        let used = counted(by_unit, before.clone()).used(looked_at, left, Some(false), ended);
         used.unwrap().text()
     };
     assert_eq!(used(false, 815, None, true), "w+--815");
@@ -179,4 +179,12 @@ fn either_way_tells_how_much_of_std_the_program_used() {
     assert_eq!(used(true, 815, None, true), "w+--815");
     // Errors may have ended it before it had them all.
     assert_eq!(used(false, 67, None, false), "w---700");
+    // A release build can't tell whether a debug one has the executor's own modules.
+    let reads = Note {
+        used: Used::parse("u--+378"),
+        ..Note::default()
+    };
+    let release = |note: Note| counted(false, note).used(815, None, None, true);
+    assert_eq!(release(reads).unwrap().text(), "w+-+815");
+    assert_eq!(release(Note::default()).unwrap().text(), "w+--815");
 }

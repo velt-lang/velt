@@ -493,13 +493,14 @@ impl Rounds {
     }
 
     /// How much of std the program used in this check, which looked at the bodies of `looked_at`
-    /// functions, left `left` to the unit and had the executor's own modules or not; what is known from before where its errors may have
-    /// ended it early.
+    /// functions, left `left` to the unit and had the executor's own modules or not (`None` for one
+    /// that can't tell: what is known stays); what is known from before where its errors may have ended
+    /// it early.
     fn used(
         &self,
         looked_at: usize,
         left: Option<usize>,
-        executor: bool,
+        executor: Option<bool>,
         ended: bool,
     ) -> Option<Used> {
         // Where the unit was gone or couldn't serve it, it was a whole one after all. (One by the unit
@@ -514,7 +515,7 @@ impl Rounds {
             true => Some(Used {
                 functions,
                 by_unit,
-                executor,
+                executor: executor.unwrap_or(self.note.used.is_some_and(|u| u.executor)),
                 much: self.much,
             }),
             false => self.note.used,
@@ -535,9 +536,10 @@ impl Rounds {
             "it looked at {bodies} functions of std and left {} to its unit",
             left.unwrap_or(0)
         ));
+        // Every release build with `async` code has the executor's code, so it tells nothing.
         let executor =
-            !opts.release && (velt_sema::executor_reached() || bodies::executor_loaded(sess));
-        if executor {
+            (!opts.release).then(|| velt_sema::executor_reached() || bodies::executor_loaded(sess));
+        if executor == Some(true) {
             velt_sema::units_say(format_args!("it has the executor's own modules"));
         }
         if all_std::always() {

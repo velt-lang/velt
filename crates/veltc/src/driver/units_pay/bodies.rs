@@ -34,8 +34,7 @@ pub(super) struct Used {
     pub(super) functions: usize,
     pub(super) by_unit: bool,
     /// It has the executor's own modules, not its hooks alone: one that waits for work on the blocking
-    /// pool (`await readFile(…)`), for a process or for an abort signal. A whole build or check loads them
-    /// all, 45,000 lines, though such a program uses few of their functions. Builds after an edit in
+    /// pool (`await readFile(…)`) or for a process. A whole build or check loads them all, 45,000 lines, though such a program uses few of their functions. Builds after an edit in
     /// millions of instructions, whole and by the unit: `readFile` 845 and 678, `writeFile` 777 and
     /// 622, `readDir` 832 and 658, where those of other programs with as many functions cost less
     /// whole (`readFileSync` 609 and 587, `existsSync` 476 and 535, hello world 264 and 457; #7066).
