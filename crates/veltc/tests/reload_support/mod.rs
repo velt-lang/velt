@@ -80,6 +80,19 @@ impl Dev {
         }
     }
 
+    /// End the supervisor alone, at once: it runs no code for it (SIGKILL, `TerminateProcess`).
+    #[allow(dead_code)]
+    pub fn kill_hard(&mut self) {
+        self.child.kill().expect("killed");
+        self.child.wait().expect("waited for");
+    }
+
+    /// The supervisor's process id.
+    #[allow(dead_code)]
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Send `signal` to the supervisor alone (as a process manager would).
     #[cfg(unix)]
     pub fn signal(&self, signal: i32) {
@@ -209,6 +222,21 @@ impl Dev {
         })
         .map_err(|log| format!("the program printed no `{prefix}…`:\n{log}"))?;
         Ok(rest.unwrap_or_default())
+    }
+
+    /// Wait for a stdout line after `mark` with `text` in it; the latest such line.
+    #[allow(dead_code)]
+    pub fn stdout_line(&self, mark: Mark, text: &str) -> Result<String, String> {
+        let mut line = None;
+        self.wait(|log| {
+            let mut after = log.stdout[mark.stdout..].iter().rev();
+            line = after
+                .find(|(_, l)| l.contains(text))
+                .map(|(_, l)| l.clone());
+            line.is_some()
+        })
+        .map_err(|log| format!("no `{text}` on stdout:\n{log}"))?;
+        Ok(line.unwrap_or_default())
     }
 
     /// The port from the program's latest `listening on ...<port>` line.
