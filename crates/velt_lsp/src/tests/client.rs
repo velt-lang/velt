@@ -69,13 +69,24 @@ impl Client {
 
     /// Send a request and wait for its response (success or error).
     pub fn request_raw(&mut self, method: &str, params: Value) -> Response {
+        let id = self.send(method, params);
+        self.answer(&id)
+    }
+
+    /// Send a request without waiting for its response, which [`Self::answer`] gives.
+    pub fn send(&mut self, method: &str, params: Value) -> RequestId {
         self.next_id += 1;
         let id = RequestId::from(self.next_id);
         let req = Request::new(id.clone(), method.into(), params);
         self.conn.sender.send(req.into()).unwrap();
+        id
+    }
+
+    /// The response to the request `id`, the next one that comes.
+    pub fn answer(&mut self, id: &RequestId) -> Response {
         loop {
             match self.recv() {
-                Message::Response(r) if r.id == id => return r,
+                Message::Response(r) if r.id == *id => return r,
                 Message::Notification(n) => self.backlog.push(n),
                 other => panic!("unexpected message {other:?}"),
             }
@@ -115,6 +126,14 @@ impl Client {
                 other => panic!("unexpected message {other:?}"),
             }
         }
+    }
+
+    /// How many `publishDiagnostics` for `uri` came that nobody read.
+    pub fn unread(&self, uri: &Url) -> usize {
+        let is_for = |n: &&Notification| {
+            n.method == "textDocument/publishDiagnostics" && n.params["uri"] == json!(uri)
+        };
+        self.backlog.iter().filter(is_for).count()
     }
 
     /// The next message from the server; requests from the server are answered (with `null`)

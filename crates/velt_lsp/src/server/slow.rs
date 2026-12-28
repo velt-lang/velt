@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use lsp_types::Url;
 use velt_common::ice::caught;
-use velt_common::{Diagnostic, Diagnostics};
+use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 
+use super::marks::Change;
 use super::Server;
 use crate::diagnostics;
 
@@ -25,8 +26,15 @@ pub(super) struct Slow {
     running: Option<Running>,
     /// Documents analyzed since their last job started, with when their job is due.
     wanted: HashMap<Url, Instant>,
-    /// What the last finished job of each document found.
-    found: HashMap<Url, Diagnostics>,
+    /// What the last finished job of each document found, where it is in the text.
+    found: HashMap<Url, Found>,
+}
+
+/// What a job found in the document `file` with this `text`.
+struct Found {
+    file: FileId,
+    text: String,
+    found: Diagnostics,
 }
 
 /// The job running: its document, the document's version, and where its findings come.
@@ -38,10 +46,32 @@ struct Running {
 
 impl Slow {
     /// What the last finished job found for `uri`, also when it ran on an earlier version: shown
-    /// until the next job reports, so that an error that stays does not blink out at each edit
-    /// (where it still fits the text, [`diagnostics::for_document`]).
+    /// until the next job reports, so that an error that stays does not blink out at each edit.
     pub(super) fn found(&self, uri: &Url) -> &[Diagnostic] {
-        self.found.get(uri).map_or(&[], |found| &found[..])
+        self.found.get(uri).map_or(&[], |f| &f.found[..])
+    }
+
+    /// The document `uri` has another text: what was found where it changed is gone, and the rest is
+    /// where that text is now.
+    pub(super) fn text_changed(&mut self, uri: &Url, text: &str) {
+        let Some(f) = self.found.get_mut(uri) else {
+            return;
+        };
+        let change = Change::new(&f.text, text);
+        let file = f.file;
+        f.found.retain_mut(|d| {
+            d.labels
+                .iter_mut()
+                .filter(|l| l.span.file == file && l.span != Span::DUMMY)
+                .all(|l| {
+                    let moved = change.moved(l.span.lo, l.span.hi);
+                    if let Some((lo, hi)) = moved {
+                        l.span = Span::new(file, lo, hi);
+                    }
+                    moved.is_some()
+                })
+        });
+        f.text = text.to_string();
     }
 
     /// Run a job for `uri`'s analysis after [`DELAY`].
@@ -125,9 +155,10 @@ impl Server<'_> {
         if current == Some(run.version) && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.get(&run.uri) {
                 let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
+                let (file, text) = (analysis.file(), analysis.text().to_string());
                 self.publish(run.uri.clone(), diags, Some(run.version));
+                self.slow.found.insert(run.uri, Found { file, text, found });
             }
-            self.slow.found.insert(run.uri, found);
         }
         self.start_slow();
     }

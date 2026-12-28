@@ -99,10 +99,17 @@ impl Server<'_> {
 
     pub(super) fn workspace_symbols(&mut self, query: &str) -> Vec<WorkspaceSymbol> {
         let mut search = Search::new(query);
-        for uri in self.docs.uris() {
-            let Some(analysis) = self.analysis(&uri) else {
-                continue;
-            };
+        // A text that waits for its check is read alone, before older ones of it that others import:
+        // declarations need no check.
+        let fresh = |uri: &_| !self.pending.contains_key(uri) && self.analyses.contains_key(uri);
+        let (checked, others): (Vec<_>, Vec<_>) = self.docs.uris().into_iter().partition(fresh);
+        let parsed = (others.iter())
+            .filter_map(|uri| self.docs.get(uri))
+            .filter(|doc| !crate::manifest::is_manifest(&doc.path))
+            .map(|doc| crate::analysis::parsed(&doc.path, &doc.text));
+        let parsed: Vec<_> = parsed.collect();
+        let checked = checked.iter().filter_map(|uri| self.analysis(uri));
+        for analysis in parsed.iter().chain(checked) {
             for (i, module) in analysis.modules.iter().enumerate() {
                 if analysis.is_std(i) {
                     continue;

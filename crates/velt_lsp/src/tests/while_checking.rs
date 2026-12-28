@@ -1,0 +1,156 @@
+//! What the server does while a check runs. The loader here holds each check until the test lets it
+//! go on, so every message that comes before that came without it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
+
+use lsp_server::ErrorCode;
+use lsp_types::Url;
+use serde_json::{json, Value};
+use velt_common::{Diagnostics, SourceMap};
+
+use super::client::{at, pos_of, uri, Client};
+use super::loader::TestLoader;
+use crate::{LoadedProgram, ProgramLoader};
+
+/// [`TestLoader`] whose loads say which text of the document they begin with, and wait.
+struct Held {
+    begins: Mutex<Sender<String>>,
+    go_on: Mutex<Receiver<()>>,
+}
+
+impl ProgramLoader for Held {
+    fn load(
+        &self,
+        root: &Path,
+        overlay: &HashMap<PathBuf, String>,
+        sm: &mut SourceMap,
+        diags: &mut Diagnostics,
+    ) -> Result<LoadedProgram, String> {
+        let _ = self.begins.lock().unwrap().send(overlay[root].clone());
+        // (The test has ended when nobody lets it go on.)
+        let _ = self.go_on.lock().unwrap().recv();
+        TestLoader.load(root, overlay, sm, diags)
+    }
+}
+
+struct Checks {
+    begins: Receiver<String>,
+    go_on: Sender<()>,
+}
+
+impl Checks {
+    /// Waits until a check of `text` begins, and lets go on those of others before it.
+    fn begins_with(&self, text: &str) {
+        while self.begins.recv().unwrap() != text {
+            self.go_on.send(()).unwrap();
+        }
+    }
+
+    fn go_on(&self) {
+        self.go_on.send(()).unwrap();
+    }
+}
+
+fn start() -> (Client, Checks) {
+    let (begin, begins) = channel();
+    let (go_on, wait) = channel();
+    let loader = Held {
+        begins: Mutex::new(begin),
+        go_on: Mutex::new(wait),
+    };
+    let client = Client::start_on(json!({ "capabilities": {} }), loader);
+    (client, Checks { begins, go_on })
+}
+
+fn marks(client: &mut Client, doc: &Url, version: i32) -> Vec<String> {
+    let said = client.diagnostics(doc);
+    assert_eq!(said["version"], version, "{said}");
+    let all = said["diagnostics"].as_array().unwrap();
+    let text = |d: &Value| d["message"].as_str().unwrap().to_string();
+    all.iter().map(text).collect()
+}
+
+const GOOD: &str = "function main() {\n  const n: number = 1;\n  console.log(n);\n}\n";
+
+/// The owner's case: a text is checked, a mistake is typed and undone.
+#[test]
+fn a_mistake_in_the_grammar_is_marked_while_a_check_runs_and_goes_with_the_undo() {
+    let (mut client, checks) = start();
+    let doc = uri("held.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    client.change(&doc, 2, &GOOD.replace(" = 1;", " 1;"));
+    let said = marks(&mut client, &doc, 2);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("expected"), "{said:?}");
+    // The check that ran when all that was said is still the first one.
+    client.change(&doc, 3, GOOD);
+    assert_eq!(marks(&mut client, &doc, 3), [""; 0]);
+    assert!(checks.begins.try_recv().is_err());
+    checks.go_on();
+    // The check of the third text finds the same, which isn't said again.
+    let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+    checks.begins_with(GOOD);
+    checks.go_on();
+    client.answer(&hover).response_result.unwrap();
+    assert_eq!(client.unread(&doc), 0);
+    drop(checks);
+    client.shutdown();
+}
+
+/// A mark goes at once where its text is changed, and stays where the change is elsewhere.
+#[test]
+fn a_mark_goes_when_its_text_does() {
+    let (mut client, checks) = start();
+    let doc = uri("held_marks.velt");
+    let wrong = "function main() {\n  const n: number = \"one\";\n  const s: string = 2;\n  console.log(n, s);\n}\n";
+    client.open(&doc, wrong);
+    checks.begins_with(wrong);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1).len(), 2);
+    // No mark is touched: nothing is said until the check.
+    client.change(&doc, 2, &wrong.replace("(n, s)", "(n)"));
+    let mended = wrong.replace("\"one\"", "1").replace("(n, s)", "(n)");
+    client.change(&doc, 3, &mended);
+    let said = client.diagnostics(&doc);
+    assert_eq!(said["version"], 3, "{said}");
+    let left = said["diagnostics"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{said}");
+    assert_eq!(
+        left[0]["range"]["start"],
+        json!({ "line": 2, "character": 20 })
+    );
+    drop(checks);
+    client.shutdown();
+}
+
+/// What needs the check waits for it; what doesn't is answered. A new text ends the waiting.
+#[test]
+fn requests_wait_only_for_what_they_need() {
+    let (mut client, checks) = start();
+    let doc = uri("held_requests.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let (line, col) = pos_of(GOOD, "n);", 0);
+    let hover = client.send("textDocument/hover", at(&doc, line, col));
+    let format = json!({ "textDocument": { "uri": doc }, "options": { "tabSize": 2, "insertSpaces": true } });
+    assert_eq!(client.request("textDocument/formatting", format), json!([]));
+    let symbols = client.request("workspace/symbol", json!({ "query": "main" }));
+    assert_eq!(symbols[0]["name"], "main");
+    checks.go_on();
+    let answer = client.answer(&hover).response_result.unwrap();
+    assert!(answer.to_string().contains("const n"), "{answer}");
+    // Asked of a text that is gone before it was checked.
+    let other = GOOD.replace("= 1", "= 2");
+    client.change(&doc, 2, &other);
+    let hover = client.send("textDocument/hover", at(&doc, line, col));
+    checks.begins_with(&other);
+    client.change(&doc, 3, GOOD);
+    let error = client.answer(&hover).response_result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ContentModified as i32);
+    drop(checks);
+    client.shutdown();
+}
