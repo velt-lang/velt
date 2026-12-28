@@ -67,6 +67,20 @@ export function toCounts(n: number): Generator<number> { return counts(n); }
 export function inObject(n: number): number { const o = { n }; return o.n; }
 export function toObject(n: number): number { return inObject(n) + plain(n); }
 
+export function asks(f: (n: number) => boolean): boolean { return f(1); }
+export function asksMaybe(f: ((n: number) => boolean) | null = null): boolean { return f != null ? asks(f) : false; }
+export function isOne(n: number): boolean { return n === 1; }
+export function gives(n: number): boolean { return asks((x) => x === n); }
+export function givesNone(n: number): boolean { return asksMaybe(); }
+export function givesNamed(n: number): boolean { const same = (x: number) => x === n; return asks(isOne) && asks(same); }
+export function givesOn(f: (n: number) => boolean): boolean { return asks((x) => asks((y) => f(x + y))); }
+export function givesGiven(n: number): boolean { return givesOn((x) => x > n); }
+export function givesOpen(n: number): boolean { return asks((x) => { throughValue(() => {}); walks([] as Iterable<number>); return x === n; }); }
+export let heldFn: (n: number) => boolean = isOne;
+export function givesHeld(n: number): boolean { return asks(heldFn); }
+export function asksAgain(f: (n: number) => boolean, n: number): boolean { return n > 0 ? asksAgain(heldFn, n - 1) : f(n); }
+export function givesAgain(n: number): boolean { return asksAgain(isOne, n); }
+
 export class Cell<T> { constructor(public held: T) {} }
 export class CellOf<T> extends Cell<T> {}
 export class Counter { at: Cell<number> = new Cell<number>(0); last: CellOf<string>[] = []; }
@@ -308,6 +322,18 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("throughValue", 0, &["Error"]),
         ("walks", 0, &["Error"]),
         ("awaits", 0, &["Error"]),
+        // Or its caller's, who gives it what it calls: std's own code there is no guess.
+        ("asks", 0, &["Error"]),
+        ("asksMaybe", 0, &["Error"]),
+        ("givesOn", 0, &["Error"]),
+        ("asksAgain", 0, &["Error"]),
+        ("gives", both, &["Error"]),
+        ("givesNone", both, &["Error"]),
+        ("givesNamed", both, &["Error"]),
+        ("givesGiven", both, &["Error"]),
+        ("givesHeld", 0, &["Error"]),
+        ("givesOpen", 0, &["Error"]),
+        ("givesAgain", 0, &["Error"]),
         // What it throws is known, but its body is looked at: it uses module state.
         ("usesState", closed, &[]),
         ("reachesState", closed, &[]),
@@ -481,10 +507,15 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
 /// The functions of the tests' module that take only texts, numbers and booleans, if anything, and
 /// run nothing that has a value of a type that says too little of it (`throwsOne` makes an error,
 /// whose `cause` is an `unknown`).
-const PLAIN_ONES: [&str; 8] = [
+const PLAIN_ONES: [&str; 13] = [
     "awaitsOwn",
     "callsPlain",
     "dropsCounts",
+    "gives",
+    "givesGiven",
+    "givesNamed",
+    "givesNone",
+    "isOne",
     "makes",
     "makesToo",
     "one",

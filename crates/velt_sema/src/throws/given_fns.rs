@@ -68,7 +68,7 @@ fn held_fn(cx: &Ctx, d: DefId, x: &hir::Expr) -> Option<hir::Expr> {
 }
 
 /// The locals of `f` that its body assigns.
-fn assigned(f: &hir::FnDef) -> FxHashSet<LocalId> {
+pub(crate) fn assigned(f: &hir::FnDef) -> FxHashSet<LocalId> {
     let mut out = FxHashSet::default();
     crate::visit_ref::exprs(&f.body.block, &mut |e| {
         if let E::Assign { place, .. } = &e.kind {
@@ -262,7 +262,7 @@ fn each_call(cx: &Ctx, d: DefId, span: Span, look: &mut dyn FnMut(&Callee, &[hir
 }
 
 /// `e` without what a function value passes through on its way into a call.
-fn peel(mut e: &hir::Expr) -> &hir::Expr {
+pub(crate) fn peel(mut e: &hir::Expr) -> &hir::Expr {
     loop {
         e = match &e.kind {
             E::WrapSome(x) | E::UnwrapSome(x, _) => x,
