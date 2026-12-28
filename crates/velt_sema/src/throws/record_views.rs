@@ -123,9 +123,26 @@ impl Ctx<'_> {
         }
     }
 
+    /// Once the bodies are checked (`crate::asked_facts`): are the writes to count that didn't? They do
+    /// for the rest of the round.
+    pub(crate) fn record_refusals_early(&mut self) -> bool {
+        let late = crate::analysis::error_count(self) == 0 && self.record_refusals_missed();
+        if late {
+            self.fn_sites.record_views.expected = Some(true);
+            self.answered.refusals = true;
+        }
+        late
+    }
+
     /// Is a round needed that counts the writes: this one checked some that didn't, and a
     /// conversion that may make a view?
     pub(crate) fn record_views_late(&mut self, assumed: &mut Assumed) -> bool {
+        let late = self.record_refusals_missed();
+        assumed.record_refusals |= late;
+        late
+    }
+
+    fn record_refusals_missed(&mut self) -> bool {
         let r = &self.fn_sites.record_views;
         if !r.written || r.expected == Some(true) {
             return false;
@@ -135,8 +152,6 @@ impl Ctx<'_> {
             let generic = r.generic || held.iter().any(|&t| self.ty.mentions_param(t));
             self.fn_sites.record_views.made = lazy_std::may_view_record(self, generic, held);
         }
-        let late = self.fn_sites.record_views.made;
-        assumed.record_refusals |= late;
-        late
+        self.fn_sites.record_views.made
     }
 }

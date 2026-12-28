@@ -29,11 +29,19 @@ const ONE_ROUND: &[&str] = &[
     "lang/frozen_target_set_trap.velt",
     "lang/object_freeze_mark_forms.velt",
     "lang/object_is_frozen_iface_value.velt",
+    // Whether a write to a record counts what the object it is a view of refuses (`throws::record_views`).
+    "lang/any_enum_proxy.velt",
+    "lang/record_json_index_order.velt",
+    "lang/symbol_keys_asserted.velt",
+    "lang/tuple_view_elements.velt",
+    "std/json_function_members.velt",
 ];
 
 /// Those where that takes another round after all: a body checked again throws something else and
 /// another one had read its errors, or the question comes from outside the bodies.
 const FALLS_BACK: &[&str] = &[
+    "lang/proxy_record_throws_whole.velt",
+    "lang/record_wide_view_calls.velt",
     "lang/union_view_literal.velt",
     "lang/union_view_literal_annotated.velt",
 ];

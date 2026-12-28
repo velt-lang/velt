@@ -139,6 +139,7 @@ fn run_from<'m>(
             if cx.union_views.assumed.len() > views.len() {
                 views.clone_from(&cx.union_views.assumed);
             }
+            assumed.borrow_mut().record_refusals |= cx.answered.refusals;
             for k in std::mem::take(&mut cx.answered.frozen) {
                 let frozen = &mut assumed.borrow_mut().frozen;
                 if !frozen.contains(&k) {

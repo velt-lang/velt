@@ -16,6 +16,7 @@
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
 
+use crate::asked_facts::Asked;
 use crate::body::FnCx;
 use crate::defs::ThrowSrc;
 use crate::hir::{TyId, TyKind};
@@ -80,6 +81,7 @@ impl FnCx<'_, '_> {
         }
         if !self.cx.record_views_refuse() {
             self.cx.fn_sites.record_views.uncounted();
+            self.cx.asked_facts.push(Asked::RecordRefusals);
             return;
         }
         if let Some(te) = self.counted_type_error() {
