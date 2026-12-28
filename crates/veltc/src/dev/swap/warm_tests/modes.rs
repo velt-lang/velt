@@ -234,3 +234,33 @@ function main() {
         &[(writes, reads), (reads, writes)],
     );
 }
+
+/// A constant that only the inference finds taken over (`keep` keeps what it is given, by its body) is
+/// kept in the module state from there on. It is in a reload too, where the functions that name it
+/// aren't asked again; an edit of one asks the whole program.
+#[test]
+fn a_constant_the_inference_keeps_is_kept_in_a_reload() {
+    let src = "class Item { n: number = 1; }
+const N = { a: new Item(), b: new Item() };
+const store: Item[] = [];
+function keep(q: Item): void { store.push(q); }
+function pass(q: Item): void { keep(q); }
+function fill(): void { pass(N.a); }
+function apart(n: number): number { return n * 2; }
+function main() {
+  fill();
+  fill();
+  console.log(store.length, store[0] === store[1], apart(store[0].n));
+}
+";
+    let named = "a function that names a constant the inference keeps";
+    let edits = [
+        ("return n * 2;", "return n * 3;"),
+        ("pass(N.a);", "pass(N.b);"),
+        ("pass(N.a);", "pass(N.a); console.log(1);"),
+        ("fill();\n  fill();", "fill();\n  fill();\n  fill();"),
+    ];
+    let said = asked(src, &edits);
+    let said: Vec<Option<&str>> = said.iter().map(Option::as_deref).collect();
+    assert_eq!(said, [None, Some(named), Some(named), None]);
+}
