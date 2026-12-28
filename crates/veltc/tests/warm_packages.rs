@@ -223,6 +223,23 @@ fn a_first_build_finds_what_was_made_of_the_package() {
     assert_eq!(machine.markers().len(), 2);
 }
 
+/// The first piece is made while there is no unit with the package: that build has none made beside it, as
+/// others do. The unit's own piece, which comes next, would wait for it, and make it once more.
+#[test]
+fn the_unit_is_made_once() {
+    let machine = Machine::new();
+    // A program this small is given a unit only when that is asked for.
+    let asked = [("VELT_CACHE_WARM", "on"), ("VELT_UNITS", "always")];
+    let out = machine.velt(&["cache", "warm-packages"], &asked);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("compiling `lib` ahead: done"), "{said}");
+    assert!(said.contains("works in the background itself"), "{said}");
+    assert!(
+        !said.contains("making the unit in the background"),
+        "{said}"
+    );
+}
+
 /// A function whose call has an error (its overloads take one argument, and what implements them two) is left
 /// out, and the rest made. What a marker says is there may be gone from the cache: then it is made again.
 #[test]

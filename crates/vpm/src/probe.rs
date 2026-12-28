@@ -85,6 +85,9 @@ pub struct Seen {
     /// Every path resolved ([`canonicalize`]), with the [`content_hash`] of where it led
     /// ([`resolved_hash`]).
     pub resolved: BTreeMap<OsString, String>,
+    /// Every directory whose files were all known by one print of their sizes and times
+    /// ([`note_tree`]).
+    pub trees: BTreeMap<OsString, String>,
 }
 
 thread_local! {
@@ -163,6 +166,9 @@ impl Seen {
         }
         for (p, h) in other.resolved {
             self.resolved.entry(p).or_insert(h);
+        }
+        for (p, h) in other.trees {
+            self.trees.entry(p).or_insert(h);
         }
     }
 }
@@ -270,6 +276,14 @@ pub fn note_read(path: &Path, stat: Option<(u64, u128)>, hash: String) {
     });
 }
 
+/// Note that what was made depends on all files below `dir`, whose names, sizes and times have the print
+/// `print`: one note in place of one for each file.
+pub fn note_tree(dir: &Path, print: &str) {
+    note(dir, |seen, dir| {
+        seen.trees.entry(dir).or_insert_with(|| print.to_string());
+    });
+}
+
 /// The hash of `path`'s contents as this thread's recording noted them ([`read_to_string`],
 /// [`note_read`]) or as the earlier recording [`record_reusing`] runs with has them, when the
 /// file had size and time `stat` then: what a caller that must hash a file the build already
@@ -372,7 +386,11 @@ fn hash_names(mut names: Vec<(String, bool)>) -> String {
 
 /// Size and modification time (nanoseconds since 1970) of `path`.
 pub fn stat(path: &Path) -> Option<(u64, u128)> {
-    let meta = std::fs::metadata(path).ok()?;
+    stat_of(&std::fs::metadata(path).ok()?)
+}
+
+/// [`stat`], of a file's metadata.
+pub fn stat_of(meta: &std::fs::Metadata) -> Option<(u64, u128)> {
     let time = meta.modified().ok()?;
     let nanos = time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
     Some((meta.len(), nanos))

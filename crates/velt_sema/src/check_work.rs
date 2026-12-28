@@ -62,6 +62,7 @@ static PRINTED_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_SETUPS: AtomicU64 = AtomicU64::new(0);
 static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -131,6 +132,11 @@ pub(crate) fn add_lock_steps(n: u64) {
 /// The closures that cross to other threads were checked for what they change, once more.
 pub(crate) fn add_crossing_check() {
     add(&CROSSING_CHECKS, 1);
+}
+
+/// The function values and stores for a walk of changed captures were asked for.
+pub(crate) fn add_capture_setup() {
+    add(&CAPTURE_SETUPS, 1);
 }
 
 /// The flow of object values in one more body was worked out (`copy_flow`).
@@ -457,6 +463,8 @@ pub struct CheckWork {
     /// Rounds in which the closures that cross to other threads were checked for what they change
     /// (`ownership::check_crossing_changes`).
     pub crossing_checks: u64,
+    /// Times recording changed captures asked for function values and stores.
+    pub capture_setups: u64,
 }
 
 /// See [`CheckWork`].
@@ -508,6 +516,7 @@ pub fn check_work() -> CheckWork {
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
+        capture_setups: CAPTURE_SETUPS.load(Ordering::Relaxed),
     }
 }
 
