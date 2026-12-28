@@ -424,7 +424,7 @@ fn build(
         // The HIR contract keeps std maps; the checker builds Fx maps.
         anon_shapes: anon_shapes.into_iter().collect(),
         union_shapes: union_shapes.into_iter().collect(),
-        union_templates,
+        union_templates: union_templates.into_iter().collect(),
         counted_objects,
         assigned_objects: assigned_objects.into_iter().collect(),
         unset_fields: unset_fields.into_iter().collect(),
