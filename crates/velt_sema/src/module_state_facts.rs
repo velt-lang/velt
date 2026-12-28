@@ -7,7 +7,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::any_uses::{note_any_uses, AnyUses, GivenFns};
+use super::any_uses::{note_any_uses, AnyUses, GivenFns, SeenAs};
 use super::locked_props;
 use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
@@ -124,6 +124,7 @@ pub(super) struct Scanned {
     /// The callbacks of every `with`, `read` and `write` (locked_props.rs).
     pub(super) callbacks: Vec<DefId>,
     pub(super) proxies: locked_props::Proxies,
+    pub(super) seen_as: SeenAs,
 }
 
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
@@ -254,7 +255,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         }
     }
     let of_unit = of_std.then(|| given.clone());
-    note_any_uses(cx, &hidden, (uses, given), &mut facts);
+    let seen_as = note_any_uses(cx, &hidden, (uses, given), &mut facts);
     if let Some(given) = of_unit {
         let by_def = (0..cx.info.len()).map(|i| facts.get(&DefId(i as u32)).cloned());
         cx.unit_sums.state_facts = StateFacts {
@@ -277,6 +278,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         withs,
         callbacks,
         proxies,
+        seen_as,
     };
     Some((scanned, dispatch))
 }

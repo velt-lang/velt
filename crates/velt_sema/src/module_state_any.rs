@@ -9,6 +9,7 @@
 //! has a dynamic value at all. Only those that use module state make a difference.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use super::facts::Facts;
 use crate::ctx::Ctx;
@@ -30,6 +31,13 @@ const UNSAID: [&str; 9] = [
     "[Symbol.asyncIterator]",
 ];
 
+/// Is `d` a method that runs without a name in the code ([`UNSAID`])?
+pub(super) fn runs_unsaid(cx: &Ctx, d: DefId) -> bool {
+    let of = |n: &str, f: &str| f.strip_suffix(n).is_some_and(|class| class.ends_with('.'));
+    cx.try_fn(d)
+        .is_some_and(|f| UNSAID.iter().any(|n| of(n, &f.name)))
+}
+
 /// How a body of the program uses what an `any` holds.
 #[derive(Clone, Default)]
 pub(super) struct AnyUses {
@@ -46,8 +54,9 @@ pub(super) struct AnyUses {
     calls: bool,
     /// It calls an `any` (`x()`).
     applies: bool,
-    /// The types it converts an `any` to: a value of an object type is the object the `any` held.
-    views: Vec<TyId>,
+    /// The types it converts an `any` to, and where: a value of an object type is the object the `any`
+    /// held.
+    views: Vec<(TyId, Span)>,
     /// The types of what it prints or gives std's functions, which may list or print it.
     to_std: FxHashSet<TyId>,
 }
@@ -84,10 +93,9 @@ impl AnyUses {
             (I::AnyCall, Some(name)) => self.called.push(name.to_string()),
             (I::AnyApply | I::AnyApplyThis, _) => self.applies = true,
             // Not of the object lowering makes of a list of its fields, for a spread of a typed one that
-            // may be a proxy (`crate::spread_sources`).
-            (I::AnyTo, _) if args.first().is_none_or(|a| cx.dynamic(a.ty).is_some()) => {
-                self.views.push(e.ty);
-            }
+            // may be a proxy (`crate::spread_sources`): it is a new one.
+            (I::AnyTo, _) if args.first().is_some_and(|a| is_list(cx, a.ty)) => {}
+            (I::AnyTo, _) => self.views.push((e.ty, e.span)),
             (I::Print | I::PrintErr, _) => self.to_std.extend(args.iter().map(|a| a.ty)),
             _ => {}
         }
@@ -161,20 +169,23 @@ impl GivenFns {
     }
 }
 
+/// For a body that has no dynamic value, but one seen as an object type an `any` is converted to: that
+/// type, and where.
+pub(super) type SeenAs = FxHashMap<DefId, (TyId, Span)>;
+
 /// Adds to the `facts` of the program's bodies what their `uses` of an `any` may run.
 pub(super) fn note_any_uses(
     cx: &mut Ctx,
     hidden: &Hidden,
     (uses, given): (Vec<(DefId, AnyUses)>, GivenFns),
     facts: &mut FxHashMap<DefId, Facts>,
-) {
+) -> SeenAs {
+    let mut seen_as = SeenAs::default();
     let Some(any) = cx.any_type() else {
-        return;
+        return seen_as;
     };
-    let views = uses.iter().flat_map(|(_, u)| u.views.iter().copied());
-    let views = views.filter(|&t| cx.is_object_type(t)).collect();
     let types = Dynamics {
-        views,
+        views: views(cx, &uses),
         held: FxHashMap::default(),
     };
     let mut known = Known {
@@ -193,6 +204,7 @@ pub(super) fn note_any_uses(
         };
         let mut names: Vec<&str> = u.called.iter().map(String::as_str).collect();
         if known.any_dynamic(f.tys.iter().copied()) {
+            seen_as.extend(known.seen_as(&f.tys).map(|v| (d, v)));
             // An `unknown` holds what an `any` does.
             f.tys.insert(any);
             f.ends.insert(any);
@@ -220,6 +232,65 @@ pub(super) fn note_any_uses(
             f.call_unknown();
         }
     }
+    seen_as
+}
+
+/// The types of the fields of object type `t`.
+fn fields_of(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let TyKind::Adt(d, args) = cx.ty.kind(t).clone() else {
+        return vec![];
+    };
+    let fields = cx.adt(d).into_iter().flat_map(|a| &a.fields);
+    let fields: Vec<TyId> = fields.map(|f| f.ty).collect();
+    match args.is_empty() {
+        true => fields,
+        false => fields.into_iter().map(|f| cx.subst(f, &args)).collect(),
+    }
+}
+
+/// The object types that the program converts an `any` to, also in an array, a field or the like, or as
+/// one of a union, each with a place where it does: in a generic function (`x as T`) those of what it is
+/// called with.
+fn views(cx: &mut Ctx, uses: &[(DefId, AnyUses)]) -> FxHashMap<TyId, Span> {
+    let (mut todo, mut generic, mut at) = (vec![], vec![], vec![]);
+    for (d, u) in uses {
+        for &(t, span) in &u.views {
+            match cx.has_type_params(t) {
+                true => {
+                    generic.push((*d, t));
+                    at.push(span);
+                }
+                false => todo.push((t, span)),
+            }
+        }
+    }
+    // A walk over the program: once, and only where there is one.
+    let made = crate::any_iface_sites::instantiated_types(cx, generic);
+    todo.extend(made.into_iter().map(|(i, t)| (t, at[i])));
+    // From the last: the first place stays.
+    todo.reverse();
+    let (mut out, mut seen) = (FxHashMap::default(), FxHashSet::default());
+    while let Some((t, span)) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let parts = match cx.union_members(t) {
+            Some(members) => members,
+            // What its fields hold is that object's too.
+            None if cx.is_object_type(t) => {
+                out.insert(t, span);
+                fields_of(cx, t)
+            }
+            None if matches!(cx.ty.kind(t), TyKind::Adt(..) | TyKind::FnPtr { .. }) => continue,
+            None => crate::types::children(cx.ty.kind(t)),
+        };
+        todo.extend(parts.into_iter().map(|t| (t, span)));
+    }
+    out
+}
+
+fn is_list(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Array(_))
 }
 
 fn is_error(cx: &Ctx, t: TyId) -> bool {
@@ -243,6 +314,20 @@ impl Known<'_, '_> {
         tys.into_iter().any(|t| self.types.has(self.cx, t))
     }
 
+    /// The object type among `tys` that an `any` is converted to, where none of them is or holds a
+    /// dynamic value itself.
+    fn seen_as(&mut self, tys: &FxHashSet<TyId>) -> Option<(TyId, Span)> {
+        let mut found = None;
+        for &t in tys {
+            if self.types.has(self.cx, t) {
+                let &span = self.types.views.get(&t)?;
+                // The same one each time.
+                found = found.filter(|f: &(TyId, Span)| f.0 < t).or(Some((t, span)));
+            }
+        }
+        found
+    }
+
     fn runs(&mut self, hidden: &Hidden, way: (bool, bool, bool)) -> &[DefId] {
         let (cx, unsaid) = (self.cx, &self.unsaid);
         self.ways.entry(way).or_insert_with(|| {
@@ -257,8 +342,8 @@ impl Known<'_, '_> {
 
 /// Which types of a program hold a dynamic value.
 struct Dynamics {
-    /// The object types that an `any` is converted to: a value of one may be any object.
-    views: FxHashSet<TyId>,
+    /// The object types that an `any` is converted to, and where: a value of one may be any object.
+    views: FxHashMap<TyId, Span>,
     held: FxHashMap<TyId, bool>,
 }
 
@@ -277,7 +362,7 @@ impl Dynamics {
     }
 
     fn look(&self, cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-        if cx.dynamic(t).is_some() || self.views.contains(&t) {
+        if cx.dynamic(t).is_some() || self.views.contains_key(&t) {
             return true;
         }
         if !seen.insert(t) {
