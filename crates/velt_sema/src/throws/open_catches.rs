@@ -9,7 +9,8 @@
 //!
 //! So a unit's check that finds such a `catch` is made once more in which it takes the one error type
 //! ([`Ctx::catches_any_error`]), as one around a call through a value does in every program. It is the same for
-//! std and for a package, whose author needn't know of it.
+//! std and for a package, whose author needn't know of it. The rule is of a function: each `catch` in it takes
+//! the one error type, also one around a call that throws nothing.
 
 use rustc_hash::FxHashSet;
 
@@ -88,6 +89,13 @@ impl Ctx<'_> {
             .collect();
         let known = &self.fn_sites.seeds.open_catches;
         self.fn_sites.open = found.into_iter().filter(|d| !known.contains(d)).collect();
+        // Asked for alone: every unit has some, and nothing is wrong with them.
+        if std::env::var_os("VELT_UNITS_SAY").is_some() {
+            for &d in &self.fn_sites.open {
+                let name = &self.fn_info(d).name;
+                crate::units::at::units_say(format_args!("a catch of any error: `{name}`"));
+            }
+        }
         self.unit_sums.typed_throws = typed;
     }
 
