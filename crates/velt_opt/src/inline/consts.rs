@@ -23,7 +23,7 @@ pub(super) fn keeps_nested(
     }
     let ci = callee.0 as usize;
     let has_loop = *(state.has_loop[ci])
-        .get_or_insert_with(|| loop_blocks(&program.funcs[ci]).contains(&true));
+        .get_or_insert_with(|| loop_blocks(&program.funcs[ci].whole()).contains(&true));
     has_loop
         && !(consts.get_or_insert_with(|| Consts::of(&program.funcs[caller.0 as usize])))
             .passed(args)
