@@ -36,12 +36,13 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
-use crate::kept_literals::{self, GpuCode, Reloaded, Version, Versions};
+use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
     signature, Code,
 };
+use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 

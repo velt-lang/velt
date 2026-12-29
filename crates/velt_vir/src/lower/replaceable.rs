@@ -289,23 +289,6 @@ impl<'h> Cx<'h> {
             .is_none_or(|s| s.closures())
     }
 
-    /// Of a call of `callee` with `args` arguments, those that may reach a function value
-    /// (`velt_sema::value_params`).
-    pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
-        let def = self.callees[callee.0 as usize].0;
-        self.value_param_bits_of(def, args)
-    }
-
-    /// [`Self::value_param_bits`] of a call of `def`.
-    pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), |o| {
-            let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program(o)));
-            let params = self.value_params.get_or_insert_with(of);
-            params.of_args(def, args)
-        })
-    }
-
     /// The id of direct callee `def` with type arguments `targs`.
     pub(super) fn callee_id(&mut self, def: DefId, targs: &[TyId]) -> CalleeId {
         let known = self.callee_ids.entry(def).or_default();

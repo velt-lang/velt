@@ -96,11 +96,40 @@ fn numbers_do_not_grow_without_end() {
     assert!(defs(&d) - first < 50, "{first} -> {}", defs(&d));
 }
 
-/// A handler that is the first to write a field: who asked whether one does is lowered again.
+/// A function literal that is the first to write a field, or to assign one: who asked whether code does is lowered
+/// again, in a file no edit is in too.
 #[test]
 fn a_first_write_of_a_field_lowers_those_that_asked() {
-    let named = (HERE, "list.on(() => { shown.last = `${times.n}`; });");
-    few(&saves(&[named, NONE, named, ONE]));
+    let part = "export type Shown = { last: string; rows: number[]; first: number };
+export const shown: Shown = { last: \"a\", rows: [1, 2], first: 0 };
+export function change(n: number): number { shown.first = n; return n; }
+function told(text: string, n: number): string { return `${text} ${n}`; }
+export function tells(s: Shown, f: () => number): string {
+  const rest = s.rows;
+  return told(s.last, f()) + rest[f()] + s.rows[f()];
+}
+";
+    let main = |more: &str| {
+        format!(
+            "import {{ change, shown, tells }} from \"./part\";
+function run(all: (() => void)[]): void {{ for (const f of all) f(); }}
+function main() {{
+  const all: (() => void)[] = [() => {{ change(1); }}];
+  {more}
+  run(all);
+  console.log(tells(shown, () => change(1)), shown.first);
+}}
+"
+        )
+    };
+    let write = "all.push(() => { shown.last = `${shown.first}`; shown.rows = [3, 4]; });";
+    let mut d = Differential::start(&[("main.velt", &main("")), ("part.velt", part)])
+        .expect("the program builds");
+    for more in [write, "", write] {
+        let out = d.reload(&[("main.velt", &main(more))]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+        assert_eq!(d.whole, None, "{more}");
+    }
 }
 
 /// A type that is new is the whole program's to lower. One that is gone keeps its number, which it has again when

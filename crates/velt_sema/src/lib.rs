@@ -174,6 +174,7 @@ mod kept_probe;
 mod kept_reload;
 mod kept_rules;
 mod kept_scans;
+mod kept_versions;
 mod key_groups;
 mod known;
 mod known_classes;
