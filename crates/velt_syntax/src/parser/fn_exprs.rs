@@ -96,7 +96,7 @@ impl<'a> Parser<'a> {
                         generics: type_params,
                         params: typed,
                         ret,
-                        throws,
+                        throws: throws.map(Box::new),
                         is_async,
                         is_unsafe: false,
                         is_decorator: false,
@@ -121,11 +121,11 @@ impl<'a> Parser<'a> {
         }
         self.check_fn_this(this_param, &body, in_object);
         Ok(ExprKind::Arrow {
-            type_params,
-            params,
-            ret,
-            throws,
-            body: ArrowBody::Block(body),
+            type_params: type_params.into(),
+            params: params.into(),
+            ret: ret.map(Box::new),
+            throws: throws.map(Box::new),
+            body: ArrowBody::Block(Box::new(body)),
             is_async,
         })
     }
@@ -242,7 +242,7 @@ fn typed_param(a: &ArrowParam, this_at: &Span) -> Option<Param> {
     Some(Param {
         name: a.name.clone(),
         pattern: a.pattern.clone(),
-        ty,
+        ty: *ty,
         default: a.default.clone(),
         decorators: vec![],
         optional: a.optional,

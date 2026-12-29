@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
         self.cx.ty.overload_first(t)?;
         let index = synth(
             ast::ExprKind::Lit(ast::Lit::Int {
-                value: k as u128,
+                value: velt_common::U128::new(k as u128),
                 suffix: None,
             }),
             span,

@@ -246,7 +246,7 @@ pub fn typed_by_defaults(params: &[ArrowParam]) -> Option<Vec<ArrowParam>> {
             None => known.type_of(d),
         };
         if let Some(t) = found {
-            p.ty = Some(placed(t, d));
+            p.ty = Some(Box::new(placed(t, d)));
             typed.push(i);
         }
     }
@@ -254,7 +254,7 @@ pub fn typed_by_defaults(params: &[ArrowParam]) -> Option<Vec<ArrowParam>> {
         out[i].ty = out[i]
             .ty
             .take()
-            .map(super::param_patterns::applied_in_callee);
+            .map(|t| Box::new(super::param_patterns::applied_in_callee(*t)));
     }
     (!typed.is_empty()).then_some(out)
 }
@@ -270,7 +270,7 @@ impl<'p> Known<'p> {
         for b in before {
             match &b.ty {
                 Some(t) if b.pattern.is_none() && !b.rest => known.params.push((&b.name, t)),
-                _ => known.bind(&b.name, b.pattern.as_ref()),
+                _ => known.bind(&b.name, b.pattern.as_deref()),
             }
         }
         known

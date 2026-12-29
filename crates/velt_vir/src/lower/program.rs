@@ -122,6 +122,8 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            fields_named: None,
+            writes_were: None,
             captured_types: None,
             key_orders: None,
             fn_writes: None,
@@ -387,34 +389,7 @@ impl<'h> Cx<'h> {
     fn in_mode(&mut self, work: Work, mode: super::LkMode) -> Work {
         use super::LkMode as M;
         // Without a lock set every function counts the same way: one version.
-        let fixed = matches!(
-            work,
-            Work::Checked(_)
-                | Work::Read(_)
-                | Work::ReadOwn(_)
-                | Work::ByMode(_)
-                | Work::Deferred(_)
-                | Work::Main
-                | Work::ModuleInit(..)
-                | Work::ModuleSlot(_)
-                | Work::Constant(_)
-                | Work::ModuleDrop
-                | Work::ModuleCopy
-                | Work::StaticsDrop
-                | Work::CExport(_)
-                | Work::CThunk(..)
-                | Work::CTrampoline(..)
-                | Work::CDrain(..)
-                | Work::AddressThunk(..)
-                | Work::ArrayGrow
-                | Work::ArrayTooLong
-                | Work::RcOverflow
-                | Work::ArrayAppend(_)
-                | Work::ArrayOwnerDrop
-                | Work::KeyOrderMove
-                | Work::Oob(_)
-                | Work::UndefinedIndex(..)
-        ) || self.has_one_version(&work);
+        let fixed = work.has_one_mode() || self.has_one_version(&work);
         let work = self.generated_instance(work);
         match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,

@@ -1,6 +1,6 @@
 // vpm: the `package.velt` that goes into a published package. It says what whoever installs the package
 // needs and has: the registry, and nothing of the workspace it is written in. So a member's
-// `"workspace"` is a requirement there, the workspace's `velt`, `registry` and `registries` are its own,
+// `"workspace"` is a requirement there, or its version, the workspace's `velt`, `registry` and `registries` are its own,
 // and `devDependencies` are left out.
 
 import { ArchiveEntry, Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
@@ -60,6 +60,12 @@ export function publishedMember(
       changes.push({ lo: written.span.lo, hi: written.span.hi, text });
     }
   }
+  const version = member.data.get("version");
+  if (version != null && member.inheritsVersion) {
+    const { lo, hi } = version.span;
+    changes.push({ lo, hi, text: stringLiteral(member.manifest.version) });
+  }
+  changes.sort((a, b) => a.lo - b.lo);
   let text = withoutField(apply(member.text, changes), "devDependencies");
   const { toolchain, registry, registries } = workspace.file;
   if (toolchain != null) {

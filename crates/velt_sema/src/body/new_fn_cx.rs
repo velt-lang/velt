@@ -59,6 +59,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             any_callback: None,
             instance_args: Default::default(),
             promise_callback: false,
+            picked_member: false,
             rejection_handler: false,
             literal_slot: None,
             method_this: None,

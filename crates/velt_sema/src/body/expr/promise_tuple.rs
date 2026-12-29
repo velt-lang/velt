@@ -218,7 +218,7 @@ impl FnCx<'_, '_> {
             object: Box::new(tuple.clone()),
             more: vec![],
             index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
-                value: k as u128,
+                value: velt_common::U128::new(k as u128),
                 suffix: None,
             }))),
             optional: false,
@@ -281,7 +281,7 @@ impl FnCx<'_, '_> {
         let item = "<all item>";
         let read = syn(ast::ExprKind::Ident(ident(item)));
         let arrow = syn(ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: vec![ast::ArrowParam {
                 name: ident(item),
                 pattern: None,
@@ -289,7 +289,8 @@ impl FnCx<'_, '_> {
                 default: None,
                 optional: false,
                 rest: false,
-            }],
+            }]
+            .into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(promise_call("resolve", &read))),
@@ -387,13 +388,13 @@ impl FnCx<'_, '_> {
                 // Checked as its own promise type first (no hint of the slot's union).
                 (false, false) => syn(ast::ExprKind::Cast {
                     expr: Box::new(promise_call("resolve", e)),
-                    ty: ast::TypeExpr {
+                    ty: Box::new(ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
                             path: vec![ident("Promise")],
                             args: with_error(named(&value_name(i)), named(&error_name(i))),
                         },
                         span,
-                    },
+                    }),
                 }),
                 // `undefined` for a `Promise<void>`'s value, through the conversion.
                 (_, true) => {
@@ -402,9 +403,9 @@ impl FnCx<'_, '_> {
                         false => promise_call("resolve", e),
                     };
                     let arrow = syn(ast::ExprKind::Arrow {
-                        type_params: vec![],
-                        params: vec![],
-                        ret: Some(named(&value_name(i))),
+                        type_params: vec![].into(),
+                        params: vec![].into(),
+                        ret: Some(Box::new(named(&value_name(i)))),
                         throws: None,
                         body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Lit(
                             ast::Lit::Undefined,
@@ -431,10 +432,10 @@ impl FnCx<'_, '_> {
         };
         let slots = syn(ast::ExprKind::Cast {
             expr: Box::new(syn(ast::ExprKind::Array(converted))),
-            ty: ast::TypeExpr {
+            ty: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Array(Box::new(slot)),
                 span,
-            },
+            }),
         });
         // `Promise.race` and `Promise.any`: the slot type is the result's value.
         let all = call(
@@ -477,7 +478,7 @@ impl FnCx<'_, '_> {
                         object: Box::new(syn(ast::ExprKind::Ident(a.clone()))),
                         more: vec![],
                         index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
-                            value: i as u128,
+                            value: velt_common::U128::new(i as u128),
                             suffix: None,
                         }))),
                         optional: false,
@@ -486,7 +487,7 @@ impl FnCx<'_, '_> {
                         let read = member(syn(ast::ExprKind::Ident(ident("<r>"))), "value");
                         syn(ast::ExprKind::Cast {
                             expr: Box::new(present(i, read)),
-                            ty: named(&value_name(i)),
+                            ty: Box::new(named(&value_name(i))),
                         })
                     });
                     // Each arrow at its own element's span: arrows checked in a remembered
@@ -501,14 +502,14 @@ impl FnCx<'_, '_> {
                     object: Box::new(syn(ast::ExprKind::Ident(a.clone()))),
                     more: vec![],
                     index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
-                        value: i as u128,
+                        value: velt_common::U128::new(i as u128),
                         suffix: None,
                     }))),
                     optional: false,
                 });
                 syn(ast::ExprKind::Cast {
                     expr: Box::new(present(i, read)),
-                    ty: named(&value_name(i)),
+                    ty: Box::new(named(&value_name(i))),
                 })
             })
             .collect();
@@ -529,19 +530,20 @@ impl FnCx<'_, '_> {
             false => union.clone(),
         };
         let unpack = syn(ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: vec![ast::ArrowParam {
                 name: a,
                 pattern: None,
-                ty: Some(ast::TypeExpr {
+                ty: Some(Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Array(Box::new(slot_value)),
                     span,
-                }),
+                })),
                 default: None,
                 optional: false,
                 rest: false,
-            }],
-            ret: Some(tuple),
+            }]
+            .into(),
+            ret: Some(Box::new(tuple)),
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Array(items)))),
             is_async: false,
@@ -635,16 +637,17 @@ fn settled_member(
         els: Box::new(rejected),
     });
     syn(ast::ExprKind::Paren(Box::new(syn(ast::ExprKind::Arrow {
-        type_params: vec![],
+        type_params: vec![].into(),
         params: vec![ast::ArrowParam {
             name: ident("<r>"),
             pattern: None,
-            ty: Some(settled(union.clone())),
+            ty: Some(Box::new(settled(union.clone()))),
             default: None,
             optional: false,
             rest: false,
-        }],
-        ret: Some(settled(named(value_name))),
+        }]
+        .into(),
+        ret: Some(Box::new(settled(named(value_name)))),
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(body)),
         is_async: false,

@@ -31,7 +31,7 @@ impl<'a> Walker<'a> {
                 throws,
                 body,
                 ..
-            } => self.arrow(params, [ret.as_ref(), throws.as_ref()], body),
+            } => self.arrow(params, [ret.as_deref(), throws.as_deref()], body),
             ast::ExprKind::Function(f) => self.function(&f.sig, Some(&f.body)),
             ast::ExprKind::Object(props) => self.props(props),
             ast::ExprKind::StructLit { name, props } => {
@@ -122,10 +122,10 @@ impl<'a> Walker<'a> {
     ) {
         self.scoped(|w| {
             for p in params {
-                w.opt_ty(p.ty.as_ref());
+                w.opt_ty(p.ty.as_deref());
                 let detail = signature::arrow_param(w.analysis, p);
                 let ty =
-                    p.ty.as_ref()
+                    p.ty.as_deref()
                         .and_then(crate::index::type_name)
                         .map(String::from);
                 match &p.pattern {

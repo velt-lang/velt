@@ -77,15 +77,15 @@ impl Take {
         ty: Option<ast::TypeExpr>,
         init: Expr,
     ) -> ast::Stmt {
-        self.syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
-            ty,
+            ty: ty.map(Box::new),
             init: Some(init),
             span: self.syn.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     fn assign(&self, target: Expr, value: Expr) -> ast::Stmt {
@@ -121,8 +121,8 @@ impl Take {
             s.stmt(ast::StmtKind::Throw(s.name(&e))),
         ]);
         out.push(s.stmt(ast::StmtKind::Try {
-            body: s.block(body),
-            catch: Some((Some(s.ident_pat(&e)), handler)),
+            body: Box::new(s.block(body)),
+            catch: Some((Some(Box::new(s.ident_pat(&e))), handler)),
             finally: None,
         }));
         out.push(s.expr_stmt(s.method(s.name(take), "close", vec![])));
@@ -279,7 +279,7 @@ impl FnCx<'_, '_> {
                     let s = &t.syn;
                     let next = s.expr_stmt(s.method(s.name(take), "next", vec![]));
                     out.push(s.stmt(ast::StmtKind::If {
-                        cond: s.member(s.name(take), "gen"),
+                        cond: Box::new(s.member(s.name(take), "gen")),
                         then: s.block(vec![next]),
                         els: None,
                     }));
