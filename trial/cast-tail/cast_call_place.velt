@@ -1,0 +1,38 @@
+// A failed assertion takes its place from the cast, even when called and caught elsewhere.
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  constructor(public side: number) {}
+  area(): number { return this.side * this.side; }
+}
+
+class Circle implements Shape {
+  constructor(public radius: number) {}
+  area(): number { return this.radius * this.radius * 3; }
+}
+
+function take(s: Shape): Shape {
+  console.log("take", s.area());
+  return s;
+}
+
+function after(): number {
+  console.log("after");
+  return 1;
+}
+
+function side(s: Shape): number {
+  return (take(s) as Square).side + after();
+}
+
+function main() {
+  console.log(side(new Square(4)));
+  try {
+    console.log(side(new Circle(2)));
+  } catch {
+    console.log("caught");
+  }
+  console.log(side(new Circle(5)));
+}
