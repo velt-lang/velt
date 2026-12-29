@@ -19,7 +19,7 @@ use crate::lower::operand::proj;
 use crate::lower::{cint, record, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
-/// The glue of a conversion that such a view stands in for: how it fails.
+/// The glue of a conversion that a part of it stands in for: how it fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Walk {
     Stops,
@@ -28,6 +28,14 @@ pub(crate) enum Walk {
     TryKept,
     TryWritten,
     TryLazy,
+}
+
+/// The part of a conversion that has a glue of its own: a view that looks through its object, or the
+/// object built from another's members (any_object_fill.rs), of each member of a wide union.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConvertedBy {
+    Walk,
+    Fill,
 }
 
 impl Walk {
@@ -53,12 +61,12 @@ impl Walk {
 
     pub(in crate::lower) fn name(self) -> &'static str {
         match self {
-            Walk::Stops => "anywalk",
-            Walk::StopsKept => "anywalkkept",
-            Walk::Try => "anywalktry",
-            Walk::TryKept => "anywalktrykept",
-            Walk::TryWritten => "anywalktrywritten",
-            Walk::TryLazy => "anywalktrylazy",
+            Walk::Stops => "",
+            Walk::StopsKept => "kept",
+            Walk::Try => "try",
+            Walk::TryKept => "trykept",
+            Walk::TryWritten => "trywritten",
+            Walk::TryLazy => "trylazy",
         }
     }
 }
@@ -193,25 +201,48 @@ impl FnLower<'_, '_> {
 
     /// [`Self::any_view`] by the glue that looks through the object.
     fn walked_view(&mut self, p: &Place, core: TyId, val: &Place, made: BlockId) {
-        self.cast_fail.walk_call = true;
-        self.any_unbox_rest_glue(p, core, val, made);
-        self.cast_fail.walk_call = false;
+        self.converted_by(ConvertedBy::Walk, p, core, val, made);
     }
 
-    /// The glue `of`, or what it is for such a view where that is what is converted.
+    /// The object the `any` at `p` (owned) holds as a `ty` into `out` and on to `done`, by the glue of
+    /// `part`.
+    pub(in crate::lower) fn converted_by(
+        &mut self,
+        part: ConvertedBy,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
+        self.cast_fail.part_call = Some(part);
+        self.any_unbox_rest_glue(p, ty, out, done);
+        self.cast_fail.part_call = None;
+    }
+
+    /// The glue `of`, or what it is for the part of it that is asked for.
     pub(in crate::lower) fn unbox_glue(&mut self, of: Glue) -> Glue {
-        match std::mem::take(&mut self.cast_fail.walk_call) {
-            true => (Walk::ALL.into_iter().find(|w| w.glue() == of)).map_or(of, Glue::AnyWalk),
-            false => of,
+        let walk = Walk::ALL.into_iter().find(|w| w.glue() == of);
+        match (self.cast_fail.part_call.take(), walk) {
+            (Some(ConvertedBy::Walk), Some(w)) => Glue::AnyWalk(w),
+            (Some(ConvertedBy::Fill), Some(w)) => Glue::AnyFill(w),
+            _ => of,
         }
     }
 
-    /// The body of `Glue::AnyWalk`: that of the glue it stands in for, with
-    /// [`Self::any_view_walked`] for the conversion.
-    pub(in crate::lower) fn any_walk_body(&mut self, args: &[vir::Local], of: Walk, ty: TyId) {
+    /// The body of `Glue::AnyWalk` and `AnyFill`: that of the glue it stands in for, with its part
+    /// for the conversion.
+    pub(in crate::lower) fn any_part_body(
+        &mut self,
+        args: &[vir::Local],
+        (glue, of): (Glue, Walk),
+        ty: TyId,
+    ) {
         self.keeps_members = matches!(of, Walk::StopsKept | Walk::TryKept | Walk::TryWritten);
         self.cast_fail.written = matches!(of, Walk::TryWritten | Walk::TryLazy);
-        self.cast_fail.walks = true;
+        self.cast_fail.part = Some(match glue {
+            Glue::AnyFill(_) => ConvertedBy::Fill,
+            _ => ConvertedBy::Walk,
+        });
         match of {
             Walk::Stops | Walk::StopsKept => {
                 self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);

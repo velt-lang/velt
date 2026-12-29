@@ -152,8 +152,15 @@ impl Ctx<'_> {
         let mut widened = more_than(&assumed.widened, unfit);
         self.keep_literal_names(&mut widened);
         let roomier = !widened.is_empty();
+        let tests = more_than(&assumed.view_tests, self.object_impls.views.tests.clone());
+        grow(&mut assumed.view_tests, tests);
         let tests = self.tested_writes();
-        let tests = more_than(&assumed.view_tests, tests);
+        let mut tests = more_than(&assumed.view_tests, tests);
+        if !self.object_impls.views.tests.is_empty() {
+            // (std's part of such a write is there.)
+            grow(&mut assumed.view_tests, tests.clone());
+            self.take_tests(std::mem::take(&mut tests));
+        }
         if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() && !roomier {
             classes = early::take_unasked(self, assumed, classes);
         }

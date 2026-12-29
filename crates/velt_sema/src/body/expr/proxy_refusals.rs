@@ -100,32 +100,43 @@ impl FnCx<'_, '_> {
     /// The write `at` to field `prop` of a value of object type `t` throws the `TypeError` of a value an
     /// object that `t` is a view of can't hold, where some object can't (`Views::tests`).
     pub(super) fn tested_write_src(&mut self, t: TyId, prop: &ast::Ident, at: Span) {
-        if self.cx.object_impls.views.tests.is_empty() {
+        // Where nothing is converted to an object type no view is made.
+        if self.cx.scopes[self.module].is_std || self.cx.any.is_none() {
             return;
         }
         let key = self.cx.tested_key(t, &prop.name);
         let leaves = self.f.catch_depth == 0;
-        if !self.cx.object_impls.views.tests.contains(&key)
-            || self.cx.scopes[self.module].is_std
-            || leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here())
-        {
+        if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
             return;
         }
-        if let Some(te) = self.counted_type_error() {
-            if self.count_refusal(te, leaves, at) {
-                self.cx.fn_sites.proxy_fields = true;
+        let Some(te) = self.counted_type_error() else {
+            return;
+        };
+        if !self.cx.object_impls.views.tests.contains(&key) {
+            // It may turn out to be one (`Ctx::take_tests`).
+            if !self.clause_excludes(te, leaves) {
+                self.cx.object_impls.views.untested.push((key, at));
             }
+            return;
         }
+        if self.count_refusal(te, leaves, at) {
+            self.cx.fn_sites.proxy_fields = true;
+        }
+    }
+
+    /// Does the function's `throws` clause name other errors than `te`? (`leaves`: outside a `try` with a
+    /// `catch`.) What is refused then stays a fault there.
+    fn clause_excludes(&mut self, te: TyId, leaves: bool) -> bool {
+        (self.body_def.filter(|_| leaves && self.outer.is_empty()))
+            .and_then(|d| self.cx.fn_info(d).declared_throws)
+            .filter(|t| !t.from_body)
+            .is_some_and(|c| self.cx.error_outside(c.ty, Some(te)).is_some())
     }
 
     /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
     /// `catch` in its function); whether it was.
     fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
-        // A `throws` clause that names other errors: the refusal stays a fault there.
-        let clause = (self.body_def.filter(|_| leaves && self.outer.is_empty()))
-            .and_then(|d| self.cx.fn_info(d).declared_throws)
-            .filter(|t| !t.from_body);
-        if clause.is_some_and(|c| self.cx.error_outside(c.ty, Some(te)).is_some()) {
+        if self.clause_excludes(te, leaves) {
             return false;
         }
         let list = self.f.tries.last().unwrap_or(&self.f.uncaught);

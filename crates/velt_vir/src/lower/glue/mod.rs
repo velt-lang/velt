@@ -105,7 +105,6 @@ pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use velt_sema::hir::TyId;
 
 use super::any_number::Numeric;
-use super::any_view::walk::Walk;
 use super::array_view::ViewPart;
 use super::{Cx, FnLower};
 use crate::vir::{self, Function, Operand, Place, Proj, Ty};
@@ -304,8 +303,9 @@ pub(crate) enum Glue {
     AnyUnboxTryWritten,
     /// `AnyUnboxTry` where the error leaves the caller: a view is as in `AnyUnboxTryWritten`.
     AnyUnboxTryLazy,
-    /// As the glue it stands in for: a view that looks through its object (any_view/walk.rs).
-    AnyWalk(Walk),
+    /// As the glue it stands in for, one part of the conversion (any_view/walk.rs).
+    AnyWalk(super::any_view::walk::Walk),
+    AnyFill(super::any_view::walk::Walk),
     /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
     /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
     AnyElements,
@@ -459,7 +459,8 @@ impl Glue {
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
             Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
-            Glue::AnyWalk(of) => of.name(),
+            Glue::AnyWalk(_) => "anywalk",
+            Glue::AnyFill(_) => "anyfill",
             Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
@@ -580,7 +581,7 @@ impl Glue {
             | Glue::AnyUnboxTryKept
             | Glue::AnyUnboxTryWritten
             | Glue::AnyUnboxTryLazy => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
-            Glue::AnyWalk(of) => of.glue().sig(),
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => of.glue().sig(),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
@@ -731,7 +732,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     matches!(g, Glue::AnyUnboxTryWritten | Glue::AnyUnboxTryLazy);
                 lw.any_unbox_try_body(&args, ty)
             }
-            Glue::AnyWalk(of) => lw.any_walk_body(&args, of, ty),
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => lw.any_part_body(&args, (g, of), ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
@@ -756,7 +757,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.glue_from_any_body(args[0], args[1], (ty, g))
             }
         }
-        let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
+        let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
         // A tracked class's object drop that reaches its own class through its fields' types is
         // out of line too: the drop glue of the array of its children then inlines into the
         // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)

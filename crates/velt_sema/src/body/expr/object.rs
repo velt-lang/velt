@@ -437,6 +437,9 @@ impl FnCx<'_, '_> {
         // type after erasure, and its literals' orders must not decide this one's (#1593).
         self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.cx.object_impls.views.made.push(ty);
+        }
         let kind = H::AdtLit {
             def,
             type_args,

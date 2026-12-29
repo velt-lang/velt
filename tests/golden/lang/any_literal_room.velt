@@ -1,0 +1,14 @@
+// A property of a literal has room for what the program writes there through another type, wherever the
+// literal is made as an `any`: in an array, within another, given to a generic function, by a function.
+type Wide = { u: number | string; k: number };
+function hold<T>(v: T): any { return v; }
+function made(n: number): any { return { u: n, k: 0, more: 1 }; }
+function widen(v: any, s: string): void { const w = v as Wide; w.u = s; w.k = 1; }
+const list: any = [{ u: 1, k: 0, more: 1 }, { u: 2, k: 0, more: 1 }];
+widen(list[1], "array"); console.log(list[0].u, list[1].u, list[1].k);
+const outer: any = { in: { u: 1, k: 0, more: 1 } };
+widen(outer.in, "within"); console.log(outer.in.u, outer.in.k);
+const f = made(3); widen(f, "function"); console.log(f.u, f.k);
+const g = hold<any>({ u: 1, k: 0, more: 1 }); widen(g, "generic any"); console.log(g.u, g.k);
+const args: any[] = []; args.push({ u: 1, k: 0, more: 1 }); widen(args[0], "pushed"); console.log(args[0].u, args[0].k);
+const cond: any = list.length > 5 ? null : { u: 1, k: 0, more: 1 }; widen(cond, "chosen"); console.log(cond.u, cond.k);

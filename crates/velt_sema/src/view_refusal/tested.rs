@@ -132,12 +132,14 @@ impl Tested {
 }
 
 impl Tested {
-    /// The names of the fields of accepted pairs that a write names which the object, a plain one, can't
-    /// hold. Not a union's tag, by whose literals its members are told.
+    /// The names of the fields of accepted pairs that a write names which the object can't hold: one that a
+    /// literal makes as an `any`, which is given room for it. Not a union's tag, by whose literals its
+    /// members are told.
     pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
+        let made: FxHashSet<TyId> = cx.object_impls.views.made.iter().copied().collect();
         let mut out = vec![];
         for (from, name) in &self.unfit {
-            let plain = cx.view_object(*from) && !cx.view_class(*from) && !cx.literal_struct(*from);
+            let plain = made.contains(from) && !cx.literal_struct(*from);
             if plain && !self.tags.contains(name) && !out.contains(name) {
                 out.push(name.clone());
             }

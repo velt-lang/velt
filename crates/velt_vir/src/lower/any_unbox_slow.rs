@@ -33,6 +33,7 @@ mod union_record_view;
 
 use velt_sema::hir::{TyId, TyKind};
 
+use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
@@ -40,6 +41,14 @@ use super::{FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl Glue {
+    /// What a glue for a part of a conversion has in its name for how it fails.
+    pub(super) fn kind(self) -> &'static str {
+        match self {
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => of.name(),
+            _ => "",
+        }
+    }
+
     /// Does a failure of this conversion return to the caller, rather than stop?
     pub(super) fn fails_to_caller(self) -> bool {
         matches!(
@@ -49,6 +58,7 @@ impl Glue {
                 | Glue::AnyUnboxTryWritten
                 | Glue::AnyUnboxTryLazy
                 | Glue::AnyWalk(_)
+                | Glue::AnyFill(_)
                 | Glue::AnyElements
         )
     }
@@ -408,8 +418,14 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        if std::mem::take(&mut self.cast_fail.walks) {
-            return self.any_view_walked(p, from, ty, out, done);
+        match self.cast_fail.part.take() {
+            Some(ConvertedBy::Walk) => return self.any_view_walked(p, from, ty, out, done),
+            Some(ConvertedBy::Fill) => {
+                self.any_object_fill(p, (from, None), ty, out, done);
+                // (Called for an object alone.)
+                return self.terminate(Terminator::Unreachable);
+            }
+            None => {}
         }
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if self.cx.is_union(ty) {
