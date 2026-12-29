@@ -17,6 +17,7 @@ tests/difftest/run.sh gen 42                             # print the program for
 tests/difftest/run.sh shrink path/to/failing.velt        # minimize a failing program
 tests/difftest/run.sh fuzz --wild --seeds 0..1000        # backends against each other (below)
 tests/difftest/run.sh fuzz --std --seeds 0..500          # std modules against Node (below)
+tests/difftest/run.sh fuzz --casts --seeds 0..500        # an object with two names (below)
 ```
 
 `run.ps1` is the PowerShell twin. Options: `--modes debug,release,release-cl`, `-j <n>`,
@@ -41,6 +42,13 @@ family), `std/encoding` (Base64, hex, UTF-8 strict/lossy), `std/crypto` (SHA-256
 flags × `test`/`exec`/`matchAll`/`replace`/`split`) and `std/datetime` (epoch values,
 rolled-over fields, ISO parsing, format patterns, calendar arithmetic, durations) — one
 statement per line, each in its own `try`. Node runs them through `shims/std/**/*.ts` (below).
+
+**Casts mode.** `--casts` generates small programs that make an object as an `any`, convert it to a type
+at one of fifteen places (a cast, an assignment, a field, an array's element, a type parameter, …) and write
+to it through either name, printing both after each write. In Node both names are one object. `velt`
+shares it too, or stops with a `TypeError` where the type can't stand for the object: that counts as
+`stopped`, after the output Node has, and a run in which more than 30 % of the programs stop fails. A
+write the other name doesn't show is a mismatch.
 
 Verdicts:
 
