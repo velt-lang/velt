@@ -1,0 +1,3 @@
+true Cannot add property zz: an object of a fixed shape gets no new properties through `any` (#924)
+Cannot add property other: an object of a fixed shape gets no new properties through `any` (#924)
+2

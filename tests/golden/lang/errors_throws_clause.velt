@@ -100,12 +100,12 @@ function main() {
   }
   try {
     console.log(new Account(-5).balance);
-  } catch (e) {
+  } catch (e: any) {
     console.log("account:", e.value);
   }
   try {
     console.log(isEven(4), isOdd(7), isEven(-3));
-  } catch (e) {
+  } catch (e: any) {
     console.log("parity:", e.value);
   }
   const half = (n: i64): i64 throws RangeError => {
@@ -116,7 +116,7 @@ function main() {
   };
   try {
     console.log(run(() => 21), run(() => half(8)), run(() => half(3)));
-  } catch (e) {
+  } catch (e: any) {
     console.log("run:", e.value);
   }
 }

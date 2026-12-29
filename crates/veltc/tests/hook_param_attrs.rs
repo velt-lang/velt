@@ -522,11 +522,15 @@ fn params_function_values_only_read_stay_readonly() {
 
 #[test]
 fn params_of_classes_without_hooks_stay_readonly() {
-    // The same conversions of a class without a hook: nothing the program declares can run.
+    // The same conversions of a class without a hook: nothing the program declares can run. (The
+    // last parameter is where the result goes.)
     let src = program("", "name(): string", "\"n\"", "return `${q}`.length;");
     let v = vir("no_hook", &src);
     let keeps = params(&v, "keeps", "");
-    assert!(keeps.iter().all(|p| p.contains("readonly")), "{keeps:?}");
+    assert!(
+        keeps[..2].iter().all(|p| p.contains("readonly")),
+        "{keeps:?}"
+    );
 }
 
 #[test]
@@ -536,7 +540,10 @@ fn params_of_classes_whose_hook_writes_nothing_stay_readonly() {
         .replace("this.c = this.xs[0]; ", "");
     let v = vir("hook_reads", &src);
     let keeps = params(&v, "keeps", "");
-    assert!(keeps.iter().all(|p| p.contains("readonly")), "{keeps:?}");
+    assert!(
+        keeps[..2].iter().all(|p| p.contains("readonly")),
+        "{keeps:?}"
+    );
 }
 
 #[test]

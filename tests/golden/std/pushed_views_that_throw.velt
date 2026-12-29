@@ -1,0 +1,53 @@
+// An array put into a typed one through `any` may be a proxy, which no conversion in the program
+// says: an error of its trap goes to the nearest handler, as it does for one that is converted.
+
+let refuses = false;
+
+function guarded(of: any): any {
+  return new Proxy(of, {
+    get(target: any, key: any): any {
+      if (refuses) {
+        throw new RangeError("no read");
+      }
+      return target[key];
+    },
+  });
+}
+
+function first(xs: string[]): string {
+  return xs[0];
+}
+
+function total(xs: number[]): number {
+  let sum = 0;
+  for (const x of xs) {
+    sum += x;
+  }
+  return sum;
+}
+
+const lines: string[][] = [["own"]];
+const rows: any = lines;
+rows.push(guarded(["pushed"]));
+rows.unshift(guarded(["before"]));
+const counts: number[][] = [[1, 2]];
+const sums: any = counts;
+sums.push(guarded([3, 4]));
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("own", () => first(lines[1]));
+  tried("pushed", () => first(lines[2]));
+  tried("before", () => first(lines[0]));
+  tried("names", () => lines.map(first).join());
+  tried("own sum", () => total(counts[0]));
+  tried("pushed sum", () => total(counts[1]));
+}

@@ -1,0 +1,43 @@
+// What the `toJSON` of a value given to `Response.json` throws reaches the caller's `catch`
+// (#7450): from the value's own, a nested value's, and a getter one reads. Prints what Node prints.
+
+class Refuses {
+  toJSON(): string {
+    throw new Error("no text");
+  }
+}
+
+class Row {
+  id: number;
+  cell: Refuses = new Refuses();
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Late {
+  get when(): string {
+    throw new RangeError("too late");
+  }
+  toJSON(): { when: string } {
+    return { when: this.when };
+  }
+}
+
+async function text(make: () => Response): Promise<string> {
+  try {
+    const r = make();
+    return await r.text();
+  } catch (e) {
+    return e instanceof Error ? `${e.name}: ${e.message}` : "other";
+  }
+}
+
+async function main() {
+  console.log(await text(() => Response.json(new Refuses())));
+  console.log(await text(() => Response.json([new Row(1)])));
+  console.log(await text(() => Response.json(new Late(), { status: 201 })));
+  console.log(await text(() => Response.json({ ok: 1 })));
+}
+
+await main();

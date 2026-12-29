@@ -461,7 +461,7 @@ impl FnLower<'_, '_> {
         let ([array, at], [ty, _]) = (args, &x.params[..]) else {
             return None;
         };
-        if !fits || !self.cx.array_view(*ty) || !self.view_called(*ty) {
+        if !fits || !self.cx.array_view(*ty) || !self.view_called(ViewPart::Whole, *ty) {
             return None;
         }
         // The index may replace the array where it is read from: the test is of the one read first.

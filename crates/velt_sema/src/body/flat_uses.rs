@@ -239,6 +239,12 @@ impl FnCx<'_, '_> {
         };
     }
 
+    /// Notes a `typeof` test of a `t`: with a union as a member (`Or<string | number, boolean>`)
+    /// it asks for the tag of that member as a whole.
+    pub(crate) fn note_typeof_of(&mut self, t: TyId, span: Span) {
+        self.flat.typeofs |= self.written_out(t, span).is_some();
+    }
+
     /// [`Self::flat_type`] of what is written for a `t`, in a body that needs it.
     pub(crate) fn flat_expected(&mut self, t: TyId, span: Span) -> Option<TyId> {
         let flat = self.flat_type(t, span)?;

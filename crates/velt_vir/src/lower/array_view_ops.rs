@@ -21,7 +21,7 @@ use super::{cint, ice, unit, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The stable sort every `sort(cmp)` runs (std/lang/sort/stable.velt).
-const STABLE_SORT: &str = velt_common::std_item!(lang_sort_stable, "stableSort");
+pub(super) const STABLE_SORT: &str = velt_common::std_item!(lang_sort_stable, "stableSort");
 
 impl FnLower<'_, '_> {
     /// The array intrinsic `i` on the array of the view type `aty` whose box pointer `bxp`
@@ -126,7 +126,7 @@ impl FnLower<'_, '_> {
         let n = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(n));
         self.assign(out.clone(), Rvalue::Use(n.clone()));
-        if self.view_called(t) {
+        if self.view_called(ViewPart::Len, t) {
             let join = self.new_block();
             self.view_asked(&hdr, join);
             // Through an array header's length field (below).

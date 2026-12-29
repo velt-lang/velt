@@ -1,0 +1,193 @@
+// A function that returns nothing gives its error back to whoever calls it, however it is called:
+// by its name, through a function value, a closure, an interface, an override, from std (`forEach`,
+// `sort`, `map`), handed on, in a loop, past a `finally` and in an async function (#7066).
+class Refused extends Error {
+  code: number;
+  constructor(code: number) {
+    super(`refused ${code}`);
+    this.name = "Refused";
+    this.code = code;
+  }
+}
+
+const log: string[] = [];
+
+function check(n: number): void {
+  if (n > 2) {
+    throw new Refused(n);
+  }
+  log.push(`ok ${n}`);
+}
+
+/** Hands on what `check` gives. */
+function hand(n: number): void {
+  check(n);
+}
+
+function twice(n: number): void {
+  check(n);
+  check(n + 1);
+}
+
+function held(n: number): void {
+  try {
+    check(n);
+  } finally {
+    log.push(`left ${n}`);
+  }
+}
+
+/** The `finally` throws another error, or none and returns. */
+function replaced(n: number, how: number): void {
+  try {
+    check(n);
+  } finally {
+    if (how === 1) {
+      check(n + 10);
+    }
+    if (how === 2) {
+      return;
+    }
+  }
+}
+
+function again(n: number): void {
+  try {
+    check(n);
+  } catch (e) {
+    log.push(`caught ${(e as Error).message}`);
+    throw e;
+  }
+}
+
+interface Sink {
+  take(n: number): void;
+}
+
+class Plain implements Sink {
+  take(n: number): void {
+    log.push(`plain ${n}`);
+  }
+}
+
+class Strict extends Plain {
+  override take(n: number): void {
+    super.take(n);
+    check(n);
+  }
+}
+
+class Never extends Plain {
+  override take(_n: number): void {
+    throw new RangeError("never");
+  }
+}
+
+function tell(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "fine", log.splice(0).join(", "));
+  } catch (e) {
+    const more = e instanceof Refused ? ` ${e.code}` : "";
+    console.log(what, String(e) + more, log.splice(0).join(", "));
+  }
+}
+
+function apply(f: (n: number) => void, n: number): void {
+  f(n);
+}
+
+function over(limit: number): (n: number) => void {
+  return (n: number) => {
+    if (n > limit) {
+      throw new Refused(n * 100);
+    }
+    log.push(`under ${limit}`);
+  };
+}
+
+for (const n of [1, 2, 3]) {
+  tell(`check ${n}`, () => check(n));
+  tell(`hand ${n}`, () => hand(n));
+  tell(`twice ${n}`, () => twice(n));
+  tell(`held ${n}`, () => held(n));
+  tell(`again ${n}`, () => again(n));
+  for (const how of [0, 1, 2]) {
+    tell(`replaced ${n} ${how}`, () => replaced(n, how));
+  }
+  tell(`value ${n}`, () => apply(check, n));
+  tell(`chosen ${n}`, () => (n % 2 === 0 ? check : hand)(n));
+  tell(`closure ${n}`, () => apply(over(1), n));
+  const sinks: Sink[] = [new Plain(), new Strict(), new Never()];
+  for (let i = 0; i < sinks.length; i++) {
+    tell(`sink ${i} ${n}`, () => sinks[i].take(n));
+  }
+  tell(`forEach ${n}`, () => [0, n, 1].forEach(check));
+  tell(`sort ${n}`, () => {
+    const xs = [3, n, 1];
+    xs.sort((a, b) => {
+      check(Math.min(a, b));
+      return a - b;
+    });
+    // (How often a sort compares is its own affair.)
+    log.length = 0;
+    log.push(xs.join(" "));
+  });
+  tell(`any ${n}`, () => {
+    const f: any = check;
+    f(n);
+  });
+}
+
+// Many calls whose errors aren't caught by the function, with values held over all of them.
+function run(xs: number[], end: number): number {
+  let sum = 0;
+  let last = -1;
+  for (let i = 0; i < end; i++) {
+    check(xs[i] - 5);
+    sum += xs[i] * (i + 1);
+    hand(xs[i] - 6);
+    last = i;
+  }
+  return sum * 10 + last;
+}
+tell("run", () => console.log(run([1, 2, 3, 4], 4)));
+tell("run", () => console.log(run([1, 2, 30, 4], 4)));
+
+// An index into a list that is a view of another, whose trap throws.
+const target: any = [1, 2, 3];
+let refuse = false;
+const seen: any = new Proxy(target, {
+  get(t: any, k: string | symbol): any {
+    if (refuse && k === "1") {
+      throw new RangeError("trap");
+    }
+    return t[k];
+  },
+});
+const view = seen as number[];
+function total(xs: number[]): number {
+  let sum = 0;
+  for (let i = 0; i < xs.length; i++) {
+    sum += xs[i];
+  }
+  return sum;
+}
+tell("view", () => console.log(total(view)));
+refuse = true;
+tell("view", () => console.log(total(view)));
+tell("list", () => console.log(total([4, 5])));
+
+async function later(n: number): Promise<void> {
+  await Promise.resolve();
+  check(n);
+  held(n + 1);
+}
+for (const n of [1, 2, 3]) {
+  try {
+    await later(n);
+    console.log("later", "fine", log.splice(0).join(", "));
+  } catch (e) {
+    console.log("later", String(e), log.splice(0).join(", "));
+  }
+}

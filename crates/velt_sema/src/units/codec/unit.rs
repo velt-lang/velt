@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xe4";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xe8";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -135,13 +135,15 @@ unit_fields! {
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
-        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
+        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, tested_reads,
+        hidden_throws,
+        type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
         // What the bodies of the unit's packages noted that a check matches with the program's own
         // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.
         ctor_this_calls, param_field_writes, any_generator_casts, protected_names, method_filled,
-        union_written, write_refusals, refusals_caught, kept_lists, whole,
+        union_written, write_refusals, refusals_caught, refusal_and_catch, kept_lists, whole,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],
@@ -158,6 +160,8 @@ unit_fields! {
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         never_call_memo, open_unions,
         missing_hooks,
+        // Of the bodies checked in this check; a later one asks the unit's facts.
+        locks_held,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
@@ -187,7 +191,7 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, source_facts, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, local_async, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -205,11 +209,10 @@ unit_fields! {
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
-        checking, ret_checks, overridden,
+        checking, ret_checks,
         moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding,
-        any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
-        any_endings, held_errors,
-        param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
+        any_calls_off_at, own_catches, returns_caught, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
+        param_proxy_targets, deferred_arguments, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
@@ -291,6 +294,12 @@ mod fresh {
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
+    impl Fresh for crate::ts_protocol::DeferredArguments {
+        fn shape(&self) -> String {
+            let (r, t) = (self.ts_returns.len(), self.return_types.len());
+            format!("{r} {t} {}", self.errors.len())
         }
     }
     impl Fresh for crate::body::expr::jsx::Runtimes {
@@ -659,6 +668,7 @@ impl Opened {
         if !done {
             return None;
         }
+        crate::any::give_one_error(&mut cx);
         cx.freeze_defs();
         Some(cx)
     }

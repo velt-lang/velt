@@ -42,6 +42,11 @@ fn options_for<'a>(
 /// middle of a check is refused, for the analysis to load it up front and check again.
 pub(super) struct RealLoader(pub(super) PathBuf);
 
+/// The real loader over the repository's std, for a program with an `Error` in it.
+pub(super) fn real_loader() -> impl ProgramLoader {
+    RealLoader(real_std())
+}
+
 impl ProgramLoader for RealLoader {
     fn load(
         &self,

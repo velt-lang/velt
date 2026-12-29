@@ -73,14 +73,14 @@ async function main(): Promise<i32> {
       const r = await exec(name, [injecting]);
       got = `ran ${r.stdout.trim()}`;
     } catch (e) {
-      got = e.code;
+      got = (e as any).code;
     }
     let gotSync = "";
     try {
       const r = execSync(name, [injecting]);
       gotSync = `ran ${r.stdout.trim()}`;
     } catch (e) {
-      gotSync = e.code;
+      gotSync = (e as any).code;
     }
     console.log(`${JSON.stringify(name)} ${got} ${gotSync}`);
   }
@@ -89,7 +89,7 @@ async function main(): Promise<i32> {
       const r = await exec(name, [injecting], { env: path, cwd: "C:\\" });
       console.log(`PATH ${JSON.stringify(name)} ran ${r.stdout.trim()}`);
     } catch (e) {
-      console.log(`PATH ${JSON.stringify(name)} ${e.code}`);
+      console.log(`PATH ${JSON.stringify(name)} ${(e as any).code}`);
     }
   }
   return 0;

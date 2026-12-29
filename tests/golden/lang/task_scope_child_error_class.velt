@@ -1,0 +1,59 @@
+// The first error of a task scope is the thrown one: its class, its fields, and a value that is no
+// error as it was thrown (a child runs in another task, and may still hold its own).
+import { taskScope } from "velt/task";
+
+class Failed extends Error {
+  constructor(readonly n: number, readonly list: string[]) {
+    super("failed " + n);
+  }
+}
+
+async function child(n: number): Promise<number> {
+  await yieldNow();
+  if (n > 1) {
+    throw new Failed(n, ["a", "b"]);
+  }
+  return n;
+}
+
+async function main() {
+  for (const n of [1, 2]) {
+    try {
+      console.log(
+        await taskScope(async (scope) => {
+          const h = scope.spawn(child(n));
+          return (await h) * 10;
+        }),
+      );
+    } catch (e) {
+      console.log(e instanceof Failed, e.message, e instanceof Failed ? e.list.length : 0);
+    }
+  }
+  try {
+    await taskScope(async (scope) => {
+      scope
+        .spawn(
+          (async () => {
+            throw new Error("child");
+          })(),
+        )
+        .catch(() => {});
+      return 1;
+    });
+  } catch (e) {
+    console.log(e.message);
+  }
+  try {
+    await taskScope(async (scope) => {
+      const s: any = "text";
+      if (s) {
+        throw s;
+      }
+      return 1;
+    });
+  } catch (e: unknown) {
+    console.log(e);
+  }
+}
+
+main();

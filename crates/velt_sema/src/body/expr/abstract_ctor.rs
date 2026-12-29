@@ -18,8 +18,7 @@ impl FnCx<'_, '_> {
         setter: bool,
         span: Span,
     ) {
-        let is_this = matches!(obj.kind, H::Local(l, _) if self.local_kind(l) == LocalKind::This);
-        if self.f.kind != FnKind::Ctor || !is_this {
+        if !self.is_new_this(obj) {
             return;
         }
         let def = match self.resolve_method(obj.ty, &member_key(name, setter)) {
@@ -38,5 +37,12 @@ impl FnCx<'_, '_> {
             format!("abstract property `{name}` of `{class}` cannot be used in its constructor (TypeScript's TS2715)"),
             span,
         );
+    }
+
+    /// Is `obj` the `this` of the constructor being checked: a new object, which no proxy stands in
+    /// for?
+    pub(super) fn is_new_this(&self, obj: &hir::Expr) -> bool {
+        let is_this = matches!(obj.kind, H::Local(l, _) if self.local_kind(l) == LocalKind::This);
+        self.f.kind == FnKind::Ctor && is_this
     }
 }

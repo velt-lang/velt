@@ -86,6 +86,33 @@ function replaceCalling(s: string, p: any, f: any): string {
   return out + s.slice(last);
 }
 
+/**
+ * `s` with the first `from` in it, or `all`, replaced by what `w` gives. No function of std's own
+ * that throws what `w` does: one would be a value of its type, whose calls in the program then all
+ * count as ones that may throw (velt_vir `can_throw`).
+ */
+function replaceByText(s: string, from: string, w: any, all: bool): string {
+  const size = from.length as i64;
+  // One copy of each for all the calls, which may keep them.
+  const found = from.slice(0);
+  const whole = s.slice(0);
+  let out = "";
+  let last: i64 = 0;
+  let at = s.indexOf(from, 0);
+  while (at >= 0) {
+    out += s.slice(last, at);
+    out += anyString(w(found, at as number, whole), "");
+    last = at + size;
+    // An empty one is found before each unit and at the end.
+    const next = size > 0 ? last : at + 1;
+    if (!all || next > (s.length as i64)) {
+      break;
+    }
+    at = s.indexOf(from, next);
+  }
+  return out + s.slice(last);
+}
+
 /** Whether arguments 0 and 1 are strings: the usual call, which needs none of the tests here. */
 function twoStrings(args: any[]): bool {
   return args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string";
@@ -106,7 +133,7 @@ function replaceAnything(s: string, args: any[]): any {
     return by;
   }
   if (typeof w === "function") {
-    return s.replace(anyStrArg(args, 0), (m, at, whole) => anyString(w(m, at, whole), ""));
+    return replaceByText(s, anyStrArg(args, 0), w, false);
   }
   return s.replace(anyStrArg(args, 0), anyStrArg(args, 1));
 }
@@ -127,7 +154,7 @@ function replaceAllAnything(s: string, args: any[]): any {
     return by;
   }
   if (typeof w === "function") {
-    return s.replaceAll(anyStrArg(args, 0), (m, at, whole) => anyString(w(m, at, whole), ""));
+    return replaceByText(s, anyStrArg(args, 0), w, true);
   }
   return s.replaceAll(anyStrArg(args, 0), anyStrArg(args, 1));
 }

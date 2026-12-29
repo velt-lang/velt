@@ -1,0 +1,49 @@
+// check: no leaks
+// A built-in method of a value held as `any` runs code of the program: the callback it is given, or
+// the trap of a `Proxy` it reads through. What that throws leaves the method, and the `try` around
+// the call catches it (#6950).
+function tried(name: string, f: () => any): void {
+  try {
+    console.log(name, "gave", f());
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+const list: any = [3, 1, 2];
+const bad = (v: any): any => {
+  throw new TypeError("no " + v);
+};
+tried("map", () => list.map(bad));
+tried("forEach", () => list.forEach(bad));
+tried("filter", () => list.filter(bad));
+tried("some", () => list.some(bad));
+tried("find", () => list.find(bad));
+tried("reduce", () => list.reduce(bad));
+tried("flatMap", () => list.flatMap(bad));
+tried("set", () => (new Set([1]) as any).forEach(bad));
+tried("map of pairs", () => (new Map([[1, 2]]) as any).forEach(bad));
+tried("replace", () => ("ab" as any).replace(/a/, bad));
+
+// The trap throws at the element `at`, after the ones before it were read.
+function trapped(at: string): any {
+  const target: number[] = [3, 1, 2];
+  return new Proxy(target, {
+    get(t: number[], key: string | symbol): any {
+      if (key === at) {
+        throw new RangeError("trap " + at);
+      }
+      return Reflect.get(t, key);
+    },
+  });
+}
+for (const at of ["0", "2", "length"]) {
+  tried("map", () => trapped(at).map((v: any) => v));
+  tried("filter", () => trapped(at).filter((v: any) => v > 1));
+  tried("some", () => trapped(at).some((v: any) => v > 9));
+  tried("indexOf", () => trapped(at).indexOf(7));
+  tried("join", () => trapped(at).join());
+  tried("forEach", () => trapped(at).forEach((v: any) => v));
+}
+// The program goes on, and so does the list.
+console.log(list.map((v: any) => v * 2));
