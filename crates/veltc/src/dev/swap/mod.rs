@@ -463,7 +463,11 @@ fn attempt(
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.
-    let changed = (next.as_ref()).and_then(|next| running.representation_change(next));
+    let changed = next.as_ref().and_then(|next| {
+        running
+            .representation_change(next)
+            .or_else(|| running.retired_change(next, &mut carried.retired))
+    });
     let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
@@ -580,6 +584,7 @@ fn attempt(
     if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
+    session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
