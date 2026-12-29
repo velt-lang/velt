@@ -47,6 +47,9 @@ pub(crate) struct Views {
     /// the program could tell, and that can't be a view, is `stopped`, and the next round, with
     /// `no_fills`, gives none for them, so that its conversion stops ([`Ctx::fills_stopped`]).
     pub fills: Vec<TyId>,
+    /// One of them is asked for whatever the program makes: not only for its sized numbers, which an
+    /// object of the very type has too (`view_refusal/early_fills.rs`).
+    pub fills_wider: bool,
     pub stopped: bool,
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
@@ -265,7 +268,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, walked, newly, made, untested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, fills_wider, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, walked, newly, made, untested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that

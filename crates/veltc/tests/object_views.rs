@@ -569,6 +569,27 @@ fn a_view_alone_compiles_no_trap() {
     }
 }
 
+/// A cast of an object made as the very type, with an array of `f32`s, is that object: no array of the
+/// program may be a view for it, which each read of one would ask (velt_sema
+/// `view_refusal/early_fills`). One of a literal's `number`s is.
+#[test]
+fn a_cast_to_an_objects_own_type_makes_no_view_of_its_arrays() {
+    let program = |made: &str| {
+        format!(
+            "interface Held {{ places: f32[]; name: string }}
+{made}
+const held = parsed as Held;
+held.name = \"near\";
+console.log(held.places.length, held.name);
+"
+        )
+    };
+    let own = "const own: Held = { places: [1.5], name: \"far\" };\nconst parsed: any = own;";
+    let other = "const parsed: any = { places: [1.5], name: \"far\" };";
+    let views = |made: &str| vir_of_source(made, &program(made), true).contains("arrayView");
+    assert!(!views(own) && views(other));
+}
+
 /// What the programs of [`DELETED_THEN_SEEN`] begin with.
 const DELETES: &str = "interface Q {
   h: { on: boolean; at?: { url: string } };
