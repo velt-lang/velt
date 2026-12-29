@@ -68,3 +68,27 @@ fn a_program_that_throws_errors_of_its_own_needs_no_any_report() {
         "the uncaught `any` report is compiled"
     );
 }
+
+/// What an `any` cast to an interface reports of an error nobody catches: the report of any value was in
+/// every program with such a cast, of five lines too, ten times its own code.
+#[test]
+fn a_cast_of_an_any_needs_no_any_report() {
+    const CAST: &str = "class A { n: number = 1; }
+interface Held { n: number }
+const loose: any = new A();
+const held = loose as Held;
+THROWS
+console.log(held.n);
+";
+    for (throws, any) in [
+        ("", false),
+        (
+            "class Own extends Error { at = [1]; } if (held.n > 1) { throw new Own(\"far\"); }",
+            false,
+        ),
+        ("if (held.n > 1) { throw loose; }", true),
+    ] {
+        let ir = ir_of(&CAST.replace("THROWS", throws));
+        assert_eq!(ir.contains(INSPECT), any, "{throws}");
+    }
+}
