@@ -16,6 +16,7 @@ import {
 } from "registry-core";
 import { existsSync } from "velt/fs";
 import { holds } from "../cache/fetch";
+import { GitSpec } from "../git/git_spec";
 import { LockedPackage, REGISTRY_SOURCE } from "../lock/locked_package";
 import { LOCK_FILE, Lockfile } from "../lock/lockfile";
 import { manifestAt } from "../manifest/manifest_at";
@@ -29,7 +30,7 @@ import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from ".
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
 import { StdModules } from "./std_modules";
-import { Asked, Named, parseRequirement } from "./want";
+import { Asked, GitWant, Named, parseRequirement } from "./want";
 
 /** An index's entry with its version read. */
 type Published = { version: Version; entry: IndexEntry };
@@ -108,9 +109,7 @@ export class Provider {
         break;
       case "git":
         try {
-          candidate = this.#fetched(
-            gitCandidate(this.#loc, name, want, this.#locked(name), this.#checkouts),
-          );
+          candidate = this.#fetched(this.#fromGit(name, want));
         } catch (e) {
           throw new VpmError(`git dependency \`${name}\`: ${e.message}`);
         }
@@ -149,6 +148,37 @@ export class Provider {
     const index = this.#indexes.get(name) ?? null;
     return index?.some((p: Published): bool => p.entry.yanked && p.version.compare(version) == 0) ??
       false;
+  }
+
+  /**
+   * The package `name` that `want` asks for. A new entry takes the commit that the lock has for others
+   * of the same repository and reference, so they stay together; the newest when it isn't in that one.
+   */
+  #fromGit(name: string, want: GitWant): Fetched throws VpmError {
+    const locked = this.#locked(name);
+    const of = (commit: string | null): Fetched throws VpmError => gitCandidate(
+      this.#loc,
+      name,
+      want,
+      locked,
+      commit,
+      this.#checkouts,
+    );
+    if (GitSpec.parseLocked(locked?.source ?? "")?.spec.equals(want.spec) ?? false) {
+      return of(null);
+    }
+    const others = this.#prefer?.packages ?? [];
+    for (const other of others) {
+      const known = other.name == name ? null : GitSpec.parseLocked(other.source);
+      if (known != null && known.spec.follows(want.spec)) {
+        try {
+          return of(known.commit);
+        } catch (e) {
+          break;
+        }
+      }
+    }
+    return of(null);
   }
 
   #fetched(fetched: Fetched): Candidate {

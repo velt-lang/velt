@@ -126,6 +126,67 @@ describe("a git dependency that is a member of its repository's workspace", () =
     expect(r.locked("util")).toBe("2.0.0");
   });
 
+  /** The app with `ui`, and with `card`, which the repository has too, by the reference `ref`. */
+  function both(r: Repo, ref: string, ui: string = `branch: "main"`): void {
+    r.depends(
+      `ui: { git: "${r.up.url}", ${ui}, path: "packages/ui" }, card: { git: "${r.up.url}", ${ref}, path: "packages/card" }`,
+      `allowNative: [{ name: "low", git: "${r.up.url}" }]`,
+    );
+  }
+
+  it("shares its commit with a member that is added later", async () => {
+    const r = await Repo.make();
+    r.up.write("packages/card/package.velt", manifestOf("card", `low: "workspace"`));
+    const first = r.up.commit("one");
+    r.uses(`, branch: "main", path: "packages/ui"`);
+    await r.install();
+    r.low(2);
+    const second = r.up.commit("two");
+    both(r, `branch: "main"`);
+    await r.install();
+    expect(r.sources()[0]).toBe(`card ?branch=main&path=packages/card#${first}`);
+    expect(r.sources()[1]).toBe(`low ?rev=${first}&path=packages/low#${first}`);
+    expect(r.whole()).toEqual([first]);
+    await r.install(UPDATE);
+    expect(r.sources()[0]).toBe(`card ?branch=main&path=packages/card#${second}`);
+    expect(r.sources()[1]).toBe(`low ?rev=${second}&path=packages/low#${second}`);
+  });
+
+  it("says how to bring two commits together", async () => {
+    const r = await Repo.make();
+    const first = r.up.commit("one");
+    r.uses(`, branch: "main", path: "packages/ui"`);
+    await r.install();
+    // Not in the locked commit.
+    r.up.write("packages/card/package.velt", manifestOf("card", `low: "workspace"`));
+    const second = r.up.commit("two");
+    const at = (
+      a: string,
+      b: string,
+      x: string,
+      y: string,
+    ): string => `\`low\` is asked for from two commits of ${r.up.url}: \`${a}\` is at ${x.slice(0, 12)} and \`${b}\` at ${y.slice(0, 12)}`;
+    both(r, `branch: "main"`);
+    expect(await r.error()).toContain(
+      `${at("card", "ui", second, first)} (\`velt update\` moves both to the newest)`,
+    );
+    await r.install(UPDATE);
+    expect(r.sources()[2]).toBe(`mid ?rev=${second}&path=packages/mid#${second}`);
+    both(r, `rev: "${second}"`, `rev: "${first}"`);
+    expect(await r.error()).toContain(
+      `${at("card", "ui", second, first)} (give \`card\` and \`ui\` the same branch, tag or commit)`,
+    );
+  });
+
+  it("says that submodules aren't fetched, when a neighbour is missing", async () => {
+    const r = await Repo.make();
+    rmSync(join(r.up.dir, "packages/low"), { recursive: true });
+    r.up.write(".gitmodules", "");
+    r.up.commit("one");
+    r.uses();
+    expect(await r.error()).toContain("the repository has submodules, whose files aren't fetched");
+  });
+
   it("may be at the repository's root", async () => {
     const r = await Repo.make();
     r.file(`members: [".", "packages/*"], dependencies: { util: "1" }`);

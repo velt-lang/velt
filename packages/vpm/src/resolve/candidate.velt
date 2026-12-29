@@ -136,7 +136,7 @@ function npmCandidate(name: string, spec: GitSpec, dir: string, commit: string):
 
 /**
  * The package `name` that `want` asks for: at the commit `locked` records for the same spec (asking
- * nobody), else at the one its reference names now, checked out into the cache. A new entry with a
+ * nobody), else at `other`, else at the one its reference names now, checked out into the cache. A new entry with a
  * `path` checks out that directory alone, or the whole commit when the package finds others through
  * their workspace; a locked one is checked out as its source says, which is what its checksum covers.
  */
@@ -145,12 +145,13 @@ export function gitCandidate(
   name: string,
   want: GitWant,
   locked: LockedPackage | null,
+  other: string | null,
   manifests: MemberManifests,
 ): Fetched throws VpmError {
   const spec = want.spec;
   const known = locked == null ? null : GitSpec.parseLocked(locked.source);
   const pinned = known != null && known.spec.equals(spec) ? known : null;
-  const commit = pinned?.commit ?? resolveRef(spec);
+  const commit = pinned?.commit ?? other ?? resolveRef(spec);
   let sparse = pinned?.sparse ?? (spec.subdir != null && !want.whole);
   const sub = spec.subdir;
   const checkedOut = (): { root: string; dir: string } throws VpmError => {
@@ -181,7 +182,13 @@ export function gitCandidate(
     return { candidate: { version, source, dependencies: [], root: false }, warnings: [] };
   }
   const whole = want.whole || usesWorkspace(manifestAt(dir));
-  const manifest = manifests.at(dir, root, root);
+  let manifest: Manifest;
+  try {
+    manifest = manifests.at(dir, root, root);
+  } catch (e) {
+    const note = "the repository has submodules, whose files aren't fetched";
+    throw isFile(join(root, ".gitmodules")) ? new VpmError(`${e.message}\n${note}`) : e;
+  }
   if (manifest.name != name) {
     throw new VpmError(`the package at \`${sub ?? "."}\` of ${spec.url} is \`${manifest.name}\``);
   }
