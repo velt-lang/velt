@@ -424,6 +424,10 @@ fn lower_passes<'h>(
             eprintln!(
                 "velt-lower: pass {pass} {kind}: view loops versioned in {n} functions, {t} terms kept"
             );
+            let steps = view_unswitch::whole::take_steps();
+            eprintln!(
+                "velt-lower: pass {pass}: {steps} steps through functions for their versions"
+            );
         }
         if profile {
             let n = cx.sketched;

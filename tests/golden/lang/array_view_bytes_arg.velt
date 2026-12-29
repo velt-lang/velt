@@ -1,0 +1,6 @@
+function take<T>(a: any): T {
+  return a as T;
+}
+
+const a: any = [[104, 105]];
+console.log(take<u8[][]>(a)[0][0], a.toString());

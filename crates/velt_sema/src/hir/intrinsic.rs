@@ -649,8 +649,7 @@ pub enum Intrinsic {
     /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
     /// for any argument). Additive.
     AnyTo,
-    /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
-    /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
+    /// `(x: borrow any) -> T | undefined`: the value `x` holds when it is of exactly type `T`,
     /// else `undefined`. A conversion of an `any` to a function type gives that function itself,
     /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it (#379).
     AnyToExact,
@@ -718,6 +717,7 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
+    AnyIsBuffer, // std only: a byte array held in an any (the tag word, any_length.rs).
     AnyRecordSymbols, // std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: any_exact.rs
     AnySymbolField,   // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
     AnyProxyTarget, // std only: `(x: borrow any) -> any`: the target of the `Proxy` `x`, else `x`.
