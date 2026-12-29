@@ -5,7 +5,9 @@ use super::differential::{Differential, Reload};
 const SRC: &str = "import { other } from \"./other\";
 const shown: string[] = [\"a\"];
 function edited(n: number, s: string): void {
-  // here
+  try {
+    // here
+  } catch (e) { shown.push(\"caught\"); }
   shown.push(s);
 }
 function main() {
@@ -31,9 +33,14 @@ const USES: &[(&str, &str)] = &[
 #[test]
 fn trace() {
     for (what, line) in USES {
-        let mut d = Differential::start(&[("main.velt", SRC), ("other.velt", OTHER)]).expect("it builds");
+        let mut d =
+            Differential::start(&[("main.velt", SRC), ("other.velt", OTHER)]).expect("it builds");
         let with = SRC.replace("// here", line);
-        for (step, text) in [("first", with.as_str()), ("gone", SRC), ("again", with.as_str())] {
+        for (step, text) in [
+            ("first", with.as_str()),
+            ("gone", SRC),
+            ("again", with.as_str()),
+        ] {
             let before = d.spliced;
             let out = d.reload(&[("main.velt", text)]);
             let how = match &out {
@@ -41,7 +48,10 @@ fn trace() {
                 Reload::Warm if d.spliced > before => format!("few: {}", d.again.len()),
                 Reload::Warm => format!("WHOLE {:?}", d.whole),
             };
-            eprintln!("REACH {what} / {step}: {}", how.chars().take(200).collect::<String>());
+            eprintln!(
+                "REACH {what} / {step}: {}",
+                how.chars().take(200).collect::<String>()
+            );
         }
     }
 }

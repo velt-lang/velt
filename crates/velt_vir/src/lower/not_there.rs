@@ -2,14 +2,15 @@
 //! module isn't loaded. In a program that is kept a save can be the first to reach it. Code that was told
 //! no, and does without, isn't what lowering the program anew would give then.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId};
 
-use super::record::between;
+use super::record::{between, Overview};
+use super::whole::Whole;
 use super::Cx;
-use crate::vir::FuncId;
 
 /// How it was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -28,20 +29,59 @@ pub(super) enum By {
     Code,
 }
 
-/// What was asked for, with the functions that asked; `None`: any may have.
-#[derive(Default)]
-pub(super) struct NotThere(std::cell::RefCell<Asked>);
+/// What sema found the program's code to do with the objects of a type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) enum Mark {
+    /// `Program::assigned_objects`.
+    Assigned,
+    /// `Program::freezable`.
+    Freezable,
+    /// `Program::code_written`.
+    CodeWritten,
+}
 
-type Asked = FxHashMap<(By, String), FxHashSet<Option<FuncId>>>;
+impl Mark {
+    fn has(self, hir: Whole<'_>, d: DefId) -> bool {
+        match self {
+            Mark::Assigned => hir.assigned_objects().contains(&d),
+            Mark::Freezable => hir.freezable().contains(&d),
+            Mark::CodeWritten => hir.code_written().contains(&d),
+        }
+    }
+}
+
+/// What was asked for in vain; and what else code newly reached in std may answer otherwise, whatever the
+/// answer was: the hooks the program needs, by index, and the [`Mark`]s of types.
+#[derive(Default)]
+pub(super) struct NotThere {
+    names: RefCell<FxHashSet<(By, String)>>,
+    hooks: RefCell<FxHashSet<usize>>,
+    marks: RefCell<FxHashSet<(Mark, DefId)>>,
+}
 
 impl Cx<'_> {
     /// Notes that `name` isn't there, for a reload that brings it.
     pub(super) fn note_not_there(&self, by: By, name: &str) {
         if self.glue_slots.keep_all {
-            let reader = self.glue_slots.being_built();
-            let mut asked = self.not_there.0.borrow_mut();
-            asked.entry((by, name.into())).or_default().insert(reader);
+            let mut asked = self.not_there.names.borrow_mut();
+            asked.insert((by, name.into()));
         }
+    }
+
+    /// Does the program need the hook `index` of std (velt_common `std_hooks::hook_index`)?
+    pub(super) fn demands(&self, index: usize) -> bool {
+        if self.glue_slots.keep_all {
+            self.not_there.hooks.borrow_mut().insert(index);
+        }
+        self.hir.hooks_demanded().contains(index)
+    }
+
+    /// Has the type `d` the mark `mark`?
+    pub(super) fn marked(&self, mark: Mark, d: DefId) -> bool {
+        if self.glue_slots.keep_all {
+            self.not_there.marks.borrow_mut().insert((mark, d));
+        }
+        mark.has(self.hir, d)
     }
 
     /// Does the program have the code of `d`, a definition of std's? Sema leaves out what no live code
@@ -59,17 +99,61 @@ impl Cx<'_> {
             hir::Def::Fn(f) => &f.name,
             hir::Def::Adt(a) => &a.name,
             hir::Def::Global(g) => &g.name,
+            hir::Def::Enum(e) => &e.name,
             _ => "",
         }
     }
 
-    /// The names that were asked for in vain and are there now, in a reload's program.
-    pub(super) fn there_now(&self) -> Vec<String> {
-        let asked = self.not_there.0.borrow();
+    /// What was asked for and has another answer now, in a reload's program, whose last one is `old`.
+    pub(super) fn there_now(&self, old: &hir::Program) -> Vec<String> {
+        let (old, o) = (Whole::new(old), between());
+        let new = self.hir;
+        let mut found: BTreeSet<String> = self.names_there_now(o).into_iter().collect();
+        for &index in self.not_there.hooks.borrow().iter() {
+            if old.hooks_demanded().contains(index) != new.hooks_demanded().contains(index) {
+                let hook = velt_common::std_hooks::HOOKS.get(index);
+                found.insert(hook.map_or(String::new(), |h| h.name.to_string()));
+            }
+        }
+        for &(mark, d) in self.not_there.marks.borrow().iter() {
+            if mark.has(old, d) != mark.has(new, d) {
+                found.insert(format!("{mark:?} {}", self.name_of(d)));
+            }
+        }
+        // Asked of all of them at once.
+        let empty = |hir: Whole<'_>| {
+            [
+                hir.assigned_objects().is_empty(),
+                hir.freezable().is_empty(),
+                hir.code_written().is_empty(),
+                hir.disposed_explicitly().is_empty(),
+            ]
+        };
+        let unset = |hir: Whole<'_>| hir.unset_fields().all(o).copied().collect::<FxHashSet<_>>();
+        if empty(old) != empty(new) || unset(old) != unset(new) {
+            found.insert("the first of its kind".into());
+        }
+        // A type that lowering made a stand-in for.
+        let own = |of: &Self| {
+            let object = |(key, d): (&Vec<_>, &DefId)| of.anon.stands_for(key).then_some(*d);
+            let union = |(key, d): (&Vec<_>, &DefId)| {
+                (of.anon.union_reps.contains_key(key) && !old.union_shapes().has(key)).then_some(*d)
+            };
+            (new.anon_shapes()
+                .all(o)
+                .filter(|(key, _)| !old.anon_shapes().has(key)))
+            .find_map(object)
+            .or_else(|| new.union_shapes().all(o).find_map(union))
+        };
+        found.extend(own(self).map(|d| self.name_of(d).to_string()));
+        found.into_iter().collect()
+    }
+
+    fn names_there_now(&self, o: Overview<'_>) -> Vec<String> {
+        let asked = self.not_there.names.borrow();
         if asked.is_empty() {
             return vec![];
         }
-        let o = between();
         let (mut with_code, mut any): (FxHashSet<&str>, FxHashSet<&str>) = Default::default();
         for (i, d) in self.hir.all_defs(o).iter().enumerate() {
             let name = match d {
@@ -89,9 +173,8 @@ impl Cx<'_> {
             By::Method | By::Function | By::Class => any.contains(name.as_str()),
             By::Code => with_code.contains(name.as_str()),
         };
-        let found: BTreeSet<String> = (asked.keys().filter(|a| there(a)))
+        (asked.iter().filter(|a| there(a)))
             .map(|(_, name)| name.clone())
-            .collect();
-        found.into_iter().collect()
+            .collect()
     }
 }

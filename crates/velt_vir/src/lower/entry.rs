@@ -66,7 +66,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;
-        if lw.cx.hir.hooks_demanded().contains(clock) {
+        if lw.cx.demands(clock) {
             hooks::clock_start(&mut lw, velt_common::std_hooks::Construct::Clock).emit(&mut lw);
         }
         let Some(def) = lw.cx.hir.entry() else {

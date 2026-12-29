@@ -140,9 +140,7 @@ impl<'h> Cx<'h> {
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
-            ("hooks_demanded", _) => {
-                return Some(self.hir.hooks_demanded().contains(usize::unsay(of)?).say())
-            }
+            ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
                 let all = self.impls_of(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));

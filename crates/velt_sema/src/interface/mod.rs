@@ -54,6 +54,15 @@ pub struct Summary {
     unchecked: FxHashSet<String>,
 }
 
+/// The fact of what the program's code does with the objects of each type: assigns them, freezes them.
+pub const MARKS: &str = "types' marks";
+
+/// The fact of which types the program has that no code names, each by its shape.
+pub const SHAPES: &str = "shapes";
+
+/// The fact of which orders the program's literals write the keys of a type in.
+pub const KEY_ORDERS: &str = "key orders";
+
 /// The fact of which functions of std a program has the code of.
 const REACHED_STD: &str = "reached std";
 

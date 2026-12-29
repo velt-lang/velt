@@ -249,7 +249,7 @@ fn align_numbers(
         return;
     };
     let t = Instant::now();
-    let done = kept.align(before.hir(), checked, files);
+    let done = kept.align((before.hir(), before.types()), checked, files);
     // Without them its numbers say nothing of the version before.
     if let Ok(velt_sema::Aligned {
         apart: Some(why), ..

@@ -200,7 +200,8 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
-        let found = crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o));
+        let found =
+            crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o));
         self.noted(By::Name, name, found)
     }
 
@@ -352,8 +353,7 @@ impl<'h> Cx<'h> {
 
     /// [`Self::std_hook_if_loaded`], and `None` too where sema left it unchecked.
     pub(super) fn std_hook_live(&self, name: &str) -> Option<DefId> {
-        self.std_hook_if_loaded(name)
-            .filter(|d| self.has_code(*d))
+        self.std_hook_if_loaded(name).filter(|d| self.has_code(*d))
     }
 }
 

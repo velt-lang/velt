@@ -15,20 +15,20 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         defs,                   // Functions per function; the rest as declarations.
         entry,                  // "entry"
         impls,                  // "implementations"
-        anon_shapes,            // "type tables"
-        union_shapes,           // "type tables"
-        union_templates,        // "type tables"
+        anon_shapes,            // "shapes"
+        union_shapes,           // "shapes"
+        union_templates,        // "shapes"
         counted_objects,        // "counted types"
-        assigned_objects,       // "declarations" (a flag sema infers from every body)
-        unset_fields,           // "declarations" (with `assigned_objects`)
+        assigned_objects,       // "types' marks"
+        unset_fields,           // "types' marks"
         kept_closures: _,       // Per function.
-        freezable,              // "declarations" (with `assigned_objects`)
-        disposed_explicitly,    // "declarations" (with `assigned_objects`)
+        freezable,              // "types' marks"
+        disposed_explicitly,    // "types' marks"
         changes_held: _,        // Per function (`Hashing::function`).
         closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
-        code_writes_values,     // "declarations" (with `code_written`)
-        code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
+        code_writes_values,     // "types' marks"
+        code_written,           // "types' marks"
         weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
@@ -83,7 +83,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         decorators,   // "decorators"
         c_exports,    // "decorators"
         c_callbacks,  // "flags"
-        key_orders,   // "type tables"
+        key_orders,   // "key orders"
         literal_orders: _, // Per function.
         arrow_defaults: _, // Per function (`Hashing::function`).
         fn_wrappers: _, // Per function.
@@ -109,15 +109,16 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     }
     // Which object types have a field assigned: a flag of each declaration until it became a table
     // of the program (#2943), and a change of it still changes the declarations.
-    declarations.all("assigned", h.names(assigned_objects.iter().copied()));
-    declarations.all("freezable", h.names(freezable.iter().copied()));
-    declarations.all("disposed", h.names(disposed_explicitly.iter().copied()));
-    declarations.all("written", h.names(code_written.iter().copied()));
+    let mut marks = Parts::new(super::MARKS);
+    marks.all("assigned", h.names(assigned_objects.iter().copied()));
+    marks.all("freezable", h.names(freezable.iter().copied()));
+    marks.all("disposed", h.names(disposed_explicitly.iter().copied()));
+    marks.all("written", h.names(code_written.iter().copied()));
     // The fields whose reads test their slot, by class name and field index.
     for &(c, f) in unset_fields {
-        declarations.add(&[h.name(c)], ("unset", f));
+        marks.add(&[h.name(c)], ("unset", f));
     }
-    declarations.whole(code_writes_values);
+    marks.whole(code_writes_values);
     // An implementation stands for itself by its content: its index moves.
     let imp = |h: &mut Hashing, i: u32| -> u64 {
         let Some(hir::ImplDef {
@@ -162,24 +163,26 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     );
     implementations.whole(any);
 
-    let mut tables = Parts::new("type tables");
+    let mut shapes = Parts::new(super::SHAPES);
     for (fields, d) in anon_shapes {
         let fields: Vec<_> = (fields.iter())
             .map(|(name, t, optional, presence)| (name, h.ty(*t), optional, presence))
             .collect();
-        tables.add(&[h.name(*d)], ("shape", fields));
+        shapes.add(&[h.name(*d)], ("shape", fields));
     }
     for (ts, d) in union_shapes {
-        tables.add(&[h.name(*d)], ("union", h.tys(ts)));
+        shapes.add(&[h.name(*d)], ("union", h.tys(ts)));
     }
-    tables.all("template", h.names(union_templates.values().copied()));
+    shapes.all("template", h.names(union_templates.values().copied()));
+    let mut tables = Parts::new("type tables");
     for (a, b) in type_ops {
         let names = h.names_in(&[*a]);
         tables.add(&names, (h.ty(*a), h.ty(*b)));
     }
     // The orders the literals write keys in, by type name: how lowering lists the keys.
+    let mut orders = Parts::new(super::KEY_ORDERS);
     for (d, order) in key_orders {
-        tables.add(&[h.name(*d)], ("keys", order));
+        orders.add(&[h.name(*d)], order);
     }
     // The object types whose objects keep the keys their type lacks: one more field each.
     tables.all("extra", h.names(extra_keys.iter().copied()));
@@ -318,8 +321,11 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     };
     vec![
         declarations.done(),
+        marks.done(),
         implementations.done(),
         tables.done(),
+        shapes.done(),
+        orders.done(),
         whole("counted types", finish(counted)),
         whole("module state", finish(state)),
         whole("entry", finish(h.opt_name(*entry))),
