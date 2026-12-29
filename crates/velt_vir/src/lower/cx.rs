@@ -165,6 +165,7 @@ pub(super) struct Cx<'h> {
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).
     pub(super) fields_named: Option<index_order::Named>,
+    pub(super) fn_writes_were: Option<write_effects::FnWrites>,
     pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,

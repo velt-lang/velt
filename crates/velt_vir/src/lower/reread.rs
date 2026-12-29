@@ -93,6 +93,10 @@ impl Cx<'_> {
             // Who asked is built again ([`About::Assigned`]).
             self.fields_named = a.read_again((hir, between()), again);
         }
+        if let Some(w) = self.fn_writes.as_mut() {
+            // Who asked is built again ([`About::Writes`]).
+            self.fn_writes_were = w.read_again((hir, between()), again);
+        }
         if let Some(mut was) = self.field_writes.take() {
             let now = Rc::get_mut(&mut was)
                 .and_then(|was| self.field_writes_again(was, again, between()).ok());
@@ -132,6 +136,9 @@ impl Cx<'_> {
                 *a == AssignedFields::of(hir, between()),
                 "ICE: reread: assigned fields"
             );
+        }
+        if let Some(w) = &self.fn_writes {
+            w.assert_read_again(hir, between());
         }
         if let Some(was) = self.field_writes.clone() {
             assert!(

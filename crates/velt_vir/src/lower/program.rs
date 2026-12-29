@@ -124,6 +124,7 @@ impl<'h> Cx<'h> {
             reassigned_slots: None,
             assigned_fields: None,
             fields_named: None,
+            fn_writes_were: None,
             writes_were: None,
             captured_types: None,
             key_orders: None,
