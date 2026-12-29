@@ -37,7 +37,7 @@ export const FULL: string = `{
   jsx: { importSource: "sigx" },
   define: { __DEV__: "false", \$V: "\\"1.0\\"", N: "12.5e3", S: "'prod'", Z: " null " },
   tsCompat: ["src/models", "src/Shared"],
-  build: { cpu: "x86-64-v3" },
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },
 }`;
 
 /** Whole files. The import is optional, its forms vary, and the statement ends in `;` or a line break. */

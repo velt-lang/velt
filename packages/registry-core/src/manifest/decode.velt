@@ -82,11 +82,7 @@ class Decoder {
           m.entry = s;
         }
       } else if (key == "private") {
-        if (v.kind == DataKind.Bool) {
-          m.isPrivate = v.bool;
-        } else {
-          this.p.problems.push(`\`private\` must be a boolean, not ${v.describe()}`);
-        }
+        m.isPrivate = this.flag(v, "private") ?? false;
       } else if (key == "registry") {
         const s = this.p.string(v, "registry");
         if (s != null) {
@@ -262,16 +258,42 @@ class Decoder {
     }
     m.build = true;
     for (let i = 0; i < v.keys.length; i++) {
-      if (v.keys[i] != "cpu") {
-        this.p.unknown(v.keys[i]);
-        continue;
-      }
-      const s = this.p.string(v.items[i], "cpu");
-      if (s != null) {
-        this.p.check(checkCpu(s));
-        m.cpu = s;
+      const key = v.keys[i];
+      if (key == "cpu") {
+        const s = this.p.string(v.items[i], "cpu");
+        if (s != null) {
+          this.p.check(checkCpu(s));
+          m.cpu = s;
+        }
+      } else if (key == "wasm") {
+        this.wasm(v.items[i], m);
+      } else {
+        this.p.unknown(key);
       }
     }
+  }
+
+  private wasm(v: Data, m: Manifest): void {
+    if (!this.p.object(v, "`build.wasm`")) {
+      return;
+    }
+    m.wasm = true;
+    for (let i = 0; i < v.keys.length; i++) {
+      if (v.keys[i] == "threads") {
+        m.wasmThreads = this.flag(v.items[i], "build.wasm.threads");
+      } else {
+        this.p.unknown(v.keys[i]);
+      }
+    }
+  }
+
+  /** The boolean `v` of key `key`, or null with a problem noted. */
+  private flag(v: Data, key: string): bool | null {
+    if (v.kind == DataKind.Bool) {
+      return v.bool;
+    }
+    this.p.problems.push(`\`${key}\` must be a boolean, not ${v.describe()}`);
+    return null;
   }
 }
 

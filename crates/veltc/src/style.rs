@@ -141,6 +141,11 @@ pub fn warning(msg: &str) {
     ));
 }
 
+/// Print `note: <msg>` to stderr, in one write ([`line`]).
+pub fn note(msg: &str) {
+    line(format_args!("{} {msg}", "note:"));
+}
+
 /// Print a cargo-style status line to stderr, in one write ([`line`]): the verb right-aligned in
 /// 12 columns, then `msg`.
 pub fn status(verb: &str, msg: &str) {

@@ -508,15 +508,38 @@ pub const LINT: &[Field] = &[
 ];
 
 /// `build`.
-pub const BUILD: &[Field] = &[Field {
-    key: "cpu",
-    kind: Kind::Str,
-    ty: "string",
+pub const BUILD: &[Field] = &[
+    Field {
+        key: "cpu",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
+              `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
+              `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
+              precedence; a CPU of another architecture does not apply to a build for this one.",
+    },
+    Field {
+        key: "wasm",
+        kind: Kind::Object(WASM),
+        ty: "Wasm",
+        required: false,
+        doc: "How the program is built for WebAssembly: `{ threads: true }`.",
+    },
+];
+
+/// `build.wasm`.
+pub const WASM: &[Field] = &[Field {
+    key: "threads",
+    kind: Kind::Bool,
+    ty: "bool",
     required: false,
-    doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
-          `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
-          `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
-          precedence; a CPU of another architecture does not apply to a build for this one.",
+    doc:
+        "Runs the program's tasks on several threads in a browser, as `velt build --threads`. For \
+          `wasm32-unknown-unknown`; other builds do not use it. The page needs the headers \
+          `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: \
+          require-corp`; without them the program runs on one thread. Only the root package's \
+          applies; a browser build without threads names the dependencies that ask for them.",
 }];
 
 /// `native.prebuilt`.
