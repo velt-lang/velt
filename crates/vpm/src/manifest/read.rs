@@ -312,8 +312,8 @@ impl Reader<'_> {
         ok.then_some(out)
     }
 
-    /// Decode the data into a [`Manifest`], checking every field where it is written.
-    fn manifest(&mut self, value: &Value) -> Manifest {
+    /// Decode `fields`, some of a manifest's, checking each where it is written.
+    fn fields(&mut self, fields: &[(&ast::Ident, &Value)]) -> Manifest {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             c_prebuilt: None,
@@ -344,21 +344,15 @@ impl Reader<'_> {
             build: None,
             workers: None,
         };
-        let Some(fields) = self.object(value, "the manifest") else {
-            return manifest;
-        };
-        let (mut name, mut version) = (false, false);
         for (key, v) in fields {
             match key.name.as_str() {
                 "name" => {
-                    name = true;
                     if let Some(s) = self.string(v, "name") {
                         self.check(check_name(s), v.span);
                         manifest.package.name = s.to_string();
                     }
                 }
                 "version" => {
-                    version = true;
                     if let Some(s) = self.string(v, "version") {
                         self.check(check_version(s).map_err(|e| format!("version {e}")), v.span);
                         manifest.package.version = s.to_string();
@@ -415,8 +409,19 @@ impl Reader<'_> {
                 _ => self.unknown_key(key, schema::PACKAGE),
             }
         }
-        for (present, key) in [(name, "name"), (version, "version")] {
-            if !present {
+        manifest
+    }
+
+    /// Decode the data into a [`Manifest`]: its [`fields`](Self::fields), and what they need of each other.
+    fn manifest(&mut self, value: &Value) -> Manifest {
+        let all = self.object(value, "the manifest").unwrap_or_default();
+        let fields: Vec<(&ast::Ident, &Value)> = all.iter().map(|(k, v)| (k, v)).collect();
+        let manifest = self.fields(&fields);
+        if !matches!(value.kind, ValueKind::Object(_)) {
+            return manifest;
+        }
+        for key in ["name", "version"] {
+            if !fields.iter().any(|(k, _)| k.name == key) {
                 self.error(format!("the manifest is missing `{key}`"), value.span);
             }
         }
@@ -739,6 +744,7 @@ mod host;
 mod host_modules;
 mod imports;
 mod lint;
+mod local;
 mod native;
 #[cfg(test)]
 mod tests;
@@ -747,6 +753,7 @@ mod workers;
 mod workspace;
 
 pub use imports::read_std_imports;
+pub use local::local_problems;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;

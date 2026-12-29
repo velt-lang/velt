@@ -3,6 +3,7 @@
 
 import { Manifest, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
+import { parentOf } from "../files/paths";
 import { manifestBase } from "../files/real";
 import { isWorkspace } from "../manifest/dependencies";
 import { manifestAt } from "../manifest/manifest_at";
@@ -28,9 +29,15 @@ function isBelow(dir: string, top: string): bool {
 export class MemberManifests {
   #workspaces: Map<string, Workspace> = new Map();
 
-  /** The files of the workspaces that said what a `"workspace"` is. */
+  // Where a workspace's file was looked for, for the packages that needed one.
+  #files: Set<string> = new Set();
+
+  /**
+   * The files of the workspaces that said what a `"workspace"` is, and the places nearer to a package
+   * where there was none: one that appears there would say it instead.
+   */
   get files(): string[] {
-    return [...this.#workspaces.keys()].map((root: string): string => join(root, WORKSPACE_FILE));
+    return [...this.#files];
   }
 
   /**
@@ -50,6 +57,9 @@ export class MemberManifests {
       root == null || (within != null && !isBelow(root, within)) || workspaceListing(own) == null
     ) {
       return manifest;
+    }
+    for (let at: string | null = own; at != null; at = at == root ? null : parentOf(at)) {
+      this.#files.add(join(at, WORKSPACE_FILE));
     }
     const workspace = this.#workspaces.get(root) ?? Workspace.load(root);
     this.#workspaces.set(root, workspace);

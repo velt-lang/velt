@@ -36,8 +36,8 @@ import { checkName, splitScoped } from "../names";
 class Decoder {
   p: Problems = new Problems();
 
-  /** The manifest of `value`, `pkg`'s data. */
-  manifest(value: Data): Manifest {
+  /** The manifest of `value`, `pkg`'s data; `part`: of some of its fields, which need others. */
+  manifest(value: Data, part: bool = false): Manifest {
     const m = new Manifest();
     if (!this.p.object(value, "the manifest")) {
       return m;
@@ -124,6 +124,9 @@ class Decoder {
       } else {
         this.p.unknown(key);
       }
+    }
+    if (part) {
+      return m;
     }
     if (!name) {
       this.p.problems.push("the manifest is missing `name`");
@@ -318,8 +321,20 @@ class Decoder {
  * when vpm would refuse it.
  */
 export function readManifest(src: string): Manifest {
+  return decodeManifest(parseManifest(src));
+}
+
+/** What is wrong with `fields`, some of a manifest's, each looked at alone. */
+export function checkPart(fields: Data): string[] {
   const decoder = new Decoder();
-  const m = decoder.manifest(parseManifest(src));
+  decoder.manifest(fields, true);
+  return decoder.p.problems;
+}
+
+/** The manifest with the data `data`; throws `ManifestError` as `readManifest`. */
+export function decodeManifest(data: Data): Manifest {
+  const decoder = new Decoder();
+  const m = decoder.manifest(data);
   if (decoder.p.problems.length > 0) {
     throw new ManifestError(decoder.p.problems.join("\n"));
   }

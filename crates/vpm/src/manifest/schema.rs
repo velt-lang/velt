@@ -52,6 +52,20 @@ pub enum Entry {
     Num,
 }
 
+/// The fields a `package.local.velt` can't have: they say what the package is.
+pub const NOT_LOCAL: &[&str] = &["name", "version", "velt", "registry", "registries"];
+
+/// The one field that only a `package.local.velt` has.
+pub const NATIVE_FROM_SOURCE: Field = Field {
+    key: "nativeFromSource",
+    kind: Kind::StrArray { values: &[] },
+    ty: "true | string[]",
+    required: false,
+    doc: "The packages from a repository or an archive whose C and Rust sources may be built here, or \
+          `true` for all: what `VELT_NATIVE_FROM_SOURCE=1` allows for one command. `allowNative` has \
+          to name them all the same.",
+};
+
 /// The manifest object: `export const pkg: Package = { … }`.
 pub const PACKAGE: &[Field] = &[
     Field {
