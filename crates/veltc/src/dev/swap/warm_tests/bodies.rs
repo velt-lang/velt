@@ -52,6 +52,46 @@ function main() { register(); console.log(handlers[0](1), f([1])); }
     as_written(one_line, &[edited, one_line.to_string()], true);
 }
 
+/// The files kept between saves hold their text as it was written, not the blanks, also those an edit
+/// is compared with: it reloads all the same, with the places and the warnings of the cold build after
+/// it in its file and in others (compared by the harness).
+#[test]
+fn an_edit_reloads_from_files_whose_room_was_never_made() {
+    let main = "import { size, twice } from \"./app\";
+function main() {
+  console.log(size([1, 2]), twice(4));
+}
+";
+    let app = "export function size(xs: number[]): number {
+  return xs.length;
+}
+export function twice(n: number): number {
+  const xs = [n];
+  [0, 0].forEach((x) => { n += x; });
+  if (n > 100) throw new Error(\"big\");
+  return n * 2 + size(xs);
+}
+";
+    let mut d = Differential::start(&[("main.velt", main), ("app.velt", app)]).expect("builds");
+    let own = |d: &Differential| -> Vec<bool> {
+        (d.cold_files.files())
+            .filter(|(_, f)| !f.room().is_empty())
+            .map(|(_, f)| f.has_room_made())
+            .collect()
+    };
+    assert_eq!(own(&d), [false, false], "both files have room, unmade");
+    let edited = app.replace("return xs.length;", "// é\n  return xs.length + 1;");
+    let out = d.reload(&[("app.velt", &edited)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    assert_eq!(
+        own(&d).iter().filter(|made| **made).count(),
+        1,
+        "the edited one's"
+    );
+    let out = d.reload(&[("app.velt", app)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+}
+
 /// A body that outgrows the room it has moves what follows it: refused, and the cold build that
 /// follows makes new room.
 #[test]
