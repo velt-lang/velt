@@ -81,7 +81,6 @@ use crate::lower::record;
 use crate::lower::Cx;
 pub(in crate::lower) use names::Names;
 use starter::modules_of;
-pub use starter::packages_of;
 use tables::TableName;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share

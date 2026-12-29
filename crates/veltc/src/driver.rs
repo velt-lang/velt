@@ -190,6 +190,8 @@ pub struct Session {
     /// `velt dev`: the counted types of the previous version, which lowering starts from, and
     /// after lowering the new version's (`velt_vir::lower_seeded`). `None`: lowering as always.
     pub counted_seed: Option<velt_vir::CountedSeed>,
+    /// Which loaded files came from packages that can supply counted types.
+    pub(crate) starter_files: std::collections::BTreeMap<velt_common::FileId, String>,
     /// `velt dev`: what a program lowered whole does with the counted types of its last start
     /// (`last_counted.rs`).
     pub dev_start: DevStart,
