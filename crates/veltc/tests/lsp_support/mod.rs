@@ -17,6 +17,8 @@ pub struct Server {
     messages: Receiver<Value>,
     /// Messages received but not asked for yet, in order.
     skipped: Vec<Value>,
+    /// The lines of its standard error.
+    says: Receiver<String>,
 }
 
 impl Server {
@@ -32,11 +34,18 @@ impl Server {
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start velt lsp");
         let stdin = child.stdin.take().expect("stdin");
         let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+        let stderr = BufReader::new(child.stderr.take().expect("stderr"));
+        let (said, says) = channel();
+        std::thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                let _ = said.send(line);
+            }
+        });
         let (tx, messages) = channel();
         std::thread::spawn(move || loop {
             let mut len = 0;
@@ -67,6 +76,20 @@ impl Server {
             stdin,
             messages,
             skipped: vec![],
+            says,
+        }
+    }
+
+    /// What is said next of a document and the generators: `asked`, `right` when that has ended with
+    /// nothing wrong, or `known`.
+    /// (`VELT_SEMA_TIMINGS`.)
+    pub fn next_ask(&self) -> String {
+        loop {
+            let line = self.says.recv_timeout(Duration::from_secs(600));
+            let line = line.expect("a check asks for generated code");
+            if let Some(what) = line.strip_prefix("velt-lsp: generators for ") {
+                return what.to_string();
+            }
         }
     }
 

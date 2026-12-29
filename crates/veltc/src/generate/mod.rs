@@ -13,6 +13,7 @@
 //! reported.
 
 mod cache;
+pub(crate) mod clean;
 pub(crate) mod editor;
 mod guard;
 mod host;
