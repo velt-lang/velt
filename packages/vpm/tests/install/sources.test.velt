@@ -116,6 +116,23 @@ describe("a package from a repository", () => {
     expect(await with(`{ name: "sib", git: "${up.url}.git" }`)).toContain(
       "(a git dependency) has C sources, which it builds here with the pinned zig: set VELT_NATIVE_FROM_SOURCE=1 to allow it",
     );
+    // Two packages are one question, and one setting allows both.
+    put(up.dir, "two/package.velt", manifest("two", "0.1.0", NATIVE));
+    put(up.dir, "two/native/sib.c", "int two(void) { return 2; }\n");
+    write(
+      up.dir,
+      "lib/package.velt",
+      manifestOf("lib", `sib: { path: "../sib" }, two: { path: "../two" }`),
+    );
+    up.commit("two");
+    rmSync(join(w.app, "velt.lock.json"), { force: true });
+    const second = `{ name: "two", git: "${up.url}" }`;
+    expect(await with("")).toContain(`allowNative: [${entry}, ${second}]`);
+    const both = await with(`${entry}, ${second}`);
+    expect(both).toContain("`sib` from ");
+    expect(both).toContain("`two` from ");
+    expect(both.split("VELT_NATIVE_FROM_SOURCE=1").length).toBe(2);
+    expect(both).toContain("\nset VELT_NATIVE_FROM_SOURCE=1 to build all of them here");
   });
 
   it(
@@ -165,6 +182,14 @@ describe("a package from a repository", () => {
     const dir = app.npm.get("@x/a") ?? "";
     expect(existsSync(join(dir, "package.json"))).toBe(true);
     expect(installed.trees.map((t: FetchedTree): bool => dir.startsWith(t.dir))).toEqual([true]);
+    // Those of a dev dependency are for tests and tools, unless another provides them too.
+    expect(app.devNpm).toEqual([]);
+    w.depends("", `devDependencies: { "@x/a": { git: "${up.url}" } }`);
+    const dev = packageOf(await w.install(), "app");
+    expect(dev.devNpm.sort()).toEqual(["@x/a", "@x/b"]);
+    expect([...dev.npm.keys()].sort()).toEqual(["@x/a", "@x/b"]);
+    w.depends(`"@x/b": { git: "${up.url}" }`, `devDependencies: { "@x/a": { git: "${up.url}" } }`);
+    expect(packageOf(await w.install(), "app").devNpm).toEqual([]);
     // Another dependency on that commit provides the same package; another commit a different one.
     w.depends(`"@x/a": { git: "${up.url}" }, "@x/b": { git: "${up.url}", rev: "${commit}" }`);
     await w.install();

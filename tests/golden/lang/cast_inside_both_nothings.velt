@@ -1,0 +1,67 @@
+// What is inside an object cast to a type that is `undefined` or `null` as well (`T | undefined |
+// null`), or in a field of such a type, is the object's own (#7852): only an inner field written or
+// read later, a member of an object that is cast whole, and a key that is deleted.
+type Row = { h: { on: boolean; at: string }; x: number };
+type Part = { h: { on: boolean }; x?: number };
+type Both = Part | undefined | null;
+type In = { on: boolean; at?: string };
+type Holds = { h: In | undefined | null; x?: number };
+const row = (): Row => ({ h: { on: true, at: "a" }, x: 1 });
+
+// Only an inner field, by either name.
+function inner(o: any): string {
+  const c = o as Both;
+  c!.h.on = false;
+  return `${o.h.on} ${c!.h.on}`;
+}
+function typed(o: Row): string {
+  const c = o as unknown as Both;
+  c!.h.on = false;
+  return `${o.h.on} ${c!.h.on} ${o.h.at}`;
+}
+function read(o: Row): string {
+  const c = o as unknown as Both;
+  o.h.on = false;
+  return `${c!.h.on} ${o.h.on}`;
+}
+console.log(inner(row()), typed(row()), read(row()));
+
+// A member of the type.
+function member(o: Row): string {
+  const c = o as unknown as Holds;
+  c.h!.on = false;
+  return `${o.h.on} ${c.h!.on}`;
+}
+function seen(o: Row): string {
+  const c = o as unknown as Holds;
+  o.h.on = false;
+  return `${c.h!.on}`;
+}
+type List = { hs: (In | undefined | null)[] };
+function element(o: { hs: { on: boolean; at: string }[]; y: number }): string {
+  const c = o as unknown as List;
+  c.hs[0]!.on = false;
+  return `${o.hs[0].on}`;
+}
+console.log(member(row()), seen(row()), element({ hs: [{ on: true, at: "z" }], y: 1 }));
+
+// A key deleted.
+type Keys = { a?: number; b: number };
+type Within = { in: Keys | undefined | null };
+function gone(o: any): string {
+  const c = o as Within;
+  delete c.in!.a;
+  return `${o.in.a} ${JSON.stringify(o)}`;
+}
+function goneTyped(o: { in: Keys; y: number }): string {
+  const c = o as unknown as Within;
+  delete c.in!.a;
+  return `${o.in.a} ${JSON.stringify(o)}`;
+}
+function goneItself(o: { in: Keys }): string {
+  const c = o.in as unknown as Keys | undefined | null;
+  delete c!.a;
+  return JSON.stringify(o);
+}
+const keys = (): { in: Keys; y: number } => ({ in: { a: 1, b: 2 }, y: 3 });
+console.log(gone(keys()), goneTyped(keys()), goneItself({ in: { a: 1, b: 2 } }));

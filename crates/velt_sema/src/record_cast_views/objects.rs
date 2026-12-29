@@ -10,6 +10,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::fresh_returns::fresh_callees;
+use crate::hir::UseMode;
 use crate::hir::{
     Callee, Conversion, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, LocalId, Pat,
     PatKind, Stmt, StmtKind as S, TyId, TyKind,
@@ -44,6 +45,8 @@ pub(super) enum Look {
     Then,
     /// The value of this field, of a plain type.
     Field(String),
+    /// The value at the end of this path of fields, of a plain type (`o.at.x`).
+    Path(Vec<String>),
 }
 
 /// What a call names.
@@ -104,6 +107,8 @@ struct Walk<'a, 'm> {
     /// expression itself: two uses made of one in the source (`o ?? x`) have one span.
     callees: FxHashSet<*const Expr>,
     passes: FxHashMap<*const Expr, Look>,
+    /// The places assigned to, by the expression as well.
+    targets: FxHashSet<*const Expr>,
 }
 
 impl Ctx<'_> {
@@ -114,6 +119,7 @@ impl Ctx<'_> {
             out: Objects::default(),
             callees: FxHashSet::default(),
             passes: FxHashMap::default(),
+            targets: FxHashSet::default(),
         };
         for i in 0..self.defs.len() {
             let d = DefId(i as u32);
@@ -265,6 +271,16 @@ impl Walk<'_, '_> {
         Some(f.name.clone())
     }
 
+    /// The variable that `e`, a field of an object within another, starts at, and the names on the way.
+    fn field_path<'e>(&self, mut e: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
+        let mut names = vec![];
+        while let E::Field { base, index, .. } = &e.kind {
+            names.push(self.field(base.ty, *index)?);
+            e = base;
+        }
+        (names.len() > 1 && matches!(e.kind, E::Local(..))).then_some((e, names))
+    }
+
     fn call(&mut self, to: Callable, at: Span, args: Vec<Option<Made>>) {
         let f = self.f;
         let calls = self.out.calls.entry(to).or_default();
@@ -319,7 +335,7 @@ impl Walk<'_, '_> {
                 }
             }
             (I::AnyTo, [value]) => {
-                let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+                let to = self.cx.present(e.ty);
                 let of = self.made(value);
                 let (f, at) = (self.f, value.span);
                 self.out.casts.push(ObjectCast { f, at, to, of });
@@ -454,14 +470,22 @@ impl Visit for Walk<'_, '_> {
                 self.out.values.insert(Callable::Global(*d));
             }
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                self.targets.insert(std::ptr::from_ref(&**place));
                 if let E::Field { base, .. } = &place.kind {
                     if self.cx.plain_value(place.ty) {
                         self.passes(base, Look::Then);
                     }
                 }
             }
-            E::Field { base, index, .. } if self.cx.plain_value(e.ty) => {
+            E::Field { base, index, mode } if self.cx.plain_value(e.ty) => {
                 let known = self.passes.contains_key(&std::ptr::from_ref(&**base));
+                // Not one that is written to: a class's instance on the way takes it, and the writes
+                // that are listed name none of those.
+                let read =
+                    *mode != UseMode::BorrowMut && !self.targets.contains(&std::ptr::from_ref(e));
+                if let Some((root, path)) = self.field_path(e).filter(|_| read && !known) {
+                    self.passes(root, Look::Path(path));
+                }
                 let name = self.field(base.ty, *index).filter(|_| !known);
                 if let Some(name) = name {
                     self.passes(base, Look::Field(name));

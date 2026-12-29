@@ -504,7 +504,7 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
 /// object itself, so it is written, and keeps its frozen mark, as that member. Also a union in an
 /// option (`A | B | null`). Without one, `f`.
 fn union_member(cx: &mut Ctx, f: &Frozen) -> Frozen {
-    let union = cx.ty.opt_payload(f.to).unwrap_or(f.to);
+    let union = cx.present(f.to);
     let held = (cx.union_members(union).into_iter().flatten()).find(|&m| related(cx, m, f.from));
     Frozen {
         to: held.unwrap_or(f.to),

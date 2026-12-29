@@ -310,3 +310,29 @@ fn a_pre_release_is_not_written_by_name_completion() {
     let items = name_completions(&cursor(&src, offset).unwrap(), &hits);
     assert_eq!(items[0].text, "next: \"$1\"");
 }
+
+#[test]
+fn dev_dependencies_are_as_dependencies() {
+    let src = |dev: &str| {
+        format!(
+            "{HEAD}{{ name: \"a\", version: \"1.0.0\", dependencies: {{ json: \"1\" }}, devDependencies: {{ {dev} }} }};"
+        )
+    };
+    let all: Vec<String> = (dependencies(&src("sqlite: \"^9\", kit: \"workspace\"")).into_iter())
+        .map(|d| d.name)
+        .collect();
+    assert_eq!(all, ["json", "sqlite", "kit"]);
+    let (text, offset) = at(&src("sqlite: \"^0|\""));
+    let name = "sqlite".to_string();
+    assert_eq!(cursor(&text, offset).unwrap().ask, Ask::Versions { name });
+    let (text, offset) = at(&src("kit: \"1\", sq|"));
+    let Ask::Names { query, taken } = cursor(&text, offset).unwrap().ask else {
+        panic!("names are asked for");
+    };
+    assert_eq!((query.as_str(), taken.len()), ("sq", 2), "{taken:?}");
+    let registry = |_: &str| "r".to_string();
+    let found = diagnostics(&src("sqlite: \"^9\""), &registry, &mut lookup, &no_lock);
+    assert!(found[0]
+        .message
+        .starts_with("no published version of `sqlite`"));
+}

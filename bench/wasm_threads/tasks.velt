@@ -1,0 +1,39 @@
+import { workerCount } from "velt/task";
+
+// Many small tasks: 20,000 of about two microseconds, in groups of 500 that are awaited together. Prints
+// the median of 15 rounds after 5, in milliseconds, and a sum that is the same on any number of workers.
+
+const GROUPS = 40;
+const SIZE = 500;
+
+async function small(seed: i64): Promise<i64> {
+  let h = seed;
+  for (let i: i64 = 0; i < 1000; i++) {
+    h = (h * 31 + i) % 1000003;
+  }
+  return h;
+}
+
+async function main() {
+  console.log("began", Date.now());
+  const times: number[] = [];
+  let sum: i64 = 0;
+  for (let round = 0; round < 20; round++) {
+    const start = performance.now();
+    sum = 0;
+    for (let g = 0; g < GROUPS; g++) {
+      const tasks: Promise<i64>[] = [];
+      for (let i = 0; i < SIZE; i++) {
+        tasks.push(spawn(small(g * SIZE + i)));
+      }
+      for (const v of await Promise.all(tasks)) {
+        sum += v;
+      }
+    }
+    if (round >= 5) {
+      times.push(performance.now() - start);
+    }
+  }
+  times.sort((a, b) => a - b);
+  console.log(`${workerCount()} workers: ${times[7].toFixed(2)} ms, sum ${sum}`);
+}

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::c_build::{CBuildRequest, Tool};
+use super::crate_tools::{self, Remap};
 use super::{c_library_files, CLibraryFiles};
 use crate::manifest::C_SOURCES_DIR;
 
@@ -28,7 +29,7 @@ fn cargo() -> PathBuf {
 
 /// The rustc cargo runs: `RUSTC`, else `rustc` on the path (rustup's, which picks the toolchain
 /// as cargo's does).
-fn rustc() -> PathBuf {
+pub(super) fn rustc() -> PathBuf {
     std::env::var_os("RUSTC")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("rustc"))
@@ -38,7 +39,7 @@ fn rustc() -> PathBuf {
 /// it, asked in its directory as the build runs them, where rustup honours the crate's
 /// `rust-toolchain.toml`.
 pub(super) fn tool_versions(dir: &Path) -> Result<String, String> {
-    let mut out = String::new();
+    let mut out = format!("{}\n", super::crate_tools::VERSION);
     for mut c in version_commands(dir) {
         let o = c.output().map_err(|e| no_cargo(&e.to_string()))?;
         if !o.status.success() {
@@ -103,7 +104,7 @@ pub(super) fn build_library(
         }
     }
     let files = c_library_files(&req.manifest.package.name, lib, req.target);
-    let artifacts = run_cargo(req, dir, &root, &files)?;
+    let artifacts = run_cargo(req, dir, &root, &files, zig)?;
     let found = |ext: &str| {
         artifacts
             .iter()
@@ -130,6 +131,12 @@ pub(super) fn build_library(
     copy(found(shared_ext)?, &files.shared)?;
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
+        if crate_tools::with_zig(req.target) {
+            crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
+        }
+        let exports = super::together::of_shared(&bundle.join(&files.shared))?.exports;
+        let archive = bundle.join(to);
+        crate_tools::keep_names(&archive, &root, req.target, &exports, zig, bundle)?;
     }
     if let Some(import) = &files.import_lib {
         import_library(
@@ -148,8 +155,10 @@ fn run_cargo(
     dir: &str,
     root: &Path,
     files: &CLibraryFiles,
+    zig: &Tool,
 ) -> Result<Vec<PathBuf>, String> {
-    let target_dir = req.out.with_extension("cargo");
+    let target_dir = crate::relpath::absolute(&req.out.with_extension("cargo"));
+    let target_dir = crate::relpath::plain(&target_dir);
     let file = Path::new(&files.shared)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -167,16 +176,16 @@ fn run_cargo(
     .arg("--manifest-path")
     .arg(root.join("Cargo.toml"))
     .arg("--target-dir")
-    .arg(crate::relpath::plain(&crate::relpath::absolute(
-        &target_dir,
-    )))
-    .arg("--")
-    .args(link_args(req.target, &file))
-    // This machine's path of the crate in panic messages and debug information: the
-    // package's instead.
-    .arg(format!("--remap-path-prefix={}={dir}", root.display()))
+    .arg(&target_dir)
     .current_dir(root)
     .env("CARGO_TERM_COLOR", "never");
+    let remap = Remap::new(req.root, root, zig, &target_dir);
+    let scripts = target_dir.join("velt-tools");
+    crate_tools::configure(&mut c, req.target, root, &remap, zig, &scripts)?;
+    c.arg("--").args(link_args(req.target, &file));
+    // As for C `sources`: what a linker adds to a shared library (zig's parts of glibc) has debug
+    // information that names directories of this machine. The static library keeps the crate's own.
+    c.args(["-C", "strip=debuginfo"]);
     let out = c
         .output()
         .map_err(|e| no_cargo(&format!("cannot run `{}`: {e}", cargo().display())))?;

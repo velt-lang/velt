@@ -135,7 +135,7 @@ fn a_signed_index_is_in_the_table() {
         "function f(xs: i64[], i: i64): i64 {\n  return xs[i];\n}\n\
          function main() {\n  console.log(f([1], 0));\n}\n",
     );
-    let hir::Def::Fn(f) = (p.defs.iter_mut())
+    let hir::Def::Fn(f) = (p.defs.present_mut().map(|(_, d)| d))
         .find(|d| matches!(d, hir::Def::Fn(f) if f.name == "f"))
         .expect("f")
     else {

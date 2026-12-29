@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod c_source_platforms;
+mod c_sources_beside;
 #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
 mod c_sources_handed;
 mod no_window;
@@ -171,6 +172,15 @@ fn a_package_s_c_sources_build_and_link_in_every_mode() {
         .unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// `dir/home`, where zig has the target's C runtime, for a test that waits for a `velt dev` which builds
+/// `dir/tiny`: its first library for a target builds the runtime, minutes on Windows.
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+fn home_with_the_c_runtime(dir: &Path) -> PathBuf {
+    let home = zig_home::home(dir);
+    ok(velt(&dir.join("tiny"), &home, &[], &["native", "build"]));
+    home
+}
+
 /// A version that `velt dev` builds beside the running one, before it is known what becomes of it, runs
 /// nothing of the user's: it ends when it meets C code, whose library's constructor may do anything. A
 /// program that has C code starts none.
@@ -203,7 +213,7 @@ fn a_version_built_ahead_loads_no_c_library() {
         std::fs::write(app.join("main.velt"), text).unwrap();
     };
     program(1, false, "\"one\"");
-    let home = dir.path().join("home");
+    let home = home_with_the_c_runtime(dir.path());
     let env = [
         ("VELT_HOME", home.to_str().unwrap()),
         ("VELT_DEV_AHEAD", "on"),

@@ -15,12 +15,14 @@ use crate::cli::Emit;
 use velt_loader as loader;
 
 pub(crate) mod all_std;
+pub(crate) mod c_sources;
 mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+pub(crate) mod jsx_runtime;
 mod last_counted;
 pub(crate) mod memory;
 mod one_go;
@@ -142,6 +144,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    pub second_look: bool, // A second check for what errors come from (`jsx_runtime`).
+    pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
@@ -446,7 +450,9 @@ fn compile_to_vir_linking(
     velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
+    let c_sources = c_sources::begin(sess, opts, dest, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
+    c_sources.keep();
     if let Some(rounds) = rounds {
         rounds.note(sess, opts, true);
     }
