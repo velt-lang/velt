@@ -1,23 +1,8 @@
-// velt/lang/hooks (internal): rejections of started promises handed to another task, decided at
-// the end of the executor's turn (#4133). A promise moved to another task (`spawn(f(p))`), or the
-// proxy of a copy handed there (sched_share_hand.velt), may finish on its own task with a
-// rejection that nobody awaits yet. Node reports such a rejection once the microtasks are
-// drained, whoever holds the promise, and a claim in that same turn handles it: here the holder
-// may be on another worker, about to claim after a few microtask hops, so neither the promise's
-// task nor the holder's can decide alone (the node does not know which task holds it).
-//
-// The node goes on one list of the executor's (`list`, under its lock, with a reference and a
-// number), and is decided once every turn begun before it was listed has run with all its work
-// (a task spawned or woken by a settlement in a poll of the turn, and so on: sched_turn_work.velt),
-// looked at as workers pass a boundary (a park, an I/O tick): no task of the program can claim it
-// in that turn any more. A claim (the owner took or awaits the result, a combinator
-// handled it, a copy of the promise was claimed on its task) gives the reference back; anything
-// else is reported as an unclaimed drop is (sched_node_report.velt `dropNow`), which ends the
-// process. The program's end decides what is left (`atExit`).
-//
-// Only programs that hand promises over carry this (`stdUsed("handedRejections")`): the list's
-// head is read without the lock at each boundary, and only a finish of a handed-over rejection
-// with no awaiter takes the lock.
+// velt/lang/hooks (internal): rejections of promises handed to another task (#4133).
+// The holder of a promise or its proxy may still claim it on another worker in the same
+// turn. The executor lists rejections in order (`list`) and waits for the turn's work to
+// drain (`boundary`). It releases claimed entries and reports the rest through `dropNow`.
+// Only programs that hand promises over need the list (`used`).
 
 import { atomicAddress, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as r from "#reactor";
