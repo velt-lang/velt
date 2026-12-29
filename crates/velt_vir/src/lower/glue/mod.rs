@@ -256,17 +256,13 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
-    /// `(code) -> bool`: does the function with that code take another value than the function type
-    /// says (never_seen.rs)?
+    /// `(code) -> bool`: does the function take an extra value (never_seen.rs)?
     FnTakesValue,
-    /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
-    /// (any_number.rs).
+    /// `(data, desc, out) -> bool`: convert a number in an `any` (any_number.rs).
     AnyNumeric,
-    /// `(data, desc, out)`: as `AnyNumeric`, stopping with the `TypeError` on a value that is
-    /// not a number (any_number.rs).
+    /// As `AnyNumeric`, stopping with a `TypeError` on a non-number (any_number.rs).
     AnyNumericOrError,
-    /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
-    /// `AnyNumericOrError` (any_number.rs).
+    /// `(desc)`: stop with the `TypeError` of `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
     /// `(err: ptr)`, never returning: report the owned error and exit with 1.
     /// A pointer error is passed by value, any other error by address.
@@ -772,12 +768,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 && lw.cx.tracked_class(ty)
                 && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
-        // Keep the slow path of a conversion that can fail out of the caller (#4712).
+        // Out of line, so the drop glue that calls it inlines as it did without it. And one whose failures
+        // return to the caller rather than stop: inlined, its slow path would sit in the caller's hot
+        // code, as `AnyUnbox`'s doesn't (#4712).
         if out_of_line || g.fails_to_caller() {
             f.inline = vir::Inline::Never;
         }
-        // Separate proxies (#5711), kept keys (#5360), inherited names (#6516),
-        // views and uncaught errors from the common path.
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
+        // with kept keys alone (#5360), for a key named as an inherited member (#6516), and for an array
+        // that is a view, beside the loops over plain ones.
+        // So is the report of an error nothing catches: every place one may arrive calls it.
         if matches!(
             g,
             Glue::SpreadCopy
