@@ -399,6 +399,7 @@ impl<'h> Cx<'h> {
                 | Work::Main
                 | Work::ModuleInit(..)
                 | Work::ModuleSlot(_)
+                | Work::ModuleSlotDrop(_)
                 | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy

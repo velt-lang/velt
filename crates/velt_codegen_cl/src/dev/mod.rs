@@ -104,6 +104,8 @@ pub struct DevSession {
     notes: Option<notes::Notes>,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
+    /// The slots of the running version whose initializers do nothing ([`refresh`]).
+    left_out: FxHashSet<u32>,
     /// The process's memory when a value in the block was first replaced, and now
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
@@ -254,6 +256,7 @@ impl DevSession {
             record: None,
             notes: None,
             again: vec![],
+            left_out: FxHashSet::default(),
             replaced_from: None,
             memory: None,
             edited: vec![],
@@ -307,6 +310,7 @@ impl DevSession {
         let statics = Statics::of(&facts, Some);
         let code = self.install(program, &all, None, &statics, State::New, timings)?;
         self.running = Some(facts);
+        self.left_out = refresh::left_out(program);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
         Ok(JitProgram { main })
     }
