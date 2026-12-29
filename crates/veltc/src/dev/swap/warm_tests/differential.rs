@@ -38,6 +38,9 @@ pub(super) struct Differential {
     pub(super) roomless: bool,
     /// The closures of the last version (`Session::closures`).
     pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
+    /// What a call in an earlier version may still pass (`Carried::params`): the running code takes it,
+    /// so a cold build of a later version does too.
+    params: velt_opt::DevParams,
 }
 
 /// What one reload did.
@@ -145,6 +148,7 @@ impl Differential {
             last_own: None,
             closures: sess.closures.take().unwrap_or_default(),
             roomless: false,
+            params: sess.dev_params.clone(),
         })
     }
 
@@ -164,6 +168,7 @@ impl Differential {
         warm.running = self.interfaces.clone();
         warm.counted_seed = Some(velt_vir::CountedSeed::default());
         warm.closures_before = Some(self.closures.clone());
+        warm.dev_params = self.params.clone();
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
         let edited = move |s: &Session| {
@@ -229,6 +234,7 @@ impl Differential {
         cold.keep_lowering = true;
         cold.packs_after = Some(0);
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        cold.dev_params = std::mem::replace(&mut self.params, warm.dev_params.clone());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
         self.closures = warm.closures.take().unwrap_or_default();
