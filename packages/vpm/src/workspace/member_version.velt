@@ -1,0 +1,67 @@
+// vpm (internal): the version that a workspace gives its members: `version` in `velt.workspace.velt`, for
+// each whose `package.velt` says `version: "workspace"`.
+
+import { INHERITED_VERSION, Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
+import { realpathSync } from "velt/fs";
+import { join } from "velt/path";
+import { absolute, fromHost, relative } from "../files/paths";
+import { sameDirectory } from "../files/real";
+import { ManifestRefused } from "../manifest/manifest_refused";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceFileAt } from "./find";
+import { lists } from "./globs";
+
+/** Whether `dir` is `top` or below it. */
+export function isBelow(dir: string, top: string): bool {
+  return dir == top || dir.startsWith(`${top}/`);
+}
+
+/** Whether `manifest`, as it is written, leaves its version to its workspace. */
+export function inheritsVersion(manifest: Manifest): bool {
+  return manifest.version == INHERITED_VERSION;
+}
+
+/** `dir`, and where its links lead: npm's `node_modules/x` is no member, what it leads to may be. */
+function places(dir: string): string[] {
+  const at = absolute(dir);
+  try {
+    const real = fromHost(realpathSync(at));
+    return real == at ? [at] : [at, real];
+  } catch (e) {
+    return [at];
+  }
+}
+
+/**
+ * The version of the package in `dir`, whose manifest leaves it to the workspace. One outside the
+ * directory `within`, a repository's checkout or an archive, says nothing. The compiler finds it by the
+ * same rule (`member_version` in crates/vpm/src/workspace/mod.rs).
+ */
+export function memberVersion(dir: string, within: string | null = null): string throws VpmError {
+  const written = `\`version\` is \`"${INHERITED_VERSION}"\``;
+  let why = `${written}, but no folder above has a ${WORKSPACE_FILE}: write the version here`;
+  let without: string | null = null;
+  for (const at of places(dir)) {
+    const root = findWorkspaceRoot(at);
+    if (root == null || (within != null && !isBelow(root, within))) {
+      continue;
+    }
+    // The same workspace by another name has the same answer, said of the path that was given.
+    if (without != null && sameDirectory(without, root)) {
+      continue;
+    }
+    const file = join(root, WORKSPACE_FILE);
+    const workspace = workspaceFileAt(root).file;
+    if (!lists(workspace.members, relative(at, root))) {
+      why = `${written}, but ${file} does not list this package in its \`members\``;
+      without = root;
+      continue;
+    }
+    if (workspace.version != null) {
+      return workspace.version;
+    }
+    why = `${written}, but ${file} has no \`version\`: add one there, or write the version here`;
+    break;
+  }
+  throw new ManifestRefused(join(dir, MANIFEST_FILE), why);
+}
