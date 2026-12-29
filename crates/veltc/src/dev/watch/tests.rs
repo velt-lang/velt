@@ -459,9 +459,9 @@ fn linked_files_named_from_the_working_directory() {
 }
 
 /// Builds that read the same files follow their paths once; a file that is now a link to one with the
-/// same text, which is no change, is followed all the same.
+/// same text, which is no change, is followed all the same. `building`: made one while a build runs.
 #[cfg(unix)]
-fn a_file_made_a_link(notify: bool) {
+fn a_file_made_a_link(notify: bool, building: bool) {
     let dir = tempfile::tempdir().unwrap();
     let at = |p: &str| dir.path().join(p);
     let old = SystemTime::now() - Duration::from_secs(60);
@@ -484,10 +484,14 @@ fn a_file_made_a_link(notify: bool) {
     let again = w.resolved.as_ref().unwrap().files.as_ptr();
     assert_eq!(followed, again, "the same files");
     touch(&at("lib/a.velt"), old + Duration::from_secs(5));
+    let snap = w.snapshot();
     std::os::unix::fs::symlink("../lib/a.velt", at("app/new")).unwrap();
     std::fs::rename(at("app/new"), at("app/a.velt")).unwrap();
+    if building {
+        w.set([read_as(&at("app/a.velt"), "a")], &snap);
+    }
+    // (Until the next build, too.)
     assert!(!wait(&mut w, SETTLE * 5), "the same text");
-    start(&mut w);
     std::fs::write(at("lib/a.velt"), "saved where it leads").unwrap();
     assert!(reported(&mut w), "the file it leads to");
     assert_eq!(w.changed(), [at("app/a.velt")]);
@@ -496,11 +500,13 @@ fn a_file_made_a_link(notify: bool) {
 #[cfg(unix)]
 #[test]
 fn a_file_made_a_link_by_polling() {
-    a_file_made_a_link(false);
+    a_file_made_a_link(false, false);
+    a_file_made_a_link(false, true);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_file_made_a_link_from_notifications() {
-    a_file_made_a_link(true);
+    a_file_made_a_link(true, false);
+    a_file_made_a_link(true, true);
 }
