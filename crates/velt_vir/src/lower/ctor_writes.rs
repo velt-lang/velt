@@ -18,7 +18,7 @@ use super::replaceable::{ctor_this, Scan};
 use super::Cx;
 
 /// The fields constructors write late (module docs), told apart as `FieldWrites` does.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct LateWrites {
     classes: FxHashSet<(DefId, String)>,
     names: FxHashSet<String>,

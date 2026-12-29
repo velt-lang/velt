@@ -67,7 +67,7 @@ use velt_vir::vir::{
     Terminator, Ty,
 };
 
-use crate::invariant_reads::{natural_loops, Loop};
+use crate::invariant_reads::{clean_loops, Loop};
 use crate::locals::Usage;
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::visit::successors;
@@ -184,9 +184,7 @@ pub(crate) fn run(aggs: &[AggLayout], externs: &Externs, func: &mut Function) ->
     }
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
-    let Some(loops) = natural_loops(func, &preds, &doms) else {
-        return false;
-    };
+    let (loops, _) = clean_loops(func, &preds, &doms);
     let usage = Usage::of(func);
     let mut all = Defs::default();
     for (b, block) in func.blocks.iter().enumerate() {

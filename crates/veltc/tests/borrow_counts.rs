@@ -7,7 +7,8 @@
 //! field's array keeps no count (velt_opt `borrowed_copies/counted`). std's brotli decoder reads
 //! its block switches with no count (`Bits.symbol` is always inlined) and its distance codes from
 //! the command loop's locals. And the literals of a conditional an array pattern takes apart, which
-//! need no array at all (sema `pattern_tuples.rs`).
+//! need no array at all (sema `pattern_tuples.rs`). And one it does need: an argument whose class holds
+//! what a hook replaces only by way of a class that holds it back is a share, whichever is asked first.
 
 use std::path::Path;
 
@@ -98,6 +99,22 @@ fn callees_quiet_for_borrows_get_borrows_without_counts() {
     // The `never` helper is lent the borrow: it may run after the helper replaced it.
     let lending = function(&vir, "viaDecodeLending");
     assert!(lending.contains("_Gdrop_8u8_5b_5d"), "{lending}");
+}
+
+/// `tests/golden/lang/part_replaced_beside_cycle.velt`: the two arguments of `t1` and `t2`, given in
+/// the one order and in the other, are shares in both, and so are the three of `t3`. Each `push` on an
+/// array of a class that is shared has a count as well.
+#[test]
+fn a_part_replaced_in_a_cycle_of_classes_is_a_share_in_each_order() {
+    let vir = vir("../../../../tests/golden/lang/part_replaced_beside_cycle");
+    for (name, counts) in [
+        ("internal _V2t1(", 3),
+        ("internal _V2t2(", 3),
+        ("internal _V2t3(", 5),
+    ] {
+        let f = function(&vir, name);
+        assert_eq!(f.matches(" as u64), 1_u64\n").count(), counts, "{f}");
+    }
 }
 
 /// `a ??= v` and `a ||= v` test what `a` holds and write only when they assign (#5801): what is kept

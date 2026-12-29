@@ -145,7 +145,10 @@ fn the_subset_has_shards_of_its_own_off_linux() {
         subset.contains(r#""windows-latest":["1/2","2/2"]"#),
         "{subset}"
     );
-    assert!(subset.contains(r#""macos-latest":["1/1"]"#), "{subset}");
+    assert!(
+        subset.contains(r#""macos-latest":["1/2","2/2"]"#),
+        "{subset}"
+    );
     assert_eq!(
         golden_shards_json(&oses, false),
         os::golden_shards_json(&oses)

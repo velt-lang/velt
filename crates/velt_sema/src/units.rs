@@ -615,6 +615,13 @@ pub(crate) fn refuse_stubs(why: &str) {
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// A check by units begins: a refusal nobody asked for is of one that was told to stop
+/// (`velt_common::give_up`). A read of a left-out body stays noted: it may have come between the unit's
+/// load and here, and what is made of it must not be used ([`left_out_read`]).
+pub(crate) fn forget_refusal() {
+    STUBS_REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules
 /// (`CheckOptions::std_stubs`), for want of std's unit or its facts on disk, or for what the
 /// program does, or for a function's body its unit left out, which the check read ([`left_out_read`])?
