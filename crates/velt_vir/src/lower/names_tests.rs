@@ -92,3 +92,36 @@ fn a_definition_is_from_its_first_word_to_its_last_part() {
         .collect();
     assert_eq!(extents(&format!("// One.\n// Two.\n{SRC}"), &of), down);
 }
+
+/// Count duplicate bodies at the boundary between the last pass and
+/// KeptLowering. By the time the optimizer runs, a copy here is gone.
+#[test]
+fn no_kept_body_copies_after_the_last_pass() {
+    let (p, sm) = crate::tests::std_src::check_src_map(SRC, None);
+    let opts = LowerOptions {
+        source_map: Some(&sm),
+        ..Default::default()
+    };
+    let (program, diags, _, cx) = crate::lower::lower_program_kept(&p, &opts, true, true);
+    assert!(diags.is_empty(), "{diags:?}");
+    let cx = cx.expect("the last pass's context");
+    assert_eq!(program.funcs.len(), cx.funcs.len());
+    let mut bodies = 0;
+    let mut copies = 0;
+    for (f, kept) in program.funcs.iter().zip(&cx.funcs) {
+        let kept = kept.as_ref().expect("a lowered function");
+        if f.blocks.iter().any(|b| !b.stmts.is_empty()) {
+            bodies += 1;
+            if kept.blocks.iter().any(|b| !b.stmts.is_empty()) {
+                copies += 1;
+            }
+        }
+    }
+    assert!(bodies > 0);
+    assert_eq!(copies, 0, "of {bodies} bodies");
+    let (ordinary, _) = crate::lower_seeded(&p, &opts).expect("a seeded lowering");
+    assert!(crate::vir::codec::encode(&ordinary) == crate::vir::codec::encode(&program));
+    for kept in cx.funcs.iter().flatten() {
+        assert!(kept.locals.is_empty() && kept.locs.is_empty());
+    }
+}
