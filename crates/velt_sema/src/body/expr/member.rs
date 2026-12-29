@@ -761,7 +761,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let n = match &index.kind {
-            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(*value as usize),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.get() as usize),
             _ => None,
         };
         let Some((n, ety)) = n.and_then(|n| ts.get(n).map(|t| (n, *t))) else {

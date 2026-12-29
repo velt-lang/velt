@@ -30,7 +30,7 @@ pub(super) fn rest_item(name: &ast::Ident, k: usize) -> ast::Expr {
         optional: false,
     });
     let at = mk(ast::ExprKind::Lit(ast::Lit::Int {
-        value: k as u128,
+        value: velt_common::U128::new(k as u128),
         suffix: None,
     }));
     let read = mk(ast::ExprKind::Call {
@@ -51,7 +51,7 @@ pub(super) fn rest_item(name: &ast::Ident, k: usize) -> ast::Expr {
     };
     mk(ast::ExprKind::Cast {
         expr: Box::new(read),
-        ty: any,
+        ty: Box::new(any),
     })
 }
 
@@ -360,28 +360,30 @@ impl FnCx<'_, '_> {
                     id: ast::NodeId(u32::MAX),
                     kind: ast::ExprKind::Cond {
                         cond: Box::new(crate::body::defaults::undefined_test(item.clone(), span)),
-                        then: Box::new(d.clone()),
+                        then: d.clone(),
                         els: Box::new(item),
                     },
                     span,
                 },
                 None => item,
             };
-            let pattern = p.pattern.clone().unwrap_or_else(|| ast::Pattern {
-                id: ast::NodeId(u32::MAX),
-                kind: ast::PatternKind::Ident(p.name.clone()),
-                span,
+            let pattern = p.pattern.clone().unwrap_or_else(|| {
+                Box::new(ast::Pattern {
+                    id: ast::NodeId(u32::MAX),
+                    kind: ast::PatternKind::Ident(p.name.clone()),
+                    span,
+                })
             });
             stmts.push(ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
-                    pattern,
+                    pattern: *pattern,
                     ty: p.ty.clone().filter(|_| !p.optional),
                     init: Some(init),
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             });
         }
@@ -417,10 +419,10 @@ impl FnCx<'_, '_> {
             id: e.id,
             kind: ast::ExprKind::Arrow {
                 type_params: type_params.clone(),
-                params: ps,
+                params: ps.into(),
                 ret: ret.clone(),
                 throws: throws.clone(),
-                body: ast::ArrowBody::Block(block),
+                body: ast::ArrowBody::Block(Box::new(block)),
                 is_async: *is_async,
             },
             span: e.span,

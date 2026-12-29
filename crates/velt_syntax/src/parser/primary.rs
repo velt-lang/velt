@@ -122,7 +122,7 @@ impl<'a> Parser<'a> {
         Some(match self.peek() {
             Tok::Int(i) => match self.payload(i)? {
                 Payload::Int { value, suffix } => Lit::Int {
-                    value: *value,
+                    value: (*value).into(),
                     suffix: suffix.clone(),
                 },
                 _ => return None,
@@ -158,7 +158,10 @@ impl<'a> Parser<'a> {
         } else {
             vec![]
         };
-        Ok(ExprKind::New { class, args })
+        Ok(ExprKind::New {
+            class: Box::new(class),
+            args,
+        })
     }
 
     /// `super` is contextual (not in the keyword list); it is only meaningful as `super(args)` or
@@ -190,7 +193,10 @@ impl<'a> Parser<'a> {
             },
         };
         let props = self.parse_object_props()?;
-        Ok(ExprKind::StructLit { name, props })
+        Ok(ExprKind::StructLit {
+            name: Box::new(name),
+            props,
+        })
     }
 
     /// After a name: does `{` start a struct literal body (`{}`, `{ ...`, `{ a: `, `{ a, `, `{ a }`)?
@@ -630,11 +636,11 @@ impl<'a> Parser<'a> {
         let span = self.span_from(lo);
         let arrow = self.mk_expr(
             ExprKind::Arrow {
-                type_params,
-                params,
-                ret,
-                throws,
-                body: ArrowBody::Block(body),
+                type_params: type_params.into(),
+                params: params.into(),
+                ret: ret.map(Box::new),
+                throws: throws.map(Box::new),
+                body: ArrowBody::Block(Box::new(body)),
                 is_async,
             },
             span,
@@ -713,7 +719,10 @@ impl Parser<'_> {
             self.mk_expr(ExprKind::Lit(Lit::Str(source)), span),
             self.mk_expr(ExprKind::Lit(Lit::Str(flags)), span),
         ];
-        ExprKind::New { class, args }
+        ExprKind::New {
+            class: Box::new(class),
+            args,
+        }
     }
 }
 
@@ -725,11 +734,11 @@ pub(super) fn number_key(lit: &Lit) -> Option<String> {
         Lit::Int {
             value,
             suffix: None,
-        } if *value < 1 << 53 => Some(value.to_string()),
+        } if value.get() < 1 << 53 => Some(value.to_string()),
         Lit::Int {
             value,
             suffix: None,
-        } => Some(crate::js_number(*value as f64)),
+        } => Some(crate::js_number(value.get() as f64)),
         Lit::Float {
             value,
             suffix: None,

@@ -124,8 +124,8 @@ impl Shape<'_> {
 
     fn arrow(&self, body: ast::ArrowBody, is_async: bool) -> ast::Expr {
         self.expr(E::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body,
@@ -162,13 +162,13 @@ impl Shape<'_> {
         let on_reason = |i: usize| {
             let reason = self.expr(E::Cast {
                 expr: Box::new(self.name(REASON)),
-                ty: ast::TypeExpr {
+                ty: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![self.ident(REASON)],
                         args: vec![],
                     },
                     span: self.span,
-                },
+                }),
             });
             let pattern = ast::Pattern {
                 id: ast::NodeId(u32::MAX),
@@ -176,13 +176,13 @@ impl Shape<'_> {
                 span: self.span,
             };
             (
-                Some(pattern),
+                Some(Box::new(pattern)),
                 self.block(vec![give(self.callback(held, i, Some(reason)))]),
             )
         };
         let guarded = |tried: ast::Stmt, i: usize| match self.rejects {
             true => self.stmt(S::Try {
-                body: self.block(vec![tried]),
+                body: Box::new(self.block(vec![tried])),
                 catch: Some(on_reason(i)),
                 finally: None,
             }),
@@ -217,7 +217,10 @@ impl Shape<'_> {
                         value: Box::new(awaited),
                     });
                     (
-                        vec![self.stmt(S::Var(decl)), self.stmt(S::Expr(assign))],
+                        vec![
+                            self.stmt(S::Var(Box::new(decl))),
+                            self.stmt(S::Expr(assign)),
+                        ],
                         self.callback(held, 0, Some(self.name(VALUE))),
                     )
                 }
@@ -230,7 +233,7 @@ impl Shape<'_> {
             stmts.push(give(then));
             stmts
         };
-        let run = self.arrow(ast::ArrowBody::Block(self.block(stmts)), true);
+        let run = self.arrow(ast::ArrowBody::Block(Box::new(self.block(stmts))), true);
         self.expr(E::Call {
             callee: Box::new(run),
             type_args: vec![],

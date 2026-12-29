@@ -215,7 +215,7 @@ impl FnCx<'_, '_> {
                 body,
                 catch,
                 finally,
-            } => self.try_stmt(body, catch.as_ref(), finally.as_ref(), span, out),
+            } => self.try_stmt(body, catch.as_ref(), finally.as_deref(), span, out),
             // Hoisted to its own definition by `collect::nested`.
             A::Item(_) => {}
             A::Empty => {}
@@ -401,7 +401,7 @@ impl FnCx<'_, '_> {
         }
         if let ast::PatternKind::Ident(name) = &v.pattern.kind {
             let init_ty = v.init.as_ref().and_then(crate::throws::written_init_type);
-            if let Some(t) = v.ty.as_ref().or(init_ty) {
+            if let Some(t) = v.ty.as_deref().or(init_ty) {
                 self.cx.note_written_type(name.span, t.span);
             }
             self.f.literal_binding = v.init.as_ref().map(|e| (name.name.clone(), e.span));
@@ -575,7 +575,7 @@ impl FnCx<'_, '_> {
             Err(Some(h)) => Some(h),
             Err(None) => v.init.as_ref().map(|e| match ann {
                 // `const t: readonly string[] = NAMES`: a read-only variable may hold a copy.
-                Some(t) if v.ty.as_ref().is_some_and(crate::body::is_readonly_array) => {
+                Some(t) if v.ty.as_deref().is_some_and(crate::body::is_readonly_array) => {
                     let h = self.expr(e, Some(t), Want::Move);
                     self.readonly_array_arg(h, t)
                 }
@@ -670,8 +670,8 @@ impl FnCx<'_, '_> {
         self.f.late_lets.extend(late.then_some(local));
         self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
-        self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
-        self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
+        self.note_this_alias((local, name.span), kind, v.ty.as_deref(), init.as_ref());
+        self.note_marks(local, v.ty.as_deref(), v.init.as_ref());
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
@@ -741,7 +741,7 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        self.note_enum_local(local, v.ty.as_ref(), ty);
+        self.note_enum_local(local, v.ty.as_deref(), ty);
         if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
             self.narrow_declared(local, ty, from, h);
         }

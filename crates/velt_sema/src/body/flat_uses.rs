@@ -61,7 +61,7 @@ impl<'a> FlatUses<'a> {
         params: &'a [ast::ArrowParam],
         body: &'a ast::ArrowBody,
     ) -> bool {
-        let defaults = params.iter().filter_map(|p| p.default.as_ref());
+        let defaults = params.iter().filter_map(|p| p.default.as_deref());
         match body {
             ast::ArrowBody::Block(b) => self.of_fn(defaults, b),
             ast::ArrowBody::Expr(e) => {

@@ -48,7 +48,7 @@ impl<'a> Walker<'a> {
 
     fn var_bindings(&mut self, v: &'a ast::VarDecl) {
         let keyword = v.kind.keyword();
-        let declared = v.ty.as_ref().and_then(type_name).map(String::from);
+        let declared = v.ty.as_deref().and_then(type_name).map(String::from);
         let inferred = v.init.as_ref().and_then(constructed_type).map(String::from);
         let simple = matches!(v.pattern.kind, ast::PatternKind::Ident(_));
         for ident in pattern_idents(&v.pattern) {
@@ -74,7 +74,7 @@ impl<'a> Walker<'a> {
     fn stmt(&mut self, s: &'a ast::Stmt) {
         match &s.kind {
             ast::StmtKind::Var(v) => {
-                self.opt_ty(v.ty.as_ref());
+                self.opt_ty(v.ty.as_deref());
                 self.opt_expr(v.init.as_ref());
             }
             ast::StmtKind::Expr(e) | ast::StmtKind::Throw(e) => self.expr(e),
@@ -95,7 +95,7 @@ impl<'a> Walker<'a> {
                 cond,
                 update,
                 body,
-            } => self.for_loop(init.as_deref(), cond.as_ref(), update.as_ref(), body),
+            } => self.for_loop(init.as_deref(), cond.as_deref(), update.as_deref(), body),
             ast::StmtKind::ForOf {
                 kind,
                 pattern,

@@ -281,7 +281,7 @@ impl Ctx<'_> {
             kind: ast::TypeExprKind::Function {
                 params: sig.params.iter().map(|p| p.ty.clone()).collect(),
                 ret: Box::new(ret),
-                throws: sig.throws.clone().map(Box::new),
+                throws: sig.throws.clone(),
                 rest: sig.params.last().is_some_and(|p| p.rest),
             },
             span,

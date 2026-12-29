@@ -109,7 +109,7 @@ impl Found {
                     Some((true, f)) => {
                         entry.0 = true;
                         if let E::Arrow { ret: Some(t), .. } = &f.kind {
-                            getter_types.insert(k.name.clone(), t.clone());
+                            getter_types.insert(k.name.clone(), (**t).clone());
                         }
                     }
                     Some((false, _)) => entry.1 = true,
@@ -299,10 +299,10 @@ impl Found {
 fn literal_of(v: &ast::VarDecl) -> Option<(&[ast::ObjectProp], Option<ast::TypeExpr>)> {
     let init = v.init.as_ref()?;
     match (&v.ty, &init.kind) {
-        (Some(t), E::Object(props)) => Some((props, Some(t.clone()))),
+        (Some(t), E::Object(props)) => Some((props, Some(*t.clone()))),
         (None, E::Object(props)) => Some((props, None)),
         (None, E::Cast { expr, ty }) => match &expr.kind {
-            E::Object(props) => Some((props, Some(ty.clone()))),
+            E::Object(props) => Some((props, Some(*ty.clone()))),
             _ => None,
         },
         _ => None,
@@ -431,7 +431,7 @@ fn declaration(
         }
         if plan.fixed {
             out.push(stmt(
-                S::Var(ast::VarDecl {
+                S::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
                     pattern: ident_pattern(&cell(o, k, "fixed"), span),
                     ty: None,
@@ -439,7 +439,7 @@ fn declaration(
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             ));
         }
@@ -482,7 +482,7 @@ fn declaration(
             props.push(ast::ObjectProp::KeyValue(key, set));
         }
     }
-    out.push(stmt(S::Var(v.clone()), span));
+    out.push(stmt(S::Var(Box::new(v.clone())), span));
     out.extend(after);
 }
 
@@ -505,7 +505,7 @@ fn added_setter(cell: &str, k: &str, member: &ast::TypeExpr, span: Span) -> ast:
     let message = format!("Cannot set property {k} of #<Object> which has only a getter");
     let error = expr(
         E::New {
-            class: named_type("TypeError", span),
+            class: Box::new(named_type("TypeError", span)),
             args: vec![expr(E::Lit(ast::Lit::Str(message)), span)],
         },
         span,
@@ -516,7 +516,7 @@ fn added_setter(cell: &str, k: &str, member: &ast::TypeExpr, span: Span) -> ast:
     };
     let check = stmt(
         S::If {
-            cond: unset,
+            cond: Box::new(unset),
             then,
             els: None,
         },
@@ -534,19 +534,19 @@ fn added_setter(cell: &str, k: &str, member: &ast::TypeExpr, span: Span) -> ast:
     let param = ast::ArrowParam {
         name: v,
         pattern: None,
-        ty: Some(member.clone()),
+        ty: Some(Box::new(member.clone())),
         default: None,
         optional: false,
         rest: false,
     };
-    let body = ast::ArrowBody::Block(ast::Block {
+    let body = ast::ArrowBody::Block(Box::new(ast::Block {
         stmts: vec![check, stmt(S::Expr(call), span)],
         span,
-    });
+    }));
     let f = expr(
         E::Arrow {
-            type_params: vec![],
-            params: vec![param],
+            type_params: vec![].into(),
+            params: vec![param].into(),
             ret: None,
             throws: None,
             body,
@@ -587,7 +587,7 @@ fn definition(e: &ast::Expr, plans: &FxHashMap<(String, String), Plan>) -> Optio
     if plan.fixed {
         let error = expr(
             E::New {
-                class: named_type("TypeError", span),
+                class: Box::new(named_type("TypeError", span)),
                 args: vec![expr(
                     E::Lit(ast::Lit::Str(format!("Cannot redefine property: {k}"))),
                     span,
@@ -597,7 +597,7 @@ fn definition(e: &ast::Expr, plans: &FxHashMap<(String, String), Plan>) -> Optio
         );
         stmts.push(stmt(
             S::If {
-                cond: ident(&cell(&o.name, k, "fixed"), span),
+                cond: Box::new(ident(&cell(&o.name, k, "fixed"), span)),
                 then: ast::Block {
                     stmts: vec![stmt(S::Throw(error), span)],
                     span,
@@ -614,15 +614,15 @@ fn definition(e: &ast::Expr, plans: &FxHashMap<(String, String), Plan>) -> Optio
         let mut replace = |which: &str, f: ast::Expr, ty: ast::TypeExpr| {
             let fresh = cell(&o.name, k, &format!("new {which}"));
             stmts.push(stmt(
-                S::Var(ast::VarDecl {
+                S::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Const,
                     pattern: ident_pattern(&fresh, span),
-                    ty: Some(ty),
+                    ty: Some(Box::new(ty)),
                     init: Some(f),
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             ));
             stmts.push(assign(&cell(&o.name, k, which), ident(&fresh, span), span));

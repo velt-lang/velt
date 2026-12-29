@@ -260,7 +260,7 @@ impl FnCx<'_, '_> {
         }
         let mut written = Assigned::default();
         let mut defaults: Vec<&ast::Expr> =
-            params.iter().filter_map(|p| p.default.as_ref()).collect();
+            params.iter().filter_map(|p| p.default.as_deref()).collect();
         for p in params.iter().filter_map(|p| p.pattern.as_ref()) {
             pattern_defaults(p, &mut defaults);
         }

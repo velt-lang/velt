@@ -361,7 +361,7 @@ impl FnCx<'_, '_> {
                 span,
             );
             let i = ast::Lit::Int {
-                value: i as u128,
+                value: velt_common::U128::new(i as u128),
                 suffix: None,
             };
             let kind = ast::ExprKind::Call {
@@ -420,7 +420,7 @@ impl FnCx<'_, '_> {
                 None => made,
                 Some(shorter) => {
                     let k = ast::Lit::Int {
-                        value: k as u128,
+                        value: velt_common::U128::new(k as u128),
                         suffix: None,
                     };
                     let at_least = synth(
@@ -463,7 +463,7 @@ impl FnCx<'_, '_> {
         for i in 0..k {
             let p = self.param_at(&params, i)?;
             let index = ast::Lit::Int {
-                value: i as u128,
+                value: velt_common::U128::new(i as u128),
                 suffix: None,
             };
             let read = synth(
