@@ -19,6 +19,7 @@ impl Walk<'_, '_> {
             PatKind::Binding(l, _) => {
                 let n = self.local(*l, p.ty);
                 self.g.unknown[n] = true;
+                self.g.fn_fields.other_values.insert(n);
                 if exact.is_none() {
                     self.g.fn_fields.loosen(n);
                 }
@@ -60,7 +61,7 @@ impl Walk<'_, '_> {
                 if let Some(l) = rest {
                     let n = self.local(*l, p.ty);
                     self.g.unknown[n] = true;
-                    self.g.fn_fields.loosen(n);
+                    self.g.fn_fields.binds_part(n);
                     self.g.opaque[n] = true;
                 }
             }

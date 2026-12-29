@@ -8,6 +8,7 @@
 // (`writeBytesLater`); a handler that answers later queues its frames the same way. The frame
 // handlers are in h2/inbound.velt, the response side in h2/outbound.velt.
 
+import { ConnectionLimit } from "../connection_limit";
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { AbortController, AbortSignal } from "velt/task";
@@ -41,10 +42,9 @@ import { H2Response } from "./response";
 import { CLOSED, H2Stream } from "./stream";
 import { frames } from "./inbound";
 import { startHandlers } from "./streams";
-import { linger } from "../linger";
-import { taken, takenOrDropped } from "../unsent";
+import { taken } from "../unsent";
 import { NO_DEADLINE, ReadDeadline } from "../read_deadline";
-import { deadlines, waitForInput } from "./wait";
+import { closeConnection, deadlines, waitForInput } from "./wait";
 import { copyBytes } from "../bytes";
 
 /// Queued output beyond which the connection reads no more frames until the peer has read most
@@ -152,7 +152,7 @@ export class H2Connection {
    * Serves the connection until it ends: `initial` holds the bytes read already (the preface
    * found by the HTTP/1.1 server). Returns once every handler has returned.
    */
-  async run(initial: u8[]) {
+  async run(initial: u8[], limit: shared<Mutex<ConnectionLimit>> | null) {
     const o = this.opts;
     this.out.settings([
       SETTINGS_MAX_CONCURRENT_STREAMS,
@@ -229,12 +229,12 @@ export class H2Connection {
     } catch (e) {
       // The peer went away, or a write failed.
     }
-    await this.finish();
+    await this.finish(limit);
   }
 
   /// Ends the connection: every stream is reset (its handler's signal aborted, its waits woken),
   /// every handler waited for, then the socket closed.
-  private async finish() {
+  private async finish(limit: shared<Mutex<ConnectionLimit>> | null) {
     this.done = true;
     this.waits.close();
     const open: H2Stream[] = [];
@@ -253,19 +253,7 @@ export class H2Connection {
       await w.signal.whenAborted();
       this.wakeLoop = null;
     }
-    try {
-      this.flush();
-      this.conn.shutdown();
-      // A lingering close (after a GOAWAY, graceful or for an error; at once if the client
-      // closed first): what the client still sends is read and dropped, within bounds, so the
-      // socket does not close with unread input, which resets the connection (RST) and can
-      // take the GOAWAY and the last responses, still unread on the client's side, with it.
-      await linger(this.conn, this.rbuf);
-    } catch (e) {
-      // Already gone.
-    }
-    await takenOrDropped(this.conn, this.opts.writeTimeout);
-    this.conn.close();
+    await closeConnection(this, limit);
     // Nothing refers back to the connection now that no handler runs.
     this.streams.clear();
     this.pool.length = 0;
