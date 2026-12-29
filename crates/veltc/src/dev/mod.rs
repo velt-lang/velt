@@ -37,9 +37,11 @@ mod native;
 #[cfg(unix)]
 mod orphan;
 pub(crate) mod process_statics;
+mod settle;
 mod supervisor;
 mod swap;
 mod told;
+mod tree;
 mod versions;
 mod watch;
 
