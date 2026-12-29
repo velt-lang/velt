@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{Diagnostic, Diagnostics, SourceMap};
 use velt_lsp::{LoadedProgram, ModuleEntry, ProgramLoader, SlowJob};
 use velt_sema::SourceModule;
 use vpm::{OpenOptions, PackageGraph};
@@ -226,6 +226,17 @@ impl ProgramLoader for CliLoader {
 
     fn resolves_modules(&self) -> bool {
         true
+    }
+
+    fn about_errors(
+        &self,
+        path: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let graph = self.installed_graph(path)?;
+        crate::driver::jsx_runtime::note(sm, &graph, modules, root)
     }
 
     fn slow_diagnostics(

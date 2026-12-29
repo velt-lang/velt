@@ -55,7 +55,7 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{Diagnostic, Diagnostics, SourceMap};
 use velt_sema::SourceModule;
 
 pub use imports::index::{package_module_entries, std_module_entries};
@@ -149,6 +149,20 @@ pub trait ProgramLoader: Send + Sync {
     /// means the import would fail (the import help then leaves out what would not load).
     fn resolves_modules(&self) -> bool {
         false
+    }
+
+    /// What to say above the errors that the document `modules[root]` has, when something outside it may
+    /// be why: asked after each check that found some, so it must be quick. The span is in the
+    /// document. `None` (the default): nothing.
+    fn about_errors(
+        &self,
+        path: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let _ = (path, sm, modules, root);
+        None
     }
 
     /// Diagnostics too slow to compute on every edit, for the program `modules` (`modules[root]`

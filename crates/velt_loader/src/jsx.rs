@@ -17,7 +17,7 @@ pub(crate) fn runtime_spec(source: &str) -> String {
 }
 
 /// Span of the first JSX element or fragment in `module`, if it has any.
-pub(crate) fn first_jsx(module: &ast::Module) -> Option<Span> {
+pub fn first_jsx(module: &ast::Module) -> Option<Span> {
     module.items.iter().find_map(item)
 }
 
