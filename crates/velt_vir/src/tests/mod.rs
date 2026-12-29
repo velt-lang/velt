@@ -52,6 +52,7 @@ mod is_unique;
 mod js_writer;
 mod keeps_walk;
 mod kept_identity;
+mod kept_tables;
 mod keys;
 mod lent_texts;
 mod live_superset;
