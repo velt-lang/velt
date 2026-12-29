@@ -16,6 +16,7 @@
 //!   programs to the supervisor.
 
 pub(crate) mod ahead;
+mod asks;
 mod calls_out;
 mod child;
 mod control;

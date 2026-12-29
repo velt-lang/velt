@@ -563,6 +563,31 @@ fn sigterm_stops_the_program() {
     assert!(get(port, "/").is_err(), "the program outlived velt dev");
 }
 
+/// SIGTERM ends `velt dev` at once while the running host takes a save in, whatever that takes (here it never
+/// answers), and the program the way it always does.
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_a_reload_under_way() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    let mut dev = Dev::start_with_env(dir.path(), &[], &[("VELT_DEV_CRASH_ON_RELOAD", "stay")]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
+    let mark = dev.mark();
+    save(&dir.path().join("main.velt"), main.replace("v1", "v2"));
+    ok(dev.wait_stderr(mark, "velt dev: a reload that stays"));
+    dev.signal(libc::SIGTERM);
+    // A hang guard: without an end to the wait for the host's answer this never comes.
+    assert_eq!(
+        dev.wait_exit(Duration::from_secs(60)),
+        Some(128 + libc::SIGTERM)
+    );
+    assert!(get(port, "/").is_err(), "the program outlived velt dev");
+}
+
 /// A server's log line reaches stdout while the server waits for the next request (a worker going
 /// idle writes stdout out), before an interrupt stops the program (#2196): the dev JIT registers
 /// no exit flush, so this is what keeps a server's log complete should the program end by an exit
