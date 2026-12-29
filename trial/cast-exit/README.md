@@ -21,3 +21,15 @@ that follows children and prints `icount <n> instructions` on stderr.
   if necessary. Keep at least 12 GB free.
 - Run `python3 e-summary.py` in the parent directory for instruction and
   size comparisons. The server runs five times per side and backend.
+
+For the longer HTTP control run, set VELT_THREADS=2 and ICOUNT as above.
+Run server-controls.py in train-prices. It uses two copies of the base
+and one of the change, with 41 turns for each backend.
+
+For the textTypeError follow-up use another empty directory, with
+base and head laid out as in train-prices. Base has the first cast exit
+change, head has the one-word return too. Set REPO to the source checkout,
+VELT_ZIG and ICOUNT as above. Run bash /path/to/any-prices.sh from there.
+It builds http_hello and todo-api, including the compiler's child processes,
+and prints the build count, text size, file size and number of cast exit
+symbols in the objects. The services themselves are not started.
