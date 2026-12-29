@@ -1,5 +1,5 @@
 //! A kept check (docs/internals/design/dev-warm-front-end.md step 3, "C2"): a clone of a check's
-//! context, made before the finishing steps consume it, together with everything it borrows,
+//! context, made once its bodies are checked ([`stash`]), together with everything it borrows,
 //! for the dev host to keep between saves and check edited bodies again in.
 //!
 //! A `Ctx<'m>` borrows the modules it checks for `'m`: the driver's parsed modules, or the
@@ -114,18 +114,44 @@ pub(crate) fn detach(cx: Ctx<'_>) -> Detached {
     Detached(unsafe { std::mem::transmute::<Ctx<'_>, Ctx<'static>>(cx) })
 }
 
+/// The context of a check as its bodies' passes left it, for [`offer`].
+pub(crate) struct Ended {
+    ends: Ends,
+    /// A clone of all of it, only where [`stash`] kept none from before the passes: a context is a
+    /// third of what a check holds, and making one the longest step of keeping it.
+    ctx: Option<Detached>,
+}
+
+/// What a kept check has of `cx`, which the program is about to be made of.
+pub(crate) fn ended(cx: &Ctx<'_>) -> Ended {
+    let stashed = STASH.with(|s| s.borrow().is_some());
+    let modules = cx.modules.iter().map(|&m| {
+        // SAFETY: module docs, as in `detach`: `offer` moves the modules' owners into the same
+        // value; until then these are only dropped.
+        unsafe { &*std::ptr::from_ref(m) }
+    });
+    Ended {
+        ends: Ends {
+            diags: cx.diags.clone(),
+            rounds_warned: cx.for_reload.rounds_warned,
+            modules: modules.collect(),
+            definitions: cx.defs.len(),
+        },
+        ctx: (!stashed).then(|| detach(cx.clone())),
+    }
+}
+
 /// A rewrite's modules, where the clone may borrow them: their address (if any) and their
 /// owner, boxed.
 pub(crate) type Stage = (Option<*const SourceModule>, Box<dyn Any>);
 
-/// Offer the clone `cx` of the check of `input` and the generated `sources` given with it (and those
-/// a generator `made` during it, which the kept check takes over), whose final modules are at
-/// `checked`, and whose last round began with `assumed`: of the rewrite `stages`, the one holding
-/// them is kept (none
-/// when `checked` is `input`). `loads`: the id of the driver's `StdLoads` the check borrowed
-/// from, if any.
+/// Offer the check of `input` that `ended` so, with the clone [`stash`] kept of it, and the generated
+/// `sources` given with it (and those a generator `made` during it, which the kept check takes over),
+/// whose final modules are at `checked`, and whose last round began with `assumed`: of the rewrite
+/// `stages`, the one holding them is kept (none when `checked` is `input`). `loads`: the id of the
+/// driver's `StdLoads` the check borrowed from, if any.
 pub(crate) fn offer(
-    Detached(mut cx): Detached,
+    Ended { ends, ctx }: Ended,
     input: &[SourceModule],
     (sources, made): (&[SourceModule], Slots),
     checked: (*const SourceModule, usize),
@@ -134,8 +160,6 @@ pub(crate) fn offer(
     assumed: Assumed,
 ) {
     let (checked, checked_len) = checked;
-    cx.loads = None;
-    cx.gen.generate = None;
     let stage = match checked == input.as_ptr() {
         true => None,
         false => match stages.into_iter().find(|(at, _)| *at == Some(checked)) {
@@ -144,26 +168,17 @@ pub(crate) fn offer(
             None => return,
         },
     };
-    let ends = Ends {
-        diags: std::mem::take(&mut cx.diags),
-        rounds_warned: cx.for_reload.rounds_warned,
-        modules: cx.modules.clone(),
-        definitions: cx.defs.len(),
-    };
     let stashed = STASH.with(|s| s.borrow_mut().take());
     let before_passes = stashed.is_some();
-    let ctx = match stashed {
-        Some(Detached(mut b)) => {
-            // What the passes made of the context is a third of a kept check, and nobody's to read.
-            drop(cx);
-            b.loads = None;
-            b.gen.generate = None;
-            b.note_late_classes(&assumed);
-            crate::kept_copies::share(&mut b);
-            b
-        }
-        None => cx,
+    let Some(Detached(mut ctx)) = stashed.or(ctx) else {
+        return;
     };
+    ctx.loads = None;
+    ctx.gen.generate = None;
+    if before_passes {
+        ctx.note_late_classes(&assumed);
+        crate::kept_copies::share(&mut ctx);
+    }
     let pending = PendingKept {
         owned: Owned {
             ctx: ManuallyDrop::new(Box::new(ctx)),
@@ -761,4 +776,19 @@ fn finish(
     crate::timings::finish();
     r.map(|(program, diags)| (Box::new(program), diags))
         .map_err(|why| format!("the cold check: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_context_is_copied_at_the_end_only_where_none_was_before_the_passes() {
+        let _request = request(&[]);
+        let cx = Ctx::new(&[], 0);
+        assert!(ended(&cx).ctx.is_some(), "none kept yet");
+        stash(&cx);
+        assert!(ended(&cx).ctx.is_none(), "a second whole context");
+        take();
+    }
 }

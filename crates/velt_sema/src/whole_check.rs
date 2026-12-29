@@ -525,7 +525,7 @@ fn check_renaming(
         }
     }
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
-    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
+    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::ended(&cx));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated, opts.ends);
