@@ -70,7 +70,12 @@ impl FnLower<'_, '_> {
             return None;
         }
         let when = (ReadFirst::ALL.into_iter()).find(|w| list.contains(&(name.clone(), *w)))?;
-        if when == ReadFirst::Waits && !args.iter().any(waits) {
+        let tells = match when {
+            ReadFirst::Waits => args.iter().any(waits),
+            ReadFirst::Runs => args.iter().any(|a| self.may_write_member(a, name)),
+            ReadFirst::Given => true,
+        };
+        if !tells {
             return None;
         }
         let any = self.cx.any_ty();

@@ -271,6 +271,7 @@ impl<'h> Cx<'h> {
             env: |d, ts| DefId, Vec<TyId> => cx.env_agg(d, &ts);
             field_assigned: |d, i| DefId, u32 => cx.place_names_field(d, i);
             hook_writes: |()| () => cx.hook_writes(false);
+            own_hook_writes: |()| () => cx.own_hook_writes();
             variable_hook_writes: |()| () => cx.hook_writes(true);
             held_fn: |d, at| DefId, velt_common::Span => cx.held_fn_at(d, at);
             narrow_identity: |()| () => cx.narrow_identity();
