@@ -21,6 +21,7 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     // By where links lead, each directory as it was first named: a linked package is one package.
     let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
+    let mut entries: Vec<String> = vec![];
     let mut refused: Vec<(String, String)> = vec![];
     while let Some(dir) = todo.pop_front() {
         let manifest = manifest_of(&dir)?;
@@ -45,6 +46,7 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
             dependencies.insert(dependency.clone(), at);
         }
         if dir == root {
+            entries = (manifest.allow_native.iter().map(|a| a.to_source())).collect();
             allowed = (manifest.allow_native.iter())
                 .filter(|a| a.from == AllowedFrom::Root)
                 .map(|a| a.name.clone())
@@ -68,13 +70,12 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
             format!("package `{name}` has native code, which runs with no safety net{note}")
         })
         .collect();
-    let names: Vec<String> = (refused.iter())
-        .map(|(name, _)| format!("\"{name}\""))
-        .collect();
+    // With what is allowed already: whoever copies the line keeps it.
+    entries.extend(refused.iter().map(|(name, _)| format!("\"{name}\"")));
     Err(format!(
         "{}; allow it with `allowNative: [{}]` in package.velt",
         lines.join("\n"),
-        names.join(", ")
+        entries.join(", ")
     ))
 }
 
@@ -280,8 +281,13 @@ mod tests {
         let err = graph(&both, None).unwrap_err();
         assert!(err.contains("package `n` has native code"), "{err}");
         assert!(err.contains("allowNative: [\"m\", \"n\"]"), "{err}");
-        // Allowed from a repository is not allowed from a directory.
         let git = "{ name: \"n\", git: \"https://example.com/n\" }";
+        let err = graph(&app(git), None).unwrap_err();
+        assert!(
+            err.contains(&format!("allowNative: [{git}, \"n\"]")),
+            "{err}"
+        );
+        // Allowed from a repository is not allowed from a directory.
         assert!(graph(&app(git), None).is_err());
         graph(&app("\"n\""), None).unwrap();
     }
