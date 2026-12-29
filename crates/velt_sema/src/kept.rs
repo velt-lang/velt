@@ -37,7 +37,7 @@ use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version};
-use crate::kept_owned::{Ends, Owned};
+use crate::kept_owned::{Ends, Loader, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_edited, others_stay, same_at, same_nested_items, same_signature, same_source,
@@ -250,6 +250,7 @@ impl PendingKept {
             checked: self.checked,
             load_said: vec![],
             library_files: vec![],
+            later: RefCell::default(),
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
@@ -285,6 +286,9 @@ pub struct KeptCheck {
     /// The std files of the modules the check called in `velt dev`'s hook library and so didn't
     /// load, as the driver's entries of what they were: the driver's to set and to read.
     pub library_files: Vec<String>,
+    /// What the driver goes on loading std modules with, for a reload that is the first to need one: the
+    /// driver's to set and to read.
+    pub later: RefCell<Option<Box<dyn std::any::Any>>>,
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
@@ -413,7 +417,7 @@ impl KeptCheck {
         replaced: Vec<(usize, velt_syntax::ast::Module)>,
         root: usize,
         edited: &[(String, String)],
-        opts: crate::CheckOptions,
+        (opts, load): (crate::CheckOptions, Option<&crate::LoadFn>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
@@ -434,7 +438,7 @@ impl KeptCheck {
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);
         }
-        self.reload_as(&modules.modules, root, edited, opts, literals)
+        self.reload_as(&modules.modules, root, edited, (opts, load), literals)
     }
 
     /// The program after an edit of function bodies alone (dev-warm-front-end.md step 3 "C3"):
@@ -453,20 +457,21 @@ impl KeptCheck {
         edited: &[(String, String)],
         opts: crate::CheckOptions,
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-        match self.reload_as(modules, root, edited, opts, false)? {
+        match self.reload_as(modules, root, edited, (opts, None), false)? {
             Reloaded::Program(p, diags) => Ok((p, diags)),
             Reloaded::Literals(..) => Err("ICE: literals not asked for".into()),
         }
     }
 
     /// [`Self::reload`]; with `literals`, an edit of literals alone gives what it changes of the
-    /// last version's finished program instead of a program.
+    /// last version's finished program instead of a program. `load`: the driver's, for a std module that
+    /// the edit is the first to need.
     fn reload_as(
         &self,
         modules: &[SourceModule],
         root: usize,
         edited: &[(String, String)],
-        opts: crate::CheckOptions,
+        (opts, load): (crate::CheckOptions, Option<&crate::LoadFn>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         struct Shared<'a>(
@@ -476,6 +481,7 @@ impl KeptCheck {
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
             &'a std::sync::OnceLock<GpuCode>,
+            Option<Loader<'a>>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -500,6 +506,8 @@ impl KeptCheck {
             &self.copies,
             &self.scans,
             &self.gpu,
+            load.zip(self.owned.loads.as_deref())
+                .map(|(run, kept)| Loader { run, kept }),
         );
         let last = self.versions.borrow().last.clone();
         {
@@ -508,7 +516,7 @@ impl KeptCheck {
             versions.next_numbers = Default::default();
         }
         let (mut out, next, why, over_all) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu, loader) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Before the clone, which borrows its modules: dropped after it.
@@ -516,6 +524,10 @@ impl KeptCheck {
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
             cx.std_missed = false;
+            if let Some(loader) = loader {
+                // SAFETY: `cx` is dropped before this returns, but for the literals' way, which takes them out.
+                unsafe { loader.give(&mut cx) };
+            }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
@@ -635,6 +647,7 @@ impl KeptCheck {
                     match edit {
                         Ok(edit) => {
                             crate::timings::finish();
+                            cx.loads = None;
                             copies.drop_later(cx);
                             let next = Version::of(next.clone(), said);
                             return Ok((
@@ -754,12 +767,12 @@ fn check_again(
         }
     }
     crate::body::pure_init::as_asked(cx, &pure)?;
-    let reached = crate::body::lazy_std::reach_again(cx, defs);
+    crate::body::lazy_std::reach_again(cx, defs);
     if let Some(why) = cx.recheck_refused() {
         return Err(why);
     }
-    if reached {
-        return Err("the edit reaches std code the kept check did not check or load".into());
+    if cx.load_refused() || cx.std_missed {
+        return Err("the edit needs a std module that changes what was checked without it".into());
     }
     Ok(from)
 }

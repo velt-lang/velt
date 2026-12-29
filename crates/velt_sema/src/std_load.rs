@@ -109,6 +109,16 @@ impl StdLoads {
         self.slots.as_ptr() as usize
     }
 
+    /// Takes back what refused the last check on these loads: a reload of a kept check begins, which
+    /// refuses for itself. A module that wasn't served then is asked for again.
+    pub(crate) fn begin_again(&self) {
+        (self.refused).store(false, std::sync::atomic::Ordering::Relaxed);
+        self.take_late_refused();
+        if let Ok(mut served) = self.served.lock() {
+            served.0.retain(|_, batch| batch.is_some());
+        }
+    }
+
     /// The batch that holds module `path`, if one was served.
     fn known(&self, path: &str) -> Option<usize> {
         *self.served.lock().ok()?.0.get(path)?
@@ -370,7 +380,6 @@ impl<'m> Ctx<'m> {
                 let served = of.served.filter(|_| of.past_bodies);
                 let known = served.and_then(|s| Some((s, s.known(path)?)));
                 let Some((served, batch)) = known else {
-                    if std::env::var_os("VELT_DIAG").is_some() { eprintln!("DIAG module not loaded: {path}"); }
                     self.std_missed = true;
                     return;
                 };

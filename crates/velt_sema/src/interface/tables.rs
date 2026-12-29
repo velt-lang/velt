@@ -350,7 +350,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         ("counted types", finish(counted)),
         ("module state", finish(state)),
         ("entry", finish(h.opt_name(*entry))),
-        ("reached std", finish(reached)),
+        (super::REACHED_STD, finish(reached)),
         ("generated instances", unordered(generated)),
         ("dynamic members", dynamic),
         ("decorators", decorators),

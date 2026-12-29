@@ -406,7 +406,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// strings cross to one, and its entry points throw nothing (velt_common `std_hooks/prebuilt.rs`).
     fn makes_errors(&self) -> bool {
         let header = (self.cx).std_hook(velt_common::std_hook!(uncaught_header));
-        !self.cx.hir.unchecked().contains(&header)
+        self.cx.has_code(header)
     }
 
     /// The `Error` class every member of the union `err` extends, when they all do (the errors

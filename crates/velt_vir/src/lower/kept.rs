@@ -266,6 +266,7 @@ impl KeptLowering {
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
+        let there = cx.there_now();
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
@@ -275,6 +276,16 @@ impl KeptLowering {
             let new = || super::srcloc::LocMap::new(sm, opts.std_root);
             had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
         });
+        if let Some(name) = there.first() {
+            // Who asked may have told others: the program is lowered whole.
+            self.cx = None;
+            let program = self.hir.take().unwrap_or_else(|| super::ice("no program"));
+            let more = there.len() - 1;
+            return Err((
+                format!("the edit brings `{name}` and {more} more that code did without"),
+                program,
+            ));
+        }
         let holds = self.places.of(files);
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
@@ -368,7 +379,8 @@ fn refuse(
     let changes = was.changes(is);
     let other = changes.iter().find(|c| match c {
         Change::Fn(name) => !closure_of_own(name),
-        Change::Fact(_) => true,
+        // What of std is new to the program is told apart (not_there.rs).
+        Change::Fact(_) => !c.is_reached_std(),
     });
     other.map(|c| format!("the edit changes the interface of {c}"))
 }

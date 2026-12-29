@@ -630,9 +630,10 @@ pub(crate) fn reanalyze(
     crate::analyze_after_phase(&mut cx);
     // Such a pass went on without it: a conversion a cold check writes with a function of the module
     // is a panic here.
-    if cx.std_missed {
+    if cx.std_missed || cx.load_refused() {
         return Err("a pass after the bodies needs a std module the kept check didn't have".into());
     }
+    cx.report_missing_hooks();
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);

@@ -51,6 +51,9 @@ pub struct Summary {
     unchecked: FxHashSet<String>,
 }
 
+/// The fact of which functions of std a program has the code of.
+const REACHED_STD: &str = "reached std";
+
 /// One difference between two summaries.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Change {
@@ -61,6 +64,11 @@ pub enum Change {
 }
 
 impl Change {
+    /// Is it that the versions reach other parts of std?
+    pub fn is_reached_std(&self) -> bool {
+        *self == Change::Fact(REACHED_STD)
+    }
+
     /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?
     pub fn is_in_closure_of(&self, fns: &[&str]) -> bool {
         let Change::Fn(name) = self else {
@@ -196,7 +204,7 @@ impl Summary {
             .chain(newer.fns.keys().filter(|n| !self.fns.contains_key(*n)))
             .collect();
         // Loaded in one version only: reached, even where lazy std checked all of it.
-        let fact = Change::Fact("reached std");
+        let fact = Change::Fact(REACHED_STD);
         if std::env::var_os("VELT_DIAG").is_some() {
             let show = |what: &str, v: Vec<&String>| if !v.is_empty() { eprintln!("DIAG {what} {}: {:?}", v.len(), v.iter().take(12).collect::<Vec<_>>()) };
             show("reached now", self.unchecked.difference(&newer.unchecked).collect());
@@ -204,7 +212,7 @@ impl Summary {
             show("in one version", only_one.iter().copied().filter(|n| loaded(n)).collect());
         }
         if only_one.iter().any(|n| loaded(n)) && !out.contains(&fact) {
-            let at = self.facts.iter().position(|f| f.0 == "reached std");
+            let at = self.facts.iter().position(|f| f.0 == REACHED_STD);
             let before = |c: &Change| match c {
                 Change::Fact(f) => self.facts.iter().position(|x| x.0 == *f) < at,
                 Change::Fn(_) => false,

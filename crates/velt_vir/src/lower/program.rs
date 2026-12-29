@@ -58,6 +58,7 @@ impl<'h> Cx<'h> {
             heap_checks: false,
             target: String::new(),
             cpu_checks: Default::default(),
+            not_there: Default::default(),
             native_threads: vec![],
             unavailable: vec![],
             unreduced: vec![],
