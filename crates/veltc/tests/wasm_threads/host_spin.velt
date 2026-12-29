@@ -1,0 +1,37 @@
+// Tasks of worker 0 that are always ready beside others that wait for the host: the loops go on
+// until the last of the host's promises settled, for which worker 0 has to go back to its host.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+const stop = new Atomic<bool>(false);
+
+async function spins(): Promise<bool> {
+  let rounds: i64 = 0;
+  while (!stop.load()) {
+    await yieldNow();
+    rounds++;
+  }
+  return rounds > 0;
+}
+
+async function asks(k: i64): Promise<f64> {
+  let sum = 0.0;
+  for (let i = 0; i < 5; i++) {
+    sum += await later(k as f64);
+  }
+  return sum;
+}
+
+async function main() {
+  const loops = [spawn(spins(), { worker: 0 }), spawn(spins(), { worker: 0 })];
+  const asked: Promise<f64>[] = [];
+  for (let k: i64 = 0; k < 20; k++) {
+    asked.push(spawn(asks(k), { worker: 0 }));
+  }
+  let sum = 0.0;
+  for (const v of await Promise.all(asked)) {
+    sum += v;
+  }
+  stop.store(true);
+  console.log(sum, await loops[0], await loops[1]);
+}

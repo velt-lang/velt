@@ -63,6 +63,11 @@ export function flush(): void {
   flushIdle();
 }
 
+/** The turn returns to the host with tasks ready, for a moment: worker 0 is not parked. */
+export function pause(): void {
+  flushIdle();
+}
+
 /** Do tasks still run once `main` is done, on any thread? */
 export function live(e: usize): bool {
   return mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0;

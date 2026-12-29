@@ -29,6 +29,12 @@ export function flush(): void {
   flushForExit();
 }
 
+/** The turn returns to the host with tasks ready, for a moment: what stdout holds goes out. */
+@inline("always")
+export function pause(): void {
+  flushForExit();
+}
+
 /** Do tasks still run once `main` is done? */
 @inline("always")
 export function live(e: usize): bool {
