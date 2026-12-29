@@ -193,6 +193,42 @@ pub(super) enum Work {
     CDrain(TyId, u32),
 }
 
+impl Work {
+    /// Is it run in one mode alone (`Cx::in_mode`): built for one already, or of the kind that counts
+    /// nothing a lock may hold?
+    pub(super) fn has_one_mode(&self) -> bool {
+        matches!(
+            self,
+            Work::Checked(_)
+                | Work::Read(_)
+                | Work::ReadOwn(_)
+                | Work::ByMode(_)
+                | Work::Deferred(_)
+                | Work::Main
+                | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::ModuleSlotDrop(_)
+                | Work::Constant(_)
+                | Work::ModuleDrop
+                | Work::ModuleCopy
+                | Work::StaticsDrop
+                | Work::CExport(_)
+                | Work::CThunk(..)
+                | Work::CTrampoline(..)
+                | Work::CDrain(..)
+                | Work::AddressThunk(..)
+                | Work::ArrayGrow
+                | Work::ArrayTooLong
+                | Work::RcOverflow
+                | Work::ArrayAppend(_)
+                | Work::ArrayOwnerDrop
+                | Work::KeyOrderMove
+                | Work::Oob(_)
+                | Work::UndefinedIndex(..)
+        )
+    }
+}
+
 impl Cx<'_> {
     /// Where an internal error while `work` is built is: the function, or what a compiler-generated
     /// one is for. Never the spelling of a type or of the work itself: they hold the string literals
