@@ -9,13 +9,9 @@ use crate::{no_window, wasm_tools, work_dir};
 
 const TARGET: &str = "wasm32-unknown-unknown-threads";
 
-/// `name` of tests/wasm_threads/ built with `flags`: its module, with the glue beside it. `None`
-/// where a tool is missing (tests/missing_tool says whether that is a failure).
-pub fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
-    module_with(name, flags, None)
-}
-
-/// [`module`], with another std than the repository's.
+/// `name` of tests/wasm_threads/ built with `flags`, and with another std than the repository's if one
+/// is given: its module, with the glue beside it. `None` where a tool is missing (tests/missing_tool
+/// says whether that is a failure).
 pub fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf> {
     if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
         eprintln!("note: {missing} not available; skipping {name}");

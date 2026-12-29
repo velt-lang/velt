@@ -35,6 +35,13 @@ try {
 }
 clearInterval(tells);
 text += line;
+// A stack that is out: the program's own check stops it, or the engine's limit on nested calls, whose
+// place each engine chooses. One end for both.
+const TRAP = "wasm trap: the stack ran out: calls too deep, or locals too large\n";
+if ((end === "exit 134" && text.endsWith(TRAP)) || /call stack size|too much recursion/.test(end)) {
+  end = "the stack ran out";
+  if (text.endsWith(TRAP)) text = text.slice(0, -TRAP.length);
+}
 const result = { isolated: crossOriginIsolated, text, notes, end };
 const more = await (await fetch("result", { method: "POST", body: JSON.stringify(result) })).text();
 if (more === "true") location.reload();

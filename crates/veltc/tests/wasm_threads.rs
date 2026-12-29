@@ -15,7 +15,12 @@ use std::path::Path;
 use std::process::Output;
 use std::time::{Duration, Instant};
 
-use threads_module::{module, module_with, std_with};
+use threads_module::{module_with, std_with};
+
+/// A program of tests/wasm_threads/ with the repository's std (`module_with`).
+fn module(name: &str, flags: &[&str]) -> Option<std::path::PathBuf> {
+    module_with(name, flags, None)
+}
 
 /// One run of `module` on `workers` workers by `script`, a file beside it; a program that waits for ever is stopped and fails.
 fn run(module: &Path, script: &str, workers: usize) -> Output {

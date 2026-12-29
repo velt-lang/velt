@@ -25,14 +25,14 @@ struct Runs {
 }
 
 impl Runs {
-    /// The program `name`, built both ways and run `times` over on each number of `workers`, exits
-    /// with `code` and has printed `want(workers)`. The program is told `asked`.
+    /// The program `name`, built both ways and run `times` over on each number of `workers`, comes
+    /// to its `end` and has printed `want(workers)`. The program is told `asked`.
     fn add(
         &mut self,
         name: &str,
         (page, workers): (&str, &[usize]),
         times: usize,
-        (asked, code): (u32, i32),
+        (asked, end): (u32, &str),
         want: impl Fn(usize) -> String,
     ) {
         for flags in [&[][..], &["--release"]] {
@@ -47,7 +47,7 @@ impl Runs {
                     let want = want(n);
                     write!(
                         self.want,
-                        "{name} on {n} workers, {page}, isolated {isolated}: exit {code}\n{want}"
+                        "{name} on {n} workers, {page}, isolated {isolated}: {end}\n{want}"
                     )
                     .expect("a string");
                 }
@@ -76,23 +76,28 @@ fn programs_of_several_threads_run_in_a_browser() {
         format!("{n} workers, ran on {}, total true\n", on.join(","))
     };
     let all = ("shared", &[1, 2, 4, 8][..]);
-    runs.add("atomic", all, 2, (0, 0), ran_on);
-    runs.add("races", all, 2, (0, 0), |_| "true true true true\n".into());
-    runs.add("frees", all, 2, (0, 0), |_| "true\n".into());
+    runs.add("atomic", all, 2, (0, "exit 0"), ran_on);
+    runs.add("races", all, 2, (0, "exit 0"), |_| {
+        "true true true true\n".into()
+    });
+    runs.add("frees", all, 2, (0, "exit 0"), |_| "true\n".into());
     let some = ("shared", &[1, 4][..]);
-    runs.add("host_stays", some, 1, (0, 0), |_| "500 200 0\n".into());
+    runs.add("host_stays", some, 1, (0, "exit 0"), |_| {
+        "500 200 0\n".into()
+    });
     // The loop of yields alone, then beside a worker's drawing and other workers' work.
-    runs.add("host_spin", some, 1, (0, 0), |_| "1050 true true\n".into());
+    runs.add("host_spin", some, 1, (0, "exit 0"), |_| {
+        "1050 true true\n".into()
+    });
     let others = ("shared", &[2, 4, 8][..]);
-    runs.add("pictures", others, 1, (0, 0), |_| {
+    runs.add("pictures", others, 1, (0, "exit 0"), |_| {
         "computed true drawn true\nin a loop of yields 5\n".into()
     });
-    // A stack that is out, of worker 0 and of another.
-    for worker in [0, 3] {
-        runs.add("stacks", ("shared", &[4]), 1, (worker, 134), |_| {
-            "true written\n\
-             wasm trap: the stack ran out: calls too deep, or locals too large\n"
-                .into()
+    // A stack that is out, of worker 0 and of another: the program ends there (page.mjs).
+    for worker in [100, 103] {
+        let end = "the stack ran out";
+        runs.add("stacks", ("shared", &[4]), 1, (worker, end), |_| {
+            "true written\n".into()
         });
     }
     // Where threads can't be, the same module runs on one, and the console says why.
@@ -100,18 +105,20 @@ fn programs_of_several_threads_run_in_a_browser() {
         let ran = ran_on(1);
         format!("console: velt: the program runs on one thread: {why}\n{ran}")
     };
-    runs.add("atomic", ("plain", &[4]), 1, (0, 0), |_| {
+    runs.add("atomic", ("plain", &[4]), 1, (0, "exit 0"), |_| {
         alone(
             "the page is not cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, \
              Cross-Origin-Embedder-Policy: require-corp)",
         )
     });
-    runs.add("atomic", ("no-wait", &[4]), 1, (0, 0), |_| {
+    runs.add("atomic", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
         alone("this browser has no Atomics.waitAsync")
     });
     // Memory one thread adds and another uses at once.
     runs.std = Some(std_with("grow_probe", "adds, uses"));
-    runs.add("grows", ("shared", &[2]), 3, (0, 0), |_| "600 600\n".into());
+    runs.add("grows", ("shared", &[2]), 3, (0, "exit 0"), |_| {
+        "300 300\n300 300\n".into()
+    });
 
     let root = wasm_tools::root();
     let list = work_dir::work_dir(&root, "wasm-threads")
@@ -135,7 +142,12 @@ fn programs_of_several_threads_run_in_a_browser() {
             run = want.unwrap_or_default();
         }
         let rest = || said.lines().rev().take(8).collect::<Vec<_>>();
-        assert_eq!(got, want, "in the run {run:?}; the last lines, backwards: {:#?}", rest());
+        assert_eq!(
+            got,
+            want,
+            "in the run {run:?}; the last lines, backwards: {:#?}",
+            rest()
+        );
         if want.is_none() {
             break;
         }

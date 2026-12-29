@@ -308,7 +308,12 @@ mod tests {
             text.replace("\r\n", "\n")
         };
         let step = "      - if: inputs.os == 'ubuntu-latest' && startsWith(matrix.shard, '1/')\n        uses: ./.github/actions/chrome\n";
-        assert_eq!(read(".github/workflows/queue-goldens.yml").matches(step).count(), 1);
+        assert_eq!(
+            read(".github/workflows/queue-goldens.yml")
+                .matches(step)
+                .count(),
+            1
+        );
         let test = read("crates/veltc/tests/wasm_goldens.rs");
         let name = IN_A_BROWSER.trim_end_matches("::");
         assert!(test.contains(&format!("\nmod {name};\n")), "{name}");
