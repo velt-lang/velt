@@ -1,7 +1,5 @@
-//! Calls to user functions and `declare function` externs: argument passing per `PassMode`,
-//! aggregate results through a caller-provided out-pointer, and `Result` checks after calls to
-//! throwing functions (convention in lib.rs). Calls through function values, vtables and
-//! interface values use the borrow ABI (callee.rs).
+//! Calls pass arguments by `PassMode` and check throwing results (lib.rs).
+//! Function values, vtables and interfaces use the borrow ABI (callee.rs).
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
@@ -706,8 +704,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Emit the call; aggregate/`Result` results go through an out-pointer temp. Owned results
-    /// are registered as temporaries; throwing callees are checked (errors.rs).
+    /// Take the result from registers or an out-pointer and register owned values as temporaries.
     pub(super) fn finish_call(
         &mut self,
         callee: vir::Callee,
