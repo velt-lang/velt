@@ -13,124 +13,124 @@ const N: &str = "{ n: number }";
 /// A type, the value made as an `any`, and the writes to a `V` of the type.
 struct Kind(&'static str, &'static str, &'static [&'static str]);
 
-/// (`@` in a type is [`N`].)
+/// (`@` in a type is [`N`], and `#` in a write a number no write before had: one that is lost shows.)
 const KINDS: &[Kind] = &[
-    Kind("@", "{ n: 1 }", &["V.n = 9;"]),
+    Kind("@", "{ n: 1 }", &["V.n = #;"]),
     Kind(
         "{ n?: number; m?: number }",
         "{ n: 1 }",
-        &["V.n = 9;", "V.m = 9;", "delete V.n;", "V.n = undefined;"],
+        &["V.n = #;", "V.m = #;", "delete V.n;", "V.n = undefined;"],
     ),
     Kind(
         "{ k: \"a\"; n: number } | { k: \"b\"; s: string }",
         "{ k: \"a\", n: 1 }",
-        &["if (V.k === \"a\") { V.n = 9; }"],
+        &["if (V.k === \"a\") { V.n = #; }"],
     ),
-    Kind("@ | null", "{ n: 1 }", &["if (V !== null) { V.n = 9; }"]),
+    Kind("@ | null", "{ n: 1 }", &["if (V !== null) { V.n = #; }"]),
     Kind(
         "@ | undefined",
         "{ n: 1 }",
-        &["if (V !== undefined) { V.n = 9; }"],
+        &["if (V !== undefined) { V.n = #; }"],
     ),
     // An option in an option.
-    Kind("@ | undefined | null", "{ n: 1 }", &["V!.n = 9;"]),
+    Kind("@ | undefined | null", "{ n: 1 }", &["V!.n = #;"]),
     Kind(
         "{ n?: number; m?: number } | undefined | null",
         "{ n: 1 }",
-        &["V!.n = 9;", "V!.m = 9;", "delete V!.n;"],
+        &["V!.n = #;", "V!.m = #;", "delete V!.n;"],
     ),
     Kind(
         "@ | string",
         "{ n: 1 }",
-        &["if (typeof V !== \"string\") { V.n = 9; }"],
+        &["if (typeof V !== \"string\") { V.n = #; }"],
     ),
-    Kind("[number, string]", "[1, \"a\"]", &["V[0] = 9;"]),
+    Kind("[number, string]", "[1, \"a\"]", &["V[0] = #;"]),
     Kind(
         "[@, string]",
         "[{ n: 1 }, \"a\"]",
-        &["V[0].n = 9;", "V[0] = { n: 8 };"],
+        &["V[0].n = #;", "V[0] = { n: # };"],
     ),
-    Kind("number[]", "[1, 2]", &["V[0] = 9;", "V.push(9);"]),
-    Kind("i64[]", "[1, 2]", &["V[0] = 9;", "V.push(9);"]),
+    Kind("number[]", "[1, 2]", &["V[0] = #;", "V.push(#);"]),
+    Kind("i64[]", "[1, 2]", &["V[0] = #;", "V.push(#);"]),
     Kind(
         "@[]",
         "[{ n: 1 }]",
-        &["V[0].n = 9;", "V[0] = { n: 8 };", "V.push({ n: 7 });"],
+        &["V[0].n = #;", "V[0] = { n: # };", "V.push({ n: # });"],
     ),
     Kind(
         "(@ | null)[]",
         "[{ n: 1 }, null]",
-        &["V[0]!.n = 9;", "V[1] = { n: 8 };"],
+        &["V[0]!.n = #;", "V[1] = { n: # };"],
     ),
     Kind(
         "[number, string][]",
         "[[1, \"a\"]]",
-        &["V[0][0] = 9;", "V.push([9, \"b\"]);"],
+        &["V[0][0] = #;", "V.push([#, \"b\"]);"],
     ),
     Kind(
         "number[] | string",
         "[1, 2]",
-        &["if (typeof V !== \"string\") { V[0] = 9; }"],
+        &["if (typeof V !== \"string\") { V[0] = #; }"],
     ),
     Kind(
         "Map<string, number>",
         "new Map([[\"a\", 1]])",
-        &["V.set(\"a\", 9);"],
+        &["V.set(\"a\", #);"],
     ),
     Kind(
         "Map<string, @>",
         "new Map([[\"a\", { n: 1 }]])",
-        &["V.get(\"a\")!.n = 9;", "V.set(\"a\", { n: 8 });"],
+        &["V.get(\"a\")!.n = #;", "V.set(\"a\", { n: # });"],
     ),
-    Kind("Set<number>", "new Set([1])", &["V.add(9);"]),
+    Kind("Set<number>", "new Set([1])", &["V.add(#);"]),
     Kind(
         "Record<string, number>",
         "{ a: 1 }",
-        &["V[\"a\"] = 9;", "V[\"b\"] = 9;"],
+        &["V[\"a\"] = #;", "V[\"b\"] = #;"],
     ),
     Kind(
         "Record<string, @>",
         "{ a: { n: 1 } }",
-        &["V[\"a\"].n = 9;", "V[\"a\"] = { n: 8 };"],
+        &["V[\"a\"].n = #;", "V[\"a\"] = { n: # };"],
     ),
-    Kind("C", "new C()", &["V.n = 9;"]),
+    Kind("C", "new C()", &["V.n = #;"]),
     Kind(
         "{ u: number | string }",
         "{ u: 1 }",
-        &["V.u = \"x\";", "V.u = 9;"],
+        &["V.u = \"x#\";", "V.u = #;"],
     ),
     Kind(
         "{ o: @ }",
         "{ o: { n: 1 } }",
-        &["V.o.n = 9;", "V.o = { n: 8 };"],
+        &["V.o.n = #;", "V.o = { n: # };"],
     ),
     Kind(
         "{ o?: @ }",
         "{ o: { n: 1 } }",
-        &["V.o!.n = 9;", "V.o = { n: 8 };"],
+        &["V.o!.n = #;", "V.o = { n: # };"],
     ),
     Kind(
         "{ o?: @ | null }",
         "{ o: { n: 1 } }",
-        &["V.o!.n = 9;", "V.o = { n: 8 };"],
+        &["V.o!.n = #;", "V.o = { n: # };"],
     ),
     Kind(
         "{ o: @ | string }",
         "{ o: { n: 1 } }",
         &[
-            "if (typeof V.o !== \"string\") { V.o.n = 9; }",
-            "V.o = \"x\";",
+            "if (typeof V.o !== \"string\") { V.o.n = #; }",
+            "V.o = \"x#\";",
         ],
     ),
     Kind(
         "{ t: [number, string] }",
         "{ t: [1, \"a\"] }",
-        &["V.t[0] = 9;"],
+        &["V.t[0] = #;"],
     ),
     Kind(
         "{ x: number[] }",
         "{ x: [1] }",
-        &["V.x[0] = 9;", "V.x.push(9);", "V.x = [8];"],
+        &["V.x[0] = #;", "V.x.push(#);", "V.x = [#];"],
     ),
 ];
 
@@ -198,7 +198,7 @@ const SHOW: &str = "const show = (x: any): string => x instanceof Map ? JSON.str
 pub fn program(seed: u64) -> String {
     let mut rng = Rng::new(seed);
     let (mut decls, mut body) = (String::new(), String::new());
-    let mut classes = false;
+    let (mut classes, mut written) = (false, 9);
     // What one part does to the types decides how another's objects are made.
     for i in 0..rng.range(1, 4) {
         let Kind(ty, value, writes) = rng.pick(KINDS);
@@ -234,6 +234,8 @@ pub fn program(seed: u64) -> String {
                 true => write.replace('V', "v"),
                 false => write.replace("!.", ".").replace('V', "s"),
             };
+            written += 1;
+            let write = write.replace('#', &written.to_string());
             body += &format!("    {write}\n    console.log(show(s), show(v));\n");
         }
         body += "  }\n";
@@ -265,6 +267,8 @@ mod tests {
         for beside in BESIDE {
             assert!(programs.iter().any(|p| p.contains(beside)), "{beside}");
         }
-        assert!(!programs.iter().any(|p| p.contains('@')));
+        assert!(!programs
+            .iter()
+            .any(|p| p.contains(['@']) || p.contains("= #")));
     }
 }

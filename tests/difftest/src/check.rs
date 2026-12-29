@@ -100,6 +100,9 @@ pub struct Behavior {
 pub enum Verdict {
     /// Every mode behaved exactly like the oracle.
     Agree,
+    /// None did otherwise, but in one the program stopped with a `TypeError` where Node went on
+    /// ([`Config::may_stop`]): what comes after isn't compared.
+    Stopped,
     /// Node could not run the program (syntax/type/reference error): it is outside the shared
     /// subset, so nothing can be concluded.
     NodeRejected(String),
@@ -129,6 +132,7 @@ impl Verdict {
     pub fn signature(&self) -> String {
         match self {
             Verdict::Agree => "agree".into(),
+            Verdict::Stopped => "stopped".into(),
             Verdict::NodeRejected(_) => "node-rejected".into(),
             Verdict::OracleTimeout => "oracle-timeout".into(),
             Verdict::VeltRejected { message, .. } => {
@@ -187,10 +191,13 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
         .modes
         .iter()
         .filter(|m| cfg.oracle == Oracle::Node || **m != Mode::Debug);
+    let mut stopped = false;
     for &mode in modes {
         match build_and_run(cfg, mode, &prog, scratch)? {
             Err(verdict) => return Ok(verdict),
-            Ok((actual, stderr)) if cfg.may_stop && stops(&actual, &stderr, &expected) => {}
+            Ok((actual, stderr)) if cfg.may_stop && stops(&actual, &stderr, &expected) => {
+                stopped = true;
+            }
             Ok((actual, stderr)) if actual != expected => {
                 return Ok(Verdict::Mismatch {
                     mode,
@@ -202,7 +209,10 @@ pub fn check_source(cfg: &Config, text: &str, scratch: &Path) -> Result<Verdict,
             Ok(_) => {}
         }
     }
-    Ok(Verdict::Agree)
+    Ok(match stopped {
+        true => Verdict::Stopped,
+        false => Verdict::Agree,
+    })
 }
 
 /// Did the program print what Node does as far as it went, and then stop with a `TypeError`?
