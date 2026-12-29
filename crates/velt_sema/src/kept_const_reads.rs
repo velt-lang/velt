@@ -16,7 +16,8 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Callee, DefId, Expr, ExprKind as E, Lit, TyId, TyKind, UnOp, UseMode};
-use crate::visit::{self, VisitMut};
+use crate::visit;
+use crate::visit_ref;
 
 /// Reads the literals of such constants at their uses (module docs).
 pub(crate) fn at_uses(cx: &mut Ctx) {
@@ -36,54 +37,52 @@ pub(crate) fn at_uses(cx: &mut Ctx) {
         }
     }
     let mut uses = Uses::default();
-    walk(cx, &mut uses);
+    count(cx, &mut uses);
     // Each use is the root of one read of a part.
     inits.retain(|d, _| {
         let u = uses.by.get(d).copied().unwrap_or_default();
         u.all == u.read
     });
     if !inits.is_empty() {
-        walk(cx, &mut Read { inits });
+        rewrite(cx, &mut Read { inits });
     }
 }
 
-/// Visits every function's body and every initializer of the program's.
-fn walk<V: Parts>(cx: &mut Ctx, v: &mut V) {
+/// Counts the uses in every function's body and every initializer of the program's, which are only
+/// read.
+fn count(cx: &mut Ctx, uses: &mut Uses) {
+    for d in cx.unit_fns() {
+        if let Some(f) = cx.defs.lend(d) {
+            visit_ref::exprs(&f.body.block, &mut |e: &Expr| uses.at(cx, e));
+            cx.defs.give(d, f);
+        }
+    }
+    for i in cx.unit_defs() {
+        for x in &inits_of(&cx.info[i]) {
+            visit_ref::exprs_in(x, &mut |e: &Expr| uses.at(cx, e));
+        }
+    }
+}
+
+/// The initializers of `info`: a constant's, or the fields' of an object type.
+fn inits_of(info: &DefInfo) -> Vec<Expr> {
+    match info {
+        DefInfo::Global(g) => g.init.iter().cloned().collect(),
+        DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.clone()))
+            .chain(a.redefined.iter().filter_map(|r| r.init.clone()))
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Rewrites the reads of every function. (Not an initializer's, which runs once, or per object.)
+fn rewrite(cx: &mut Ctx, read: &mut Read) {
     for d in cx.unit_fns() {
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
-        visit::block(&mut f.body.block, &mut In { cx, v });
+        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| read.at(e));
         cx.defs[d.0 as usize] = Some(hir::Def::Fn(f));
-    }
-    for i in cx.unit_defs() {
-        let mut inits: Vec<Expr> = match &cx.info[i] {
-            DefInfo::Global(g) => g.init.iter().cloned().collect(),
-            DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.clone()))
-                .chain(a.redefined.iter().filter_map(|r| r.init.clone()))
-                .collect(),
-            _ => continue,
-        };
-        for x in &mut inits {
-            visit::expr(x, &mut In { cx, v });
-        }
-        // Only the functions' reads are rewritten: an initializer runs once, or per object.
-    }
-}
-
-/// What is done with each expression.
-trait Parts {
-    fn at(&mut self, cx: &Ctx, e: &mut Expr);
-}
-
-struct In<'a, 'c, 'm, V> {
-    cx: &'a Ctx<'m>,
-    v: &'c mut V,
-}
-
-impl<V: Parts> VisitMut for In<'_, '_, '_, V> {
-    fn expr(&mut self, e: &mut Expr) {
-        self.v.at(self.cx, e);
     }
 }
 
@@ -99,8 +98,8 @@ struct Counts {
     read: i32,
 }
 
-impl Parts for Uses {
-    fn at(&mut self, cx: &Ctx, e: &mut Expr) {
+impl Uses {
+    fn at(&mut self, cx: &Ctx, e: &Expr) {
         match &e.kind {
             E::Global(d) => self.by.entry(*d).or_default().all += 1,
             E::Field { mode, .. } if *mode != UseMode::BorrowMut && reads_part(cx, e.ty) => {
@@ -165,8 +164,8 @@ impl Read {
     }
 }
 
-impl Parts for Read {
-    fn at(&mut self, _: &Ctx, e: &mut Expr) {
+impl Read {
+    fn at(&mut self, e: &mut Expr) {
         if let E::Call {
             callee: Callee::Indirect(f),
             ..

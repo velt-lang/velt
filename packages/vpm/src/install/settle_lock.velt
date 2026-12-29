@@ -36,7 +36,8 @@ function entryOf(pkg: ResolvedPackage, root: string, members: string[]): LockedP
   const entry = new LockedPackage(pkg.name, pkg.version.toString(), text);
   entry.checksum = checksum;
   entry.native = native;
-  entry.dependencies = [...pkg.dependencies];
+  entry.dependencies = [...pkg.dependencies, ...pkg.devDependencies];
+  entry.dependencies.sort(compareUtf8);
   return entry;
 }
 

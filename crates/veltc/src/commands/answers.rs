@@ -36,6 +36,14 @@ pub fn answer(question: &Question) -> Result<ExitCode, String> {
                 }
             }
         }
+        Question::Publishable => {
+            let here = std::env::current_dir().map_err(|e| e.to_string())?;
+            let refused = velt_loader::unpublishable(&here)?;
+            if !refused.is_empty() {
+                eprintln!("{}", refused.join("\n"));
+                return Ok(ExitCode::from(1));
+            }
+        }
         Question::PlaygroundGlue => print!("{}", playground::GLUE),
         Question::PlaygroundBuild { dir, release } => {
             if let Err(diagnostics) = playground::build(dir, *release) {

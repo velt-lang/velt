@@ -1,0 +1,78 @@
+// An object held as an `any`, given or cast to a type that is `undefined` or `null` as well
+// (`T | undefined | null`), is that object, as at a type with one of the two: also where a field of it
+// holds anything, or is given room for it as the program adds a key to another object (#7852).
+type Row = { n: number };
+type Both = Row | undefined | null;
+class Held {
+  static shared: Both = null;
+  own: Both = undefined;
+  list: Both[] = [];
+}
+let top: Both = null;
+const one: any = 1;
+const made = (): any => ({ n: one });
+const told = (what: string, s: any, v: Both) => {
+  s.n = 9;
+  const seen = v!.n;
+  v!.n = 5;
+  console.log(what, seen, s.n);
+};
+function pass(x: Both): Both {
+  return x;
+}
+{
+  const s = made();
+  Held.shared = s;
+  told("static", s, Held.shared);
+}
+{
+  const s = made();
+  const h = new Held();
+  h.own = s;
+  told("field", s, h.own);
+}
+{
+  const s = made();
+  top = s;
+  told("module", s, top);
+}
+{
+  const s = made();
+  const v: Both = s;
+  told("given", s, v);
+}
+{
+  const s = made();
+  told("cast", s, s as Both);
+}
+{
+  const s = made();
+  told("argument", s, pass(s));
+}
+{
+  const s = made();
+  const list: any = [s, null, undefined];
+  told("element", s, (list as Both[])[0]);
+}
+{
+  const s = made();
+  const held: any = { s };
+  told("inner", s, (held as { s: Both }).s);
+}
+{
+  const s = made();
+  const held: any = { s };
+  told("record", s, (held as Record<string, Both>)["s"]);
+}
+
+// A literal's `number`, and another object that a key is added to.
+type P = { a: number };
+function other(x: P): any {
+  return x;
+}
+const more = other({ a: 1, b: 2 } as any);
+more.key = 3;
+const plain: any = { n: 1 };
+Held.shared = plain;
+plain.n = 9;
+console.log(more.key, plain.n, Held.shared!.n);

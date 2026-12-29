@@ -17,6 +17,34 @@ export function keep(n: i64): void {
   }
 }
 
+/** A live block that holds just what a free one does comes back: no wrong use. */
+export function likeness(): void {
+  const p = blockAlloc(16, 16);
+  // SAFETY: the 16 bytes of the block.
+  unsafe {
+    addressStore<u32>((p + 4) as usize, 0x6e657667);
+    addressStore<u64>((p + 8) as usize, 0xa5a5a5a5a5a5a5a5);
+  }
+  blockFree(p, 16, 16);
+}
+
+const shared = new Atomic<u64>(0);
+const ready = new Atomic<i64>(0);
+
+/** A block for two workers to give back at once (`together`). */
+export function offer(): void {
+  shared.store(blockAlloc(48, 16));
+  ready.store(0);
+}
+
+/** Gives back the block offered, at the same moment as another worker. */
+export function together(): void {
+  const p = shared.load();
+  ready.add(1);
+  while (ready.load() < 2) {}
+  blockFree(p, 48, 16);
+}
+
 /** One wrong use of a block of `size` bytes, then the heap goes on. */
 export function misuse(what: string, size: u64): void {
   const p = blockAlloc(size, 16);
@@ -25,6 +53,11 @@ export function misuse(what: string, size: u64): void {
     return;
   }
   blockFree(p, size, 16);
+  if (what === "link") {
+    put(p);
+    blockAlloc(size, 16);
+    return;
+  }
   if (what === "twice") {
     blockFree(p, size, 16);
   } else if (what === "write") {
