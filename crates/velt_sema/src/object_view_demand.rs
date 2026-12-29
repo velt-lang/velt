@@ -566,6 +566,7 @@ impl Ctx<'_> {
             let t = cx.ty.opt_payload(t).unwrap_or(t);
             matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
+        crate::check_work::add_generic_cast_walk();
         let mut out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
         for t in &mut out {
             *t = self.ty.opt_payload(*t).unwrap_or(*t);

@@ -1,0 +1,17 @@
+// The class of a value that is thrown and caught.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+try {
+  throw o.constructor;
+} catch (k: any) {
+  console.log(k.made, k.twice([1, 2]));
+}

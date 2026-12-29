@@ -15,6 +15,7 @@
 //!   it before exiting; `orphan` ends a host whose supervisor was killed, and on Windows `job` ties
 //!   programs to the supervisor.
 
+pub(crate) mod ahead;
 mod calls_out;
 mod child;
 mod control;

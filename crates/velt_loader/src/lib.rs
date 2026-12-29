@@ -129,11 +129,7 @@ pub fn reparse(
     src: &str,
     main: bool,
 ) -> Option<(ast::Module, Diagnostics)> {
-    let opts = velt_syntax::ParseOptions {
-        plain_ts: vpm::sources::is_plain_ts(path),
-        tsx: path.extension().is_some_and(|e| e == "tsx"),
-        defines: None,
-    };
+    let opts = vpm::sources::parse_options(path);
     let parsed = velt_syntax::parse_with(file, src, &opts);
     if parsed.diags.iter().any(Diagnostic::is_error) || !parsed.ambient.is_empty() {
         return None;
@@ -380,9 +376,8 @@ impl Loader<'_, '_> {
         } else {
             self.ambient.read_declarations(self.sm, path);
             let opts = velt_syntax::ParseOptions {
-                plain_ts,
-                tsx: path.extension().is_some_and(|e| e == "tsx"),
                 defines: self.ambient.defines(),
+                ..vpm::sources::parse_options(path)
             };
             let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
             self.diags.extend(parsed.diags);
