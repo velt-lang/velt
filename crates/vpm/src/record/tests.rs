@@ -238,3 +238,24 @@ fn a_record_is_of_the_local_files_that_were_asked_for() {
     });
     assert!(w.read().is_none());
 }
+
+/// A file asked for by its path isn't one of the places a record without a local file knows.
+#[test]
+fn a_record_without_a_local_file_is_not_of_one_named_by_its_path() {
+    let w = world();
+    let text = std::fs::read_to_string(record_file(&w.root, Some(TARGET))).unwrap();
+    let mut record: Record = serde_json::from_str(&text).unwrap();
+    for (found, now, same) in [
+        (false, "auto", true),
+        (false, "none", true),
+        (false, "locked", true),
+        (false, "held:", true),
+        (false, "/desk/other.velt", false),
+        (true, "auto", true),
+        (true, "none", false),
+        (true, "/desk/other.velt", false),
+    ] {
+        record.local_found = found;
+        assert_eq!(record.is_of_choice(now), same, "{found} {now}");
+    }
+}

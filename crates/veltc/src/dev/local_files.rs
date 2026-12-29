@@ -20,9 +20,15 @@ impl LocalFiles {
     /// Those of the package around `input` (or around the current directory), for this process and the
     /// ones it starts. Called before there are other threads.
     pub fn hold(input: Option<&Path>) -> LocalFiles {
-        let chosen = std::env::var_os(LOCAL_VAR).is_some_and(|c| !c.is_empty() && c != "auto");
+        let choice = std::env::var(LOCAL_VAR).unwrap_or_default();
+        let chosen = !choice.is_empty() && choice != "auto";
         let Some(root) = root_of(input).filter(|_| !chosen) else {
-            return LocalFiles::default();
+            // One that was asked for by its path holds as well.
+            let named = vpm::record::named_file(&choice).map(Path::to_path_buf);
+            return LocalFiles {
+                held: named.into_iter().collect(),
+                empty: vec![],
+            };
         };
         // Which of these are used is the package manager's to say (packages/vpm/src/files/rights.velt).
         let places = root.ancestors().map(|dir| dir.join(LOCAL_FILE));
