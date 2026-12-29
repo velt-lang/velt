@@ -87,7 +87,8 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
     live_by(program, &program.funcs[..])
 }
 
-fn live_by(program: &Program, notes: &(impl Noted + ?Sized)) -> Vec<bool> {
+/// [`live_functions`] by what each function refers to.
+pub(crate) fn live_by(program: &Program, notes: &(impl Noted + ?Sized)) -> Vec<bool> {
     let heap = crate::heap_calls::pairs(program);
     let exit = crate::heap_calls::exit_pair(program);
     let n = program.funcs.len();

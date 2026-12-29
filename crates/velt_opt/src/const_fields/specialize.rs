@@ -24,6 +24,7 @@ const MAX_CLONES: usize = 64;
 
 /// Clones made so far in this optimization run.
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Specializations {
     /// (original, param, fields) → clone.
     made: Vec<(FuncId, usize, Known, FuncId)>,
@@ -118,13 +119,17 @@ impl Specializations {
         }
         let original = program.funcs.get(func.0 as usize)?;
         // A declaration has no body to specialize (an `Import`, vir.rs invariant 11).
-        if original.blocks.is_empty() {
+        if !original.has_body() {
             return None;
         }
-        if self.made.len() >= MAX_CLONES || cost(original) > MAX_CLONE_COST {
+        if self.made.len() >= MAX_CLONES {
             return None;
         }
-        let mut body = original.clone();
+        let original = original.whole();
+        if cost(&original) > MAX_CLONE_COST {
+            return None;
+        }
+        let mut body = original.clone().into_owned();
         body.symbol = format!("{}$spec{}", original.symbol, self.made.len());
         body.linkage = Linkage::Internal;
         let facts = Facts {
