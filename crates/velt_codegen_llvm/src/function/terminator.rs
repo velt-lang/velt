@@ -433,7 +433,7 @@ impl Emitter<'_> {
             if let Some(velt_vir::simd::SimdCall::Inst(op)) =
                 velt_vir::simd::SimdCall::of_symbol(symbol)
             {
-                self.keep_after_check(op, &mut values[0]);
+                self.keep_after_check(op.ext(), params[0], &mut values[0]);
             }
             for d in definitions {
                 self.intrinsics.need(d);
@@ -462,27 +462,30 @@ impl Emitter<'_> {
 
     /// LLVM may speculate a pure intrinsic, even moving a constant SHA instruction out of
     /// a loop before the CPU check (#7936). Make its first operand depend on reaching this
-    /// block: empty side-effecting asm returns the very register it takes. No instruction,
-    /// memory clobber or extra call. A barrier without the data dependency would not do.
+    /// block. Empty side-effecting asm returns the very register it takes. Its effect on
+    /// inaccessible memory lets LLVM forward ordinary loads across it. The empty asm
+    /// cannot unwind and always returns, so a loop's final store can wait until it ends. With
+    /// memory(none) LLVM can reuse the same input from an earlier guard for a different
+    /// feature and move the second instruction ahead of its own test.
     ///
     /// Where the build or the function guarantees the feature, leave the instruction alone.
     /// velt/arch operations already require such a function (verified in VIR), and calls
     /// into one from another target stay calls (enters_gated).
-    fn keep_after_check(&mut self, op: velt_vir::simd::ExtOp, first: &mut String) {
-        let ext = op.ext();
+    fn keep_after_check(&mut self, ext: velt_vir::simd::Ext, param: Ty, first: &mut String) {
         if !crate::simd::has_ext(self.simd, ext)
             || self.function.target.covers(ext)
             || self.baseline_has(ext)
         {
             return;
         }
-        let (ty, reg) = match (self.simd, op) {
-            (crate::simd::Arch::Sse2, _) => ("<16 x i8>", "x"),
-            (_, velt_vir::simd::ExtOp::Sha1H) => ("i32", "r"),
-            _ => ("<16 x i8>", "w"),
+        let ty = scalar_type(param);
+        let reg = match (self.simd, param) {
+            (crate::simd::Arch::Sse2, Ty::V128) => "x",
+            (_, Ty::V128) => "w",
+            _ => "r",
         };
         let value = self.inst(format_args!(
-            "call {ty} asm sideeffect \"\", \"={reg},0\"({first}) nounwind"
+            "call {ty} asm sideeffect \"\", \"={reg},0\"({first}) nounwind willreturn memory(inaccessiblemem: readwrite)"
         ));
         *first = format!("{ty} {value}");
     }

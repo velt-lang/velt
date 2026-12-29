@@ -149,3 +149,80 @@ fn x86_instructions_wait_for_the_feature_test() {
 fn arm_instructions_wait_for_the_feature_test() {
     check(CpuArch::Aarch64);
 }
+
+fn x86_body(mut pb: ProgramBuilder, fb: FuncBuilder) -> Option<String> {
+    let clang = crate::find_clang()?;
+    let mut main = FuncBuilder::export("velt_main", &[], I32);
+    let b = main.block();
+    main.ret(b, int(0, I32));
+    pb.add(main.finish());
+    pb.add(fb.finish());
+    let (triple, _) = target(CpuArch::X86_64);
+    let target = crate::target::normalize(triple).unwrap();
+    let ir = crate::checked_ir(&pb.finish(), &target, true).unwrap();
+    let asm = assembly(&clang, "ir", &ir, triple, "");
+    let (_, rest) = asm.split_once("\nprobe:").expect("probe");
+    Some(rest.split_once(".Lfunc_end").unwrap().0.to_owned())
+}
+
+#[test]
+fn each_feature_has_its_own_guard_for_the_same_input() {
+    let mut pb = ProgramBuilder::new();
+    let aes = pb.ext("velt_simd_u8x16_aesenc", &[V128, V128], V128, false);
+    let sha = pb.ext("velt_simd_u32x4_sha256msg1", &[V128, V128], V128, false);
+    let test = pb.ext("has_sha", &[], Bool, false);
+    let sink = pb.ext("consume", &[V128], Unit, false);
+    let mut fb = FuncBuilder::export("probe", &[V128, Bool], Unit);
+    let x = copy_local(fb.param(0));
+    let value = fb.local(V128);
+    let enabled = fb.local(Bool);
+    let entry = fb.block();
+    let first = fb.block();
+    let out = fb.block();
+    fb.branch(entry, fb.param(1), first, out);
+    fb.ret(out, Operand::Const(Const::Unit, Unit));
+    let args = vec![x.clone(), x];
+    let b = fb.call(first, Callee::Extern(aes), args.clone(), Some(value));
+    let top = fb.call(b, Callee::Extern(sink), vec![copy_local(value)], None);
+    let branch = fb.call(top, Callee::Extern(test), vec![], Some(enabled));
+    let second = fb.block();
+    fb.branch(branch, enabled, second, top);
+    let b = fb.call(second, Callee::Extern(sha), args, Some(value));
+    let end = fb.call(b, Callee::Extern(sink), vec![copy_local(value)], None);
+    fb.goto(end, top);
+    let Some(body) = x86_body(pb, fb) else { return };
+    let (before, after) = body.split_once("has_sha").expect("loop test");
+    assert!(
+        before.contains("aesenc") && !before.contains("sha256msg1"),
+        "{body}"
+    );
+    let (guard, _) = after.split_once("sha256msg1").expect("SHA instruction");
+    assert!(
+        guard.lines().any(|line| matches!(
+            line.split_whitespace().next(),
+            Some("je" | "jne" | "jz" | "jnz")
+        )),
+        "{body}"
+    );
+}
+
+#[test]
+fn the_guard_allows_forwarding_a_store_to_a_load() {
+    let mut pb = ProgramBuilder::new();
+    let aes = pb.ext("velt_simd_u8x16_aesenc", &[V128, V128], V128, false);
+    let mut fb = FuncBuilder::export("probe", &[Ptr, V128], V128);
+    let place = deref(fb.param(0), V128);
+    let x = copy_local(fb.param(1));
+    let value = fb.local(V128);
+    let read = fb.local(V128);
+    let b = fb.block();
+    fb.push(b, Stmt::Assign(place.clone(), Rvalue::Use(x.clone())));
+    let b = fb.call(b, Callee::Extern(aes), vec![x.clone(), x], Some(value));
+    fb.assign(b, read, Rvalue::Use(Operand::Copy(place.clone())));
+    fb.push(b, Stmt::Assign(place, Rvalue::Use(copy_local(value))));
+    fb.ret(b, copy_local(read));
+    let Some(body) = x86_body(pb, fb) else { return };
+    // The returned value should come from the argument. Only the final store remains.
+    assert!(body.contains("aesenc"), "{body}");
+    assert_eq!(body.matches("(%rdi)").count(), 1, "{body}");
+}
