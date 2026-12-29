@@ -41,11 +41,6 @@ impl Loaded {
 }
 
 impl ParsedFiles {
-    /// Did the load before parse the file `path`?
-    pub(crate) fn has(&self, path: &Path) -> bool {
-        self.0.contains_key(path)
-    }
-
     /// Adds the file `path` with the text `src` to `sm` as the load before had it: with its syntax where the
     /// file has the number it had. `None`: that load didn't have it so.
     pub(crate) fn add(

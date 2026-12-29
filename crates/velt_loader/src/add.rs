@@ -19,7 +19,6 @@ impl Loader<'_, '_> {
     ) -> usize {
         let is_std = matches!(origin, Origin::Std(_));
         self.size += self.counted(&origin, &src);
-        let again = !is_std && self.opts.parsed.borrow().has(path);
         let before = match is_std {
             true => None,
             false => (self.opts.parsed.borrow_mut()).add(self.sm, path, &src),
@@ -60,7 +59,6 @@ impl Loader<'_, '_> {
                     ast
                 } else {
                     self.parses += 1;
-                    self.parses_again += usize::from(again);
                     let opts = velt_syntax::ParseOptions {
                         defines: self.ambient.defines(),
                         ..vpm::sources::parse_options(path)

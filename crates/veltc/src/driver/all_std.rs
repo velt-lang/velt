@@ -251,10 +251,13 @@ pub(crate) fn load(
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
-    if next.again {
+    if let Some(before) = next.before {
+        // Of all its loads, whatever this one was handed.
+        loaded.state.parses += before;
+        let files = loaded.modules.iter().filter(|m| !m.is_std).count();
         velt_sema::units_say(format_args!(
             "loaded again, {} files of the program parsed again",
-            loaded.state.parses_again
+            loaded.state.parses.saturating_sub(files)
         ));
     }
     if loaded.stopped {

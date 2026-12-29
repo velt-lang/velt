@@ -60,8 +60,8 @@ pub(super) fn whole_again(
 /// What a load is given beside its options ([`Session::next_load`]).
 #[derive(Default)]
 pub(crate) struct NextLoad {
-    /// The program was loaded before.
-    pub(super) again: bool,
+    /// The program was loaded before, by loads that parsed so many files of it.
+    pub(super) before: Option<usize>,
     /// What that load, which was thrown away, parsed of the program.
     pub(super) parsed: velt_loader::ParsedFiles,
     /// It ends once it has so much of the program's source (`velt_loader::LoadOptions::stop_above`).
@@ -72,7 +72,8 @@ impl Session {
     /// The program is loaded again in place of `loaded`, whose files are those of the session from `files` on:
     /// the next load has what this one parsed of the program.
     pub(super) fn load_again(&mut self, loaded: &mut velt_loader::Loaded, files: usize) {
-        (self.next_load.again, self.next_load.parsed) = (true, loaded.parsed(&self.sm));
+        self.next_load.before = Some(loaded.state.parses);
+        self.next_load.parsed = loaded.parsed(&self.sm);
         self.sm.truncate(files);
     }
 }

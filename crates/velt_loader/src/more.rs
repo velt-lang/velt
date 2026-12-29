@@ -50,8 +50,6 @@ pub struct LoadState {
     pub(crate) parsed_alone: HashSet<velt_common::FileId>,
     /// How many of the program's files the load parsed itself.
     pub parses: usize,
-    /// And of these, how many the load before it had parsed ([`crate::LoadOptions::parsed`]).
-    pub parses_again: usize,
 }
 
 impl LoadState {
@@ -189,7 +187,6 @@ impl<'a, 'o> Loader<'a, 'o> {
             variant_cut: false,
             parsed_alone: state.parsed_alone,
             parses: state.parses,
-            parses_again: state.parses_again,
             size: 0,
         }
     }
@@ -217,7 +214,6 @@ impl<'a, 'o> Loader<'a, 'o> {
             snapshot: self.snapshot,
             parsed_alone: self.parsed_alone,
             parses: self.parses,
-            parses_again: self.parses_again,
         }
     }
 }

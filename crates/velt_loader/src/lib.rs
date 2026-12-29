@@ -326,7 +326,6 @@ struct Loader<'a, 'o> {
     /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
     parsed_alone: std::collections::HashSet<FileId>,
     parses: usize,
-    parses_again: usize,
     /// The bytes of the source that counts for [`LoadOptions::stop_above`].
     size: usize,
 }
