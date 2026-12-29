@@ -442,8 +442,10 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
   A task that is always ready (a loop on `yieldNow()`) would keep the turn from ever returning, and
   no host promise settles during a turn: while one is pending, a turn asks for the next at once after 4 ms,
   after 4,096 steps in which the host's clock did not go on (some stop it while a program runs), and
-  after 1,000,000 steps whatever it says (`velt:turns.again()`) and returns. Timers fire within a turn, so a program that
-  waits for no host promise has none of this.
+  after 1,000,000 steps whatever it says (`velt:turns.again()`) and returns, if a task is ready. Timers
+  fire within a turn, so a program that waits for no host promise has none of this. Nor has one whose
+  host sets its timers itself (`velt:turns.gives_way()`, asked once, is false): a server keeps a
+  request open for each turn asked for, and draws nothing.
 - `void velt_settle(u32 id)` (export, std's): host promise `id` settled: wake the task its leaf
   registered (none if the leaf is gone), then a turn.
 - `velt_start` (export) is `velt_main`: it returns the exit code, which the glue takes as the end
@@ -452,7 +454,8 @@ and returns. On both wasm targets `cx` is the executor in Velt's `VeltCx`, its w
 The turns call the host functions of the glue (crates/veltc/js/velt_web.mjs) of
 `velt:turns`: `hosted()`, `set_timer(f64 ms)` (call `velt_turn` in `ms` milliseconds, replacing
 the previous request; a negative `ms` cancels it), `again()` (call `velt_turn` once, behind what the
-event loop has now; not with `setTimeout`, which waits), `done(i32 code)` (the program ended),
+event loop has now; not with `setTimeout`, which waits), `bool gives_way()` (whether a long turn is
+to end early for that), `done(i32 code)` (the program ended),
 `take(u32 id, u32 out)` and `forget(u32 id)` (§1.4). `velt:out.exit(code)` throws (`process.exit`, a
 panic): the instance is done then. velt_link exports `__stack_pointer` (so a host can check that
 turns leave it where it was) from every browser module, and `velt_turn` and `velt_settle` from
