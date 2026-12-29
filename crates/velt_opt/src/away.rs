@@ -30,9 +30,10 @@ struct Notes {
     constant_fields: bool,
 }
 
-/// The programs worth it: of this many statements and blocks ([`cost`]) or more. A smaller one's
-/// functions take less than 100 MB, a small part of what its build does.
-const LARGE: u64 = 600_000;
+/// The programs worth it: of this many statements and blocks ([`cost`]) or more. packages/velt-cli,
+/// 9% above it with 1,307,000, takes a fifth less memory for it. One of 600,000 took no less, its peak
+/// being elsewhere, and only more instructions.
+const LARGE: u64 = 1_200_000;
 
 /// Whether the functions of a program of this size are put away; `VELT_PUT_AWAY=1` or `0` says it for
 /// every size, to compare the two.
