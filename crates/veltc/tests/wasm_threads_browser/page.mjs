@@ -1,5 +1,6 @@
 // One run of a program (serve.mjs): what it printed, how it ended, and what the page's console said.
 const run = await (await fetch("run")).json();
+document.querySelector("#said").textContent = sessionStorage.getItem("said") ?? "the first run";
 if (run.page === "no-wait") delete Atomics.waitAsync;
 let text = "";
 let notes = "";
@@ -43,5 +44,8 @@ if ((end === "exit 134" && text.endsWith(TRAP)) || /call stack size|too much rec
   if (text.endsWith(TRAP)) text = text.slice(0, -TRAP.length);
 }
 const result = { isolated: crossOriginIsolated, text, notes, end };
-const more = await (await fetch("result", { method: "POST", body: JSON.stringify(result) })).text();
-if (more === "true") location.reload();
+const answer = await fetch("result", { method: "POST", body: JSON.stringify(result) });
+const { more, text: said } = await answer.json();
+sessionStorage.setItem("said", said);
+document.querySelector("#said").textContent = said;
+if (more) location.reload();

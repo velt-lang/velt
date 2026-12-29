@@ -6,19 +6,22 @@
 //! `VELT_BROWSER=$(scripts/fetch-chrome.sh ~/.velt) cargo test -p veltc --test wasm_goldens
 //! threads_in_a_browser`. It is no part of a Velt toolchain. Without it the test says what is
 //! missing, as for every tool, but CI's shard on Linux, which is there to run it, fails.
+//!
+//! For a browser no script starts, `VELT_BROWSER_PAGE=<a new directory>` writes the same runs there
+//! in place of running them: `node <the directory>/serve.mjs`, on any machine with that browser, says
+//! which address to open, and the page how it went.
 
-use std::fmt::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::threads_module::{module_with, std_with};
 use crate::wasm_tools::{self, for_node, missing_tool, prebuilt};
 use crate::{no_window, work_dir};
 
-/// The runs of one browser, and what serve.mjs prints of them.
+/// The runs of one browser, a line each as serve.mjs reads them.
 #[derive(Default)]
 struct Runs {
-    asked: String,
-    want: String,
+    lines: String,
+    /// The modules, by their numbers in the lines: each program's debug build, then its release build.
     built: Vec<PathBuf>,
     /// The std the next programs are built with, if not the repository's.
     std: Option<PathBuf>,
@@ -35,24 +38,35 @@ impl Runs {
         (asked, end): (u32, &str),
         want: impl Fn(usize) -> String,
     ) {
-        for flags in [&[][..], &["--release"]] {
+        for (way, flags) in [("debug", &[][..]), ("release", &["--release"])] {
             let module = module_with(name, flags, self.std.as_deref());
-            let module = module.expect("the tools were found");
+            let at = self.built.len();
+            self.built.push(module.expect("the tools were found"));
             for &n in workers {
-                for _ in 0..times {
-                    let path = for_node(&module);
-                    let path = path.display();
-                    writeln!(self.asked, "{path}\t{n}\t{page}\t{asked}").expect("a string");
-                    let isolated = page != "plain";
-                    let want = want(n);
-                    write!(
-                        self.want,
-                        "{name} on {n} workers, {page}, isolated {isolated}: {end}\n{want}"
-                    )
-                    .expect("a string");
-                }
+                // Plain text with line ends: as JSON.
+                let want = format!("{end}\n{}", want(n)).replace('\n', "\\n");
+                let line = format!("{at}-{way}/{name}.wasm\t{n}\t{page}\t{asked}\t\"{want}\"\n");
+                self.lines.push_str(&line.repeat(times));
             }
-            self.built.push(module);
+        }
+    }
+
+    /// The runs in the directory `to`: the list, the modules with their glue, the page and what
+    /// serves it.
+    fn write(&self, to: &Path) {
+        let page = wasm_tools::root().join("crates/veltc/tests/wasm_threads_browser");
+        wasm_tools::copy_dir(&page, to);
+        std::fs::write(to.join("runs"), &self.lines).expect("the list of runs");
+        for (at, module) in self.built.iter().enumerate() {
+            let way = format!("{at}-{}", ["debug", "release"][at % 2]);
+            let dir = to.join(way);
+            std::fs::create_dir_all(&dir).expect("a directory");
+            let from = module.parent().expect("a directory");
+            let glue = ["velt_threads.mjs", "velt_web.mjs"].map(|f| from.join(f));
+            for file in glue.iter().chain([module]) {
+                let name = file.file_name().expect("a file");
+                std::fs::copy(file, dir.join(name)).expect("copy");
+            }
         }
     }
 }
@@ -62,7 +76,9 @@ fn programs_of_several_threads_run_in_a_browser() {
     if wasm_tools::missing_tools("wasm32-unknown-unknown", "node").is_some() {
         return;
     }
-    if std::env::var_os("VELT_BROWSER").is_none_or(|b| b.is_empty()) {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    let page = set("VELT_BROWSER_PAGE").map(PathBuf::from);
+    if page.is_none() && set("VELT_BROWSER").is_none() {
         assert!(
             !(prebuilt() && cfg!(target_os = "linux")),
             "VELT_BROWSER is not set: this CI job needs .github/actions/chrome"
@@ -121,41 +137,30 @@ fn programs_of_several_threads_run_in_a_browser() {
     });
 
     let root = wasm_tools::root();
-    let list = work_dir::work_dir(&root, "wasm-threads")
-        .join(format!("browser-runs-{}", std::process::id()));
-    std::fs::write(&list, &runs.asked).expect("the list of runs");
-    let serve = root.join("crates/veltc/tests/wasm_threads_browser/serve.mjs");
-    let out = no_window::command("node")
-        .arg(for_node(&serve))
-        .arg(for_node(&list))
-        .output()
-        .expect("run node");
-    // What the pictures' runs measured, for a reader: shared machines are too uneven for a limit.
-    eprint!("{}", String::from_utf8_lossy(&out.stderr));
-    let said = String::from_utf8_lossy(&out.stdout);
-    // The first line that differs, with the run it belongs to: all of them are some hundred lines.
-    let (mut got, mut want) = (said.lines(), runs.want.lines());
-    let mut run = "";
-    loop {
-        let (got, want) = (got.next(), want.next());
-        if want.is_some_and(|l| l.contains(" workers, ")) {
-            run = want.unwrap_or_default();
-        }
-        let rest = || said.lines().rev().take(8).collect::<Vec<_>>();
-        assert_eq!(
-            got,
-            want,
-            "in the run {run:?}; the last lines, backwards: {:#?}",
-            rest()
-        );
-        if want.is_none() {
-            break;
-        }
-    }
-    assert!(out.status.success(), "{:?}", out.status);
-    let _ = std::fs::remove_file(list);
+    let dir = page.clone().unwrap_or_else(|| {
+        let name = format!("browser-{}", std::process::id());
+        work_dir::work_dir(&root, "wasm-threads").join(name)
+    });
+    runs.write(&dir);
     let _ = runs.std.map(std::fs::remove_dir_all);
     for module in runs.built {
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
+    if page.is_some() {
+        eprintln!("written: node {}", dir.join("serve.mjs").display());
+        return;
+    }
+    let out = no_window::command("node")
+        .arg(for_node(&dir.join("serve.mjs")))
+        .env(
+            "VELT_PLAYWRIGHT",
+            for_node(&root.join("tests/browsers/node_modules/playwright")),
+        )
+        .output()
+        .expect("run node");
+    let said = String::from_utf8_lossy(&out.stdout);
+    // What the pictures' runs measured, for a reader: shared machines are too uneven for a limit.
+    eprint!("{}{said}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{:?}: {said}", out.status);
+    let _ = std::fs::remove_dir_all(dir);
 }
