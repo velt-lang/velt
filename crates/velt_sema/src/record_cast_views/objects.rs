@@ -335,7 +335,7 @@ impl Walk<'_, '_> {
                 }
             }
             (I::AnyTo, [value]) => {
-                let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+                let to = self.cx.present(e.ty);
                 let of = self.made(value);
                 let (f, at) = (self.f, value.span);
                 self.out.casts.push(ObjectCast { f, at, to, of });

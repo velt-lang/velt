@@ -345,7 +345,7 @@ impl<'a> Query<'a, '_> {
         if self.cx.one_type(ty, as_) || !self.written(as_) {
             return None;
         }
-        Some(Some(self.cx.ty.opt_payload(as_).unwrap_or(as_)))
+        Some(Some(self.cx.present(as_)))
     }
 
     /// May a copy as `to` copy a member where that tells ([`Self::copied_as`])?
@@ -356,7 +356,7 @@ impl<'a> Query<'a, '_> {
 
     /// Does the program write to an object or an array of type `t`, or to one within?
     fn written(&mut self, t: TyId) -> bool {
-        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let t = self.cx.present(t);
         // The writes to an array (`xs.push(x)`) aren't listed.
         let list = matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_));
         let (writes, told) = (self.writes, &mut self.known.written);

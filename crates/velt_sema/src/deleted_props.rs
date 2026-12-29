@@ -124,7 +124,7 @@ impl Ctx<'_> {
     /// Is a dynamic value converted to object type `t`, or to a type that holds one (`delete p.in.a` of
     /// `p = raw as P`)?
     fn converted_to(&mut self, t: TyId) -> bool {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let t = self.present(t);
         let views = &self.object_impls.views;
         let mut to: Vec<TyId> = views.targets.clone();
         to.extend(&views.members);

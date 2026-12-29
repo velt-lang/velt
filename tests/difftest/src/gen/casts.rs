@@ -32,6 +32,13 @@ const KINDS: &[Kind] = &[
         "{ n: 1 }",
         &["if (V !== undefined) { V.n = 9; }"],
     ),
+    // An option in an option.
+    Kind("@ | undefined | null", "{ n: 1 }", &["V!.n = 9;"]),
+    Kind(
+        "{ n?: number; m?: number } | undefined | null",
+        "{ n: 1 }",
+        &["V!.n = 9;", "V!.m = 9;", "delete V!.n;"],
+    ),
     Kind(
         "@ | string",
         "{ n: 1 }",
@@ -101,6 +108,11 @@ const KINDS: &[Kind] = &[
         "{ o?: @ }",
         "{ o: { n: 1 } }",
         &["V.o!.n = 9;", "V.o = { n: 8 };"],
+    ),
+    Kind(
+        "{ o?: @ | null }",
+        "{ o: { n: 1 } }",
+        &["V.o!.n = 9;", "V.o = { n: 8 };", "V.o = null;"],
     ),
     Kind(
         "{ o: @ | string }",
