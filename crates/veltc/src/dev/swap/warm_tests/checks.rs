@@ -420,3 +420,61 @@ function main() {
     });
     assert!(as_expected, "{told:?}");
 }
+
+/// And where no generic body is edited, but a call that reaches one through an interface, a base class, a
+/// bound or a function value: with other type arguments, or as the first that reaches it. In a generic
+/// function the same call stands for another conversion than in the next.
+#[test]
+fn a_generic_conversion_is_asked_about_however_it_is_reached() {
+    let src = "let calls = 0;
+class Handle { [Symbol.dispose](): void { calls += 1; } }
+type Point = { x: number; y: number };
+type Range = { from: number };
+class Waiting { all: Point[] = []; put(e: Point): number { this.all.push(e); return this.all.length; } }
+interface Reader { read<T>(x: any): void; }
+class R implements Reader { read<T>(x: any): void { const y = x as T; console.log(typeof y); } }
+class Base<T> { look(x: any): void { console.log(typeof x); } }
+class Below<T> extends Base<T> { override look(x: any): void { console.log(typeof (x as T)); } }
+function show<T>(x: any): T { return x as T; }
+function bound<T extends Reader>(r: T, x: any): void { r.read<Range>(x); }
+function relay<T>(r: Reader, x: any): void { r.read<T>(x); }
+function still<T>(r: Reader, x: any): void { console.log(typeof x); }
+function far(r: Reader, b: Base<Point>, x: any): void { r.read<Range>(x); const f: (x: any) => Range = show; console.log(typeof f(x)); }
+function seen(x: any): number { return (x as Range).from; }
+function main() {
+  const q = shared(new Mutex<Waiting>(new Waiting()));
+  far(new R(), new Below<Point>(), { x: 1, y: 2, from: 3 });
+  bound(new R(), { from: 1 });
+  relay<Range>(new R(), { from: 1 });
+  still<Point>(new R(), { from: 1 });
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+  console.log(seen({ from: 2 }));
+}
+";
+    let edits = [
+        (
+            "console.log(typeof x); }\nfunction far",
+            "r.read<T>(x); }\nfunction far",
+        ),
+        ("{ r.read<Range>(x); const", "{ r.read<Point>(x); const"),
+        ("=> Range = show", "=> Point = show"),
+        (
+            "console.log(typeof f(x));",
+            "b.look(x); console.log(typeof f(x));",
+        ),
+        (
+            "void { r.read<Range>(x); }\nfunction relay",
+            "void { r.read<Point>(x); }\nfunction relay",
+        ),
+    ];
+    let mut warm = vec![];
+    for (from, to) in edits {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        assert!(src.contains(from), "{from}");
+        let told = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
+        if !matches!(&told, Reload::Refused(why) if why.contains("may use module state")) {
+            warm.push((to, format!("{told:?}")));
+        }
+    }
+    assert!(warm.is_empty(), "{warm:?}");
+}

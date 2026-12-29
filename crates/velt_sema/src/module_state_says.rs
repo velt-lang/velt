@@ -8,8 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::facts::{Facts, FactsOf};
 use super::locked_props;
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
-use crate::hir::{self, DefId, ExprKind as E, TyKind};
+use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 use crate::ownership::locked::hidden::Hidden;
 use crate::units::codec::content_of;
 
@@ -18,9 +17,11 @@ use crate::units::codec::content_of;
 /// [`OF_LOCKS`] of what it is about, in order.
 ///
 /// Where it takes a lock and which functions it makes or gives to others is `d`'s own. The rest is
-/// what the program as a whole does: the same said by another function is the same number.
+/// what the program as a whole does: the same said by another function is the same number, but where it
+/// is about `d`'s own type parameters.
 pub(crate) fn says_of_locks(cx: &mut Ctx, d: DefId) -> Box<[u64]> {
     let assigned = crate::assigned_fields::assigned_in(cx, d);
+    let instances = crate::any_iface_sites::instances_said(cx, d);
     let Some(hir::Def::Fn(f)) = &cx.defs[d.0 as usize] else {
         return Box::default();
     };
@@ -60,30 +61,12 @@ pub(crate) fn says_of_locks(cx: &mut Ctx, d: DefId) -> Box<[u64]> {
     });
     v.given
         .each(&mut |field, f| say(2, &|h| (field, f).hash(h)));
-    v.uses.each_view(&mut |t| say(3, &|h| t.hash(h)));
-    // A conversion in a generic function is one to what it is called with.
-    crate::visit_ref::exprs(&f.body.block, &mut |e| {
-        let (g, with) = match &e.kind {
-            E::Call {
-                callee: hir::Callee::Def(g, with),
-                ..
-            }
-            | E::FnRef(g, with) => (*g, with),
-            E::New { def, .. } | E::AdtLit { def, .. } => match cx.ty.kind(e.ty) {
-                TyKind::Adt(_, with) => (*def, with),
-                _ => return,
-            },
-            _ => return,
-        };
-        let module = match &cx.info[g.0 as usize] {
-            DefInfo::Fn(f) => f.module,
-            DefInfo::Adt(a) => a.module,
-            _ => return,
-        };
-        if !with.is_empty() && !cx.modules[module].is_std {
-            say(3, &|h| (g, with).hash(h));
-        }
-    });
+    // A conversion in a generic function is one to what it is instantiated with, however it is called.
+    // What a type parameter stands for there is said by its callers alone.
+    let within = |t: TyId| cx.ty.mentions_param(t).then_some(d);
+    v.uses
+        .each_view(&mut |t| say(3, &|h| (within(t), t).hash(h)));
+    instances.iter().for_each(|i| say(3, &|h| i.hash(h)));
     v.proxies.each(&mut |a, b| say(4, &|h| (a, b).hash(h)));
     assigned.iter().for_each(|t| say(5, &|h| t.hash(h)));
     said.sort_unstable();
