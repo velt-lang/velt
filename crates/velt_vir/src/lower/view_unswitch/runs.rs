@@ -11,6 +11,10 @@
 //!
 //! A run is the blocks from one access to others near it that only it leads to, outside every loop. A
 //! lone access is left as it is: there is nothing after it to do twice.
+//!
+//! Release builds only. Cranelift compiles the copy and the original both in full, so a function has
+//! copies of so many blocks at most there, and its later runs are left as they are. LLVM drops most of the
+//! original's work for the copy's, and builds a function of hundreds of runs in half the time with them.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -23,10 +27,17 @@ use crate::vir::{BlockId, Local, Operand, Terminator};
 const GAP: u32 = 12;
 /// The most blocks of a run.
 const MOST: usize = 600;
+/// The most blocks of all runs of a function that Cranelift compiles.
+const MOST_BY_CRANELIFT: usize = 2000;
 
 impl FnLower<'_, '_> {
     /// The runs of the function, whose tests are not in `handled`, those of its loops' versions.
     pub(super) fn view_runs(&self, handled: &FxHashSet<Local>) -> Vec<Version> {
+        // A debug build (as `LowerOptions::shapes` says) has none: its code reads memory again at
+        // every access anyway, and the copy would only be more to compile.
+        if self.cx.finds_keys_in_tables {
+            return vec![];
+        }
         let new = |t: &&Local| !handled.contains(*t);
         let slows: FxHashSet<Local> = (self.view_loops.slows.iter().filter(new).copied()).collect();
         let tests: FxHashSet<Local> = (self.view_loops.tests.iter().map(|t| &t.0))
@@ -80,6 +91,10 @@ impl FnLower<'_, '_> {
         let looped = in_cycles(n, &next);
         let mut taken = vec![false; n];
         let mut runs = vec![];
+        let mut left = match self.cx.cpu_checks.no_extensions {
+            true => MOST_BY_CRANELIFT,
+            false => usize::MAX,
+        };
         for h in self.reverse_postorder(&next) {
             if !access[h] || taken[h] || looped[h] {
                 continue;
@@ -89,6 +104,10 @@ impl FnLower<'_, '_> {
             if run.iter().filter(|&&b| access[b]).count() < 2 {
                 continue;
             }
+            let Some(after) = left.checked_sub(run.len()) else {
+                break;
+            };
+            left = after;
             run.iter().for_each(|&b| taken[b] = true);
             let of = |set: &FxHashSet<Local>| -> FxHashSet<Local> {
                 let here = run.iter().filter_map(|&b| cond(b)).map(|c| c.0);
