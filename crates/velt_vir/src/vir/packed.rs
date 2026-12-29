@@ -144,7 +144,10 @@ impl Function {
     /// not defined, which no code can be made of. Its parameters' locals stay, as the code of its
     /// callers reads them ([`crate::slots::has_out_pointer`]). Several at once: [`Packer`].
     pub fn pack(&mut self) {
-        let mut packer = Packer::default();
+        let mut packer = Packer {
+            bytes: Vec::with_capacity(codec::FUNCTION),
+            of: vec![],
+        };
         packer.add(0, self);
         packer.finish(std::slice::from_mut(self));
     }
