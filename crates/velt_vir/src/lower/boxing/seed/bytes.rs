@@ -256,6 +256,10 @@ impl CountedSeed {
                 });
             });
         });
+        chunks::list(out, shapes.1.iter(), |out, (symbol, modes)| {
+            text(out, symbol);
+            text(out, modes);
+        });
         std::mem::take(out)
     }
 
@@ -307,7 +311,9 @@ impl CountedSeed {
             shapes: {
                 let part = |c: &mut Chunks| Some((c.text()?, c.text()?));
                 let shapes = c.list(|c| Some((c.text()?, c.list(|c| c.list(part))?)))?;
-                Shapes(shapes.into_iter().collect())
+                let modes =
+                    c.list(|c| Some((c.text()?.into_boxed_str(), c.text()?.into_boxed_str())))?;
+                Shapes(shapes.into_iter().collect(), modes.into_iter().collect())
             },
         };
         c.0.is_empty().then(|| CountedSeed(Arc::new(seed)))

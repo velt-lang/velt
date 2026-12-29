@@ -403,6 +403,7 @@ function twice(n: number): number { return n * 2; }
             seed: sess.counted_seed.take(),
             own: Some(own.clone()),
             interfaces: None,
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(driver::copy_files(&sess.sm)),
