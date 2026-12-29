@@ -159,6 +159,15 @@ pointer without lowering it, and code of the C library and of velt_support. The 
 taken 16 KiB above the last byte of the stack. std's deep walks (`JSON.stringify` with a replacer)
 know the thread's end too and stop with their `RangeError`.
 
+### How a program asks
+
+`build: { wasm: { threads: true } }` in the root package's package.velt, or `velt build --target
+wasm32-unknown-unknown --threads` (`run` too), which is over the setting. Both make the target
+`wasm32-unknown-unknown-threads` inside the compiler; that name is not one for users. Other
+builds do not use the setting; `--threads` is an error with every target but
+`wasm32-unknown-unknown`. Only the root package's setting counts: a browser build without threads
+names, in one note, the dependencies that have it.
+
 ### How many workers
 
 `runVelt(source, { workers })`, else the browser's `navigator.hardwareConcurrency`, 16 at most.
@@ -281,7 +290,6 @@ threads are a build's choice.
 
 ## Not yet implemented
 
-- How a program asks for threads (an option of the build).
 - `process.env` changed on one thread is not seen on another.
 - std's prebuilt objects for this target; each build compiles the executor.
 
