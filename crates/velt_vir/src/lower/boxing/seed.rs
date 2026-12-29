@@ -603,7 +603,7 @@ impl Cx<'_> {
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
         let mentioned = self.mentioned(seed.def_names());
         for d in (0..self.hir.all_defs(record::between()).len()).map(|i| DefId(i as u32)) {
-            if !mentioned.has(d) {
+            if !mentioned.has(d) || self.types.left.has_def(d) {
                 continue;
             }
             if let Some(name) = self.seed_def_name(d, &names) {
