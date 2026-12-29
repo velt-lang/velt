@@ -17,7 +17,6 @@ jobs:
       VELT_GOLDEN_SHARD: ${{ matrix.shard }}/6
       VELT_GOLDEN_JOBS: "4"
       CARGO_MANIFEST_DIR: ${{ github.workspace }}/crates/veltc
-      WORK: ${{ runner.temp }}/names
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +33,8 @@ jobs:
           zig=$(bash scripts/fetch-zig.sh "$RUNNER_TEMP/zig")
           echo "VELT_ZIG=$zig" >> "$GITHUB_ENV"
       - name: Count the names required by the actual link inputs
+        env:
+          WORK: ${{ runner.temp }}/names
         shell: python3 {0}
         run: |
           from pathlib import Path
