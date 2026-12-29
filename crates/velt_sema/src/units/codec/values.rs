@@ -405,27 +405,37 @@ impl<A: Codec, B: Codec, C: Codec> Codec for (A, B, C) {
 /// bytes (a hash map's order changes from run to run): by the bytes each key encodes to, with its
 /// spans' files as their modules' places in the unit (`Writer::for_keys`; keys need no `Ord`:
 /// spans have none). `under` is the writer the map is written to.
-fn sorted_by_key<'v, K: Codec, V>(
+fn sorted_by_key<'v, K: Codec, V: Copy>(
     under: &Writer,
     entries: impl Iterator<Item = (&'v K, V)>,
 ) -> Vec<(&'v K, V)> {
-    let mut entries: Vec<(&K, V)> = entries.collect();
+    let entries: Vec<(&K, V)> = entries.collect();
     let mut w = Writer::for_keys(under);
     let mut at = vec![0];
     for (k, _) in &entries {
         k.enc(&mut w);
         at.push(w.out.len());
     }
-    let key = |i: usize| &w.out[at[i]..at[i + 1]];
-    let mut order: Vec<usize> = (0..entries.len()).collect();
-    order.sort_by(|&i, &j| key(i).cmp(key(j)));
-    let mut rank = vec![0; entries.len()];
-    for (r, &i) in order.iter().enumerate() {
-        rank[i] = r;
-    }
-    let mut ranked: Vec<(usize, (&K, V))> = rank.into_iter().zip(entries.drain(..)).collect();
-    ranked.sort_unstable_by_key(|e| e.0);
-    ranked.into_iter().map(|(_, e)| e).collect()
+    // A map gives us references and a set gives us (), so we can take each pair by index.
+    key_order(&w.out, &at)
+        .into_iter()
+        .map(|i| entries[i])
+        .collect()
+}
+
+/// Keep one stable sort of indices for all the key and value types in the unit.
+/// `at` holds each key's start and the end of the last key.
+fn key_order(bytes: &[u8], at: &[usize]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..at.len() - 1).collect();
+    order.sort_by_key(|&i| &bytes[at[i]..at[i + 1]]);
+    order
+}
+
+#[test]
+fn keys_compare_by_their_bytes_and_keep_the_order_of_ties() {
+    assert!(key_order(&[], &[0]).is_empty());
+    // "ab", "", "a", "ab", "".
+    assert_eq!(key_order(b"abaab", &[0, 2, 2, 3, 5, 5]), [1, 4, 2, 0, 3]);
 }
 
 impl<K: Codec + std::hash::Hash + Eq, V: Codec> Codec for FxHashMap<K, V> {
