@@ -141,7 +141,7 @@ impl Cx<'_> {
     /// in `H<string>` and in a value given to it, are two types to sema until it knows what each
     /// throws, and so are the unions they are members of. A union with a view's variant and one
     /// without are not one type.
-    fn union_twin(&self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
+    fn union_twin(&mut self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
         payloads.sort_by_key(|t| t.0);
         payloads.dedup();
         let twin = self.concrete_union(&payloads)?;

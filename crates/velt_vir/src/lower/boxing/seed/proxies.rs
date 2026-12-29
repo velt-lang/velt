@@ -26,7 +26,7 @@ impl Cx<'_> {
     /// on it, and the types on what throws (can_throw/standing.rs).
     pub(in crate::lower) fn seeded_standing(&self, seed: &CountedSeed) -> Standing {
         let names = match seed.for_build {
-            true => self.numbered_names(),
+            true => self.numbered_names().clone(),
             false => Names::default(),
         };
         let arrays = self.seeded_views(seed, &names, ARRAY_VIEWS, |cx, t| match cx.raw_kind(t) {
