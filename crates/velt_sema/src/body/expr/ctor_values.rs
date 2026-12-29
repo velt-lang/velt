@@ -82,8 +82,8 @@ pub(super) fn member_chain(root: &ast::Ident, members: &[ast::Ident]) -> ast::Ex
 fn arrow(params: Vec<ast::ArrowParam>, body: ast::Expr, span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params,
+            type_params: vec![].into(),
+            params: params.into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),
@@ -380,7 +380,7 @@ impl FnCx<'_, '_> {
         let new = match is_abstract {
             false => synth(
                 ast::ExprKind::New {
-                    class: class_type(class, span),
+                    class: Box::new(class_type(class, span)),
                     args,
                 },
                 span,
@@ -401,7 +401,7 @@ impl FnCx<'_, '_> {
         let test = synth(
             ast::ExprKind::InstanceOf {
                 expr: Box::new(name_expr("#v", span)),
-                ty: class_type(class, span),
+                ty: Box::new(class_type(class, span)),
             },
             span,
         );

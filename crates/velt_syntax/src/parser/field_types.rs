@@ -44,7 +44,7 @@ pub(super) fn stated_type(e: &Expr) -> Option<TypeExpr> {
             ExprKind::Lit(Lit::Int { .. } | Lit::Float { .. }) => stated_type(expr),
             _ => None,
         },
-        ExprKind::New { class, .. } => Some(class.clone()),
+        ExprKind::New { class, .. } => Some(*class.clone()),
         ExprKind::Array(elems) => {
             let first = stated_type(elems.first()?)?;
             let same = elems[1..]

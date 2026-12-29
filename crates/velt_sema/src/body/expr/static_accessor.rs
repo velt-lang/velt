@@ -225,7 +225,7 @@ impl FnCx<'_, '_> {
         let (d, _) = self.static_object(object)?;
         self.static_accessor(d, &prop.name)?;
         let one = ast::Lit::Int {
-            value: 1,
+            value: velt_common::U128::new(1),
             suffix: None,
         };
         let one = synth(ast::ExprKind::Lit(one), span);
