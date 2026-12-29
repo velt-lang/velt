@@ -1,23 +1,8 @@
-// velt/lang/hooks (internal): rejections of started promises handed to another task, decided at
-// the end of the executor's turn (#4133). A promise moved to another task (`spawn(f(p))`), or the
-// proxy of a copy handed there (sched_share_hand.velt), may finish on its own task with a
-// rejection that nobody awaits yet. Node reports such a rejection once the microtasks are
-// drained, whoever holds the promise, and a claim in that same turn handles it: here the holder
-// may be on another worker, about to claim after a few microtask hops, so neither the promise's
-// task nor the holder's can decide alone (the node does not know which task holds it).
-//
-// The node goes on one list of the executor's (`list`, under its lock, with a reference and a
-// number), and is decided once every turn begun before it was listed has run with all its work
-// (a task spawned or woken by a settlement in a poll of the turn, and so on: sched_turn_work.velt),
-// looked at as workers pass a boundary (a park, an I/O tick): no task of the program can claim it
-// in that turn any more. A claim (the owner took or awaits the result, a combinator
-// handled it, a copy of the promise was claimed on its task) gives the reference back; anything
-// else is reported as an unclaimed drop is (sched_node_report.velt `dropNow`), which ends the
-// process. The program's end decides what is left (`atExit`).
-//
-// Only programs that hand promises over carry this (`stdUsed("handedRejections")`): the list's
-// head is read without the lock at each boundary, and only a finish of a handed-over rejection
-// with no awaiter takes the lock.
+// velt/lang/hooks (internal): rejections of promises handed to another task (#4133).
+// The holder of a promise or its proxy may still claim it on another worker in the same
+// turn. The executor lists rejections in order (`list`) and waits for the turn's work to
+// drain (`boundary`). It releases claimed entries and reports the rest through `dropNow`.
+// Only programs that hand promises over need the list (`used`).
 
 import { atomicAddress, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as r from "#reactor";
@@ -46,6 +31,10 @@ export const HR_LISTED: u32 = 33554432;
  * them (`atExit`), so it neither decides before a listing nor exits while another thread reports.
  */
 const BUSY = new Atomic<u64>(0);
+
+/** Just the decisions. A listing may still be counted after its entry was decided, and
+ * the listing's end asks nobody to look again (sched_handed_later.velt). */
+const DECIDING = new Atomic<u32>(0);
 
 /**
  * 1 from a listing until a decision tried (`tryDecide`) finds no unclaimed entry left: only then
@@ -331,13 +320,11 @@ export function uncaughtFirst(): void {
 /** Is an entry listed at number `seq` or before still undecided (sched_handed_later.velt)? */
 export function listedUpTo(seq: usize): bool {
   const g = t.main();
-  if (BUSY.load() !== 0) {
-    // A decision under way decides it, and looks again at its end.
-    return true;
-  }
   const k = lock(g);
   let n = m.ld(g + t.E_HR_HEAD);
-  let found = false;
+  // A decision takes entries off the list and counts itself under this lock.
+  // Looking before the lock can miss both the entries and the decision.
+  let found = DECIDING.load() !== 0;
   while (n !== 0 && !found) {
     found = m.ld(x.get(n) + x.X_HR_SEQ) <= seq;
     n = m.ld(n + nd.N_UNHANDLED_NEXT);
@@ -372,6 +359,16 @@ function atExitSlow(): void {
     decide(g, m.load(g + t.E_HR_SEQ));
   }
   hl.atExit();
+  // Only here on worker 0, after the last turn. uncaughtFirst can itself be
+  // called while dropping a result, so it must never wait for the reporter.
+  if (hl.reporting()) {
+    const until = performance.now() + END_WAIT_MS;
+    while (hl.reporting() && performance.now() < until) {
+      ex.takeExit(g);
+      m.yieldCore();
+    }
+    ex.takeExit(g);
+  }
 }
 
 /**
@@ -427,6 +424,7 @@ function decide(g: usize, upTo: usize): void {
   }
   // Under the lock: the program's end sees these entries listed or this decision under way.
   BUSY.add(1);
+  DECIDING.add(1);
   unlock(g, k);
   // A test's window: the turns another worker's decision would wake must wait for this one.
   th.decidingWindow();
@@ -461,6 +459,7 @@ function decide(g: usize, upTo: usize): void {
     nd.release(n);
     mm.decided(took);
   }
+  DECIDING.sub(1);
   BUSY.sub(1);
 }
 

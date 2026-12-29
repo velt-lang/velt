@@ -1,0 +1,10 @@
+import { anyKeys } from "lib";
+
+const seen: string[] = [];
+const p: any = new Proxy({ x: 1, y: 2 }, {
+  get(t: any, k: any): any {
+    seen.push(String(k));
+    return t[k];
+  },
+});
+console.log(anyKeys(p), seen.includes("x"));

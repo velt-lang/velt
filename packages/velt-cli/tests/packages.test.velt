@@ -82,7 +82,7 @@ describe("publishing and adding", () => {
     expect(s.read("app/velt.lock.json")).not.toContain("util");
     expect(s.read("app/package.velt").replace(", dependencies: {}", "")).toBe(manifest);
     expect(await s.fails("app", ["remove", "util"])).toContain(
-      "`util` is not in the `dependencies` of package.velt, which has none",
+      "`util` is not in the `dependencies` or `devDependencies` of package.velt, which has none",
     );
     expect(await s.fails("app", ["remove"])).toContain("`velt remove` takes one package");
   });

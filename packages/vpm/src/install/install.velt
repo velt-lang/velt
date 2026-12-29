@@ -150,12 +150,13 @@ async function finish(
   const lockfile = lockfileOf(resolution, lockRoot, job.members, allowed, loc);
   const lockChanged = settleLock(existing, lockfile, job.pin, options, resolution.inStd);
   const dirs = await directories(loc, packages);
-  if (root != null && job.members.length > 0) {
-    // A package the member uses may depend back on it.
+  if (root != null) {
+    // A package it uses may depend back on it.
     dirs.set(root.manifest.name, root.dir);
   }
   const native = job.checkNative(dirs);
   const notes = [
+    ...resolution.notes,
     ...resolution.unused.map(
       (
         name: string,
@@ -192,7 +193,10 @@ async function finish(
     pin: job.pin,
     members: job.members,
     // A change in any member's manifest can change the one resolution.
-    manifests: localManifests(root, [...resolution.packages.values()]),
+    manifests: [
+      ...localManifests(root, [...resolution.packages.values()]),
+      ...resolution.workspaceFiles,
+    ],
   };
 }
 
@@ -254,9 +258,13 @@ export async function installWorkspace(
   const rootOf = (m: Member): RootPackage => ({
     manifest: manifests.get(m.dir) ?? m.manifest,
     dir: m.dir,
-    dependencies: resolution.packages.get(m.name)?.dependencies ?? [],
+    dependencies: [
+      ...(resolution.packages.get(m.name)?.dependencies ?? []),
+      ...(resolution.packages.get(m.name)?.devDependencies ?? []),
+    ],
   });
-  // What the member `m` uses, without itself.
+  // What the member `m` uses, without itself: what its own tests and tools do too, but not what those of
+  // the members it uses do.
   const packagesOf = (m: Member): ResolvedPackage[] => {
     const used = usedBy(resolution, rootOf(m).dependencies);
     return [...resolution.packages.values()].filter(
@@ -336,7 +344,10 @@ export async function install(
     options.std ?? null,
   );
   const own: RootPackage = { manifest, dir: root, dependencies: resolution.rootDependencies };
-  const packages = [...resolution.packages.values()];
+  // It is one of them when a package it uses depends back on it; the graph has it once, as the root.
+  const packages = [...resolution.packages.values()].filter(
+    (p: ResolvedPackage): bool => p.name != manifest.name,
+  );
   const installed = await finish(
     {
       loc,

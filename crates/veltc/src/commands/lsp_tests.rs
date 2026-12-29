@@ -574,3 +574,39 @@ fn hover_and_definition_in_generators() {
     notify(&conn, "exit", Value::Null);
     server.join().unwrap().unwrap();
 }
+
+/// What the package exports may not import a dev dependency, and the editor says so there; its tests,
+/// and a file it only opened, may.
+#[test]
+fn a_dev_dependency_is_refused_in_what_is_exported_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, kit) = (dir.path().join("app"), dir.path().join("kit"));
+    // The closing braces are `write_package`'s.
+    let dev = "}, devDependencies: { kit: { path: \"../kit\" }";
+    write_package(&app, "app", dev);
+    write_package(&kit, "kit", "");
+    std::fs::write(kit.join("src/lib.velt"), "export const X: i64 = 1;\n").unwrap();
+    let text = "import { X } from \"kit\";\n\nexport const Y: i64 = X;\n";
+    let errors = |file: &str| {
+        let path = app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        // As it is in the editor, not on disk.
+        let overlay = HashMap::from([(path.clone(), text.to_string())]);
+        let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+        CliLoader::default()
+            .load(&path, &overlay, &mut sm, &mut diags)
+            .unwrap();
+        let shown: Vec<String> = diags.iter().map(|d| d.render(&sm)).collect();
+        shown
+    };
+    for file in ["tests/a.velt", "tools/a.velt", "src/a.test.velt"] {
+        assert_eq!(errors(file), [""; 0], "{file}");
+    }
+    let found = errors("src/a.velt");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("a.velt:1:19: error: `kit` is a dev dependency"),
+        "{found:?}"
+    );
+}
