@@ -66,6 +66,7 @@ mod containers;
 mod converts;
 mod dyn_fields;
 mod dynamic_classes;
+pub(crate) use dynamic_classes::dynamic_classes;
 mod events;
 mod fed;
 mod fn_names;
@@ -141,7 +142,7 @@ use why::heap_reaches;
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use memo::WholeProgram;
 pub(crate) use record::record_changed_captures;
-pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes};
+pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes, literals_tell};
 pub(crate) use worker_roots::app_props;
 
 /// A callback that a library runs on other threads: the closure, and where (with the label) the
@@ -200,8 +201,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     if cx.objects.static_tables.asks() {
-        let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
-        cx.note_dynamic_classes(held);
+        cx.find_static_tables(|cx| dynamic_classes::in_dynamic_values(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);

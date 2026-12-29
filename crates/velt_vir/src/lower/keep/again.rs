@@ -224,6 +224,9 @@ impl<'h> Cx<'h> {
             closure_type: |d| DefId => cx.closure_type(d);
             counted_throwing: |at| velt_common::Span => cx.counted_throwing(at);
             finally_may_throw: |d| DefId => cx.finally_may_throw(d);
+            only_called: |d| DefId => cx.only_called(d);
+            steps_throw: |d, ts| DefId, Vec<TyId> => cx.steps_throw(d, &ts);
+            closure_throws: |d, ts| DefId, Vec<TyId> => cx.closure_throws(d, &ts);
             instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
             promise_rejects: |t| TyId => cx.promise_rejects(t);
@@ -243,7 +246,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
             proxy_traps: |()| () => cx.proxy_traps();
-            texts_throw: |()| () => cx.texts_throw();
+            text_throws: |t| TyId => cx.text_throws(t);
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
@@ -269,7 +272,7 @@ impl<'h> Cx<'h> {
             field_assigned: |d, i| DefId, u32 => cx.place_names_field(d, i);
             hook_writes: |()| () => cx.hook_writes(false);
             variable_hook_writes: |()| () => cx.hook_writes(true);
-            held_fn: |at| velt_common::Span => cx.held_fn_at(at);
+            held_fn: |d, at| DefId, velt_common::Span => cx.held_fn_at(d, at);
             narrow_identity: |()| () => cx.narrow_identity();
             keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             quiet: |d, level| DefId, u32 => cx.quiet_as(d, level_of(level)?);
@@ -372,7 +375,7 @@ impl<'h> Cx<'h> {
 }
 
 fn level_of(level: u32) -> Option<Quiet> {
-    [Quiet::Strict, Quiet::Borrows]
+    [Quiet::Strict, Quiet::Borrows, Quiet::PlainArrays]
         .into_iter()
         .find(|q| *q as u32 == level)
 }

@@ -3,6 +3,7 @@
 //! as its own unit). `velt check`, `velt build`, `velt run` and `velt test` take this scope alike
 //! when either is set, so a build by units lowers the program the check by units checked.
 
+use crate::commands::test::discover::Stat;
 use std::path::{Path, PathBuf};
 
 use super::{BuildError, BuildOptions, CheckScope};
@@ -297,12 +298,17 @@ pub(crate) fn add_stubs(
         BuildError::Failed("cannot find the standard library; set VELT_STD".into())
     })?;
     // Each std file by the module it is the file of.
-    let mut file_of: std::collections::HashMap<String, PathBuf> = Default::default();
-    for file in std_files_once(sess, &std)? {
-        if let Some(rel) = rel_below(&std, &file) {
+    let mut file_of: std::collections::HashMap<String, (PathBuf, Stat)> = Default::default();
+    let listed = std_files_once(sess, &std)?;
+    for (file, stat) in &listed.files {
+        if let Some(rel) = rel_below(&std, file) {
             let path = format!("std/{}", velt_loader::module_path(&rel));
-            file_of.entry(path).or_insert(file);
+            file_of.entry(path).or_insert_with(|| (file.clone(), *stat));
         }
+    }
+    // The build rests on all of std: noted here once for the stubs, whose files aren't noted one by one.
+    if let Some(print) = &listed.print {
+        vpm::probe::note_tree(&std, print);
     }
     let have: std::collections::HashSet<String> = (loaded.modules.iter())
         .filter(|m| m.is_std)
@@ -314,14 +320,15 @@ pub(crate) fn add_stubs(
         }
         // A module no file is of has no stub: std's unit then has a module the load lacks and
         // is refused, and the check loads all of std.
-        let Some(file) = file_of.remove(&path) else {
+        let Some((file, stat)) = file_of.remove(&path) else {
             continue;
         };
         // Its text is read on its first use when std's snapshot holds it as it is on disk: most
         // stubs' never are ([`settled`] reports a read that fails). An unreadable file has
         // no stub: std's unit then has a module the load lacks and is refused, and the check
         // loads all of std, which reports the file.
-        let id = match loaded.state.deferred_std_unparsed(&file) {
+        let stat = stat.filter(|_| listed.print.is_some());
+        let id = match loaded.state.deferred_std_unparsed(&file, stat) {
             Some(read) => sess.sm.add_deferred(file, read),
             None => match loaded.state.read_std_unparsed(&file) {
                 Ok(src) => sess.sm.add(file, src),
@@ -403,36 +410,70 @@ fn rel_below(root: &Path, file: &Path) -> Option<String> {
     }
 }
 
-/// [`std_files`] of `std`, listed once per session: a check by units reads the list for its
-/// key and for its stubs.
+/// The files of a standard library ([`std_files`]).
+#[derive(Debug, Default)]
+pub struct StdFiles {
+    root: PathBuf,
+    pub files: Vec<(PathBuf, Stat)>,
+    /// One hash of every file's name, size and modification time, its import map's too; `None` where one
+    /// can't be read or was changed too lately for these to tell its contents (`vpm::probe::is_settled`).
+    pub print: Option<String>,
+}
+
+/// [`std_files`] with their print, listed once per session.
 pub(crate) fn std_files_once(
     sess: &mut super::Session,
     std: &Path,
-) -> Result<Vec<PathBuf>, BuildError> {
-    if let Some((root, files)) = &sess.std_file_list {
-        if root == std {
-            return Ok(files.clone());
+) -> Result<std::sync::Arc<StdFiles>, BuildError> {
+    if let Some(known) = sess.std_file_list.as_ref().filter(|f| f.root == std) {
+        return Ok(known.clone());
+    }
+    let files = std::sync::Arc::new(list_std(std, vpm::steady::known_stat)?);
+    sess.std_file_list = Some(files.clone());
+    Ok(files)
+}
+
+fn list_std(std: &Path, known: fn(&Path) -> Stat) -> Result<StdFiles, BuildError> {
+    let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
+    let mut print = Some(velt_build_cache::KeyHasher::new());
+    let mut files = vec![];
+    let listed = crate::commands::test::discover::source_files_with_stats(std, known);
+    for (file, stat) in listed.map_err(BuildError::Failed)? {
+        let name = file.file_name().unwrap_or_default().as_encoded_bytes();
+        if !name.ends_with(b".velt") || name.ends_with(b".test.velt") {
+            continue;
+        }
+        match stat.filter(|&(_, time)| vpm::probe::is_settled(time)) {
+            Some((size, time)) => {
+                if let Some(h) = &mut print {
+                    h.part(file.as_os_str().as_encoded_bytes());
+                    h.part(&size.to_le_bytes());
+                    h.part(&time.to_le_bytes());
+                }
+            }
+            None => print = None,
+        }
+        // std's conditional imports are data the loader reads, as a manifest is, not a module.
+        if file != imports {
+            files.push((file, stat));
         }
     }
-    let files = std_files(std)?;
-    sess.std_file_list = Some((std.to_path_buf(), files.clone()));
-    Ok(files)
+    Ok(StdFiles {
+        root: std.to_path_buf(),
+        files,
+        print: print.map(|h| h.finish().hex()),
+    })
+}
+
+/// The print ([`StdFiles::print`]) of the standard library at `std` as it is now.
+pub(crate) fn std_print(std: &Path) -> Option<String> {
+    list_std(std, |_| None).ok()?.print
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.
 pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
-    let mut files: Vec<PathBuf> = crate::commands::test::discover::source_files(std)
-        .map_err(BuildError::Failed)?
-        .into_iter()
-        .filter(|f| {
-            let name = f.file_name().map(|n| n.to_string_lossy().into_owned());
-            name.is_some_and(|n| n.ends_with(".velt") && !n.ends_with(".test.velt"))
-        })
-        .collect();
-    // std's conditional imports are data the loader reads, as a manifest is, not a module.
-    let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
-    files.retain(|f| *f != imports);
-    Ok(files)
+    let files = list_std(std, |_| None)?.files.into_iter();
+    Ok(files.map(|(file, _)| file).collect())
 }
 
 /// The files of `imports` (variants relative to `base`) that a build for `target` uses for no
@@ -465,6 +506,22 @@ pub(crate) fn file_key(f: &Path) -> PathBuf {
 mod tests {
     use super::{rel_below, Asked};
     use std::path::Path;
+
+    #[test]
+    fn only_the_first_listing_reuses_a_loaded_files_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("a.velt");
+        std::fs::write(&path, "a").unwrap();
+        vpm::steady::while_files_stay(|| {
+            let first = vpm::steady::stat(&path).unwrap();
+            std::fs::write(&path, "ab").unwrap();
+            let listed = super::list_std(root, vpm::steady::known_stat).unwrap();
+            assert_eq!(listed.files, [(path.clone(), Some(first))]);
+            let fresh = super::list_std(root, |_| None).unwrap();
+            assert_eq!(fresh.files[0].1.unwrap().0, 2);
+        });
+    }
 
     #[test]
     fn velt_units_asks_for() {

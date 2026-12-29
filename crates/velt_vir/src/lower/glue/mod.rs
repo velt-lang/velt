@@ -105,6 +105,7 @@ pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use velt_sema::hir::TyId;
 
 use super::any_number::Numeric;
+use super::array_view::ViewPart;
 use super::{Cx, FnLower};
 use crate::vir::{self, Function, Operand, Place, Proj, Ty};
 
@@ -236,6 +237,8 @@ pub(crate) enum Glue {
     AnyKeys,
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
+    /// What an array of a view type needs where it is a view, or empty (array_view/past.rs).
+    View(ViewPart),
     ProxyGet,
     /// `ProxyGet` that gives back what the trap throws (proxy_routed.rs).
     ProxyGetTry,
@@ -265,9 +268,8 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
-    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
-    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
-    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    /// `(err: ptr)`, never returning: report the owned error and exit with 1.
+    /// A pointer error is passed by value, any other error by address.
     Uncaught,
     /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
     /// takes no error (attempt.rs `catch_unwind`).
@@ -425,6 +427,7 @@ impl Glue {
             Glue::AnyAccessor => "anyaccessor",
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
+            Glue::View(part) => part.name(),
             Glue::SpreadCopy => "spreadcopy",
             Glue::SpreadFields => "spreadfields",
             Glue::SpreadKeep => "spreadkeep",
@@ -550,6 +553,7 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::View(part) => part.sig(),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
@@ -676,6 +680,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
+            Glue::View(part) => lw.view_glue(part, &args, ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::SpreadFields | Glue::SpreadTake => {
                 lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);
@@ -773,7 +778,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             f.inline = vir::Inline::Never;
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
-        // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
+        // with kept keys alone (#5360), for a key named as an inherited member (#6516), and for an array
+        // that is a view, beside the loops over plain ones.
         // So is the report of an error nothing catches: every place one may arrive calls it.
         if matches!(
             g,
@@ -783,9 +789,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
+                | Glue::View(_)
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
+            f.keeps_registers = matches!(g, Glue::View(_));
         }
         f
     }

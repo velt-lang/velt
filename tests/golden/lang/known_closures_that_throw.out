@@ -1,0 +1,38 @@
+quiet 2
+loud 1
+local 5
+captured 3
+late 3
+early ReferenceError Cannot access 'one' before initialization
+each 4
+generic 6
+generic loud 6
+changed 2
+shown 12
+argument 7
+argument held 47
+argument only 7
+counts 2,2,42
+down n1,n2,n3 1
+symbol TypeError Cannot convert a Symbol value to a string
+list 2,1,2
+awaited 2
+quiet 2
+loud RangeError loud
+local RangeError local
+captured RangeError captured
+late RangeError late
+early ReferenceError Cannot access 'one' before initialization
+each RangeError odd
+generic 6
+generic loud RangeError loud
+changed RangeError loud
+shown 12
+argument RangeError loud
+argument held RangeError loud
+argument only RangeError loud
+counts RangeError count
+down n1,n2,n3 2
+symbol TypeError Cannot convert a Symbol value to a string
+list RangeError loud
+awaited awaited

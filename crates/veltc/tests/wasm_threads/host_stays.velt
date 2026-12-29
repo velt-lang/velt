@@ -1,0 +1,51 @@
+import { currentWorker, workerCount } from "velt/task";
+
+// `main` waits for a host's promise again and again beside workers that look for work to take:
+// it stays on worker 0, whose glue holds the promise, and so does a task that waits for one.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+const stop = new Atomic<bool>(false);
+
+async function busy(): Promise<i64> {
+  let n: i64 = 0;
+  while (!stop.load()) {
+    n++;
+    await yieldNow();
+  }
+  return n;
+}
+
+async function waits(k: i64): Promise<bool> {
+  const got = await later(k as f64);
+  return got === (k as f64) + 1.0 && currentWorker() === 0;
+}
+
+async function short(k: i64): Promise<i64> {
+  return k;
+}
+
+async function main() {
+  // Woken by other workers, before any host promise holds it here.
+  let here = 0;
+  for (let i: i64 = 0; i < 500; i++) {
+    const k = await spawn(short(i), { worker: i % workerCount() });
+    if (k === i && currentWorker() === 0) {
+      here++;
+    }
+  }
+  const others: Promise<i64>[] = [];
+  for (let i: i64 = 1; i < workerCount(); i++) {
+    others.push(spawn(busy(), { worker: i }));
+  }
+  let good = 0;
+  for (let i: i64 = 0; i < 200; i++) {
+    const task = spawn(waits(i), { worker: 0 });
+    if ((await waits(i)) && (await task)) {
+      good++;
+    }
+  }
+  stop.store(true);
+  await Promise.all(others);
+  console.log(here, good, currentWorker());
+}

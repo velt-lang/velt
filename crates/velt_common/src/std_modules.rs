@@ -59,6 +59,7 @@ table! {
     /// The prelude's folder.
     prelude => "prelude",
     prelude_array => "prelude/array",
+    prelude_array_nested => "prelude/array_nested",
     prelude_bigint_convert => "prelude/bigint/convert",
     prelude_bits => "prelude/bits",
     prelude_compare => "prelude/compare",
@@ -115,6 +116,7 @@ table! {
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_array_view_bytes => "lang/hooks/array_view_bytes",
+    lang_hooks_array_view_original => "lang/hooks/array_view_original",
     lang_hooks_array_view_sort => "lang/hooks/array_view_sort",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_attrs_spread => "lang/hooks/attrs_spread",
@@ -286,6 +288,7 @@ table! {
     lang_typed_array_buffer_view => "lang/typed_array/buffer_view",
     lang_bytes_view_bytes => "lang/bytes/view_bytes",
     lang_bytes_range_text => "lang/bytes/range_text",
+    lang_bytes_encoded_text => "lang/bytes/encoded_text",
     lang_typed_array_core => "lang/typed_array/core",
     lang_typed_array_native_inspect => "lang/typed_array/native_inspect",
     lang_typed_array_named_inspect => "lang/typed_array/named_inspect",

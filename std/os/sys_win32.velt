@@ -19,9 +19,6 @@ declare c("c") function GetProcessAffinityMask(
 declare c("c") function GetHostNameW(name: u16[], units: i32): i32;
 declare c("c") function GetWindowsDirectoryW(path: u16[], units: u32): u32;
 
-/** Node's `process.platform` name of Windows. */
-export const PLATFORM: string = "win32";
-
 /**
  * Logical CPUs this process may use, at least 1: the CPUs of its affinity mask, as libuv's
  * `uv_available_parallelism` counts them for Node's `os.availableParallelism()` (a mask covers

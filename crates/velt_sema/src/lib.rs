@@ -28,6 +28,7 @@ pub mod lazy_bodies;
 mod absent_fields;
 mod added_define_fns;
 mod analysis;
+mod call_copies;
 mod ctx_lookup;
 mod lib_dom_names;
 mod literal_ifaces_via_any;
@@ -60,6 +61,7 @@ mod check_work;
 mod class_views;
 mod closure_names;
 pub mod closure_sites;
+pub mod closure_uses;
 mod collect;
 mod contained_closures;
 mod copy_flow;
@@ -141,6 +143,7 @@ mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;
+mod iface_names;
 mod iface_overloads;
 mod iface_writes;
 mod impl_fns;
@@ -164,12 +167,15 @@ mod kept_c;
 mod kept_const_reads;
 mod kept_consts;
 mod kept_copies;
+mod kept_facts;
 mod kept_literals;
 mod kept_probe;
 mod kept_reload;
+mod kept_rules;
 mod kept_scans;
 mod key_groups;
 mod known;
+mod known_classes;
 mod known_locks;
 mod known_weak;
 mod layout_merge;
@@ -220,7 +226,10 @@ mod script_locals;
 mod script_tdz;
 mod settled_errors;
 mod solved_matches;
+mod source_answers;
+mod source_facts;
 mod source_module;
+mod source_rewrites;
 mod source_scans;
 pub mod spread_sources;
 pub mod std_known;
@@ -232,6 +241,7 @@ mod synth_ifaces;
 mod thread_locals;
 mod throws;
 mod timings;
+mod to_rewrite;
 mod ts_protocol;
 mod tuple_rest;
 mod type_defaults;
@@ -271,6 +281,7 @@ use velt_common::{Diagnostic, Diagnostics, Span};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
+pub use body::expr::made_up::program_is_made_up;
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
@@ -282,15 +293,19 @@ pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_literals::{LiteralEdit, Reloaded};
 pub use kept_reload::{body_name, member_name};
+pub use kept_rules::Waiting;
 pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
+pub use resolve::is_built_in_generic;
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
-pub use timings::{check_rounds, forget_std_bodies_left, std_bodies, std_bodies_left};
+pub use timings::{check_rounds, executor_reached, forget_std_bodies_left};
+pub use timings::{std_bodies, std_bodies_left};
 pub use type_walk::Walked;
+pub use types::is_built_in_type_name;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
     units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
@@ -300,6 +315,7 @@ pub use units::made::{
     have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
     take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
 };
+pub use units::over::units_over_wanted;
 pub use units::{
     late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
     units_kept_any, units_std_modules,

@@ -1,0 +1,305 @@
+# Threads in WebAssembly
+
+Status: proposed. Issue: [#3959](https://github.com/velt-lang/velt/issues/3959).
+
+## Summary
+
+A Velt program built for a JavaScript host can run on several threads: `spawn`, a task pinned with
+`spawn(task, { worker })`, `shared`, `Atomic`, `Mutex`, `RwLock` and channels
+mean what they mean natively. The executor is the native one. A build for threads swaps the parts
+of std that talk to the operating system for ones made of WebAssembly's own instructions, and the
+JavaScript glue starts the threads as Web Workers. A build for one thread is not touched: it
+loads the same files and gives the same module as without this feature.
+
+## Motivation
+
+A program that draws at 60 pictures a second has 16 ms for each. Work of a few hundred
+milliseconds (building a mesh, decoding a picture) stops the picture when there is one thread, and
+the machine's other cores stay idle.
+
+## Design
+
+### Where the program runs
+
+**The whole program runs in Web Workers; the page's own thread runs no Velt code.** A browser
+forbids that thread to block, and a lock held by another thread is a reason to block that no
+program can rule out. In a worker every thread may wait, so `Mutex` and the heap need no second
+form.
+
+| Thread | Runs | When it has nothing to do |
+|---|---|---|
+| The page | the glue: makes workers, prints, hears the end | its event loop |
+| Worker 0 | `main`, tasks, every host function | its event loop, in turns (as one thread does) |
+| Workers 1 to n-1 | tasks | spins up to 50 µs, then `memory.atomic.wait32` |
+| The monitor | starts workers on demand, moves tasks off a busy one | `memory.atomic.wait32` |
+
+A canvas goes to worker 0 as an `OffscreenCanvas`, and the page forwards input and sizes as
+messages. The other choice, `main` on the page and only spawned work in workers, is not offered:
+a lock taken in `main` would have to spin while a worker holds it.
+
+### A turn of the host and a wake from a worker
+
+Worker 0 keeps the turns of [cloudflare-workers.md](cloudflare-workers.md): promises, timers and
+pictures reach a worker only while its thread is in its event loop. Its wait has two stages:
+
+1. With other workers awake it spins on its park word (`sched_spin.velt`, 2 to 50 µs, adaptive),
+   so the answer of a helper is taken without leaving the turn.
+2. Then it returns to the host with its park word still up. Another worker's wake sets a word of
+   its reactor and notifies it; the glue waits on that word with `Atomics.waitAsync` and calls the
+   next turn. A timer or a settled promise calls it as well.
+
+A lock is different: a thread that finds one held sleeps in `memory.atomic.wait32`, worker 0 too,
+as the holder lets go within microseconds.
+
+### What each platform rule becomes
+
+| Rule of the platform | How it is met |
+|---|---|
+| Shared memory needs a maximum | 2 GiB, half of it and so on where the engine refuses to reserve that. Past it an allocation fails as natively: `out of memory`, exit code 101 |
+| Atomics in every object | `opt` and `llc` get `+atomics`. Of wasi-libc only `memcpy`, `memmove`, `memset`, `memcmp` and `memchr` are linked, which keep no state; the linker refuses an object that would not be safe |
+| A thread hears late that another one grew the memory | "Growth" below |
+| A stack and thread-local values for each thread | A block per thread, its address in a WebAssembly global of the thread's instance (`crates/velt_codegen_llvm/src/function/tls.rs`); std allocates 8 MiB of address space for each stack, whose pages take memory when touched |
+| Waiting | `memory.atomic.wait32` and `memory.atomic.notify`, as `velt_wasm_*` externs |
+| A heap for several threads | an allocator in Velt (below) |
+| A page without isolation | runs the same module in worker 0 alone, `workerCount()` 1 |
+| `performance.now()` starts at 0 in each worker | the glue adds the difference of `timeOrigin`, so deadlines agree |
+
+### What a page sends
+
+Two headers, with the page and with its worker scripts:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+They make the page *cross-origin isolated*, without which a browser shares no memory between
+workers. The glue asks `crossOriginIsolated`. On a page without them (a static host that can't set
+headers, a frame of another site) the program runs all the same, in one worker: `workerCount()` is
+1, as natively on a machine with one core. The same module serves both, since a shared
+`WebAssembly.Memory` can be made anywhere, only not sent to another worker.
+
+### Growth
+
+An engine keeps each thread's own note of the memory's size. V8 updates it at the thread's next check
+for interrupts, at the start of a function or of a loop's round, and for a thread that starts while
+another one grows the memory it may never do so (6 of 600 starts in node 22.24, 1 of 600 in 24.24).
+Until then a load or a store in the new part works, but the engine stops the program with "memory
+access out of bounds" at a `memory.copy`, a `memory.fill`, a wait or a wake, and, in functions its
+optimizing compiler has not reached yet, at every atomic operation. `memory.grow` by 0 gives the
+thread the size at once.
+
+So the compiler keeps one rule (`crates/velt_codegen_llvm/src/function/growth.rs`): **a thread that has
+an address knows a size of the memory that covers it.**
+
+- A growth writes the new size to one word, `velt_memory_pages`, before the thread that grew can give
+  out an address in the new part. The word only grows.
+- After each atomic operation that can bring an address from another thread, the thread compares that
+  word with `memory.size`, its own note, and grows by 0 if its own is less. That is every one
+  that gives back a word, in any order (the word may be an address with a tag), and every fence that
+  acquires.
+
+It holds by induction. An address reaches a thread through an atomic operation (a lock's, a queue's, a
+channel's, or the fence before a value's last owner takes it apart) on a word it already may touch.
+What that operation reads was written after the word had the size, so the look after it finds the
+growth. Everything the thread then does at that address, with whatever instruction, is inside the
+size it knows, and so are all addresses it got earlier. std's executor and locks are made of the same
+atomic operations. Three things don't come that way:
+
+- What a starting thread is handed, its stack, its values and its first function's argument: the glue
+  grows by 0 before it touches them.
+- An address the program hands to a host function: the calling thread knows its size, and JavaScript's
+  view of the memory, which has a length of its own, is made after a growth by 0 if it is too short.
+- An address in memory the thread added itself: the engine has told it.
+
+Which engines need this: V8 12.4 and 13.6 (node 22 and 24) were seen to. V8 up to 15.6 has the same
+code, by its source, so the Chromes with it, up to about 156, likely do; in 15.9 (Chrome 159) a thread
+no longer has a copy of its own. Chrome 159, Firefox 162 and WebKit 27.2 run the test of this
+(`grows.velt`) right without the look, while node 22 stops in every release run.
+
+A thread whose size stays too small after a growth by 0 asks again each millisecond, and after ten
+seconds ends the program with a sentence. No engine tried does that. An address past the memory's real
+size is a wrong one, at which the engine stops the thread, or the glue throws a `RangeError`.
+
+### The heap
+
+`std/lang/hooks/heap_threads.velt` (over `heap_spans.velt` and `heap_pages.velt`) replaces
+wasi-libc's allocator, which is made for one thread. A thread owns spans of 64 KiB (512 KiB for blocks above 1 KiB) of one size class each; it takes and
+gives back its own blocks without an atomic instruction. A block freed by another thread goes on a
+stack of its owner's. Spans and large blocks come from one list of free runs under a lock, and that
+list from `memory.grow`, at least 4 MiB at a time. The module defines `malloc` and the rest
+(`heap_threads_c.velt`), so std's `declare c` of them use the same heap.
+
+In a program that a debug-built `velt` makes, `VELT_DEBUG_ALLOC` changes nothing: this heap always
+checks its blocks there (`heap_marks.velt`). A block or a run of pages given back is filled and
+marked. Giving it back again, giving back an address where no block starts, and a byte that changed
+before the memory is handed out next each end the program with a sentence that starts with
+`velt heap:` and exit code 134. With `VELT_RC_STATS=1` in `runVelt`'s `env` the end of the program
+says how many blocks were made and given back; what C's names take, and the threads' stacks, are not
+counted. A program that a released `velt` makes has none of this code.
+
+### How many workers
+
+`runVelt(source, { workers })`, else the browser's `navigator.hardwareConcurrency`, 16 at most.
+The page makes them while `main` already runs, and a start of a thread takes one that is ready. A
+task pinned to a worker that is not ready yet waits for it, as natively. `main`,
+and a task that waits for a host's promise, stay on worker 0.
+
+### Ends
+
+- **A promise** of a task on another worker settles through shared memory, as natively. A
+  *host's* promise belongs to worker 0.
+- **A panic**, `process.exit` or an uncaught error on any thread prints its message, then the
+  glue tells the page, which stops every worker and settles `runVelt` with the exit code.
+- **A trap** (a stack overflow, an `unreachable`) or a worker that fails to load ends the program
+  in the same way, so no page waits for ever.
+- **An error of the page**: one its `write` throws, or a start that fails (an object that can't be
+  transferred, a host module that throws or rejects, with a reason or without), rejects `runVelt`
+  and stops every worker too. So does a worker that ends before the program, in node; a browser
+  tells nobody of a worker that closes itself. `workers` is a whole number from 1 to 256, else a
+  `RangeError`.
+
+### What is refused
+
+A host function (`declare host`), a `HostRef` and std's `fetch` belong to worker 0. A call on
+another worker stops the program:
+
+```text
+panic: host function gpu.draw is called off worker 0, which alone may call the host's functions:
+give its task to worker 0, spawn(task, { worker: 0 })
+```
+
+This cannot be a compile error: which worker runs a function is known only when it runs.
+
+## Compilation
+
+The build's target is `wasm32-unknown-unknown-threads` inside the compiler, so every cache keyed by
+a target keeps the two apart. It adds the import condition `threads`, which only
+`std/imports.velt` names:
+
+| Import | Variant |
+|---|---|
+| `#reactor`, `#word-wait`, `#sched-os` | waits and wakes on a word of memory |
+| `#sched-thread` | asks the glue for a thread |
+| `#sched-park`, `#js-turns` | worker 0 parks in its host's event loop, and its turns run beside other workers |
+| `#heap-c` | the allocator above |
+| `#stdout-sys`, `#stdout-buffer`, `#sched-output`, `#panic-line` | the native ones: a buffer per thread |
+
+`crates/velt_codegen_llvm/src/llc.rs` adds the features, `crates/velt_link/src/wasm.rs` the
+linker's arguments and `crates/veltc/js/velt_threads.mjs` is the glue, a file beside the one-thread
+glue it imports.
+
+## Runtime cost
+
+Chromium 159 (V8 15.9), 4 cores, Linux; `bench/wasm_threads/` has the programs and the script.
+
+| Row | 1 worker | 2 | 4 | 8 |
+|---|---|---|---|---|
+| A Mandelbrot picture, 3200 × 3200, median | 2549 ms | 1290 ms | 663 ms | |
+| The same natively | 2450 ms | 1226 ms | 616 ms | |
+| Every worker has run a task, after `main` began | 0.7 ms | 9.8 ms | 19 ms | 35 ms |
+| The page's process, all workers asleep | 56 MB | 61 MB | 67 MB | 78 MB |
+
+- **Wakes.** A task sent to another worker and awaited takes 5 µs while both are awake and 0.11 ms
+  after 5 ms of quiet, when worker 0 sleeps in its event loop.
+- **Pictures.** `requestAnimationFrame` on worker 0, 300 pictures at 60 a second: the longest takes
+  17.4 ms with one worker, 20.4 ms with three others computing, and 17.3 ms with three others that
+  build meshes (growing arrays, strings, copies) until the memory holds 2 GB.
+- **Size.** The Mandelbrot program has 311 KB for threads and 237 KB for one (114 and 91 KB
+  compressed). Of the 74 KB, 64 KB is the executor's: the monitor (13 KB), the start of workers
+  (11 KB), their loop (9 KB), the view of `VELT_SCHED_DEBUG` (6 KB, which a release build could
+  leave out), and the locked paths of the rest. Output with a buffer per thread adds 6 KB; the
+  allocator is 3 KB smaller than the C library's.
+- **The look at the memory's size** is two loads and a compare after an atomic operation. JSON of 4,000
+  objects takes 60.8 ms with it and 60.9 without, a tree walked by recursion 22.7 and 23.9 ms, and a
+  program of nothing but channels and locks the same on 1, 4 and 8 workers within its spread of 8 %.
+  It adds 74 KB to the Mandelbrot program, 8 KB compressed; the size above is from before it.
+- **A build for one thread**, native or WebAssembly, generates the same code as without this
+  feature: the variants are separate files, which it doesn't load.
+
+The same programs elsewhere (GitHub's runners; the Mandelbrot picture on 1, 2 and 4 workers, then
+the longest of 300 pictures with none and with three others computing):
+
+| Browser | 1 | 2 | 4 | Pictures |
+|---|---|---|---|---|
+| Firefox, Linux, 4 cores | 2238 ms | 1142 ms | 692 ms | 17.2 to 18.8 ms, 18.5 to 21.3 ms |
+| Chromium, Linux, 4 cores | 4121 ms | 2094 ms | 1221 ms | 17.4 to 18.5 ms, 18.4 to 19.4 ms |
+| Chromium, Windows, 4 cores | 2423 ms | 1258 ms | 727 ms | 18.1 to 18.2 ms, 18.0 to 18.2 ms |
+| WebKit, macOS, 3 cores | 4272 ms | 2287 ms | 1524 ms | 22.1 to 22.3 ms, 41.3 to 42.5 ms |
+| Firefox, macOS, 3 cores | 4786 ms | 2363 ms | 1600 ms | 21.4 to 24.8 ms, 27.6 to 41.6 ms |
+
+With as many workers as cores nothing is left for the browser's own work: on three cores, four
+workers make a picture late now and then.
+
+An atomic instruction costs more than a plain one, so reference counts and locks do too: that is why
+threads are a build's choice.
+
+## Alternatives considered
+
+- **All the memory at once**, so that it never grows and no thread is late. It needs no check, but
+  Windows counts all of it as used by every such page from its start, and a phone may refuse it.
+- **A check before each operation an engine may stop**, a copy, a wait or a wake, in place of the one
+  after an address arrives. Those are few in V8's optimized code, but every atomic operation is one in
+  its first, and an engine without a memory guard checks each load and store as well.
+- **To wait until the engine tells the thread** of a growth: V8 may never do it.
+- **Threads in every module.** One build for all pages, but reference counts and locks become
+  atomic instructions in programs that never start a thread.
+- **`postMessage` to wake worker 0.** Works in every browser, but the waking thread needs a call
+  into JavaScript, and `Atomics.waitAsync` is in every current one (Chrome 90, Safari 16.4,
+  Firefox 145).
+- **wasi-libc's own threads build.** Its `malloc` has one lock for all threads, and the toolchain
+  would ship a second C library.
+
+## Limitations
+
+- WASI has no threads: wasmtime removed `wasi-threads` in version 47. A build for
+  `wasm32-wasip1-threads` is refused with that reason.
+- A loop that runs for seconds in one call stays in V8's first, slower code, which it does not swap
+  while a function runs. Work that calls a function or awaits in each round gets the fast code.
+- WebAssembly has no way to run host functions of one thread's JavaScript values on another.
+- The depth of a thread's stack is not checked: an overflow of the stack in linear memory is
+  caught only for the first thread. The engine's own limit on nested calls comes first in the
+  programs measured.
+
+## Not yet implemented
+
+- How a program asks for threads (an option of the build).
+- `process.env` changed on one thread is not seen on another.
+- std's prebuilt objects for this target; each build compiles the executor.
+
+## Appendix: growth seen late
+
+This C program shows what "Growth" describes without any Velt code. One thread runs `grow`, another
+`use` with a kind of access; each address `use` gets is in a page `grow` just added. In V8 12.4
+(node 22.24) kinds 1, 4 and 5 stop with "memory access out of bounds" now and then, and kinds 2 and 3
+too in a thread that started while the memory grew and was not told of it.
+
+```c
+// clang --target=wasm32 -O2 -matomics -mbulk-memory -nostdlib -Wl,--no-entry,--shared-memory \
+//   -Wl,--import-memory,--max-memory=268435456
+#define A(p) ((_Atomic int *)(p))
+__attribute__((export_name("grow"))) void grow(int n) {
+  for (int i = 0; i < n; i++) {
+    int a = __builtin_wasm_memory_grow(0, 1) << 16;
+    __c11_atomic_store(A(4096), a, 5);
+    while (__c11_atomic_load(A(4100), 5) != a) {
+    }
+  }
+}
+__attribute__((export_name("use"))) void use(int kind, int n) {
+  int last = 0;
+  for (int i = 0; i < n; i++) {
+    int a;
+    while ((a = __c11_atomic_load(A(4096), 5)) == last) {
+    }
+    last = a;
+    if (kind == 0) *(volatile int *)a = 1;
+    if (kind == 1) __builtin_memset((void *)a, 1, n + 300);
+    if (kind == 2) __c11_atomic_fetch_add(A(a), 1, 5);
+    if (kind == 3) __c11_atomic_load(A(a), 5);
+    if (kind == 4) __builtin_wasm_memory_atomic_notify((int *)a, 1);
+    if (kind == 5) __builtin_memcpy((void *)a, (void *)2048, n + 300);
+    __c11_atomic_store(A(4100), a, 5);
+  }
+}
+```

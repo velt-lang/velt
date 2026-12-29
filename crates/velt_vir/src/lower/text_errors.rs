@@ -11,15 +11,16 @@ use super::{cint, FnLower, ScopeKind};
 use crate::vir::{Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// The error type of the program's texts, where one may throw.
-    fn text_error(&mut self) -> Option<TyId> {
+    /// The error type of the text of a `t`, where that may throw.
+    fn text_error(&mut self, t: TyId) -> Option<TyId> {
         let one = self.cx.hir.types().one_error?;
-        self.cx.texts_throw().then_some(one)
+        self.cx.text_throws(t).then_some(one)
     }
 
-    /// Where a glue function called next writes an error, and its address (null: nothing throws).
-    pub(super) fn text_error_slot(&mut self) -> (Option<Place>, Operand) {
-        match self.text_error() {
+    /// Where a glue function called next, which writes the text of a `t`, writes an error, and its
+    /// address (null: nothing throws).
+    pub(super) fn text_error_slot(&mut self, t: TyId) -> (Option<Place>, Operand) {
+        match self.text_error(t) {
             Some(e) => {
                 let vt = self.cx.ty(e);
                 let slot = Place::local(self.temp(vt));
@@ -29,15 +30,15 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// In a glue function: `body`, which ends it. What it throws goes to `*err`, and the function
+    /// In a glue function that writes the text of a `t`: `body`, which ends it. What it throws goes to `*err`, and the function
     /// returns `threw`.
     pub(super) fn text_catching(
         &mut self,
-        err: Operand,
-        threw: Operand,
+        t: TyId,
+        (err, threw): (Operand, Operand),
         body: impl FnOnce(&mut Self),
     ) {
-        let Some(ty) = self.text_error() else {
+        let Some(ty) = self.text_error(t) else {
             return body(self);
         };
         let vt = self.cx.ty(ty);
@@ -57,10 +58,11 @@ impl FnLower<'_, '_> {
     /// After a glue function was given `slot` for its error: where `threw`, that error thrown here.
     pub(super) fn text_threw(
         &mut self,
+        t: TyId,
         slot: Option<Place>,
         threw: impl FnOnce(&mut Self) -> Operand,
     ) {
-        let (Some(slot), Some(ty)) = (slot, self.text_error()) else {
+        let (Some(slot), Some(ty)) = (slot, self.text_error(t)) else {
             return;
         };
         let threw = threw(self);

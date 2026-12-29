@@ -44,6 +44,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("holdsString", Op(I::HoldsString)),
     ("anyIsList", Op(I::AnyIsList)),
+    ("anyIsBuffer", Op(I::AnyIsBuffer)),
+    ("anyBytes", Op(I::AnyToExact)),
     ("anyRecordSymbols", Op(I::AnyRecordSymbols)),
     ("anyProxyTarget", Op(I::AnyProxyTarget)),
     ("anyHasAccessor", Op(I::AnyHasAccessor)),
@@ -216,6 +218,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("contextLeave", Op(I::ContextLeave)),
     // types.velt
     ("fnCapturesNothing", Op(I::FnCapturesNothing)),
+    ("fnMayThrow", Op(I::FnMayThrow)),
     ("fieldLeftUnset", Op(I::FieldLeftUnset)),
     ("holdsNull", Op(I::HoldsNull)),
     ("isExactClass", Op(I::IsExactClass)),

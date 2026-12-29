@@ -22,12 +22,6 @@ pub(super) fn alike(
     Alike { p, types }.ty(made, asked, binds, 0)
 }
 
-/// May an array of the type `t` be a view, where those of the types `views` may, some of them in
-/// type parameters?
-pub(super) fn may_be_view(p: &Program, types: &TyTable, views: &[TyId], t: TyId) -> bool {
-    views.contains(&t) || (views.iter()).any(|&v| alike(p, types, v, t, &mut vec![]))
-}
-
 struct Alike<'a> {
     p: &'a Program,
     /// The program's types, or lowering's, which begin with them.
@@ -78,8 +72,14 @@ impl Alike<'_> {
                 if let TyKind::Param(n) = self.types.kind(*t) {
                     bind(binds, *n, *u);
                 }
-                // A rest parameter that is a tuple becomes parameters of their own.
-                (*a || *b || self.all(xs, ys, binds, depth)) && self.ty(*r, *s, binds, depth + 1)
+                // A rest parameter that is a tuple becomes parameters of their own. One that is an
+                // array is one parameter, and a function of that form is no value of another.
+                let apart = |rest: bool, ps: &[TyId]| {
+                    rest && !(ps.last())
+                        .is_some_and(|&t| matches!(self.types.kind(t), TyKind::Array(_)))
+                };
+                (apart(*a, xs) || apart(*b, ys) || a == b && self.all(xs, ys, binds, depth))
+                    && self.ty(*r, *s, binds, depth + 1)
             }
             _ => ka == kb,
         }
@@ -89,17 +89,8 @@ impl Alike<'_> {
         xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.ty(*x, *y, binds, depth + 1))
     }
 
-    /// May the type be any other once its parameters are known?
     fn open(&self, k: &TyKind) -> bool {
-        match k {
-            TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
-            // A union of parameters may be left with one member.
-            TyKind::Adt(d, args) => {
-                !args.is_empty() && matches!(self.p.def(*d), Def::Enum(e) if e.is_union)
-            }
-            TyKind::Option(e, _) => self.open(self.types.kind(*e)),
-            _ => false,
-        }
+        open(self.p, self.types, k)
     }
 
     /// Is class `d` the class `base` or one that extends it?
@@ -160,6 +151,17 @@ fn bind(binds: &mut Binds, n: u32, t: TyId) {
             binds.resize(n + 1, None);
         }
         binds[n].get_or_insert(t);
+    }
+}
+
+/// May a type of the kind `k` be any other once its parameters are known?
+pub(super) fn open(p: &Program, types: &TyTable, k: &TyKind) -> bool {
+    match k {
+        TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
+        // A union of parameters may be left with one member.
+        TyKind::Adt(d, args) => !args.is_empty() && matches!(p.def(*d), Def::Enum(e) if e.is_union),
+        TyKind::Option(e, _) => open(p, types, types.kind(*e)),
+        _ => false,
     }
 }
 

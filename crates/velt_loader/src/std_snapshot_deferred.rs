@@ -27,7 +27,13 @@ impl StdSnapshot {
     /// The read fails when the file's size or time is no longer the entry's (std edited during
     /// the build): its text is then not the one the check saw. A snapshot whose bytes fail their
     /// check is read past: the file's own text is taken while it is the entry's (same hash).
-    pub(crate) fn deferred_unparsed(&self, path: &Path) -> Option<DeferredRead> {
+    ///
+    /// With its size and time `listed`, the caller noted the file.
+    pub(crate) fn deferred_unparsed(
+        &self,
+        path: &Path,
+        listed: Option<(u64, u128)>,
+    ) -> Option<DeferredRead> {
         let rel = self.rel(path)?;
         let entry = self.entries.get(&rel).filter(|e| !e.shipped)?;
         let Data::InFile {
@@ -42,14 +48,16 @@ impl StdSnapshot {
             return None;
         };
         let stat = (entry.size, entry.time);
-        let now = vpm::steady::stat(path)?;
+        let now = listed.or_else(|| vpm::steady::stat(path))?;
         if now != stat {
             return None;
         }
         let (file, file_size) = self.file_of(shipped_file)?;
         let file = file.clone();
-        let settled = Some(now).filter(|&(_, time)| vpm::probe::is_settled(time));
-        vpm::probe::note_read(path, settled, entry.hash.clone());
+        if listed.is_none() {
+            let settled = Some(now).filter(|&(_, time)| vpm::probe::is_settled(time));
+            vpm::probe::note_read(path, settled, entry.hash.clone());
+        }
         self.served_paths.borrow_mut().insert(rel);
         self.hits.set(self.hits.get() + 1);
         let (path, hash) = (path.to_path_buf(), entry.hash.clone());
@@ -91,16 +99,19 @@ pub(super) fn read_pair(
     if end > file_size {
         return None;
     }
-    // Each part read into its own buffer, the checksum over both: one buffer split after the read
-    // copied the second part (a std check by units serves a thousand files' sources so).
-    let mut head = vec![0u8; first as usize];
-    let mut rest = vec![0u8; second as usize];
+    // The two parts touch. Ask the file system once, without reading the unused
+    // part of this entry or any of the next one.
+    let len = usize::try_from(end - at).ok()?;
+    let mut head = vec![0u8; len];
     super::index::read_at(file, &mut head, at).ok()?;
-    super::index::read_at(file, &mut rest, at + u64::from(first)).ok()?;
-    let mut sum = crc32fast::Hasher::new();
-    sum.update(&head);
-    sum.update(&rest);
-    (sum.finalize() == crc).then_some((head, rest))
+    if crc32fast::hash(&head) != crc {
+        return None;
+    }
+    let rest = head.split_off(first as usize);
+    // A source followed by its parse stays in the source map long after the parse
+    // has been decoded. Don't keep the space of the parse with it.
+    head.shrink_to_fit();
+    Some((head, rest))
 }
 
 #[cfg(test)]
@@ -112,6 +123,23 @@ mod tests {
 
     use super::super::tests::{std_root, write_back, A, B};
     use crate::{load_program, LoadOptions, Loaded, StdAstCache};
+
+    #[test]
+    fn both_parts_of_a_snapshot_entry_take_one_read() {
+        use super::super::index::READS;
+        use std::io::Write;
+
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"__abcde_").unwrap();
+        let pair = (2, 2, 3, crc32fast::hash(b"abcde"));
+        READS.with(|n| n.set(0));
+        let (left, right) = super::read_pair(&file, 8, pair).unwrap();
+        assert_eq!(left, b"ab");
+        assert_eq!(right, b"cde");
+        assert!(super::read_pair(&file, 6, pair).is_none());
+        assert_eq!(READS.with(|n| n.get()), 1);
+        assert!(super::read_pair(&file, 8, (2, 2, 3, pair.3 ^ 1)).is_none());
+    }
 
     /// A load of an empty program over std root `std` with its snapshot kept open.
     fn load_open(std: &Path, cache: &Cache) -> Loaded {
@@ -149,13 +177,13 @@ mod tests {
         let loaded = load_open(std.path(), &cache);
         let read = loaded
             .state
-            .deferred_std_unparsed(&file)
+            .deferred_std_unparsed(&file, None)
             .expect("a deferred read");
         assert_eq!(read().as_deref(), Ok(A));
         assert_eq!(read().as_deref(), Ok(A), "read again");
         // A file the snapshot lacks has none.
         let none = std.path().join("prelude/none.velt");
-        assert!(loaded.state.deferred_std_unparsed(&none).is_none());
+        assert!(loaded.state.deferred_std_unparsed(&none, None).is_none());
     }
 
     /// std edited after the check saw it: the read fails, whether or not its size changed; a
@@ -170,12 +198,12 @@ mod tests {
             let loaded = load_open(std.path(), &cache);
             let read = loaded
                 .state
-                .deferred_std_unparsed(&file)
+                .deferred_std_unparsed(&file, None)
                 .expect("a deferred read");
             write_back(&file, edit, secs);
             let err = read().expect_err("edited");
             assert!(err == super::CHANGED, "{err}");
-            assert!(loaded.state.deferred_std_unparsed(&file).is_none());
+            assert!(loaded.state.deferred_std_unparsed(&file, None).is_none());
         }
     }
 
@@ -193,7 +221,7 @@ mod tests {
         let loaded = load_open(std.path(), &cache);
         let read = loaded
             .state
-            .deferred_std_unparsed(&file)
+            .deferred_std_unparsed(&file, None)
             .expect("a deferred read");
         let time = std::fs::metadata(&file).unwrap().modified().unwrap();
         let mut failed = 0;

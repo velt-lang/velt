@@ -62,6 +62,7 @@ mod more;
 mod old_extension;
 mod once;
 mod options;
+mod own_code;
 mod packages;
 mod paths;
 mod pick;
@@ -90,6 +91,7 @@ use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
+pub use own_code::{OwnCode, OwnUses};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
 pub use spec::{package_module, resolve_spec, ModuleRef};
@@ -107,6 +109,8 @@ pub struct Loaded {
     pub state: LoadState,
     /// The globals left out that generated code may need.
     pub later: LaterGlobals,
+    /// What was asked of the program's own code, whose modules a load has from the start.
+    pub own: OwnCode,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -125,11 +129,7 @@ pub fn reparse(
     src: &str,
     main: bool,
 ) -> Option<(ast::Module, Diagnostics)> {
-    let opts = velt_syntax::ParseOptions {
-        plain_ts: vpm::sources::is_plain_ts(path),
-        tsx: path.extension().is_some_and(|e| e == "tsx"),
-        defines: None,
-    };
+    let opts = vpm::sources::parse_options(path);
     let parsed = velt_syntax::parse_with(file, src, &opts);
     if parsed.diags.iter().any(Diagnostic::is_error) || !parsed.ambient.is_empty() {
         return None;
@@ -215,6 +215,7 @@ pub fn load_program(
         root: root_index,
         later,
         state: loader.into_state(),
+        own: OwnCode::default(),
     })
 }
 
@@ -375,9 +376,8 @@ impl Loader<'_, '_> {
         } else {
             self.ambient.read_declarations(self.sm, path);
             let opts = velt_syntax::ParseOptions {
-                plain_ts,
-                tsx: path.extension().is_some_and(|e| e == "tsx"),
                 defines: self.ambient.defines(),
+                ..vpm::sources::parse_options(path)
             };
             let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
             self.diags.extend(parsed.diags);

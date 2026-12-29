@@ -32,7 +32,7 @@ use super::{CanThrow, Source};
 const MOST: usize = 48;
 
 /// What a body makes and calls, for this alone.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct Walked {
     /// The functions called or made values, and the classes made, each with its type arguments; a
     /// closure, in the terms of the function it is in, as [`Source::Body`].
@@ -110,7 +110,7 @@ fn dynamic_in(p: &Program, types: &TyTable, t: TyId) -> bool {
             || p.any_impl.is_some_and(|i| p.impls[i as usize].iface == *d))
 }
 
-fn dynamic(p: &Program, t: TyId) -> bool {
+pub(super) fn dynamic(p: &Program, t: TyId) -> bool {
     dynamic_in(p, &p.types, t)
 }
 
@@ -128,6 +128,13 @@ fn may_hold_promise(types: &TyTable, t: TyId) -> bool {
             | TyKind::Symbol
             | TyKind::Simd(_)
     )
+}
+
+/// May a value of type `t` hold a promise ([`promises_in`])?
+pub(super) fn makes_promise(p: &Program, t: TyId) -> bool {
+    let mut out = vec![];
+    promises_in(p, t, &mut FxHashSet::default(), &mut out);
+    !out.is_empty()
 }
 
 /// The value types of the promises in a value of type `t`: itself, its parts and fields, what its
@@ -196,7 +203,7 @@ impl Solver<'_, '_> {
             self.out.promises = None;
             return;
         }
-        let mut hooks: Option<FxHashSet<String>> = None;
+        let mut hooks: Option<FxHashSet<&'static str>> = None;
         let reading: FxHashSet<DefId> = (walked.iter().filter(|(_, w)| w.reject_read))
             .filter_map(|(n, _)| match n {
                 Node::Fn(d) => Some(*d),
@@ -358,7 +365,7 @@ impl Solver<'_, '_> {
     }
 
     /// Is `n` called from where no body says it: through a table, or by lowering?
-    fn elsewhere(&self, n: Node, hooks: &mut Option<FxHashSet<String>>) -> bool {
+    fn elsewhere(&self, n: Node, hooks: &mut Option<FxHashSet<&'static str>>) -> bool {
         let Node::Fn(d) = n else { return false };
         // (One missed may have an instance no call here shows.)
         if self.tabled.contains(&d) || self.missed.contains(&d) {
@@ -367,9 +374,14 @@ impl Solver<'_, '_> {
         let Def::Fn(f) = self.p.def(d) else {
             return true;
         };
+        // (`g.return(v)` of a generator held in an `any`: any_generator.rs.)
+        let returns = velt_common::std_key!(generator_return_value).to_string();
+        if f.name.rsplit('.').next() == Some(returns.as_str()) {
+            return true;
+        }
         hooks
             .get_or_insert_with(|| HOOKS.iter().map(|h| h.qualified()).collect())
-            .contains(&f.name)
+            .contains(f.name.as_str())
     }
 }
 

@@ -570,8 +570,14 @@ impl FnLower<'_, '_> {
         self.fault_as(via, call)
     }
 
-    /// Does a function of the program throw anything but one of std's errors?
+    /// Does a function of the program throw anything but one of std's errors? With one error type for all
+    /// each says that it may. There an `any` that is an `Error` is reported as one whatever its class, and
+    /// what is asked is whether the program throws, or gives std to throw, a value that is none: velt_sema
+    /// notes it (`note_thrown`).
     pub(super) fn user_throws(&mut self) -> bool {
+        if self.cx.hir.types().one_error.is_some() {
+            return self.cx.std_used(super::thrown_value::USED);
+        }
         crate::lower::record::answer("user_throws", (), |o| {
             self.cx.hir.all_defs(o).iter().any(|d| match d {
                 hir::Def::Fn(f) if !f.name.starts_with("std/") => {
@@ -666,11 +672,14 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report
-    /// `errors.rs` `uncaught_error` makes inline, made once per error type.
+    /// The report shared by all exits with an uncaught error of type `ty`.
+    /// `uncaught_error` passes a pointer value directly and other errors by address.
     pub(super) fn uncaught_body(&mut self, err: vir::Local, ty: TyId) {
         let vt = self.cx.ty(ty);
-        let ep = proj(&Place::local(err), Proj::Deref(vt));
+        let ep = match vt {
+            Ty::Ptr => Place::local(err),
+            _ => proj(&Place::local(err), Proj::Deref(vt)),
+        };
         self.report_uncaught(&ep, ty);
         if vt != Ty::Unit {
             self.drop_glue(ep, ty);

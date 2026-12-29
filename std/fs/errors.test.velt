@@ -1,0 +1,25 @@
+// velt/fs (tests): white-box tests of errors.velt, run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { errnoName, osError } from "velt/fs/errors";
+
+describe("the errno table", () => {
+  it("names the first, the last, and one whose number is another's end", () => {
+    expect(errnoName(1)).toBe("EPERM");
+    expect(errnoName(2)).toBe("ENOENT");
+    expect(errnoName(12)).toBe("ENOMEM");
+    expect(errnoName(22)).toBe("EINVAL");
+  });
+
+  it("knows no other number", () => {
+    for (const e of [0, -1, 3, 200, 1222]) {
+      expect(errnoName(e as i32)).toBe("UNKNOWN");
+    }
+    expect(osError(200, "open", "a").message).toBe("UNKNOWN: unknown error, open 'a'");
+  });
+
+  it("writes the message as Node does", () => {
+    const e = osError(2, "rename", "a", "b");
+    expect(e.code).toBe("ENOENT");
+    expect(e.message).toBe("ENOENT: no such file or directory, rename 'a' -> 'b'");
+  });
+});

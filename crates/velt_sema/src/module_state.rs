@@ -6,6 +6,8 @@
 //! is an error, as Node throws a `ReferenceError` there (a read only some runs reach stops with
 //! that error at run time).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Diagnostic;
@@ -29,7 +31,7 @@ mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
 
-use crate::replaced_holders::implicit::Implicit;
+use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
@@ -52,6 +54,17 @@ pub fn locked_access_work() -> u64 {
     WORK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The constants of std's unit that are stored, as its own check listed them (`Summaries::slots`, which
+/// leaves out the classes' values); `None` in a check without one.
+fn stored_of_unit(cx: &Ctx) -> Option<rustc_hash::FxHashSet<DefId>> {
+    if cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    let mut all = class_value_set(cx);
+    all.extend(cx.unit_sums.slots.iter().copied());
+    Some(all)
+}
+
 /// The module-level `let`s in initialization order (empty when there are none); reports reads
 /// of a `let` before its initializer runs.
 pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
@@ -59,12 +72,18 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     // In a check by units, std is held whole: a std module the program does not link has no
     // state when it runs (`crate::linked`).
     let linked = crate::linked::linked(cx);
-    // Of std's unit, the constants of the linked modules (`lazy_std::defs_of_modules`): reading
+    // Of std's unit, the stored constants of the linked modules (`lazy_std::defs_of_modules`): reading
     // the others would decode them.
     let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
     let globals =
         crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let stored = stored_of_unit(cx);
+    let may_be = |i: usize| {
+        let d = DefId(i as u32);
+        d.0 >= cx.unit_base || stored.as_ref().is_none_or(|s| s.contains(&d))
+    };
     let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .filter(|&i| may_be(i))
         .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
@@ -505,11 +524,16 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let props = !cx.lazy.check_only && cx.any.is_some_and(|a| a.imp.is_some());
     // std's stage reads its bodies' facts for the app's check, whatever its own needs
     // (`facts::scan`).
-    let for_later = cx.units_stage == crate::units::Stage::Std;
+    let for_later = cx.makes_unit();
     // std modules a program links by units have state it doesn't have ([`has_state`]).
     crate::body::lazy_std::prepare_walk(cx);
     let state = has_state(cx);
     if !state && !props && !for_later {
+        return;
+    }
+    // Most programs hold no lock: there is nothing to follow then. (A unit's own calls are in its facts.)
+    let over_unit = cx.units_stage == crate::units::Stage::App;
+    if !cx.locks_held && !over_unit && !for_later && !c_calls(cx) {
         return;
     }
     locked_props::reset();
@@ -523,6 +547,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
         withs,
         callbacks,
         proxies,
+        seen_as,
     } = scanned;
     if !state && !props {
         return;
@@ -575,6 +600,15 @@ fn check_locked_access_of(cx: &mut Ctx) {
         if let E::Closure(c) | E::FnRef(c, _) = &cb.kind {
             refused.push(*c);
         }
+        // Where the way to it leaves the code by name: at an object of a type an `any` is seen as.
+        let own = match &cb.kind {
+            E::Closure(c) | E::FnRef(c, _) => vec![*c],
+            _ => vec![],
+        };
+        let way = [own, path.clone()].concat();
+        let seen_as = (way.windows(2))
+            .find(|w| seen_as.contains_key(&w[0]) && any_uses::runs_unsaid(cx, w[1]))
+            .and_then(|w| seen_as.get(&w[0]).copied());
         let what = match path.is_empty() {
             true => what,
             false => {
@@ -582,14 +616,21 @@ fn check_locked_access_of(cx: &mut Ctx) {
                 format!("{} (through {})", what, chain.join(" -> "))
             }
         };
-        cx.error(
-            Diagnostic::error(
-                format!("the function passed to `{method}` may use module state: it {what}"),
-                span,
-            )
-            .with_note(format!("`{method}` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other"))
-            .with_note(format!("read what you need before `{method}` and pass it in, and store what it returns after")),
-        );
+        let error = Diagnostic::error(
+            format!("the function passed to `{method}` may use module state: it {what}"),
+            span,
+        )
+        .with_note(format!("`{method}` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other"));
+        let error = match seen_as {
+            Some((t, at)) => {
+                let shown = cx.display(t);
+                error
+                    .with_label(at, format!("an `any` is converted to `{shown}` here, so a value of that type may be an object of any class"))
+                    .with_note("make an object of your own there in place of converting it whole: `{ a: x.a as string, b: x.b as number }`")
+            }
+            None => error.with_note(format!("read what you need before `{method}` and pass it in, and store what it returns after")),
+        };
+        cx.error(error);
     }
     cx.state_refused.extend(vars_reached(&facts, refused));
 }
@@ -601,8 +642,15 @@ fn add_unnamed(cx: &Ctx, im: &Implicit, facts: &mut FxHashMap<DefId, Facts>) {
     let mut resumed = false;
     for f in facts.values_mut() {
         let mut hooks: Vec<DefId> = vec![];
-        for &t in &f.tys {
-            hooks.extend(im.hooks_reached(cx, t));
+        // Most types reach none, and all with a type parameter reach the same.
+        let mut lists: Vec<Rc<[DefId]>> = vec![];
+        let used = f.tys.iter().map(|t| (*t, Runs::InUse));
+        for (t, runs) in used.chain(f.ends.iter().map(|t| (*t, Runs::AtEnd))) {
+            let of = im.hooks_reached(cx, t, runs);
+            if !of.is_empty() && !lists.iter().any(|l| Rc::ptr_eq(l, &of)) {
+                hooks.extend(of.iter());
+                lists.push(of);
+            }
         }
         if f.resumes {
             hooks.push(ANY_GENERATOR);

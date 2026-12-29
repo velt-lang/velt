@@ -1,0 +1,38 @@
+one 4
+one of two 4
+two 9
+none 0
+text 1
+both 3
+loose 2
+many 6
+many of loose 3
+spread 3
+spread pair 4
+spread one 6
+wrapped 104
+wrapped pair 103
+through any 3
+out of any 6
+list 2,1,1,1
+quiet 2
+named 3
+one RangeError sum refuses
+one of two RangeError mixed refuses
+two RangeError sum refuses
+none RangeError sum refuses
+text RangeError texts refuses
+both RangeError pair refuses
+loose RangeError loose refuses
+many RangeError sum refuses
+many of loose RangeError loose refuses
+spread RangeError sum refuses
+spread pair RangeError pair refuses
+spread one 6
+wrapped RangeError sum refuses
+wrapped pair RangeError pair refuses
+through any RangeError sum refuses
+out of any RangeError sum refuses
+list RangeError sum refuses
+quiet 2
+named RangeError sum refuses

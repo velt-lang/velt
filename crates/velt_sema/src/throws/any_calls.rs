@@ -103,7 +103,7 @@ impl FnCx<'_, '_> {
             }
             // Whether they throw is the program's: its check by units checks such a body of
             // std's again (`units::glue`).
-            if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
+            if let (true, Some(d)) = (self.cx.makes_unit(), self.body_def) {
                 self.cx.glue_bodies.insert(d);
             }
             // In a closure whose function type can take no `any` error, the error leaves only to
@@ -499,6 +499,21 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             }
         }
         match &k {
+            // Buffer methods can throw even if the program boxes no throwing callback.
+            // A plain array's join and a Uint8Array's toString don't have these errors.
+            TyKind::Array(e)
+                if !rejecting && matches!(cx.ty.kind(*e), TyKind::Int(hir::IntTy::U8)) =>
+            {
+                let calls = &cx.method_facts;
+                if calls.computed_calls()
+                    || velt_common::std_hooks::any_methods::methods(
+                        velt_common::std_hooks::Receiver::Bytes,
+                    )
+                    .any(|(name, _)| calls.call_names.contains(name))
+                {
+                    return true;
+                }
+            }
             // The arguments are converted from `any` to the parameter types: not held.
             TyKind::FnPtr { ret, throws, .. } => {
                 if !rejecting && known_throwing(cx, Some(*throws), now) {

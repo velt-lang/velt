@@ -117,7 +117,7 @@ mod kept;
 mod kept_params;
 pub(crate) mod passes;
 mod view_record;
-pub use boxing::CountedSeed;
+pub use boxing::{packages_of, CountedSeed};
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
@@ -146,7 +146,7 @@ mod callers_own;
 mod can_throw;
 pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::{ignoring_errors_of, lost_misses};
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in};
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -346,6 +346,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+mod stored_forms;
 mod str_box;
 mod str_data;
 mod strbuf;
@@ -462,17 +463,16 @@ struct FnLower<'c, 'h> {
     info: Vec<LInfo>,
     scopes: Vec<Scope>,
     out_ptr: Option<Local>,
-    /// A `struct` result returned in a register (abi.rs `RegRet`): the slot `out_ptr` points
-    /// into, whose `V128` the `return` hands back.
+    /// A `struct` result in a register (abi.rs `RegRet`): the slot `out_ptr` points into.
     reg_slot: Option<Local>,
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
-    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
-    /// would be lost.
+    /// What its type says it throws where it doesn't (can_throw/): thrown after all, it's lost.
     never_throws: Option<TyId>,
-    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
-    /// place of its own.
+    /// Is it a closure that throws nothing, though its type says so (`Cx::quiet_closure`)?
+    quiet: bool,
+    /// `Cx::user_site` where its code starts: the code that asked for it first, no place of its own.
     asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
@@ -504,9 +504,10 @@ struct FnLower<'c, 'h> {
     scope_stores: Option<scope_stores::ScopeStores>,
     /// What names bound by reference refer to (lent_text.rs).
     refers: FxHashMap<hir::LocalId, lent_text::Refers>,
-    /// Function params of a `Work::Frozen` instance given closure literals: their code
-    /// (frozen.rs `KnownFn`).
+    /// Params of a `Work::Frozen` instance given closure literals: their code (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
+    /// The variables that hold a generator a call has just made, with its function.
+    made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
     /// The value just read is a variable's own, which lends it (checked_place.rs).
@@ -620,6 +621,7 @@ struct FnLower<'c, 'h> {
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
+    in_view_glue: bool, // In `Glue::View`.
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
@@ -761,8 +763,7 @@ struct FnLower<'c, 'h> {
     carrying_exits: u32,
     /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
     leaving: drops::Leaving,
-    /// The held bases of the assignment target being formed, by the address of their HIR
-    /// expression (index_order.rs `target_base`).
+    /// The held bases of the assignment target being formed, by their HIR expression (index_order.rs).
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,

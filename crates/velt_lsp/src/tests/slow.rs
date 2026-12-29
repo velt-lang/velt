@@ -94,33 +94,126 @@ fn slow_diagnostics_follow_the_document_s_own() {
     );
     let range = &found["diagnostics"][0]["range"];
     assert_eq!(range["start"], json!({ "line": 1, "character": 21 }));
-    // Changed again: the findings stay until the next job reports (no blinking), then go.
-    client.change(&doc, 3, &text.replace("// slow", "// fast"));
+    // Changed elsewhere: the finding stays until the next job reports (no blinking), where its text is
+    // now. The job finds the same, which isn't said again.
+    let below = format!("// more\n{text}");
+    client.change(&doc, 3, &below);
     let own = client.diagnostics(&doc);
     assert_eq!(
         (own["version"].clone(), messages(&own)),
         (json!(3), vec!["slow!".to_string()])
     );
+    let start = &own["diagnostics"][0]["range"]["start"];
+    assert_eq!(*start, json!({ "line": 2, "character": 21 }));
     started.recv().unwrap();
     go.send(()).unwrap();
-    let found = client.diagnostics(&doc);
-    assert_eq!(
-        (found["version"].clone(), messages(&found)),
-        (json!(3), vec![])
-    );
-    // Findings that no longer fit the text (past its end) are not shown.
-    client.change(&doc, 4, text);
+    // Its text changed: it goes with it, and doesn't come back with the check before the next job.
+    client.change(&doc, 4, &below.replace("// slow", "// fast"));
     let own = client.diagnostics(&doc);
     assert_eq!((own["version"].clone(), messages(&own)), (json!(4), vec![]));
+    started.recv().unwrap();
+    client.change(&doc, 5, text);
+    let own = client.diagnostics(&doc);
+    assert_eq!((own["version"].clone(), messages(&own)), (json!(5), vec![]));
+    go.send(()).unwrap();
     started.recv().unwrap();
     go.send(()).unwrap();
     let found = client.diagnostics(&doc);
     assert_eq!(messages(&found), ["slow!"]);
-    client.change(&doc, 5, "function main() {}\n");
+    // Past the end of the text.
+    client.change(&doc, 6, "function main() {}\n");
     let own = client.diagnostics(&doc);
-    assert_eq!((own["version"].clone(), messages(&own)), (json!(5), vec![]));
+    assert_eq!((own["version"].clone(), messages(&own)), (json!(6), vec![]));
     started.recv().unwrap();
     go.send(()).unwrap();
-    client.diagnostics(&doc);
     client.shutdown();
+}
+
+/// A letter typed within what a job found: it stays till the next job has ended, which may find it again.
+#[test]
+fn what_a_job_found_stays_while_it_is_edited() {
+    let (go, go_rx) = channel();
+    let (started_tx, started) = channel();
+    let loader = SlowLoader {
+        go: Arc::new(Mutex::new(go_rx)),
+        started: Mutex::new(started_tx),
+    };
+    let mut client = Client::start_on(json!({ "capabilities": {} }), loader);
+    let doc = uri("slow_within.velt");
+    let text = "function main() {\n  // slow\n}\n";
+    client.open(&doc, text);
+    assert_eq!(messages(&client.diagnostics(&doc)), [""; 0]);
+    started.recv().unwrap();
+    go.send(()).unwrap();
+    assert_eq!(messages(&client.diagnostics(&doc)), ["slow!"]);
+    client.change(&doc, 2, &text.replace("slow", "slooow"));
+    let said = client.diagnostics(&doc);
+    assert_eq!(
+        (said["version"].clone(), messages(&said)),
+        (json!(2), vec!["slow!".to_string()])
+    );
+    let end = &said["diagnostics"][0]["range"]["end"];
+    assert_eq!(*end, json!({ "line": 1, "character": 11 }));
+    // The check of that text says nothing else; the job finds nothing.
+    started.recv().unwrap();
+    assert_eq!(client.unread(&doc), 0);
+    go.send(()).unwrap();
+    let said = client.diagnostics(&doc);
+    assert_eq!(
+        (said["version"].clone(), messages(&said)),
+        (json!(2), vec![])
+    );
+    client.shutdown();
+}
+
+/// Whether a parse on this thread runs right here, not on a thread of its own.
+fn parses_in_place() -> bool {
+    let here = std::thread::current().id();
+    velt_syntax::with_parser_stack(|| std::thread::current().id()) == here
+}
+
+/// [`TestLoader`] that tells the test whether parses run in place, in a load and in a slow job.
+struct ParseLoader(Mutex<Sender<(&'static str, bool)>>);
+
+impl ProgramLoader for ParseLoader {
+    fn load(
+        &self,
+        root: &Path,
+        overlay: &HashMap<PathBuf, String>,
+        sm: &mut SourceMap,
+        diags: &mut Diagnostics,
+    ) -> Result<LoadedProgram, String> {
+        let _ = self.0.lock().unwrap().send(("load", parses_in_place()));
+        TestLoader.load(root, overlay, sm, diags)
+    }
+
+    fn slow_diagnostics(
+        &self,
+        _: &Path,
+        _: &SourceMap,
+        _: &[SourceModule],
+        _: usize,
+    ) -> Option<SlowJob> {
+        let seen = self.0.lock().unwrap().clone();
+        Some(Box::new(move || {
+            let _ = seen.send(("slow", parses_in_place()));
+            Diagnostics::default()
+        }))
+    }
+}
+
+/// The server's threads have more stack than the parser's: what they parse or read back (each
+/// function body of std) runs there, not on a new thread each time.
+#[test]
+fn the_server_parses_on_its_own_threads() {
+    let (tx, seen) = channel();
+    let loader = ParseLoader(Mutex::new(tx));
+    let mut client = Client::start_on(json!({ "capabilities": {} }), loader);
+    client.open(&uri("place.velt"), "function main() {}\n");
+    let mut slow = false;
+    while !slow {
+        let (what, in_place) = seen.recv().unwrap();
+        assert!(in_place, "a {what} parses on a new thread");
+        slow = what == "slow";
+    }
 }

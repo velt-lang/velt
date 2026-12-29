@@ -26,7 +26,7 @@ mod places;
 #[path = "recheck_records.rs"]
 mod records;
 pub(in crate::body) use places::ListPlaces;
-pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, BodyRecord};
+pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, Records};
 
 /// One body being checked (`Ctx::rechecks`, innermost last), or something else whose notes are
 /// kept apart (`super::notes`).
@@ -158,22 +158,29 @@ impl Mark {
         for n in &dropped {
             n.each(&mut |n| uncheck(cx, n));
         }
-        for n in &mut kept {
-            n.at = n.at.cut(self.lens);
+        self.restore_children(cx, kept);
+    }
+
+    /// A trial can truncate one list just before the mark, then grow it
+    /// again before checking a child. Cut the joined suffix: a child from
+    /// before the mark may stand past it too. Only the positions change,
+    /// never the writes that the children kept in their own lists.
+    fn restore_children(&self, cx: &mut Ctx, kept: Vec<Node>) {
+        if kept.is_empty() {
+            return;
         }
-        children_mut(cx).extend(kept);
+        let children = children_mut(cx);
+        children.extend(kept);
+        cut_children(children, self.lens);
     }
 
     /// Undoes what the body's own check added since its start, keeping what it checked meanwhile,
     /// and what is made once. Its closures are created again by the next check
     /// (`reuse_closure`).
     pub(crate) fn rollback_own(&self, cx: &mut Ctx) {
-        let mut kept = split_children(cx, self.children);
+        let kept = split_children(cx, self.children);
         let closures = drop_notes(cx, &self.lens, &[], &kept, false);
-        for n in &mut kept {
-            n.at = n.at.cut(self.lens);
-        }
-        children_mut(cx).extend(kept);
+        self.restore_children(cx, kept);
         if let Some(frame) = cx.rechecks.last_mut() {
             frame.reuse = closures.into_iter().rev().collect();
         }

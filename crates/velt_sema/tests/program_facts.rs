@@ -95,3 +95,48 @@ fn a_std_body_with_a_dispatch_over_the_programs_classes_is_the_programs_glue() {
     let (main, _) = function(&p, "main");
     assert!(!p.glue_bodies.contains(&main));
 }
+
+/// What a program's own code does is found by one walk, a bit for each question. That it passes
+/// another object as `this` once shared the bit of its throwing `toJSON`, so either was taken for
+/// both.
+#[test]
+fn a_receiver_and_a_throwing_to_json_are_two_facts() {
+    let with = |more: &str| {
+        let p = ok_src(&format!(
+            "function text(v: any): string {{ return JSON.stringify(v); }}
+             function make() {{ return {{ n: 1, m() {{ return this.n; }} }}; }}
+             function main() {{ console.log(text(1), make().m()); {more} }}"
+        ));
+        let throws = match &p.defs[function(&p, "text").0 .0 as usize] {
+            Def::Fn(f) => f.throws.is_some(),
+            _ => unreachable!(),
+        };
+        (throws, format!("{:?}", p.defs).contains("#call m"))
+    };
+    assert_eq!(with(""), (false, false));
+    let receiver = "const o: any = { a: 1 }; console.log(Reflect.get(o, \"a\", { a: 2 }));";
+    assert_eq!(with(receiver), (false, true));
+    let to_json =
+        "const o: any = { toJSON() { throw new Error(\"no\"); } }; try { text(o); } catch (e) {}";
+    assert_eq!(with(to_json), (true, false));
+}
+
+/// Reading a value's class makes the classes' objects, for which the checker tries what a static field
+/// takes: no `undefined` that the program puts where a type has no place for one, which would make every
+/// class one that may be a proxy.
+#[test]
+fn a_classs_static_field_is_no_nothing_in_a_slot() {
+    let with = |more: &str| {
+        ok_src(&format!(
+            "class Counter {{ static made = 0; n = 1; }}
+             function main() {{
+               const proxy: any = new Proxy({{}}, {{}});
+               const value: any = new Counter();
+               console.log(value.constructor === Counter, proxy.n);
+               {more}
+             }}"
+        ))
+    };
+    assert!(!with("").nothing_slots);
+    assert!(with("const none = null! as Counter; console.log(none === value);").nothing_slots);
+}

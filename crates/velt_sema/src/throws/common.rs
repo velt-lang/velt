@@ -123,7 +123,7 @@ pub(crate) fn thrown<'e>(cx: &Ctx, x: &'e crate::hir::Expr) -> &'e crate::hir::E
 pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
     use velt_common::std_hooks::{hook_index as ix, HOOKS};
     match common().rules {
-        true => cx.prelude_fn(&HOOKS[ix::thrown_error].qualified()),
+        true => cx.prelude_fn(HOOKS[ix::thrown_error].qualified()),
         false => None,
     }
 }
@@ -132,7 +132,7 @@ pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
 pub(crate) fn thrown_inside(cx: &Ctx) -> Option<crate::hir::DefId> {
     use velt_common::std_hooks::{hook_index as ix, HOOKS};
     match common().rules {
-        true => cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+        true => cx.prelude_fn(HOOKS[ix::thrown_inside].qualified()),
         false => None,
     }
 }
@@ -328,6 +328,7 @@ impl Ctx<'_> {
                     let t = match said {
                         Some(t) => t.written.or(t.ty),
                         None if self.try_fn(*g).is_some() && seen.insert(*g) => {
+                            self.note_errors_asked(*g);
                             let own = self.fn_info(*g).throw_srcs.clone();
                             self.certain_of(&own, seen)
                         }
@@ -372,12 +373,15 @@ impl Ctx<'_> {
         if !common().types || self.lazy.on || self.units_stage == crate::units::Stage::App {
             return Default::default();
         }
-        let hooks: FxHashSet<String> = (velt_common::std_hooks::HOOKS.iter())
+        let hooks: FxHashSet<&str> = (velt_common::std_hooks::HOOKS.iter())
             .map(|h| h.qualified())
             .collect();
         let fns: Vec<DefId> = (0..self.info.len() as u32)
             .map(DefId)
-            .filter(|d| self.try_fn(*d).is_some_and(|f| hooks.contains(&f.name)))
+            .filter(|d| {
+                self.try_fn(*d)
+                    .is_some_and(|f| hooks.contains(f.name.as_str()))
+            })
             .collect();
         (fns.into_iter())
             .filter_map(|d| {
@@ -415,6 +419,7 @@ impl Ctx<'_> {
                 }
             };
             of.into_iter().any(|g| {
+                self.note_errors_asked(g);
                 let Some(f) = self.try_fn(g) else {
                     return false;
                 };

@@ -17,6 +17,21 @@ impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
     pub(in crate::lower) fn note_shared_fn(&mut self) {
         self.facts.shared_fns.set();
+        if !self.boxing.shared_fns.peek() {
+            self.note_new();
+        }
+    }
+
+    /// Something was noted that the next pass has and this one doesn't: a pass that started from what
+    /// other programs count, and may have been the only one, isn't the last then. What it builds from
+    /// here on is thrown away ([`Cx::sketches`]). A build from nothing meets a type to count sooner.
+    ///
+    /// Only for time: not all that can be new says so here. The rest is found when the pass closes,
+    /// which compares everything.
+    fn note_new(&mut self) {
+        if self.borrowed_start {
+            self.facts.unmet.set();
+        }
     }
 
     /// Record that a value whose type can hold a cycle and reach a function is walked
@@ -85,6 +100,11 @@ impl Cx<'_> {
     /// Record an interface upcast of a `from` value to `to` (upcast.rs).
     pub(in crate::lower) fn note_upcast(&mut self, from: TyId, to: TyId) {
         self.facts.upcasts.insert((from, to));
+    }
+
+    /// Is a `from` value converted to `to` anywhere ([`Self::note_upcast`])?
+    pub(in crate::lower) fn converts_iface(&self, from: TyId, to: TyId) -> bool {
+        self.facts.upcasts.iter().any(|&p| p == (from, to))
     }
 
     /// Record that values of the interface `iface` are converted to `any` / `unknown`.
@@ -160,6 +180,9 @@ impl Cx<'_> {
     /// Record that a method named `name` (`""`: any name) is called through `any`.
     pub(in crate::lower) fn note_any_call_key(&mut self, name: &str) {
         self.facts.any_call_keys.insert_name(name);
+        if !self.boxing.any_call_keys.peek(name) {
+            self.note_new();
+        }
     }
 
     /// Record that the program enters an async context, whose frame words have type `frame`
@@ -514,7 +537,7 @@ impl Cx<'_> {
 
     /// The counted types of `boxing`, those borrowed inside one, those a transfer copies, the
     /// members' names called and written through `any` and the closures traced, by name.
-    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 8] {
+    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 9] {
         let o = record::between();
         let class = |d: &DefId| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
@@ -539,6 +562,12 @@ impl Cx<'_> {
                 "moved",
                 (boxing.transferred.all(o))
                     .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            (
+                "compared",
+                (boxing.identity_dyns.all(o))
+                    .map(|&t| self.type_key(t))
                     .collect(),
             ),
             ("called", boxing.any_call_keys.all(o).map(name).collect()),

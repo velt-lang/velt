@@ -105,6 +105,40 @@ has the compiler's executable, the contents of every std file, the build's condi
 scans found and the unit's format; it is written beside its place and renamed there. A file that
 fails its checksum is none.
 
+**A unit with a part of the packages.** A program may load more of its packages than the unit on disk has: two entries of a package, or two packages. It takes the
+unit with the most of its modules, and checks the others with its own (`velt_sema` `units/disk.rs`
+`part`). The names at a unit's head only say where to look. The unit is the program's when its file has the
+name that the key of *those modules as this program loaded them* gives: their code after the rewrites and
+`define`s, what their imports lead to, and std. So it is what a check of them would make, as with a unit of all
+of them. Then:
+
+- no module in the unit imports one outside it (`at::first_unit`): there is no cycle through both;
+- the modules left outside count as the program's wherever a program may change what the unit's code was checked
+  with: what is asked before a unit is loaded (`disk::shaped_by_program`: interfaces added to, class names
+  std looks up, symbol brands, global namespaces, keys written directly) and after the check
+  (`units/fit.rs`). Then the packages are checked with the program, and the next check doesn't try;
+- the top levels run in the order of the imports, which doesn't depend on the unit.
+
+The unit with all of them is made in the background, and serves from then on.
+
+**A unit with packages made over std's** (`velt_sema` `units/over.rs`). The process that makes a unit with
+packages doesn't check std again. It checks the packages as a program is checked, over std's finished unit,
+and saves both as one unit. For `http-server` that takes 1.6 s in place of 3.8. Such a unit has to be the one a
+check of both together makes, so its check answers as the making of a unit does wherever a program could
+matter (`Ctx::makes_unit`): it notes what programs ask, and leaves open what one may change. Std's own notes are
+taken over, as std's sources are left out of its unit.
+
+A unit is made whole instead where that isn't known to be the same: the packages raise something of std other
+than what an interface's methods change and what functions throw, or a list of the unit holds entries that no
+comparison covered (`units/over_lists.txt`), or fewer than std's own unit has. So a list that somebody adds has
+its packages' units made whole until it is looked at, and `units_packages_over.rs` says so for `http-server`.
+With `VELT_UNITS_OVER=force` every unit with packages is made this way, also for a program: the tests of
+such units are run so too.
+
+Two things no list tells: a new fact kept in a definition itself (`FnInfo`, `AdtInfo`), and a new pass that asks
+`units_stage == Stage::Std` where it means `makes_unit()`. A change that adds either runs the
+`units_packages*` tests with `VELT_UNITS_OVER=force`.
+
 An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
 to another thread) rests on what the unit and the program make together, so the program is checked
 once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
@@ -119,7 +153,9 @@ reading the unit takes where the program uses few of std's functions. Only a che
 so each leaves the number in a note in the build cache (`rounds/`) for the next, and each way has a
 limit of its own (`units_pay/bodies.rs`), as the two count differently: between them a program stays
 with the way it went. One that loads very many of std's modules goes by the unit whatever it uses of
-them, as a whole build or check loads them all. A first build or check, and one after an edit that
+them, as a whole build or check loads them all. So does one with the executor's own modules (it waits for
+work on the blocking pool, `await readFile(…)`, or for a process): most programs with `async` code call
+the prebuilt executor by its hooks alone, while a whole build of this one loads all of it, 45,000 lines. A first build or check, and one after an edit that
 brings the first regular expression or takes the last away (for a build also `JSON.parse` and
 `JSON.stringify`), goes by the program's load: by the unit where its own code has one, or where the
 load has many of std's modules, for a build together with an `async` function outside std, which

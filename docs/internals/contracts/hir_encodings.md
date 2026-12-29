@@ -992,6 +992,9 @@ functions with a written clause.
   propagates the env constant into specialized callees); elsewhere it is tested at run time.
   The stable sort sorts a short array of elements that need no drop in place when its
   comparator captures nothing, and through a copy otherwise.
+  `Intrinsic::FnMayThrow(f)` (std only, `f` a function value, not evaluated): a `bool` constant of the
+  instance, whether a call of a value of `f`'s type may throw in the program (velt_vir `can_throw`).
+  The stable sort keeps the order the elements came in only for such a comparator.
 - Lowering's representation (counted objects, boxed arrays/objects, stabilized borrows) is its
   own business ([semantics.md](../design/semantics.md#which-types-are-counted)); it may turn a move
   out of a part of a counted value into a share.
@@ -1772,6 +1775,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Variant`s: a variant of a value whose type is no enum is the whole value. Sema treats
   members that erase to one type as one member when it re-interns an instance (`T | A` at
   `T = { a: number }` is `A`), as lowering deduplicates them.
+  Where no concrete union exists, lowering can apply a plain generic union from
+  `Program::union_templates` to the members in sema's order. This applies to unions without
+  a view and with at most one member of each kind, in order: boolean, string, number, bigint.
+  For instance, `number | U` at `U = string` gets the tags of `string | number` even if no
+  file declared that union. Two numeric members can overlap and keep the existing choice.
   A generic union whose members are not all plain types (a union or nullable member) keeps its
   own variants. An optional field `v?: T` of a generic object type at a dynamic `T` (`unknown`,
   `any`) keeps its option (`{ v?: unknown | undefined }`), as the generic def lays it out,
@@ -1959,6 +1967,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   costs no call through `any`.
   With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
   the test of a struct member of a union an `any` converts to, beside another member without one.
+  Std's `anyBytes(x)` uses the same test for `u8[]`. It gives `Buffer.equals` the bytes only
+  for that exact array type. A `Uint8Array` supplies its visible range through its view methods.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
@@ -2050,7 +2060,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
   comparing only the names the program calls through `any` (`Boxing::any_call_keys`); another
-  JavaScript built-in of that kind gives 1, any other name 2. A typed proxy's field read or write
+  JavaScript built-in of that kind gives 1, any other name 2. For `u8[]` the
+  `anyBytes_<name>(a, args)` hooks in std/lang/hooks/any_array_methods.velt take precedence
+  over `anyArr_<name>` for `toString`, `write` and `equals`. A typed proxy's field read or write
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
@@ -2086,6 +2098,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   generic class and `typeof x === "function"` (on an `object`; an `unknown` narrows to
   `Function`, below) narrow a dynamic local with `Fact::Class(l, any)` (an `unknown` reads as
   `AnyTo(Share(x))` to `any`; an `any` stays as it is).
+- Std's `Intrinsic::AnyIsBuffer(x)` reads bit 4 of the tag word in the program's `any` table.
+  A `u8[]` has both the array bit (3) and this bit. Symbol field names start at bit 5 and
+  share bit 63 once the word fills. Text conversions use the Buffer's `toString()` slot,
+  including for a Buffer in a list. Calling `join` on the Buffer itself joins its bytes.
 - `Intrinsic::AnyHas(x, key)` is `key in x` on an `any` `x` (key `string`, or `any`: a number
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
@@ -2668,6 +2684,19 @@ function they were made from (`velt_sema` `typeof_generic.rs`). A set converted 
 `typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
 in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
 doesn't evaluate its value, which has no effects.
+
+## Copies for calls that say a union's member (additive)
+
+No new HIR form. Where a failed type assertion is an error to catch, a function whose body tells the
+members of a union (or a value from `undefined`) apart with assertions may throw, and every function
+that calls it. A call whose arguments say which member they are (a `Variant`, a `WrapSome`, `null`)
+calls a copy of the function in which the tests they decide and what those rule out are gone, if no
+assertion that may fail is left (`velt_sema` `call_copies.rs`). A copy is a `Def::Fn` after all others
+of the program, named after its function (`vec3#!0v1_1s`: `#!`, then what is known of each parameter
+the body asks about), with the same parameters, modes and span. A signature of an overload set
+(`vec3#1`, a function that calls the shared body) is such a call. Copies are made last, when the
+program is checked: no rule of the checker sees them, and a save under `velt dev` after which another
+one is needed, or one isn't, is built anew.
 
 ## Classes as values (issue #943)
 

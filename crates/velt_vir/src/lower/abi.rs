@@ -44,6 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ret_ty: None,
             throws: None,
             never_throws: None,
+            quiet: false,
             asked_from: velt_common::Span::DUMMY,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
@@ -59,6 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_stores: None,
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
+            made_here: FxHashMap::default(),
             frozen_binds: false,
             checked_lent: false,
             read_target: false,
@@ -110,6 +112,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_widen: false,
             spread_last: false,
             retain_hops: false,
+            in_view_glue: false,
             pending_borrows: vec![],
             held_atomics: vec![],
             share_binds: false,
@@ -547,6 +550,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .cx
             .ret_abi(self.ret_ty.unwrap_or_else(|| ice("ret")), self.throws);
         if let Some(out) = abi.out {
+            self.cx.note_out(out);
             self.out_ptr = Some(self.new_local(Ty::Ptr, Some("ret.out".into())));
             params.push(Ty::Ptr);
             attrs.push(self.cx.out_ptr_attrs(out));

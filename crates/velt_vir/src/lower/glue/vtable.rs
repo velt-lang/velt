@@ -107,6 +107,9 @@ impl Cx<'_> {
         let key = VtableKey::Impl(self.hir.any_impl().unwrap_or(0), ty);
         let own = match self.kind(ty) {
             TyKind::Adt(d, _) => !velt_common::std_modules::is_std(&self.adt_def(d).name),
+            // A view of a number array can compare the byte descriptor without ever
+            // putting bytes into an `any`. Leave its methods out until a box needs them.
+            TyKind::Array(_) => self.types.is_byte_array(ty),
             _ => false,
         };
         // A later `velt dev` version may hold one.
@@ -144,6 +147,7 @@ impl Cx<'_> {
     /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
     /// which makes no dynamic value hold one.
     pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
+        self.note_table(key);
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -351,6 +355,7 @@ impl Cx<'_> {
             }
         }
         for (slot, target) in targets {
+            self.note_conversion(key, target);
             let t = self.vtable(target);
             let at = (8 * (slot + HIDDEN)) as u32;
             self.statics[id.0 as usize]
@@ -393,6 +398,7 @@ impl Cx<'_> {
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
             let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            self.note_class_entry(cls, slot as u32, entry);
             entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
@@ -565,13 +571,18 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            let iface = self.hir.imp(index).iface;
+            let key = (iface, self.impl_iface_args(index, ty), slot as u32);
             if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
                 let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
                 entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let f = self.self_entry(m, targs);
+            self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
+            entries.push((slot as i128, f));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));
         // Clone, format, share and transfer once something dispatches them (demand.rs).

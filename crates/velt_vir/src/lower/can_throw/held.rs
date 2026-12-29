@@ -21,9 +21,10 @@ impl Solver<'_, '_> {
         };
         // A method of an object literal is held in std's `ThisFn` (velt_vir this_fn.rs), which refuses
         // a `this` or an argument its function can't take.
-        for (i, d) in p.defs.iter().enumerate() {
-            if matches!(d, Def::Fn(f) if f.name.starts_with(THIS_FN)) {
-                self.edge(Node::Fn(DefId(i as u32)), Node::Held);
+        for i in 0..p.defs.len() {
+            let d = DefId(i as u32);
+            if matches!(p.def(d), Def::Fn(f) if !self.is_calm(d) && f.name.starts_with(THIS_FN)) {
+                self.edge(Node::Fn(d), Node::Held);
             }
         }
         for &t in held {

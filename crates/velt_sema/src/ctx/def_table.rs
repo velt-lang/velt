@@ -31,6 +31,12 @@ pub(crate) struct DefTable<T> {
     thawed: rustc_hash::FxHashSet<u32>,
     /// What was read out of entries and is good until they are written ([`DefTable::kept`]).
     kept: RefCell<Kept>,
+    /// The entries as they were when copies of the table were made ([`DefTable::share`]): an
+    /// entry not in `items` is read there, and copied to `items` when it is first written.
+    under: Option<Rc<Layer<T>>>,
+    /// `T::clone`, of a table that is shared.
+    /// Without its type, as `slots::Free` keeps its own: the table stays covariant.
+    clone_entry: Option<unsafe fn(*const (), *mut ())>,
 }
 
 /// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
@@ -40,6 +46,8 @@ struct Kept {
     /// What the scans depend on beside their bodies ([`DefTable::kept_for`]).
     key: Key,
     scans: Vec<Option<Rc<Scan>>>,
+    /// The scan of every body that holds nothing.
+    nothing: Rc<Scan>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -86,23 +94,36 @@ impl<T> Lazy<T> {
     }
 }
 
+/// What a table held when it was shared, over what it shared before.
+struct Layer<T> {
+    slots: Slots<T>,
+    below: Option<Rc<Layer<T>>>,
+}
+
+/// Writes a copy of the `T` at `from` to `to`.
+///
+/// # Safety
+///
+/// `from` is a `T`, and `to` room for one.
+unsafe fn clone_to<T: Clone>(from: *const (), to: *mut ()) {
+    // SAFETY: the caller's promise.
+    unsafe { to.cast::<T>().write((*from.cast::<T>()).clone()) };
+}
+
 impl<T> DefTable<Option<T>> {
     /// Put `x` in entry `i`, frozen or not, without decoding what was there: by units, the stub
     /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a
     /// whole-program check has there.
     pub(crate) fn put_stub(&mut self, i: usize, x: T) {
         self.written(i);
-        match self.items.get_mut(i) {
-            Some(slot) => *slot = Some(x),
-            // SAFETY: an empty slot, which nothing refers to.
-            None => unsafe { self.items.set(i, Some(x)) },
-        }
+        // SAFETY: the caller's value is of the table's own type.
+        unsafe { self.items.put(i, Some(x)) };
     }
 
     /// Does entry `i` hold a value, told without decoding it: an entry not decoded yet holds one
     /// when its encoding is longer than `None`'s one byte (`Option`'s codec).
     pub(crate) fn holds(&self, i: usize) -> bool {
-        if let Some(x) = self.items.get(i) {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
             return x.is_some();
         }
         match &self.lazy {
@@ -132,6 +153,8 @@ impl<T> Default for DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            under: None,
+            clone_entry: None,
         }
     }
 }
@@ -146,6 +169,8 @@ impl<T> DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            under: None,
+            clone_entry: None,
         }
     }
 
@@ -160,6 +185,9 @@ impl<T> DefTable<T> {
 
     #[cold]
     fn decode(&self, i: usize) -> &T {
+        if let Some(x) = self.under(i) {
+            return x;
+        }
         if decoded::every_read() {
             // `VELT_UNITS_DECODE_TRACE=all`: a read decodes a copy, kept nowhere, so that every
             // read of an entry not written yet is traced, not only the first.
@@ -173,10 +201,36 @@ impl<T> DefTable<T> {
         self.fill(i)
     }
 
+    /// Entry `i` of the part all copies share.
+    fn under(&self, i: usize) -> Option<&T> {
+        let mut at = self.under.as_deref();
+        while let Some(layer) = at {
+            if let Some(x) = (i < layer.slots.len())
+                .then(|| layer.slots.get(i))
+                .flatten()
+            {
+                return Some(x);
+            }
+            at = layer.below.as_deref();
+        }
+        None
+    }
+
     /// Entry `i`, decoded into its slot if it wasn't.
     fn fill(&self, i: usize) -> &T {
         if let Some(x) = self.items.get(i) {
             return x;
+        }
+        if let Some(x) = self.under(i) {
+            let clone = self.clone_entry.expect("ICE: a shared table");
+            let mut copy = std::mem::MaybeUninit::<T>::uninit();
+            // SAFETY: `clone` is `clone_to::<T>` (`share`), which fills `copy` with a value of the
+            // table's own type.
+            unsafe {
+                clone(std::ptr::from_ref(x).cast(), copy.as_mut_ptr().cast());
+                self.items.set(i, copy.assume_init());
+            }
+            return self.items.get(i).expect("ICE: copied entry");
         }
         let lazy = self
             .lazy
@@ -196,6 +250,36 @@ impl<T> DefTable<T> {
         self.written(i);
         self.fill(i);
         self.items.get_mut(i).expect("ICE: decoded entry")
+    }
+
+    /// Gives what the table holds to all copies made of it from now on, with what it shared already: a copy takes no entry with it,
+    /// and has one of its own from its first write.
+    pub(crate) fn share(&mut self)
+    where
+        T: Clone,
+    {
+        let n = self.items.len();
+        let slots = std::mem::replace(&mut self.items, Slots::empty(n)).seal();
+        let below = self.under.take();
+        self.under = Some(Rc::new(Layer { slots, below }));
+        self.clone_entry = Some(clone_to::<T>);
+        self.items.note_writes();
+    }
+
+    /// Entry `i` as it was when the table was shared.
+    pub(crate) fn shared(&self, i: usize) -> Option<&T> {
+        self.under(i)
+    }
+
+    /// How many entries were there when the table was shared: the later ones are its own.
+    pub(crate) fn shared_len(&self) -> usize {
+        self.under.as_ref().map_or(0, |u| u.slots.len())
+    }
+
+    /// The entries written since [`DefTable::share`], each once: what a copy has that the others
+    /// don't, but for those pushed. An entry only read is not among them, decoded or not.
+    pub(crate) fn wrote(&self) -> (&[u32], usize) {
+        (self.items.wrote(), self.items.len())
     }
 
     /// What was kept of entry `i` is no longer so.
@@ -221,8 +305,13 @@ impl<T> DefTable<T> {
         if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
             return Some(s.clone());
         }
-        let s = Rc::new(scan(self.at(i))?);
-        let scans = &mut self.kept.borrow_mut().scans;
+        let s = scan(self.at(i))?;
+        let mut kept = self.kept.borrow_mut();
+        let s = match s.is_empty() {
+            true => kept.nothing.clone(),
+            false => Rc::new(s),
+        };
+        let scans = &mut kept.scans;
         if scans.len() <= i {
             scans.resize(self.items.len(), None);
         }
@@ -294,7 +383,8 @@ impl<T> DefTable<T> {
     /// The entries there are without decoding any, with their indices: every entry of a table
     /// not read from a unit, else the program's own and those of the unit read so far.
     pub(crate) fn iter_read(&self) -> impl Iterator<Item = (usize, &T)> {
-        (0..self.items.len()).filter_map(|i| Some((i, self.items.get(i)?)))
+        (0..self.items.len())
+            .filter_map(|i| Some((i, self.items.get(i).or_else(|| self.under(i))?)))
     }
 
     /// The entries, for `hir::Program`.
@@ -331,9 +421,9 @@ impl DefTable<Option<crate::hir::Def>> {
             return;
         }
         for i in 0..self.items.len() {
-            if self.items.get(i).is_none() {
-                // SAFETY: an empty slot, which nothing refers to; a `Def` holds no borrow.
-                unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) };
+            if self.items.get(i).or_else(|| self.under(i)).is_none() {
+                // SAFETY: a `Def` holds no borrow.
+                unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
             }
         }
     }
@@ -342,6 +432,13 @@ impl DefTable<Option<crate::hir::Def>> {
     /// freed: the command ends with the check.
     pub(crate) fn leave_out_code(&mut self) {
         for i in 0..self.items.len() {
+            if self.items.get(i).is_none() && self.under(i).is_some() {
+                self.fill(i);
+            }
+            // (Asked first: to write an absent one would give it a value of its own.)
+            if !matches!(self.items.get(i), Some(Some(crate::hir::Def::Fn(_)))) {
+                continue;
+            }
             if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
                 std::mem::forget(std::mem::take(&mut f.body.block.stmts));
                 std::mem::forget(f.body.block.value.take());
@@ -355,12 +452,9 @@ impl DefTable<Option<crate::hir::Def>> {
     /// from disk.
     pub(crate) fn mark_absent(&mut self, i: usize) {
         self.written(i);
-        match self.items.get_mut(i) {
-            Some(slot) => *slot = Some(crate::hir::Def::Absent),
-            // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the
-            // table was made with.
-            None => unsafe { self.items.set(i, Some(crate::hir::Def::Absent)) },
-        }
+        // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the table
+        // was made with.
+        unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
     }
 }
 
@@ -407,17 +501,60 @@ pub(crate) mod decoded {
             const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     }
 
+    /// The functions of this crate in the backtrace `bt`, innermost first, but this table's, as
+    /// `ownership::kept_closures::bodies`. A frame's line of its own says its file, and then its name has no
+    /// path; built without debug info (as CI builds) there is no such line, and the path is in the symbol,
+    /// with the crate's hash (`velt_sema[1f3a…]::ownership::…`). Windows has no symbols then.
+    fn sites_of(bt: &str) -> Vec<String> {
+        let mut sites: Vec<String> = vec![];
+        let mut function = String::new();
+        let mut lines = bt.lines().map(str::trim).peekable();
+        while let Some(l) = lines.next() {
+            if let Some((_, f)) = l.split_once(": ").filter(|_| !l.starts_with("at ")) {
+                function = without_hashes(f);
+            }
+            let site = match lines.peek().and_then(|l| l.strip_prefix("at ")) {
+                Some(at) => {
+                    let at = at.replace('\\', "/");
+                    let file = at.split_once("crates/velt_sema/src/").map(|(_, f)| f);
+                    (file.and_then(|f| f.split_once(".rs:")))
+                        .map(|(f, _)| format!("{}::{function}", f.replace('/', "::")))
+                }
+                None if l.starts_with("at ") => None,
+                None => {
+                    let path = function.trim_start_matches('<');
+                    path.strip_prefix("velt_sema::").map(str::to_string)
+                }
+            };
+            sites.extend(site.filter(|s| !s.contains("def_table::")));
+        }
+        sites
+    }
+
+    /// `text` without the parts `[…]` that hold only a hash in hexadecimal digits.
+    fn without_hashes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('[') {
+            let (before, from) = rest.split_at(at);
+            let digits = from[1..].bytes().take_while(u8::is_ascii_hexdigit).count();
+            let hash = digits > 0 && from[1 + digits..].starts_with(']');
+            out.push_str(before);
+            let end = if hash { digits + 2 } else { 1 };
+            out.push_str(if hash { "" } else { "[" });
+            rest = &from[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn trace<T>() {
         if !tracing() {
             return;
         }
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let mut frames = bt
-            .lines()
-            .map(str::trim)
-            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
-            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+        let sites = sites_of(&bt);
+        let mut frames = sites.iter().map(String::as_str);
         let key = format!(
             "{} | {} <- {}",
             std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),
@@ -451,6 +588,8 @@ impl<T> From<Vec<T>> for DefTable<T> {
             frozen_below: 0,
             thawed: Default::default(),
             kept: Default::default(),
+            under: None,
+            clone_entry: None,
         }
     }
 }
@@ -629,3 +768,7 @@ mod tests {
         assert!(take_violations().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "def_table_shared_tests.rs"]
+mod shared_tests;

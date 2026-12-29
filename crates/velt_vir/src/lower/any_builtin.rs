@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
     /// (velt_common `std_hooks::any_methods`) whose module the program loads.
     fn builtin_methods(&self, r: Receiver) -> Vec<(&'static str, DefId)> {
         methods(r)
-            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(&h.qualified())?)))
+            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(h.qualified())?)))
             .collect()
     }
 
@@ -62,8 +62,16 @@ impl FnLower<'_, '_> {
         // They share the elements they read, which an `Atomic` can't be (#5986).
         let atomics = matches!(self.cx.kind(ty), TyKind::Array(e) if self.cx.is_atomic(e));
         let keys = &self.cx.boxing.any_call_keys;
-        let methods: Vec<(&str, DefId)> = self
-            .builtin_methods(r)
+        // As for a typed call, a byte array's own methods win over the generic ones.
+        // Uint8Array is a class, so it never comes through this branch.
+        let mut available = self.builtin_methods(r);
+        let bytes = self.cx.types.is_byte_array(ty);
+        if bytes {
+            let own = self.builtin_methods(Receiver::Bytes);
+            available.retain(|(n, _)| !own.iter().any(|(m, _)| n == m));
+            available.extend(own);
+        }
+        let methods: Vec<(&str, DefId)> = available
             .into_iter()
             .filter(|_| !atomics)
             .filter(|(name, _)| keys.contains("") || keys.contains(*name))
@@ -92,6 +100,12 @@ impl FnLower<'_, '_> {
         };
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
         for &(name, def) in &methods {
+            // Only the generic array methods take the element type.
+            let targs = if bytes && self.cx.fn_def(def).generics == 0 {
+                &[][..]
+            } else {
+                &targs[..]
+            };
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
@@ -117,7 +131,7 @@ impl FnLower<'_, '_> {
             if let (TyKind::Array(e), Some(from)) = (self.cx.kind(ty), new_elements(name)) {
                 self.refuse_elements((argv, argc), from, e, out);
             }
-            self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
+            self.call_builtin(def, targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
         // `Object.prototype`'s, of an array, a string, a function and the rest too.
@@ -290,7 +304,9 @@ impl FnLower<'_, '_> {
     /// `this` for the standard library's method `def` on the value of type `ty` that `data`
     /// holds: a share when the method keeps it (passes it on as an `any`), else borrowed.
     fn builtin_this(&mut self, data: vir::Local, ty: TyId, def: DefId) -> Operand {
-        if self.cx.fn_def(def).params[0].mode != PassMode::Owned {
+        // (`invoke_ready` shares the object itself where the parameter's type is a class.)
+        let this = &self.cx.fn_def(def).params[0];
+        if this.mode != PassMode::Owned || self.cx.is_class(this.ty) {
             return self.any_this(data, ty);
         }
         let vp = self.any_value_place(data, ty);

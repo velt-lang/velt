@@ -44,7 +44,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    complete (`lower/deferred_versions.rs`; `VELT_LOWER_WHOLE=1` lowers every pass whole, for
    comparing). A function that was told "no" by an answer that is "yes" when the pass ends (std's
    uses, shaped records) is lowered again within it (`lower/late_answers.rs`), so that it costs no
-   pass. A module constant that nothing lowered reads, and whose making does nothing else, is left
+   pass. A debug build starts from the counted types its last one left, and a first build of a
+   program that uses an installed package from those of a program made up of its exports
+   ([packages compiled ahead](design/packages-ahead.md); `veltc`'s `driver/last_counted.rs`, `lower/boxing/seed/starter.rs`), so most lower the program once.
+   A module constant that nothing lowered reads, and whose making does nothing else, is left
    out with what only it calls (`lower/module_state/unread.rs`; `VELT_LOWER_ALL_SLOTS=1` keeps all,
    for comparing). `VELT_LOWER_PROFILE=1` prints each pass's time, what it found, and its slowest
    functions (their own time, with their size) to stderr.
@@ -287,6 +290,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
   first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
+- [Threads in WebAssembly](design/wasm-threads.md): a program on several Web Workers over one shared
+  memory.
 
 **Standard library and engines**
 
@@ -298,6 +303,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Standard library layout](design/std-layout.md): `velt/<area>` imports and the rules
   `std-lint` enforces.
 - [Standard library checked and loaded on demand](design/lazy-std.md).
+- [Packages compiled ahead](design/packages-ahead.md): what `velt install` has compiled in the
+  background, so that a first build finds the unit, the functions and the counted types.
 - [Call variants](design/call-variants.md): `@variant`, a call whose literal argument shows it
   needs less taking a plainer function (`fetch("http://…")` without the TLS client).
 - [Compiling std's Velt code once](design/std-object.md).

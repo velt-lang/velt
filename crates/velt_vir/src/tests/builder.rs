@@ -482,8 +482,9 @@ impl PB {
         let mut out = vec![];
         for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.fallback) {
             let name = h.qualified();
-            if modules.contains(&h.module()) && !defined.contains(&name) {
-                out.push(self.add_fn(FB::new(&name, self.t.unit).build(vec![])));
+            let has = |all: &[String], n: &str| all.iter().any(|x| x == n);
+            if has(&modules, h.module()) && !has(&defined, name) {
+                out.push(self.add_fn(FB::new(name, self.t.unit).build(vec![])));
             }
         }
         out
@@ -541,6 +542,7 @@ impl PB {
             impls: self.impls,
             anon_shapes: Default::default(),
             union_shapes: Default::default(),
+            union_templates: Default::default(),
             counted_objects: Vec::new(),
             assigned_objects: Default::default(),
             unset_fields: Default::default(),
@@ -567,6 +569,7 @@ impl PB {
             any_impl: None,
             array_methods_open: false,
             any_call_names: vec![],
+            std_noted: vec![],
             dyn_members: None,
             generator_throw: false,
             nothing_slots: false,
@@ -582,6 +585,7 @@ impl PB {
             function: None,
             unknown: None,
             throwing_ops: Default::default(),
+            tested_reads: Default::default(),
             super_calls: Default::default(),
             upcasts: Default::default(),
             upcast_impls: Default::default(),

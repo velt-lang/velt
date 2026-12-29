@@ -3,7 +3,7 @@
 //! a list has a method of its name. What gives everything there is of something says so:
 //! `all`, [`Whole::program`].
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::hash::Hash;
 
 use velt_common::{std_hooks::HookSet, Span};
@@ -183,6 +183,7 @@ questions! {
     tables {
         anon_shapes: Vec<(String, TyId, bool, bool)> => DefId,
         union_shapes: Vec<TyId> => DefId,
+        union_templates: u32 => DefId,
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
         closure_changes: DefId => (bool, Vec<(String, Span)>),

@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
 
@@ -97,6 +98,11 @@ pub(crate) struct ForReload {
     pub rounds_warned: bool,
     /// What the source rewrites and scans found; `None` unless the check keeps itself.
     pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// What the bodies go by of each module's source, of which an edited module may give others.
+    /// Empty unless the check keeps itself.
+    pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
+    /// The functions whose errors another body's check asked for (`Ctx::note_errors_asked`).
+    pub errors_asked: rustc_hash::FxHashSet<DefId>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -361,7 +367,9 @@ pub(crate) struct Signature {
 ///
 /// What they throw (`throws::srcs_now`) is asked only where they differ ([`same_signature`]): the
 /// answer may be an error union no code has yet, which would then come before those the passes
-/// after the bodies' check make, and take the first one's number.
+/// after the bodies' check make, and take the first one's number. And not of a function whose errors no
+/// body's check asked for (`ForReload::errors_asked`): the inference after the bodies finds them again,
+/// and a kept lowering compares what can throw.
 #[derive(Clone, Default)]
 pub(crate) struct Thrown(Vec<ThrowSrc>);
 
@@ -380,13 +388,17 @@ impl Eq for Thrown {}
 /// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
 pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
     let mut now = signature(cx, def);
+    let asked = cx.for_reload.errors_asked.contains(&def);
     let mut throws = |now: &mut Thrown, old: &Thrown| {
         if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
         {
             now.clone_from(old);
         }
     };
-    throws(&mut now.thrown, &old.thrown);
+    match asked {
+        true => throws(&mut now.thrown, &old.thrown),
+        false => now.thrown.clone_from(&old.thrown),
+    }
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
         throws(&mut a.3, &b.3);
     }
@@ -564,6 +576,10 @@ pub(crate) fn reanalyze(
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
+    debug_assert!(
+        cx.knows_classes(&assumed),
+        "ICE: a class with an added field left untold"
+    );
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
@@ -585,7 +601,10 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+    let left = crate::timings::pass("kept: unfinished", || {
+        crate::rounds::unfinished(&mut cx, &mut assumed)
+    });
+    if let Some(why) = left {
         return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
@@ -596,7 +615,9 @@ pub(crate) fn reanalyze(
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
-    let (program, diags) = crate::program::build_checked(cx, entry, generated);
+    let (program, diags) = crate::timings::pass("kept: program built", || {
+        crate::program::build_checked(cx, entry, generated, false)
+    });
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),

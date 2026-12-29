@@ -25,7 +25,7 @@ mod fn_flows;
 pub use fn_flows::closure_site_defs;
 mod fn_types;
 mod generator_sites;
-mod given_fns;
+pub(crate) mod given_fns;
 mod groups;
 mod held_generators;
 mod held_params;
@@ -69,7 +69,7 @@ mod walk;
 mod walk_tests;
 mod wrappers;
 mod written_args;
-pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
+pub(crate) use wrappers::{gives_wrappers, Found as WrapperSource, Wrapped, Wraps};
 mod written_params;
 
 use rustc_hash::FxHashSet;
@@ -222,11 +222,22 @@ fn def_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     }
 }
 
+impl Ctx<'_> {
+    /// Notes, in a check that keeps itself, that somebody goes by what `d`'s body throws: an edit of it
+    /// that throws another error may leave no body as it was (`crate::kept_reload::same_signature`).
+    pub(crate) fn note_errors_asked(&mut self, d: DefId) {
+        if self.body_records.is_some() {
+            self.for_reload.errors_asked.insert(d);
+        }
+    }
+}
+
 /// What `d`'s body throws (its body is checked on demand).
 fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     if !visited.fns.insert(d) {
         return None;
     }
+    cx.note_errors_asked(d);
     if let Some(decl) = cx.try_fn(d).and_then(|f| f.declared_throws) {
         return decl.ty;
     }

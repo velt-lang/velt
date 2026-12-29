@@ -32,7 +32,7 @@ use crate::tls::{stable_id, TlsCall, ASKED_WORD};
 use crate::vir::{BinOp, Local, Operand, Place, Rvalue, Ty};
 
 /// [`Cx::std_used`]'s name for a program that spawns a call of unknown code.
-const ASKS: &str = "spawnAsks";
+pub(in crate::lower) const ASKS: &str = "spawnAsks";
 
 /// What a function being lowered has to do with the question (module docs).
 #[derive(Default)]
@@ -169,7 +169,7 @@ impl FnLower<'_, '_> {
     /// function answered is left in [`Ask::answered`].
     pub(in crate::lower) fn ask_call(
         &mut self,
-        call: (Operand, Vec<Ty>, TyId, Option<TyId>),
+        call: (Operand, Vec<Ty>, TyId, crate::lower::callee::Gives),
         first: Operand,
         argv: Vec<Operand>,
         (args, spread): (&[hir::Expr], bool),
@@ -215,7 +215,7 @@ impl FnLower<'_, '_> {
         // The new task starts from the empty async context (context.rs).
         let context = self.cx.context_frame_ty().is_some();
         let here = context.then(|| self.context_swap(cint(0, Ty::U64)));
-        let v = self.park_call(open, first.clone(), throws.is_some(), |lw| {
+        let v = self.park_call(open, first.clone(), throws.throws.is_some(), |lw| {
             lw.call_entry_at((call.0, out.1, ret, throws), first, out.0)
         });
         if let Some(here) = here {

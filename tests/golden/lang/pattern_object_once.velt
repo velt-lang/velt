@@ -1,0 +1,47 @@
+// check: no leaks
+// A pattern takes its object once: a getter in it that puts another object in the variable or the field
+// changes nothing for the names after it. What Node prints.
+
+class C {
+  constructor(readonly n: number, public b: string) {}
+  get a(): number {
+    cur = new C(9, "new");
+    return this.n;
+  }
+}
+
+let cur = new C(1, "old");
+const { a, b } = cur;
+console.log(a, b, cur.b);
+
+class Holder {
+  held: C2 = new C2(this, 1, "old");
+}
+
+class C2 {
+  constructor(readonly by: Holder, readonly n: number, public b: string) {}
+  get a(): number {
+    this.by.held = new C2(this.by, 9, "new");
+    return this.n;
+  }
+}
+
+const h = new Holder();
+const { a: a2, b: b2 } = h.held;
+console.log(a2, b2, h.held.b);
+type R = { ok: true; data: string; meta: Meta } | { ok: false; data: null; meta: Meta };
+
+class Meta {
+  get seven(): number {
+    tagged = { ok: false, data: null, meta: new Meta() };
+    return 7;
+  }
+}
+
+let tagged: R = { ok: true, data: "abc", meta: new Meta() } as R;
+const { ok, meta: { seven }, data } = tagged;
+if (ok) {
+  console.log(data.length, seven);
+} else {
+  console.log("else", seven);
+}

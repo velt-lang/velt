@@ -440,7 +440,7 @@ impl FnLower<'_, '_> {
         self.switch_to(sym);
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_in];
-        if self.cx.std_hook_if_loaded(&hook.qualified()).is_none() {
+        if self.cx.std_hook_if_loaded(hook.qualified()).is_none() {
             self.ret_status(HAS_NO);
         } else {
             let this = self.any_this(data, ty);

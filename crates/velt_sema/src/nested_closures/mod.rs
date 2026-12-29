@@ -76,14 +76,18 @@ pub(crate) struct ClosureGroup {
 }
 
 /// The rewritten modules, or `None` when no function body declares a nested function.
-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
-    // Every body of every module is walked.
-    let done = crate::kept_scans::each("nested_closures", modules, |_, m| {
-        let nested = m.ast.items.iter().any(|i| {
-            let mut s = Scan::default();
-            s.item_bodies(i);
-            s.nested_fn
-        });
+pub(crate) fn rewrite(
+    modules: &[SourceModule],
+    looks: &crate::to_rewrite::Looks,
+) -> Option<Rewritten> {
+    let look = looks.of("look: nested_closures", modules);
+    let done = crate::kept_scans::each("nested_closures", modules, |i, m| {
+        let nested = look[i].nested_fn
+            && m.ast.items.iter().any(|i| {
+                let mut s = Scan::default();
+                s.item_bodies(i);
+                s.nested_fn
+            });
         nested.then(|| {
             let mut rw = Rw::default();
             let mut items = m.ast.items.clone();

@@ -12,6 +12,7 @@
 //! checks what `Mutex.with` callbacks let past the lock, and [`many`] (last) closures callable
 //! from several threads at once that would share one.
 
+pub(crate) mod again;
 mod boundary;
 pub(crate) mod by_program;
 mod cells;
@@ -36,6 +37,7 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+pub(crate) use soft::make_share;
 mod std_callers;
 mod validate;
 mod worklist;
@@ -57,10 +59,11 @@ pub(crate) use kept_closures::kept_closures;
 pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
+pub(crate) use local_async::dynamic_classes;
 pub(crate) use local_async::{
     app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
-    infer_local_async, record_changed_captures, subclasses_from, subclasses_now, Crossing,
-    ValueInstall, WholeProgram,
+    infer_local_async, literals_tell, record_changed_captures, subclasses_from, subclasses_now,
+    Crossing, ValueInstall, WholeProgram,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{

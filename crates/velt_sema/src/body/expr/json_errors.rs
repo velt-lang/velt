@@ -14,6 +14,7 @@ use crate::units::asked::Question;
 use velt_common::Span;
 use velt_syntax::{ast, visit};
 
+use super::proxy_field_errors::{GETTER_THROWS, OWN_GETTER_THROWS, OWN_JSON_THROWS};
 use crate::body::FnCx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
@@ -56,24 +57,25 @@ impl<'a> visit::Visit<'a> for MayThrow {
     }
 }
 
-/// The bits of `object_copies.trap_proxies` for [`FnCx::find_json_code`]'s answers, over those of
-/// the traps (`proxy_field_errors`): an own `toJSON` that may throw, a getter of an object that
-/// may, and one of an object or a class.
-const OWN_JSON_THROWS: u16 = 1 << 14;
-const OWN_GETTER_THROWS: u16 = 1 << 13;
-const GETTER_THROWS: u16 = 1 << 12;
-
 /// What the code gives objects that `JSON.stringify` runs and that may throw, as the bits above: a
 /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,
 /// or under the text `"toJSON"`), and a getter (in an object literal, or by
 /// `Object.defineProperty`).
-struct OwnCode {
-    found: u16,
+#[derive(Default)]
+pub(super) struct OwnCode {
+    pub(super) found: u16,
     /// A member read may throw too: there is a getter that throws (found by a first walk).
     reads: bool,
 }
 
 impl OwnCode {
+    pub(super) fn with_reads() -> OwnCode {
+        OwnCode {
+            found: 0,
+            reads: true,
+        }
+    }
+
     fn note(&mut self, bits: u16, throws: bool) {
         self.found |= u16::from(throws) * bits;
     }
@@ -175,20 +177,17 @@ impl<'a> visit::Visit<'a> for OwnCode {
 }
 
 impl FnCx<'_, '_> {
-    /// What [`OwnCode`] finds, looked for once per check with the program's traps
-    /// ([`Self::program_facts`]).
-    pub(super) fn find_json_code(&self) -> u16 {
-        let walk = |reads: bool| {
-            let mut find = OwnCode { found: 0, reads };
-            for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-                visit::walk_module(&m.ast, &mut find);
-            }
-            find.found
-        };
-        match walk(false) {
-            found if found & GETTER_THROWS != 0 => walk(true),
-            found => found,
+    /// What [`OwnCode`] finds over what the first walk `found` ([`Self::program_facts`]): where there
+    /// is a getter that throws, a member read may throw as well.
+    pub(super) fn find_json_code(&self, found: u16) -> u16 {
+        if !super::own_facts::Finds::read_too(found) {
+            return 0;
         }
+        let mut find = OwnCode::with_reads();
+        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+            visit::walk_module(&m.ast, &mut find);
+        }
+        find.found
     }
 
     /// A call at `span` that writes a value of `targs`' type as JSON, outside a `try` with a

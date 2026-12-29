@@ -27,6 +27,7 @@ use velt_syntax::ast;
 use self::cases::{Scrut, ScrutKind, Slot};
 use self::select::Sel;
 use super::narrow::Fact;
+use super::readonly_arrays::TESTED;
 use super::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, PatKind as P, StmtKind as S, TyId};
 
@@ -288,6 +289,7 @@ impl FnCx<'_, '_> {
                 t = self.unknown_values_join(l, t, u)?;
             }
         }
+        self.mark_local(l, TESTED);
         Some(Fact::Class(l, t))
     }
 

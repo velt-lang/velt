@@ -29,11 +29,15 @@ pub enum Kind {
 impl Kind {
     /// What `path` is now (symbolic links followed, as `Path::is_file` does).
     pub fn of(path: &Path) -> Kind {
-        match std::fs::metadata(path) {
-            Ok(m) if m.is_file() => Kind::File,
-            Ok(m) if m.is_dir() => Kind::Dir,
-            Ok(_) => Kind::Other,
-            Err(_) => Kind::Missing,
+        Self::of_metadata(std::fs::metadata(path).ok().as_ref())
+    }
+
+    pub(crate) fn of_metadata(meta: Option<&std::fs::Metadata>) -> Kind {
+        match meta {
+            Some(m) if m.is_file() => Kind::File,
+            Some(m) if m.is_dir() => Kind::Dir,
+            Some(_) => Kind::Other,
+            None => Kind::Missing,
         }
     }
 
@@ -85,6 +89,9 @@ pub struct Seen {
     /// Every path resolved ([`canonicalize`]), with the [`content_hash`] of where it led
     /// ([`resolved_hash`]).
     pub resolved: BTreeMap<OsString, String>,
+    /// Every directory whose files were all known by one print of their sizes and times
+    /// ([`note_tree`]).
+    pub trees: BTreeMap<OsString, String>,
 }
 
 thread_local! {
@@ -164,6 +171,9 @@ impl Seen {
         for (p, h) in other.resolved {
             self.resolved.entry(p).or_insert(h);
         }
+        for (p, h) in other.trees {
+            self.trees.entry(p).or_insert(h);
+        }
     }
 }
 
@@ -183,10 +193,14 @@ fn recording() -> bool {
 /// What `path` is, noted.
 pub fn kind(path: &Path) -> Kind {
     let kind = Kind::of(path);
+    note_kind(path, kind);
+    kind
+}
+
+pub(crate) fn note_kind(path: &Path, kind: Kind) {
     note(path, |seen, p| {
         seen.probed.entry(p).or_insert(kind);
     });
-    kind
 }
 
 /// `path.is_file()`, noted.
@@ -267,6 +281,14 @@ pub fn note_read(path: &Path, stat: Option<(u64, u128)>, hash: String) {
     note(path, |seen, p| {
         remember(&p, stat, &hash);
         seen.read.entry(p).or_insert(Read { stat, hash });
+    });
+}
+
+/// Note that what was made depends on all files below `dir`, whose names, sizes and times have the print
+/// `print`: one note in place of one for each file.
+pub fn note_tree(dir: &Path, print: &str) {
+    note(dir, |seen, dir| {
+        seen.trees.entry(dir).or_insert_with(|| print.to_string());
     });
 }
 
@@ -372,7 +394,11 @@ fn hash_names(mut names: Vec<(String, bool)>) -> String {
 
 /// Size and modification time (nanoseconds since 1970) of `path`.
 pub fn stat(path: &Path) -> Option<(u64, u128)> {
-    let meta = std::fs::metadata(path).ok()?;
+    stat_of(&std::fs::metadata(path).ok()?)
+}
+
+/// [`stat`], of a file's metadata.
+pub fn stat_of(meta: &std::fs::Metadata) -> Option<(u64, u128)> {
     let time = meta.modified().ok()?;
     let nanos = time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
     Some((meta.len(), nanos))

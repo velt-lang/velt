@@ -82,3 +82,13 @@ pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
     .map(|n| format!("\u{1}{n}"))
     .collect()
 }
+
+/// The names live code notes (`Program::std_noted`), sorted.
+pub(crate) fn all_noted(cx: &Ctx) -> Vec<String> {
+    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
+    let lives = walked.into_iter().chain([&cx.lazy.live]);
+    let mut noted: Vec<String> = lives.flat_map(|l| &l.std_noted).cloned().collect();
+    noted.sort_unstable();
+    noted.dedup();
+    noted
+}

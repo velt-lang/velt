@@ -67,17 +67,24 @@ impl Brands {
 
 /// The brands of `modules` (the program's own; std defines none), and the modules with each
 /// brand's field added to the type it is defined on (`None`: nothing to add).
-pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceModule>>) {
+pub(crate) fn rewrite(
+    modules: &[SourceModule],
+    looks: &crate::to_rewrite::Looks,
+) -> (Brands, Option<Vec<SourceModule>>) {
     let mut brands = Brands::default();
     // (type name, field, written type): the members to add.
     let mut adds: Vec<(String, ast::Ident, ast::TypeExpr)> = vec![];
     // (module, key) of each symbol member an asserted literal adds.
     let mut cast_keys: Vec<(usize, String)> = vec![];
     // Each module scanned on its own (`crate::kept_scans`), its findings appended in module order.
+    let look = looks.of("look: defined_props", modules);
     let own: Vec<(usize, &SourceModule)> = (modules.iter().enumerate())
         .filter(|(_, m)| !m.is_std)
         .collect();
-    let work: Vec<_> = own.iter().map(|&(i, m)| (i, m, ())).collect();
+    let found: Vec<(usize, &SourceModule)> = (own.iter().copied())
+        .filter(|&(i, _)| look[i].defined_prop)
+        .collect();
+    let work: Vec<_> = found.iter().map(|&(i, m)| (i, m, ())).collect();
     let scanned = crate::kept_scans::map("defined_props", &work, |&(i, m, ())| {
         let (mut brands, mut adds) = (Brands::default(), vec![]);
         let mut scan = Scan {
@@ -92,7 +99,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         let (strings, asserted) = (scan.strings, scan.asserted);
         (brands, adds, strings, asserted, module_consts(&m.ast))
     });
-    for ((i, _), scan) in own.iter().zip(scanned) {
+    for ((i, _), scan) in found.iter().zip(scanned) {
         let i = *i;
         let (found, added, strings, asserted, consts) = &*scan;
         brands.sites.extend_from_slice(&found.sites);
@@ -698,7 +705,7 @@ impl Ctx<'_> {
     /// Where a property with key name `key` is written directly (`{ [KEY]: v }`,
     /// `o[KEY] = v`), if anywhere.
     pub(crate) fn direct_write(&mut self, key: &str) -> Option<Span> {
-        if self.units_stage == crate::units::Stage::Std {
+        if self.makes_unit() {
             self.unit_sums.reads_direct_writes = true;
         }
         let direct = self.objects.brands.direct.clone();

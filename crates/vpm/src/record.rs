@@ -108,6 +108,12 @@ pub fn open(root: &Path, opts: OpenOptions, cli: &Cli) -> Result<Opened, String>
     })
 }
 
+/// The packages of the package rooted at `root` (absolute) as they were last installed; `None` when
+/// something of them changed or is gone. Writes and fetches nothing.
+pub fn installed(root: &Path, opts: OpenOptions) -> Result<Option<Opened>, String> {
+    Ok(read(root, opts, &Locations::from_env()?))
+}
+
 /// Has `cli` install the package rooted at `root` and write its record.
 fn install(root: &Path, opts: OpenOptions, cli: &Cli) -> Result<(), String> {
     let mut args: Vec<&OsStr> = vec!["install".as_ref()];

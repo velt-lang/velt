@@ -222,8 +222,11 @@ impl<'a> Visit<'a> for Inner<'_> {
 }
 
 /// [`crate::init_this::rewrite`], then [`rewrite`].
-pub(crate) fn after_initializers(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
-    let inits = crate::init_this::rewrite(modules);
+pub(crate) fn after_initializers(
+    modules: &[SourceModule],
+    looks: &crate::to_rewrite::Looks,
+) -> Option<Vec<SourceModule>> {
+    let inits = crate::init_this::rewrite(modules, looks);
     rewrite(inits.as_deref().unwrap_or(modules)).or(inits)
 }
 

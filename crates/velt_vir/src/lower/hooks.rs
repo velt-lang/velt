@@ -198,14 +198,14 @@ impl FnLower<'_, '_> {
         self.switch_to(called);
         let h = Operand::Const(Const::Bool(hint), Ty::Bool);
         let params = vec![Ty::Ptr, Ty::Ptr, Ty::Bool, Ty::Ptr];
-        let (err, at) = self.text_error_slot();
+        let (err, at) = self.text_error_slot(ty);
         let code = self.call_entry(f, vec![buf.clone(), obj, h, at], params, Ty::U8);
         let code = Operand::Copy(Place::local(self.copy_to_temp(code, Ty::U8)));
         let is = |lw: &mut Self, n| {
             let test = Rvalue::Binary(BinOp::Eq, code.clone(), cint(n, Ty::U8));
             lw.rvalue_temp(Ty::Bool, test)
         };
-        self.text_threw(err, |lw| is(lw, TEXT_THREW));
+        self.text_threw(ty, err, |lw| is(lw, TEXT_THREW));
         let wrote = is(self, TEXT_WRITTEN);
         self.branch(wrote, own, other);
         self.switch_to(own);
@@ -273,7 +273,7 @@ impl FnLower<'_, '_> {
         (hint, err): (Operand, Operand),
         ty: TyId,
     ) {
-        self.text_catching(err, cint(TEXT_THREW, Ty::U8), |lw| {
+        self.text_catching(ty, (err, cint(TEXT_THREW, Ty::U8)), |lw| {
             lw.obj_text(buf, obj, hint, ty);
         });
     }

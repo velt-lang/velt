@@ -77,6 +77,13 @@ export declare function dropMayDispose<T>(value: T): bool;
 export declare function fnCapturesNothing<F>(f: F): bool;
 
 /**
+ * For a function value: whether a call of one of its type may throw in this program. A constant,
+ * so what is kept for a caller's `catch` costs nothing where nothing is thrown.
+ */
+@intrinsic
+export declare function fnMayThrow<F>(f: F): bool;
+
+/**
  * For a field read `x.f`: whether the field is one a constructor may leave unset (it let `this`
  * escape before assigning it) and it holds nothing yet, where JavaScript reads `undefined`. A
  * constant `false` for every other field. The field is not read.

@@ -14,6 +14,9 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
+#[path = "plain_array_arg.rs"]
+mod plain_array_arg;
+
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
@@ -34,6 +37,7 @@ pub(super) enum Stabilize {
     Direct(super::replaceable::CalleeId),
     /// A quiet callee (quiet.rs): the same facts recorded, no shares.
     Facts,
+    IfView, // Quiet where the array it is given is no view: a view alone is shared.
     /// A runtime extern: plain borrows.
     No,
 }

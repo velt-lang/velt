@@ -440,7 +440,7 @@ fn run_from<'m>(
             return Some(Err(Box::new(((out, cx.diags), Default::default()))));
         }
         // std's unit binds no instance: the app's stage does (`crate::units`).
-        let generated = match cx.units_stage == crate::units::Stage::Std {
+        let generated = match cx.makes_unit() {
             true => Ok(Default::default()),
             false => timings::pass("generated::instances", || generated::instances(&mut cx)),
         };
@@ -617,7 +617,8 @@ fn give_up(
     Some((settled.as_ref()).map_or(s.clone(), |sets| s.with_settled(sets)))
 }
 
-fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
+/// What a check starts from, the editor's as well (`crate::ide`).
+pub(crate) fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
         false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),

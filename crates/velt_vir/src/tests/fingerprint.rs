@@ -622,7 +622,7 @@ fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key()
         f
     };
     let hook_fn = Function::new(
-        crate::mangle::mangle(&hook.qualified()),
+        crate::mangle::mangle(hook.qualified()),
         vec![],
         Ty::Unit,
         Linkage::Internal,

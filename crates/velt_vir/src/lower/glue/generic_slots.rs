@@ -40,7 +40,7 @@ pub(in crate::lower) type SlotKey = (DefId, Vec<TyId>, u32);
 impl Cx<'_> {
     /// The key of the lists of generic slot `key`: the instances of a generic function type whose
     /// method doesn't mention its arguments are one value (`Program::arg_free_generic_fns`).
-    fn slot_key(&self, key: SlotKey) -> SlotKey {
+    pub(in crate::lower) fn slot_key(&self, key: SlotKey) -> SlotKey {
         match self.hir.arg_free_generic_fns().contains(&key.0) {
             true => (key.0, vec![], key.2),
             false => key,
@@ -139,6 +139,7 @@ impl Cx<'_> {
                 self.func(Work::Thunk(ThunkKind::SelfThrows(e), *def, all))
             }
         };
+        self.note_iface_entry(key.clone(), margs, f, None);
         let data = &mut self.statics[id.0 as usize];
         let at = 8 * data.relocs.len();
         data.bytes.resize(data.bytes.len().max(at + 8), 0);

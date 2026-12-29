@@ -80,6 +80,26 @@ impl Dev {
         }
     }
 
+    /// End the supervisor alone, at once: it runs no code for it (SIGKILL, `TerminateProcess`).
+    #[allow(dead_code)]
+    pub fn kill_hard(&mut self) {
+        self.child.kill().expect("killed");
+        self.child.wait().expect("waited for");
+    }
+
+    /// End the supervisor alone, as its user does ([`stop`]).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn stop_only(&mut self) {
+        stop(&mut self.child);
+    }
+
+    /// The supervisor's process id.
+    #[allow(dead_code)]
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Send `signal` to the supervisor alone (as a process manager would).
     #[cfg(unix)]
     pub fn signal(&self, signal: i32) {
@@ -112,6 +132,48 @@ impl Dev {
             .unwrap_or_default()
             .split_whitespace()
             .filter_map(|p| p.parse().ok())
+            .collect()
+    }
+
+    /// The processes there are of this `velt dev` without itself: hosts, and what they started, also when
+    /// whoever started it has ended. (Linux: each has the name of the dev channel in its environment.
+    /// Windows: those of the test's job, without the console Windows gives `velt dev`.)
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn processes(&self) -> Vec<u32> {
+        let own = self.child.id();
+        #[cfg(windows)]
+        let all: Vec<u32> = self.job.programs().into_iter().map(|p| p.0).collect();
+        #[cfg(target_os = "linux")]
+        let all = {
+            let channel = format!("velt-dev-{own}-");
+            let of = |e: std::fs::DirEntry| e.file_name().to_string_lossy().parse::<u32>().ok();
+            let has = |pid: &u32| {
+                let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+                env.windows(channel.len()).any(|w| w == channel.as_bytes())
+            };
+            let entries = std::fs::read_dir("/proc").expect("/proc").flatten();
+            entries.filter_map(of).filter(has).collect::<Vec<_>>()
+        };
+        all.into_iter().filter(|&pid| pid != own).collect()
+    }
+
+    /// The names and command lines of [`Self::processes`], for a test that finds too many (Windows: of
+    /// everything in the job).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn described(&self) -> String {
+        #[cfg(windows)]
+        return self.job.described();
+        #[cfg(target_os = "linux")]
+        (self.processes().into_iter())
+            .map(|pid| {
+                let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+                format!(
+                    "{pid}: {}\n",
+                    String::from_utf8_lossy(&line).replace('\0', " ")
+                )
+            })
             .collect()
     }
 
@@ -188,6 +250,15 @@ impl Dev {
             .collect()
     }
 
+    /// The lines on standard output since `mark`.
+    #[allow(dead_code)]
+    pub fn stdout_since(&self, mark: Mark) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        (log.stdout[mark.stdout..].iter())
+            .map(|(_, l)| l.clone())
+            .collect()
+    }
+
     /// Wait for the stdout line `line` after `mark`.
     pub fn wait_stdout(&self, mark: Mark, line: &str) -> Result<(), String> {
         self.wait(|log| log.stdout[mark.stdout..].iter().any(|(_, l)| l == line))
@@ -209,6 +280,21 @@ impl Dev {
         })
         .map_err(|log| format!("the program printed no `{prefix}…`:\n{log}"))?;
         Ok(rest.unwrap_or_default())
+    }
+
+    /// Wait for a stdout line after `mark` with `text` in it; the latest such line.
+    #[allow(dead_code)]
+    pub fn stdout_line(&self, mark: Mark, text: &str) -> Result<String, String> {
+        let mut line = None;
+        self.wait(|log| {
+            let mut after = log.stdout[mark.stdout..].iter().rev();
+            line = after
+                .find(|(_, l)| l.contains(text))
+                .map(|(_, l)| l.clone());
+            line.is_some()
+        })
+        .map_err(|log| format!("no `{text}` on stdout:\n{log}"))?;
+        Ok(line.unwrap_or_default())
     }
 
     /// The port from the program's latest `listening on ...<port>` line.

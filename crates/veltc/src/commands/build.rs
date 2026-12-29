@@ -168,6 +168,7 @@ fn build_with_input(
     let mut sess = Session::new();
     sess.show_details = args.timings;
     sess.verbose = args.verbose;
+    sess.ends = !runs_here;
     let result = driver::build(&mut sess, &opts);
     report(&sess, args.verbose);
     let artifact = result.map_err(|e| failure_code(&e))?;
@@ -209,6 +210,7 @@ fn finish_executable(opts: &BuildOptions, artifact: &Artifact) -> Result<(), Str
 /// `velt_lldb.py` (`null` if missing). Exit codes are those of `velt build`.
 fn build_json(args: &BuildArgs) -> ExitCode {
     let mut sess = Session::new();
+    sess.ends = true;
     let checked = match &args.input {
         Some(file) => super::project::check_input_file(file),
         None => Ok(()),
@@ -267,9 +269,9 @@ fn warn_debug_runtime() {
 
 /// Print a session's diagnostics (and timings with `-v`) to stderr.
 pub fn report(sess: &Session, verbose: bool) {
-    eprint!("{}", reported(sess));
+    crate::style::write(reported(sess));
     if verbose {
-        eprint!("{}", sess.render_timings());
+        crate::style::write(sess.render_timings());
     }
 }
 
@@ -302,6 +304,9 @@ pub fn failure_code(err: &BuildError) -> ExitCode {
 /// package's entry, the backend, the CPU (`--cpu`, `$VELT_CPU`, the package's `build.cpu`) and
 /// the default output.
 pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
+    if let Some(target) = &args.target {
+        super::wasm::refuse_wasi_threads(target)?;
+    }
     let backend = match args.emit {
         // Printing IR needs neither clang nor a backend choice.
         Emit::Vir | Emit::Llvm => args.backend,

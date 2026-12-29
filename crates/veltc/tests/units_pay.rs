@@ -77,6 +77,8 @@ fn velt_counting(
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_UNITS_MORE_ROUNDS", more)
+        // Without std's prebuilt objects each program has the runtime's functions too.
+        .env("VELT_UNITS_FEW_FOR_BUILD", "600:610")
         .env("VELT_UNITS_SAY", "1");
     // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
     cmd.env("VELT_SHARE", dir.join("share"))
@@ -125,13 +127,13 @@ fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
     let rounds = format!("{LITTLE}{MORE}{}", rounds());
-    // Few of std's modules behind an import and a `catch`, but many of its functions, and many modules
-    // behind a name the text of a root file isn't asked for.
+    // Few of std's modules behind an import and a `catch`, but many of its functions: it goes on by the
+    // unit it was loaded for. And many modules behind a name the text of a root file isn't asked for.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
     for (name, text, first, then) in [
         ("rounds", rounds.as_str(), true, false),
-        ("little", little, false, true),
+        ("little", little, true, true),
         ("behind", BEHIND, true, true),
     ] {
         let main = format!("{name}.velt");
@@ -172,11 +174,8 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         // The last check's rounds are those of another program: whole once more, then not.
         ("no rounds", more.clone(), whole("rounds, more than")),
         ("no rounds noted", edited(&more), Ok(())),
-        (
-            "large",
-            large.clone(),
-            whole("no whole build or check before"),
-        ),
+        // The whole build before took few rounds.
+        ("large", large.clone(), Ok(())),
         ("large noted", edited(&large), Ok(())),
         ("small", more, Ok(())),
     ];
@@ -264,6 +263,12 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     assert_eq!(builds("edits.velt", &edits), by_unit);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // Its text says so, the unit is left less than what sends a program by it, and a whole build looks at
+    // more: it is built whole once at the most, and goes one way from then on.
+    let groups = "const m = \"a1 b22 c333\".match(/([a-z])(\\d+)/);\n\
+                  console.log(m?.[1] ?? \"none\", \"a1\".replace(/\\d+/g, \"#\"));\n";
+    let went = builds("groups.velt", &[groups; 6]);
+    assert_eq!(went[2..], [true; 4], "{went:?}");
     // All of a server's std, and hardly a function of it.
     let modules = "console.log(typeof fetch);\n";
     let first = |command: &str| {
@@ -280,6 +285,59 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let edits = [small, regex, regex, small, small, json];
     let by_unit = [false, true, true, false, false, false];
     assert_eq!(checks("edits.velt", &edits), by_unit);
+}
+
+/// A program nothing is known of goes on by the unit it was loaded for, however few modules of std it
+/// has: it is loaded once, and its first run tells the next, which way it goes from then on.
+#[test]
+fn a_first_run_goes_on_by_the_unit_it_was_loaded_for() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // A little of std in a text that lets expect more. (Without tasks: where std's executor isn't
+    // prebuilt, as here, one with them takes in all of its functions, whichever way it goes.)
+    let light =
+        "// Nothing here needs JSON.stringify.\nconst n = [1, 2].length;\nconsole.log(n);\n";
+    let light = ways(dir, "light.velt", "build", &[light; 5]);
+    assert_eq!(light, [true, false, false, false, false]);
+    // Much of it.
+    let order = golden("std/promise_combinators_order.velt");
+    assert_eq!(
+        self::ways(dir, "order.velt", "build", &[order.as_str(); 4]),
+        [true; 4]
+    );
+    let reads = "import { readFile } from \"velt/fs\";\n\
+                 console.log((await readFile(\"reads.velt\")).length > 0);\n";
+    for command in ["check", "build"] {
+        let ways = self::ways(dir, "reads.velt", command, &[reads; 4]);
+        assert_eq!(ways, [true; 4], "{command}");
+    }
+    let light =
+        "import { join } from \"velt/path\";\nawait sleep(1);\nconsole.log(join(\"a\", \"b\"));\n";
+    let ways = self::ways(dir, "import.velt", "check", &[light; 4]);
+    assert_eq!(ways, [true, false, false, false]);
+}
+
+/// A build finds the executor's own modules in a program that reads a file on the blocking pool,
+/// whole as by the unit, and none in one that prints: the next build goes by it.
+#[test]
+fn either_way_a_build_finds_the_executor_s_own_modules() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let build = |text: &str, by_unit: bool| {
+        std::fs::write(dir.join("main.velt"), text).unwrap();
+        let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
+        assert!(ok, "{said}");
+        assert_eq!(said.contains(LOADED), by_unit, "{said}");
+        said.contains("it has the executor's own modules")
+    };
+    // The first build of a large program is a whole one.
+    let large = "// a line of a large program\n".repeat(1600);
+    let reads = "import { readFile } from \"velt/fs\";\n\
+                 console.log((await readFile(\"main.velt\")).length > 0);\n";
+    assert!(build(&format!("{large}{reads}"), false));
+    assert!(build(&format!("{large}{reads}console.log(1);\n"), true));
+    // By what the build before it used once more.
+    assert!(!build("console.log(1);\n", true));
 }
 
 /// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.

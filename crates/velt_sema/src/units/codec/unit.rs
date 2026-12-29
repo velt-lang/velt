@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xcf";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xe8";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -79,6 +79,17 @@ macro_rules! unit_fields {
             ]
         }
 
+        /// A number for what each field a unit saves holds, but the definitions.
+        pub(crate) fn contents_of_all(cx: &Ctx) -> Vec<(&'static str, u64)> {
+            let mut out = vec![];
+            $(
+                if !matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks") {
+                    out.push((stringify!($p), content_of(&cx.$p)));
+                }
+            )*
+            out
+        }
+
         /// How many entries each list in the fields a unit saves holds, by its place; a flag, whose
         /// place ends in `?`, one when it is set.
         pub(crate) fn saved_lists(cx: &Ctx) -> Vec<(String, usize)> {
@@ -124,7 +135,8 @@ unit_fields! {
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
-        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, hidden_throws,
+        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, tested_reads,
+        hidden_throws,
         type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
@@ -139,7 +151,7 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
+        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known, rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
@@ -148,6 +160,8 @@ unit_fields! {
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         never_call_memo, open_unions,
         missing_hooks,
+        // Of the bodies checked in this check; a later one asks the unit's facts.
+        locks_held,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
@@ -175,7 +189,7 @@ unit_fields! {
         decorated_checked,
     ],
     memo: [
-        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        throwing_to_json, marked_aliases, wrapped_params, source_facts, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
@@ -304,6 +318,13 @@ mod fresh {
     impl Fresh for crate::infer::Matching {
         fn shape(&self) -> String {
             matches!(self, crate::infer::Matching::No).to_string()
+        }
+    }
+    /// Only a copy of a check that `velt dev` keeps asks for anything (`kept_rules::of`, a reload), and
+    /// no unit is made of one.
+    impl Fresh for crate::kept_rules::Asked<'_> {
+        fn shape(&self) -> String {
+            matches!(self, crate::kept_rules::Asked::Nothing).to_string()
         }
     }
     impl Fresh for crate::infer::MatchWalk {
@@ -708,4 +729,15 @@ super::enums! {
         1 => Slot(slot),
         2 => Ctor(ctor),
     }
+}
+
+/// A number for what `x` holds: that of its encoding.
+pub(crate) fn content_of<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.write(&w.frags);
+    h.finish()
 }

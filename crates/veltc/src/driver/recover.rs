@@ -84,7 +84,7 @@ fn check_recovering_once(
         // One with errors took its rounds as any other.
         let ended = matches!(checked, Ok(()) | Err(BuildError::Diagnostics));
         if let (Some(rounds), true) = (rounds, ended) {
-            rounds.note(opts, checked.is_ok());
+            rounds.note(sess, opts, checked.is_ok());
         }
         return Ok((loaded, checked, vec![]));
     }
@@ -113,6 +113,7 @@ fn check_recovering_once(
         check_only: scope.check_only,
         make_std_known: false,
         entry_world: false,
+        ends: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

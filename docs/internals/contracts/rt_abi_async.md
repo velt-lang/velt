@@ -578,8 +578,9 @@ A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, 
 
 No runtime has file functions: velt/fs is std code on every target. A native build calls
 std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
-files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
-pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
+files (std/fs/rt_files.velt) and directories (std/fs/rt_dirs.velt). Each async form is a job of
+the executor's blocking pool. On WebAssembly's one thread the job runs at once and gives its
+result at the task's next poll.
 
 Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
 std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on
@@ -1084,8 +1085,13 @@ per file it saw change and an empty line; the host
 builds the current sources while the program runs and answers `swapped <n>\n` (n functions
 swapped into the running program), `restart <reason>\n` (the program must restart to run the
 new version; nothing was changed) or `failed\n` (the build failed; the host printed the
-diagnostics), each followed by one line per source file the build read and an empty line. A
+diagnostics), each followed by one line per source file the build read and an empty line; after
+`failed` comes one line more, the diagnostics as `check --json` lists them. A
 closed channel means the other side has gone away.
+
+On macOS and Linux `VELT_DEV_SUPERVISOR` gives a host the supervisor's process id. The host takes it
+out of its environment before the program runs, and ends itself, with the program, once that process
+is no longer its parent. On Windows the supervisor's job object ends its programs.
 
 ### 13.4 Hosting JIT code in `velt`
 A JIT program calls no runtime function: `velt` holds no copy of the runtime. What it takes from

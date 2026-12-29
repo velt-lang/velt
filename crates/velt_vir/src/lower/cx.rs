@@ -8,6 +8,12 @@ pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// The functions that throw nothing whatever else the program has (can_throw/calm.rs), once asked
+    /// (`None` in it: none are known), and in a debug compiler what they are checked by.
+    pub(super) calm: Option<Option<Box<super::can_throw::Calm>>>,
+    pub(super) calm_checked: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// The function last asked about that isn't calm: whom the program is solved for.
+    pub(super) solved_for: Option<DefId>,
     /// The functions lowering found an error to leave that the answers said throw nothing, and
     /// those of the passes before, which the answers count (`FnLower::own_error`).
     pub(super) missed: std::collections::BTreeSet<DefId>,
@@ -112,6 +118,8 @@ pub(super) struct Cx<'h> {
     /// The pass may leave out what only the program needs once it can't be the last
     /// ([`Cx::sketches`]).
     pub(super) may_sketch: bool,
+    /// The pass started from what other programs count (boxing/seed/starter.rs).
+    pub(super) borrowed_start: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
     /// Who got an answer in this pass that turned since (late_answers.rs).
@@ -384,4 +392,6 @@ pub(super) struct Cx<'h> {
     pub(super) map_fields: u32,
     /// Whether calls get cleanup pads, and the last poll function's pad links (cleanup.rs).
     pub(super) unwinding: cleanup::Unwinding,
+    /// The functions in values and tables, with the forms of their callers (stored_forms.rs).
+    pub(super) forms: stored_forms::Forms,
 }

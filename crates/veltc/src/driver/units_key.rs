@@ -16,7 +16,9 @@ const SHIP: &str = "VELT_UNITS_SHIP";
 /// [`installed_identity`] in place of the compiler's, as an install may change the executable's time.
 /// Not asked with the build cache off, as no unit is then, nor by a check that makes a unit.
 fn shipped_dir() -> Option<PathBuf> {
-    if all_std::making() || all_std::units_dir().is_none() {
+    // One with packages is made over it, in the directory of units.
+    let base = velt_sema::units_over_wanted();
+    if all_std::making() && !base || all_std::units_dir().is_none() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
@@ -89,29 +91,42 @@ pub(super) fn units_std_key(
         return Some(key);
     }
     let std = loader::std_root()?;
-    let files = super::all_std::std_files_once(sess, &std).ok()?;
+    let listed = super::all_std::std_files_once(sess, &std).ok()?;
     // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash, and how many were read.
     let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
     // With the build cache off, every file is read and hashed, as std's snapshot is off then
     // too: an edit that keeps a file's size and time is not missed.
     let ship = std::env::var_os(SHIP).is_some();
-    let mut memo = match crate::build_cache::root() {
-        Some(_) if !ship => HashMemo::open(),
-        _ => HashMemo::in_dir(None),
-    };
+    let memos =
+        super::all_std::units_dir().filter(|_| !ship && crate::build_cache::root().is_some());
     let installed = installed_identity();
-    let mut h = Keys::new();
-    h.own.part(&match ship {
+    let own = match ship {
         true => installed.0,
         false => crate::build_cache::compiler_identity().0,
-    });
-    h.shipped.part(&installed.0);
+    };
     let conditions = loaded.state.conditions();
+    let imports = std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?;
+    let keys = (listed.print.as_ref().zip(memos.as_ref()))
+        .map(|(print, dir)| KeyMemo::of(dir, print, [&own, &installed.0], conditions, &imports));
+    if let Some((own, shipped)) = keys.as_ref().and_then(KeyMemo::keys) {
+        // What the hashes of each file would note (`HashMemo::hash`).
+        if let Some(print) = &listed.print {
+            vpm::probe::note_tree(&std, print);
+        }
+        if trace {
+            eprintln!("velt-units: key read 0 std files");
+        }
+        return Some(chosen(sess, own, shipped));
+    }
+    let mut memo = HashMemo::in_dir(memos);
+    let mut h = Keys::new();
+    h.own.part(&own);
+    h.shipped.part(&installed.0);
     h.part(&conditions.len().to_le_bytes());
     for condition in conditions {
         h.part(condition.as_bytes());
     }
-    for file in files {
+    for (file, _) in &listed.files {
         let rel = file
             .strip_prefix(&std)
             .ok()?
@@ -122,9 +137,9 @@ pub(super) fn units_std_key(
         // unit with each other file ([`HashMemo`]); a file neither has as it is on disk is read
         // and hashed the same way, so all give the same key.
         memo.list(&rel);
-        let hash = match loaded.state.std_file_hash_kept(&file) {
+        let hash = match loaded.state.std_file_hash_kept(file) {
             Some(hash) => hash,
-            None => memo.hash(&rel, &file)?,
+            None => memo.hash(&rel, file)?,
         };
         h.part(rel.as_bytes());
         h.part(hash.as_bytes());
@@ -133,12 +148,23 @@ pub(super) fn units_std_key(
         }
     }
     // The map says which file each `#name` is under these conditions; it is no module of `files`.
-    h.part(&std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?);
+    h.part(&imports);
     if trace {
         eprintln!("velt-units: key read {} std files", memo.read);
     }
     memo.save();
-    let (mut key, shipped) = h.finish();
+    let (own, shipped) = h.finish();
+    // Only where no file was changed while it was hashed.
+    if let Some(keys) = keys.filter(|_| super::all_std::std_print(&std) == listed.print) {
+        keys.keep(own, shipped);
+    }
+    Some(chosen(sess, own, shipped))
+}
+
+/// The key of the session: `own`, or `shipped` where the directory of units has none for `own` and the
+/// toolchain has one.
+fn chosen(sess: &mut Session, own: u64, shipped: u64) -> u64 {
+    let mut key = own;
     if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
         velt_sema::units_shipped(shipped, key, &dir);
         if velt_sema::units_std_modules(shipped).is_some() {
@@ -146,7 +172,79 @@ pub(super) fn units_std_key(
         }
     }
     sess.units_key = Some(key);
-    Some(key)
+    key
+}
+
+/// The keys of std by the print of its files ([`super::all_std::StdFiles::print`]), kept beside its unit
+/// (`VELT_UNITS_DISK/std-keys`): where no file's name, size or time is another, the keys are those of the
+/// last time, and none of the 2,000 files is asked for its hash. As sure as the memo of the hashes
+/// ([`HashMemo`]), which trusts the same size and time.
+struct KeyMemo {
+    path: PathBuf,
+    /// Of the print and all else the keys are of.
+    of: String,
+}
+
+/// Std for so many targets, by so many versions of the compiler, has its keys kept.
+const KEYS_KEPT: usize = 16;
+
+impl KeyMemo {
+    fn of(
+        dir: &Path,
+        print: &str,
+        compilers: [&[u8]; 2],
+        conditions: &[String],
+        imports: &[u8],
+    ) -> KeyMemo {
+        let mut h = velt_build_cache::KeyHasher::new();
+        h.part(print.as_bytes());
+        for part in compilers
+            .into_iter()
+            .chain(conditions.iter().map(|c| c.as_bytes()))
+        {
+            h.part(part);
+        }
+        h.part(imports);
+        KeyMemo {
+            path: dir.join("std-keys"),
+            of: h.finish().hex(),
+        }
+    }
+
+    /// Its lines: `<of> <own> <shipped>`, the newest last.
+    fn lines(&self) -> String {
+        std::fs::read_to_string(&self.path).unwrap_or_default()
+    }
+
+    fn keys(&self) -> Option<(u64, u64)> {
+        let text = self.lines();
+        let line = text.lines().find_map(|l| l.strip_prefix(&self.of))?;
+        let (own, shipped) = line.trim_start().split_once(' ')?;
+        // A line cut short has no end: a part of a key is another key.
+        let shipped = shipped.strip_suffix(" .")?;
+        Some((own.parse().ok()?, shipped.parse().ok()?))
+    }
+
+    /// Written to a file of its own first, then moved in place, as [`HashMemo::save`].
+    fn keep(&self, own: u64, shipped: u64) {
+        let text = self.lines();
+        let others: Vec<&str> = text.lines().filter(|l| !l.starts_with(&self.of)).collect();
+        let mut new: String = (others
+            .iter()
+            .skip(others.len().saturating_sub(KEYS_KEPT - 1)))
+        .map(|l| format!("{l}\n"))
+        .collect();
+        new.push_str(&format!("{} {own} {shipped} .\n", self.of));
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = self
+            .path
+            .with_extension(format!("{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, new).is_ok() && std::fs::rename(&tmp, &self.path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
 }
 
 /// The two keys of one std: for the directory of units, and for the toolchain's.
@@ -200,12 +298,7 @@ struct HashMemo {
 const HASH_MEMO: &str = "std-file-hashes";
 
 impl HashMemo {
-    /// The memo beside std's unit (`all_std::units_dir`).
-    fn open() -> HashMemo {
-        HashMemo::in_dir(super::all_std::units_dir())
-    }
-
-    /// The memo in directory `dir`; with none, one that keeps nothing.
+    /// The memo in directory `dir`, the one of std's unit (`all_std::units_dir`); with none, one that keeps nothing.
     fn in_dir(dir: Option<std::path::PathBuf>) -> HashMemo {
         let path = dir.map(|d| d.join(HASH_MEMO));
         let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());

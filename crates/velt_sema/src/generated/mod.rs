@@ -381,7 +381,7 @@ pub(crate) fn instances(cx: &mut Ctx) -> Result<bind::Bound, Demand> {
     // The units walk of a check by units follows a live generated function to its instances'
     // bodies (`lazy_std::live_units`), from the demand below to the program's build (the walk is
     // kept while the definitions stay the same), with std and the app in one context too.
-    if cx.units && cx.units_stage != crate::units::Stage::Std {
+    if cx.units && !cx.makes_unit() {
         cx.gen.binding.bound = bound.clone();
     }
     check_throws(cx, &bound);

@@ -78,6 +78,14 @@ export declare function anyMethodCalled(name: string): bool;
 @intrinsic
 export declare function anyIsList(value: any): bool;
 
+/** Whether the array held by `value` is a Buffer. */
+@intrinsic
+export declare function anyIsBuffer(value: any): bool;
+
+/** The Buffer `value` holds, without converting another array to a view of its elements. */
+@intrinsic
+export declare function anyBytes(value: any): u8[] | undefined;
+
 /**
  * Has the record `value` holds, which must be one (`instanceof Record`), a table of symbol keys? A
  * read of its field; `like`, any record, gives the layout.

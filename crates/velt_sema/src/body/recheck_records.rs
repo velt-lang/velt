@@ -22,6 +22,36 @@ pub(crate) struct BodyRecord {
     checked: Checked,
 }
 
+/// The records of a kept check's bodies, by what each is the body of. Copies of the context share
+/// those there were when it was kept ([`Records::share`]).
+#[derive(Clone, Default)]
+pub(crate) struct Records {
+    shared: std::rc::Rc<rustc_hash::FxHashMap<DefId, BodyRecord>>,
+    since: rustc_hash::FxHashMap<DefId, BodyRecord>,
+}
+
+impl Records {
+    pub(crate) fn get(&self, d: &DefId) -> Option<&BodyRecord> {
+        self.since.get(d).or_else(|| self.shared.get(d))
+    }
+
+    fn insert(&mut self, d: DefId, record: BodyRecord) {
+        self.since.insert(d, record);
+    }
+
+    /// Copies made from here on share the records there are.
+    pub(crate) fn share(&mut self) {
+        if self.since.is_empty() {
+            return;
+        }
+        let mut all = std::mem::take(&mut self.since);
+        for (d, r) in self.shared.iter() {
+            all.entry(*d).or_insert_with(|| r.clone());
+        }
+        self.shared = std::rc::Rc::new(all);
+    }
+}
+
 /// Records the bodies and constants in `node`, which is about to be written out into the lists of
 /// `cx`, when the context records bodies (`Ctx::body_records`).
 pub(super) fn record(cx: &mut Ctx, node: &Node) {
@@ -254,6 +284,17 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.generic_defaults.retain(|s, _| !inside(s));
     cx.delegate_closes.retain(|s, _| !inside(s));
     cx.super_calls.retain(|s| !inside(s));
+    cx.tested_reads.retain(|s| !inside(s));
+    cx.throwing_ops.retain(|s| !inside(s));
+    cx.hidden_throws.retain(|s| !inside(s));
+    cx.fn_sites.held_params.retain(|s| !inside(s));
+    cx.method_facts.forget(inside);
+    cx.iface_writes.array_reads.forget(inside);
+    // (Of these an entry left behind would refuse more than the program has, never less.)
+    cx.adapter_uses.retain(|(_, s)| !inside(s));
+    cx.c_thunks.retain(|(_, s)| !inside(s));
+    cx.any_thread_callbacks.retain(|(_, s)| !inside(s));
+    cx.native_callbacks.retain(|s| !inside(s));
     cx.catch_spans.retain(|s| !inside(s));
     cx.any_off_catches.retain(|s| !inside(s));
     for (def, r) in &records {

@@ -1,18 +1,24 @@
 //! What may throw in a body, outside a `try` whose `catch` takes it, and the functions the body
 //! makes values.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
-    LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
+    LocalDef, LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
+use super::super::any_eq::nothing_lit;
 use super::super::any_proxy::PRELUDE_PROXY;
+use super::super::async_fn::embedded_call;
 use super::super::frame_envs::children;
-use super::super::proxy_typed::own_slots;
+use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
-use super::types::{alike, viewable};
-use super::Source;
+use super::stored_lists::place;
+use super::traps::{handler_by_std, is_proxy_ctor, Makes};
+use super::types::viewable;
+use super::{record_views, texts, Closures, Source, Viewed};
+
+mod marks;
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
 /// views of: `None` for one at a type known only per instantiation.
@@ -52,7 +58,7 @@ pub(super) fn views(p: &Program) -> Views {
 }
 
 pub(super) struct Scan<'p, 'v> {
-    p: &'p Program,
+    pub(super) p: &'p Program,
     pub views: Option<&'v Views>,
     /// The types no proxy and no view stands in for (standing.rs).
     pub never_proxies: Option<&'v FxHashSet<DefId>>,
@@ -61,14 +67,25 @@ pub(super) struct Scan<'p, 'v> {
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
+    /// Does it ask for an accessor as a function (`Intrinsic::AnyAccessor`)?
+    pub asks_accessors: bool,
+    /// Is it a function of std whose assertions never fail, as it says that it throws nothing?
+    pub sure: bool,
+    /// Does it make a proxy, and one whose handler std writes ([`handler_by_std`])?
+    pub makes: Makes,
+    /// The constants that hold an object that is no array.
+    pub no_arrays: FxHashSet<LocalId>,
+    /// The body's variables, where it is a function's.
+    pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
-    /// The array types whose values may be views of a proxy (array_view.rs), in a program with
-    /// traps that may throw: what is done with one may run a trap.
-    pub arrays: Option<&'v [TyId]>,
-    /// The array types an `any` is converted to, and those of fields read, which a proxy's trap
-    /// answers with an `any`.
-    pub from_any: Vec<TyId>,
+    /// The array types whose values may be views (array_view.rs), in a program with traps that may
+    /// throw: what is done with one may run a trap.
+    pub arrays: Option<&'v Viewed>,
+    /// The closure a callee is known to hold, where that says what the call throws.
+    pub known: Option<Closures<'v>>,
+    /// The record types whose values may be views (record_views.rs); `None`: any may.
+    pub records: Option<&'v Viewed>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -83,6 +100,10 @@ pub(super) struct Scan<'p, 'v> {
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
+    /// The variables that hold a generator a call has just made, with its function.
+    pub(super) made_here: FxHashMap<LocalId, (DefId, Vec<TyId>)>,
+    /// The list literals that are only stored ([`Scan::stored`]), by their place.
+    pub(super) fresh: FxHashSet<usize>,
 }
 
 /// Is there a `finally` block in `b`, the body of a generator, that has something that may throw,
@@ -106,9 +127,15 @@ impl<'p> Scan<'p, '_> {
             never_proxies: None,
             traps: false,
             ctor: false,
+            asks_accessors: false,
+            sure: false,
+            makes: Makes::default(),
+            no_arrays: FxHashSet::default(),
+            locals: &[],
             loose_eq: None,
             arrays: None,
-            from_any: vec![],
+            known: None,
+            records: None,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -116,11 +143,13 @@ impl<'p> Scan<'p, '_> {
             raw: vec![],
             walked: None,
             caught: 0,
+            made_here: FxHashMap::default(),
+            fresh: FxHashSet::default(),
             finally_throws: false,
         }
     }
 
-    fn source(&mut self, s: Source) {
+    pub(super) fn source(&mut self, s: Source) {
         if self.caught == 0 && !self.found.contains(&s) {
             self.found.push(s);
         }
@@ -141,6 +170,10 @@ impl<'p> Scan<'p, '_> {
             (Callee::Def(d, _), _) if matches!(self.p.def(*d), Def::ExternFn(x) if x.is_async && x.host.is_none()) =>
                 {}
             (Callee::Intrinsic(I::Sleep | I::YieldNow | I::PromiseAt), _) => {}
+            // It rejects with what the generator throws, not with what others of a `bool` do.
+            (Callee::Intrinsic(I::AsyncGeneratorResume | I::AsyncGeneratorReturn), [g]) => {
+                self.generator(g);
+            }
             (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
                 E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().for_each(|p| self.awaited(p)),
                 _ => self.source(self.held(x.ty)),
@@ -168,7 +201,7 @@ impl<'p> Scan<'p, '_> {
         matches!(self.p.def(d), Def::Fn(f) if f.is_async && !f.is_generator)
     }
 
-    fn never(&self, t: TyId) -> bool {
+    pub(super) fn never(&self, t: TyId) -> bool {
         matches!(self.p.types.kind(t), TyKind::Never)
     }
 
@@ -196,8 +229,17 @@ impl<'p> Scan<'p, '_> {
     fn stmt(&mut self, s: &S) {
         match s {
             S::Let { init, .. } | S::Return(init) => {
+                if let (S::Let { local, .. }, Some(made)) =
+                    (s, init.as_ref().and_then(embedded_call))
+                {
+                    self.made_here.insert(*local, (made.0, made.1.to_vec()));
+                }
                 if let Some(e) = init {
+                    self.kept(e);
                     self.value(e);
+                    if let S::Let { local, .. } = s {
+                        self.declared(*local, e);
+                    }
                 }
             }
             S::LetPat { pat, init } => {
@@ -208,7 +250,9 @@ impl<'p> Scan<'p, '_> {
             S::Expr(e) => self.value(e),
             S::If { cond, then, els } => {
                 self.value(cond);
-                self.block(then);
+                if !self.known_false(cond) {
+                    self.block(then);
+                }
                 if let Some(b) = els {
                     self.block(b);
                 }
@@ -233,7 +277,7 @@ impl<'p> Scan<'p, '_> {
                     _ => self.apart(iter.ty, binding),
                 }
                 self.pattern(binding);
-                self.generator(iter.ty);
+                self.generator(iter);
                 self.value(iter);
                 self.block(body);
             }
@@ -273,11 +317,16 @@ impl<'p> Scan<'p, '_> {
     }
 
     pub(super) fn value(&mut self, e: &Expr) {
-        if self.p.throwing_ops.contains(&e.span) {
-            self.source(Source::Always);
+        // (velt_sema marks a field's read in a program that makes a proxy, whatever the type.)
+        let trapless = self.trapless(e) || self.wraps_read(e);
+        if self.p.throwing_ops.contains(&e.span) && !trapless {
+            let of = self.record_marked(e).unwrap_or(Source::Always);
+            self.source(of);
         }
-        if let Some(s) = self.viewed_array(e.ty) {
-            self.source(s);
+        if !self.fresh.remove(&place(e)) {
+            if let Some(s) = self.viewed_array(e.ty) {
+                self.source(s);
+            }
         }
         if let Some(w) = &mut self.walked {
             walk(self.p, w, e);
@@ -290,18 +339,31 @@ impl<'p> Scan<'p, '_> {
             }
             // (`this` in a constructor is a new object, no proxy.)
             E::Field { base, .. } => {
-                if !(self.ctor && matches!(base.kind, E::Local(LocalId(0), _))) {
+                let new = self.ctor && matches!(base.kind, E::Local(LocalId(0), _));
+                if !new && !trapless {
                     self.viewed(Some(base.ty));
                 }
-                self.converted(e.ty);
             }
             // A write a view may refuse (any_set_tested.rs).
             E::Assign { place, .. } if self.refused_write(place) => self.source(Source::Always),
+            E::Assign { place, value } => self.assigned(place, value),
+            E::AdtLit { fields, .. } | E::ArrayLit(fields) | E::Tuple(fields) => {
+                fields.iter().for_each(|x| self.stored(x));
+            }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
-            E::New { def, type_args, .. } => {
+            E::New {
+                def,
+                type_args,
+                args,
+            } => {
+                args.iter().for_each(|x| self.stored(x));
                 if let Def::Adt(a) = self.p.def(*def) {
                     if let Some(c) = a.ctor {
+                        // (Of a class of the program's that has none of its own too.)
+                        if matches!(self.p.def(c), Def::Fn(f) if is_proxy_ctor(&f.name)) {
+                            self.makes_proxy(args.first(), false);
+                        }
                         // An inherited one has the base's arguments: asked for any.
                         let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
                             |t| matches!(self.p.types.kind(t), TyKind::Adt(o, _) if o == def)));
@@ -339,59 +401,67 @@ impl<'p> Scan<'p, '_> {
         tested.iter().any(|(_, _, f)| Some(f.as_str()) == name)
     }
 
-    /// Does a `match` on a value of type `t` read the tag of the object it is a view of
-    /// (live_tags.rs)? A field of another object, which may be an accessor, or hold what is no tag.
-    fn asks_tag(&self, t: TyId) -> bool {
-        let types = &self.p.types;
-        let t = match types.kind(t) {
-            TyKind::Option(x, _) => *x,
-            _ => t,
-        };
-        !self.p.object_views.tested.is_empty()
-            && matches!(types.kind(t), TyKind::Adt(d, _)
-                if matches!(self.p.def(*d), Def::Enum(e) if e.is_union))
-    }
-
-    /// What an operation on a value of type `t` may run, if that may be an array that is a view of
-    /// a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
+    /// What an operation on a value of type `t` may run, if that may be an array or a tuple that is a
+    /// view of a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
     fn viewed_array(&self, t: TyId) -> Option<Source> {
-        let views = self.arrays.filter(|v| !v.is_empty())?;
+        let viewed = self.arrays?;
         let types = &self.p.types;
-        if !matches!(types.kind(t), TyKind::Array(_)) {
+        let list = matches!(types.kind(t), TyKind::Array(_) | TyKind::Tuple(_));
+        if !list || !viewed.may(self.p, types, t) {
             return None;
         }
-        if types.may_mention(t, Mentions::PARAM) {
-            return Some(Source::Viewed(t));
-        }
-        let generic = |v: &TyId| types.may_mention(*v, Mentions::PARAM);
-        let may = |v: &TyId| generic(v) && alike(self.p, types, *v, t, &mut vec![]);
-        (views.contains(&t) || views.iter().any(may)).then_some(Source::Getter)
+        Some(match types.kind(t) {
+            TyKind::Array(_) => Source::Viewed(t),
+            _ => Source::Getter,
+        })
     }
 
-    /// Notes the array types in `t`, what an `any` is converted to: also those a union's members
-    /// have (in the union's own type parameters, which may be anything).
-    fn converted(&mut self, t: TyId) {
-        let (mut open, mut seen) = (vec![t], vec![]);
-        while let Some(t) = open.pop() {
-            match self.p.types.kind(t) {
-                TyKind::Array(e) => {
-                    if !self.from_any.contains(&t) {
-                        self.from_any.push(t);
-                        open.push(*e);
-                    }
-                }
-                TyKind::Option(e, _) => open.push(*e),
-                TyKind::Adt(d, _) if !seen.contains(d) => {
-                    if let Def::Enum(e) = self.p.def(*d) {
-                        if e.is_union {
-                            seen.push(*d);
-                            open.extend(e.variants.iter().flat_map(|v| &v.payload));
-                        }
-                    }
-                }
-                _ => {}
+    /// Is `e` a read of a field or a call of a method that runs no trap ([`Scan::no_trap`])?
+    fn trapless(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::Field { base, index, .. } => self.no_trap(base.ty, *index),
+            E::Call { callee, args } => {
+                self.method_no_trap(callee, args) || self.says_itself(callee, args)
             }
+            _ => false,
         }
+    }
+
+    /// Does `e` only show what a read or a call within it, written at the same place, gives as
+    /// another type (`this.left` where it is known not to be `null`)? What velt_sema says of the place
+    /// is said of that one, which is visited next.
+    fn wraps_read(&self, e: &Expr) -> bool {
+        let (E::UnwrapSome(x, _)
+        | E::UnwrapVariant { expr: x, .. }
+        | E::ToDyn { expr: x, .. }
+        | E::WrapSome(x)
+        | E::Upcast(x)
+        | E::Downcast(x)
+        | E::Cast(x)) = &e.kind
+        else {
+            return false;
+        };
+        let read = matches!(&x.kind, E::Field { .. })
+            || matches!(&x.kind, E::Call { callee, args }
+                if self.method(callee, args).is_some() || self.says_itself(callee, args));
+        x.span == e.span && (read || self.wraps_read(x))
+    }
+
+    /// Does a read of field `index` of a value of type `t` run no trap whatever the program's proxies
+    /// do: one of a type none of them stands in for, or a private field, which no trap answers for
+    /// (`Cx::private_field`)?
+    fn no_trap(&self, t: TyId, index: u32) -> bool {
+        let TyKind::Adt(d, _) = self.p.types.kind(t) else {
+            return false;
+        };
+        let private = matches!(self.p.def(*d), Def::Adt(a)
+            if a.fields.get(index as usize).is_some_and(|f| private_name(a, f)));
+        private || self.stands_for_none(*d)
+    }
+
+    /// Is `d` a class or an object type that no proxy stands in for ([`Scan::never_proxies`])?
+    fn stands_for_none(&self, d: DefId) -> bool {
+        self.never_proxies.is_some_and(|n| n.contains(&d))
     }
 
     /// A pattern reads the value it takes apart, which may be a proxy.
@@ -399,17 +469,27 @@ impl<'p> Scan<'p, '_> {
         if self.p.throwing_ops.contains(&p.span) {
             self.source(Source::Always);
         }
+        if let (PatKind::Array { .. } | PatKind::Tuple(_), Some(s)) =
+            (&p.kind, self.viewed_array(p.ty))
+        {
+            self.source(s);
+        }
         match &p.kind {
             PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
                 ps.iter().for_each(|p| self.pattern(p));
             }
             PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
             PatKind::Adt { fields } => {
-                self.viewed(None);
-                for (_, p) in fields {
-                    self.converted(p.ty);
-                    self.pattern(p);
-                }
+                let adt = match self.p.types.kind(p.ty) {
+                    TyKind::Adt(d, _) => Some(*d),
+                    _ => None,
+                };
+                self.viewed(adt.map(|_| p.ty));
+                // (velt_sema marks the read of a field at the name it gives.)
+                let none = adt.is_some_and(|d| self.stands_for_none(d));
+                let names = |p: &Pat| matches!(p.kind, PatKind::Binding(..));
+                (fields.iter().filter(|(_, p)| !(none && names(p))))
+                    .for_each(|(_, p)| self.pattern(p));
             }
             PatKind::Some(p) => self.pattern(p),
             PatKind::Wildcard
@@ -423,7 +503,7 @@ impl<'p> Scan<'p, '_> {
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
         if let Some(TyKind::Adt(d, _)) = t.map(|t| self.p.types.kind(t)) {
-            if self.never_proxies.is_some_and(|n| n.contains(d)) {
+            if self.stands_for_none(*d) {
                 return;
             }
         }
@@ -440,7 +520,9 @@ impl<'p> Scan<'p, '_> {
         for (view, found) in self.views.into_iter().flatten() {
             let may = match (t, view) {
                 (Some(t), Some(v)) => viewable(self.p, &self.p.types, t, *v),
-                _ => true,
+                // (A view of any type: of an object, as a proxy is.)
+                (Some(t), None) => object(t),
+                (None, _) => true,
             };
             if may {
                 found.iter().for_each(|s| self.source(s.clone()));
@@ -448,17 +530,54 @@ impl<'p> Scan<'p, '_> {
         }
     }
 
+    /// The class and the receiver of the method that `callee` calls, if it does.
+    fn method<'e>(&self, callee: &Callee, args: &'e [Expr]) -> Option<(DefId, &'e Expr)> {
+        let own = match callee {
+            Callee::Virtual { .. } => true,
+            Callee::Def(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.self_ty.is_some()),
+            _ => false,
+        };
+        let of = args.first().filter(|_| own)?;
+        match self.p.types.kind(of.ty) {
+            TyKind::Adt(d, _) if matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Class) => {
+                Some((*d, of))
+            }
+            _ => None,
+        }
+    }
+
+    /// Does the call of a method read it past every trap: is its receiver of a class that no proxy
+    /// stands in for? (A `Record`'s own refuse for themselves.)
+    fn method_no_trap(&self, callee: &Callee, args: &[Expr]) -> bool {
+        let record =
+            |d: DefId| matches!(self.p.def(d), Def::Adt(a) if a.name.ends_with("::Record"));
+        self.method(callee, args)
+            .is_some_and(|(d, _)| !record(d) && self.stands_for_none(d))
+    }
+
     fn call(&mut self, callee: &Callee, args: &[Expr], ret: TyId) {
+        // A proxy's method is read by its trap first.
+        if let Some((_, of)) = self.method(callee, args) {
+            let private = matches!(callee, Callee::Def(d, _)
+                if matches!(self.p.def(*d), Def::Fn(f) if f.name.contains(".#")));
+            if !private && !(self.ctor && matches!(of.kind, E::Local(LocalId(0), _))) {
+                self.viewed(Some(of.ty));
+            }
+        }
         match callee {
             Callee::Def(d, targs) => {
-                // The call of an async function throws nothing: what it throws is its promise's.
+                self.arguments(self.p.def(*d), args);
                 if let Def::Fn(f) = self.p.def(*d) {
-                    // A generic function may give what it read of a field of its type parameter.
-                    if matches!(self.p.types.kind(f.ret), TyKind::Param(_)) {
-                        self.converted(ret);
+                    if handler_by_std(&f.name) {
+                        self.makes_proxy(args.first(), true);
+                    } else if is_proxy_ctor(&f.name) {
+                        // (Of a class of its own: after `this`.)
+                        self.makes_proxy(args.get(1), false);
                     }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
-                    let refuses = args.first().is_some_and(|a| self.refuses_text(a.ty, 0));
+                    let refuses = args
+                        .first()
+                        .is_some_and(|a| texts::refused(self.p, &self.p.types, a.ty));
                     if refuses
                         && f.name.starts_with("std/prelude/array_")
                         && f.name.ends_with(".join")
@@ -466,11 +585,16 @@ impl<'p> Scan<'p, '_> {
                         self.source(Source::Always);
                     }
                 }
-                if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {
+                // The call of an async function throws nothing, what it throws is its promise's; nor that
+                // of a generator function, whose errors come out of its generator's steps.
+                if matches!(self.p.def(*d), Def::Fn(_)) && !super::solve::quiet_call(self.p, *d) {
                     self.source(Source::Fn(*d, targs.clone()));
                 }
             }
-            Callee::Indirect(f) => self.called(f.ty),
+            Callee::Indirect(f) => match self.known.and_then(|k| k.callee(f)) {
+                Some(d) if !super::solve::quiet_call(self.p, d) => self.source(Source::Known(d)),
+                _ => self.called(f.ty),
+            },
             Callee::Virtual { slot } => {
                 let of = args.first().map(|r| self.p.types.kind(r.ty));
                 if let (Some(TyKind::Adt(d, _)), true) = (of, self.p.types.one_error.is_some()) {
@@ -494,29 +618,28 @@ impl<'p> Scan<'p, '_> {
                 _ => self.source(Source::Always),
             },
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
-            Callee::Intrinsic(I::Attempt) => {}
-            // A view's source may refuse it.
-            Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString)
-                if args.iter().any(|a| self.object(a.ty)) =>
-            {
-                match args.iter().any(|a| self.refuses_text(a.ty, 0)) {
-                    true => self.source(Source::Always),
-                    false => self.source(Source::Text),
-                }
+            // (`FnMayThrow` asks of a function, and calls none.)
+            Callee::Intrinsic(I::Attempt | I::FnMayThrow) => {}
+            Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString) => {
+                args.iter().for_each(|a| self.text(a.ty));
             }
             // Of a type parameter's object, which may be a record or an `any`, whose own access may
             // run an accessor or refuse.
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
             // A type assertion or a conversion that failed is a `TypeError`.
             Callee::Intrinsic(I::Panic)
-                if matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
+                if !self.sure
+                    && matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
                     if velt_sema::hir::failed_conversion(s).or(velt_sema::hir::failed_assertion(s)).is_some()) =>
             {
                 self.source(Source::Always);
             }
-            Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
-            Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
-                self.source(Source::Always);
+            Callee::Intrinsic(i @ (I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete)) => {
+                let of = args.first().map(|r| r.ty);
+                let throws = of.and_then(|t| record_views::source(self.p, self.records, *i, t));
+                if let Some(s) = throws {
+                    self.source(s);
+                }
             }
             Callee::Intrinsic(I::FnAddress | I::ExportedAddress | I::CFunctionOf) => {
                 for a in args {
@@ -526,6 +649,7 @@ impl<'p> Scan<'p, '_> {
                 }
             }
             Callee::Intrinsic(i) => {
+                self.asks_accessors |= matches!(i, I::AnyAccessor);
                 let of = match i {
                     I::SlotTake => Some(ret),
                     I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),
@@ -536,12 +660,17 @@ impl<'p> Scan<'p, '_> {
                     !own && matches!(self.p.types.kind(t), TyKind::FnPtr { .. })
                 }));
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
-                for a in args {
+                // (A function pushed to a list isn't called, and a generator shared runs no step.)
+                for a in args.iter().filter(|_| !quiet(*i)) {
                     self.called(a.ty);
-                    self.generator(a.ty);
+                    // (Nor does what makes a generator run a step of it.)
+                    if !matches!(i, I::GeneratorEmbed) {
+                        self.generator(a);
+                    }
                 }
-                if args.iter().any(|a| self.any(a.ty)) {
-                    self.converted(ret);
+                // (`x == null` compares no object with anything.)
+                if matches!(i, I::AnyLooseEq | I::LooseEq) && args.iter().any(nothing_lit) {
+                    return;
                 }
                 if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {
                     return self.source(Source::Fn(d, vec![]));
@@ -551,56 +680,37 @@ impl<'p> Scan<'p, '_> {
                     return;
                 }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
-                    self.source(Source::Always);
+                    // (Handed on, moved or compared as it is; only `object` asks what it is.)
+                    let moved = matches!(i, I::AnyTo) && self.any(ret) && !self.object(ret)
+                        || matches!(i, I::SlotTake | I::SlotPut | I::SlotStore | I::SlotTransfer)
+                        || matches!(i, I::SameValue);
+                    if !moved && !self.tested(*i, args) {
+                        self.source(Source::Always);
+                    }
                 }
             }
         }
     }
 
-    /// What steps a generator of type `t` throws its errors.
-    fn generator(&mut self, t: TyId) {
-        if let TyKind::Adt(d, args) = self.p.types.kind(t) {
-            if !args.get(1).is_some_and(|&e| !self.never(e)) {
-                return;
-            }
-            if super::is_generator(self.p, *d) {
-                self.source(Source::Value(t));
-            } else if matches!(self.p.def(*d), Def::Adt(a) if a.name.ends_with("AsyncGenerator")) {
-                self.source(Source::Always);
-            }
-        }
+    /// Is it the read of a variable that holds what a test before it found, as nothing assigns it?
+    fn tested(&self, i: I, args: &[Expr]) -> bool {
+        let [x] = args else { return false };
+        let read = match &x.kind {
+            E::Call {
+                callee: Callee::Intrinsic(I::Share),
+                args,
+            } => args.first(),
+            _ => Some(x),
+        };
+        let kept = |x: &Expr| {
+            matches!(x.kind, E::Local(l, _)
+                if self.locals.get(l.0 as usize).is_some_and(|l| !l.mutable && !l.boxed))
+        };
+        i == I::AnyTo && self.p.tested_reads.contains(&x.span) && read.is_some_and(kept)
     }
 
-    /// May the text of a value of type `t` be an object's?
     fn object(&self, t: TyId) -> bool {
-        !matches!(
-            self.p.types.kind(t),
-            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_)
-        )
-    }
-
-    /// Has a value of type `t` no text, or one of its parts: a symbol, or a record made by
-    /// `Object.create(null)`? A `TypeError` (template/symbol_text.rs, js_string.rs).
-    fn refuses_text(&self, t: TyId, depth: u32) -> bool {
-        if depth > 16 {
-            return false;
-        }
-        match self.p.types.kind(t) {
-            TyKind::Symbol => true,
-            TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => {
-                self.refuses_text(*x, depth + 1)
-            }
-            TyKind::Tuple(xs) => xs.iter().any(|&t| self.refuses_text(t, depth + 1)),
-            TyKind::Adt(d, xs) => match self.p.def(*d) {
-                Def::Enum(e) if e.is_union => {
-                    let mut parts = e.variants.iter().flat_map(|v| &v.payload).chain(xs);
-                    parts.any(|&t| self.refuses_text(t, depth + 1))
-                }
-                Def::Adt(a) => self.p.null_proto_records && a.name.ends_with("::Record"),
-                _ => false,
-            },
-            _ => false,
-        }
+        matches!(self.p.types.kind(t), TyKind::Dyn(d, _) if self.p.object == Some(*d))
     }
 
     fn any(&self, t: TyId) -> bool {
@@ -644,7 +754,7 @@ fn walk(p: &Program, w: &mut Walked, e: &Expr) {
 
 /// Is `i` one that throws nothing whatever its operands hold: that moves, shares, stores or prints a
 /// value, or tells what it is?
-fn quiet(i: I) -> bool {
+pub(super) fn quiet(i: I) -> bool {
     use I::*;
     matches!(
         i,

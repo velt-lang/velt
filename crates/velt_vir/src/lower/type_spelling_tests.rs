@@ -4,12 +4,12 @@
 use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, Def, TyId, TyKind};
 
 use super::parts_of;
 use crate::lower::whole::Whole;
 use crate::lower::Cx;
-use crate::tests::std_src::check_src;
+use crate::tests::std_src::{check_src, check_src_at};
 
 /// Compares types by what they hold, going around cycles: a pair being compared is assumed equal.
 struct Same<'a, 'h> {
@@ -143,8 +143,17 @@ fn written(dice: &mut Dice, depth: usize) -> String {
 
 /// The types of `src`, as lowering has them, with their spellings.
 fn spelled<R>(src: &str, use_them: impl FnOnce(&mut Cx, Vec<(TyId, String)>) -> R) -> R {
-    let hir = check_src(&format!("{src}function main() {{}}\n"));
-    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+    spelled_of(
+        &check_src(&format!("{src}function main() {{}}\n")),
+        use_them,
+    )
+}
+
+fn spelled_of<R>(
+    hir: &hir::Program,
+    use_them: impl FnOnce(&mut Cx, Vec<(TyId, String)>) -> R,
+) -> R {
+    let mut cx = Cx::new(Whole::new(hir), hir.types.clone(), Default::default());
     let mut all: Vec<TyId> = (0..hir.types.len() as u32)
         .map(TyId)
         .filter(|&t| !cx.mentions_params(t))
@@ -226,6 +235,134 @@ fn texts_that_ran_together_are_told_apart() {
         ] {
             assert!(texts.contains(&t), "{t} in {texts:#?}");
         }
+    });
+}
+
+/// A generic function type is an interface named by its text: an array of such functions was
+/// spelled as a function that gives an array.
+#[test]
+fn an_array_of_generic_functions_is_no_function_that_gives_an_array() {
+    let src = "type Id = <T>(x: T) => T;
+type Wrap = <T>(x: T) => T[];
+function f(a: Id[], b: Wrap, c: Id | string, d: { f: Id }): void {}
+";
+    check_pairs(src);
+    spelled(src, |_, all| {
+        let texts: Vec<&str> = all.iter().map(|(_, t)| t.as_str()).collect();
+        // Between them the digest of what the text leaves out.
+        for (start, end) in [("dyn (<T>(T) => T@", ")[]"), ("dyn (<T>(T) => T[]@", ")")] {
+            let one = |t: &&str| t.starts_with(start) && t.ends_with(end);
+            assert!(texts.iter().any(one), "{start}…{end} in {texts:#?}");
+        }
+    });
+}
+
+/// The text of a generic function type says nothing of what its type parameters extend.
+#[test]
+fn generic_functions_are_told_apart_by_what_their_type_parameters_extend() {
+    let src = "interface Named { name: string }
+type Kind<T> = T extends string ? number : T[];
+type Any = <T>(x: T) => T;
+type Obj = <T extends object>(x: T) => T;
+type Key = <T extends string | number>(x: T) => T;
+type Has = <T extends Named>(x: T) => T;
+type Pair = <T extends object, U extends T>(x: T, y: U) => T;
+type Loose = <T extends object, U>(x: T, y: U) => T;
+type Gives = <T>(x: T) => Kind<T>;
+type Holds = <T>(x: T, f: <U extends object>(y: U) => U) => T;
+type Keeps = <T>(x: T, f: <U>(y: U) => U) => T;
+function f(a: Any, b: Obj[], c: Key, d: Has, e: Pair, f: Loose, g: Gives, h: Holds, i: Keeps): void {}
+function g(a: Any | string, b: { f: Obj }, c: Map<string, Key>): void {}
+";
+    check_pairs(src);
+    let names = |src: &str| {
+        spelled(src, |_, all| {
+            let mut of: Vec<String> = (all.into_iter().map(|(_, t)| t))
+                .filter(|t| t.starts_with("dyn (<T") && t.ends_with(')'))
+                .collect();
+            of.sort();
+            of
+        })
+    };
+    let all = names(src);
+    assert_eq!(all.len(), 9, "{all:#?}");
+    // The same in a program that declares others before them.
+    let more = "type First<T> = T extends number ? string : T[];
+type Early = <T extends { n: number }>(x: T) => First<T>;
+function early(a: Early): void {}
+";
+    let with = names(&format!("{more}{src}"));
+    assert!(all.iter().all(|n| with.contains(n)), "{all:#?}\n{with:#?}");
+    assert_eq!(with.len(), 10, "{with:#?}");
+    // Each alone in a program: the digest it has beside the others.
+    // (The text has the letters the program wrote first: `<T>(x: T) => T` and `<U>(y: U) => U` are one
+    // type.)
+    let digests = |names: Vec<String>| {
+        let mut of: Vec<String> = (names.iter())
+            .map(|n| {
+                n.rsplit_once('@')
+                    .map_or(n.as_str(), |(_, d)| d)
+                    .to_string()
+            })
+            .collect();
+        of.sort();
+        of
+    };
+    let declared = src.split_once("function f(").unwrap().0;
+    let types = [
+        "Any", "Obj", "Key", "Has", "Pair", "Loose", "Gives", "Holds", "Keeps",
+    ];
+    let alone = (types.iter())
+        .flat_map(|t| names(&format!("{declared}function f(a: {t}): void {{}}\n")))
+        .collect();
+    assert_eq!(digests(alone), digests(all));
+}
+
+/// Two modules' helper types with one body are one type while deferred, known by the one the program
+/// meets first: the digest is the same whichever that is.
+#[test]
+fn a_digest_is_the_same_whichever_alias_comes_first() {
+    let (a, b) = (
+        "type A<T> = T extends string ? number : T[];\ntype F = <X>(x: X) => A<X>;\n",
+        "type B<U> = U extends string ? number : U[];\ntype G = <X>(x: X) => B<X>;\n",
+    );
+    let digest = |src: String| {
+        spelled(&src, |_, all| {
+            let mut of = all.into_iter().filter(|(_, t)| t.starts_with("dyn (<X"));
+            let one = of.next().expect("the function type").1;
+            assert!(of.next().is_none(), "one type");
+            one.rsplit_once('@').expect("a digest").1.to_string()
+        })
+    };
+    let first = digest(format!("{a}{b}function f(a: F, b: G): void {{}}\n"));
+    let then = digest(format!("{b}{a}function f(b: G, a: F): void {{}}\n"));
+    assert_eq!(first, then);
+}
+
+/// A module's path has any character its folder's name has: what is declared in one is no text for it.
+#[test]
+fn an_interface_is_its_module_s_whatever_the_folder_is_called() {
+    let dir = std::env::temp_dir().join(format!("velt-iface-names-{}", std::process::id()));
+    for of in ["dir A & more", "dir B (old)"] {
+        std::fs::create_dir_all(dir.join(of)).unwrap();
+        let item = "export interface Item { ping(): void }\n";
+        std::fs::write(dir.join(of).join("items.velt"), item).unwrap();
+    }
+    let src = "import { Item as A } from \"./dir A & more/items\";
+import { Item as B } from \"./dir B (old)/items\";
+type F = <T extends A>(x: T) => T;
+type G = <T extends B>(x: T) => T;
+function f(a: F, b: G): void {}
+function main() {}
+";
+    let (hir, _) = check_src_at(&dir.join("main.velt"), src, None);
+    let _ = std::fs::remove_dir_all(&dir);
+    spelled_of(&hir, |_, all| {
+        let of: Vec<&str> = (all.iter().map(|(_, t)| t.as_str()))
+            .filter(|t| t.starts_with("dyn (<T>(T) => T@"))
+            .collect();
+        assert_eq!(of.len(), 2, "{all:#?}");
+        assert_ne!(of[0], of[1]);
     });
 }
 

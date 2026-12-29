@@ -23,7 +23,32 @@ pub const LLVM_VERSION: &str = "22.1.8";
 
 /// This machine as zig names hosts (`aarch64-macos`); `None` on one zig has no release for.
 fn host() -> Option<&'static str> {
-    let host = match (std::env::consts::ARCH, std::env::consts::OS) {
+    host_of(machine(), std::env::consts::OS)
+}
+
+/// The processor of this machine. Not always the one `velt` was built for: an arm64 Windows runs the
+/// x86_64 `velt` under emulation, and an emulated zig there stood still at its start now and then
+/// (#7396). `packages/vpm/src/toolchain/zig.velt`, which puts zig where this looks, asks the same.
+#[cfg(windows)]
+fn machine() -> &'static str {
+    use windows_sys::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+    let (mut process, mut native) = (0, 0);
+    // SAFETY: this process's own handle, and two words of ours to fill.
+    let asked = unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, &mut native) };
+    if asked != 0 && native == IMAGE_FILE_MACHINE_ARM64 {
+        return "aarch64";
+    }
+    std::env::consts::ARCH
+}
+
+#[cfg(not(windows))]
+fn machine() -> &'static str {
+    std::env::consts::ARCH
+}
+
+fn host_of(arch: &str, os: &str) -> Option<&'static str> {
+    let host = match (arch, os) {
         ("aarch64", "macos") => "aarch64-macos",
         ("x86_64", "macos") => "x86_64-macos",
         ("x86_64", "linux") => "x86_64-linux",
@@ -150,6 +175,36 @@ fn check_version(path: PathBuf) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every machine but an arm64 Windows gets the zig of what `velt` was built for.
+    #[test]
+    fn a_machine_gets_the_zig_of_its_own_processor() {
+        for (arch, os, zig) in [
+            ("aarch64", "macos", "aarch64-macos"),
+            ("x86_64", "macos", "x86_64-macos"),
+            ("x86_64", "linux", "x86_64-linux"),
+            ("aarch64", "linux", "aarch64-linux"),
+            ("x86_64", "windows", "x86_64-windows"),
+            ("aarch64", "windows", "aarch64-windows"),
+        ] {
+            assert_eq!(host_of(arch, os), Some(zig));
+        }
+        assert_eq!(host_of("riscv64", "linux"), None);
+        if !cfg!(windows) || cfg!(target_arch = "aarch64") {
+            assert_eq!(machine(), std::env::consts::ARCH);
+        }
+        // What Windows says of the machine to every process of it, emulated or not.
+        #[cfg(windows)]
+        {
+            let key = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+            let out = std::process::Command::new("reg")
+                .args(["query", key, "/v", "PROCESSOR_ARCHITECTURE"])
+                .output()
+                .unwrap();
+            let arm = String::from_utf8_lossy(&out.stdout).contains("ARM64");
+            assert_eq!(machine() == "aarch64", arm, "{out:?}");
+        }
+    }
 
     #[test]
     fn build_targets_name_the_oldest_system_the_runtime_supports() {

@@ -230,7 +230,7 @@ impl FnCx<'_, '_> {
         let bool_ = self.cx.ty.bool_;
         let e = args[1];
         if e != self.cx.ty.never {
-            self.throw_src(ThrowSrc::Direct(e, span));
+            self.throw_by_value(e, span);
         }
         // Like a `yield`, it may throw what `throw()` passes in when it is in a `try` with a
         // `catch` (the inner generator did not catch it).

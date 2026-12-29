@@ -71,7 +71,8 @@ pub struct Analysis {
 /// being checked, `modules[root]` need not define `main`, and no HIR is built.
 ///
 /// With `load` (`crate::LoadFn`), the std modules the program's code needs but the program did not
-/// load are added as they are in `velt check`. Without, such a module stays out, as with a std root
+/// load are added as they are in `velt check`, and std's bodies nothing reaches aren't checked, so
+/// that no query answers in them, unless `modules[root]` is one of std's. Without, such a module stays out, as with a std root
 /// that lacks it: its hooks are not checked, and the program's own code is analysed as with them.
 /// `velt check`'s lint rules and `--ts-compat` call it so, on a program loaded with std on demand,
 /// since they read only the program's own code.
@@ -80,13 +81,14 @@ pub fn check_for_ide(
     root: usize,
     load: Option<&crate::LoadFn>,
 ) -> Analysis {
+    use velt_common::give_up;
+    let token = give_up::token();
     std::thread::scope(|s| {
+        let check = || check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET);
         let spawned = std::thread::Builder::new()
             .name("velt-sema-ide".into())
             .stack_size(crate::SEMA_STACK_BYTES)
-            .spawn_scoped(s, || {
-                check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET)
-            });
+            .spawn_scoped(s, move || give_up::go_on(token, check));
         match spawned {
             Ok(handle) => handle
                 .join()
@@ -114,6 +116,8 @@ fn check_on_current_thread(
         known: None,
         same: None,
     });
+    // `VELT_SEMA_TIMINGS`: as a check of a build says.
+    crate::timings::start();
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
         crate::class_views::check(m, |m| {
@@ -122,6 +126,7 @@ fn check_on_current_thread(
         })
     });
     analysis.late_refused = kept.take_late_refused();
+    crate::timings::finish();
     analysis
 }
 
@@ -133,50 +138,32 @@ fn analyze(
     loads: Option<crate::Loads>,
     stack_budget: usize,
 ) -> (Analysis, bool, crate::script_locals::Refused) {
-    let global_ns = crate::namespaces::global_namespaces(modules);
-    let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
-    let modules = flat.as_deref().unwrap_or(modules);
-    let lifted = crate::generic_arrows::lift(modules);
-    let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
-    let overloaded = crate::overloads::rewrite(modules);
-    let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
-    let inits = crate::enum_keys::rewrite(modules);
-    let modules = inits.as_deref().unwrap_or(modules);
-    let closures = crate::nested_closures::rewrite(modules);
-    let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+    // The program `velt check` checks.
+    let rewritten = crate::source_rewrites::of(modules, root, None);
+    let input = modules;
+    let modules = rewritten.modules(input);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let strict_catches = std::cell::Cell::new(false);
     let no_fn_keeps = std::cell::Cell::new(false);
     // The types of the class fields without one (`crate::field_inference`).
     let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
+    let begun = crate::timings::Rounds::default();
     let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
+        begun.start("round: editor");
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
         cx.held_borrows = held_borrows;
-        // Everything is checked. With a load callback, what is reached is still worked out, for
-        // one demand set with `velt check`.
+        // With a load callback std is checked as in `velt check`: the bodies that are reached, and
+        // nothing that lowering alone needs. Not where the document is one of std's own files,
+        // whose every body is checked.
         cx.lazy.on = loads.is_some() && cx.lazy.on;
-        cx.lazy.check_all = true;
+        cx.lazy.check_all = loads.is_none() || modules.get(root).is_some_and(|m| m.is_std);
+        cx.lazy.check_only = !cx.lazy.check_all;
         cx.loads = loads;
-        cx.global_namespaces = global_ns.clone();
-        cx.ns_private = ns_private.clone();
-        cx.diags.extend(ns_diags.iter().cloned());
-        if let Some(l) = &lifted {
-            cx.generic_arrow_fns = l.local_fns.clone();
-            cx.generic_arrow_all = l.all_fns.clone();
-            cx.unsafe_arrow_fns = l.unsafe_fns.clone();
-        }
-        if let Some(o) = &overloaded {
-            cx.has_overloads = true;
-            cx.overloaded_methods = o.found.methods.clone();
-        }
-        if let Some(c) = &closures {
-            cx.diags.extend(c.diags.iter().cloned());
-            cx.kept_nested = c.kept.clone();
-            cx.set_closure_groups(&c.groups);
-        }
+        rewritten.install(&mut cx, None);
+        rewritten.note_diags(&mut cx);
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
         crate::body::expr::catch_as_written::assume(&mut cx, strict_catches.get());
         crate::kept_consts::assume(&mut cx, no_fn_keeps.get());
@@ -186,13 +173,7 @@ fn analyze(
             crate::analyze_bodies(&mut cx);
             crate::global_this::drop_site_errors(&mut cx);
         }
-        if let Some(o) = &overloaded {
-            crate::overloads::report_misfits(
-                &mut cx.diags,
-                &o.found.sig_spans,
-                &o.found.generic_sigs,
-            );
-        }
+        rewritten.check_overloads(&mut cx);
         crate::std_load::report_added(&mut cx);
         cx
     };
@@ -205,7 +186,7 @@ fn analyze(
         }
     };
     // As in `crate::check_with`: the error types of function types written without `throws`.
-    let mut seeds = crate::throws::FnTypeSeeds::default();
+    let mut seeds = crate::rounds::first_seeds(false);
     let mut cx = new_cx(true, &seeds, false);
     if let Some(s) = cx.checked_again(!cx.diags.is_empty() && !cx.only_settled_errors()) {
         seeds = s;
@@ -228,11 +209,11 @@ fn analyze(
             break;
         } else if crate::kept_consts::retry(&cx, &mut no_keeps) {
             no_fn_keeps.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
@@ -257,6 +238,13 @@ fn analyze(
         }
     }
     let refused = crate::script_locals::refused(&cx, root);
+    if let Some(c) = &rewritten.copied {
+        let renamed = c.renamed.iter().cloned().collect();
+        crate::param_copies::source_names(&mut cx.diags, &renamed);
+    }
+    if rewritten.merged.is_some() {
+        snapshot::name_later_parts(&mut cx, rewritten.before_merge(input));
+    }
     (snapshot::build(cx), retried, refused)
 }
 
@@ -296,7 +284,10 @@ impl Analysis {
 
     /// The definition the name at `offset` of `file` denotes (a use or the declaration itself).
     pub fn def_at(&self, file: FileId, offset: u32) -> Option<DefRef> {
-        innermost(self.refs.iter(), file, offset).cloned()
+        // Not the function the parser makes of a script's statements, whose name is empty and stands
+        // where the first of them begins, perhaps with a name.
+        let written = self.refs.iter().filter(|(s, _)| s.lo < s.hi);
+        innermost(written, file, offset).cloned()
     }
 
     /// The definition the name whose span is exactly `span` denotes (a use or the declaration
@@ -390,7 +381,7 @@ impl Analysis {
     pub fn members_of_type_at(&self, file: FileId, offset: u32) -> Vec<(String, DefRef, String)> {
         if let Some(d) = self.def_at(file, offset) {
             if d.kind.is_type() {
-                return self.members.statics(self, &d);
+                return written_members(self.members.statics(self, &d));
             }
         }
         match self.type_id_at(file, offset) {
@@ -439,6 +430,12 @@ impl Analysis {
         self.effects.get(&def.span)?.mutation.as_ref()
     }
 
+    /// Every name in `file` that denotes something, and what.
+    pub fn names_in(&self, file: FileId) -> impl Iterator<Item = (Span, &DefRef)> {
+        let here = self.refs.iter().filter(move |(s, _)| s.file == file);
+        here.map(|(s, d)| (*s, d))
+    }
+
     /// Every span naming `def` (its declaration included), in source order.
     pub fn references(&self, def: &DefRef) -> Vec<Span> {
         let mut spans: Vec<Span> = self
@@ -454,9 +451,13 @@ impl Analysis {
 }
 
 /// `members` without those a symbol constant names (`property_order::SYMBOL_KEY_PREFIX`): they
-/// are written with the constant (`o[KEY]`), which a member list cannot name.
+/// are written with the constant (`o[KEY]`), which a member list cannot name. Nor the signatures of an
+/// overloaded method, which is listed itself.
 fn written_members(mut members: Vec<(String, DefRef, String)>) -> Vec<(String, DefRef, String)> {
-    members.retain(|(name, ..)| !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX));
+    members.retain(|(name, ..)| {
+        !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX)
+            && crate::overloads::sig_of(name).is_none()
+    });
     members
 }
 

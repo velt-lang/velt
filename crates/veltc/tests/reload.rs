@@ -19,8 +19,10 @@
 //! (ignored) times save → first new response.
 
 mod no_window;
+mod reload_ahead;
 #[path = "reload_support/bench.rs"]
 mod reload_bench;
+mod reload_handed;
 mod reload_support;
 mod test_dir;
 
@@ -627,62 +629,6 @@ async function main() {
         bound.is_ok(),
         "port {port} still held after velt dev stopped: {bound:?}"
     );
-}
-
-/// After a restart, the next reload starts a spare host beside the running one (Linux): a
-/// failed build's diagnostics appear once, and the spare is killed when the running host fails
-/// the build or swaps the change in.
-#[cfg(target_os = "linux")]
-#[test]
-fn spare_host_is_discarded() {
-    let dir = TestDir::new();
-    let case = root().join("tests/reload/hello_server/1");
-    apply(&case, dir.path());
-    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
-    let write = |text: String| save(&dir.path().join("main.velt"), text);
-    let dev = Dev::start(dir.path(), &[]);
-    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
-    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
-    // `main` changed: a restart, so the next reload gets a spare.
-    let mark = dev.mark();
-    write(main.replace("1000000000", "1000000001"));
-    ok(dev.wait_stderr(mark, "velt dev: restarted"));
-    let one_program = |what: &str| {
-        // A hang guard: the spare is gone at once, but a loaded machine may take its time.
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while dev.children().len() != 1 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(
-            dev.children().len(),
-            1,
-            "{what}: the spare host is still running"
-        );
-    };
-    one_program("after the restart");
-    // A failed build: one diagnostic, and the spare is gone.
-    let mark = dev.mark();
-    write(
-        main.replace("1000000000", "1000000001")
-            .replace("new Response(", "Response.txt("),
-    );
-    ok(dev.wait_stderr(mark, "velt dev: build failed"));
-    std::thread::sleep(Duration::from_millis(300));
-    let errors = dev.stderr_since(mark);
-    let count = errors
-        .iter()
-        .filter(|l| l.contains("is not a static method"))
-        .count();
-    assert_eq!(count, 1, "{errors:?}");
-    one_program("after the failed build");
-    // A body edit swaps (still with a spare: the last finished reload restarted); the spare
-    // is killed.
-    let mark = dev.mark();
-    write(main.replace("1000000000", "1000000001").replace("v1", "v2"));
-    ok(dev.wait_stderr(mark, "velt dev: hot-swapped"));
-    one_program("after the swap");
-    let port = dev.port().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(get(port, "/"), Ok("v2".to_string()));
 }
 
 /// A host that crashes while it takes a change is reported as such, not as an ordinary reload,

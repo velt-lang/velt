@@ -42,6 +42,8 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
+    /// What the next start of `velt dev` on the program begins with.
+    start: Option<super::CountedSeed>,
     /// The files each function's code has places of.
     places: Places,
     /// The interfaces of `hir`, when known ([`Self::with_interfaces`]).
@@ -117,7 +119,8 @@ impl KeptLowering {
         // SAFETY: the context lives in the `KeptLowering` that owns `program`, and is dropped
         // first; the box keeps the program's address.
         let hir: &'static hir::Program = unsafe { &*(program.as_ref() as *const hir::Program) };
-        let (mut p, diags, seed, cx) = super::lower_program_kept(hir, opts, true, true);
+        let lower = |opts: &LowerOptions| super::lower_program_kept(hir, opts, true, true);
+        let (mut p, diags, seeds, cx) = crate::from_start(opts, lower, |done| done.1.is_empty());
         if !diags.is_empty() {
             return Err(diags);
         }
@@ -125,6 +128,8 @@ impl KeptLowering {
         let mut cx = cx.map(Box::new);
         let mut places = Places::default();
         if let Some(cx) = cx.as_mut() {
+            // What an edit is compared with ([`Cx::relower`]).
+            cx.check_can_throw();
             let n = cx.funcs.len();
             for (i, f) in cx.take_bodies(0..n) {
                 places.insert(i, &f);
@@ -133,16 +138,22 @@ impl KeptLowering {
                 p.funcs[i as usize].locs = f.locs;
             }
         }
-        let seed = seed.unwrap_or_default();
+        let seed = seeds.version.unwrap_or_default();
         let kept = KeptLowering {
             cx,
             hir: Some(program),
             seed: seed.clone(),
+            start: seeds.start,
             places,
             interfaces: None,
             replaced: None,
         };
         Ok((p, seed, kept))
+    }
+
+    /// What the program's next start begins with. `None` where that is nothing, or is taken.
+    pub fn take_start(&mut self) -> Option<super::CountedSeed> {
+        self.start.take()
     }
 
     /// Gives it the interfaces of its program (`Summary::of`), for the next splice to compare with.
@@ -268,7 +279,8 @@ impl KeptLowering {
             had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
         });
         let holds = self.places.of(files);
-        match cx.relower(files, (&again, &moved), &holds, literals) {
+        let old = self.replaced.as_deref();
+        match cx.relower(files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
@@ -368,12 +380,13 @@ impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
     /// tables). `again`: the definitions whose code may be another ([`reread::others`]), and the
-    /// numbers that are other functions' now ([`reread::moved`]).
+    /// numbers that are other functions' now ([`reread::moved`]), of what they were in `old`, the
+    /// program before.
     /// `literals`: only values of literals changed.
     fn relower(
         &mut self,
         files: &[FileId],
-        (again, moved): (&[DefId], &[DefId]),
+        (old, again, moved): (Option<&hir::Program>, &[DefId], &[DefId]),
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
@@ -388,16 +401,37 @@ impl Cx<'_> {
                 "the edit gives the number of a function made after the bodies to `{name}`"
             ));
         }
-        if let Some(before) = self.can_throw.take() {
+        let constants = |cx: &Self| -> Vec<DefId> {
+            let known = cx.known_calls.iter();
+            known.flat_map(|k| k.of_constants()).collect()
+        };
+        let mut shared: FxHashSet<DefId> = constants(self).into_iter().collect();
+        let between = super::record::between();
+        let was = self.read_before(old, again, between);
+        self.calls_again(again)?;
+        shared.extend(constants(self));
+        if literals {
+            // No value of one that may be another says what throws (velt_sema `kept_literals.rs`).
+            self.check_can_throw();
+        } else if self.reads_as_before((old, was), again, between) {
+            // (A closure's answers are asked for again: one another function makes now has its number.)
+            let known = self.can_throw.clone();
+            (self.instances_throw)
+                .retain(|(d, _), _| !known.as_ref().is_some_and(|c| c.knows_closure(*d)));
+            self.check_can_throw();
+        } else if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
-            let between = super::record::between();
+            self.calm = None;
             let now = self.can_throw(between);
-            if let Some(of) = before.other_answers(&now, self.hir.program(between)) {
+            if let Some(of) = before.other_answers(&now, self.hir.program(between), again, &shared)
+            {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed
             // keeps its answer, and so its signature.)
             (self.instances_throw).retain(|(d, _), _| !now.knows_closure(*d));
+        } else if let Some(of) = self.calm_still(between) {
+            return Err(format!("the edit changes what can throw ({of})"));
         }
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {

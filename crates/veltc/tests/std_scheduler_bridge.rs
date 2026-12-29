@@ -72,7 +72,10 @@ fn run(dir: &Path, exe: &Path) -> (i32, String) {
 
 /// The std seams, by a part of the mangled names of their module's functions: a std build that
 /// uses one has them, so a test can tell the std path ran rather than the runtime's.
-const FS: &str = "P2fsP9rt__sched";
+// The native fs module only re-exports these operations. Check the three implementations.
+const FS_FILES: &str = "P2fsP9rt__files";
+const FS_DIRS: &str = "P2fsP8rt__dirs";
+const FS_PATHS: &str = "P2fsP9rt__paths";
 const STDIN: &str = "P7processP9rt__sched";
 const DNS: &str = "P3dnsP9rt__sched";
 const UDP: &str = "P3udpP10udp__sched";
@@ -221,7 +224,7 @@ async function main() {
 }
 "#,
         "right 64\nentries 64 64\nmissing file throws\ngone true\n",
-        &[FS, POOL],
+        &[FS_FILES, FS_DIRS, FS_PATHS, POOL],
     );
 }
 

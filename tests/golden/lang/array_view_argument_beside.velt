@@ -1,0 +1,29 @@
+// A large value lent out of an array beside another array that the function pushes onto, or that is a view
+// whose trap changes what the value lies in.
+type Big = [f64, f64, f64, f64, f64, f64];
+
+function grown(xs: f64[], big: readonly [f64, f64, f64, f64, f64, f64]): f64 {
+  for (let i = 0; i < 100; i += 1) {
+    xs.push(1.5);
+  }
+  return big[0] + big[5];
+}
+
+function read(xs: readonly f64[], big: readonly [f64, f64, f64, f64, f64, f64]): f64 {
+  return xs[0] + big[0] + big[5];
+}
+
+let bigs: Big[] = [[1, 2, 3, 4, 5, 6]];
+const own: f64[] = [];
+console.log(grown(own, bigs[0]), own.length);
+
+const trapped: any = new Proxy([4, 5], {
+  get(t: any, k: string | symbol): any {
+    for (let i = 0; i < 100; i += 1) {
+      bigs.push([7, 7, 7, 7, 7, 7]);
+    }
+    bigs = [];
+    return Reflect.get(t, k);
+  },
+});
+console.log(read(trapped as f64[], bigs[0]), bigs.length);

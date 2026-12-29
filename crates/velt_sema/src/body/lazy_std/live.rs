@@ -26,12 +26,10 @@
 //! (the one the goldens run), or `VELT_LIVE_CHECK=1`, also gives the set to lowering
 //! (`hir::Program::live`), which asserts that each function it builds, and each constant or module
 //! slot it reads, is in it (`Cx::assert_live`): what is checked and built but not live could have
-//! a construct no hook was demanded for. One thing a release compiler doesn't walk: the forwarders
-//! [`live_defs`] names.
+//! a construct no hook was demanded for. A release compiler walks no forwarders ([`live_defs`]).
 //!
 //! The constructs of `hook_demand::Construct` are evaluated on live code with the operand's
-//! type. A construct present demands the integer hooks, all of them
-//! ([`constructs::demanded_for`]), and they are live.
+//! type; one present makes all the integer hooks live ([`constructs::demanded_for`]).
 
 mod codec;
 
@@ -48,7 +46,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
+pub(crate) use own_json::{all_noted, program_notes, OWN_JSON_MODULE};
 pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
 
@@ -65,10 +63,15 @@ pub(crate) struct Live {
     todo: Vec<DefId>,
     /// The types met in live code.
     types: FxHashSet<TyId>,
+    /// Those of the program's code found to hold no symbol ([`std_uses::joins_symbols`]), and no value
+    /// of a type that says too little ([`std_uses::note_thrown`]).
+    without_symbol: FxHashSet<TyId>,
+    told: FxHashSet<TyId>,
     /// The classes and structs met in live code.
     adts: FxHashSet<DefId>,
-    /// Per class or struct: all its methods and constructors (made when first needed).
-    methods: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// Per class or struct: all its methods and constructors, of how many definitions (made when
+    /// first needed, more added as there are).
+    methods: Option<(FxHashMap<DefId, Vec<DefId>>, usize)>,
     /// Every method of a live class is live, not only those live with it ([`class_methods`]:
     /// a member of an `any` is read).
     all_methods: bool,
@@ -368,8 +371,8 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
         if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
-        cx.demand_std(&h.module());
-        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
+        cx.demand_std(h.module());
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(h.qualified()) {
             marked = true;
             mark(cx, d);
         }
@@ -420,7 +423,9 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
-            if std::mem::take(&mut w.asserts) || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+            if std::mem::take(&mut w.asserts)
+                || std_uses::joins_symbols(cx, d, &w, (targs, prints))
+                || std_uses::has_bare_records(cx, d)
             {
                 std_uses::live_type_error(cx, &mut w);
             }
@@ -432,7 +437,7 @@ fn walk_set(cx: &mut Ctx) {
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
-            std_uses::note_thrown(cx, d, &mut w.std_noted);
+            std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
                 cx,
@@ -489,6 +494,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
+    dynamic::compared_bytes(cx, &w.conversions);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
             let holds = super::holds_string_record_once(cx, t);
@@ -581,10 +587,12 @@ pub(crate) fn finish(cx: &mut Ctx) {
 /// The implementations and gated roots that the live classes, interfaces and kinds open, when
 /// those changed since the last time.
 fn open(cx: &mut Ctx) {
-    if cx.lazy.live.kinds & DYNAMIC != 0 {
+    // Including an `any` found too late in an earlier round.
+    if cx.lazy.live.kinds & DYNAMIC != 0 || cx.lazy.live.present & Construct::Dynamic.bit() != 0 {
         dynamic::dynamic_classes(cx);
     }
     dynamic::held_members(cx);
+    dynamic::generic_bytes(cx);
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
     let now = (
@@ -687,6 +695,10 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
                     throws,
                     ..
                 } if one == Some(*throws) => todo.extend(params.iter().chain([ret])),
+                // So does every iterator and generator type, of what its steps throw.
+                TyKind::Adt(d, args) | TyKind::Dyn(d, args) => {
+                    todo.extend(cx.ty.table.args_but_errors(*d, args.clone()))
+                }
                 k => todo.extend(crate::types::contents(k)),
             }
             if cx.lazy.live.makes_proxies {
@@ -730,7 +742,10 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{mark_hooks, never_made, note_facts, note_new_facts, walk_again};
+pub(crate) use std_uses::{
+    enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts, note_new_facts,
+    walk_again,
+};
 
 #[path = "live_changes.rs"]
 mod changes;
@@ -743,7 +758,7 @@ mod defs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
 #[path = "live_extra_keys.rs"]
-mod extra_keys;
+pub(crate) mod extra_keys;
 #[path = "live_guards.rs"]
 mod guards;
 #[path = "live_impls.rs"]
@@ -751,7 +766,7 @@ mod impls;
 #[path = "live_kept.rs"]
 pub(crate) mod kept;
 pub(crate) use again::{mark_live, reach_again};
-pub(crate) use class_methods::by_owner as methods_by_owner;
+pub(crate) use class_methods::{by_owner as methods_by_owner, no_any_live};
 pub(crate) use defs::live_defs;
 pub(super) use defs::{fn_module, loaded_for};
 #[path = "live_methods.rs"]

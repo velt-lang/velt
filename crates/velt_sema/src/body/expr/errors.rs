@@ -344,7 +344,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn throw_check(&mut self, check: ThrowCheck) {
         let one = self.cx.ty.table.one_error;
         let all = one.is_some() && check.observed == one;
-        let std = self.cx.units_stage == crate::units::Stage::Std && !all;
+        let std = self.cx.makes_unit() && !all;
         if let Some(d) = self.body_def.filter(|_| std) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))

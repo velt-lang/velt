@@ -62,7 +62,7 @@ struct Generic<'a> {
 
 /// What the program's source has of functions and of other names for them.
 #[derive(Default)]
-struct Found<'a> {
+pub(crate) struct Found<'a> {
     generics: Vec<Generic<'a>>,
     /// `const other = name`, `{ other: name }`, `import { name as other }`.
     aliases: Vec<(&'a str, &'a str)>,
@@ -308,9 +308,15 @@ impl<'a> Visit<'a> for Found<'a> {
 }
 
 impl Wrapped {
+    /// How many parameters are marked.
+    #[cfg(test)]
+    pub(crate) fn marked(&self) -> usize {
+        self.marked.len()
+    }
+
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
-    fn of(found: Found, std: FxHashSet<FileId>) -> Self {
+    pub(crate) fn of(found: Found, std: FxHashSet<FileId>) -> Self {
         // What a name being one of a wrapper's makes one: the functions that name it, and its other
         // names. Each is looked at once, so a chain of functions costs its length.
         let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
@@ -372,12 +378,7 @@ impl Ctx<'_> {
         if let Some(found) = &self.wrapped_params {
             return found.clone();
         }
-        let mut found = Found::default();
-        for m in self.modules.iter().filter(|m| !m.is_std) {
-            visit::walk_module(&m.ast, &mut found);
-        }
-        let std = self.modules.iter().filter(|m| m.is_std).map(|m| m.file);
-        let found = Rc::new(Wrapped::of(found, std.collect()));
+        let found = self.source_facts().wrapped;
         self.wrapped_params = Some(found.clone());
         found
     }

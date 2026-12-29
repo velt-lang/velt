@@ -52,3 +52,25 @@ fn a_view_that_may_be_a_proxys_throws() {
     let (_, passes) = ignoring_errors_of("no function", || lower_src(&src));
     assert_eq!(passes, 0);
 }
+
+/// A view's helper can't hand an error on: it stands in where its hook throws nothing for the element's
+/// type, however many errors all functions share and whatever a proxy that is no list throws.
+#[test]
+fn the_helper_of_a_view_goes_by_its_element() {
+    let nums = |proxy: &str| {
+        let v = lower_src(&SRC.replace("PROXY", proxy));
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with("_V4nums"));
+        let of = |c: &&String| c.starts_with("_Gview");
+        super::frozen_uncaught::calls(&v, f.expect("no `nums`"))
+            .iter()
+            .filter(of)
+            .count()
+    };
+    let object = "const o: any = new Proxy({ a: 1 }, { get(o: any, k: any): any { throw new RangeError(\"trap\"); } });
+try { console.log(o.a); } catch (e) { console.log((e as Error).message); }
+";
+    assert!(nums("") > 0);
+    assert_eq!(nums(object), nums(""));
+    // (One of a list may be behind a list of numbers too.)
+    assert_eq!(nums(PROXY), 0);
+}

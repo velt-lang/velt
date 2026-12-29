@@ -64,14 +64,34 @@ pub(super) fn whole_again(
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
-/// asked for compiles std with the program. A source generator's host is built apart, as a check by
-/// units builds it.
+/// asked for compiles std with the program.
 pub(super) fn load(
     sess: &mut Session,
     opts: &BuildOptions,
+    dest: VirFor,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto(opts.release)) {
+    if sess.generator_build {
+        // The executable host always brings the generator protocol, even when its short
+        // root has none of the signs of a large build in `units_pay`. Use a prepared unit
+        // directly, with the usual whole-program fallback. Never make one inside a check.
+        // Std's own virtual host is an extra std module the unit doesn't contain. The
+        // JIT host and the separate worlds that make prebuilt objects stay whole too.
+        if dest == VirFor::Link
+            && all_std::auto(opts.release)
+            && opts
+                .input
+                .parent()
+                .zip(velt_loader::std_root())
+                .is_some_and(|(dir, std)| !velt_loader::in_std(dir, &std))
+        {
+            // `check_generator_host` must see every call in the VIR to check purity.
+            scope.prebuilt = false;
+            *scope = all_std::auto_units(scope.clone());
+        }
+        return super::load_stage(sess, opts, scope);
+    }
+    if !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {
@@ -102,8 +122,8 @@ pub(super) fn load_check(
 
 /// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
 /// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's
-/// text tells it of most programs before ([`units_pay::loads_for_unit`]), and only one guessed
-/// wrong is loaded twice.
+/// text tells it of most programs before ([`units_pay::loads_for_unit`]). One that nothing is known of
+/// goes on by the unit it was loaded for: loading it again costs more than the unit can.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -146,15 +166,16 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
+    let for_unit = units_pay::loads_for_unit(opts, scope, &note);
     let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
         let mut note = note.clone();
         // What a check's note tells of rounds is of one unit, whose key only a load tells.
-        if units_pay::asks_rounds(scope, &note, loaded) {
+        if units_pay::asks_rounds(scope, &note, loaded, for_unit) {
             note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
         }
-        units_pay::pays(sess, scope, &note, loaded)
+        units_pay::pays(sess, scope, &note, loaded, for_unit)
     };
-    if units_pay::loads_for_unit(opts, scope, &note) {
+    if for_unit {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);

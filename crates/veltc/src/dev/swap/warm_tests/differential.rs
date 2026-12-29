@@ -57,16 +57,22 @@ pub(super) fn write(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// The files of `dir` (not its subdirectories), by name, the root `main.velt` first.
+/// The source files of `dir` and of the packages in it, by their path there, the root `main.velt`
+/// first.
 pub(super) fn sources(dir: &Path) -> Vec<(String, String)> {
-    let mut files: Vec<(String, String)> = (std::fs::read_dir(dir).expect("a directory"))
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().to_string();
-            Some((name, std::fs::read_to_string(&p).ok()?))
-        })
-        .collect();
+    let (mut files, mut dirs) = (vec![], vec![dir.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).expect("a directory") {
+            let p = p.expect("an entry").path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "velt") {
+                let name = p.strip_prefix(dir).expect("in it").to_string_lossy();
+                let text = std::fs::read_to_string(&p).expect("a source file");
+                files.push((name.replace('\\', "/"), text));
+            }
+        }
+    }
     files.sort_by_key(|(name, _)| (name != "main.velt", name.clone()));
     files
 }
@@ -114,11 +120,14 @@ impl Differential {
             let again = cold_build();
             (sess, built) = (again.0, again.1?);
         }
-        let Some(kept) = sess.kept.take() else {
+        let Some(mut kept) = sess.kept.take() else {
             eprintln!("no check kept: {}", files[0].1.lines().next().unwrap_or(""));
             return None;
         };
         let last = sess.debug_kept.take().map(|k| (built, k));
+        // What the dev loop does before it waits for a save: a reload then has a copy and the
+        // passes' answers.
+        driver::between_saves(Some(&mut kept), None, &Default::default());
         Some(Differential {
             base: Snapshot::of_build(&sess, &opts.input),
             cold_files: driver::copy_files(&sess.sm),
@@ -205,7 +214,9 @@ impl Differential {
         let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
         std::thread::scope(|s| {
             (std::thread::Builder::new().stack_size(256 << 10))
-                .spawn_scoped(s, || driver::between_saves(kept, lowering))
+                .spawn_scoped(s, || {
+                    driver::between_saves(kept, lowering, &Default::default())
+                })
                 .expect("a thread")
                 .join()
                 .expect("no panic");

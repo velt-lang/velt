@@ -191,6 +191,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::LooseEq
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
+        | I::AnyIsBuffer
         | I::AnyIsList
         | I::AnyRecordSymbols
         | I::AnySymbolField
@@ -204,6 +205,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

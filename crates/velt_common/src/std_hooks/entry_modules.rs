@@ -24,6 +24,7 @@ pub const ENTRY_MODULES: &[&str] = &[
     "std/fs/fd/guards",
     "std/fs/path_arg",
     "std/fs/whole/pseudo_path",
+    "std/fs/whole/ready",
     "std/lang/array/range",
     "std/lang/bytes/copy_args",
     "std/lang/bytes/encodings",

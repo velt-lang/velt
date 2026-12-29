@@ -382,6 +382,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if f.state != BodyState::Unchecked {
         return;
     }
+    velt_common::stop::here();
     let Some(src) = f.source.get() else {
         cx.fn_info_mut(def).state = BodyState::Done;
         return;
@@ -494,6 +495,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
 }
 
 fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    velt_common::give_up::point();
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();

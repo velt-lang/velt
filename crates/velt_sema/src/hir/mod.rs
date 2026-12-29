@@ -50,7 +50,7 @@ mod stmt;
 mod table;
 mod ty_op;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use velt_common::Span;
 
@@ -175,14 +175,14 @@ pub struct Program {
     /// Interface implementations (M2): which concrete type implements which interface, with
     /// the method defs in `InterfaceDef::methods` order (defaults already substituted).
     pub impls: Vec<ImplDef>,
-    /// The anonymous object def of each concrete shape (per field, in order: name, type,
-    /// `optional`, `presence`) that lowering sees: no type parameters, and none replaced by a
-    /// twin before lowering (readonly erasure). Lowering maps every instance of a generic
-    /// anonymous def onto these, so one shape is one type (velt_vir `Cx::canon`).
+    /// Concrete anonymous objects after readonly erasure, by ordered fields (name, type,
+    /// optional, presence). Lowering maps generic instances to these defs (`Cx::canon`).
     pub anon_shapes: HashMap<Vec<(String, TyId, bool, bool)>, DefId>,
-    /// The concrete union def of each member list after readonly erasure (deduplicated, sorted
-    /// by type id), for generic unions and unions erasure made alike (velt_vir `Cx::canon`).
+    /// Concrete unions after readonly erasure, by distinct members sorted by type id.
     pub union_shapes: HashMap<Vec<TyId>, DefId>,
+    /// Plain generic unions (`T | U`, etc.) by arity. Lowering can give an instance
+    /// with disjoint primitive members the same tags as a written union.
+    pub union_templates: HashMap<u32, DefId>,
     /// Object types lowering counts from its first pass (hir_encodings.md "Sharing").
     pub counted_objects: Vec<TyId>,
     /// The object types (`Def::Adt`) some field of which is assigned somewhere in the program
@@ -288,6 +288,10 @@ pub struct Program {
     /// `JSON.stringify` of a value whose `toJSON` does, a closed handle given to C. A call of a
     /// function value isn't one: its type says what it throws. Additive.
     pub throwing_ops: HashSet<Span>,
+    /// The spans of the reads of a variable that holds an `any`, as the string, number or `bool` a test
+    /// before it found (`typeof x === "string"`): the conversion fails only where the variable was
+    /// assigned since. Additive.
+    pub tested_reads: HashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript
     /// makes without reading `m` from `this` (so no proxy trap runs, typed proxies, #823).
@@ -300,9 +304,9 @@ pub struct Program {
     /// The program can hold an array method under another name (`proxy_method_values.rs`).
     pub array_methods_open: bool,
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
-    /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
-    /// (`lazy_std::program_notes`).
+    /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    pub std_noted: Vec<String>, // Additive: the `stdUsed` names live code notes, sorted (velt_vir `starter.rs`).
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
     pub generator_throw: bool,

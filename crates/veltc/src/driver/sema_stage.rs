@@ -37,7 +37,9 @@ pub(super) fn sema_stage(
     // The errors of a check by units that a whole one has to have too.
     let mut doubted: Option<Doubted> = None;
     let noted = LeftOut::of(sess, opts, &scope);
-    let mut left_out = noted.left_out();
+    // A generator host checks the generator itself, even when it comes from a package
+    // the outer check keeps with std. Only std is prepared for the host.
+    let mut left_out = sess.generator_build || noted.left_out();
     loop {
         let mut again = false;
         let mut diags_before = sess.diagnostics.len();
@@ -171,6 +173,7 @@ fn sema_once(
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
+        ends: sess.ends,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -179,9 +182,13 @@ fn sema_once(
     let demands = !scope.eager_std;
     let generator_build = sess.generator_build;
     sess.later_globals = loaded.later.clone();
-    let finder = prebuilt_finder(sess, opts, scope);
+    let mut finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     // A check by units has all of std: it asks only for what the objects define.
+    let print = sess.std_file_list.as_ref().and_then(|l| l.print.clone());
+    if let (true, Some(finder), Some(print)) = (scope.units && !demands, &mut finder, print) {
+        finder.of_std(&print);
+    }
     let (finder, of_unit) = match scope.units && !demands {
         true => (None, finder.map(std::sync::Arc::new)),
         false => (finder, None),
@@ -235,6 +242,10 @@ fn finish_sema(
     if let Some(hir) = &mut hir {
         let std_root = loader::std_root();
         let std_files = sess.std_files.iter().copied().collect();
+        sess.has_c = crate::native::has_c(hir, &std_files);
+        if sess.has_c {
+            crate::dev::ahead::refuse("compile or load C code").map_err(BuildError::Failed)?;
+        }
         let inputs = sess.generator_inputs.len();
         sess.c_constants = crate::native::read_c_constants(
             hir,
@@ -301,6 +312,7 @@ pub(super) fn check_loaded(
     before: usize,
 ) -> Result<hir::Program, BuildError> {
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
+    sess.ends &= !super::units_pay::is_large(sess, &loaded);
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
@@ -322,6 +334,10 @@ pub(super) fn check_loaded(
             }
             _ => None,
         };
+    }
+    if sess.ends {
+        // Not the rest of the load, whose end writes std's snapshot.
+        std::mem::forget(std::mem::take(&mut loaded.modules));
     }
     hir
 }

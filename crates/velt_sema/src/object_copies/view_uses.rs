@@ -54,6 +54,11 @@ pub(super) fn note_uses_of(
             .filter(|w| w.dynamic && !w.view && !std.contains(&w.span.file))
             .map(|w| w.name.clone())
             .collect();
+        cx.object_impls.views.adding_writes = (writes.iter())
+            .filter(|w| (w.view && dynamic_records) || (w.dynamic && !w.view))
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| w.name.clone())
+            .collect();
         if !cx.object_impls.views.given.is_empty() {
             let dynamic: Vec<&Write> = (writes.iter())
                 .filter(|w| (w.dynamic || w.view) && !std.contains(&w.span.file))

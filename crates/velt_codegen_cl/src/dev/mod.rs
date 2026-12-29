@@ -21,6 +21,7 @@
 //! functions (`memcpy`, `fmod`, ...) through `c_symbols` on Unix (no
 //! dynamic loader needed: a static musl `velt` has none) and the loaded CRT on Windows.
 
+mod alike;
 mod classify;
 mod facts;
 mod kept;
@@ -33,6 +34,8 @@ mod roles;
 mod told;
 mod trampoline;
 mod version;
+
+pub use alike::Whole;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
@@ -72,6 +75,8 @@ pub struct DevSession {
     /// Indexes over the running version, to compare the next with by its changed functions alone
     /// ([`Self::keep_running`]).
     kept: Option<kept::Kept>,
+    /// The facts in `running` are of a version that failed to compile after they were taken in.
+    adrift: bool,
     /// The swaps so far, whose code stays.
     old_code: old_code::OldCode,
     /// Register each version's line tables with debuggers (`debug_info::jit`).
@@ -254,6 +259,7 @@ impl DevSession {
             pinned: FxHashMap::default(),
             running: None,
             kept: None,
+            adrift: false,
             old_code: old_code::OldCode::default(),
             debug_info: true,
             tls_keys: FxHashMap::default(),
@@ -389,15 +395,25 @@ impl DevSession {
         };
         let running = self.running.as_mut()?;
         let defined = change.indices(running, &keys);
+        let part = (!keys.is_empty()).then(|| part::of(program, &defined));
+        // Before the facts become this version's: one that isn't taken in is not what runs.
+        if let Some(part) = &part {
+            let known = |s: &str| {
+                self.runtime.iter().any(|(name, _)| name == s)
+                    || program.funcs.iter().any(|f| f.symbol == s)
+            };
+            if let Some(missing) = crate::c_libraries::missing_c_functions(&part.program, &known) {
+                return Some(Err(missing));
+            }
+        }
         kept.apply(running, program, change);
         if let Some(old) = &whole {
             let same = Facts::update(old, program, changed) == *running;
             assert!(same, "ICE: a kept comparison learns otherwise");
         }
         timings.push(("facts", start.elapsed()));
-        if !keys.is_empty() {
+        if let Some(part) = part {
             let start = std::time::Instant::now();
-            let part = part::of(program, &defined);
             let desc = running.module_state.as_ref().map(|m| m.desc.0 as usize);
             let table = |(&i, &at): (&usize, &usize)| {
                 let print = kept.static_print(i);
@@ -412,6 +428,7 @@ impl DevSession {
             let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
             let done = self.install(&part.program, &define, false, &statics, state, timings);
             if let Err(e) = done {
+                self.adrift = true;
                 return Some(Err(e));
             }
         }
@@ -435,6 +452,10 @@ impl DevSession {
         }
         if self.running.is_none() {
             return Err("ICE: reload before load".into());
+        }
+        if self.adrift {
+            let reason = "an earlier version could not be compiled";
+            return Ok(Reload::Restart(reason.into()));
         }
         self.again.clear();
         if let Some(reason) = self.old_code.full() {

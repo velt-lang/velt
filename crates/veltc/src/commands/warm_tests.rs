@@ -89,22 +89,20 @@ fn the_listed_programs_exist() {
     for p in programs {
         assert!(p.is_file(), "{} is listed but missing", p.display());
     }
-    let names = ["http.velt", "socket.velt", "text.velt"];
-    assert_eq!(servers(&dir), names.map(|n| dir.join("server/src").join(n)));
-    let package = std::fs::read_to_string(dir.join("server/package.velt")).unwrap();
-    assert!(package.contains(&format!("{HTTP_SERVER:?}")), "{package}");
+    let names = ["client.velt", "server.velt", "text.velt"];
+    assert_eq!(users(&dir), names.map(|n| dir.join("users").join(n)));
 }
 
-/// A toolchain without the package builds the other programs.
+/// No package is part of a toolchain: a warm-up program that imported one would build in a checkout
+/// alone.
 #[test]
-fn servers_need_their_package() {
-    let tmp = tempfile::tempdir().unwrap();
-    let warm = tmp.path().join("share/velt/warm");
-    std::fs::create_dir_all(warm.join("server/src")).unwrap();
-    std::fs::write(warm.join("server/src/a.velt"), "").unwrap();
-    assert!(servers(&warm).is_empty());
-    let http = tmp.path().join("packages/http-server");
-    std::fs::create_dir_all(&http).unwrap();
-    std::fs::write(http.join("package.velt"), "").unwrap();
-    assert_eq!(servers(&warm), [warm.join("server/src/a.velt")]);
+fn the_programs_use_std_alone() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share/velt/warm");
+    for p in programs(&dir, true).into_iter().chain(users(&dir)) {
+        let text = std::fs::read_to_string(&p).unwrap();
+        for from in text.split(" from \"").skip(1) {
+            let module = from.split('"').next().unwrap_or_default();
+            assert!(module.starts_with("velt/"), "{}: {module}", p.display());
+        }
+    }
 }

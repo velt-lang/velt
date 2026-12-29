@@ -43,6 +43,7 @@ static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static VIEW_PAIRS: AtomicU64 = AtomicU64::new(0);
+static GENERIC_CAST_WALKS: AtomicU64 = AtomicU64::new(0);
 static TAG_WALKS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
@@ -58,9 +59,11 @@ static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static REPLY_WORDS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
+static PRINTED_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_SETUPS: AtomicU64 = AtomicU64::new(0);
 static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -109,6 +112,12 @@ pub(crate) fn add_reply_word() {
     add(&REPLY_WORDS, 1);
 }
 
+/// `n` more types and implementations looked at to tell what a printed interface value may hold
+/// (`body::lazy_std` `live_circular.rs`).
+pub(crate) fn add_printed_steps(n: usize) {
+    add(&PRINTED_STEPS, n as u64);
+}
+
 /// One more type looked into for what its values may hold.
 pub(crate) fn add_held_part() {
     add(&HELD_PARTS, 1);
@@ -124,6 +133,11 @@ pub(crate) fn add_lock_steps(n: u64) {
 /// The closures that cross to other threads were checked for what they change, once more.
 pub(crate) fn add_crossing_check() {
     add(&CROSSING_CHECKS, 1);
+}
+
+/// The function values and stores for a walk of changed captures were asked for.
+pub(crate) fn add_capture_setup() {
+    add(&CAPTURE_SETUPS, 1);
 }
 
 /// The flow of object values in one more body was worked out (`copy_flow`).
@@ -216,6 +230,11 @@ pub(crate) fn add_boxed_type() {
 /// A list of the types of the objects held as `any` was made.
 pub(crate) fn add_source_list() {
     add(&SOURCE_LISTS, 1);
+}
+
+/// The program was walked for the types its generic code casts to (`Ctx::instantiated_view_targets`).
+pub(crate) fn add_generic_cast_walk() {
+    add(&GENERIC_CAST_WALKS, 1);
 }
 
 /// Adds `n` pairs of an object type and a type it may be a view at that were looked at
@@ -385,6 +404,9 @@ pub struct CheckWork {
     /// Pairs of an object type and a type it may be a view at that were looked at
     /// (`view_refusal`).
     pub view_pairs: u64,
+    /// Walks over the program for the types its generic code casts to
+    /// (`Ctx::instantiated_view_targets`).
+    pub generic_cast_walks: u64,
     /// Modules looked through for a `[Symbol.toStringTag]` (`Ctx::writes_string_tag`).
     pub tag_walks: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
@@ -439,6 +461,8 @@ pub struct CheckWork {
     pub reply_words: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
+    /// Types and implementations looked at to tell what printed interface values may hold.
+    pub printed_steps: u64,
     /// Variables a store was followed to, functions looked at for a method's name and types asked
     /// what they hold, for what the functions do with their arguments
     /// (`ownership::locked::summary`).
@@ -448,6 +472,8 @@ pub struct CheckWork {
     /// Rounds in which the closures that cross to other threads were checked for what they change
     /// (`ownership::check_crossing_changes`).
     pub crossing_checks: u64,
+    /// Times recording changed captures asked for function values and stores.
+    pub capture_setups: u64,
 }
 
 /// See [`CheckWork`].
@@ -470,6 +496,7 @@ pub fn check_work() -> CheckWork {
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         view_pairs: VIEW_PAIRS.load(Ordering::Relaxed),
+        generic_cast_walks: GENERIC_CAST_WALKS.load(Ordering::Relaxed),
         tag_walks: TAG_WALKS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
@@ -495,9 +522,11 @@ pub fn check_work() -> CheckWork {
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
         reply_words: REPLY_WORDS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
+        printed_steps: PRINTED_STEPS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
+        capture_setups: CAPTURE_SETUPS.load(Ordering::Relaxed),
     }
 }
 

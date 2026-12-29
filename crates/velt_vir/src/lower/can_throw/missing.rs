@@ -11,6 +11,7 @@ use super::{CanThrow, Standing};
 thread_local! {
     static IGNORED: RefCell<Option<String>> = const { RefCell::new(None) };
     static PASSES: Cell<usize> = const { Cell::new(0) };
+    static SOLVED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Does the scan find nothing in the function `name`?
@@ -21,6 +22,18 @@ pub(super) fn ignored(name: &str) -> bool {
 /// A pass ends that found an error to leave a function said to throw nothing.
 pub(super) fn missed() {
     PASSES.with(|p| p.set(p.get() + 1));
+}
+
+/// What can throw is solved for a program's lowering.
+pub(super) fn solved() {
+    SOLVED.with(|n| n.set(n.get() + 1));
+}
+
+/// `f`, a lowering, and how often what can throw was solved for it.
+pub(crate) fn solved_in<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    SOLVED.with(|n| n.set(0));
+    let v = f();
+    (v, SOLVED.with(Cell::get))
 }
 
 /// `f`, a lowering, where the errors of the function `name` are not seen; and how many of its
@@ -36,16 +49,33 @@ pub(crate) fn ignoring_errors_of<T>(name: &str, f: impl FnOnce() -> T) -> (T, us
 /// The functions of std that are still said to throw nothing where a pass missed that they throw.
 pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
     let types = &mut p.types.clone();
-    let none = CanThrow::of(p, types, &BTreeSet::new(), Standing::default(), true);
+    let none = CanThrow::of(
+        p,
+        types,
+        &BTreeSet::new(),
+        Standing::default(),
+        true,
+        None,
+        vec![],
+    );
     let missed: BTreeSet<DefId> = (0..p.defs.len() as u32)
         .map(DefId)
         .filter(|&d| matches!(p.def(d), Def::Fn(f) if is_std(&f.name) && !f.is_async && !f.is_generator))
-        .filter(|d| !none.throws(*d) && !none.plain.contains(d))
+        .filter(|d| !none.throws(*d))
         .collect();
     let mut lost = vec![];
     // (One at a time: what one of them throws another may.)
     for &d in missed.iter().take(40) {
-        if !CanThrow::of(p, types, &BTreeSet::from([d]), Standing::default(), true).throws(d) {
+        let found = CanThrow::of(
+            p,
+            types,
+            &BTreeSet::from([d]),
+            Standing::default(),
+            true,
+            None,
+            vec![],
+        );
+        if !found.throws(d) && !found.plain.contains(&d) {
             if let Def::Fn(f) = p.def(d) {
                 lost.push(f.name.clone());
             }

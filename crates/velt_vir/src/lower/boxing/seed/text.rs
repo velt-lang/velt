@@ -27,11 +27,11 @@ const PLAIN: [(&str, TyKind); 5] = [
     ("s", TyKind::Str),
 ];
 
-fn plain_letter(kind: &TyKind) -> &'static str {
+pub(super) fn plain_letter(kind: &TyKind) -> &'static str {
     (PLAIN.iter()).find(|(_, k)| k == kind).map_or("", |p| p.0)
 }
 
-fn plain_of(letter: &str) -> Option<TyKind> {
+pub(super) fn plain_of(letter: &str) -> Option<TyKind> {
     (PLAIN.into_iter()).find_map(|(l, k)| (l == letter).then_some(k))
 }
 
@@ -61,7 +61,10 @@ impl CountedSeed {
             traced,
             for_build: _,
             asks,
+            outgrown: _,
             started: _,
+            borrowed: _,
+            modules,
         } = &**self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {
@@ -76,6 +79,7 @@ impl CountedSeed {
         set('w', any_write_keys);
         set('H', in_any_cell);
         set('L', in_cells_only);
+        set('k', modules);
         unseeded_types.iter().for_each(|s| set('u', s));
         unseeded_defs.iter().for_each(|s| set('v', s));
         if let Some(ProxySeed {
@@ -92,7 +96,7 @@ impl CountedSeed {
             set('y', traced);
             let plain = |shape: &&Vec<String>| shape.iter().all(|name| one_line(name));
             for shape in shapes.iter().filter(plain) {
-                let names = shape.iter().map(|name| format!("k{name}\n"));
+                let names = shape.iter().map(|name| format!("Q{name}\n"));
                 let _ = write!(out, "s\n{}", names.collect::<String>());
             }
             let words = hooks.words().iter().map(|w| format!(" {w:x}"));
@@ -179,6 +183,7 @@ impl CountedSeed {
                 "w" => set = Some(&mut seed.any_write_keys),
                 "H" => set = Some(&mut seed.in_cells[0]),
                 "L" => set = Some(&mut seed.in_cells[1]),
+                "k" => set = Some(&mut seed.modules),
                 "u" => {
                     seed.unseeded_types.push(BTreeSet::new());
                     set = seed.unseeded_types.last_mut();
@@ -191,7 +196,7 @@ impl CountedSeed {
                 "x" => set = Some(&mut seed.proxies.get_or_insert_default().types),
                 "y" => set = Some(&mut seed.proxies.get_or_insert_default().traced),
                 "s" => shapes.push(vec![]),
-                "k" => shapes.last_mut()?.push(rest.to_string()),
+                "Q" => shapes.last_mut()?.push(rest.to_string()),
                 "h" => {
                     let (anywhere, words) = rest.split_at_checked(1)?;
                     let words = words.split_whitespace();

@@ -21,6 +21,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use crate::cli::{DevArgs, DevMode, Emit};
@@ -30,12 +31,20 @@ use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 use crate::dev::handover::reload::{request_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
 
+use super::ahead::Word;
 use super::child::{Launch, Running};
+use super::handed::{self, HANDED_ENV, HANDS_ENV, TAKES_ENV};
+use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
-use super::listeners::{Built, Handover};
+use super::listeners::{Built, Handover, Report};
+use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
+
+#[path = "panics.rs"]
+mod panics;
+use panics::{after_panic, lost_host_message};
 
 /// Supervisor state for one `velt dev` session.
 pub struct Supervisor {
@@ -63,6 +72,14 @@ pub struct Supervisor {
     /// Versions in a row that ended with [`PANIC_EXIT`] before [`STABLE_RUN`]: each waits twice
     /// as long before it starts again ([`after_panic`]).
     quick_panics: u32,
+    /// The version that runs, as the process before it built it (`dev/handed.rs`): what a restart runs
+    /// until the next save.
+    handed: Option<Arc<Vec<u8>>>,
+    /// What a host found of the version it was handed.
+    last_word: LastWord,
+    answers: Answers,
+    /// The version that ran wasn't what its sources give and is stopped: the next rebuild starts it again.
+    unlike: bool,
     /// Why the next rebuild runs without a change: the running version ended with this exit
     /// code (a panic, [`PANIC_EXIT`]), so the same sources start again.
     restart_after: Option<i32>,
@@ -74,35 +91,6 @@ pub struct Supervisor {
 /// that panics right after a restart (a browser retrying the one that ended the last version)
 /// must not leave the server down.
 const PANIC_EXIT: i32 = 101;
-
-/// A version that ran at least this long before it panicked starts again at once, and the count
-/// of quick panics starts over; one that panicked sooner (as it starts, or a second or so after,
-/// perhaps every time) waits [`restart_delay`] first, longer each time.
-const STABLE_RUN: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// The longest a restart after quick panics waits.
-const MAX_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// How long to wait before restarting after `quick` quick panics in a row (the last included):
-/// 1 s, 2 s, 4 s … up to [`MAX_RESTART_DELAY`]; none after a version that ran a while (0).
-/// After a version that ran `ran` (unknown: as short as can be) ended with [`PANIC_EXIT`],
-/// following `quick` quick panics in a row: the count from now on, and how long to wait before
-/// starting it again.
-fn after_panic(ran: Option<std::time::Duration>, quick: u32) -> (u32, std::time::Duration) {
-    if ran.is_some_and(|ran| ran >= STABLE_RUN) {
-        return (0, std::time::Duration::ZERO);
-    }
-    let quick = quick.saturating_add(1);
-    (quick, restart_delay(quick))
-}
-
-fn restart_delay(quick: u32) -> std::time::Duration {
-    if quick == 0 {
-        return std::time::Duration::ZERO;
-    }
-    let doubled = 1u64.checked_shl(quick - 1).unwrap_or(u64::MAX);
-    std::time::Duration::from_secs(doubled).min(MAX_RESTART_DELAY)
-}
 
 /// Why [`Supervisor::wait_for_change`] returned.
 enum Wake {
@@ -131,7 +119,15 @@ impl Supervisor {
     /// Prepare a session (starts the dev channel server).
     pub fn new(args: DevArgs) -> Result<Supervisor, String> {
         let (tx, reports) = std::sync::mpsc::channel();
-        let dev_socket = Handover::start(tx)?;
+        let last_word = LastWord::default();
+        let word = last_word.clone();
+        let dev_socket = Handover::start(move |report| match report {
+            Report::Built(built) => {
+                let _ = tx.send(built);
+            }
+            Report::Told(pid, told) => word.put(pid.unwrap_or(0), told),
+            Report::Read(_) => {}
+        })?;
         let env = vec![(
             crate::dev::SOCKET_ENV.into(),
             dev_socket.name().to_os_string(),
@@ -158,6 +154,10 @@ impl Supervisor {
             started: None,
             quick_panics: 0,
             restart_after: None,
+            handed: None,
+            last_word,
+            answers: Answers::default(),
+            unlike: false,
         })
     }
 
@@ -193,6 +193,7 @@ impl Supervisor {
             }
             (_, outcome) => outcome,
         };
+        let again = std::mem::take(&mut self.unlike);
         self.manifest_seen = manifest_stamps;
         let manifest = manifest_files(self.args.build.input.as_deref());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
@@ -201,7 +202,11 @@ impl Supervisor {
             Outcome::Replaced(files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                let verb = if first { "started" } else { "reloaded" };
+                let verb = match (first, again) {
+                    (true, _) => "started",
+                    (_, true) => "started again from a build",
+                    _ => "reloaded",
+                };
                 crate::style::line(format_args!("velt dev: {verb} in {ms} ms"));
             }
             Outcome::Swapped(functions, files) => {
@@ -246,25 +251,42 @@ impl Supervisor {
         outcome
     }
 
-    /// After a restart, the next host starts right away, in parallel with the request (where
-    /// reports can be told apart by process id: a host given up on may still report later).
-    /// After a swap it doesn't: a second front end beside the running host's would only slow
-    /// the swap down.
+    /// After a restart, the next host starts in parallel with the request, once the running one says that
+    /// one may ([`Word`]; where reports can be told apart by process id: a host given up on may still
+    /// report later).
+    /// After a swap it starts only when the running host expects a restart
+    /// (`edits::runs_once`): a second front end beside the running host's would only slow a swap down.
     fn reload_jit_inner(&mut self) -> Outcome {
         let alive = self.running.as_mut().is_some_and(|r| r.exited().is_none());
         if !(alive && self.channel.is_some()) {
+            // A program that ended starts again as it was, unless a save came.
+            if self.restart_after.is_none() || !self.watcher.changed().is_empty() {
+                self.handed = None;
+            }
             return self.rebuild_jit(None);
         }
         // A host installs changed dependencies when it starts; one that may be killed unused
         // must not be in the middle of that.
         let manifest_changed = self.manifest_stamps() != self.manifest_seen;
-        let spare = if SPECULATE && self.last_restarted && !manifest_changed {
-            self.start_host(true).ok()
-        } else {
-            None
+        let after_restart = AHEAD_AFTER_A_RESTART && self.last_restarted;
+        let mut spare = None;
+        let ahead = |word: Word| {
+            if TELLS_WHO && (word.likely || after_restart) {
+                let refused = match manifest_changed {
+                    true => Some("package.velt changed".into()),
+                    false => word.refused,
+                };
+                spare = self.start_ahead(refused, word.likely);
+            }
         };
         let reply = match &self.channel {
-            Some(channel) => request_reload(channel, &self.watcher.changed()),
+            Some(channel) => {
+                let changed = self.watcher.changed();
+                let mut program = None;
+                let reply = request_reload(channel, &changed, ahead, &mut program);
+                self.handed = program.filter(|_| !manifest_changed).map(handed::kept);
+                reply
+            }
             None => return self.rebuild_jit(spare),
         };
         match reply {
@@ -272,14 +294,24 @@ impl Supervisor {
                 self.discard(spare);
                 Outcome::Swapped(functions, files)
             }
-            Ok(Reloaded::Failed { files }) => {
+            Ok(Reloaded::Failed { files, .. }) => {
                 self.discard(spare);
                 Outcome::Failed(files)
             }
-            Ok(Reloaded::Restart { reason, .. }) => match self.rebuild_jit(spare) {
-                Outcome::Replaced(files) => Outcome::Restarted(reason, files),
-                other => other,
-            },
+            Ok(Reloaded::Restart { reason, .. }) => {
+                // What was started ahead builds what is there already.
+                let spare = match self.handed {
+                    Some(_) => {
+                        self.discard(spare);
+                        None
+                    }
+                    None => spare,
+                };
+                match self.rebuild_jit(spare) {
+                    Outcome::Replaced(files) => Outcome::Restarted(reason, files),
+                    other => other,
+                }
+            }
             // The host went away (crashed or exited meanwhile, perhaps with the new code already
             // taken in, which nothing runs): say so and start a new one.
             Ok(Reloaded::Swapped { .. }) | Err(_) => {
@@ -316,18 +348,42 @@ impl Supervisor {
     }
 
     /// Start a JIT host (`quiet`: one that prints nothing about its build).
+    ///
+    /// One that isn't quiet runs the version the last process built, where that is this one.
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
-        let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
-        let mut env = self.env.clone();
+        let mut launch = host_launch(&self.args, &self.env)?;
+        launch.env.push((TAKES_ENV.into(), "1".into()));
         if quiet {
-            env.push((QUIET_ENV.into(), "1".into()));
+            launch.env.push((QUIET_ENV.into(), "1".into()));
+            return Running::start(&launch);
         }
-        Running::start(&Launch {
-            program,
-            args: host_args(&self.args),
-            env,
-            output: None,
+        let Some(program) = self.handed.clone() else {
+            return Running::start(&launch);
+        };
+        launch.env.push((HANDED_ENV.into(), "1".into()));
+        self.dev_socket.offer(program, || {
+            let host = Running::start(&launch)?;
+            let id = host.id();
+            Ok((host, id))
         })
+    }
+
+    /// Starts the next version's host beside the running one, unless `refused` says why not; `likely`:
+    /// for this save, not for the one before.
+    fn start_ahead(&self, refused: Option<String>, likely: bool) -> Option<Running> {
+        let started = refused.map_or_else(|| self.start_host(true), Err);
+        if self.args.build.verbose {
+            let why = match likely {
+                true => "main changed",
+                false => "the last save restarted",
+            };
+            let said = match &started {
+                Ok(_) => "starts beside this one".to_string(),
+                Err(e) => format!("doesn't start beside this one: {e}"),
+            };
+            crate::style::line(format_args!("velt dev: {why}: the next version {said}"));
+        }
+        started.ok()
     }
 
     /// End a host that was started ahead of need and not needed after all.
@@ -359,6 +415,11 @@ impl Supervisor {
                 // A host started ahead of need began at the first notice of the change, and may
                 // have read a file that was still being written.
                 Ok(built) if quiet && !built.files.iter().all(ReadFile::is_current) => {
+                    if self.args.build.verbose {
+                        crate::style::line(format_args!(
+                            "velt dev: the version built ahead read a file that changed: again"
+                        ));
+                    }
                     candidate.kill(&self.dev_socket);
                     return self.rebuild_jit(None);
                 }
@@ -374,6 +435,11 @@ impl Supervisor {
                 // A quiet host printed nothing: build again where the diagnostics show (the
                 // sources changed since the running host built them).
                 Ok(_) if quiet => {
+                    if self.args.build.verbose {
+                        crate::style::line(format_args!(
+                            "velt dev: the version built ahead did not build: again"
+                        ));
+                    }
                     candidate.kill(&self.dev_socket);
                     return self.rebuild_jit(None);
                 }
@@ -398,7 +464,10 @@ impl Supervisor {
     fn rebuild_exe(&mut self) -> Outcome {
         let mut sess = Session::new();
         sess.verbose = self.args.build.verbose;
-        let launch = self.build_exe(&mut sess);
+        let versions = &mut self.versions;
+        let launch = build_exe(&self.args, &self.env, &mut sess, |exe| {
+            next_output(versions, exe)
+        });
         report(&sess, self.args.build.verbose);
         let files = super::read_files(&sess);
         let launch = match launch {
@@ -421,41 +490,6 @@ impl Supervisor {
                 self.retire(launch.output);
                 Outcome::Failed(files)
             }
-        }
-    }
-
-    /// Link the next version; on failure also its output path (it may hold partial files).
-    fn build_exe(&mut self, sess: &mut Session) -> Result<Launch, (BuildError, Option<PathBuf>)> {
-        let mut opts =
-            build_options(&self.args.build).map_err(|e| (BuildError::Failed(e), None))?;
-        let target = opts.target();
-        opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
-        let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
-        let versions = self.versions.get_or_insert_with(|| {
-            let stem = default
-                .executable
-                .file_stem()
-                .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
-            let dir = default.executable.parent().unwrap_or(Path::new("."));
-            Versions::new(dir.join("dev"), stem)
-        });
-        let output = versions.next_output();
-        opts.output = Some(output.clone());
-        opts.emit = Emit::Exe;
-        // `velt dev --exe` builds what a debugger attaches to.
-        opts.debug_vars = true;
-        match driver::build(sess, &opts) {
-            Ok(Artifact::Executable(exe)) => Ok(Launch {
-                program: vpm::relpath::absolute(&exe),
-                args: self.args.args.clone(),
-                env: self.env.clone(),
-                output: Some(output),
-            }),
-            Ok(other) => Err((
-                BuildError::Ice(format!("dev build produced {other:?}")),
-                Some(output),
-            )),
-            Err(err) => Err((err, Some(output))),
         }
     }
 
@@ -488,7 +522,11 @@ impl Supervisor {
             self.exit_if_interrupted();
             if let Some(since) = self.watcher.poll() {
                 self.quick_panics = 0;
+                self.answers.saved();
                 return Wake::Changed(since);
+            }
+            if self.is_told() {
+                return Wake::Changed(Instant::now());
             }
             if let Some((_, code)) = restart.filter(|(at, _)| Instant::now() >= *at) {
                 return Wake::Ended(code);
@@ -526,6 +564,32 @@ impl Supervisor {
         }
     }
 
+    /// Has the running host found something of the version it was handed that the next rebuild answers?
+    fn is_told(&mut self) -> bool {
+        let Some((host, told)) = self.last_word.take() else {
+            return false;
+        };
+        let runs = self.running.as_ref().is_some_and(|r| r.id() == host);
+        let rebuilds = self.answers.rebuilds(&told, runs);
+        if let Told::Unlike(why) = told {
+            // Neither this version nor another runs without a build from here on.
+            self.handed = None;
+            self.env.push((HANDS_ENV.into(), "off".into()));
+            let what = told::unlike(&why);
+            let then = match runs {
+                true => "; it is stopped, and starts again from a build",
+                false => "",
+            };
+            crate::style::error(&format!("velt dev: {what}{then}"));
+            // Not even while that is built, which may fail: what it does isn't what its sources say.
+            if runs {
+                self.stop_running();
+                self.unlike = true;
+            }
+        }
+        rebuilds
+    }
+
     /// Once interrupted: [`Supervisor::exit`].
     fn exit_if_interrupted(&mut self) {
         if let Some(code) = interrupt::interrupted() {
@@ -548,12 +612,76 @@ impl Supervisor {
     }
 }
 
+/// How to start a JIT host for `args`, with `env` for its program.
+pub(super) fn host_launch(args: &DevArgs, env: &[(OsString, OsString)]) -> Result<Launch, String> {
+    let program = std::env::current_exe().map_err(|e| format!("cannot locate velt: {e}"))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut env = env.to_vec();
+    #[cfg(unix)]
+    env.push((
+        super::orphan::SUPERVISOR_ENV.into(),
+        std::process::id().to_string().into(),
+    ));
+    Ok(Launch {
+        program,
+        args: host_args(args),
+        env,
+        output: None,
+        own_group: args.control,
+    })
+}
+
+/// `--exe`: links the next version where `next` says, given where a build would put it; on failure
+/// also gives that path (it may hold partial files).
+pub(super) fn build_exe(
+    args: &DevArgs,
+    env: &[(OsString, OsString)],
+    sess: &mut Session,
+    next: impl FnOnce(&Path) -> PathBuf,
+) -> Result<Launch, (BuildError, Option<PathBuf>)> {
+    let mut opts = build_options(&args.build).map_err(|e| (BuildError::Failed(e), None))?;
+    let target = opts.target();
+    opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
+    let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
+    let output = next(&default.executable);
+    opts.output = Some(output.clone());
+    opts.emit = Emit::Exe;
+    // `velt dev --exe` builds what a debugger attaches to.
+    opts.debug_vars = true;
+    match driver::build(sess, &opts) {
+        Ok(Artifact::Executable(exe)) => Ok(Launch {
+            program: vpm::relpath::absolute(&exe),
+            args: args.args.clone(),
+            env: env.to_vec(),
+            output: Some(output),
+            own_group: args.control,
+        }),
+        Ok(other) => Err((
+            BuildError::Ice(format!("dev build produced {other:?}")),
+            Some(output),
+        )),
+        Err(err) => Err((err, Some(output))),
+    }
+}
+
+/// The next version's output path; `exe`: where a build would put the program.
+pub(super) fn next_output(versions: &mut Option<Versions>, exe: &Path) -> PathBuf {
+    let versions = versions.get_or_insert_with(|| {
+        let stem = exe
+            .file_stem()
+            .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
+        let dir = exe.parent().unwrap_or(Path::new("."));
+        Versions::new(dir.join("dev"), stem)
+    });
+    versions.next_output()
+}
+
 /// How long a host whose reload channel failed gets to finish exiting.
 const LOST_HOST_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What a save that swapped in `functions` functions did. With 0 it says that no function differs from
 /// the running one (a comment changed), so that it doesn't read as an edit that was left out.
-fn swapped(functions: usize) -> String {
+pub(super) fn swapped(functions: usize) -> String {
     match functions {
         0 => "hot-swapped 0 functions (the code is the same)".into(),
         1 => "hot-swapped 1 function".into(),
@@ -561,54 +689,18 @@ fn swapped(functions: usize) -> String {
     }
 }
 
-/// What `velt dev` says when the running host ended (`status`) or stopped answering (`None`)
-/// during a reload.
-fn lost_host_message(status: Option<std::process::ExitStatus>) -> String {
-    let Some(status) = status else {
-        return "the running program stopped answering during the reload".into();
-    };
-    match crash(status) {
-        Some(how) => format!("the running program crashed during the reload ({how})"),
-        None => format!(
-            "the running program exited during the reload (exit code {})",
-            crate::commands::exit_code(status)
-        ),
-    }
-}
-
-/// How a process that crashed ended (a fatal signal, or a Windows exception code); `None` for
-/// an exit.
-fn crash(status: std::process::ExitStatus) -> Option<String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return Some(format!("signal {signal}"));
-        }
-    }
-    // NTSTATUS error codes (0xC...): an unhandled exception or a fail-fast ended the process.
-    #[cfg(windows)]
-    if let Some(code) = status.code().map(|c| c as u32).filter(|c| c >> 30 == 3) {
-        return Some(format!("exit code {code:#x}"));
-    }
-    let _ = status;
-    None
-}
-
-/// Whether a host may be started ahead of need here: build reports must carry the host's
-/// process id, so a host given up on can be told apart. Not on Windows: there a second host
-/// compiling beside the running one slowed its hot swaps about 4× and its restarts too (process
-/// creation and the on-access scan cost more than the overlap saves).
-const SPECULATE: bool = cfg!(any(
-    target_os = "linux",
-    target_os = "android",
-    target_vendor = "apple"
-));
+/// Whether one is started with each request after a restart, before anything is known of the change. Not on
+/// Windows: there a second host compiling beside the running one slowed its hot swaps about 4× (process
+/// creation and the on-access scan).
+const AHEAD_AFTER_A_RESTART: bool = !cfg!(windows);
 
 /// Arguments for the JIT host child:
 /// `dev --host [<file>] [--locked] [-v | --timings] -- <program args>`.
 fn host_args(args: &DevArgs) -> Vec<OsString> {
     let mut out: Vec<OsString> = vec!["dev".into(), "--host".into()];
+    if args.control {
+        out.push("--control".into());
+    }
     out.extend(args.build.input.iter().map(|p| p.into()));
     if args.build.locked {
         out.push("--locked".into());
@@ -638,7 +730,7 @@ fn settle_lockfile(build: &crate::cli::BuildArgs) {
         .target
         .clone()
         .unwrap_or_else(velt_codegen_cl::host_triple);
-    let _ = crate::commands::project::Project::find(&dir, build.locked, &target);
+    let _ = crate::commands::project::Project::settle(&dir, build.locked, &target);
 }
 
 /// `watcher` before the first build of `input`: it covers the program's directories, manifest

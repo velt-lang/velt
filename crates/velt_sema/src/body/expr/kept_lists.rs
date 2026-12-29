@@ -45,6 +45,24 @@ impl KeptLists {
         self.lists.len() + self.open.len()
     }
 
+    /// The functions among `made`, those of bodies that are checked again: the ones not written yet,
+    /// which are taken out to be made again (`body/made_again.rs`), and those for a spread that are.
+    /// (Another one that is written stays out of both: its closure would be another in the edited
+    /// program, and the edit is refused, `body/once_done.rs`.)
+    pub(crate) fn take_made(&mut self, made: &[DefId]) -> (Vec<DefId>, Vec<DefId>) {
+        let (mut again, mut written) = (vec![], vec![]);
+        let mut stays = |def: DefId, filled: bool| {
+            let own = made.contains(&def);
+            if own {
+                if filled { &mut written } else { &mut again }.push(def);
+            }
+            !own || filled
+        };
+        (self.lists).retain(|l| l.filled && !l.spread || stays(l.def, l.filled));
+        self.open.retain(|o| stays(o.def, o.filled));
+        (again, written)
+    }
+
     /// Is one for a spread into a host element? What it gives is known with the program.
     pub(crate) fn spreads(&self) -> bool {
         !self.open.is_empty() || self.lists.iter().any(|l| l.spread)
@@ -248,8 +266,9 @@ impl Ctx<'_> {
     ) -> DefId {
         let asked = (object, out, entries, spread);
         let same = |l: &&KeptList| (l.object, l.out, l.entries, l.spread) == asked;
-        if let Some(l) = self.kept_lists.lists.iter().find(same) {
-            return l.def;
+        if let Some(def) = self.kept_lists.lists.iter().find(same).map(|l| l.def) {
+            self.list_stays(def, span);
+            return def;
         }
         made_once(self, |cx| {
             let name = if spread { SPREAD_LIST } else { KEPT_LIST };
@@ -359,7 +378,7 @@ pub(crate) fn fill(cx: &mut Ctx) {
     let found = to_fill(cx);
     if !found.is_empty() {
         for hook in [hook_index::any_values, hook_index::any_entries] {
-            cx.demand_std(&HOOKS[hook].module());
+            cx.demand_std(HOOKS[hook].module());
         }
     }
     let written = !found.is_empty();

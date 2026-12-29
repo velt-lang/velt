@@ -296,17 +296,82 @@ may still be writing. A version one of whose files holds another text by the tim
 not swapped in but built again. A failure or a restart is answered only once every file the build
 read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
 there, so a half-written or half-renamed file shows no error
-(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
-running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
-follows, so on Linux and Apple platforms the next host starts together with the next `reload`
-request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. So is one whose report
-names a file that holds another text by then. After a swap no spare starts: a second
-front end beside the running host's only slows the swap down. The spare prints nothing about its
-build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
-build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows
-starts no spare: there a spare on every save made hot swaps about 4× slower and restarts no
-faster, because process creation and the on-access scan cost more than the overlap saves.
+(`crates/veltc/src/dev/swap/settled.rs`).
+
+**The host ends with its supervisor**, also when that is killed: on Windows by a job object
+(`dev/job.rs`), elsewhere by a thread that asks for the parent's process id five times a second
+(`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1 s.
+(An executable of `--exe` has no such thread on macOS and Linux.)
+
+**A version handed over** (`crates/veltc/src/dev/handed.rs`). To find out that a save restarts the program the
+running host has built the new version: checked, lowered and optimized. It sends it with its answer, and
+the supervisor gives it to the next host, which makes machine code of it and starts. So a restart takes
+the time of the code alone, not of the front end.
+
+- **What crosses** is a list of named parts: the VIR program (`velt_vir::vir::codec`), its counted types whole
+  (`CountedSeed::written`; what a debug build leaves for a later start lacks what versions are compared by),
+  its closures' numbers, std's hook library that it was built against or that there is none, every source
+  file with a hash of what was read, and what its generators read. No value, address or thread of the
+  running program does. The parts come after the identity of the compiler, as it was when the host
+  started (`velt` may be replaced while it runs), and a checksum; both are asked before anything is read,
+  and the VIR is verified before code is made of it. Whatever doesn't hold: the host builds the version
+  itself, and `-v` says why.
+- **No file.** The bytes go through the dev channel, and the supervisor gives them only to the process it
+  started for them. It keeps them until the next save, so a version that ends in a panic starts again
+  from them too. `velt` may be replaced while `velt dev` runs, so a supervisor
+  says to each host that it takes versions (`VELT_DEV_TAKES`), and an answer that carries one has a line of
+  its own (`hands`): with a `velt` on either side that knows of none, a restart is one that builds.
+- **The check behind it** (`dev/swap/behind.rs`). The new host has nothing a reload builds on, so it builds the
+  sources once more, cold, while the program runs. That keeps a check as every cold build does. Before
+  anything of the running version is touched the two are compared by content
+  (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
+  its lines, the counted types, the closures' numbers and the
+  hook library. It ends in one of five ways:
+  - the *same*: the next save goes on from it;
+  - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
+    watcher was not there yet, which builds them once until the next save. A program that isn't the same
+    counts as this too where one of its files is gone or holds something else by then, or was read by only one of
+    the two builds (std's mostly are by none), so that nobody knows whether it changed;
+  - *stopped* by a save;
+  - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
+    ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
+    `-v` says so, and the next save is built;
+  - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
+    supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
+    then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the
+    program's process ends itself.
+- **A save meanwhile.** One that changes only bodies waits for the check, once that has read the sources: the
+  rest of it is never longer than another. Any other stops it (`velt_common::stop`, asked between two
+  functions) and is built at once; nothing of a stopped check is kept.
+- **C code**: the names of the libraries go along, and the new host loads them itself before it takes over, as one
+  that builds does. Once they are built and before any is loaded it asks whether the headers that the
+  program's constants come from, and what its generators read, are as they were: if not, it builds.
+- **Not handed over**: a program that changed its directory or the variables the compiler
+  reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
+
+Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in
+the new one. There the next host may start beside the
+running one, ahead of its answer. The running one says before it builds whether one may, and whether
+it expects a restart (`dev/ahead.rs`): when the save changed what ran at the program's start, the statements
+of `main` or of a script without the code of the functions written there, and more than the bodies of
+functions (`edits/runs_once.rs`; the kept check tells the restart of an edit of `main` alone at once). Then
+one starts; and, not on Windows, after a reload that restarted, as the same kind of edit likely follows. On
+Windows one for every such save made hot swaps about 4× slower, because of process creation and the
+on-access scan. The running host decides as ever: on `swapped` or `failed` the one started ahead is killed
+before it ran any user code. So is one whose report names a file that holds another text by then, or
+whose generators' own files are other ones by then (the code they wrote is no file, and not in the
+report otherwise).
+
+A host started ahead starts no process and loads no library until it may go on: a C library's constructor
+runs when it is loaded, and what a compiler or a generator started would be left when the host is killed. A
+version that needs one of these ends as one that did not build, and is built once more where that
+shows. None starts for a program that has C code, where not twice the memory is available that the running
+host took at its most or the system doesn't say, or with `VELT_DEV_AHEAD=off`; `-v` says why. On macOS
+available are the free and the inactive pages, and nothing while its memory pressure isn't normal.
+
+One started ahead prints nothing about its build (`VELT_DEV_QUIET`; the running host reports the same
+build). The supervisor tells its build report from a stale one by the peer's process id (`SO_PEERCRED`,
+`LOCAL_PEERPID`, `GetNamedPipeClientProcessId`), and takes no report whose sender the system doesn't name.
 
 **Runtime audit**: the only stored code pointers are vtables and future headers, plus the drop
 glue kept with a value in flight (a join's or a spawned task's result), which matches a layout a

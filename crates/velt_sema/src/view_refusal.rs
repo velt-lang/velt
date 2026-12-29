@@ -19,7 +19,7 @@
 //!   [`Views::extended`](crate::object_view_demand::Views)); no write names one of another object,
 //!   a class instance say. An object that has none of the type's fields is a view only where the
 //!   program writes one of them, and one that lacks a field that isn't optional only where it
-//!   writes that one (#5159);
+//!   writes that one (#5159), there or where the object gets it before the cast ([`elsewhere`]);
 //! - of a type that holds the object's among others (a `string` for an `"a" | "b"` too), where a
 //!   copy could be told from the object (view_refusal/wide.rs).
 //!
@@ -65,11 +65,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+use crate::timings;
 
 mod added;
 mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
+mod elsewhere;
 mod frozen;
 mod index;
 mod known;
@@ -136,7 +138,8 @@ impl Ctx<'_> {
             return ViewsFound::Assumed;
         }
         let views_on = views.expected;
-        let (accepted, all, extended) = self.accepted_views();
+        let (accepted, all, extended) =
+            timings::pass("views: asked at the end", || self.accepted_views());
         // The hooks that keep an added key are demanded in a round that knows of one.
         let extends = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
@@ -243,8 +246,8 @@ impl Ctx<'_> {
         self.object_impls.views.stopped = false;
         self.leave_read_only();
         let mut casts = self.object_impls.views.targets.clone();
-        let sites = self.list_sites(&casts);
-        let deferred = self.instantiated_view_targets();
+        let sites = timings::pass("views: list sites", || self.list_sites(&casts));
+        let deferred = timings::pass("views: instantiated", || self.instantiated_view_targets());
         // A type whose values are only read keeps copies of the arrays in them (only_read.rs),
         // unless one is also made where that isn't looked at.
         let views = &self.object_impls.views;
@@ -263,7 +266,7 @@ impl Ctx<'_> {
         let given = !views.given.is_empty();
         let casting = !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty());
         let mut sources = match given || casting {
-            true => self.view_sources(),
+            true => timings::pass("views: sources", || self.view_sources()),
             false => vec![],
         };
         sources.retain(|&s| self.view_record(s).is_some() || !self.declared_by_std(s));
@@ -271,11 +274,12 @@ impl Ctx<'_> {
         let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut uses = Uses::default();
         if !sources.is_empty() {
-            uses = self.view_uses();
+            uses = timings::pass("views: uses", || self.view_uses());
         }
         let mut known = Known::of(&uses);
-        let index = Index::of(self, &sources, &mut known);
+        let index = timings::pass("views: index", || Index::of(self, &sources, &mut known));
         let all = || (0..sources.len()).collect::<Vec<_>>();
+        let began = std::time::Instant::now();
         // What the program's casts to each type are of.
         let mut casts_of: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
         let mut made = FxHashMap::default();
@@ -286,6 +290,7 @@ impl Ctx<'_> {
             for t in deferred {
                 casts_of.entry(t).or_default().push(None);
             }
+            known.note_casts(self, &casts, &casts_of);
             for &t in &casts {
                 let from = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
                 let may = match every {
@@ -294,7 +299,7 @@ impl Ctx<'_> {
                 };
                 crate::check_work::add_view_pairs(may.len());
                 for s in may.into_iter().map(|i| sources[i]) {
-                    match self.adding_pair((s, t), from, &mut made, &mut known) {
+                    match self.adding_pair((s, t), from, &mut made, (&uses, &mut known)) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
                         None => {}
@@ -309,10 +314,13 @@ impl Ctx<'_> {
             pairs.extend(self.member_pairs(&sources, &mut may));
             pairs.extend(self.element_pairs(&sources, &mut may));
         }
+        crate::timings::record("views: pairs of the casts", began.elapsed());
         pairs.extend(self.list_pairs(&casts, &sites));
         // The casts the program writes, whatever the object lacks.
-        let mut cast = self.record_casts();
-        cast.extend(self.generic_cast_views());
+        let mut cast = timings::pass("views: record casts", || self.record_casts());
+        cast.extend(timings::pass("views: generic casts", || {
+            self.generic_cast_views()
+        }));
         cast.iter().for_each(|p| _ = unmade.remove(p));
         pairs.extend(cast.iter().copied());
         let written: FxHashSet<(TyId, TyId)> = cast.into_iter().collect();
@@ -335,10 +343,16 @@ impl Ctx<'_> {
             false => index.fitting(cx, t, (&uses, &mut known.borrow_mut())),
         };
         let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
-        pairs.extend(self.given_pairs(&sources, &mut may, &mut held));
+        let given = timings::pass("views: pairs of the given", || {
+            self.given_pairs(&sources, &mut may, &mut held)
+        });
+        pairs.extend(given);
+        let began = std::time::Instant::now();
         let mut known = known.into_inner();
         crate::check_work::add_view_pairs(pairs.len());
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
+        // Those of `Ctx::got_elsewhere`, which no cast makes: what the casts to the type are of says nothing.
+        let mut got: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
         let mut next = 0;
@@ -370,12 +384,12 @@ impl Ctx<'_> {
                         && converted.contains(&s)
                         && !written.contains(&(s, t));
                     let of = casts_of.get(&t).map_or(&[][..], Vec::as_slice);
-                    asked && cx.adding_pair((s, t), of, &mut made, known) == Some(true)
+                    asked && cx.adding_pair((s, t), of, &mut made, (&uses, known)) == Some(true)
                 }
             };
             let may = from
                 && self.view_object(t)
-                && !unmade(self, &mut known)
+                && (got.contains(&(s, t)) || !unmade(self, &mut known))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             // (Told already, where it is of a record of `any`, which holds objects of any type.)
@@ -398,6 +412,16 @@ impl Ctx<'_> {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 self.within_records((s, t), &seen, &mut known, &mut pairs);
+                for m in self.held_as_any(&seen, &mut known) {
+                    let may = match every {
+                        true => (0..sources.len()).collect(),
+                        false => index.fitting(self, m, (&uses, &mut known)),
+                    };
+                    let may = may.into_iter().map(|i| sources[i]);
+                    let more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
+                    pairs.extend(more);
+                }
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
@@ -406,9 +430,13 @@ impl Ctx<'_> {
                 }
             }
         }
-        let extended = self.extended_by(&out, &uses, &mut known);
+        crate::timings::record("views: pairs judged", began.elapsed());
+        let extended = timings::pass("views: extended", || {
+            self.extended_by(&out, &uses, &mut known)
+        });
         self.keep_unseen_copies(&known.tested);
-        self.object_impls.views.unkept = self.unkept(&found, &mut known);
+        self.object_impls.views.unkept =
+            timings::pass("views: unkept", || self.unkept(&found, &mut known));
         self.object_impls.views.tested = known.tested.all();
         (out, all, extended)
     }
@@ -432,7 +460,7 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = known.fields_of(self, from).unwrap_or_default();
-        if !self.adds_written(&fits, to, (uses, &mut *known)) {
+        if !self.adds_written(&fits, (from, to), (uses, &mut *known)) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys, a
@@ -570,7 +598,11 @@ impl Ctx<'_> {
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
-                        None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w, known)?),
+                        // A field that always is there and may hold `undefined`
+                        // (`constructor(public p?: T)`) is as one that may be absent.
+                        None if wide && (optional || !o && !self.undefined_option(h)) => {
+                            Fit::Wide(self.wide_fit(h, w, known)?)
+                        }
                         None if wide => self.present_fit(h, w, known)?,
                         None => Fit::Wide(self.open_lists(h, w, known)?),
                     };

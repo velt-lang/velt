@@ -58,11 +58,9 @@ pub(super) fn moved(old: &hir::Program, new: &hir::Program) -> Vec<DefId> {
 }
 
 impl Cx<'_> {
-    /// Makes the answers those of the program at hand, in which the definitions `again` may be
-    /// others ([`others`]). `Ok(false)`: a callee does something else by itself, and what callees
-    /// store is to be found again from what each does. Not the same answers: which.
-    /// `moved`: numbers of other functions now ([`moved`]).
-    pub(super) fn read_again(&mut self, again: &[DefId], moved: &[DefId]) -> Result<bool, String> {
+    /// Makes what is known of the calls that of the program at hand, whose expressions are at other
+    /// addresses: first of all, as what can throw asks it.
+    pub(super) fn calls_again(&mut self, again: &[DefId]) -> Result<(), String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(r) = self.reassigned_slots.as_mut() {
@@ -77,6 +75,16 @@ impl Cx<'_> {
             }
             self.known_calls = Some(Rc::new(now));
         }
+        Ok(())
+    }
+
+    /// Makes the answers those of the program at hand, in which the definitions `again` may be
+    /// others ([`others`]). `Ok(false)`: a callee does something else by itself, and what callees
+    /// store is to be found again from what each does. Not the same answers: which.
+    /// `moved`: numbers of other functions now ([`moved`]).
+    pub(super) fn read_again(&mut self, again: &[DefId], moved: &[DefId]) -> Result<bool, String> {
+        let hir = self.hir;
+        let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(a) = self.assigned_fields.as_mut() {
             if !a.read_again((hir, between()), again) {
                 return differs("which fields code assigns");

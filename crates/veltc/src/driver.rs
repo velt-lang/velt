@@ -29,6 +29,7 @@ mod options;
 mod other_release;
 mod output;
 pub(crate) mod outside;
+pub(crate) mod package_program;
 mod packages_left_out;
 mod pipeline;
 mod recover;
@@ -40,13 +41,14 @@ pub(crate) mod units_background;
 pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
-mod units_memory;
+pub(crate) mod units_memory;
 mod units_net;
 mod units_pay;
 mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
+pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -57,9 +59,9 @@ pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, NOT_STORED,
-    PREBUILT_SAY,
+    decline_library, library_checked, library_file_changed, library_runs, pin_library,
+    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
+    prebuilt_ship, prebuilt_warm, HookLibrary, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
@@ -143,7 +145,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
+    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -184,6 +186,9 @@ pub struct Session {
     /// `velt dev`: the counted types of the previous version, which lowering starts from, and
     /// after lowering the new version's (`velt_vir::lower_seeded`). `None`: lowering as always.
     pub counted_seed: Option<velt_vir::CountedSeed>,
+    /// `velt dev`: what a program lowered whole does with the counted types of its last start
+    /// (`last_counted.rs`).
+    pub dev_start: DevStart,
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
     pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
@@ -235,6 +240,10 @@ pub struct Session {
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
+    /// The process ends with this build, so what the check of a small program made is left to the system
+    /// ([`units_pay::is_large`]): freeing it node by node was 3 % of its build. `velt run` frees it, as it
+    /// waits for the program.
+    pub ends: bool,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).
     pub verbose: bool,
     /// Reports the build was asked for (`--report`), printed after the diagnostics.
@@ -286,6 +295,8 @@ pub struct Session {
     pub c_constants: crate::native::CConstants,
     /// The `generator_inputs` of the two above.
     pub c_inputs: Vec<String>,
+    /// The program or a package of it declares C functions or variables (`native::has_c`); set by the check.
+    pub has_c: bool,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,
@@ -391,6 +402,19 @@ pub fn compile_to_vir(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Pr
     compile_to_vir_linking(sess, opts, VirFor::Other)
 }
 
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
+}
+
 /// Where the VIR [`compile_to_vir_linking`] makes goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VirFor {
@@ -418,12 +442,13 @@ fn compile_to_vir_linking(
     let whole = scope.clone();
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
+    velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts, true);
+        rounds.note(sess, opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
@@ -455,7 +480,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
-    let last = last_counted::LastCounted::of(sess, opts, dest);
+    let last = (hir.as_deref()).and_then(|h| last_counted::LastCounted::of(sess, opts, dest, h));
     let seed_in = sess.counted_seed.take();
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
@@ -480,7 +505,7 @@ fn lower_checked(
         // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
         pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref().or(start),
+        counted_seed: start.or(seed_in.as_ref()),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -511,6 +536,11 @@ fn lower_checked(
             }),
             None => match warm::lower_kept(sess, &mut hir, &lower_opts, seed_in.is_some()) {
                 Ok(Some((p, how))) => {
+                    let start = sess.kept_lowering.as_mut().and_then(|k| k.take_start());
+                    if let (Some(last), true) = (&last, how == warm::DevOpt::Whole) {
+                        // Nothing to start from says that the next is to start from nothing.
+                        last.keep(start.unwrap_or_default());
+                    }
                     dev_opt = Some(how);
                     Ok(p)
                 }
@@ -561,8 +591,12 @@ fn lower_checked(
     host_modules::check_build(sess, opts, lowered_hir, &program)?;
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
-    drop(hir);
-    memory::give_back();
+    if sess.ends {
+        std::mem::forget(hir.take());
+    } else {
+        drop(hir);
+        memory::give_back();
+    }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
@@ -625,6 +659,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
@@ -679,6 +714,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
+    let _at_work = crate::build_cache::at_work();
     on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 
@@ -756,3 +792,5 @@ pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Resul
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vir_codec_tests;

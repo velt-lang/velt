@@ -158,13 +158,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// A program with a function type that returns a promise and no promise at all (an optional
     /// `load?: () => Promise<T>` nobody gives) has no executor, and never gets here.
     pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
+        self.start_kept_as(v, t, false);
+    }
+
+    /// [`Self::start_kept`]; `calm`: `v` is what a call gave that throws nothing (`calm_call`),
+    /// though a promise of its type may reject. Nobody watches it.
+    pub(super) fn start_kept_as(&mut self, v: Operand, t: TyId, calm: bool) {
         if !self.cx.executor_loaded() {
             return;
         }
-        let drop = self.unclaimed_drop_fn(t);
-        let start = match self.cx.promise_error(t) {
-            Some(_) => Job::FutStartRejecting,
-            None => Job::FutStart,
+        let (start, drop) = match self.cx.promise_error(t) {
+            Some(_) if calm => (Job::FutStart, self.fulfilled_drop_fn(t)),
+            Some(_) => (Job::FutStartRejecting, self.unclaimed_drop_fn(t)),
+            None => (Job::FutStart, self.unclaimed_drop_fn(t)),
         };
         self.sched_job(start, vec![v, drop], None);
     }

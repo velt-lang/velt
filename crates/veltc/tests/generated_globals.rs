@@ -1,4 +1,5 @@
-//! The std modules a program loads for a word its code says (std/prelude/global, `// load when`),
+//! The std modules small programs load, and those they load for a word their code says
+//! (std/prelude/global, `// load when`),
 //! in a program with a generated function (velt_loader `globals::LaterGlobals`): only those its
 //! modules or the code the generator really wrote mention.
 
@@ -38,10 +39,89 @@ fn output(mut cmd: std::process::Command) -> (String, String) {
 fn std_lines(dir: &Path, main: &str) -> u64 {
     std::fs::write(dir.join("main.velt"), main).unwrap();
     let (_, said) = velt(dir, &["check", "-v"], &[]);
+    lines_loaded(&said)
+}
+
+fn lines_loaded(said: &str) -> u64 {
     let line = said.lines().find(|l| l.ends_with(" std lines loaded"));
     let line = line.unwrap_or_else(|| panic!("no count: {said}"));
     let count = line.trim_start_matches("velt: ").split(' ').next();
     count.unwrap().parse().unwrap()
+}
+
+/// Compare one target everywhere, without a prepared unit whose files can stay unread.
+/// The ceilings allow two percent growth over the loaded lines beside each program.
+#[test]
+fn small_programs_load_only_the_std_modules_they_need() {
+    let tmp = test_dir::TestDir::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bench = root.join("bench/build/programs");
+    let regex = tmp.path().join("regex.velt");
+    std::fs::write(&regex, "console.log(/ab+c/.test(\"abbbc\"));\n").unwrap();
+    // A debug compiler also loads the checking allocator. Its imports overlap a different
+    // part of what each program already loads, so count both configurations per program.
+    for (program, release, debug) in [
+        (bench.join("hello.velt"), 26_985, 28_090),
+        (bench.join("sync_fs.velt"), 41_795, 42_880),
+        (bench.join("async_fs.velt"), 77_778, 78_863),
+        (regex, 50_856, 51_941),
+        (root.join("examples/http_hello.velt"), 142_382, 143_425),
+    ] {
+        let baseline = if cfg!(debug_assertions) {
+            debug
+        } else {
+            release
+        };
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["check", "-v", "--target", "x86_64-unknown-linux-gnu"])
+            .arg(&program)
+            .current_dir(tmp.path())
+            .env("VELT_HOME", tmp.path().join("home"))
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", "off")
+            .env("VELT_PREBUILT_HOOKS", "0")
+            .env_remove("VELT_EAGER_STD")
+            .env_remove("VELT_CHECK_ALL_STD");
+        let (_, said) = output(cmd);
+        let count = lines_loaded(&said);
+        let limit = baseline * 102 / 100;
+        assert!(
+            count <= limit,
+            "{} loaded {count} lines of std (limit {limit}). Check the new imports from \
+             std/prelude/index.velt and std/lang/hooks/index.velt, then follow the program's \
+             imports. Use velt check -v with VELT_UNITS=off to measure each change.",
+            program.display()
+        );
+    }
+}
+
+/// An array of numbers needs array methods, but none of the encoders a Buffer
+/// can name. Check the files a build loaded, even if it drops the code later.
+#[test]
+fn numbers_in_an_any_leave_the_buffer_encoders_unloaded() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("main.velt"),
+        "const a: any = [104, 105]; console.log(a.toString());\n",
+    )
+    .unwrap();
+    let mut cmd = command(dir, &["build", "-o", "main"], &[("VELT_UNITS", "off")]);
+    cmd.env_remove("VELT_BUILD_STAMP")
+        .env_remove("VELT_EAGER_STD")
+        .env_remove("VELT_CHECK_ALL_STD");
+    output(cmd);
+    let stamp = dir.join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX));
+    let stamp = std::fs::read_to_string(stamp).unwrap();
+    let loaded = |name: &str| {
+        stamp
+            .lines()
+            .any(|l| l.starts_with("file ") && l.ends_with(name))
+    };
+    assert!(loaded("any_array_methods.velt"));
+    for name in ["encoded_text.velt", "hex_encode.velt", "base64_encode.velt"] {
+        assert!(!loaded(name), "{name} loaded for a number array");
+    }
 }
 
 /// A database client with typed rows declares generated functions, which a program that only

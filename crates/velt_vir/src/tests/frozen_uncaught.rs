@@ -5,6 +5,48 @@
 use super::*;
 use crate::vir::{Callee, Terminator};
 
+/// An uncaught report owns the error. A local holding
+/// the pointer solely to lend its address costs one stack slot per exit.
+#[test]
+fn uncaught_pointer_errors_need_no_slot_at_the_call() {
+    use crate::vir::{Operand, Rvalue, Stmt, Ty};
+
+    let v = lower_ok(&std_src::check_std_src(
+        "uncaught_pointer",
+        r#"import { uncaught } from "velt/lang/intrinsics";
+           function main() { uncaught(new Error("lost")); }"#,
+    ));
+    let mut reports = 0;
+    for f in v.funcs.iter().filter(|f| f.symbol == "_V4main") {
+        for b in &f.blocks {
+            let Terminator::Call {
+                callee: Callee::Func(id),
+                args,
+                ..
+            } = &b.term
+            else {
+                continue;
+            };
+            if !v.funcs[id.0 as usize].symbol.starts_with("_Guncaught") {
+                continue;
+            }
+            reports += 1;
+            let [Operand::Copy(arg)] = args.as_slice() else {
+                continue;
+            };
+            for stmt in &b.stmts {
+                let Stmt::Assign(dst, Rvalue::AddrOf(p)) = stmt else {
+                    continue;
+                };
+                if dst == arg && p.proj.is_empty() {
+                    assert_ne!(f.locals[p.local.0 as usize].ty, Ty::Ptr, "{}", f.symbol);
+                }
+            }
+        }
+    }
+    assert!(reports > 0, "no uncaught report was reached");
+}
+
 /// The symbols `f` of `src` calls: functions and externs.
 pub(super) fn calls(v: &vir::Program, f: &vir::Function) -> Vec<String> {
     (f.blocks.iter())

@@ -46,7 +46,7 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
             crate::module_chunks::split(m, 0).modules
         }),
         ("asserted targets", "function f(o: { n?: number }) { o.n! += 1; }", |m| {
-            crate::asserted_targets::rewrite(m).modules
+            crate::asserted_targets::rewrite(m, &Default::default()).modules
         }),
         ("destructuring", "const [a, b] = [1, 2]; function f() { return a + b; }", |m| {
             crate::module_destructure::rewrite(m)
@@ -61,7 +61,7 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
             crate::call_sigs::rewrite(m, None).0
         }),
         ("generic arrows", "const id = <T>(x: T): T => x;", |m| {
-            crate::generic_arrows::lift(m).map(|l| l.modules)
+            crate::generic_arrows::lift(m, &Default::default()).map(|l| l.modules)
         }),
         ("overloads", "function f(x: number): number; function f(x: string): string; function f(x: any): any { return x; }", |m| {
             crate::overloads::rewrite(m).map(|o| o.modules)
@@ -70,19 +70,19 @@ fn a_rewrite_copies_only_the_modules_it_changes() {
             crate::recursive_aliases::rewrite(m).0
         }),
         ("globalThis", "function f() { (globalThis as { k?: number }).k = 1; }", |m| {
-            crate::global_this::rewrite(m).2
+            crate::global_this::rewrite(m, &Default::default()).2
         }),
         ("accessors", "function f() { const o = { a: 1 }; Object.defineProperty(o, \"b\", { get() { return 1; } }); return o; }", |m| {
-            crate::defined_accessors::rewrite(m).1
+            crate::defined_accessors::rewrite(m, &Default::default()).1
         }),
         ("initializers", "class C { a = 1; b = new D(this); } class D { constructor(c: C) {} }", |m| {
-            crate::enum_keys::rewrite(m)
+            crate::enum_keys::rewrite(m, &Default::default())
         }),
         ("parameters", "const f = (n: number) => { n += 1; return n; };", |m| {
-            crate::param_copies::rewrite(m).map(|c| c.modules)
+            crate::param_copies::rewrite(m, &Default::default()).map(|c| c.modules)
         }),
         ("nested functions", "function f(n: number) { function g() { return n; } return g(); }", |m| {
-            crate::nested_closures::rewrite(m).map(|c| c.modules)
+            crate::nested_closures::rewrite(m, &Default::default()).map(|c| c.modules)
         }),
     ];
     for (what, src, rewrite) in cases {

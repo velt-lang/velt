@@ -11,6 +11,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::array_view::ViewPart;
 use super::cint;
 use super::operand::proj;
 use super::rt::Rt;
@@ -25,6 +26,17 @@ pub(super) enum ForeignBuf {
     /// An array of a view type (array_view.rs) it was given in place (`foreign_args`): when the
     /// box holds a view, the mirror the extern may have changed is written back.
     Flush { array: Operand, ty: TyId },
+}
+
+/// Is `symbol` a SIMD operation that changes no array it is given: a load, a test of the length?
+fn only_reads(symbol: &str) -> bool {
+    use crate::simd::{Op, SimdCall};
+    match SimdCall::of_symbol(symbol) {
+        Some(SimdCall::Vector(_, op) | SimdCall::Wide(_, op)) => {
+            !matches!(op, Op::Store | Op::StorePartial)
+        }
+        _ => false,
+    }
 }
 
 impl ForeignBuf {
@@ -397,6 +409,9 @@ impl FnLower<'_, '_> {
         x: &hir::ExternFnDef,
         args: &[hir::Expr],
     ) -> Operand {
+        if let Some(fits) = self.view_fits(x, args) {
+            return fits;
+        }
         let mut params: Vec<Ty> = x
             .params
             .iter()
@@ -408,6 +423,9 @@ impl FnLower<'_, '_> {
             .collect();
         let mut bufs = vec![];
         let mut argv = self.foreign_args(&x.params, args, true, &mut bufs);
+        if only_reads(&x.symbol) {
+            bufs.retain(|b| !matches!(b, ForeignBuf::Flush { .. }));
+        }
         let fret = self.cx.foreign_ty(x.ret);
         let ret = match fret {
             Ty::Agg(_) => Ty::Unit,
@@ -429,6 +447,49 @@ impl FnLower<'_, '_> {
         let native = self.temp(vt);
         self.adopt_foreign(&Place::local(o), rt, &Place::local(native));
         self.owned_result(Some(native), rt)
+    }
+
+    /// `T.fits(xs, at)` of SIMD of an array that may be a view: a vector fits below the header's length of
+    /// a plain array alone, so only where it doesn't is it asked whether this is one. The load after it
+    /// is then reached by a plain array as in a program without views.
+    fn view_fits(&mut self, x: &hir::ExternFnDef, args: &[hir::Expr]) -> Option<Operand> {
+        use crate::simd::{Op, SimdCall};
+        let fits = matches!(
+            SimdCall::of_symbol(&x.symbol),
+            Some(SimdCall::Vector(_, Op::Fits) | SimdCall::Wide(_, Op::Fits))
+        );
+        let ([array, at], [ty, _]) = (args, &x.params[..]) else {
+            return None;
+        };
+        if !fits || !self.cx.array_view(*ty) || !self.view_called(ViewPart::Whole, *ty) {
+            return None;
+        }
+        // The index may replace the array where it is read from: the test is of the one read first.
+        let later = self.later_of(at);
+        let v = self.expr_held(array, later);
+        let bx = self.operand_place(v, Ty::Ptr);
+        let at = self.expr(at);
+        let at = self.rvalue_temp(Ty::U64, Rvalue::Use(at));
+        let payload = self.cx.payload_ty(*ty);
+        let hdr = proj(&bx, Proj::Deref(payload));
+        let own = self.addr(hdr.clone());
+        let id = (self.cx).extern_sym(&x.symbol, vec![Ty::Ptr, Ty::U64], Ty::Bool, false);
+        let r = Place::local(self.temp(Ty::Bool));
+        let test = |lw: &mut Self, hdr: Operand| {
+            let args = vec![hdr, at.clone()];
+            lw.call(vir::Callee::Extern(id), args, Some(r.clone()), false);
+        };
+        test(self, own.clone());
+        let (other, join) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(r.clone()), join, other);
+        self.switch_to(other);
+        self.view_asked(&hdr, join);
+        let mirror = Place::local(self.temp(Ty::Ptr));
+        self.view_call(ViewPart::Whole, vec![own], *ty, Some(mirror.clone()));
+        test(self, Operand::Copy(mirror));
+        self.goto(join);
+        self.switch_to(join);
+        Some(Operand::Copy(r))
     }
 
     /// Arguments of an extern as foreign views (borrowed: the caller keeps ownership); the

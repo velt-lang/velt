@@ -138,6 +138,33 @@ fn links_must_resolve_inside_the_checkout() {
     assert!(err.contains("that loops"), "{err}");
 }
 
+/// Lockfiles must survive a change of SHA-256 implementation or CPU. These sums were
+/// computed independently over the path, NUL, little-endian length and contents of each file.
+#[test]
+fn locked_tree_checksums_are_stable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tree = tmp.path();
+    assert_eq!(
+        tree_checksum(tree).unwrap(),
+        "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    std::fs::write(tree.join("a"), b"abc").unwrap();
+    assert_eq!(
+        tree_checksum(tree).unwrap(),
+        "sha256:1f39b54dfe7a8572bbf00ba52800d767064f4a12621ce317b491a7e03e47ca48"
+    );
+    std::fs::write(tree.join("b"), (0..=255u8).collect::<Vec<_>>()).unwrap();
+    assert_eq!(
+        tree_checksum(tree).unwrap(),
+        "sha256:cd3f244b2b15686e198c93c1b403e30928c6c832a8ba5db9907c7d815132bf27"
+    );
+    std::fs::write(tree.join("c"), vec![0xa5; 3 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(
+        tree_checksum(tree).unwrap(),
+        "sha256:9713e48c10f8db59f3bf9b6207cf3e7c82ff24261c66708ebdb87891e42c3b7f"
+    );
+}
+
 /// A link's text is hashed as git stores it, and a file's bytes as they are.
 #[test]
 fn a_tree_hashes_like_the_package_managers() {

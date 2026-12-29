@@ -16,6 +16,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         impls,                  // "implementations"
         anon_shapes,            // "type tables"
         union_shapes,           // "type tables"
+        union_templates,        // "type tables"
         counted_objects,        // "counted types"
         assigned_objects,       // "declarations" (a flag sema infers from every body)
         unset_fields,           // "declarations" (with `assigned_objects`)
@@ -41,10 +42,12 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         object,                 // "implementations"
         function,               // "implementations"
         throwing_ops: _,        // Spans of operations in bodies, as `super_calls`.
+        tested_reads: _,        // The same.
         super_calls: _,         // Spans of calls in bodies: read when that body is lowered.
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
         any_call_names,         // "dynamic members"
+        std_noted: _,           // What a start is chosen by: no code depends on it.
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
@@ -88,7 +91,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         whole_copies, // "type tables"
         extra_sources, // "type tables"
         any_rejecting, // "type tables"
-        any_held,     // "type tables"
+        // Read by what can throw alone, whose answers a kept lowering compares (velt_vir `can_throw`).
+        any_held: _,
         source_members, // "type tables"
         symbol_members, // "type tables"
     } = h.p;
@@ -193,9 +197,6 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     // Whose promises have the layout of one that rejects.
     let mut rejecting = h.tys(any_rejecting);
     rejecting.sort_unstable();
-    // What an `any` can hold.
-    let mut held = any_held.as_ref().map(|t| h.tys(t));
-    held.iter_mut().for_each(|h| h.sort_unstable());
     let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
         .map(|&(d, this)| (h.name(d), this))
         .collect();
@@ -203,8 +204,16 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let symbols: Vec<(&str, &str)> = (symbol_members.iter())
         .map(|(n, d)| (n.as_str(), h.name(*d)))
         .collect();
-    let extra = ((extra, whole), sources, members, (rejecting, held), symbols);
-    let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
+    let extra = ((extra, whole), sources, members, rejecting, symbols);
+    let templates = h.sorted_names(union_templates.values().copied());
+    let type_tables = finish((
+        unordered(anon),
+        unordered(unions),
+        templates,
+        ops,
+        keys,
+        extra,
+    ));
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();

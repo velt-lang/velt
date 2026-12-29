@@ -16,7 +16,8 @@ pub fn check_for_ide(modules: &[SourceModule], root: usize, load: Option<&LoadFn
 - While checking it records side tables (name → definition, expression → type, local scopes); the
   returned `Analysis` owns everything, so it does not borrow `modules`.
 - `load`: with it, the std modules the program needs but did not load are added as in `velt check`
-  (`velt_sema::std_load`); with `None`, they stay out and their hooks are not checked.
+  (`velt_sema::std_load`), and std's bodies are checked as there: those the program reaches (all
+  of them where the document is one of std's files). No query answers in the others; with `None`, they stay out and their hooks are not checked.
 - Cost: one extra branch per hook when compiling (`check` records nothing); `check_for_ide` stores a
   few words per name use and per checked expression.
 
@@ -38,6 +39,7 @@ spans cover the offset, the shortest wins.
 | `jsx_component_attributes(file) -> &[(String, DefRef, String)]` | The attributes every component element of the file accepts besides its props: the fields of its JSX runtime's `JSX.IntrinsicAttributes` other than `key`, as `(name, field definition, type)`, sorted by name. Empty when the runtime declares none. |
 | `throws_of(def: &DefRef) -> Option<&str>` | What a function, method, constructor or closure-valued variable throws (declared or inferred), spelled like `detail` (`NotFound \| Forbidden`); `None` when it throws nothing or `def` is not callable. |
 | `mutation_of(def: &DefRef) -> Option<&Mutation>` | What a function, method or constructor modifies, as ownership inference decided: `Mutation { this: bool, params: Vec<String> }` (`this`: a method that modifies its receiver, never a constructor; `params`: parameters whose contents it modifies, in declaration order; `any()`: either). `None` for anything else, closures included (callbacks take their arguments by a fixed convention). |
+| `names_in(file: FileId) -> impl Iterator<Item = (Span, &DefRef)>` | Every name in `file` that denotes something, and what. |
 | `references(def: &DefRef) -> Vec<Span>` | Every span naming `def` (its declaration included) in all modules, sorted, deduplicated. Uses through an import alias are included (their text is the alias). |
 
 ## Type query

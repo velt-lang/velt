@@ -508,6 +508,9 @@ impl FnLower<'_, '_> {
             }
             (I::NullAs, []) => self.null_as(ty),
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FnMayThrow, [f]) => {
+                Operand::Const(crate::vir::Const::Bool(self.fn_may_throw(f.ty)), Ty::Bool)
+            }
             (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),
@@ -527,6 +530,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyIsBuffer, [a]) => self.any_is_buffer(a),
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),

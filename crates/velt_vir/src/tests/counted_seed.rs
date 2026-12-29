@@ -8,6 +8,7 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 use super::std_src::check_src;
 
 mod envs;
+mod starts;
 
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
@@ -393,7 +394,7 @@ function main() {
 ";
 
 /// [`WEAKREF_V1`] after an edit that drops the `WeakRef`: `Config` stays counted (the seed), but
-/// is no longer weak-capable.
+/// is no longer weak-capable, as nothing loads what releases weak objects.
 const WEAKREF_V2: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
@@ -401,12 +402,42 @@ function main() {
 }
 ";
 
-/// Weak-capable sets are never seeded, but live objects carry the flag: an edit that drops the
-/// `WeakRef` changes how `Config`'s objects are released.
+/// Live objects carry the flag, and with the `WeakRef` the edit drops the hook that releases them:
+/// `Config` can't stay weak-capable.
 #[test]
 fn a_class_that_stops_being_weak_capable_is_a_representation_change() {
     let reason = change(WEAKREF_V1, WEAKREF_V2).expect("a change");
-    assert!(reason.ends_with("is no longer weak-capable"), "{reason}");
+    assert!(reason.starts_with("class Config is no longer"), "{reason}");
+}
+
+/// [`WEAKREF_V1`] after an edit that makes the `WeakRef` one of another class.
+const WEAKREF_OTHER: &str = "class Config { n: number = 1; }
+class Other { n: number = 2; }
+function main() {
+  const c = new Config();
+  const w = new WeakRef(new Other());
+  console.log(c.n, w.deref() !== undefined);
+}
+";
+
+/// A class stays weak-capable where only an earlier version held it weakly, as its live objects are;
+/// one held weakly now that was not before is a change.
+#[test]
+fn a_class_held_weakly_before_stays_weak_capable() {
+    let reason = change(WEAKREF_V1, WEAKREF_OTHER);
+    assert_eq!(reason, None, "`Other` is new");
+    let both = "class Config { n: number = 1; }
+class Other { n: number = 2; }
+function main() {
+  const c = new Config(); const o = new Other(); const kept = o;
+  const bump = () => { kept.n += 1; };
+  bump();
+  const w = new WeakRef(c);
+  console.log(c.n, o.n, w.deref() !== undefined);
+}
+";
+    let reason = change(both, WEAKREF_OTHER).expect("`Other` is newly held weakly");
+    assert!(reason.ends_with("is now weak-capable"), "{reason}");
 }
 
 /// A program whose values of `Holder`, in `Outer` and as they are, live as long as `kept`.

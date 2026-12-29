@@ -17,7 +17,7 @@ use velt_sema::hir::{
 use super::promises::Walked;
 
 /// std's functions that make such promises.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Makers {
     /// `new Promise` with an executor that takes a `reject`, and with one that doesn't.
     new: Option<DefId>,
@@ -219,7 +219,7 @@ fn literal(e: &Expr) -> Option<DefId> {
 }
 
 /// Is `i` one that only moves, shares or copies its operands, or puts one into an array?
-fn keeps(i: I) -> bool {
+pub(super) fn keeps(i: I) -> bool {
     matches!(
         i,
         I::Share | I::Transfer | I::Clone | I::NeedsDrop | I::ArrayPush | I::SharedNew

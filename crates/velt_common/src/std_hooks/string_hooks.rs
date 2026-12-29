@@ -29,10 +29,10 @@ macro_rules! with_string_hooks {
             /// `regex_args.rs`): a function taking fewer of JavaScript's arguments converts as any
             /// function value does.
             replace_string_calling => lang_hooks_string, "replaceCalling",
-                sig((&mut string, &mut string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
+                sig((&string, &string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `s.replaceAll(from, (match, offset, string) => …)` with a string pattern.
             replace_all_string_calling => lang_hooks_string, "replaceAllCalling",
-                sig((&mut string, &mut string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
+                sig((&string, &string, &Fn((string, f64, string) -> string throws any)) -> string throws any);
             /// `String(b)`, `${b}`, `b.toString()` and `"a" + b` of a boolean: the literal `"true"`
             /// or `"false"` (static, nothing allocated), which lowering calls (`stringify.rs`).
             bool_text => lang_hooks_string, "boolText", sig((bool) -> string), lowered,
@@ -189,6 +189,9 @@ macro_rules! with_string_hooks {
             /// `b.utf8Slice(start, end)` with its positions clamped (`from <= to <= b.length`).
             bytes_range_text => lang_bytes_range_text, "rangeText", sig((&[u8], usize, usize) -> string),
                 bench("bytes_utf8");
+            /// `b.toString(encoding, start, end)` with its positions clamped and a named encoding.
+            bytes_encoded_text => lang_bytes_encoded_text, "encodedText",
+                sig((move [u8], &string, usize, usize) -> string throws TypeError);
 
             // velt/lang/hooks/process_argv: the command-line arguments (#2196), which `argList`
             // (`process.argv`, velt/process's `argv`) reads by role, one at a time, so a program

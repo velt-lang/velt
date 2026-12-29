@@ -4,7 +4,7 @@
 //!
 //! - What the unit saves is the check of the std the program reaches: less than reading the unit
 //!   takes in a program that uses few of std's functions and loads few of its modules
-//!   ([`MANY_STD_MODULES`]). How many functions it uses the last build or check of it tells
+//!   ([`MANY_STD_MODULES`], and those that a whole check loads on the way, [`Used::executor`]). How many functions it uses the last build or check of it tells
 //!   ([`bodies`]), and before the first its load: how many modules of std it has, and for a build
 //!   whether it has `async` code ([`runs_tasks`]). And it saves nothing in one it can't
 //!   serve. ([`little`])
@@ -19,8 +19,12 @@
 //!   meets the unit, and the first is whole.
 //!
 //! The two ways load std differently, so which it is to be is guessed before the load: by the note,
-//! else by the root file's text ([`names_much`]). A program guessed wrong is loaded twice, once: the
-//! note tells the next build.
+//! else by the root file's text ([`names_much`]). A program nothing is known of that was loaded for the
+//! unit goes on by it, however little of std its load has: loading it again costs more than the unit
+//! can. First builds of small programs with tasks, by the clock, against whole: loaded again 26 to 66
+//! ms more, by the unit from 98 ms less to 37 more; first checks 47 to 67 more, and from 74 less to 3
+//! more. The note tells the next one. One loaded whole that turns out to have much of std is loaded
+//! again, once.
 //!
 //! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
@@ -36,9 +40,10 @@ mod checks;
 use bodies::Used;
 use checks::Checks;
 
-/// How many of std's modules a program with `async` code loads at least for the unit to save a build
-/// more than reading it takes.
-const FEW_STD_MODULES: usize = 230;
+/// A first build that discovers async code in an import has only the load to go by.
+/// Keep a plain async function (192 std modules on Linux) below the limit and a file
+/// read (229) above it. The next build has the executor and function counts.
+const FEW_STD_MODULES: usize = 210;
 
 /// From how many on a program costs less from the unit, however few of their functions it uses, as a
 /// whole build or check loads them all: a build, and a check. Whole and by the unit in ms: a check
@@ -68,14 +73,20 @@ const TRY_AGAIN: usize = 20;
 const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build or check of `loaded` in `scope` cost less from std's unit than whole (module docs)?
-/// `VELT_UNITS_SAY` tells why not.
-pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
+/// `for_unit`: it was loaded for the unit. `VELT_UNITS_SAY` tells why not.
+pub(super) fn pays(
+    sess: &Session,
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> bool {
     if all_std::always() {
         return true;
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
-    let why = if let Some(why) = little(scope, note, loaded) {
+    let why = if let Some(why) = little(scope, note, loaded, for_unit) {
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
@@ -96,7 +107,7 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
 pub(super) fn none_wanted(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
     match all_std::always() {
         true => None,
-        false => little(scope, note, loaded),
+        false => little(scope, note, loaded, false),
     }
 }
 
@@ -116,25 +127,35 @@ fn std_loaded(loaded: &Loaded) -> usize {
         .count()
 }
 
-/// Do the rounds tell which way the check of `loaded` goes, so that its note is asked?
-pub(super) fn asks_rounds(scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
-    scope.check_only && little(scope, note, loaded).is_none()
+/// Do the rounds tell which way the check of `loaded` goes, so that its note is asked? `for_unit`: as
+/// for [`pays`].
+pub(super) fn asks_rounds(
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> bool {
+    scope.check_only && little(scope, note, loaded, for_unit).is_none()
 }
 
 /// Why the unit saves less of `loaded` than reading it takes, or can't serve it and it would be
-/// checked again, if so. By how much of std the program used the last time, where the `note` has it.
-fn little(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
+/// checked again, if so. By how much of std the program used the last time, where the `note` has it,
+/// else by its load, but for one that was loaded `for_unit` already.
+fn little(scope: &CheckScope, note: &Note, loaded: &Loaded, for_unit: bool) -> Option<String> {
     let much = |u: &Used| u.much.0 == bodies::uses_much(scope.check_only, loaded);
     not_served(loaded).or_else(|| match note.used.filter(much) {
         _ if many_modules(scope.check_only, loaded) => None,
         Some(used) => used.why_whole(scope.check_only),
+        None if for_unit => None,
         None => little_by_load(scope, loaded),
     })
 }
 
 /// Why the unit can't serve `loaded`, if so.
 fn not_served(loaded: &Loaded) -> Option<String> {
-    velt_sema::may_have_error_message_getters(&loaded.modules)
+    let getters = || velt_sema::may_have_error_message_getters(&loaded.modules);
+    let any = bodies::own_uses(loaded).message_getter;
+    (any && *loaded.own.error_getters.get_or_init(getters))
         .then(|| "it has `get message()` on a class extending `Error`".to_string())
 }
 
@@ -193,6 +214,11 @@ fn own_size(sess: &Session, loaded: &Loaded) -> usize {
     own.map(|m| sess.sm.get(m.file).text().len()).sum()
 }
 
+/// Is it more than [`LARGE_PROGRAM`]?
+pub(super) fn is_large(sess: &Session, loaded: &Loaded) -> bool {
+    own_size(sess, loaded) > LARGE_PROGRAM
+}
+
 /// The build cache's kind for the notes.
 const KIND: &str = "rounds";
 
@@ -214,8 +240,9 @@ pub(super) struct Note {
     first: Option<bool>,
     /// How many rounds the last whole check took, whatever went by the unit since.
     last: Option<usize>,
-    /// How much of std the last check used, whichever way it went. Of any std: a rough number is
-    /// enough, and each check renews it.
+    /// How much of std the last check used, whichever way it went. A whole one's of any std: a rough
+    /// number is enough, and each renews it. One by the unit hands on what a whole one before it counted
+    /// ([`Used::whole`]), so another std or compiler forgets it.
     used: Option<Used>,
     /// The key of the unit `checks` tells of.
     std: Option<u64>,
@@ -284,6 +311,7 @@ impl Note {
     pub(super) fn of_std(mut self, std: Option<u64>) -> Note {
         if self.std != std {
             (self.std, self.checks, self.last) = (std, Checks::default(), None);
+            self.used = self.used.filter(|u| !u.by_unit);
         }
         self
     }
@@ -298,7 +326,9 @@ impl Note {
         let (unit, whole, last) = (rounds(self.unit), rounds(self.whole), rounds(self.last));
         let used = self.used.map_or("-".to_string(), |u| u.text());
         let checks = match self.std {
-            Some(std) if self.checks.tells() => format!(" {std} {}", self.checks.text()),
+            Some(std) if self.checks.tells() || self.used.is_some_and(|u| u.by_unit) => {
+                format!(" {std} {}", self.checks.text())
+            }
             _ => String::new(),
         };
         format!(
@@ -468,7 +498,7 @@ impl Rounds {
             Rounds {
                 check_only: scope.check_only,
                 by_unit: scope.units,
-                little: little(scope, &note, loaded).is_some(),
+                little: little(scope, &note, loaded, scope.units).is_some(),
                 not_served: not_served(loaded).is_some(),
                 many_modules: many_modules(scope.check_only, loaded),
                 little_by_load: little_by_load(scope, loaded).is_some(),
@@ -478,7 +508,7 @@ impl Rounds {
                     bodies::uses_much(scope.check_only, loaded),
                     bodies::names_much(scope.check_only, &text),
                 ),
-                large: own_size(sess, loaded) > LARGE_PROGRAM,
+                large: is_large(sess, loaded),
             }
         })
     }
@@ -493,9 +523,16 @@ impl Rounds {
     }
 
     /// How much of std the program used in this check, which looked at the bodies of `looked_at`
-    /// functions and left `left` to the unit; what is known from before where its errors may have
-    /// ended it early.
-    fn used(&self, looked_at: usize, left: Option<usize>, ended: bool) -> Option<Used> {
+    /// functions, left `left` to the unit and had the executor's own modules or not (`None` for one
+    /// that can't tell: what is known stays); what is known from before where its errors may have ended
+    /// it early.
+    fn used(
+        &self,
+        looked_at: usize,
+        left: Option<usize>,
+        executor: Option<bool>,
+        ended: bool,
+    ) -> Option<Used> {
         // Where the unit was gone or couldn't serve it, it was a whole one after all. (One by the unit
         // of a program that uses nothing of std doesn't ask what it uses.)
         let by_unit = self.by_unit && (left.is_some() || looked_at == 0);
@@ -505,11 +542,16 @@ impl Rounds {
             looked_at
         };
         match ended {
-            true => Some(Used {
-                functions,
-                by_unit,
-                much: self.much,
-            }),
+            true => {
+                let used = Used {
+                    functions,
+                    by_unit,
+                    executor: executor.unwrap_or(self.note.used.is_some_and(|u| u.executor)),
+                    much: self.much,
+                    whole: None,
+                };
+                Some(used.after(self.note.used))
+            }
             false => self.note.used,
         }
     }
@@ -519,8 +561,8 @@ impl Rounds {
     /// the root file's text doesn't tell. Another note goes. One that can't be written is no matter:
     /// the next build goes by its load alone.
     ///
-    /// `ended`: the check found no errors.
-    pub(super) fn note(self, opts: &BuildOptions, ended: bool) {
+    /// `ended`: the check of `sess` found no errors.
+    pub(super) fn note(self, sess: &Session, opts: &BuildOptions, ended: bool) {
         let Counts { rounds, bodies } = Counts::own().since(of(&START));
         let rounds = rounds + if self.by_unit { more_rounds() } else { 0 };
         let left = velt_sema::std_bodies_left();
@@ -529,6 +571,14 @@ impl Rounds {
             "it looked at {bodies} functions of std and left {} to its unit",
             left.unwrap_or(0)
         ));
+        // Every release build with `async` code has the executor's code, so it tells nothing.
+        let executor = (!opts.release).then(|| match left {
+            Some(_) => velt_sema::executor_reached(),
+            None => bodies::executor_loaded(sess),
+        });
+        if executor == Some(true) {
+            velt_sema::units_say(format_args!("it has the executor's own modules"));
+        }
         if all_std::always() {
             return;
         }
@@ -549,7 +599,7 @@ impl Rounds {
             },
         };
         note.last = self.last_whole(rounds, ended);
-        note.used = self.used(bodies, left, ended);
+        note.used = self.used(bodies, left, executor, ended);
         // Does the program go whole the next time, whatever its rounds?
         let little = match note.used {
             Some(used) => {
@@ -568,7 +618,11 @@ impl Rounds {
             true => note.checks.tells() && note.std.is_some(),
             false => note.many_rounds(false).is_some() || self.large && !little,
         };
-        let tells = tells || little != self.little_by_load;
+        // What a whole one looked at isn't what the unit is left: without it the next would be judged by the
+        // smaller number alone, and go to and fro.
+        let whole = |u: Used| !u.by_unit || u.whole.is_some();
+        let tells =
+            tells || little != self.little_by_load || !little && note.used.is_some_and(whole);
         if !tells && note.first.is_none() {
             let _ = std::fs::remove_file(&path);
         } else if cache.own_dir_for_write(KIND).is_ok() {
@@ -593,21 +647,7 @@ fn more_rounds() -> usize {
 /// is most of what a build saves by the unit. One without reaches less of std, unless something else
 /// tells that it does not ([`bodies`]).
 pub(super) fn runs_tasks(loaded: &Loaded) -> bool {
-    use velt_syntax::ast;
-    struct Tasks(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Tasks {
-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-            self.0 |= sig.is_async;
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::Arrow { is_async: true, .. });
-        }
-    }
-    (loaded.modules.iter().filter(|m| !m.is_std)).any(|m| {
-        let mut tasks = Tasks(false);
-        velt_syntax::visit::walk_module(&m.ast, &mut tasks);
-        tasks.0
-    })
+    bodies::own_uses(loaded).tasks
 }
 
 #[cfg(test)]

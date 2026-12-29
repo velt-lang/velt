@@ -63,6 +63,25 @@ fn own(out: &mut Vec<NotConstant>, diag: Diagnostic) {
 /// Memoized purity of functions (`None` while being decided: a call back into it is recursion).
 pub(crate) type PurityMemo = FxHashMap<DefId, Option<Result<(), Impure>>>;
 
+/// Of the functions `defs`: is each pure, if the check of a constant's value asked?
+pub(crate) fn asked(cx: &Ctx, defs: &[DefId]) -> Vec<(DefId, Option<bool>)> {
+    let pure = |d| Some(cx.pure_fns.get(&d)?.as_ref()?.is_ok());
+    defs.iter().map(|&d| (d, pure(d))).collect()
+}
+
+/// Of functions a kept check checked again (`crate::kept`), with what [`asked`] said of them before: is
+/// each still what the constants whose values call it were checked by?
+pub(crate) fn as_asked(cx: &mut Ctx, were: &[(DefId, Option<bool>)]) -> Result<(), String> {
+    for (d, _) in were {
+        cx.pure_fns.remove(d);
+    }
+    let same = |(d, was): &(DefId, Option<bool>)| was.is_none_or(|p| purity(cx, *d).is_ok() == p);
+    match were.iter().all(same) {
+        true => Ok(()),
+        false => Err("the edit changes whether a constant's value is made at each use".into()),
+    }
+}
+
 /// Check the initializer of module constant `name` (type `ty`): constant expressions, and calls
 /// of pure named functions with constant arguments.
 pub(crate) fn check_init(
@@ -710,6 +729,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FnLength
         | I::FnName
         | I::Sqrt

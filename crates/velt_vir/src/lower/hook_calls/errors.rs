@@ -9,7 +9,7 @@ use crate::vir::{Callee, Operand};
 impl<R> Call<R> {
     /// May the hook throw where every function's type says so (one error type for all): what its
     /// exact type said it never throws has nowhere to go here, and is uncaught.
-    pub(super) fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
+    pub(in crate::lower) fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
         lw.cx.hir.types().one_error.is_some()
             && matches!(lw.cx.hir.def(self.def), hir::Def::Fn(_))
             && lw.cx.call_sig(self.def, &self.targs).1.is_some()

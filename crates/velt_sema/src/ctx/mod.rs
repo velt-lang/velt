@@ -434,8 +434,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
-    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
-    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>, // `throws::wrappers`.
+    pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// Functions without a written result that return a caught error (`thrown_values.rs`).
@@ -501,8 +501,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
-    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
-    /// threads, so module state is refused in them as in `c_thunks`.
+    pub locks_held: bool, // Has a body checked so far a call of a lock's `with`, `read` or `write`?
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where (as `c_thunks`).
     pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// Where each `NativeCallback` is made (`hir::Program::c_callbacks`).
     pub native_callbacks: Vec<velt_common::Span>,
@@ -675,11 +675,11 @@ pub(crate) struct Ctx<'m> {
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// The same of those that make a `Proxy` of it (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    /// The spans of `hir::Program::throwing_ops`, and of the `super.m(args)` calls (its `super_calls`).
+    /// The spans of `hir::Program::throwing_ops`, `tested_reads` and `super_calls`.
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
-    /// Those of `throwing_ops` that throw for a proxy, a view or an iterable of the program
-    /// (`FnCx::note_throwing`): never a compile error, as nothing at the place says so.
+    /// Those of `throwing_ops` that are never a compile error (`FnCx::note_throwing`).
     pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
@@ -696,10 +696,10 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
+    pub(crate) rules: crate::kept_rules::Asked<'m>, // `kept_rules.rs`
     /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
-    pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// A std module was demanded that the check could not load (it loads none: a kept check's
-    /// clone, `kept`).
+    pub body_records: Option<crate::body::recheck::Records>,
+    /// A std module was demanded that the check could not load (a kept check's clone loads none).
     pub std_missed: bool,
     pub missing_hooks: Vec<&'static str>, // `hook_fn` reported them: once each
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
