@@ -435,3 +435,50 @@ fn linked_files_from_notifications() {
 fn linked_files_named_from_the_working_directory() {
     linked_files(true, true);
 }
+
+/// Builds that read the same files follow their paths once; a file that is now a link to one with the
+/// same text, which is no change, is followed all the same.
+#[cfg(unix)]
+fn a_file_made_a_link(notify: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |p: &str| dir.path().join(p);
+    let old = SystemTime::now() - Duration::from_secs(60);
+    for d in ["app", "lib"] {
+        std::fs::create_dir(at(d)).unwrap();
+    }
+    for f in ["app/a.velt", "lib/a.velt"] {
+        std::fs::write(at(f), "a").unwrap();
+        touch(&at(f), old);
+    }
+    let mut w = Watcher::new(notify);
+    let start = |w: &mut Watcher| {
+        let snap = w.snapshot();
+        w.set([read_as(&at("app/a.velt"), "a")], &snap);
+        assert!(!wait(w, SETTLE * 3), "nothing changed");
+    };
+    start(&mut w);
+    let followed = w.resolved.as_ref().unwrap().files.as_ptr();
+    start(&mut w);
+    let again = w.resolved.as_ref().unwrap().files.as_ptr();
+    assert_eq!(followed, again, "the same files");
+    touch(&at("lib/a.velt"), old + Duration::from_secs(5));
+    std::os::unix::fs::symlink("../lib/a.velt", at("app/new")).unwrap();
+    std::fs::rename(at("app/new"), at("app/a.velt")).unwrap();
+    assert!(!wait(&mut w, SETTLE * 5), "the same text");
+    start(&mut w);
+    std::fs::write(at("lib/a.velt"), "saved where it leads").unwrap();
+    assert!(reported(&mut w), "the file it leads to");
+    assert_eq!(w.changed(), [at("app/a.velt")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_by_polling() {
+    a_file_made_a_link(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_from_notifications() {
+    a_file_made_a_link(true);
+}

@@ -109,7 +109,7 @@ fn files_of(sess: &crate::driver::Session, generated: bool) -> Vec<handover::Rea
         .filter(|(_, f)| f.path.starts_with(crate::generate::GENERATED_DIR) == generated)
         .map(|(_, f)| handover::ReadFile {
             path: f.path.clone(),
-            contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
+            contents: (!f.is_unread()).then(|| f.written_hash()),
         });
     files.collect()
 }

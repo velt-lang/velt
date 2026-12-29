@@ -185,15 +185,19 @@ fn main_change(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
-    let gone = |k: &str| !new.funcs.contains_key(k) || new.unused.contains(k);
-    removed(old, gone)
+    let gone = |k: &&str| !new.funcs.contains_key(*k) || new.unused.contains(*k);
+    removed(
+        old,
+        old.address_taken.iter().map(String::as_str).filter(gone),
+    )
 }
 
-/// What is said where a function whose address `old` takes is `gone` from the version after it: of
+/// What is said where a function whose address `old` takes is one of those `gone` from the version after it: of
 /// one of the program's rather than of one made for it.
-pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
-    let key = (old.address_taken.iter().map(String::as_str))
-        .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+pub(crate) fn removed<'a>(old: &Facts, gone: impl Iterator<Item = &'a str>) -> Option<String> {
+    let key = gone
+        .filter(|k| old.address_taken.contains(*k) && !old.unused.contains(*k))
+        .filter(|k| !roles::is_pinned(k))
         .min_by_key(|k| (k.starts_with("_G"), *k))?;
     let name = roles::display(roles::within(key));
     Some(format!(

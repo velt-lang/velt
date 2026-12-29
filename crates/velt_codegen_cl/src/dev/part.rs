@@ -6,8 +6,12 @@
 use rustc_hash::FxHashMap;
 
 use velt_vir::vir::{
-    Callee, Const, ExternId, FuncId, Function, Operand, Program, Rvalue, StaticId, Stmt, Terminator,
+    AggId, AggLayout, Callee, Const, ExternId, FuncId, Function, Operand, Place, Program, Proj,
+    Rvalue, StaticId, Stmt, Terminator, Ty,
 };
+
+/// The size of a layout that is not in a part, which no code of it asks for (`abi::aggregate`).
+pub(crate) const LEFT_OUT: u32 = u32::MAX;
 
 /// A part of a program, a program of its own whose undefined functions have no body.
 pub(crate) struct Part {
@@ -51,10 +55,11 @@ pub(crate) fn of(program: &Program, defined: &[usize]) -> Part {
     let index = (part.statics.order.iter().enumerate())
         .map(|(new, &old)| (old as usize, new))
         .collect();
+    // Types keep their numbers: every one of them is in the code.
+    let aggs = layouts(&program.aggs, &funcs);
     Part {
         program: Program {
-            // Types keep their numbers: every one of them is in the code.
-            aggs: program.aggs.clone(),
+            aggs,
             funcs,
             externs,
             statics,
@@ -62,6 +67,109 @@ pub(crate) fn of(program: &Program, defined: &[usize]) -> Part {
             debug_types: vec![],
         },
         statics: index,
+    }
+}
+
+/// `all`, in which those no function of `funcs` names, itself or in what it names, are [`LEFT_OUT`]: a
+/// program has tens of thousands, and their copies took longer than compiling the few.
+fn layouts(all: &[AggLayout], funcs: &[Function]) -> Vec<AggLayout> {
+    let blank = || AggLayout {
+        name: String::new(),
+        size: LEFT_OUT,
+        align: 1,
+        fields: vec![],
+    };
+    let mut out: Vec<AggLayout> = all.iter().map(|_| blank()).collect();
+    let mut work: Vec<AggId> = vec![velt_vir::vir::STR_AGG];
+    funcs.iter().for_each(|f| types(f, &mut |id| work.push(id)));
+    while let Some(id) = work.pop() {
+        let i = id.0 as usize;
+        // (An id the program doesn't have is the backend's to report.)
+        let Some(layout) = all.get(i).filter(|_| out[i].size == LEFT_OUT) else {
+            continue;
+        };
+        out[i] = layout.clone();
+        work.extend(layout.fields.iter().filter_map(|(t, _)| agg(*t)));
+    }
+    out
+}
+
+fn agg(t: Ty) -> Option<AggId> {
+    match t {
+        Ty::Agg(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// Calls `visit` with every aggregate `f`'s signature and code name.
+fn types(f: &Function, visit: &mut impl FnMut(AggId)) {
+    let held = f.params.iter().chain([&f.ret]).copied();
+    let held = held.chain(f.locals.iter().map(|l| l.ty));
+    held.filter_map(agg).for_each(&mut *visit);
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            match stmt {
+                Stmt::Assign(to, rv) => {
+                    place(to, visit);
+                    match rv {
+                        Rvalue::Use(a) | Rvalue::Unary(_, a) => operand(a, visit),
+                        Rvalue::Cast(a, t) => {
+                            operand(a, visit);
+                            agg(*t).into_iter().for_each(&mut *visit);
+                        }
+                        Rvalue::Binary(_, a, b) => [a, b].iter().for_each(|o| operand(o, visit)),
+                        Rvalue::Aggregate(id, ops) => {
+                            visit(*id);
+                            ops.iter().for_each(|o| operand(o, visit));
+                        }
+                        Rvalue::Intrinsic(_, ops) => ops.iter().for_each(|o| operand(o, visit)),
+                        Rvalue::AddrOf(p) => place(p, visit),
+                    }
+                }
+                Stmt::MemCopy { dst, src, .. } => {
+                    [dst, src].iter().for_each(|o| operand(o, visit));
+                }
+                Stmt::MemCopyDyn { dst, src, len, .. } => {
+                    [dst, src, len].iter().for_each(|o| operand(o, visit));
+                }
+                Stmt::MemSet { dst, byte, len } => {
+                    [dst, byte, len].iter().for_each(|o| operand(o, visit));
+                }
+                Stmt::Nop => {}
+            }
+        }
+        match &block.term {
+            Terminator::Branch { cond: op, .. }
+            | Terminator::Switch { value: op, .. }
+            | Terminator::Return(op) => operand(op, visit),
+            Terminator::Call {
+                callee, args, dest, ..
+            } => {
+                if let Callee::Ptr(through) = callee {
+                    operand(&through.target, visit);
+                }
+                args.iter().for_each(|o| operand(o, visit));
+                dest.iter().for_each(|p| place(p, visit));
+            }
+            Terminator::Goto(_) | Terminator::Unreachable => {}
+        }
+    }
+}
+
+fn operand(op: &Operand, visit: &mut impl FnMut(AggId)) {
+    match op {
+        Operand::Copy(p) => place(p, visit),
+        Operand::Const(_, t) => agg(*t).into_iter().for_each(visit),
+    }
+}
+
+fn place(p: &Place, visit: &mut impl FnMut(AggId)) {
+    for proj in &p.proj {
+        match proj {
+            Proj::Deref(t) => agg(*t).into_iter().for_each(&mut *visit),
+            Proj::Cast(id) => visit(*id),
+            Proj::Field(_) => {}
+        }
     }
 }
 

@@ -26,6 +26,8 @@ pub(crate) struct Kept {
     addresses: FxHashMap<String, u32>,
     /// The functions each function refers to, by index ([`refs`]).
     refs: Vec<Box<[u32]>>,
+    /// The exported functions, by index.
+    exported: FxHashSet<usize>,
     /// The functions that refer to each pinned one ([`FunctionFacts::pinned_refs`]).
     pinned_users: FxHashMap<String, FxHashSet<String>>,
     hooks: facts::StateHooks,
@@ -53,6 +55,11 @@ impl Change {
             .collect()
     }
 
+    /// The functions changed and new, by index.
+    pub fn at(&self) -> Vec<usize> {
+        self.funcs.iter().map(|(i, ..)| *i).collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
@@ -78,6 +85,10 @@ impl Kept {
             statics: program.statics.len(),
             addresses: FxHashMap::default(),
             refs: crate::bodies::each(&program.funcs, |f| refs(&f.whole())),
+            exported: (program.funcs.iter().enumerate())
+                .filter(|(_, f)| is_exported(f))
+                .map(|(i, _)| i)
+                .collect(),
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
@@ -149,6 +160,7 @@ impl Kept {
         // Another reference, a new function or a new table: what is reached may be another.
         let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
         let others = program.funcs.len() > known
+            || (at.iter()).any(|&i| is_exported(&program.funcs[i]) && !self.exported.contains(&i))
             || program.statics.len() > self.statics
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
         let refs_now = |i: usize| {
@@ -158,7 +170,16 @@ impl Kept {
             };
             refs.iter().copied()
         };
-        let unused = others.then(|| facts::unused_by(program, refs_now));
+        let lost = (at.iter().zip(&now)).any(|(&i, now)| {
+            let was = self.refs.get(i).map_or(&[][..], |r| &**r);
+            was.iter().any(|to| now.binary_search(to).is_err())
+                || self.exported.contains(&i) && !is_exported(&program.funcs[i])
+        });
+        let unused = match (others, lost) {
+            (false, false) => None,
+            (_, false) => Some(self.reached_too(facts, program, &at, refs_now)),
+            (_, true) => Some(facts::unused_by(program, refs_now)),
+        };
         let mut change = Change {
             refs: now,
             unused,
@@ -168,6 +189,47 @@ impl Kept {
         };
         change.decision = self.decide(facts, &change);
         Some(change)
+    }
+
+    /// [`Facts::unused`] of `program`, where the functions `at`, changed and new, refer to all they
+    /// referred to before, and perhaps to more: what is reached now besides is all that is looked at.
+    fn reached_too<R: IntoIterator<Item = u32>>(
+        &self,
+        facts: &Facts,
+        program: &Program,
+        at: &[usize],
+        refs: impl Fn(usize) -> R,
+    ) -> FxHashSet<String> {
+        let mut unused = facts.unused.clone();
+        let new = at.iter().filter(|&&i| i >= self.keys.len());
+        unused.extend(new.map(|&i| program.funcs[i].symbol.clone()));
+        let mut work: Vec<usize> = vec![];
+        for &i in at {
+            let f = &program.funcs[i];
+            if is_exported(f) {
+                unused.remove(&f.symbol);
+            }
+            if !unused.contains(&f.symbol) {
+                work.push(i);
+            }
+        }
+        let tables = program.statics[self.statics..].iter();
+        let mut named: Vec<u32> = (tables.flat_map(|s| &s.relocs))
+            .filter_map(|(_, target)| match target {
+                Const::Func(f) => Some(f.0),
+                _ => None,
+            })
+            .collect();
+        loop {
+            for to in named {
+                if unused.remove(&program.funcs[to as usize].symbol) {
+                    work.push(to as usize);
+                }
+            }
+            let Some(i) = work.pop() else { break };
+            named = refs(i).into_iter().collect();
+        }
+        unused
     }
 
     /// Are the running version's aggregates and statics the first ones of `program`?
@@ -201,7 +263,7 @@ impl Kept {
         if edited.iter().any(|k| facts.main.contains(*k)) {
             return Decision::Restart(classify::MAIN_CHANGED.into());
         }
-        let gone = |k: &str| (change.unused.as_ref()).is_some_and(|u| u.contains(k));
+        let gone = change.unused.iter().flatten().map(String::as_str);
         if let Some(why) = classify::removed(facts, gone) {
             return Decision::Restart(why);
         }
@@ -276,6 +338,10 @@ impl Kept {
         }
         for ((i, key, f, state), refs) in change.funcs.into_iter().zip(change.refs) {
             self.refs[i] = refs;
+            match is_exported(&program.funcs[i]) {
+                true => self.exported.insert(i),
+                false => self.exported.remove(&i),
+            };
             self.add(&key, &f);
             facts.address_taken.extend(f.address_refs.iter().cloned());
             if let Some(m) = &mut facts.module_state {
@@ -328,6 +394,10 @@ impl Kept {
             }
         }
     }
+}
+
+fn is_exported(f: &velt_vir::vir::Function) -> bool {
+    f.linkage == velt_vir::vir::Linkage::Export
 }
 
 /// The functions `f` calls or takes the address of, by index, each once.

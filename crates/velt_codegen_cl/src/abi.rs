@@ -180,6 +180,12 @@ fn words_or_ret(program: &vir::Program, words: bool, ret: Ty) -> CodegenResult<V
 /// Layout of an aggregate, or an error for an unknown id.
 pub(crate) fn aggregate(program: &vir::Program, id: AggId) -> CodegenResult<&AggLayout> {
     match program.aggs.get(id.0 as usize) {
+        Some(a) if a.size == crate::dev::part::LEFT_OUT => {
+            bail!(
+                "ICE: the part of a program has no layout of aggregate #{}",
+                id.0
+            )
+        }
         Some(a) => Ok(a),
         None => bail!("unknown aggregate #{}", id.0),
     }
