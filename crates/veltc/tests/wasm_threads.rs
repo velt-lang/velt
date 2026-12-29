@@ -7,59 +7,19 @@
 //! Needs what the browser goldens need (tests/wasm_goldens.rs).
 
 mod no_window;
+mod threads_module;
 mod wasm_tools;
 mod work_dir;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const TARGET: &str = "wasm32-unknown-unknown-threads";
+use threads_module::{module_with, std_with};
 
-/// `name` of tests/wasm_threads/ built with `flags`: its module, with the glue beside it. `None`
-/// where a tool is missing (tests/missing_tool says whether that is a failure).
-fn module(name: &str, flags: &[&str]) -> Option<PathBuf> {
+/// A program of tests/wasm_threads/ with the repository's std (`module_with`).
+fn module(name: &str, flags: &[&str]) -> Option<std::path::PathBuf> {
     module_with(name, flags, None)
-}
-
-/// [`module`], with another std than the repository's.
-fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf> {
-    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
-        eprintln!("note: {missing} not available; skipping {name}");
-        return None;
-    }
-    let root = wasm_tools::root();
-    // The runtime of the one-thread builds serves these too.
-    wasm_tools::build_runtime(&root, "wasm32-unknown-unknown");
-    // One of this call's own: another test may run the same program, and clears its directory.
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    let dir = work_dir::work_dir(&root, "wasm-threads").join(format!(
-        "{name}{}-{}-{}",
-        flags.concat(),
-        std::process::id(),
-        CALLS.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).expect("work dir");
-    let module = dir.join(format!("{name}.wasm"));
-    // The program with the scripts beside it.
-    wasm_tools::copy_dir(&root.join("crates/veltc/tests/wasm_threads"), &dir);
-    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .current_dir(&dir)
-        .envs(std.map(|std| ("VELT_STD", std)))
-        .args(["build", "--target", TARGET])
-        .args(flags)
-        .arg(format!("{name}.velt"))
-        .arg("-o")
-        .arg(&module)
-        .output()
-        .expect("run velt");
-    assert!(
-        built.status.success(),
-        "{name}:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    Some(module)
 }
 
 /// One run of `module` on `workers` workers by `script`, a file beside it; a program that waits for ever is stopped and fails.
@@ -188,6 +148,18 @@ fn a_hosts_promise_keeps_its_task_on_worker_0() {
     });
 }
 
+/// Worker 0 goes back to its host while tasks of its own are always ready.
+#[test]
+fn a_loop_of_yields_lets_the_hosts_promises_settle() {
+    check_by("drive.mjs", "host_spin", &[1, 2, 4], 3, 0, |_| {
+        "1050 true true\n".into()
+    });
+    // One task, which its worker takes on again with nothing else queued.
+    check_by("drive.mjs", "host_alone", &[1, 2, 4], 3, 0, |_| {
+        "5 true\n".into()
+    });
+}
+
 /// A thread the stall monitor adds never says it is worker 0: a task that asked before it called the
 /// host was told so, and stopped the program (one run of six on a busy machine).
 #[test]
@@ -228,22 +200,6 @@ fn a_run_that_fails_leaves_no_worker() {
     });
 }
 
-/// A copy of std whose `velt/task` also exports `names` of tests/wasm_threads/`probe`.velt, which
-/// does what only std can.
-fn std_with(probe: &str, names: &str) -> PathBuf {
-    let root = wasm_tools::root();
-    let std = work_dir::work_dir(&root, "wasm-threads")
-        .join(format!("std-{probe}-{}", std::process::id()));
-    wasm_tools::copy_dir(&root.join("std"), &std);
-    let from = root.join(format!("crates/veltc/tests/wasm_threads/{probe}.velt"));
-    std::fs::copy(from, std.join(format!("task/{probe}.velt"))).expect("the probe");
-    let index = std.join("task/index.velt");
-    let text = std::fs::read_to_string(&index).expect("std/task/index.velt");
-    let text = format!("{text}export {{ {names} }} from \"./{probe}\";\n");
-    std::fs::write(&index, text).expect("std/task/index.velt");
-    std
-}
-
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.
@@ -277,7 +233,7 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
         eprintln!("note: {missing} not available; skipping the heap's checks");
         return;
     }
-    let std = std_with("heap_probe", "keep, misuse");
+    let std = std_with("heap_probe", "keep, likeness, misuse, offer, together");
     for flags in [&[][..], &["--release"]] {
         let Some(module) = module_with("heap_checks", flags, Some(&std)) else {
             return;
@@ -307,6 +263,18 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
                 134,
                 "velt heap: an address no block starts at was given back (",
             ),
+            (
+                "4",
+                134,
+                "velt heap: a block was written to after it was given back (",
+            ),
+            (
+                "14",
+                134,
+                "velt heap: memory was written to after it was given back (",
+            ),
+            ("5", 0, "went on\nrc stats: blocks=N/N\n"),
+            ("6", 134, "velt heap: a block was given back twice ("),
             ("700", 0, "went on\nrc stats: blocks=N+7/N\n"),
         ] {
             let vars = [("ASKED", asked), ("VELT_RC_STATS", "1")];
@@ -333,6 +301,57 @@ fn the_heap_finds_a_wrong_use_of_a_block() {
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
     let _ = std::fs::remove_dir_all(std);
+}
+
+/// A worker whose stack is out ends the program, before it writes into the memory below.
+#[test]
+fn a_stack_that_is_out_ends_the_program() {
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module("stacks", flags) else {
+            return;
+        };
+        for worker in ["0", "1", "3"] {
+            let out = run_with(&module, "drive.mjs", 4, &[("ASKED", worker)]);
+            let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                said,
+                "true written\nwasm trap: the stack ran out: calls too deep, or locals too large\n",
+                "worker {worker} {flags:?}"
+            );
+            assert_eq!(out.status.code(), Some(134), "worker {worker} {flags:?}");
+        }
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+}
+
+/// std's own deep walks stop before a worker's stack is out, for which it has to know where that is.
+#[test]
+fn std_knows_the_end_of_each_workers_stack() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the ends of stacks");
+        return;
+    }
+    let std = std_with("stack_probe", "stackEnds");
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module_with("stack_ends", flags, Some(&std)) else {
+            return;
+        };
+        let out = run(&module, "velt_threads.mjs", 4);
+        let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said, "true true true true\n", "{flags:?}");
+        assert!(out.status.success(), "{flags:?}: {:?}", out.status);
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+    let _ = std::fs::remove_dir_all(std);
+}
+
+/// The glue calls back into the program from a host function (a string's bytes), on what is left of
+/// the caller's stack: its end holds for that call too.
+#[test]
+fn a_call_back_from_the_host_stops_at_the_same_end() {
+    check("stack_calls_back", &[2], 3, 134, |_| {
+        "true 51\nwasm trap: the stack ran out: calls too deep, or locals too large\n".into()
+    });
 }
 
 #[test]

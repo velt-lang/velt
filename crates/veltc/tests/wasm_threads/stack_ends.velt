@@ -1,0 +1,21 @@
+// std knows the end of each worker's stack, below what the worker uses of it: a stack of its own.
+import { stackEnds, workerCount } from "velt/task";
+
+async function ends(): Promise<[u64, u64]> {
+  return stackEnds();
+}
+
+async function main() {
+  const all: [u64, u64][] = [];
+  for (let i: i64 = 0; i < workerCount(); i++) {
+    all.push(await spawn(ends(), { worker: i }));
+  }
+  const said: string[] = [];
+  for (const [low, now] of all) {
+    const near = low > 0 && now > low && now - low <= 8 * 1024 * 1024;
+    // No other worker is between the two.
+    const own = all.filter(([_, other]) => other >= low && other <= now).length === 1;
+    said.push(`${near && own}`);
+  }
+  console.log(said.join(" "));
+}

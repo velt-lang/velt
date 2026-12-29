@@ -1,0 +1,21 @@
+// A property of a literal has room for what the program writes there through another type, wherever the
+// literal is made as an `any`: in an array, within another, given to a generic function, by a function.
+// (Each with a property of its own: one of the same name and shape elsewhere would give it room.)
+function hold<T>(v: T): any { return v; }
+function made(n: number): any { return { b: n, more: 1 }; }
+const list: any = [{ a: 1, more: 1 }, { a: 2, more: 1 }];
+const w1 = list[1] as { a: number | string }; w1.a = "array"; console.log(list[0].a, list[1].a);
+const f = made(3);
+const w2 = f as { b: number | string }; w2.b = "function"; console.log(f.b);
+const outer: any = { in: { c: 1, more: 1 } };
+const w3 = outer.in as { c: number | string }; w3.c = "within"; console.log(outer.in.c);
+const g = hold<any>({ d: 1, more: 1 });
+const w4 = g as { d: number | string }; w4.d = "generic any"; console.log(g.d);
+const args: any[] = []; args.push({ e: 1, more: 1 });
+const w5 = args[0] as { e: number | string }; w5.e = "pushed"; console.log(args[0].e);
+const cond: any = list.length > 5 ? null : { f: 1, more: 1 };
+const w6 = cond as { f: number | string }; w6.f = "chosen"; console.log(cond.f);
+const rows: unknown = { rows: [[{ g: 1, more: 1 }]] };
+const w7 = (rows as { rows: { g: number | string }[][] }).rows[0][0]; w7.g = "rows"; console.log(JSON.stringify(rows));
+const mixed: unknown = [{ h: 1, more: 1 }, { i: 1 }, 2];
+const w8 = (mixed as { h: number | string }[])[0]; w8.h = "mixed"; console.log(JSON.stringify(mixed));

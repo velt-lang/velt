@@ -201,6 +201,9 @@ pub(crate) struct StdSnapshot {
     /// were compared (settled then), kept by [`Self::save`] as the cache's own, and whether the file's key is plain when the load
     /// resolved it ([`Self::note_key`]).
     confirmed: RefCell<HashMap<String, Confirmed>>,
+    /// Installed files matched by content while making the unit key. Only the ones
+    /// actually used for stubs go into `confirmed` and so into the cache.
+    hashed: RefCell<HashMap<String, (u64, u128)>>,
     /// The toolchain's snapshot file and its size, when it has one for this compiler.
     shipped: Option<(Arc<File>, u64)>,
     /// What says which toolchain snapshot that is ([`ShippedId`]): the cache's entries that
@@ -236,6 +239,7 @@ impl StdSnapshot {
             served: RefCell::default(),
             missed: RefCell::default(),
             confirmed: RefCell::default(),
+            hashed: RefCell::default(),
             shipped: None,
             shipped_id: ShippedId::NONE,
             served_paths: Default::default(),
@@ -591,6 +595,7 @@ pub fn write_shipped(std_root: &Path, version: Key, out_dir: &Path) -> Result<us
         served: RefCell::default(),
         missed: RefCell::default(),
         confirmed: RefCell::default(),
+        hashed: RefCell::default(),
         shipped: None,
         shipped_id: ShippedId::NONE,
         served_paths: Default::default(),

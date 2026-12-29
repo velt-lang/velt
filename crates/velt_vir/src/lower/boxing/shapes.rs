@@ -8,8 +8,8 @@
 //!
 //! Types are spelled as symbols spell them (`Cx::type_key`): a named type by its name, whose own
 //! entry is compared, and an object type or a union written out, which is another type once a
-//! member of it changes. A definition only one version has says nothing: no value of the other's
-//! is of it.
+//! member of it changes. A name missing from one version may still have been in an earlier
+//! one. The host compares a returning name with the record kept when it went away.
 
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};
@@ -22,12 +22,17 @@ type Shape = Vec<(String, String)>;
 /// A pointer looks the same whether the caller or the callee keeps the argument.
 /// Record the final modes used by call.rs and abi.rs, including the receiver. A
 /// result belongs to the caller by its type. The VIR passes don't change this ABI.
-/// The prefix distinguishes a recorded empty list from a missing one.
-fn ownership(f: &FnDef) -> String {
-    let mut modes = String::with_capacity(1 + f.params.len());
-    modes.push('p');
-    modes.extend(f.params.iter().map(|p| passing(p.mode)));
-    modes
+/// An empty string stands for all Copy. Its arity is in the signature.
+/// Keep the key even for that case: a missing key means no code yet.
+fn ownership(f: &FnDef) -> Box<str> {
+    if f.params.iter().all(|p| matches!(p.mode, PassMode::Copy)) {
+        return Box::default();
+    }
+    f.params
+        .iter()
+        .map(|p| passing(p.mode))
+        .collect::<String>()
+        .into_boxed_str()
 }
 
 fn passing(mode: PassMode) -> char {
@@ -41,7 +46,12 @@ fn passing(mode: PassMode) -> char {
 /// The shapes of a program's named definitions, by kind and qualified name. One name may be
 /// several definitions' (the hidden structs of object literals, overloads).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::lower) struct Shapes(pub(super) FxHashMap<String, Vec<Shape>>);
+pub(in crate::lower) struct Shapes(
+    pub(super) FxHashMap<String, Vec<Shape>>,
+    // Exactly one list per emitted symbol. No nested vectors or second
+    // copy of the function's name, even on a large program's first start.
+    pub(super) FxHashMap<Box<str>, Box<str>>,
+);
 
 impl Shapes {
     /// How a definition both versions have changed, as a restart's reason; the first by name.
@@ -55,8 +65,18 @@ impl Shapes {
             })
             .collect();
         changed.sort_by_key(|(name, ..)| *name);
-        let (name, before, after) = changed.first()?;
-        Some(describe(name, before, after))
+        if let Some((name, before, after)) = changed.first() {
+            return Some(describe(name, before, after));
+        }
+        let changed = self
+            .1
+            .iter()
+            .filter_map(|(key, modes)| (next.1.get(key)? != modes).then_some(key))
+            .min()?;
+        Some(format!(
+            "the signature of {} changed",
+            crate::mangle::demangle(changed)
+        ))
     }
 }
 
@@ -65,10 +85,6 @@ fn describe(name: &str, before: &Shape, after: &Shape) -> String {
     let (kind, full) = name.split_once(' ').unwrap_or(("", name));
     match kind {
         "fn" => return format!("the signature of {full} changed"),
-        "pass" => {
-            let shown = before.first().map_or(full, |(name, _)| name);
-            return format!("the signature of {shown} changed");
-        }
         "captures" => return format!("the captures of {full} changed"),
         "let" => return "the type of a module state slot changed".to_string(),
         "enum" => return format!("the members of {full} changed"),
@@ -98,9 +114,9 @@ impl Cx<'_> {
                 out.entry(name).or_default().push(shape);
             }
         }
-        let mut shapes = Shapes(out);
+        let mut shapes = Shapes(out, FxHashMap::default());
         self.passing_shapes(None, |key, shape| {
-            shapes.0.insert(key, shape);
+            shapes.1.insert(key.into(), shape);
         });
         shapes
     }
@@ -111,7 +127,7 @@ impl Cx<'_> {
     pub(super) fn passing_shapes(
         &self,
         built: Option<&rustc_hash::FxHashSet<usize>>,
-        mut record: impl FnMut(String, Vec<Shape>),
+        mut record: impl FnMut(&str, Box<str>),
     ) {
         for (work, id) in &self.work_map {
             let i = id.0 as usize;
@@ -122,8 +138,7 @@ impl Cx<'_> {
                 continue;
             };
             if let (Def::Fn(f), Some(code)) = (self.hir.def(d), self.funcs[i].as_ref()) {
-                let key = format!("pass {}", code.symbol);
-                record(key, vec![vec![(f.name.clone(), ownership(f))]]);
+                record(&code.symbol, ownership(f));
             }
         }
     }

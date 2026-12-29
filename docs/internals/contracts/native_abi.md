@@ -31,7 +31,8 @@ shared/velt_c_<p>__<lib>.dll       # Windows, with shared/velt_c_<p>__<lib>.dll.
   --lib --release --locked --crate-type cdylib,staticlib`, its target directory beside the
   bundle) into `<package>/target/velt-native/<triple>/`; a bundle is reused while the hash of
   its inputs is unchanged (c-ffi.md; with a crate, also cargo's and rustc's versions). A crate's
-  shared library records its name in the bundle (soname, install name); on Windows its import
+  shared library records its name in the bundle (soname, install name) and, when it calls other
+  libraries of the package, a run path to its own directory; on Windows its import
   library is written again from the DLL's exports for that name (`zig dlltool`).
 - `native.json`'s `c` maps each library name the package's declarations give to its files,
   under exactly the names above (`vpm::native::c_library_files`): on Windows the DLL is copied
@@ -114,7 +115,10 @@ prebuilt: { url: "https://github.com/o/db/releases/download/v{version}/db-{tripl
 
 ## Linking (`velt_link::NativeLink`)
 
-Only the libraries a program's declarations name are linked.
+Only the libraries a program's declarations name are linked, and those of the same package that these
+call: a shared library names them (`DT_NEEDED`, a load command, the import table), so `native.json`
+says nothing of it (`vpm::native::NativeLib::with_called`). It also names the system libraries
+a crate was linked with, which a release links beside the static one (`system_libraries`).
 
 | Build | Linux / macOS | Windows |
 |---|---|---|

@@ -188,3 +188,97 @@ setInterval(() => { console.log("result", run(), previous()); }, 50);
     let log = dev.stderr_since(Mark::default()).join("\n");
     assert!(!log.contains("velt debug-alloc:"), "{log}");
 }
+
+/// The old call waits throughout both saves. A name missing from the
+/// middle version must still be compared with the version that called it.
+fn returns_after_gap(before: &str, middle: &str, restored: &str, reason: &str, warm: &str) {
+    let dir = test_dir::TestDir::new();
+    let lib = dir.path().join("lib.velt");
+    let write = |body: &str| {
+        std::fs::write(
+            &lib,
+            format!(
+                r#"import {{ readLineSync }} from "velt/process";
+{body}
+"#
+            ),
+        )
+        .unwrap();
+    };
+    write(before);
+    std::fs::write(
+        dir.path().join("main.velt"),
+        "import { call } from \"./lib\";\nsetInterval(() => { call(); }, 50);\n",
+    )
+    .unwrap();
+    let (dev, _input) = Dev::waiting(dir.path(), &[("VELT_DEV_WARM", warm)]);
+    dev.wait_stdout(Mark::default(), "entered").unwrap();
+    for (body, expected) in [(middle, "velt dev: hot-swapped"), (restored, reason)] {
+        let mark = dev.mark();
+        write(body);
+        dev.wait_stderr_any(
+            mark,
+            &[
+                "velt dev: restarted",
+                "velt dev: hot-swapped",
+                "velt dev: build failed",
+            ],
+        )
+        .unwrap();
+        let log = dev.stderr_since(mark).join("\n");
+        assert!(log.contains(expected), "{log}");
+    }
+}
+
+#[test]
+fn a_class_returns_with_another_field() {
+    let before = r#"class Box { n = 7; }
+function f(x: Box): number { return x.n; }
+export function call(): void {
+  const b = new Box();
+  console.log("entered");
+  readLineSync();
+  console.log(f(b));
+}"#;
+    let middle = before
+        .replace("Box", "Other")
+        .replace("function f(", "function g(")
+        .replace("f(b)", "g(b)");
+    for warm in ["off", "1"] {
+        returns_after_gap(
+            before,
+            &middle,
+            &before.replace("n = 7;", "m = 4; n = 7;"),
+            "velt dev: restarted",
+            warm,
+        );
+    }
+}
+
+#[test]
+fn a_function_returns_with_another_parameter_type() {
+    let before = r#"export class Box { n = 7; }
+function f(x: Box): number { return x.n; }
+export function call(): void {
+  const b = new Box();
+  console.log("entered");
+  readLineSync();
+  console.log("answer", f(b));
+}"#;
+    let middle = before
+        .replace("function f(", "function g(")
+        .replace("f(b)", "g(b)");
+    let after = before
+        .replace("x: Box", "x: string")
+        .replace("return x.n;", "return x.length;")
+        .replace("f(b)", "f(\"hello\")");
+    for warm in ["off", "1"] {
+        returns_after_gap(
+            before,
+            &middle,
+            &after,
+            "velt dev: restarted (the signature of ",
+            warm,
+        );
+    }
+}

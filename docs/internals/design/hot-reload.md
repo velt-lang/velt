@@ -126,7 +126,9 @@ layouts are not enough: an object is a pointer whatever its class and an array t
 its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
 restarts the program, even when only a function body changed. This check is by the symbol of
 each function that got code. A declaration alone can have provisional argument modes. If a
-function goes away and returns, callers from before it went away may still reach its slot.
+name goes away and returns, a caller from before it went away may still reach its slot or use
+its values. The host keeps the earlier signature, fields, captures and counting choices by name.
+Removing the same name again adds no copy. A restart clears this history.
 A new method, class or function and
 another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
@@ -137,7 +139,10 @@ the edit calls new code, and new code's result goes back to it. So a version doe
 the session has already, by contents (`Canon::static_fingerprint`): it imports that one
 (`DevSession::tables`). Two tables of one program with the same contents are told apart by nothing
 a later version could use, so those are not shared. An edit that changes the table of a type both
-versions have restarts, as no code would take the values of both (#5220).
+versions have restarts, as no code would take the values of both (#5220). A static that names glue and whose
+address means nothing (`StaticData::address_free`) is no type's table: the text and the counts by which
+a closure is asked about when a task gets it (`glue/closure_left.rs`) belong to the code that names
+them, and are swapped in with it.
 
 **Continuations are pinned to the version that created their state.** An async function's
 `poll`/`drop` functions depend on its state layout, which comes from liveness analysis, so almost

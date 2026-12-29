@@ -34,33 +34,45 @@ impl CLibraryConfig {
     /// The headers library `name`'s declarations are checked against: the ones it lists, else
     /// for a crate its generated header, else none.
     pub fn checked_headers(&self, name: &str) -> Vec<String> {
-        match (&self.crate_dir, self.headers.is_empty(), self.unchecked) {
-            (Some(_), true, false) => vec![generated_path(name)],
-            _ => self.headers.clone(),
+        self.checked_headers_in(name, GENERATED_DIR)
+    }
+
+    /// [`CLibraryConfig::checked_headers`] where the generated ones are in `dir`.
+    pub fn checked_headers_in(&self, name: &str, dir: &str) -> Vec<String> {
+        match self.has_generated_header() {
+            true => vec![format!("{dir}/{name}.h")],
+            false => self.headers.clone(),
         }
+    }
+
+    /// Whether the library is a crate whose header is written from it.
+    pub fn has_generated_header(&self) -> bool {
+        self.crate_dir.is_some() && self.headers.is_empty() && !self.unchecked
     }
 }
 
-/// Write the header of each crate library of the package at `root` that lists no `headers`,
-/// unless it is current. `Err` names the library and says why.
+/// Write the header of each crate library of the package at `root` that lists no `headers` into `out`
+/// ([`GENERATED_DIR`] in the package, or a directory elsewhere for one whose files must stay as they
+/// were fetched), unless it is current. `Err` names the library and says why.
 pub fn generate_all<'a>(
     root: &Path,
+    out: &Path,
     libraries: impl IntoIterator<Item = (&'a String, &'a CLibraryConfig)>,
 ) -> Result<(), String> {
     for (name, lib) in libraries {
         let Some(dir) = &lib.crate_dir else { continue };
-        if !lib.headers.is_empty() || lib.unchecked {
+        if !lib.has_generated_header() {
             continue;
         }
-        generate(root, name, dir).map_err(|e| format!("C library `{name}`: {e}"))?;
+        generate(root, &out.join(format!("{name}.h")), name, dir)
+            .map_err(|e| format!("C library `{name}`: {e}"))?;
     }
     Ok(())
 }
 
-/// Write library `lib`'s header from the crate at `dir` (under `root`), unless its key says it is
+/// Write library `lib`'s header `out` from the crate at `dir` (under `root`), unless its key says it is
 /// current.
-fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
-    let out = root.join(generated_path(lib));
+fn generate(root: &Path, out: &Path, lib: &str, dir: &str) -> Result<(), String> {
     let key_file = out.with_extension("key");
     let key = key(root, dir)?;
     if out.is_file() && std::fs::read_to_string(&key_file).ok().as_deref() == Some(&key) {
@@ -120,7 +132,7 @@ fn generate(root: &Path, lib: &str, dir: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create `{}`: {e}", parent.display()))?;
     }
-    bindings.write_to_file(&out);
+    bindings.write_to_file(out);
     if !out.is_file() {
         return Err(format!("cannot write `{}`", out.display()));
     }
@@ -234,7 +246,7 @@ export const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { md
             "use velt_native::{Completion, Text};\n\n#[no_mangle]\npub extern \"C\" fn md_sum(a: i64, done: Completion<i64>) { done.complete(a) }\n\n#[no_mangle]\npub extern \"C\" fn md_text(done: Completion<Text>) { done.complete(\"\") }\n\n#[no_mangle]\npub extern \"C\" fn md_raw(done: *mut velt_native::VeltCompletion) { let _ = done; }\n\n/// Only a completion's result: no signature names it.\n#[repr(C)]\npub struct MdPoint { pub x: f64, pub y: i32 }\n\n#[no_mangle]\npub extern \"C\" fn md_point(done: Completion<MdPoint>) { let _ = done; }\n\npub mod inner {\n    #[repr(C)]\n    pub struct MdInner { pub a: i32 }\n}\n",
         )
         .unwrap();
-        generate(root, "md", "native/md").unwrap();
+        generate(root, &root.join(generated_path("md")), "md", "native/md").unwrap();
         let text = std::fs::read_to_string(root.join("target/velt-native/headers/md.h")).unwrap();
         for want in [
             "#include <velt.h>",
@@ -317,7 +329,13 @@ export const pkg: Package = { name: \"p\", version: \"1.0.0\", native: { c: { md
                 ..CLibraryConfig::default()
             },
         )];
-        let all = || generate_all(root, libs.iter().map(|(n, l)| (n, l)));
+        let all = || {
+            generate_all(
+                root,
+                &root.join(GENERATED_DIR),
+                libs.iter().map(|(n, l)| (n, l)),
+            )
+        };
         all().unwrap();
         let header = root.join("target/velt-native/headers/md.h");
         let text = std::fs::read_to_string(&header).unwrap();

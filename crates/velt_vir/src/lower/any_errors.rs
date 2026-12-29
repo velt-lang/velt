@@ -20,6 +20,9 @@ pub(super) struct CastFail {
     /// In such a slot, `Glue::AnyUnboxTryWritten` or `AnyUnboxTryLazy`: a view the conversion makes converts its
     /// values when they are read, as without a `catch` (#5849), not all of them now.
     pub written: bool,
+    /// The glue about to be called, or built, does one part of the conversion (any_view/walk.rs).
+    pub part_call: Option<super::any_view::walk::ConvertedBy>,
+    pub part: Option<super::any_view::walk::ConvertedBy>,
     /// While a call slot converts its arguments: what it owes where one doesn't convert.
     pub args: Option<ArgsLeft>,
     /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its

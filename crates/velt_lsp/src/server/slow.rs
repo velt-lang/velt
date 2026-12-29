@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use lsp_types::Url;
+use velt_common::give_up::{self, Token};
 use velt_common::ice::caught;
 use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 
@@ -42,7 +43,11 @@ struct Running {
     uri: Url,
     /// The change its analysis had seen.
     seen: u64,
+    /// The document's text it ran on: another one since that says the same doesn't end it.
+    file: FileId,
+    text: String,
     done: Receiver<Diagnostics>,
+    stop: Token,
 }
 
 impl Slow {
@@ -81,8 +86,27 @@ impl Slow {
         self.wanted.insert(uri.clone(), Instant::now() + DELAY);
     }
 
+    /// Nobody hears of what the running job finds: it ends as soon as it can.
+    pub(super) fn give_up(&self) {
+        if let Some(r) = &self.running {
+            r.stop.give_up();
+        }
+    }
+
+    /// Ends the running job unless its document and the change its analysis had seen are `wanted`.
+    pub(super) fn end_unless(&self, wanted: impl Fn(&Url, u64) -> bool) {
+        if !self
+            .running
+            .as_ref()
+            .is_some_and(|r| wanted(&r.uri, r.seen))
+        {
+            self.give_up();
+        }
+    }
+
     /// `uri` was closed.
     pub(super) fn forget(&mut self, uri: &Url) {
+        self.end_unless(|of, _| of != uri);
         self.wanted.remove(uri);
         self.found.remove(uri);
     }
@@ -123,27 +147,53 @@ impl Server<'_> {
                 continue;
             };
             let (path, seen) = (doc.path.clone(), self.analyses.latest());
+            let (file, text) = (analysis.file(), analysis.text().to_string());
             let job = caught(|| {
                 let root = analysis.root;
-                (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
+                let asked = analysis
+                    .ide
+                    .as_ref()
+                    .map_or(&[][..], |i| i.asked_generators());
+                let (sm, modules) = (&analysis.sm, &analysis.modules);
+                (self.loader).slow_diagnostics(&path, sm, modules, root, asked)
             });
             let Ok(Some(job)) = job else {
+                // What was found before is of a text that asked.
+                if self
+                    .slow
+                    .found
+                    .remove(&uri)
+                    .is_some_and(|f| !f.found.is_empty())
+                {
+                    let diags = diagnostics::for_document(analysis, &[], &|p| self.uri_of(p));
+                    let version = doc.version;
+                    self.publish(uri, diags, Some(version));
+                }
                 continue;
             };
             let (tx, rx) = crossbeam_channel::bounded(1);
+            let stop = Token::default();
+            let told = stop.clone();
             let spawned = std::thread::Builder::new()
                 .name("velt-lsp-slow".into())
                 .stack_size(crate::SERVER_STACK_BYTES)
                 .spawn(move || {
                     // A crash in the job costs its findings, not the server.
-                    let found =
-                        velt_syntax::with_stack_of(crate::SERVER_STACK_BYTES, || caught(job));
-                    let found = found.unwrap_or_default();
+                    let job = || caught(|| give_up::until(&told, job));
+                    let found = velt_syntax::with_stack_of(crate::SERVER_STACK_BYTES, job);
+                    let found = found.ok().flatten().unwrap_or_default();
                     let _ = tx.send(found);
                 });
             if spawned.is_ok() {
                 let done = rx;
-                self.slow.running = Some(Running { uri, seen, done });
+                self.slow.running = Some(Running {
+                    uri,
+                    seen,
+                    file,
+                    text,
+                    done,
+                    stop,
+                });
             }
         }
     }
@@ -156,13 +206,16 @@ impl Server<'_> {
         };
         let doc = self.docs.get(&run.uri);
         let version = doc.map(|d| d.version);
-        let fresh = self.analyses.is_fresh(&run.uri, run.seen);
+        let fresh = !run.stop.is_given_up() && self.analyses.is_fresh(&run.uri, run.seen);
         if version.is_some() && fresh && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.fresh(&run.uri) {
-                let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
-                let (file, text) = (analysis.file(), analysis.text().to_string());
-                self.publish(run.uri.clone(), diags, version);
-                self.slow.found.insert(run.uri, Found { file, text, found });
+                let (file, text) = (run.file, run.text);
+                let found = Found { file, text, found };
+                self.slow.found.insert(run.uri.clone(), found);
+                self.slow.text_changed(&run.uri, analysis.text());
+                let found = self.slow.found(&run.uri);
+                let diags = diagnostics::for_document(analysis, found, &|p| self.uri_of(p));
+                self.publish(run.uri, diags, version);
             }
         }
         self.start_slow();
@@ -204,6 +257,7 @@ mod tests {
             _: &SourceMap,
             _: &[SourceModule],
             _: usize,
+            _: &[velt_sema::generated::Asked],
         ) -> Option<SlowJob> {
             self.0.store(true, Ordering::SeqCst);
             None
@@ -216,23 +270,7 @@ mod tests {
         let (jobs, held) = crossbeam_channel::unbounded();
         let (_done, results) = crossbeam_channel::unbounded();
         let loader = Generator(AtomicBool::new(false));
-        let mut server = Server {
-            connection: &connection,
-            loader: &loader,
-            docs: Default::default(),
-            analyses: Default::default(),
-            pending: HashMap::new(),
-            roots: vec![],
-            sent_tokens: HashMap::new(),
-            next_result_id: 0,
-            disk_symbols: Default::default(),
-            registry: Default::default(),
-            checks: Checks::new(jobs, results),
-            shown: HashMap::new(),
-            imports: Default::default(),
-            run_lenses: false,
-            slow: Default::default(),
-        };
+        let mut server = Server::for_tests(&connection, &loader, Checks::new(jobs, results));
         let path = std::env::temp_dir().join("old_generator.velt");
         let uri = Url::from_file_path(&path).unwrap();
         let text = "function main() {}";

@@ -460,7 +460,7 @@ fn attempt(
     let changed = next.as_ref().and_then(|next| {
         running
             .representation_change(next)
-            .or_else(|| running.passing_change(next, &mut carried.retired))
+            .or_else(|| running.retired_change(next, &mut carried.retired))
     });
     let mut edited = vec![];
     if program.is_ok() {
@@ -578,6 +578,7 @@ fn attempt(
     if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
+    session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     session.widening(carried.params.widened(&sess.dev_params));
     let outcome = match &changes.functions {

@@ -13,16 +13,16 @@ use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, Expr, ExprKind as E, Intrinsic, PassMode};
-use crate::visit;
+use crate::visit_ref;
 
 pub(super) fn check(cx: &mut Ctx) {
     let fns: Vec<_> = cx.unit_fns();
     let mut callbacks: Vec<Expr> = vec![];
     for d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Call {
                 callee: Callee::Intrinsic(Intrinsic::LockRead),
                 args,
@@ -33,7 +33,7 @@ pub(super) fn check(cx: &mut Ctx) {
                 }
             }
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
     }
     for cb in callbacks {
         nested_locks(cx, &cb);
@@ -81,11 +81,11 @@ fn nested_locks(cx: &mut Ctx, cb: &Expr) {
     let (E::Closure(def) | E::FnRef(def, _)) = cb.kind else {
         return;
     };
-    let Some(Def::Fn(mut f)) = cx.defs[def.0 as usize].take() else {
+    let Some(f) = cx.defs.lend(def) else {
         return;
     };
     let mut found = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+    visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
         if let E::Call {
             callee: Callee::Intrinsic(Intrinsic::MutexWith),
             args,
@@ -95,7 +95,7 @@ fn nested_locks(cx: &mut Ctx, cb: &Expr) {
             found.push((e.span, if rw { "write" } else { "with" }));
         }
     });
-    cx.defs[def.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give(def, f);
     for (span, method) in found {
         cx.diags.push(
             Diagnostic::error(format!("`{method}` cannot run inside a `read` callback"), span)

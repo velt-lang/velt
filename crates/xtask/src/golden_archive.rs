@@ -149,21 +149,31 @@ pub fn shard_tests(tests: &[String], i: usize, n: usize) -> Vec<String> {
         t.rsplit_once("_shard_")
             .and_then(|(_, k)| k.parse::<usize>().ok())
     };
+    let (browser, tests): (Vec<&String>, Vec<&String>) =
+        (tests.iter()).partition(|t| t.starts_with(IN_A_BROWSER));
     let mut long: Vec<(usize, &String)> = tests
         .iter()
-        .filter_map(|t| long_index(t).map(|k| (k, t)))
+        .filter_map(|&t| long_index(t).map(|k| (k, t)))
         .collect();
     long.sort();
-    let mut rest: Vec<&String> = tests.iter().filter(|t| long_index(t).is_none()).collect();
+    let mut rest: Vec<&String> = (tests.into_iter())
+        .filter(|t| long_index(t).is_none())
+        .collect();
     rest.sort();
     long.into_iter()
         .map(|(_, t)| t)
         .chain(rest)
         .enumerate()
         .filter(|(k, _)| dealt_to(*k, n) == i - 1)
-        .map(|(_, t)| t.clone())
+        .map(|(_, t)| t)
+        .chain(browser.into_iter().filter(|_| i == 1))
+        .cloned()
         .collect()
 }
+
+/// The tests that need a browser (crates/veltc/tests/wasm_goldens/threads_in_a_browser.rs): all in
+/// shard 1, the only job that has one (.github/workflows/queue-goldens.yml).
+const IN_A_BROWSER: &str = "threads_in_a_browser::";
 
 /// The shard (from 0) of the `k`-th test dealt over `n` shards and back.
 fn dealt_to(k: usize, n: usize) -> usize {
@@ -275,6 +285,38 @@ mod tests {
                 "goldens_in_the_browser_glue"
             ]
         );
+    }
+
+    /// The job of shard 1 has the browser, and no other: the tests that need it are there, with
+    /// however many shards, and the workflow gives it to that job.
+    #[test]
+    fn the_tests_in_a_browser_are_in_the_shard_that_has_one() {
+        let browser = format!("{IN_A_BROWSER}programs");
+        let mut tests: Vec<String> = (0..24)
+            .map(|k| format!("goldens_under_wasmtime_shard_{k}"))
+            .collect();
+        tests.push(browser.clone());
+        for n in 1..=12 {
+            for i in 1..=n {
+                let has = shard_tests(&tests, i, n).contains(&browser);
+                assert_eq!(has, i == 1, "shard {i} of {n}");
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |path: &str| {
+            let text = std::fs::read_to_string(root.join(path)).expect(path);
+            text.replace("\r\n", "\n")
+        };
+        let step = "      - if: inputs.os == 'ubuntu-latest' && startsWith(matrix.shard, '1/')\n        uses: ./.github/actions/chrome\n";
+        assert_eq!(
+            read(".github/workflows/queue-goldens.yml")
+                .matches(step)
+                .count(),
+            1
+        );
+        let test = read("crates/veltc/tests/wasm_goldens.rs");
+        let name = IN_A_BROWSER.trim_end_matches("::");
+        assert!(test.contains(&format!("\nmod {name};\n")), "{name}");
     }
 
     #[test]
