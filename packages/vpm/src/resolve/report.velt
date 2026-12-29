@@ -109,7 +109,7 @@ export function twoCommits(
   const fix =
     first.spec.follows(second.spec)
       ? "`velt update` moves both to the newest"
-      : `give \`${first.name}\` and \`${second.name}\` the same branch, tag or commit`;
+      : `give \`${first.name}\` and \`${second.name}\` the same branch, tag or commit, or name \`${asked.name}\` in this package's dependencies to choose one`;
   const at = `\`${first.name}\` is at ${source.commit.slice(0, 12)} and \`${second.name}\` at ${want.spec.ref.slice(0, 12)}`;
   return failure(
     `\`${asked.name}\` is asked for from two commits of ${url}: ${at} (${fix})`,

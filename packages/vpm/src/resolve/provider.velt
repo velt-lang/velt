@@ -26,6 +26,7 @@ import { publishedRequirements } from "../registry/publish";
 import { Unreachable } from "../registry/unreachable";
 import { VpmError } from "../vpm_error";
 import { MemberManifests } from "../workspace/member_manifests";
+import { Checkouts } from "./checkouts";
 import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
@@ -50,8 +51,8 @@ export class Provider {
   readonly warnings: Set<string> = new Set();
   /** Reads the manifests of path packages outside `manifests`. */
   readonly members: MemberManifests = new MemberManifests();
-  /** Reads those of packages in checkouts, which never change. */
-  readonly #checkouts: MemberManifests = new MemberManifests();
+  /** The git checkouts used. */
+  readonly checkouts: Checkouts;
   /** Whether a locked version was offered from the cache, without asking the registry. */
   usedCache: bool = false;
   #loc: Locations;
@@ -80,6 +81,7 @@ export class Provider {
   ) {
     this.std = std;
     this.#loc = loc;
+    this.checkouts = new Checkouts(loc);
     this.#rootDir = rootDir;
     this.#prefer = prefer;
     this.#manifests = manifests;
@@ -157,12 +159,11 @@ export class Provider {
   #fromGit(name: string, want: GitWant): Fetched throws VpmError {
     const locked = this.#locked(name);
     const of = (commit: string | null): Fetched throws VpmError => gitCandidate(
-      this.#loc,
       name,
       want,
       locked,
       commit,
-      this.#checkouts,
+      this.checkouts,
     );
     if (GitSpec.parseLocked(locked?.source ?? "")?.spec.equals(want.spec) ?? false) {
       return of(null);

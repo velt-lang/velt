@@ -178,7 +178,17 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   inStd.sort(compareUtf8);
   const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
   const workspaceFiles = provider.members.files;
-  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused, workspaceFiles };
+  return {
+    rootDependencies,
+    packages,
+    yanked,
+    warnings,
+    overrides,
+    inStd,
+    unused,
+    workspaceFiles,
+    notes: provider.checkouts.notes,
+  };
 }
 
 /** Where `source` is, for messages. */
