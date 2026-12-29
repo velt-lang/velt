@@ -1,7 +1,7 @@
 //! Room for edits in a program's own files and those of the packages it uses by path, for
 //! `velt dev` ([`LoadOptions::edit_room`], docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
-//! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
-//! a body's new length moves nothing after it.
+//! each body of a top-level declaration and of each import's names (`velt_syntax::bodies`,
+//! [`velt_common::Room`]), so that a body's new length, or a name more, moves nothing after it.
 //!
 //! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
 
@@ -13,8 +13,8 @@ use velt_syntax::ast::ItemKind;
 
 /// The blanks each body gets: about a hundred lines more than it had when its check was kept.
 const PER_BODY: u32 = 4096;
-/// Those of a constant that is a literal, a list or a name: some hundred lines of a file may be
-/// such constants, and they grow little.
+/// Those of a constant that is a literal, a list or a name, and of an import's names: some hundred
+/// lines of a file may be such, and they grow little.
 const PER_VALUE: u32 = 256;
 /// The blanks a file gets at most: with more bodies than fit, each gets less.
 const PER_FILE: u32 = 16 << 20;
@@ -72,16 +72,19 @@ pub fn is_edited_here(path: &Path) -> bool {
     !cached && !path.components().any(|c| c.as_os_str() == "node_modules")
 }
 
-/// Where `src`'s bodies have room, in order, and whether each is a constant's value
-/// (`Body::copied`).
+/// Where `src`'s bodies and the names of its imports have room, in order, and whether each is one that grows
+/// little: a constant's value (`Body::copied`) or an import's names.
 fn ends(path: &Path, src: &str) -> Vec<(u32, bool)> {
     let opts = vpm::sources::parse_options(path);
     let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
     let mut out: Vec<(u32, bool)> = (module.items.iter())
         // The top-level statements have no body of their own.
         .filter(|i| !matches!(&i.kind, ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name)))
-        .flat_map(|item| velt_syntax::bodies::bodies(src, item))
-        .map(|b| (b.room_at, b.copied))
+        .flat_map(|item| {
+            let names = velt_syntax::bodies::import_list(src, item).map(|(_, end)| (end, true));
+            let bodies = velt_syntax::bodies::bodies(src, item);
+            (bodies.into_iter().map(|b| (b.room_at, b.copied))).chain(names)
+        })
         .collect();
     out.sort_unstable();
     out.dedup_by_key(|b| b.0);

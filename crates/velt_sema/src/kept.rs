@@ -40,7 +40,7 @@ use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
+    code_at, find_edited, others_stay, same_at, same_nested_items, same_signature, same_source,
     signature, Code,
 };
 use crate::kept_versions::Versions;
@@ -516,18 +516,7 @@ impl KeptCheck {
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
             cx.std_missed = false;
-            // Everything edited is found in the old modules before any is swapped.
-            let mut found = vec![];
-            for (module, name) in edited {
-                let (def, m, at) = find_code(&cx, module, name)?;
-                (modules.get(m))
-                    .filter(|n| n.path == cx.modules[m].path)
-                    .ok_or("the modules moved")?;
-                found.push((def, m, at));
-            }
-            let mut edited_modules: Vec<usize> = found.iter().map(|&(_, m, _)| m).collect();
-            edited_modules.sort_unstable();
-            edited_modules.dedup();
+            let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
@@ -596,7 +585,9 @@ impl KeptCheck {
                 // SAFETY: the clone, and every definition it makes from this module, lives only
                 // until this closure returns, and is dropped before `probed`, which is not
                 // changed from here on.
+                let old = cx.modules[*m];
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
             }
