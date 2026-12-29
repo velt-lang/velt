@@ -168,6 +168,7 @@ fn every_built_in_method_of_an_any_is_a_row() {
     for r in [
         Receiver::Str,
         Receiver::Arr,
+        Receiver::Bytes,
         Receiver::Num,
         Receiver::Bool,
         Receiver::Promise,

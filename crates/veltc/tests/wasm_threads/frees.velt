@@ -1,0 +1,54 @@
+import { workerCount } from "velt/task";
+
+// Values made on one worker and let go on another, with their maker making more meanwhile: the
+// allocator's blocks come home from every thread, and none is handed out twice.
+
+class Leaf {
+  id: i64;
+  text: string;
+  constructor(id: i64) {
+    this.id = id;
+    this.text = "leaf ".repeat(1 + (id % 40)) + `${id}`;
+  }
+}
+
+async function make(id: i64, n: i64): Promise<Leaf[]> {
+  const out: Leaf[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    out.push(new Leaf(id * n + i));
+  }
+  return out;
+}
+
+async function use(leaves: Leaf[]): Promise<i64> {
+  let good: i64 = 0;
+  for (const leaf of leaves) {
+    if (leaf.text.endsWith(` ${leaf.id}`)) {
+      good++;
+    }
+  }
+  return good;
+}
+
+async function pass(id: i64, n: i64): Promise<i64> {
+  const w = workerCount();
+  let good: i64 = 0;
+  for (let round: i64 = 0; round < 20; round++) {
+    const leaves = await spawn(make(id, n), { worker: (id + round) % w });
+    good += await spawn(use(leaves), { worker: (id + round + 1) % w });
+  }
+  return good;
+}
+
+async function main() {
+  const w = workerCount();
+  const all: Promise<i64>[] = [];
+  for (let i: i64 = 0; i < w; i++) {
+    all.push(spawn(pass(i, 500), { worker: i }));
+  }
+  let good: i64 = 0;
+  for (const g of await Promise.all(all)) {
+    good += g;
+  }
+  console.log(good === w * 20 * 500);
+}

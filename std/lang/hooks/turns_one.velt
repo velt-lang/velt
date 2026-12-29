@@ -1,0 +1,40 @@
+// velt/lang/hooks (internal): `#js-turns`, what a JS host's turn (sched_host.velt) does of the
+// executor's work where the program has one thread; turns_many.velt where it has several.
+
+import { inline } from "velt/lang/intrinsics";
+import * as loop from "./sched_loop";
+import * as rt from "./sched_root";
+import { flushForExit } from "./stdout";
+
+/** Whether other workers may run the root task too. */
+export const SHARED: bool = false;
+
+/** The program ends: nobody asks. */
+@inline("always")
+export function ends(): void {}
+
+/** A step of worker 0 `e`. */
+@inline("always")
+export function step(e: usize): void {
+  loop.turnSolo(e);
+}
+
+/** A turn begins: no park to end, as nobody else wakes the worker. */
+@inline("always")
+export function back(e: usize): void {}
+
+/** The turn returns to the host: what stdout holds goes out. */
+@inline("always")
+export function flush(): void {
+  flushForExit();
+}
+
+/** Do tasks still run once `main` is done? */
+@inline("always")
+export function live(e: usize): bool {
+  return rt.soloLive(e);
+}
+
+/** The task of this poll waits for a host's promise: it moves nowhere anyway. */
+@inline("always")
+export function keep(): void {}

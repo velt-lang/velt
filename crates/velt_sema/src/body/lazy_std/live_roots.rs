@@ -403,6 +403,14 @@ fn named<'a, 'm>(
 /// nothing: lowering calls them for a reference held by an `Atomic` ([`Gate::RefAtomic`]), so
 /// an `Atomic` of a number or a `bool` loads none of the reclaimer.
 fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
+    // The usual array gate would reach the encoders even for an any holding numbers.
+    if f.name
+        .rsplit("::")
+        .next()
+        .is_some_and(|n| n.starts_with(velt_common::std_hooks::Receiver::Bytes.prefix()))
+    {
+        return vec![Gate::Kind(HELD_BYTES), Gate::AndDynamic];
+    }
     let sig = (f.this.iter().map(|t| t.ty))
         .chain(f.params.iter().map(|p| p.ty))
         .chain([f.ret]);
@@ -514,3 +522,6 @@ const GATE_KINDS: u32 = (1 << 21) | (1 << 22) | DYNAMIC | (1 << 24) | (1 << 25) 
 
 /// The bit of a dynamic type (`any`, `unknown`, `object`, `Function`) among [`kind_bit`]'s.
 pub(super) const DYNAMIC: u32 = 1 << 23;
+
+/// A byte array among the types boxed or compared through `any`, including nested elements.
+pub(super) const HELD_BYTES: u32 = 1 << 28;

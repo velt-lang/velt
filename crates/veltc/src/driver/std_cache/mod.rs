@@ -41,17 +41,17 @@ mod statics;
 mod turn;
 
 pub(crate) use prebuilt::{
-    decline_library, library_entries as prebuilt_library_entries, library_file_changed,
-    library_files as prebuilt_library_files, library_runs, library_waits,
-    link_library as prebuilt_link_library, say_link as prebuilt_say_link, warm as prebuilt_warm,
-    Finder, Found, SAY as PREBUILT_SAY,
+    decline_library, library_checked, library_entries as prebuilt_library_entries,
+    library_file_changed, library_files as prebuilt_library_files, library_runs, library_waits,
+    link_library as prebuilt_link_library, pin_library, say_link as prebuilt_say_link,
+    warm as prebuilt_warm, Finder, Found, HookLibrary, SAY as PREBUILT_SAY,
 };
 pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(super) use prebuilt_object::export_calls_out as prebuilt_export_calls_out;
 pub(crate) use shipped::ship as prebuilt_ship;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use velt_build_cache::Key;
 use velt_vir::fingerprint::{Canon, Mode};
@@ -168,6 +168,27 @@ pub(crate) struct Place {
     pub ext: String,
 }
 
+/// The old name can link to an object in the cache. Always create exclusively,
+/// even if another build of this output gets there first without a lock.
+fn replace_object<T>(
+    to: &Path,
+    mut create: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    use std::io::ErrorKind;
+
+    let mut retries = 2;
+    loop {
+        match std::fs::remove_file(to) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        match create() {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && retries > 0 => retries -= 1,
+            result => return result,
+        }
+    }
+}
+
 impl Place {
     /// `<dir>.lock`: beside the directory, since the directory itself comes and goes.
     fn lock_path(&self) -> PathBuf {
@@ -211,13 +232,18 @@ impl Place {
         prebuilt_pair::put_one(self, &n.to_string(), from, catches)
     }
 
-    /// Write `object` as object `name`.
-    fn put_bytes(&self, name: &str, object: &[u8]) -> Result<PathBuf, String> {
+    /// Copy the selected object of a pair as object `name`.
+    fn put_part(&self, name: &str, file: std::fs::File, len: u64) -> Result<PathBuf, String> {
+        use std::io::Read;
+
         let to = self.dir.join(format!("{name}.{}", self.ext));
-        // As in `put_named`: what is there may be a hard link to a cached file.
-        let _ = std::fs::remove_file(&to);
         (std::fs::create_dir_all(&self.dir))
-            .and_then(|()| std::fs::write(&to, object))
+            .and_then(|()| replace_object(&to, || std::fs::File::create_new(&to)))
+            .and_then(|mut out| std::io::copy(&mut file.take(len), &mut out))
+            .and_then(|n| match n == len {
+                true => Ok(()),
+                false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+            })
             .map(|()| to.clone())
             .map_err(|e| format!("{}: {e}", to.display()))
     }
@@ -228,10 +254,14 @@ impl Place {
         // One call for each of a build's thousand objects where all is well: [`Self::clear`] left
         // no directory, so the first makes it, and the others find no file of their name.
         let placed = std::fs::hard_link(from, &to).or_else(|_| {
-            // Never a copy over a file that is there: it may be a hard link to another cached file.
-            let _ = std::fs::remove_file(&to);
             std::fs::create_dir_all(&self.dir)?;
-            std::fs::hard_link(from, &to).or_else(|_| std::fs::copy(from, &to).map(drop))
+            replace_object(&to, || {
+                std::fs::hard_link(from, &to).or_else(|_| {
+                    let mut source = std::fs::File::open(from)?;
+                    let mut out = std::fs::File::create_new(&to)?;
+                    std::io::copy(&mut source, &mut out).map(drop)
+                })
+            })
         });
         placed
             .map(|()| to)
@@ -649,6 +679,58 @@ mod tests {
             ]
         );
         assert!(p.funcs[0].blocks.is_empty() && p.funcs[0].locals.is_empty());
+    }
+
+    #[test]
+    fn another_build_links_an_object_between_removal_and_creation() {
+        use std::fs::{self, File};
+        use std::io::Write;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cached = tmp.path().join("cached");
+        let to = tmp.path().join("0.o");
+        fs::write(&cached, "cached").unwrap();
+        fs::write(&to, "old").unwrap();
+        let mut attempts = 0;
+        let mut out = super::replace_object(&to, || {
+            attempts += 1;
+            if attempts == 1 {
+                fs::hard_link(&cached, &to)?;
+            }
+            File::create_new(&to)
+        })
+        .unwrap();
+        out.write_all(b"new").unwrap();
+        drop(out);
+        assert_eq!(attempts, 2);
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        assert_eq!(fs::read(&cached).unwrap(), b"cached");
+
+        attempts = 0;
+        let error = super::replace_object(&to, || {
+            attempts += 1;
+            assert!(attempts <= 3);
+            fs::hard_link(&cached, &to)?;
+            File::create_new(&to)
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn a_failed_removal_names_the_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = super::Place {
+            dir: tmp.path().to_owned(),
+            ext: "o".into(),
+        };
+        let to = place.dir.join("0.o");
+        std::fs::create_dir(&to).unwrap();
+        let from = place.dir.join("pair");
+        std::fs::write(&from, super::prebuilt_pair::join(b"plain", b"pads")).unwrap();
+        let error = place.put(0, &from, true).unwrap_err();
+        assert!(error.contains(&to.display().to_string()), "{error}");
+        assert!(to.is_dir());
     }
 
     /// Objects are placed where there is no directory yet, and over what an earlier build left, whose

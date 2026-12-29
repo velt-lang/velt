@@ -1,0 +1,17 @@
+// velt/lang/hooks (internal): `#uncaught-wait` in a WebAssembly program of several threads: a
+// thread that comes second to report an uncaught error sleeps until the first ends the program
+// (uncaught.velt), which stops every worker.
+
+import { atomicAddress, noInline } from "velt/lang/intrinsics";
+import { wordWait } from "./thread_wait";
+
+/** A word no thread wakes. */
+const ENDED = new Atomic<u32>(0);
+
+/** Sleeps until the program ends. */
+@noInline
+export function waitForever(): void {
+  while (true) {
+    wordWait(atomicAddress(ENDED), 0);
+  }
+}
