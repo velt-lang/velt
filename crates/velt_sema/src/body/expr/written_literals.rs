@@ -27,7 +27,7 @@ use velt_syntax::visit::{self, Visit};
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{self, TyId, TyKind};
 
 /// The array methods that put a value in.
 const WRITERS: [&str; 5] = ["push", "unshift", "splice", "fill", "with"];
@@ -44,6 +44,51 @@ impl FnCx<'_, '_> {
 
     fn holds_written(&mut self, elems: &[ast::Expr], span: Span) -> bool {
         self.written_span(span) || elems.iter().any(|x| self.holds_written_literal(x))
+    }
+
+    /// The array literal `e` of `elems` ([`Self::array_lit`]), noted where it is made as an `any`.
+    pub(super) fn array_made(
+        &mut self,
+        (e, elems): (&ast::Expr, &[ast::Expr]),
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let made = self.array_lit(elems, exp, span);
+        let dynamic = exp.is_some_and(|t| self.cx.dynamic(t).is_some());
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.note_made(e, made.ty);
+        }
+        made
+    }
+
+    /// Notes the types of the object literals in `e`, of type `t`: a part of a literal made as an `any`,
+    /// so its properties can be given room (`crate::deleted_props`).
+    pub(super) fn note_made(&mut self, e: &ast::Expr, t: TyId) {
+        let t = self.cx.present(t);
+        match &strip_parens(e).kind {
+            E::Array(xs) => {
+                let elem = self.cx.ty.array_elem(t);
+                (xs.iter().zip(elem.into_iter().cycle())).for_each(|(x, t)| self.note_made(x, t));
+            }
+            E::Object(props) => {
+                for m in self.cx.union_members(t).unwrap_or_else(|| vec![t]) {
+                    let TyKind::Adt(d, _) = *self.cx.ty.kind(m) else {
+                        continue;
+                    };
+                    self.cx.object_impls.views.made.push(m);
+                    for p in props {
+                        let field = |k: &ast::Ident| {
+                            let fields = &self.cx.adt(d)?.fields;
+                            fields.iter().find(|f| f.name == k.name).map(|f| f.ty)
+                        };
+                        if let ast::ObjectProp::KeyValue(k, v) = p {
+                            field(k).into_iter().for_each(|t| self.note_made(v, t));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Is `e` an object literal with a property that holds anything (`crate::deleted_props`), or an array

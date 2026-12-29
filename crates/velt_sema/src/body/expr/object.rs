@@ -439,6 +439,9 @@ impl FnCx<'_, '_> {
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         if dynamic && !self.cx.scopes[self.module].is_std {
             self.cx.object_impls.views.made.push(ty);
+            for ((_, value), h) in ps.iter().zip(&hs) {
+                value.iter().for_each(|v| self.note_made(v, h.ty));
+            }
         }
         let kind = H::AdtLit {
             def,

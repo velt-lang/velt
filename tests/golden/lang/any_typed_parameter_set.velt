@@ -1,0 +1,13 @@
+// A function held as `any` with a typed parameter gets the object itself, though it has more fields than
+// the parameter's type: `Reflect.set` there writes to it. So does a proxy's trap.
+const target = { a: 1, b: "x" };
+const held: any = target;
+const set: any = (t: { a: number }, k: any, v: any) => Reflect.set(t, k, v);
+console.log(set(held, "a", 4), target.a);
+const p: any = new Proxy(held, {
+  set(t: { a: number }, k: any, v: any) {
+    return Reflect.set(t, k, v);
+  },
+});
+p.a = 5;
+console.log(p.a, target.a, target.b);
