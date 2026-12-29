@@ -521,6 +521,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(fact), Ty::Bool)
             }
             (I::AnyIsList, [a]) => self.any_is_list(a),
+            (I::AnyIsBuffer, [a]) => self.any_is_buffer(a),
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),

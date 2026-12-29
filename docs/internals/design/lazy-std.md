@@ -107,6 +107,8 @@ is live once live code has a value of that type (`live_roots.rs` `gate`): loweri
 `stableSort` for an array's `sort()`, `uncaughtHeader` for an uncaught `Error`, `anyArr_push` for
 an `any`. One that mentions an `any` waits for an `any`, whatever else it takes: `anyArr_push` also
 takes an array, and every program that prints an integer has one, in a table of powers of ten.
+The `anyBytes_` hooks also wait for a `u8[]` among the types an `any` may hold. This keeps
+the encoders out of a program that calls `toString` on a plain array through `any`.
 Methods need no root: lowering calls them only where it has a value of their type, which makes
 them live.
 

@@ -8,9 +8,9 @@
 // place, in the array of those bytes, which is then cut to what they wrote.
 
 import { arrayTruncate, strByteAt, strByteLen, strLen } from "velt/lang/intrinsics";
-import { copyText } from "velt/lang/bytes/text";
+import { copyText, writeText } from "velt/lang/bytes/text";
 import { writeUtf8 } from "velt/lang/bytes/copy";
-import { bytesUninit } from "velt/lang/bytes/raw";
+import { bytesCopy, bytesUninit } from "velt/lang/bytes/raw";
 
 // What `encodingOf` returns for each encoding Node has (an unknown name is -1).
 const UTF8: i32 = 0;
@@ -90,6 +90,26 @@ export function textBytes(s: string, encoding: string): u8[] {
   if (e == UTF8) {
     return utf8Bytes(s);
   }
+  return encodedBytes(s, e);
+}
+
+/** Write into a checked byte range. UTF-8 needs whole characters, UTF-16LE whole code units. */
+export function writeIn(d: u8[], s: string, offset: usize, limit: usize, encoding: string): usize {
+  const e = encoding == "" ? UTF8 : encodingOf(encoding);
+  if (e < 0) {
+    unknownEncoding(encoding);
+  }
+  if (e == UTF8) {
+    return writeText(d, s, offset, limit);
+  }
+  const n = e == UTF16LE ? limit - limit % 2 : limit;
+  if (n == 0) {
+    return 0;
+  }
+  return bytesCopy(d, encodedBytes(s, e), offset as i64, 0, n as i64) as usize;
+}
+
+function encodedBytes(s: string, e: i32): u8[] {
   const n = strLen(s);
   if (e == UTF16LE) {
     const out = bytesUninit(n * 2);
