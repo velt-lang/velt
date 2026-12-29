@@ -91,6 +91,21 @@ impl Room {
         Cow::Owned(out)
     }
 
+    /// `written` with this room, which is that of its text: what [`Self::written`] takes away.
+    pub fn fill(&self, written: &str) -> String {
+        let blanks: usize = self.gaps.iter().map(|&(_, len)| len as usize).sum();
+        let mut out = String::with_capacity(written.len() + blanks);
+        let mut rest = written;
+        for &(at, len) in &self.gaps {
+            let (before, after) = rest.split_at((at as usize).saturating_sub(out.len()));
+            out.push_str(before);
+            out.extend(std::iter::repeat_n(' ', len as usize));
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+
     /// Is `text`, which has this room, `written` without it?
     pub fn is_written(&self, text: &str, written: &str) -> bool {
         let mut rest = written;
@@ -134,6 +149,7 @@ mod tests {
         let (text, room) = Room::open(V1, &closes(V1), |_| 10).unwrap();
         assert_eq!(text.len(), V1.len() + 30);
         assert_eq!(room.written(&text), V1);
+        assert_eq!(room.fill(V1), text);
         assert!(room.is_written(&text, V1));
         assert!(!room.is_written(&text, "f() { a }\n"));
         assert!(!room.is_written(&text, &format!("{V1}!")));
@@ -150,6 +166,12 @@ mod tests {
             );
         }
         assert_eq!(sm.get(FileId(1)).written(), V1);
+        let mut copy = SourceMap::new();
+        copy.add_file(sm.get(roomy));
+        let copied = copy.get(FileId(0));
+        assert!(copied.is_written(V1) && !copied.is_written(&text));
+        assert!(!copied.has_room_made(), "a copy holds the blanks unasked");
+        assert_eq!(copied.text(), text);
         let end = sm.line_col(plain, V1.len() as u32);
         assert_eq!(sm.line_col(roomy, text.len() as u32), end);
     }

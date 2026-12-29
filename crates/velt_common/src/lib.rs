@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub mod chunks;
 pub mod cpu_features;
@@ -63,11 +63,14 @@ pub use room::Room;
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
 pub struct SourceFile {
     pub path: PathBuf,
-    /// Shared by copies of the file ([`SourceFile::copy`]): a reload copies those of every file.
+    /// The text as it was written, without the room. Shared by copies of the file
+    /// ([`SourceFile::copy`]): a reload copies those of every file.
     pub src: Arc<String>,
     deferred: Option<Arc<deferred::Deferred>>,
-    /// The spare blanks in `src` ([`SourceMap::add_with_room`]).
+    /// The spare blanks in its text ([`SourceMap::add_with_room`]).
     room: Room,
+    /// The text with them, once it was asked for: some ten times as long as the text.
+    roomy: OnceLock<String>,
 }
 
 impl SourceFile {
@@ -77,14 +80,16 @@ impl SourceFile {
             src: Arc::new(src.into()),
             deferred: None,
             room: Room::default(),
+            roomy: OnceLock::new(),
         }
     }
 
-    /// The file's text: `src`, or for a file added with [`SourceMap::add_deferred`] its read,
+    /// The file's text, which spans index: `src` with its room, or for a file added with [`SourceMap::add_deferred`] its read,
     /// done on the first call (empty when the read failed: [`Self::deferred_error`]).
     pub fn text(&self) -> &str {
         match &self.deferred {
-            None => &self.src,
+            None if self.room.is_empty() => &self.src,
+            None => self.roomy.get_or_init(|| self.room.fill(&self.src)),
             Some(d) => d.text().unwrap_or(""),
         }
     }
@@ -104,14 +109,22 @@ impl SourceFile {
         self.deferred.as_ref().is_some_and(|d| !d.is_read())
     }
 
-    /// A copy of this file: one added deferred stays so, sharing its read with this one.
+    /// A copy of this file: one added deferred stays so, sharing its read with this one, and one with
+    /// room makes its text anew when it is asked for. So the files `velt dev` keeps between saves,
+    /// copies of the build's, hold no blanks.
     pub fn copy(&self) -> SourceFile {
         SourceFile {
             path: self.path.clone(),
             src: self.src.clone(),
             deferred: self.deferred.clone(),
             room: self.room.clone(),
+            roomy: OnceLock::new(),
         }
+    }
+
+    /// Does the file hold its text with the blanks, as it was asked for ([`Self::text`])?
+    pub fn has_room_made(&self) -> bool {
+        self.roomy.get().is_some()
     }
 
     /// The spare blanks in the file's text ([`SourceMap::add_with_room`]).
@@ -121,12 +134,18 @@ impl SourceFile {
 
     /// The file's text as it was written: [`Self::text`] without its room.
     pub fn written(&self) -> std::borrow::Cow<'_, str> {
-        self.room.written(self.text())
+        match &self.deferred {
+            None => std::borrow::Cow::Borrowed(&self.src),
+            Some(_) => self.room.written(self.text()),
+        }
     }
 
     /// Is `src` the file's text as it was written ([`Self::written`])?
     pub fn is_written(&self, src: &str) -> bool {
-        self.room.is_written(self.text(), src)
+        match &self.deferred {
+            None => *self.src == src,
+            Some(_) => self.room.is_written(self.text(), src),
+        }
     }
 }
 
@@ -153,8 +172,11 @@ impl SourceMap {
         src: impl Into<String>,
         room: Room,
     ) -> FileId {
-        let id = self.add(path, src);
-        self.files[id.0 as usize].room = room;
+        let src = src.into();
+        let id = self.add(path, room.written(&src).into_owned());
+        let file = &mut self.files[id.0 as usize];
+        file.room = room;
+        file.roomy = src.into();
         id
     }
 
@@ -167,6 +189,7 @@ impl SourceMap {
             src: Arc::default(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
+            roomy: OnceLock::new(),
         });
         FileId(self.files.len() as u32 - 1)
     }

@@ -336,7 +336,7 @@ fn warm_lowered(
 fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
     const SMALL: usize = 100_000;
     let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
-    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
+    own.map(|(_, f)| f.written().len()).sum::<usize>() < SMALL
 }
 
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).
