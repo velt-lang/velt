@@ -10,6 +10,9 @@ use super::{enums, structs};
 use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
 
+/// The tag of `hir::Def::Fn` below.
+pub(super) const FN: u16 = 0;
+
 structs! {
     // Definitions.
     FnDef {

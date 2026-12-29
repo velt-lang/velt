@@ -742,6 +742,7 @@ pub(crate) use {enums, is_fielded, no_more, structs, tuples};
 
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use ast_refs::{Arena, AstNode};
+pub(crate) use def_table::fn_name;
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{

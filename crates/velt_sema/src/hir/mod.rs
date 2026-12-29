@@ -555,6 +555,43 @@ pub struct FnDef {
     pub span: Span,
 }
 
+impl FnDef {
+    /// `generics` of a function of which there is the name alone.
+    const NAME_ONLY: u32 = u32::MAX;
+
+    /// By units, the stub of an unchecked function (`Program::unchecked`): its name, by which lowering
+    /// finds a hook, and nothing it could be called with.
+    pub fn name_only(name: String, void: TyId) -> FnDef {
+        FnDef {
+            name,
+            generics: Self::NAME_ONLY,
+            params: vec![],
+            ret: void,
+            is_async: false,
+            is_generator: false,
+            self_ty: None,
+            captures: vec![],
+            shares_captures: false,
+            let_go: vec![],
+            body: Body {
+                locals: vec![],
+                block: Block {
+                    stmts: vec![],
+                    value: None,
+                    span: Span::DUMMY,
+                },
+            },
+            throws: None,
+            span: Span::DUMMY,
+        }
+    }
+
+    /// Is there the name alone ([`Self::name_only`])? Whoever asks for more is told so.
+    pub fn is_name_only(&self) -> bool {
+        self.generics == Self::NAME_ONLY
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Body {
     /// Params are the first `params.len()` locals.

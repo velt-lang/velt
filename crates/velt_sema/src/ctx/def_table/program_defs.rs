@@ -76,6 +76,19 @@ impl DefTable<Option<crate::hir::Def>> {
         }
     }
 
+    /// The name of function `i`, read alone where the entry isn't decoded: it comes first in it.
+    /// `None` for what is no function with a body.
+    pub(crate) fn fn_name(&self, i: usize) -> Option<String> {
+        if let Some(def) = self.items.get(i).or_else(|| self.under(i)) {
+            return match def {
+                Some(crate::hir::Def::Fn(f)) => Some(f.name.clone()),
+                _ => None,
+            };
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::fn_name(&lazy.src, lazy.range(i))
+    }
+
     /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
     /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
     /// already is marked too: which are depends on whether std's unit was just checked or loaded

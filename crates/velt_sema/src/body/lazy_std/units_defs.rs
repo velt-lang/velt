@@ -128,8 +128,8 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
 /// In the app's stage of a check by units, the stub ([`crate::ctx::Ctx::std_stubs`]) in place of
 /// each std function of a module the program loads that its walk doesn't reach
 /// ([`super::walks`]), as a whole-program check holds one for each function lazy std leaves
-/// unchecked; the functions stubbed. Neither the function nor its record is decoded: a program
-/// that reads none of them pays for none.
+/// unchecked; the functions stubbed. Neither the function nor its record is decoded, and of most
+/// stubs the name alone, by which lowering finds a hook ([`crate::hir::FnDef::name_only`]).
 pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
     if cx.units_stage != crate::units::Stage::App || cx.lazy.check_all {
         return vec![];
@@ -140,6 +140,7 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         .min(cx.std_stubs.len());
     let mut out = vec![];
     let absent = not_there(cx, n);
+    let signed = signature_read(cx, n);
     for i in (0..n).filter(|&i| !absent[i]) {
         let Some((kind, m)) = cx.unit_sums.places.get(i) else {
             break;
@@ -161,10 +162,42 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
             out.push(d);
             continue;
         }
-        let stub = cx.std_stubs.owned(i);
+        let name = (!signed[i]).then(|| cx.std_stubs.fn_name(i)).flatten();
+        let stub = match name {
+            Some(name) => Some(crate::hir::Def::Fn(crate::hir::FnDef::name_only(
+                name, cx.ty.unit,
+            ))),
+            None => cx.std_stubs.owned(i),
+        };
         if let Some(stub) = stub {
             cx.defs.put_stub(i, stub);
             out.push(d);
+        }
+    }
+    out
+}
+
+/// Of the definitions below `n`, the functions whose signature lowering reads though nothing the program
+/// reaches calls them: a call through an interface is lowered by the modes of all its implementations
+/// and of its default (velt_vir `join_impl_modes`), and what a prebuilt object defines is called by its
+/// signature and is none of the code the walk reaches.
+fn signature_read(cx: &Ctx, n: usize) -> Vec<bool> {
+    let mut out = vec![false; n];
+    let mut read = |d: DefId| {
+        if let Some(o) = out.get_mut(d.0 as usize) {
+            *o = true;
+        }
+    };
+    cx.entries.keys().for_each(|&d| read(d));
+    for imp in &cx.impls {
+        imp.methods.iter().for_each(|&d| read(d));
+    }
+    for i in defs_of(cx, crate::units::kind::IFACE) {
+        if let Some(i) = cx.iface(DefId(i as u32)) {
+            i.methods
+                .iter()
+                .filter_map(|m| m.default)
+                .for_each(&mut read);
         }
     }
     out

@@ -26,6 +26,10 @@ impl<'h> Cx<'h> {
 
     pub(super) fn fn_def(&self, d: DefId) -> &'h hir::FnDef {
         match self.hir.def(d) {
+            hir::Def::Fn(f) if f.is_name_only() => ice(format_args!(
+                "`{}` was left unchecked, and its signature is asked for",
+                f.name
+            )),
             hir::Def::Fn(f) => f,
             _ => ice(format_args!(
                 "expected a function definition, not definition {}",
