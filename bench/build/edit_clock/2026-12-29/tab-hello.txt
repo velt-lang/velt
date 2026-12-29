@@ -1,0 +1,32 @@
+== hello trimmed mean (median) ['old', 'guided']
+  stamp                                  0.7 (0.7)     0.7 (0.7)   -0.0
+  parse                                 12.4 (12.3)    15.8 (15.8)   +3.4
+  sema                                  59.3 (59.1)    36.6 (36.4)   -22.7
+  lower                                  1.7 (1.7)     2.6 (2.6)   +0.9
+  codegen                                0.5 (0.5)     0.3 (0.3)   -0.1
+  write                                  0.5 (0.5)     0.4 (0.4)   -0.1
+  link                                  32.3 (32.1)    12.6 (12.6)   -19.7
+    s check                             58.6 (58.4)    35.9 (35.7)   -22.7
+    s round: first                      53.1 (53.1)    29.0 (28.8)   -24.2
+    s ownership_passes                  25.8 (25.8)     4.9 (4.9)   -20.9
+    s body::check_bodies                19.3 (19.2)    13.3 (13.3)   -6.1
+    s ownership::infer_modes             6.4 (6.4)     0.0 (0.0)   -6.4
+    s collect::collect                   5.4 (5.5)     9.7 (9.7)   +4.2
+    s ownership::check_locked            4.4 (4.4)     0.0 (0.0)   -4.4
+    s source rewrites                    4.3 (4.3)     4.8 (4.8)   +0.5
+    s moves::check_all                   3.3 (3.3)     0.0 (1.1)   -3.3
+    s ownership::validate_moves          1.9 (1.9)     0.0 (0.0)   -1.9
+    s ownership::infer_local_async       1.6 (1.6)     0.0 (0.0)   -1.6
+    s ownership::check_exclusive         1.3 (1.3)     0.0 (0.0)   -1.3
+    s record_keys::check_instantiations     1.2 (1.2)     0.0 (0.0)   -1.2
+    s json::check_json_types             1.2 (1.2)     0.0 (0.0)   -1.2
+    s module_state::check_locked_access     0.9 (1.1)     0.0 (0.0)   -0.9
+    s check outside its round            5.4 (5.4)     6.8 (6.8)   +1.4
+  WALL plain                           115.6 (117.7)    83.7 (83.8)   -31.8
+  WALL -v                              117.7 (118.5)    84.1 (83.9)   -33.5
+  velt --version                         3.4 (3.4)     6.3 (6.4)   +2.9
+  total printed                        108.5 (108.6)    71.2 (70.8)   -37.4
+  outside total                          8.9 (8.9)    12.9 (12.8)   +3.9
+  compile                                0.0 (0.0)     1.5 (1.5)   +1.5
+    s bodies: std                        0.0 (0.0)     7.6 (7.6)   +7.6
+    s rewrite: asserted_targets          0.0 (0.0)     2.2 (2.2)   +2.2
