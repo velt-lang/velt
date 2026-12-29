@@ -223,10 +223,10 @@ impl FnLower<'_, '_> {
         // the report, in its own code ([`Self::exit_initializer`]).
         let one = self.cx.hir.types().one_error.is_some() && !self.in_module_slot;
         if one || self.uncaught_glue != UncaughtVia::Inline {
-            // (Nor does one get here that the program threw: can_throw/ says so of this function.)
-            let std = self.uncaught_glue == UncaughtVia::StdErrorGlue
-                || self.leaves_to().is_none() && !self.in_try() && !self.user_throws();
-            if std && from == self.cx.any_ty() {
+            // (An `any` is an `Error` where the program throws nothing else: reported as one, it
+            // brings no code that prints any other value.)
+            let any = from == self.cx.any_ty();
+            if any && (self.uncaught_glue == UncaughtVia::StdErrorGlue || !self.user_throws()) {
                 let p = place(self, err);
                 return self.uncaught_std_error(p);
             }

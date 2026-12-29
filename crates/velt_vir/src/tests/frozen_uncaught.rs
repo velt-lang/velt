@@ -85,3 +85,29 @@ fn a_frozen_write_throws_and_reports_nothing_itself() {
         "`f` ends the program for an error it can throw: {calls:?}"
     );
 }
+
+/// What prints any value is only in a program that throws one that is no `Error`: the report of a
+/// cast's error had it in every program with a cast (#7832).
+#[test]
+fn an_error_brings_no_printer_of_other_values() {
+    const CAST: &str = "class A { n: number = 1; }
+interface Held { n: number }
+const loose: any = new A();
+const held = loose as Held;
+THROWS
+console.log(held.n);
+";
+    for (throws, prints) in [
+        ("", false),
+        ("if (held.n > 1) { throw new RangeError(\"far\"); }", false),
+        (
+            "class Own extends Error { at = [1]; } if (held.n > 1) { throw new Own(\"far\"); }",
+            false,
+        ),
+        ("if (held.n > 1) { throw loose; }", true),
+    ] {
+        let v = lower_src(&CAST.replace("THROWS", throws));
+        let printer = v.funcs.iter().any(|f| f.symbol.contains("inspect__layout"));
+        assert_eq!(printer, prints, "{throws}");
+    }
+}

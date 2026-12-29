@@ -570,8 +570,14 @@ impl FnLower<'_, '_> {
         self.fault_as(via, call)
     }
 
-    /// Does a function of the program throw anything but one of std's errors?
+    /// Does a function of the program throw anything but one of std's errors? With one error type for all
+    /// each says that it may. There an `any` that is an `Error` is reported as one whatever its class, and
+    /// what is asked is whether the program throws, or gives std to throw, a value that is none: velt_sema
+    /// notes it (`note_thrown`).
     pub(super) fn user_throws(&mut self) -> bool {
+        if self.cx.hir.types().one_error.is_some() {
+            return self.cx.std_used(super::thrown_value::USED);
+        }
         crate::lower::record::answer("user_throws", (), |o| {
             self.cx.hir.all_defs(o).iter().any(|d| match d {
                 hir::Def::Fn(f) if !f.name.starts_with("std/") => {

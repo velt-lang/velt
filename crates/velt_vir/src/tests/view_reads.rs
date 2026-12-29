@@ -52,3 +52,25 @@ fn a_view_that_may_be_a_proxys_throws() {
     let (_, passes) = ignoring_errors_of("no function", || lower_src(&src));
     assert_eq!(passes, 0);
 }
+
+/// A view's helper can't hand an error on: it stands in where its hook throws nothing for the element's
+/// type, however many errors all functions share and whatever a proxy of another type throws.
+#[test]
+fn the_helper_of_a_view_goes_by_its_element() {
+    let helpers = |src: &str, name: &str| {
+        let v = lower_src(src);
+        let end = format!("_V{}{name}", name.len());
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with(&end));
+        let f = f.unwrap_or_else(|| panic!("no `{name}`"));
+        let of = |c: &&String| c.starts_with("_Gview");
+        super::frozen_uncaught::calls(&v, f)
+            .iter()
+            .filter(of)
+            .count()
+    };
+    let (without, with) = (SRC.replace("PROXY", ""), SRC.replace("PROXY", PROXY));
+    assert!(helpers(&without, "nums") > 0);
+    assert_eq!(helpers(&with, "nums"), helpers(&without, "nums"));
+    assert!(helpers(&without, "texts") > 0);
+    assert_eq!(helpers(&with, "texts"), 0);
+}
