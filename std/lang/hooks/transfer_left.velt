@@ -1,0 +1,267 @@
+// velt/lang/hooks (internal): the watched objects that something still holds once a transfer has released
+// all it deferred (transfer_watch.velt), and which of them is reported (transfer_held.velt).
+
+import { addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
+import { ASK, current } from "velt/lang/hooks/transfer";
+import {
+  askAbout,
+  askerHolds,
+  endQuestion,
+  findHeld,
+  isAnswered,
+  isHeld,
+  question,
+} from "velt/lang/hooks/transfer_held";
+import { ld, st, W } from "velt/lang/hooks/transfer_table";
+import {
+  D_TRACE,
+  GIVE,
+  V_CELL,
+  V_LOCKED,
+  V_PLACE,
+  V_TRACE,
+  V_WITNESS,
+  descriptorOf,
+  locked,
+  word,
+} from "velt/lang/hooks/transfer_watch_entry";
+
+/**
+ * The bit marking an object the transfer only holds to ask, when all else is released, whether
+ * something still holds it (`xferWatch`). An object's address has it clear.
+ */
+export const WATCHED: usize = 1;
+/** With it: something outside holds the object, not only a ring of its own (transfer_held.velt). */
+export const OUTSIDE: usize = 2;
+/** For the number of cells `xferDone` told of. */
+export const TOO_MANY: usize = 1000;
+/** In such a cell are counted objects, but no functions. */
+export const HOLDS_OBJECTS: usize = 1;
+/** There may be functions in it, which hold variables. */
+export const HOLDS_FNS: usize = 2;
+/** No cell that is done with, but one the function goes on using. */
+export const IN_USE: usize = 4;
+const HOLDS: usize = 7;
+
+/** Counts `n` references more to object `p`. */
+export function count(p: usize, n: u64): void {
+  // SAFETY: the count word in front of a counted object, which its holder keeps alive.
+  unsafe {
+    addressStore<u64>(p - W, word(p - W) + n);
+  }
+}
+
+/** Is a witness among the `n` pairs at `list`? */
+function hasWitness(list: usize, n: usize): bool {
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0 && isWitness(ld(at + W))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Lets go of object `p`, watched for `v`. Its drop glue reads it from the word at `at`. */
+export function drop(p: usize, v: usize, at: usize): void {
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(current(), ld(v), p, GIVE);
+    return;
+  }
+  st(at, p);
+  // SAFETY: an environment starts with its drop function; a variable's glue takes the word that
+  // holds the reference.
+  unsafe {
+    if ((v & 1) != 0) {
+      stateDrop(ld(p), p);
+    } else {
+      stateDrop(ld(v), at);
+    }
+  }
+}
+
+/** Gives up the reference to object `p`, watched for `v`, that something else holds too. */
+export function letGo(p: usize, v: usize): void {
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(current(), ld(v), p, GIVE);
+    return;
+  }
+  // SAFETY: the count word that `hold` counted up.
+  unsafe {
+    addressStore<u64>(p - W, word(p - W) - 1);
+  }
+}
+
+/**
+ * What may be in the cells of `done` (`doneCells`) that nothing outside holds, the answers of question `s`
+ * known: 0, `HOLDS_OBJECTS` or `HOLDS_FNS`.
+ */
+function keptIn(s: usize, done: usize, cells: usize): usize {
+  let most: usize = 0;
+  for (let i: usize = 0; i < cells; i++) {
+    const cell = ld(done + W + i * 2 * W);
+    const holds = cell & HOLDS;
+    if (holds != IN_USE && holds > most && !isHeld(s, cell - holds)) {
+      most = holds;
+    }
+  }
+  return most;
+}
+
+/** Is object `p`, watched for `v`, reported if it is held, where a cell of `done` has `kept` in it? */
+function tells(p: usize, v: usize, kept: usize, done: usize): bool {
+  if (kept == 0) {
+    return true;
+  }
+  for (let i: usize = 0; i < ld(done); i++) {
+    if (ld(done + W + i * 2 * W) == (p | IN_USE)) {
+      return true;
+    }
+  }
+  return kept == HOLDS_OBJECTS && ((v & 1) != 0 || (word(v + V_PLACE) & V_CELL) != 0);
+}
+
+/** Is `v` (`heldOnce`) that of a witness (`witness`)? */
+function isWitness(v: usize): bool {
+  return (v & (V_WITNESS | 1)) == (V_WITNESS | 1);
+}
+
+/** The trace glue of what is watched for `v`. */
+function traceOf(v: usize): usize {
+  return ld((v & 1) != 0 ? descriptorOf(v) + D_TRACE : v + V_TRACE);
+}
+
+/**
+ * Asks about the watched objects, as `leftHeld` has them, and answers. `witnesses`: about those too; else
+ * their references here count as none.
+ */
+function answered(
+  one: usize,
+  v: usize,
+  list: usize,
+  n: usize,
+  done: usize,
+  witnesses: bool,
+): usize {
+  const s = question();
+  if (one != 0) {
+    askAbout(s, one, traceOf(v));
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0 && !isWitness(ld(at + W))) {
+      askAbout(s, ld(at) - WATCHED, traceOf(ld(at + W)));
+    }
+  }
+  // After those: one may be watched as both, with a reference for each.
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0 && isWitness(ld(at + W))) {
+      if (witnesses) {
+        askerHolds(s, ld(at) - WATCHED, traceOf(ld(at + W)));
+      } else {
+        count(ld(at) - WATCHED, ~(0 as u64));
+      }
+    }
+  }
+  const cells = cellsIn(done);
+  for (let i: usize = 0; i < cells; i++) {
+    const at = done + W + i * 2 * W;
+    if ((ld(at) & IN_USE) == 0) {
+      askerHolds(s, ld(at) & ~HOLDS, ld(at + W));
+    }
+  }
+  findHeld(s);
+  for (let i: usize = 0; i < n && !witnesses; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0 && isWitness(ld(at + W))) {
+      count(ld(at) - WATCHED, 1);
+    }
+  }
+  return s;
+}
+
+/** How many cells `done` (`doneCells`) tells of: none where there was no room for all. */
+function cellsIn(done: usize): usize {
+  return done != 0 && ld(done) != TOO_MANY ? ld(done) : 0;
+}
+
+/** What is reported by the answers of question `s`, or 0; `leftHeld` has the rest. */
+function reported(s: usize, one: usize, v: usize, list: usize, n: usize, done: usize): usize {
+  if (done != 0 && ld(done) == TOO_MANY) {
+    return 0;
+  }
+  const kept = keptIn(s, done, cellsIn(done));
+  if (one != 0 && isHeld(s, one) && tells(one, v, kept, done)) {
+    return v;
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    const p = ld(at);
+    const entry = ld(at + W);
+    if ((p & WATCHED) == 0 || isWitness(entry) || !isHeld(s, p - WATCHED)) {
+      continue;
+    }
+    if (tells(p - WATCHED, entry, kept, done)) {
+      return entry;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Something else holds the watched objects that are left: `one`, for `v` (0: none), and those among
+ * the `n` pairs at `list`. The transfer of block `t` lets go of them and, if something holds one that
+ * isn't only what they lead to themselves, or a cell in `done` (`doneCells`), gives the first of those, to be
+ * reported (else 0).
+ *
+ * The witnesses are asked about only where one would be reported without them, and only take that
+ * back: where they lead to more than is looked at, the report stays.
+ */
+@noInline
+export function leftHeld(
+  t: usize,
+  one: usize,
+  v: usize,
+  list: usize,
+  n: usize,
+  done: usize,
+): usize {
+  let s = answered(one, v, list, n, done, false);
+  let held = reported(s, one, v, list, n, done);
+  if (held != 0 && hasWitness(list, n)) {
+    const wider = answered(one, v, list, n, done, true);
+    if (isAnswered(wider)) {
+      endQuestion(s);
+      s = wider;
+      held = reported(s, one, v, list, n, done);
+    } else {
+      endQuestion(wider);
+    }
+  }
+  // All answers before any of them goes.
+  const oneHeld = one != 0 && isHeld(s, one);
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    const p = ld(at);
+    if ((p & WATCHED) != 0 && !isWitness(ld(at + W)) && isHeld(s, p - WATCHED)) {
+      st(at, p | OUTSIDE);
+    }
+  }
+  endQuestion(s);
+  if (oneHeld) {
+    letGo(one, v);
+  } else if (one != 0) {
+    drop(one, v, t + ASK);
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    const p = ld(at);
+    if ((p & OUTSIDE) != 0 && (p & WATCHED) != 0) {
+      letGo(p & ~(WATCHED | OUTSIDE), ld(at + W));
+    } else if ((p & WATCHED) != 0) {
+      drop(p - WATCHED, ld(at + W), at);
+    }
+  }
+  return held;
+}
