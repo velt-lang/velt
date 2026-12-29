@@ -236,7 +236,9 @@ impl Watcher {
         newer |= self.watch_dirs(snap);
         // Anything saved since the snapshot, including files the build read for the first
         // time and modules that appeared while it ran.
-        if self.check_all() || newer {
+        newer |= self.check_all();
+        newer |= self.follow_new_links();
+        if newer {
             let now = Instant::now();
             self.dirty_since.get_or_insert(now);
             self.last_change = Some(now);
@@ -277,6 +279,13 @@ impl Watcher {
             }
         }
         self.dirs.retain(|d, _| wanted.contains(d));
+        self.follow();
+        newer
+    }
+
+    /// Follows the paths of the watched files, unless they lead where they did, and has the notifier watch
+    /// the directories they are in.
+    fn follow(&mut self) {
         let dirs: Vec<Option<PathBuf>> = self.dirs.keys().map(|d| canonical(d)).collect();
         // (A link may lead elsewhere by a directory on its way, which nothing here is told of.)
         let same = self.links.is_empty()
@@ -295,18 +304,28 @@ impl Watcher {
             self.resolved = Some(Resolved { files, dirs });
         }
         if let Some(notifier) = &mut self.notifier {
+            let wanted = self.dirs.keys().cloned().collect();
             let linked = self.links.dirs(&wanted);
             let all = wanted.into_iter().chain(linked).collect();
             if notifier.watch(&all).is_err() {
                 self.notifier = None;
             }
         }
-        newer
+    }
+
+    /// A watched file that is a link since it was last looked at leads elsewhere, whether or not it holds
+    /// another text there. Whether a file was saved before that place was watched.
+    fn follow_new_links(&mut self) -> bool {
+        if self.resolved.is_some() || self.files.is_empty() {
+            return false;
+        }
+        self.follow();
+        self.check_all()
     }
 
     /// Check once; `Some(first change time)` when changes have settled.
     pub fn poll(&mut self) -> Option<Instant> {
-        let changed = match self.notifier.as_mut().map(Notifier::changed_paths) {
+        let mut changed = match self.notifier.as_mut().map(Notifier::changed_paths) {
             Some(Ok(paths)) => self.check_paths(paths),
             Some(Err(())) => {
                 // Notifications failed (e.g. too many watches): poll from now on.
@@ -315,6 +334,7 @@ impl Watcher {
             }
             None => self.check_all(),
         };
+        changed |= self.follow_new_links();
         let now = Instant::now();
         if changed {
             self.dirty_since.get_or_insert(now);
@@ -334,7 +354,8 @@ impl Watcher {
     /// known, once: a change already seen is not another for the notifications after it.
     fn look(&mut self, path: &Path, old: Option<Stamp>, named: bool) -> bool {
         let new = stamp(path);
-        if (named || new != old) && links::is_link(path) {
+        // (One known to be a link is followed by every build.)
+        if (named || new != old) && !self.links.has(path) && links::is_link(path) {
             self.resolved = None;
         }
         if new == old {

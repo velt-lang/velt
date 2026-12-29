@@ -52,6 +52,11 @@ impl Links {
         self.0.is_empty()
     }
 
+    /// Is the watched `file` known to be a link?
+    pub(super) fn has(&self, file: &Path) -> bool {
+        self.0.values().any(|files| files.contains(file))
+    }
+
     /// The watched files that lead to `path`, as a notification names it.
     pub(super) fn to(&self, path: &Path) -> Vec<PathBuf> {
         if self.0.is_empty() {
