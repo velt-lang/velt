@@ -381,7 +381,7 @@ fn checks() -> bool {
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 25] = [
+const UNREAD: [&str; 26] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -393,6 +393,7 @@ const UNREAD: [&str; 25] = [
     "fn_shapes",
     "fn_sites",
     "fn_values",
+    "generic_fns",
     "hidden_throws",
     "iface_writes",
     "key_orders",
