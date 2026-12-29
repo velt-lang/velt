@@ -59,6 +59,31 @@ fn a_type_that_requires_no_field_of_its_own_meets_those_that_share_one() {
     linear(program);
 }
 
+/// A chain of `n` types, seen by three classes whose `next` holds anything: any of the three. None is a
+/// view at the last type, whose field is deleted, so none is at the others. Each pair is judged once, not
+/// at each way to it, of which there are three times as many with each type (#7852).
+#[test]
+fn what_a_field_that_holds_anything_may_be_is_judged_once() {
+    let program = |n: usize| {
+        let mut out = String::from("type N0 = { next: any; v: number; d?: number };\n");
+        for i in 1..=n {
+            let to = i - 1;
+            out += &format!("type N{i} = {{ next: N{to}; v: number }};\n");
+        }
+        for i in 0..3 {
+            out += &format!("class C{i} {{ next: any = null; v = {i}; d = 1; c{i} = 1; }}\n");
+        }
+        out + &format!(
+            "function f(x: any): void {{ const w = x as N{n}; w.v = 2; console.log(x.v); }}\n\
+             function last(x: any): void {{ const w = x as N0; delete w.d; console.log(x.d); }}\n\
+             function main() {{ f(new C0()); f(new C1()); f(new C2()); last({{ next: 1, v: 1, d: 1 }}); }}\n"
+        )
+    };
+    let pairs = || [check_work().view_pairs];
+    let load = |n| load_src(&program(n));
+    assert_linear_counted(&[3, 6, 12], load, ["view_pairs"], pairs, 1.5);
+}
+
 /// Casts of objects that got a field the type requires at another cast: whether the program may see such
 /// an object again asks what its generic code casts to, a walk over the whole program. It is made a few
 /// times for the check, not once for each type (it was most of a reload in a large app).

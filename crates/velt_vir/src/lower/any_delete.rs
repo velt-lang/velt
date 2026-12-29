@@ -33,6 +33,11 @@ const DEL_UNSUPPORTED: i128 = 2;
 /// A property of a fixed shape, which stays.
 const DEL_FIXED: i128 = 3;
 
+/// After the name of a field that a `delete` can't take off its object.
+const FIXED_AFTER: &str =
+    "' of this object: its type always has the property. Assign `undefined` to it \
+                           where its type allows that, or keep such properties in a `Record`";
+
 impl FnLower<'_, '_> {
     /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy; `refuses`:
     /// `false` for a property of a fixed shape, in place of the `TypeError`.
@@ -58,7 +63,7 @@ impl FnLower<'_, '_> {
             return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         }
         let ka = self.addr(kp);
-        let st = self.any_slot(desc, SLOT_DELETE, vec![data, ka], vec![Ty::Ptr; 2]);
+        let st = self.any_slot(desc, SLOT_DELETE, vec![data, ka.clone()], vec![Ty::Ptr; 2]);
         let bad = self.rvalue_temp(
             Ty::Bool,
             match refuses {
@@ -69,6 +74,17 @@ impl FnLower<'_, '_> {
         let (no, ok) = (self.new_block(), self.new_block());
         self.branch(bad, no, ok);
         self.switch_to(no);
+        if !refuses {
+            // A field of the object's type, which its objects always have: which, and the way out.
+            let fixed = Rvalue::Binary(BinOp::Eq, st.clone(), cint(DEL_FIXED, Ty::U8));
+            let fixed = self.rvalue_temp(Ty::Bool, fixed);
+            let (kept, other) = (self.new_block(), self.new_block());
+            self.branch(fixed, kept, other);
+            self.switch_to(kept);
+            self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
+            self.terminate(Terminator::Unreachable);
+            self.switch_to(other);
+        }
         self.panic_msg(
             "TypeError: deleting a property of this value through `any` is not supported yet (#823)",
         );
@@ -139,9 +155,11 @@ impl FnLower<'_, '_> {
                 // But one it only declares, as the class of an object literal with `this` does, is no
                 // key once deleted.
                 let declared = class && self.cx.adt_def(d).fields[i].declared_only;
+                // (An optional one that holds anything has a flag of its own beside its value.)
+                let flagged = self.cx.presence_slot(ty, i as u32).is_some();
                 if *optional
                     && (!class || declared)
-                    && matches!(self.cx.kind(fty), TyKind::Option(..))
+                    && (flagged || matches!(self.cx.kind(fty), TyKind::Option(..)))
                 {
                     let fp = self.field_place(&vp, ty, i as u32);
                     if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
@@ -152,7 +170,10 @@ impl FnLower<'_, '_> {
                         let f = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
                         self.assign(flag, Rvalue::Use(f));
                     }
-                    let none = self.none_value(fty);
+                    let none = match self.cx.is_dynamic(fty) {
+                        true => self.undefined_any(),
+                        false => self.none_value(fty),
+                    };
                     self.any_replace(fp.clone(), none, fty);
                     if declared {
                         self.class_order_deleted(&fp, ty, i as u32);

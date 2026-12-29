@@ -72,6 +72,7 @@ mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod elsewhere;
+mod fits;
 mod frozen;
 mod index;
 mod known;
@@ -82,6 +83,7 @@ mod same_type;
 mod strings;
 mod tested;
 mod uses;
+mod walked;
 mod wide;
 mod writes;
 
@@ -145,8 +147,21 @@ impl Ctx<'_> {
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
         let mut classes = more_than(&assumed.added_classes, classes);
-        let tests = more_than(&assumed.view_tests, self.tested_writes());
-        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() {
+        // A literal's property is given room for what is written to it (`crate::deleted_props`).
+        let unfit = std::mem::take(&mut self.object_impls.views.unfit);
+        let mut widened = more_than(&assumed.widened, unfit);
+        self.keep_literal_names(&mut widened);
+        let roomier = !widened.is_empty();
+        let tests = more_than(&assumed.view_tests, self.object_impls.views.tests.clone());
+        grow(&mut assumed.view_tests, tests);
+        let tests = self.tested_writes();
+        let mut tests = more_than(&assumed.view_tests, tests);
+        if !self.object_impls.views.tests.is_empty() {
+            // (std's part of such a write is there.)
+            grow(&mut assumed.view_tests, tests.clone());
+            self.take_tests(std::mem::take(&mut tests));
+        }
+        if views_on && all && !accepted.is_empty() && !extends && tests.is_empty() && !roomier {
             classes = early::take_unasked(self, assumed, classes);
         }
         let late = extends || !classes.is_empty();
@@ -156,13 +171,15 @@ impl Ctx<'_> {
         if self.object_impls.views.expected && !(any && all) {
             return assumed_now(&mut assumed.no_views);
         }
-        if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+        let first = !self.object_impls.views.expected;
+        if any && all && (late || !tests.is_empty() || roomier || first) {
             crate::timings::say(|| {
-                let first = !self.object_impls.views.expected;
                 let (c, t) = (assumed::told(&classes), assumed::told(&tests));
-                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
+                let r = assumed::told(&widened);
+                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}, fields given room {r}")
             });
-            let mut more = !classes.is_empty() || !tests.is_empty();
+            let mut more = !classes.is_empty() || !tests.is_empty() || roomier;
+            grow(&mut assumed.widened, widened);
             more |= !std::mem::replace(&mut assumed.views, true);
             more |= late && !std::mem::replace(&mut assumed.view_extends, true);
             grow(&mut assumed.added_classes, classes);
@@ -216,9 +233,9 @@ impl Ctx<'_> {
         #[cfg(debug_assertions)]
         if crate::check_work::views_compared() {
             let before = self.object_impls.views.clone();
-            let every = self.find_accepted(true);
+            let every = self.with_types_kept(|cx| cx.find_accepted(true));
             let after = std::mem::replace(&mut self.object_impls.views, before);
-            let found = self.find_accepted(false);
+            let found = self.with_types_kept(|cx| cx.find_accepted(false));
             // Their order says nothing: a pair two casts make may be found at the later one.
             let told = |found: &Accepted, v: &crate::object_view_demand::Views| {
                 let (mut pairs, all, mut extended) = found.clone();
@@ -238,7 +255,7 @@ impl Ctx<'_> {
             );
             return found;
         }
-        self.find_accepted(false)
+        self.with_types_kept(|cx| cx.find_accepted(false))
     }
 
     /// [`Self::accepted_views`]; `every`: with a look at each pair, not those of the [`Index`] alone.
@@ -349,6 +366,7 @@ impl Ctx<'_> {
         pairs.extend(given);
         let began = std::time::Instant::now();
         let mut known = known.into_inner();
+        known.walked.asked = self.newly_asked(&pairs);
         crate::check_work::add_view_pairs(pairs.len());
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         // Those of `Ctx::got_elsewhere`, which no cast makes: what the casts to the type are of says nothing.
@@ -369,6 +387,7 @@ impl Ctx<'_> {
                 continue;
             }
             let mut seen = FxHashSet::default();
+            known.walked.start();
             let array = self.is_list(s);
             let record = self.view_record(s).is_some();
             let from = record
@@ -401,14 +420,19 @@ impl Ctx<'_> {
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on =
-                    self.stops_otherwise(s, t) || self.cast_seen((s, t), &uses, &mut known);
+                known.walked.start();
+                known.tested.on = self.stops_otherwise(s, t);
+                if !known.tested.on {
+                    known.tested.on = self.cast_seen((s, t), &uses, &mut known);
+                }
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
             known.tested.end(fits);
             // An object with an array in a field, whose copy says the same.
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             if fits {
+                let new = known.walked.end((s, t), &seen);
+                let first = pairs.len();
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 self.within_records((s, t), &seen, &mut known, &mut pairs);
@@ -421,6 +445,11 @@ impl Ctx<'_> {
                     let more = self.got_elsewhere(may, m, (&uses, &mut known));
                     got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
                     pairs.extend(more);
+                }
+                if new {
+                    let more = pairs[first..].iter();
+                    let more = more.map(|p| (self.view_core(p.0), self.view_core(p.1)));
+                    known.walked.asked.extend(more);
                 }
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
@@ -437,7 +466,9 @@ impl Ctx<'_> {
         self.keep_unseen_copies(&known.tested);
         self.object_impls.views.unkept =
             timings::pass("views: unkept", || self.unkept(&found, &mut known));
+        self.object_impls.views.unfit = known.tested.unfit_names(self);
         self.object_impls.views.tested = known.tested.all();
+        self.object_impls.views.walked = known.walked.all();
         (out, all, extended)
     }
 
@@ -455,6 +486,27 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
+        known.taken.push((from, to));
+        // One met again is taken to fit, so what doesn't fit then never does.
+        let asked = (from, to, wide, known.tested.on);
+        if known.unfit.contains(&asked) {
+            return false;
+        }
+        let fits = self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
+        if !fits {
+            known.unfit.insert(asked);
+        }
+        fits
+    }
+
+    /// [`Self::views_as`] of a pair not asked of before.
+    fn fields_view_as(
+        &mut self,
+        (from, to): (TyId, TyId),
+        (uses, known, wide): (&Uses, &mut Known, bool),
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> bool {
+        crate::check_work::add_view_pairs(1);
         let Some(fits) = self.view_fits(from, to, (&mut *known, wide)) else {
             return false;
         };
@@ -480,17 +532,30 @@ impl Ctx<'_> {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
             let own = undeletable && !matches!(fit, Fit::Missing { .. });
             if own && uses.writes_of(name).any(|w| w.delete) {
-                return false;
+                if !known.tested.stops_delete(to) {
+                    return false;
+                }
+                known.walked.rule((from, to));
             }
+            self.note_unsure((uses, &mut *known), (from, to), (name, *have, fit));
             let part = match fit {
-                // Nothing deletes a dynamic field through `any` yet.
+                // A dynamic field that always is there is not deleted.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
-                    if (uses.writes_of(name)).any(|w| w.delete && w.name == *name) {
-                        return false;
+                    let kept = !held.iter().any(|f| f.0 == *name && f.2);
+                    let mut deletes = uses.writes_of(name).filter(|w| w.delete && w.name == *name);
+                    if deletes.next().is_some() {
+                        if kept && !known.tested.stops_delete(to) {
+                            return false;
+                        }
+                        known.walked.rule((from, to));
                     }
                     continue;
                 }
                 Fit::Method if !known.tested.method(uses, (from, to), name) => return false,
+                Fit::Method if known.walked.tests => {
+                    known.walked.rule((from, to));
+                    continue;
+                }
                 Fit::Same | Fit::Missing { .. } | Fit::Method => continue,
                 Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
@@ -515,7 +580,11 @@ impl Ctx<'_> {
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
                     || w.delete && kept && matches!(fit, Fit::Wide(_));
                 let absent = optional.is_none() || optional == Some(true) && !never;
-                if w.delete && record.is_none() && absent {
+                // Where a copy could be told, the object itself answers: what can't be deleted stops.
+                if w.delete && record.is_none() && (absent || known.tested.stops_delete(to)) {
+                    if !absent {
+                        known.walked.rule((from, to));
+                    }
                     continue;
                 }
                 let takes = match (record, w.value) {
@@ -543,6 +612,10 @@ impl Ctx<'_> {
                     continue;
                 }
                 if tested && known.tested.takes(w, (from, to), name) {
+                    known.tested.unfit(from, name);
+                    if known.walked.tests {
+                        known.walked.rule((from, to));
+                    }
                     continue;
                 }
                 // A tag's, of a value the object's own field can't hold, stops where it is made.
@@ -553,166 +626,60 @@ impl Ctx<'_> {
             // A field that holds anything takes what is written through `any`.
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
-            let through_any = uses.dynamic.iter().any(|n| hit(n));
+            // (An element's index, `xs[i] = v`, is no key.)
+            let keys = self.object_impls.views.unknown_keys;
+            let through_any = (uses.dynamic.iter()).any(|n| hit(n) && (keys || !n.is_empty()));
+            let blocked = !takes_all && uses.dynamic.iter().any(|n| hit(n));
+            // Nor is one a view's own where only the view's field may be absent: an `any` of the view
+            // is the object itself, which tests what is written into its field of the one type. (Not
+            // where one deletes it, and the object always has it.)
+            let deleted =
+                (self.object_impls.views.deleted.iter()).any(|(at, n)| at.is_none() && hit(n));
+            let takes_all = takes_all
+                || matches!(fit, Fit::Checked(None))
+                    && !tag
+                    && !(deleted && optional != Some(true))
+                    && {
+                        let want = known.fields_of(self, to).unwrap_or_default();
+                        let want = want.iter().find(|f| f.0 == *name).map(|f| f.1);
+                        want.is_some_and(|w| {
+                            self.one_type(self.view_core(*have), self.view_core(w))
+                        })
+                    };
             // A record takes it by its own check.
             if tag && uses.names(name) || self.computed_tag(from, to, (name, *have)) {
-                known.tested.note((from, to), name);
+                known.tested.tag((from, to), name);
             }
             if !tag
                 && record.is_none()
-                && !takes_all
-                && through_any
+                && blocked
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
-                return false;
+                known.walked.rule((from, to));
+                if !takes_all && through_any {
+                    // The object tests what it is given there, and a literal's property may hold it.
+                    if !known.tested.on {
+                        return false;
+                    }
+                    known.tested.unfit(from, name);
+                }
+            }
+            // What a field that holds anything has is an object of one of the types: each that is a
+            // view by itself is one there.
+            if matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some() {
+                if !self.any_views_as((from, to), part, (uses, &mut *known, wide), seen) {
+                    return false;
+                }
+                continue;
             }
             parts.extend(part);
         }
         (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, known, wide), seen))
     }
 
-    /// The fields of `to` with the object's types of them and how each fits; `None` where one
-    /// doesn't. `wide`: with fields of wider types.
-    fn view_fits(
-        &mut self,
-        from: TyId,
-        to: TyId,
-        (known, wide): (&mut Known, bool),
-    ) -> Option<Vec<(String, TyId, Fit)>> {
-        if let Some(v) = self.view_record(from) {
-            return match self.dynamic(v).is_some() {
-                true => self.open_record_fits(v, to, known),
-                false => self.record_fits(v, to),
-            };
-        }
-        let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
-        let (mut out, mut shared) = (vec![], false);
-        for (name, w, optional) in want.iter().cloned() {
-            let (h, fit) = match have.iter().find(|h| h.0 == name) {
-                Some(&(_, h, o)) => {
-                    shared = true;
-                    if self.accessor_throws(from, &name) {
-                        return None;
-                    }
-                    let unwritten =
-                        self.getter_alone(from, &name) || self.readonly_field(from, &name);
-                    let fit = match self.view_fit((h, o), (w, optional)) {
-                        Some(fit) => fit,
-                        // A field that always is there and may hold `undefined`
-                        // (`constructor(public p?: T)`) is as one that may be absent.
-                        None if wide && (optional || !o && !self.undefined_option(h)) => {
-                            Fit::Wide(self.wide_fit(h, w, known)?)
-                        }
-                        None if wide => self.present_fit(h, w, known)?,
-                        None => Fit::Wide(self.open_lists(h, w, known)?),
-                    };
-                    let fit = match fit {
-                        Fit::Same | Fit::Present if unwritten => Fit::Unwritten(None),
-                        Fit::Checked(p) if unwritten => Fit::Unwritten(p),
-                        Fit::Wide(p) if unwritten && p.is_empty() => Fit::Unwritten(None),
-                        Fit::Wide(_) if unwritten => return None,
-                        fit => fit,
-                    };
-                    (h, fit)
-                }
-                None if known.tested.on && self.replaces_method(from, &name, w) => {
-                    shared = true;
-                    (w, Fit::Method)
-                }
-                None => match self.missing_fit(from, w, !optional) {
-                    Fit::Unwritten(_) if !optional => return None,
-                    fit => (w, fit),
-                },
-            };
-            shared |= matches!(fit, Fit::Missing { .. });
-            out.push((name, h, fit));
-        }
-        shared.then_some(out)
-    }
-
-    /// How a view's field of type `want` fits the object's, of type `have`, if it does.
-    /// Each with whether it is optional: a field that always is there can't be deleted.
-    fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
-        if self.one_type(have, want) {
-            return (ho == wo).then_some(match self.view_writes(have) {
-                true => Fit::Same,
-                false => Fit::Read,
-            });
-        }
-        let (h, w) = (self.view_core(have), self.view_core(want));
-        // An array at a type that has its `length`: a view of it in turn, also where the view's
-        // field may be `null` or `undefined` and the object's never is.
-        if self.is_list(h) && self.list_view_type(w).is_some() {
-            let fits = self.nothings_fit(have, want) && (wo || !ho);
-            return fits.then_some(Fit::Checked(Some((h, w))));
-        }
-        let optional = match (h != have, w != want) {
-            (false, false) => false,
-            (true, true) if ho == wo && self.ty.nothing_of(have) == self.ty.nothing_of(want) => {
-                false
-            }
-            (false, true) if wo && !ho && self.undefined_option(want) => true,
-            _ => return None,
-        };
-        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`. So is a
-        // generator, whatever it throws.
-        if self.holds_literals_of(h, w) || self.one_generator(h, w) {
-            return Some(match self.view_writes(have) {
-                true => Fit::Checked(None),
-                false => Fit::Read,
-            });
-        }
-        // An array of them is a view of the object's array: read, not replaced by another.
-        if let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(h), self.ty.kind(w)) {
-            if self.holds_literals_of(h, w) {
-                return Some(Fit::Unwritten(None));
-            }
-        }
-        if self.one_type(h, w) {
-            return optional.then_some(match self.view_writes(have) {
-                true => Fit::Checked(None),
-                false => Fit::Read,
-            });
-        }
-        let h = match self.view_object(h) || self.view_class(h) {
-            true => h,
-            false => self.literal_object(h)?,
-        };
-        (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
-    fn undefined_option(&self, t: TyId) -> bool {
-        self.ty.nothing_of(t) == Some(crate::hir::Nothing::Undefined)
-            && self.ty.nothing_of(self.view_core(t)).is_none()
-    }
-
     /// `t` without its option.
     fn view_core(&self, t: TyId) -> TyId {
-        self.ty.opt_payload(t).unwrap_or(t)
-    }
-
-    /// Does the program store a value that may be of type `to`, which an object's field of type
-    /// `from` can't hold as it is, into a field of an interface, whose object's field it may be?
-    fn setter_stores(&mut self, from: TyId, to: TyId, uses: &Uses) -> bool {
-        // The fields the getters read that the source assigns: other setter calls are those of
-        // the accessors made for implementations.
-        let mut fields = self.object_impls.views.fields.clone();
-        let noted = &self.object_impls.views.writes;
-        fields.retain(|f| {
-            noted
-                .iter()
-                .any(|(at, n, any)| at.is_none() && !any && n == f)
-        });
-        let stores = |w: &&Write| w.at.is_none() && fields.contains(&w.name);
-        uses.writes.iter().filter(stores).any(|w| match w.value {
-            Some(v) if !self.has_type_params(v) => {
-                let v = self.view_core(v);
-                self.one_type(v, to) && !self.one_type(v, from)
-            }
-            Some(_) => true,
-            None => false,
-        })
+        self.present(t)
     }
 
     /// The fields of object type `t`, its type arguments put in, and which are optional.

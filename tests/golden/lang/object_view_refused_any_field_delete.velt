@@ -1,10 +1,10 @@
-// `delete` of a dynamic field, which nothing deletes through `any` yet: no view (#4709).
+// `delete` of a dynamic field through a cast: the object lost it too (#4709, #7852).
 function main() {
   const o: { f?: unknown; g: number; h: number } = { f: 1, g: 1, h: 0 };
   const v = o as unknown as { f?: unknown; g: number };
   v.f = "s";
   console.log(v.f);
   delete v.f;
-  console.log(v.f);
+  console.log(v.f, o.f, "f" in o, o.g);
 }
 main();

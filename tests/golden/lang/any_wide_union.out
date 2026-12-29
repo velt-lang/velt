@@ -1,0 +1,5 @@
+m0 1 2.5
+m11 2 undefined
+the value is not a number (it is a string)
+the value is not a "m0" (it is a string)
+the value is not an U (it is a string)

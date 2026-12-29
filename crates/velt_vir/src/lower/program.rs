@@ -39,6 +39,7 @@ impl<'h> Cx<'h> {
             view_fn: None,
             nothing_carrier: None,
             fn_views: None,
+            walked: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
             lazy_tuples: std::cell::OnceCell::new(),

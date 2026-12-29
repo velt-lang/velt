@@ -39,12 +39,16 @@ impl FnCx<'_, '_> {
                 self.note_deleted(None, &p.name);
             }
             _ => {
-                self.note_dynamic_write("", span);
-                if let super::record::RecordKey::Index(e) = key {
-                    if let ast::ExprKind::Lit(ast::Lit::Str(name)) = &e.kind {
-                        self.note_deleted(None, name);
-                    }
-                }
+                let name = match key {
+                    super::record::RecordKey::Index(e) => match &e.kind {
+                        ast::ExprKind::Lit(ast::Lit::Str(name)) => name.as_str(),
+                        _ => "",
+                    },
+                    _ => "",
+                };
+                // (No name: a key known only at run time.)
+                self.note_dynamic_write(name, span);
+                self.note_deleted(None, name);
             }
         }
         let k = match key {

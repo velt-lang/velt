@@ -19,6 +19,7 @@ use velt_sema::hir::{self, TyId};
 
 use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
+use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use super::operand::proj;
@@ -298,11 +299,24 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         let members = self.filled_members(ty, n);
+        let wide = members.len() > WIDE && from == self.cx.any_ty();
         self.union_object_member(p, ty, &members, |lw, v, pt| {
             let vt = lw.cx.ty(pt);
             let val = Place::local(lw.temp(vt));
             let made = lw.new_block();
-            lw.any_object_fill(p, (from, None), pt, &val, made);
+            match wide.then(|| lw.fills_by_tag(p, pt)).flatten() {
+                Some(is) => {
+                    let (fill, no) = (lw.new_block(), lw.new_block());
+                    lw.branch(is, fill, no);
+                    lw.switch_to(fill);
+                    lw.converted_by(ConvertedBy::Fill, p, pt, &val, made);
+                    if !lw.dead() {
+                        lw.goto(no);
+                    }
+                    lw.switch_to(no);
+                }
+                None => lw.any_object_fill(p, (from, None), pt, &val, made),
+            }
             let other = lw.new_block();
             lw.goto(other);
             lw.switch_to(made);
@@ -313,7 +327,34 @@ impl FnLower<'_, '_> {
     }
 }
 
+/// A union of more object types than this converts to each by a function of its own (`Glue::AnyFill`):
+/// written out, a hundred of them were one function of 100,000 lines, which the code generator holds
+/// whole.
+const WIDE: usize = 8;
+
 impl FnLower<'_, '_> {
+    /// Is the `any` at `p` one that [`Self::any_object_fill`] builds a `ty` from? `None` where it builds
+    /// none, or one of a function with properties.
+    fn fills_by_tag(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
+        let (d, _) = self.plain_adt(ty)?;
+        let (objects, functions) = (
+            self.object_fills(ty, false),
+            self.fills_with(ty, false, true),
+        );
+        let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
+        if callable || !objects {
+            return None;
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        // The last two (any.rs).
+        let (op, least) = match functions {
+            true => (BinOp::Ge, TAG_FUNCTION),
+            false => (BinOp::Eq, TAG_OBJECT),
+        };
+        let least = cint(least as i128, Ty::U64);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, least)))
+    }
+
     /// In a conversion's glue, before the members of the object at `data` are converted to build
     /// a `ty` (boxed): a new box, recorded in the memo (any_memo.velt), which the members'
     /// conversions find if they reach the object again (a cycle, #2422), and which

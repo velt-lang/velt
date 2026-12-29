@@ -1,8 +1,7 @@
-// Where an object converted from `any` differs from Node's, in which it is the source itself
-// (#5360): a conversion copies the fields its type has, and a key its type lacks that is written
-// or deleted through the converted object is its own from then on, the source keeping its value.
-// An object sent to another task shares nothing with the sender's source. No Node twin: Node
-// prints the source's value in each.
+// Writes and deletes of keys an object's type lacks, through an object converted from `any` and
+// through its source (#5360): the two are one object, as in Node (#7852). One sent to another task
+// shares nothing with the sender's source. No Node twin: `spawn` is Velt's; the lines before it are
+// what Node prints.
 
 type P = { a: number; name?: string };
 
@@ -14,7 +13,7 @@ function show(label: string, g: any): void {
   console.log(label, g.a, g.name, g.b, "b" in g, "zz" in g);
 }
 
-// The source's and the converted object's writes.
+// Written through the source, then through the converted object.
 const src: any = { a: 1, name: "first name, on the heap", b: "an extra value on the heap" };
 const x = back(src);
 src.b = "written to the source";

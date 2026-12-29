@@ -30,6 +30,8 @@ pub(super) struct Elsewhere {
     added: FxHashMap<TyId, FxHashMap<String, bool>>,
     /// The types a cast converts what its object's fields hold to, once asked.
     held: Option<FxHashSet<TyId>>,
+    /// Whether objects keep keys their type lacks ([`keeps_keys`]), once asked.
+    keeps_keys: Option<bool>,
     /// [`Ctx::instantiated_view_targets`], once asked: each time a walk over the whole program.
     deferred: Option<Vec<TyId>>,
     /// Whether an object cast to the type may be seen again ([`Known::seen`]), once asked.
@@ -127,9 +129,15 @@ impl Known {
         found
     }
 
+    /// Does a write through an `any` add a field `name` to an object that lacks it?
+    fn any_adds(&mut self, cx: &mut Ctx, name: &str) -> bool {
+        cx.adds_through_any(name)
+            && *(self.elsewhere.keeps_keys).get_or_insert_with(|| keeps_keys(cx))
+    }
+
     /// May some object get a field `name` elsewhere than at the type it is cast to?
     pub(super) fn addable(&mut self, cx: &mut Ctx, name: &str, uses: &Uses) -> bool {
-        cx.adds_through_any(name) && keeps_keys(cx) || !self.writing(cx, name, uses).is_empty()
+        self.any_adds(cx, name) || !self.writing(cx, name, uses).is_empty()
     }
 
     /// May an object of type `s`, which lacks a field `name`, get one there, so that a cast to `t` must be
@@ -141,8 +149,7 @@ impl Known {
         name: &str,
         uses: &Uses,
     ) -> bool {
-        self.added(cx, s, name, uses)
-            && (cx.adds_through_any(name) && keeps_keys(cx) || self.seen(cx, t, uses))
+        self.added(cx, s, name, uses) && (self.any_adds(cx, name) || self.seen(cx, t, uses))
     }
 
     /// May the program see an object again that it casts to `t`? One that gets to `t` in another way than
@@ -191,7 +198,7 @@ impl Known {
         let dynamic = cx.adds_through_any(name);
         let added = cx.view_record(s).is_none()
             && cx.keeps_added(s)
-            && (dynamic && keeps_keys(cx)
+            && (self.any_adds(cx, name)
                 || (self.writing(cx, name, uses).into_iter())
                     .any(|t| dynamic || self.adds_at(cx, (s, t), name, uses)));
         let known = self.elsewhere.added.entry(s).or_default();

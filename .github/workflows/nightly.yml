@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       # Node is the oracle: the hand-written corpus and short generated runs must agree with it.
-      # All three run even when one finds a mismatch (each finds different bugs); the step fails
+      # All four run even when one finds a mismatch (each finds different bugs); the step fails
       # at the end if any did.
       - name: difftest (corpus, short fuzz)
         if: ${{ !cancelled() && matrix.difftest }}
@@ -170,6 +170,7 @@ jobs:
           tests/difftest/run.sh run tests/difftest/corpus -j 4 || status=1
           tests/difftest/run.sh fuzz --seeds 0..200 -j 4 || status=1
           tests/difftest/run.sh fuzz --std --seeds 0..100 -j 4 || status=1
+          tests/difftest/run.sh fuzz --casts --seeds 0..300 -j 4 --modes debug,release-cl || status=1
           exit "$status"
       # The failing programs, shrunk, with what differed (tests/difftest/README.md).
       - name: difftest reproducers

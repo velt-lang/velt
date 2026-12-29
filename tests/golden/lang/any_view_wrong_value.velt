@@ -1,0 +1,85 @@
+// An object with a field that holds anything, given where its type says what that is: a value which is
+// none of it is a TypeError there, for the `catch` around it, and a right one is the object itself. (No
+// error in JavaScript: it would be one of the program's, at the read.)
+type Row = { name: string; n: number };
+type Deep = { row: Row | null; list: Row[]; me: Deep | null; note?: string };
+class Holder {
+  deep: Deep | null = null;
+}
+const h = new Holder();
+const w: any = h;
+const text: any = { name: "x", n: "text" };
+const part: any = { name: "c", n: 2.5, more: 1 };
+
+function write(what: string, v: any): void {
+  try {
+    w.deep = v;
+    console.log(what, "written", h.deep?.row?.n);
+  } catch (e) {
+    console.log(what, (e as Error).message);
+  }
+}
+write("wrong", { row: text, list: [], me: null });
+write("right", { row: part, list: [], me: null });
+if (h.deep?.row) h.deep.row.n = 4;
+console.log("its object", part.n, part.more);
+
+// One within another, one that is missing, an optional field and one that holds itself.
+write("within", { row: part, list: [], me: { row: text, list: [], me: null } });
+write("missing", { list: [], me: null });
+write("optional", { row: part, list: [], me: null, note: 5 });
+write("optional", { row: part, list: [], me: null, note: "five" });
+const round: any = { row: part, list: [], me: null };
+round.me = round;
+write("round", round);
+console.log(h.deep?.me?.me?.me === h.deep);
+round.row = text;
+const again: any = { row: null, list: [], me: round };
+write("round, wrong", again);
+
+for (const v of [text, part]) {
+  const o: any = { row: v, list: [], me: null };
+  try {
+    const d = o as Deep;
+    d.note = "cast";
+    console.log("cast", o.note, d.row?.n);
+  } catch (e) {
+    console.log("cast", (e as Error).message);
+  }
+}
+
+// What an array holds is looked at when it is read.
+write("list", { row: part, list: [part, text], me: null });
+for (const i of [0, 1]) {
+  try {
+    console.log("item", h.deep?.list[i].n);
+  } catch (e) {
+    console.log("item", (e as Error).message);
+  }
+}
+
+// The program writes a string to a `row` of its own: one passes, and stops at the read, no other does.
+type AsRow = { row: number | string };
+function widen(): void {
+  const box: any = { row: 1 };
+  const b = box as AsRow;
+  b.row = "new";
+  console.log(box.row);
+}
+if (part.more === 1) widen();
+const typed: { row: any; list: Row[]; me: Deep | null } = { row: text, list: [], me: null };
+write("typed", typed);
+const later: any = { row: { name: "x", n: 1 }, list: [], me: null };
+later.row = text;
+write("later", later);
+type Wide = { list: Row[] | null };
+const nothing: any = { row: part, list: [], me: null };
+(nothing as Wide).list = null;
+write("null", nothing);
+
+// A type that holds itself.
+type List = string | List[];
+type Nested = { list: List; deep: Deep | null };
+const nested: any = { list: ["a", ["b"]] as any, deep: { row: part, list: [], me: null }, more: 1 };
+console.log("nested", JSON.stringify((nested as Nested).list));
+write("kind", { row: "text", list: [], me: null });

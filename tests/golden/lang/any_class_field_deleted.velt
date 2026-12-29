@@ -1,0 +1,14 @@
+// A field of a class's instance, deleted through an `any`: JavaScript takes it off the object. An
+// instance always has its fields here: it stops with a `TypeError`.
+type P = { n: number };
+class Kept {
+  n = 1;
+  b = "b";
+}
+function pass(x: P): any {
+  return x;
+}
+const k = pass(new Kept() as any);
+console.log(k.b);
+delete k.b;
+console.log("not reached");

@@ -1,9 +1,7 @@
-// A member of the source's that uses `this` (#5360): an object converted from `any` is another
-// object than its source, so the member would see and write the wrong one's fields. It is a
-// `TypeError` that says so, where Node, with one object, runs it. A member that doesn't use
-// `this` runs, and so does a class's that uses it only for keys the types that keep them lack,
-// while none was written through the object. A function kept as a value is called with the
-// converted object as `this`.
+// A member of an object given as another type that uses `this` (#5360) sees and writes the object
+// itself, as in JavaScript: the object is one, whatever type it is given as (#7852). What an object
+// can't take yet stops, in programs of their own: `any_literal_method_replaced`,
+// `any_class_field_deleted`.
 
 type P = { n: number };
 function pass(x: P): any { return x; }
@@ -72,12 +70,6 @@ try {
   console.log("arrow:", (e as Error).message);
 }
 console.log(fn.n);
-lit.add = (k: number) => k + 100;
-try {
-  console.log("overwritten", lit.add(1));
-} catch (e) {
-  console.log("overwritten:", (e as Error).message);
-}
 const again = pass(c as any);
 try {
   console.log("chain", again.inc());
@@ -118,5 +110,3 @@ const k2 = pass(k);
 try { console.log(k2.m()); } catch (e) { console.log("chain threw"); }
 const k3 = pass(pass(new Kept() as any));
 console.log(k3.m());
-delete k3.b;
-try { console.log(k3.m()); } catch (e) { console.log("after a delete threw"); }

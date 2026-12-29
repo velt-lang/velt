@@ -101,7 +101,7 @@ fn root(e: &Expr) -> Option<LocalId> {
 impl Sites<'_, '_> {
     /// The name of field `index` of object type `t`.
     fn field(&self, t: TyId, index: u32) -> Option<String> {
-        match self.cx.ty.kind(self.cx.ty.opt_payload(t).unwrap_or(t)) {
+        match self.cx.ty.kind(self.cx.present(t)) {
             TyKind::Adt(d, _) => {
                 let fields = &self.cx.adt(*d)?.fields;
                 fields.get(index as usize).map(|f| f.name.clone())
@@ -296,7 +296,7 @@ impl Visit for Sites<'_, '_> {
             self.parsed.insert(value.span);
         }
         let of = super::variable(value).map(|l| (self.f, l));
-        let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
+        let to = self.cx.present(e.ty);
         self.casts.push((value.span, to, of));
         if let Some((l, _, keys)) = looks::path(self.cx, value) {
             self.of.insert(value.span, ((self.f, l), keys, to));

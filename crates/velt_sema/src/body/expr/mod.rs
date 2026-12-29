@@ -764,7 +764,7 @@ impl FnCx<'_, '_> {
             },
             A::Arrow { .. } => self.closure(e, exp, true),
             A::Function(d) => self.function_expr(d, exp, span),
-            A::Array(elems) => self.array_lit(elems, exp, span),
+            A::Array(elems) => self.array_made((e, elems), exp, span),
             A::NumArray(n) => self.num_array(n, exp, span),
             A::Object(props) => {
                 self.per_use_spreads(props);

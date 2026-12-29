@@ -72,7 +72,7 @@ impl Ctx<'_> {
     /// The type a cast's value of static type `t` tells its object by: an object type, an interface
     /// of the program's or the type of a literal; `None` where the object may be of any type.
     pub(crate) fn cast_source(&mut self, t: TyId) -> Option<TyId> {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let t = self.present(t);
         if self.dynamic(t).is_some() || self.has_type_params(t) || self.union_members(t).is_some() {
             return None;
         }
@@ -132,7 +132,7 @@ impl Ctx<'_> {
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
     /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
     pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
-        match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
+        match self.ty.kind(self.present(t)) {
             TyKind::Adt(d, _) => {
                 std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
             }
