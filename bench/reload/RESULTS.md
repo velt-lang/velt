@@ -27,7 +27,7 @@ All three runs on 2026-10-01, compiler commit not recorded:
   the front end in the running host, the diff and JIT-compiling the changed functions. The host
   compiles while the old version still serves, so this adds latency but no downtime.
 - After a restart, `velt dev` starts the next host together with the next reload request
-  (`SPECULATE` in `crates/veltc/src/dev/supervisor.rs`), so a restart does not run the front end
+  (`AHEAD_AFTER_A_RESTART` in `crates/veltc/src/dev/supervisor.rs`), so a restart does not run the front end
   twice in a row. Not on Windows: there a second host compiling beside the running one made hot
   swaps about 4× slower and restarts no faster.
 - Starting a host and stopping the old version takes about 25 ms on macOS and about 150 ms on
@@ -107,3 +107,25 @@ Linux x86_64, 4 vCPUs; the saves with a release `velt`, `made_of_at_size` with t
 |---|---:|---:|---:|---:|
 | checked cold | 36.0 s, 36.6 s | 26.3 s | 5.7 s | 1.4 s |
 | checked warm, with the code that names it | 3.9 s, 4.1 s | 2.8 s | 0.6 s | 0.2 s |
+
+## An edit of `main` in a server, until the program runs it
+
+`bench/reload/restart_rows.velt`, 2026-12-28: a small server with `http-server`, release compilers, 5 rounds
+in turn, milliseconds, median (least to most). "Before" was run twice, as a control. "After": the next
+version starts beside the running one for a save that changes what `main` ran and something else too.
+
+| | before | before, again | after |
+|---|---:|---:|---:|
+| **Linux x86_64, 4 vCPUs** | | | |
+| a handler's code | 100 (89-107) | 92 (87-118) | 101 (89-114) |
+| `main` alone | 2305 (1827-2602) | 2004 (1922-2745) | not started beside |
+| `main` and a class | 4080 (3578-5188) | 4398 (3736-5500) | 2579 (2271-3223) |
+| **The same on 2 of its cores** | | | |
+| `main` and a class | 5567 (4776-5854) | 5478 (4423-5737) | 3472 (2684-3828) |
+| **Windows, GitHub's runner, 4 vCPUs** | | | |
+| a handler's code | 188 (185-219) | 187 (182-192) | 190 (185-207) |
+| `main` alone | 2887 (2790-3279) | 2833 (2792-2864) | not started beside |
+| `main` and a class | 5379 (5306-6073) | 5356 (5258-5392) | 3631 (3567-4232) |
+
+An edit of `main` alone was tried with the next version beside too: 2253 on Linux and 2921 on Windows, no gain.
+The running version tells that restart in 0.1 to 0.3 s, from the check it keeps.
