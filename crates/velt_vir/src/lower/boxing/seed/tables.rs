@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::names::Names;
 use crate::lower::boxing::Boxing;
@@ -23,6 +23,15 @@ pub(super) struct TableName {
 
 /// By interface, an implementation's number and the type.
 type Tables = FxHashMap<DefId, Vec<(u32, TyId)>>;
+
+/// An interface's implementations by what they are for.
+#[derive(Default)]
+struct ByType {
+    exact: FxHashMap<TyId, Vec<u32>>,
+    /// Those with type parameters, by the class or type they are for instances of.
+    instances: FxHashMap<DefId, Vec<u32>>,
+    others: Vec<u32>,
+}
 
 impl Cx<'_> {
     pub(super) fn tables_named(&mut self, tables: &Tables, names: &Names) -> BTreeSet<TableName> {
@@ -57,6 +66,7 @@ impl Cx<'_> {
         names: &Names,
     ) -> Tables {
         let mut found = Tables::default();
+        let mut by_type: FxHashMap<DefId, ByType> = FxHashMap::default();
         for table in tables {
             // A name that two have says neither.
             let (Some(&[d]), Some(&[t])) = (
@@ -65,8 +75,9 @@ impl Cx<'_> {
             ) else {
                 continue;
             };
+            let impls = (by_type.entry(d)).or_insert_with(|| self.impls_by_type(d));
             let mut of = vec![];
-            for &i in self.impls_of(d).iter() {
+            for i in self.may_implement(impls, t) {
                 if self.implementor(i, t).is_some() && self.table_args(i, t, names) == table.args {
                     of.push(i);
                 }
@@ -79,6 +90,32 @@ impl Cx<'_> {
             of.sort_by_key(|&(i, t)| (i, t.0));
         }
         found
+    }
+
+    /// The implementations of `iface`, looked at once: a program may have thousands.
+    fn impls_by_type(&mut self, iface: DefId) -> ByType {
+        let mut by = ByType::default();
+        for &i in self.impls_of(iface).iter() {
+            let imp = self.hir.imp(i);
+            match (imp.generics, self.raw_kind(imp.ty)) {
+                (0, _) => by.exact.entry(self.canon(imp.ty)).or_default().push(i),
+                (_, TyKind::Adt(d, _)) => by.instances.entry(*d).or_default().push(i),
+                _ => by.others.push(i),
+            }
+        }
+        by
+    }
+
+    /// Those of `impls` that may be for `t` or a class it extends.
+    fn may_implement(&mut self, impls: &ByType, t: TyId) -> Vec<u32> {
+        let mut may = impls.others.clone();
+        for c in self.self_and_bases(t) {
+            may.extend(impls.exact.get(&c).into_iter().flatten());
+            if let TyKind::Adt(d, _) = self.raw_kind(c) {
+                may.extend(impls.instances.get(d).into_iter().flatten());
+            }
+        }
+        may
     }
 
     /// In a debug compiler: each of `tables`, which a pass begins with, is of an implementation this

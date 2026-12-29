@@ -2,6 +2,7 @@
 //! implementations of interfaces other numbers: the program a first build gives, whichever table the
 //! trace glue compares an interface value's with (lower/boxing/seed/tables.rs).
 
+use crate::lower::PASSES;
 use crate::{CountedSeed, KeptLowering, LowerOptions};
 
 use super::counted_start::build;
@@ -49,12 +50,61 @@ function main() {{
     )
 }
 
+/// The same with an interface that has a type parameter: a generic class that implements it at an array of its
+/// own, classes that do so at others, and `before` them more.
+fn generic(before: &str, use_before: &str) -> String {
+    format!(
+        "interface Held<T> {{ held(): T | null }}
+{before}class Box<T> implements Held<T[]> {{
+  all: T[];
+  next: Held<T[]> | null = null;
+  peer: Box<T> | null = null;
+  constructor(all: T[]) {{ this.all = all; }}
+  held(): T[] | null {{ return this.all; }}
+}}
+class Text implements Held<string> {{
+  next: Held<string> | null = null;
+  held(): string | null {{ return \"text\"; }}
+}}
+class Count implements Held<number> {{
+  next: Held<number> | null = null;
+  texts: Held<string> | null = null;
+  held(): number | null {{ return 1; }}
+}}
+function main() {{
+{use_before}  const a = new Box<number>([1]);
+  a.next = a;
+  a.peer = a;
+  const b = new Box<string>([\"b\"]);
+  b.next = b;
+  b.peer = b;
+  const text = new Text();
+  text.next = text;
+  const count = new Count();
+  count.next = count;
+  count.texts = text;
+  console.log(a.next?.held(), b.next?.held(), text.next?.held(), count.next?.held(), count.texts?.held());
+}}
+"
+    )
+}
+
 /// What an edit goes from and to: fewer implementations than the number of one that was kept, some
 /// added before, and a class whose two change places.
 fn edits() -> Vec<(String, String)> {
     let [plain, swapped] = ["Shown, Named", "Named, Shown"].map(|both| program(0, both));
     let [one, many] = [1, 40].map(|n| program(n, "Shown, Named"));
+    let without = generic("", "");
+    let with = generic(
+        "class First implements Held<string> { me: Held<string> | null = null; held(): string | null { return \"first\"; } }
+class Second<T> implements Held<T> { me: Held<T> | null = null; held(): T | null { return null; } }
+",
+        "  const f = new First(); f.me = f; const s = new Second<number>(); s.me = s; console.log(f.me?.held(), s.me?.held());
+",
+    );
     vec![
+        (without.clone(), with.clone()),
+        (with, without),
         (many.clone(), plain.clone()),
         (plain.clone(), one.clone()),
         (one, plain.clone()),
@@ -88,7 +138,10 @@ fn a_version_after_an_edit_looks_for_its_own_implementations() {
         (program.to_string(), seed)
     };
     for (from, to) in edits() {
-        let (first, _) = version(&to, &CountedSeed::default());
+        let (first, own) = version(&to, &CountedSeed::default());
+        let before = PASSES.get();
+        assert!(version(&to, &own).0 == first, "the same program: {to}");
+        assert_eq!(PASSES.get() - before, 1, "it has every table: {to}");
         let (_, left) = version(&from, &CountedSeed::default());
         let read = CountedSeed::read(&left.written()).expect("a seed");
         assert!(read == left, "the seed as it was written");
