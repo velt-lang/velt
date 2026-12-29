@@ -344,6 +344,9 @@ impl FnLower<'_, '_> {
             let plain =
                 matches!(self.cx.hir.def(def), hir::Def::Fn(c) if !c.is_async && !c.is_generator);
             if *m == PassMode::Borrow && plain {
+                // The callee's symbol has it (abi.rs), so this function's code does too: it is asked
+                // here as well, for whoever keeps the code (record.rs).
+                self.cx.number_of(super::program::Numbered::Def, def.0);
                 out.push(KnownFn {
                     param: (i + skip) as u32,
                     def,
