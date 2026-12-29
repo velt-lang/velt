@@ -28,13 +28,14 @@ fn archive(dir: &Path) -> Vec<u8> {
     let manifest = "export const pkg: Package = { name: \"lib\", version: \"1.0.0\" };\n";
     std::fs::write(dir.join("lib/package.velt"), manifest).unwrap();
     std::fs::write(dir.join("lib/src/lib.velt"), "export const v = 41;\n").unwrap();
+    // To a file: into a pipe macOS's tar fills the last block with zeros after the archive's end.
     let out = Command::new("tar")
-        .args(["-czf", "-", "lib"])
+        .args(["-czf", "lib.tar.gz", "lib"])
         .current_dir(dir)
         .output()
         .expect("tar");
     assert!(out.status.success(), "{out:?}");
-    out.stdout
+    std::fs::read(dir.join("lib.tar.gz")).unwrap()
 }
 
 /// Answers each request with `body`; the first gets half of it, and `half` is told then.

@@ -86,37 +86,40 @@ mod unix {
         let Ok(top) = pid_t::try_from(top) else {
             return;
         };
-        // From the top down: each stopped, or gone but not waited for.
-        let mut all = vec![top];
-        let mut ask = match stop(top) {
-            true => vec![top],
-            false => vec![],
-        };
-        while let Some(of) = ask.pop() {
-            for pid in children(of) {
-                if parent(pid) != Some(of) {
-                    continue;
-                }
-                let stopped = stop(pid);
-                if parent(pid) != Some(of) {
-                    // The parent waits for none, but the system may do so for it (`SIGCHLD` ignored).
-                    signal(pid, libc::SIGCONT);
-                    continue;
-                }
-                all.push(pid);
-                if stopped {
-                    ask.push(pid);
+        stop(top);
+        // Each with its parent, from the top down.
+        let mut all = vec![(top, 0)];
+        let mut known = 0;
+        // Until a look finds none that is new: one that was in the kernel when it was stopped comes out
+        // with the child it was starting.
+        while known != all.len() {
+            known = all.len();
+            let mut next = 0;
+            while let Some(&(of, _)) = all.get(next) {
+                next += 1;
+                for pid in children(of) {
+                    if all.iter().any(|&(p, _)| p == pid) || parent(pid) != Some(of) {
+                        continue;
+                    }
+                    stop(pid);
+                    if parent(pid) == Some(of) {
+                        all.push((pid, of));
+                    } else {
+                        // Its parent waited for it all the same, or the system did (`SIGCHLD` ignored).
+                        signal(pid, libc::SIGCONT);
+                    }
                 }
             }
         }
-        for &pid in all[1..].iter().rev() {
-            signal(pid, libc::SIGKILL);
+        for &(pid, of) in all[1..].iter().rev() {
+            if parent(pid) == Some(of) {
+                signal(pid, libc::SIGKILL);
+            }
         }
     }
 
     pub(super) fn signal(pid: pid_t, signal: libc::c_int) {
-        // SAFETY: a plain signal, to a process below a child of ours. Its parent is stopped, so nobody
-        // waited for it and the id is still its own.
+        // SAFETY: a plain signal, to a process that was just seen below a child of ours.
         unsafe { libc::kill(pid, signal) };
     }
 
@@ -124,13 +127,10 @@ mod unix {
     pub(super) fn stop(pid: pid_t) -> bool {
         signal(pid, libc::SIGSTOP);
         let since = Instant::now();
-        while runs(pid) {
-            if since.elapsed() > STOPS {
-                return false;
-            }
+        while runs(pid) && since.elapsed() < STOPS {
             std::thread::sleep(Duration::from_micros(100));
         }
-        true
+        !runs(pid)
     }
 
     /// Does a thread of `pid` run, or may it?
@@ -169,7 +169,15 @@ mod unix {
 
     #[cfg(target_vendor = "apple")]
     fn runs(pid: pid_t) -> bool {
-        about(pid).is_some_and(|p| p.pbi_status != libc::SSTOP && p.pbi_status != libc::SZOMB)
+        let stopped = |p: libc::proc_bsdinfo| p.pbi_status == libc::SSTOP;
+        // Stopped, it may still have a thread in the kernel, which goes on to the end of its call.
+        // SAFETY: structures of numbers, for which all zeros is a value.
+        let threads = || unsafe { info::<libc::proc_taskinfo>(pid, libc::PROC_PIDTASKINFO) };
+        match about(pid) {
+            Some(p) if p.pbi_status == libc::SZOMB => false,
+            Some(p) => !stopped(p) || threads().is_some_and(|t| t.pti_numrunning > 0),
+            None => false,
+        }
     }
 
     #[cfg(target_vendor = "apple")]
@@ -177,17 +185,24 @@ mod unix {
         about(pid)?.pbi_ppid.try_into().ok()
     }
 
-    /// What the system knows of `pid`; `None` for one that is gone.
+    /// What the system knows of `pid`; `None` for one that is gone, or that nobody waited for yet.
     #[cfg(target_vendor = "apple")]
     fn about(pid: pid_t) -> Option<libc::proc_bsdinfo> {
         // SAFETY: a structure of numbers, for which all zeros is a value.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of_val(&info) as libc::c_int;
+        unsafe { info(pid, libc::PROC_PIDTBSDINFO) }
+    }
+
+    /// The structure `flavor` asks for, of process `pid`.
+    ///
+    /// # Safety
+    /// `T` is that structure, and all zeros is a value of it.
+    #[cfg(target_vendor = "apple")]
+    unsafe fn info<T>(pid: pid_t, flavor: libc::c_int) -> Option<T> {
+        // SAFETY: the caller's.
+        let mut info: T = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<T>() as libc::c_int;
         // SAFETY: it writes no more than `size` bytes to `info`.
-        let n = unsafe {
-            let to = (&raw mut info).cast();
-            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, to, size)
-        };
+        let n = unsafe { libc::proc_pidinfo(pid, flavor, 0, (&raw mut info).cast(), size) };
         (n == size).then_some(info)
     }
 
@@ -243,7 +258,21 @@ mod tests {
             out.for_each(drop);
             let _ = tell.send(());
         });
-        closed.recv_timeout(GUARD).expect("one below it lives on");
+        if closed.recv_timeout(GUARD).is_err() {
+            let mut all = Command::new("ps");
+            let all = all.args(["-A", "-o", "pid,ppid,stat,args"]).output();
+            let all = all.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            let sleeps = |all: String| {
+                all.lines()
+                    .filter(|l| l.contains("sleep"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            panic!(
+                "one below it lives on:\n{}",
+                all.map(sleeps).unwrap_or_default()
+            );
+        }
     }
 
     const LEVEL: &str = "VELT_TEST_TREE_LEVEL";
@@ -288,8 +317,9 @@ mod tests {
     }
 
     /// Once `stop` is back, the processes below stay the ones they are: none is started, and none is
-    /// waited for, whose id another could get.
-    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    /// waited for, whose id another could get. (Not so on macOS, where a process that has ended is no
+    /// longer among them.)
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_stopped_one_keeps_those_below_it() {
         let turn = "while :; do (:) & (:) & wait; done";
