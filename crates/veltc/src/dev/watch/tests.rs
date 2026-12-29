@@ -408,6 +408,13 @@ fn linked_files(notify: bool, relative: bool) {
     std::fs::rename(at("app/new"), at("app/one.velt")).unwrap();
     assert!(reported(&mut w), "a link leads elsewhere");
     assert_eq!(w.changed(), [at("app/one.velt")]);
+    // A file beside the linked one that nothing read is none of the program's.
+    start(&mut w);
+    std::fs::write(at("lib/new.velt"), "x").unwrap();
+    assert!(
+        !wait(&mut w, SETTLE * 5),
+        "not next to a file the build read"
+    );
     // A directory on a link's way that leads elsewhere, to a file that is the same: no change, but the
     // file to look at from the next build on.
     for d in ["was", "is"] {
@@ -430,13 +437,6 @@ fn linked_files(notify: bool, relative: bool) {
     std::fs::write(at("is/c.velt"), "where the directory leads").unwrap();
     assert!(reported(&mut w), "the file behind the directory");
     assert_eq!(w.changed(), std::slice::from_ref(&by));
-    // A file beside the linked one that nothing read is none of the program's.
-    start(&mut w);
-    std::fs::write(at("lib/new.velt"), "x").unwrap();
-    assert!(
-        !wait(&mut w, SETTLE * 5),
-        "not next to a file the build read"
-    );
 }
 
 #[cfg(unix)]
