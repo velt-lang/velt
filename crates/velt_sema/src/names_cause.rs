@@ -50,6 +50,19 @@ fn is_holder(cx: &Ctx, d: DefId) -> bool {
     holds_cause(cx, d) || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d)
 }
 
+/// Does `d`, a class of std's, keep dynamic values as part of an error: its `cause`, or the `errors` of
+/// an `AggregateError`? Any error may be one that does, so a walk over types would find in every
+/// error what the program holds as `any` anywhere. With one error type (`throws::common`) a weak
+/// collection in it is found where the error crosses to another task, which stops the program
+/// (velt_vir glue/transfer.rs).
+pub(crate) fn keeps_dynamic(cx: &Ctx, d: DefId) -> bool {
+    crate::throws::common::common().rules
+        && cx.declared_in_std(d)
+        && (holds_cause(cx, d)
+            || options(cx) == Some(d)
+            || (cx.prelude_adt("Error")).is_some_and(|e| d != e && cx.class_extends(d, e)))
+}
+
 /// Is `m` the prelude `Error`'s getter or setter of `cause`?
 pub(crate) fn is_accessor(cx: &Ctx, owner: DefId, m: DefId) -> bool {
     Some(owner) == cx.prelude_adt("Error")
@@ -92,8 +105,15 @@ pub(crate) fn options_field(cx: &Ctx) -> Option<(DefId, u32)> {
 /// converts it, which makes `unknown` live itself.
 pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     let fields = cx.adt(d).map_or(&[][..], |a| &a.fields[..]);
-    let held = |f: &&crate::defs::FieldInfo| f.name != CAUSE || cx.dynamic(f.ty).is_none();
+    let held = |f: &&crate::defs::FieldInfo| f.name != CAUSE || !holds_dynamic(cx, f.ty);
     fields.iter().filter(held).map(|f| f.ty).collect()
+}
+
+/// Is `t`, a type in the code or the classes of errors, that of a `cause`: `unknown` as it is written,
+/// `any` once types are erased, or made of one (`unknown | undefined`)?
+pub(crate) fn holds_dynamic(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(t).is_some()
+        || (crate::types::contents(cx.ty.kind(t)).into_iter()).any(|x| holds_dynamic(cx, x))
 }
 
 /// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or
@@ -105,14 +125,22 @@ pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
 /// [`names_cause`], `reads`: also where it is only read.
 fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
     let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
-    own.any(|m| {
-        let mut v = Named {
-            found: false,
-            reads,
-        };
-        walk_module(&m.ast, &mut v);
-        v.found
-    })
+    own.any(|m| named_in(&m.ast, reads))
+}
+
+/// [`named`] of one module.
+fn named_in(m: &ast::Module, reads: bool) -> bool {
+    let mut v = Named {
+        found: false,
+        reads,
+    };
+    walk_module(m, &mut v);
+    v.found
+}
+
+/// Does the module name a `cause` ([`names_cause`]), and other than to read it ([`writes_cause`])?
+pub(crate) fn of_module(m: &ast::Module) -> (bool, bool) {
+    (named_in(m, true), named_in(m, false))
 }
 
 /// Does the program's text name a `cause` other than to read it, or what writes keys it is given? The
@@ -131,6 +159,9 @@ fn writes_cause(cx: &Ctx) -> bool {
 ///   an initializer, and where the class is called as a value;
 /// - an assignment: the setter, or a write through an `any` by that name;
 /// - what writes keys it is given (`Object.assign`, `Object.defineProperty`);
+/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`), one
+///   of any value in a `.ts` file, and a handler of a rejection with a type of its own (`reasonAs`):
+///   what those throw has it as its cause;
 /// - anything else that names a `cause` other than to read it: a literal's member may get to a
 ///   constructor through an `any`.
 ///
@@ -152,6 +183,11 @@ fn find_given(cx: &Ctx) -> bool {
     let (Some(options), Some(set)) = (options(cx), of_error(cx, SETTER)) else {
         return true;
     };
+    let not_as = [
+        velt_common::std_hook!(error_not_as),
+        velt_common::std_hook!(reason_as),
+    ];
+    let not_as = |d: DefId| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if not_as.contains(&f.name.as_str()));
     let mut found = false;
     // `std`: in a function or a type of std, which gives none of its own; but the compiler makes
     // functions there for the program too (an error's class as a value, called with an `any`).
@@ -162,7 +198,7 @@ fn find_given(cx: &Ctx) -> bool {
             hir::ExprKind::Call { callee, args } => {
                 is_options(cx, e.ty, options)
                     || match callee {
-                        Callee::Def(m, _) => *m == set,
+                        Callee::Def(m, _) => *m == set || not_as(*m),
                         // Through the table where a class has a `cause` of its own (`AbortError`).
                         Callee::Virtual { slot } => {
                             let class = args.first().and_then(|a| cx.class_of(a.ty));
@@ -187,6 +223,72 @@ fn find_given(cx: &Ctx) -> bool {
         .chain(cx.defs_past_std_unit(Question::Pass));
     each_expr(cx, defs, &mut look);
     found
+}
+
+/// Does code of the program, or what the compiler makes for it in std's modules (an error's class
+/// called as a value), convert an `any` to the options a cause is given in? What that `any` holds
+/// under the name isn't followed.
+pub(crate) fn takes_any_options(cx: &Ctx) -> bool {
+    let Some(options) = options(cx) else {
+        return true;
+    };
+    if cx.units_stage == Stage::App && !cx.unit_sums.gives_options.is_empty() {
+        return true;
+    }
+    let mut found = false;
+    each_expr(cx, cx.defs_past_std_unit(Question::Pass), &mut |_, e| {
+        found |= to_options(cx, e, options);
+    });
+    found
+}
+
+/// Is `d` std's `reasonAs`?
+fn is_reason_as(cx: &Ctx, d: DefId) -> bool {
+    let name = velt_common::std_hook!(reason_as);
+    matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.name == name)
+}
+
+/// The types of the causes the program's code gives its errors; `None` where one may be anything.
+pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
+    if !gives_cause(cx) {
+        return Some(vec![]);
+    }
+    let (options, set) = (options(cx)?, of_error(cx, SETTER)?);
+    let mut out = vec![];
+    let mut known = true;
+    let mut give = |x: &hir::Expr| out.push(crate::weak_threads::peel(x).ty);
+    // Whether one is what a `catch` took, which is one of the values the program throws.
+    let mut caught = false;
+    crate::names_errors::each_expr(cx, &mut |f, e| match &e.kind {
+        hir::ExprKind::AdtLit { fields, .. } if is_options(cx, e.ty, options) => {
+            fields.iter().for_each(&mut give)
+        }
+        hir::ExprKind::Call { callee, args } => match callee {
+            Callee::Def(m, _) if *m == set => args.iter().skip(1).for_each(&mut give),
+            Callee::Intrinsic(Intrinsic::AnySet) if args.get(1).is_some_and(is_cause) => {
+                args.iter().skip(2).for_each(&mut give)
+            }
+            Callee::Def(m, _) if is_reason_as(cx, *m) => {
+                let (again, others): (Vec<_>, Vec<_>) =
+                    (args.iter()).partition(|x| crate::values_thrown::was_caught(cx, f, x));
+                caught |= !again.is_empty();
+                others.into_iter().for_each(&mut give);
+            }
+            _ => known &= !to_options(cx, e, options),
+        },
+        _ => {}
+    });
+    if caught {
+        out.extend(crate::values_thrown::values_thrown(cx)?);
+    }
+    // A cause that is an error itself holds what the errors of the program do.
+    let error = cx.prelude_adt("Error");
+    let is_error = |t: TyId| {
+        let class = cx.class_of(t).map(|(d, _)| d);
+        class.is_some_and(|d| error.is_some_and(|e| cx.class_extends(d, e)))
+    };
+    out.retain(|&t| !is_error(t));
+    known.then_some(out)
 }
 
 /// The definitions of `cx`, std's unit, that convert an `any` to the options a cause is given in

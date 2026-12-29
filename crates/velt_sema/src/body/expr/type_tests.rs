@@ -9,6 +9,8 @@
 //! class is `C` or a subclass of `C`; a member of a base class of `C`, or an interface value,
 //! is tested at run time (`expr::downcast`).
 
+mod never;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -55,6 +57,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
+        let s = self.caught_as_any(s);
         let s = self.missing_option(s);
         self.unset_typeof(s, span)
     }
@@ -137,6 +140,10 @@ impl FnCx<'_, '_> {
         negate: bool,
         span: Span,
     ) -> hir::Expr {
+        let s = match tag {
+            "object" => s,
+            _ => self.value_of_caught(s, &super::thrown_values::typeof_compared(tag), span),
+        };
         if self.cx.dynamic(s.ty).is_some() {
             let str_ = self.cx.ty.str_;
             let t = self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);
@@ -191,14 +198,13 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        let tested = s.ty;
+        self.note_typeof_of(tested, span);
         let pred = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == tag;
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
         if let Some(what) = test.never_msg.filter(|_| !self.cast_null_has(tag)) {
-            self.cx.err(
-                format!("this `typeof` test is always false: no member of {what} is a \"{tag}\""),
-                span,
-            );
+            self.typeof_is_never(tested, &what, tag, span);
         }
         self.negated(test.expr, negate, span)
     }

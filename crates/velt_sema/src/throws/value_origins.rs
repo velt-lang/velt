@@ -189,7 +189,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The closure that `f` is, a `const` holding one or a function declared in a body.
-    fn called_closure(&self, f: &Expr) -> Option<DefId> {
+    pub(crate) fn called_closure(&self, f: &Expr) -> Option<DefId> {
         let H::Local(l, _) = &f.kind else {
             return None;
         };

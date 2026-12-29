@@ -341,12 +341,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.report_uncaught_with(|lw, buf| lw.push_error_text(buf, ep, err));
     }
 
-    /// [`Self::report_uncaught`] of an error whose header and message are `text`
-    /// (`TypeError: …`), written without the error object.
-    pub(super) fn report_uncaught_text(&mut self, text: &str) {
-        self.report_uncaught_with(|lw, buf| lw.push_text(buf, text));
-    }
-
     pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
@@ -373,7 +367,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// uncaught.
     pub(super) fn push_error_text(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         if self.cx.is_union(err) {
-            if self.common_error_root(err).is_some() {
+            if self.common_error_root(err).is_some() && self.makes_errors() {
                 return self.push_union_error_header(buf, ep, err);
             }
             let done = self.new_block();
@@ -390,12 +384,29 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         if self.error_root(err).is_some() {
-            self.push_error_header(buf, ep, err);
+            match self.makes_errors() {
+                true => self.push_error_or_thrown(buf, ep, err),
+                // Never reached: the class's name alone, without its tables and std's header.
+                false => {
+                    let name = self.error_shown_class(err);
+                    self.push_text(buf, &name);
+                }
+            }
         } else if self.cx.is_dynamic(err) {
             self.push_dynamic_thrown(buf, ep, err);
         } else {
             self.push_thrown_value(buf, ep, err);
         }
+    }
+
+    /// Does any code of the program make an `Error`? If none does, the hook that writes one's header is
+    /// a stub (`Program::unchecked`), and no value of an error type exists. A type says otherwise: a
+    /// call through a function value may throw by it (`TyTable::one_error`), whatever the program's
+    /// functions do. Nor does an error come from std's prebuilt objects: only numbers, `bool`s and
+    /// strings cross to one, and its entry points throw nothing (velt_common `std_hooks/prebuilt.rs`).
+    fn makes_errors(&self) -> bool {
+        let header = (self.cx).std_hook(velt_common::std_hook!(uncaught_header));
+        !self.cx.hir.unchecked().contains(&header)
     }
 
     /// The `Error` class every member of the union `err` extends, when they all do (the errors
@@ -439,7 +450,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// (`RangeError: outer`), else the value as [`push_thrown_value`](Self::push_thrown_value)
     /// writes it, appended to the builder at `buf`.
     fn push_dynamic_thrown(&mut self, buf: &Operand, ep: &Place, err: TyId) {
-        let Some(root) = self.cx.prelude_error() else {
+        // In a program no code of which makes an `Error` the value is none.
+        let root = (self.cx.prelude_error()).filter(|_| self.makes_errors());
+        let Some(root) = root else {
             return self.push_thrown_value(buf, ep, err);
         };
         let is_error = self.instance_test(ep, err, root);
@@ -448,7 +461,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(error_bb);
         let error = self.cx.intern(TyKind::Adt(root, vec![]));
         let obj = self.downcast_place(ep.clone(), (err, error));
-        self.push_error_header(buf, &obj, error);
+        self.push_error_or_thrown(buf, &obj, error);
         self.goto(done);
         self.switch_to(value_bb);
         self.push_thrown_value(buf, ep, err);
@@ -458,7 +471,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// A thrown value that is not an `Error` as Node reports it: as `console.log` prints it
     /// (`throw "a string"` reports `a string`, an object `{ code: 1 }`), a number as `String(x)`.
-    fn push_thrown_value(&mut self, buf: &Operand, ep: &Place, err: TyId) {
+    pub(super) fn push_thrown_value(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         // A thrown number is written as `String(x)` writes it (Node prints `0` for `throw -0`).
         let number = match self.cx.kind(err) {
             TyKind::Float(_) => true,
@@ -476,7 +489,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Error` class): `uncaughtHeader(e, <dynamic class name>)` (std/lang/hooks/error.velt), which writes
     /// `<name>: <message>` from the (possibly overridden) `name`, and the class in front when
     /// they differ (`E [TypeError]: m`).
-    fn push_error_header(&mut self, buf: &Operand, ep: &Place, err: TyId) {
+    pub(super) fn push_error_header(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         let cls = self.error_class_name(ep, err);
         self.push_class_error_header(buf, ep, &cls);
     }

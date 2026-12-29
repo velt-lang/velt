@@ -3,6 +3,6 @@
 import { IoError } from "velt/io/error";
 
 /** The `IoError` that `e`, what a transport or a record threw, fails the connection with. */
-export function transportError(e: unknown): IoError {
-  return e instanceof IoError ? e : new IoError("EPROTO", `TLS: ${e}`);
+export function transportError(e: Error): IoError {
+  return e instanceof IoError ? e : new IoError("EPROTO", `TLS: ${e.toString()}`);
 }

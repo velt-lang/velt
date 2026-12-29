@@ -1,0 +1,40 @@
+// A `toString` calling a helper that throws an error of its own and also calls through `any`, in a
+// program whose calls through `any` throw (#1938): both errors reach the `catch`.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+console.log(table.check(1));
+
+function helper(x: number): string {
+  if (x > 100) {
+    throw new TypeError("big");
+  }
+  return String(table.check(x));
+}
+
+class H {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  toString(): string {
+    return helper(this.n);
+  }
+}
+
+console.log(String(new H(1)));
+try {
+  console.log(`${new H(101)}`);
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  console.log(`${new H(-1)}`);
+} catch (e) {
+  console.log(String(e));
+}

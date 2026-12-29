@@ -64,6 +64,15 @@ impl FnLower<'_, '_> {
             // In a slot catching the error, the scope it pushed takes it (any_threw.rs).
             return self.finish_call(callee, argv, r.ret, r.throws);
         };
+        // With one error type for all it goes where any error does, to a `catch` or out of a
+        // function that throws. Glue has neither; a function that has neither either was found to
+        // throw nothing (can_throw/), and says so with `VELT_CAN_THROW=why`.
+        if self.cx.hir.types().one_error.is_some() {
+            if self.leaves_to().is_some() || self.in_try() {
+                return self.finish_call(callee, argv, r.ret, r.throws);
+            }
+            self.say_lost(&self.cx.fn_def(r.def).name);
+        }
         if self.type_error_def().is_some_and(|(_, te)| te == e) {
             return self.panic_on_error(callee, argv, r, e);
         }
@@ -123,7 +132,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let (pty, r) = self.proxy_method_ready(name)?;
-        if r.throws.is_none()
+        // (A write may be refused without a trap.)
+        if (r.throws.is_none() || !self.cx.proxy_traps())
             && !(name == velt_common::std_key!(proxy_set) && self.routes_refusal())
         {
             return None;

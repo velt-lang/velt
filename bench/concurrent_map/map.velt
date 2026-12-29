@@ -54,7 +54,7 @@ function fill(r: Run, t: u64, threads: u64): f64 {
   return performance.now();
 }
 
-async function filler(r: shared<Run>, t: u64, threads: u64): Promise<f64, Error> {
+async function filler(r: shared<Run>, t: u64, threads: u64): Promise<f64> {
   return fill(r, t, threads);
 }
 
@@ -153,7 +153,7 @@ function last(start: f64, ends: f64[]): f64 {
 async function main() {
   for (const threads of [1, 2, 4, 8] as u64[]) {
     const r = shared(new Run(ConcurrentMap.create(N as usize)));
-    const fs: Promise<f64, Error>[] = [];
+    const fs: Promise<f64>[] = [];
     for (let t: u64 = 0; t < threads; t++) {
       fs.push(spawn(filler(r, t, threads)));
     }

@@ -137,6 +137,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         object,
         function,
         throwing_ops,
+        tested_reads,
         super_calls,
         dyn_members,
         array_methods_open,
@@ -161,9 +162,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught,
         viewless_callbacks,
         gpu_code,
         unchecked,
+        named_errors,
         entries,
         entry_facts,
         hooks_demanded,
@@ -183,6 +186,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         whole_copies,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
     } = p;
@@ -218,6 +222,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("type_ops", set(type_ops)),
         ("any_impl", one((any_impl, unknown, object, function))),
         ("throwing_ops", set(throwing_ops)),
+        ("tested_reads", set(tested_reads)),
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
@@ -241,9 +246,11 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("ends_uncaught", set(ends_uncaught)),
         ("viewless_callbacks", set(viewless_callbacks)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
+        ("named_errors", set(named_errors)),
         ("entry_facts", one(entry_facts)),
         (
             "entries",
@@ -269,6 +276,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("whole_copies", set(whole_copies)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
+        ("any_held", one(any_held)),
         ("source_members", one(source_members)),
         ("symbol_members", one(symbol_members)),
     ]
@@ -334,7 +342,7 @@ fn build(
     };
     let mut any_call_names = any_call_names;
     let std_noted = body::lazy_std::all_noted(&cx);
-    any_call_names.extend(body::lazy_std::program_notes(&std_noted));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -342,6 +350,16 @@ fn build(
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
+    let any_held = match cx.ty.table.one_error {
+        Some(_) => crate::any_held::held(&mut cx, dyn_members.as_ref()),
+        None => None,
+    };
+    let any_held = any_held.map(|ts| {
+        let mut ts: Vec<_> = ts.into_iter().map(|t| cx.erase_type(t)).collect();
+        ts.sort_unstable_by_key(|t| t.0);
+        ts.dedup();
+        ts
+    });
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
@@ -357,6 +375,7 @@ fn build(
         true => cx.symbol_members().to_vec(),
         false => vec![],
     };
+    let named_errors = cx.hook_errors();
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -372,6 +391,7 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     // By units std's unit has recorded the closures of all of std: those the program doesn't have
     // would make it report where it has nothing to report.
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
@@ -398,6 +418,7 @@ fn build(
         gen_throw,
         void_members_kept,
         throwing_ops,
+        tested_reads,
         super_calls,
         cpu_targets,
         generic_called,
@@ -465,6 +486,7 @@ fn build(
         closes_delegates,
         gives_cause,
         throwing_ops,
+        tested_reads,
         super_calls,
         upcasts,
         upcast_impls,
@@ -477,9 +499,11 @@ fn build(
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught: ends_uncaught.into_iter().collect(),
         viewless_callbacks,
         gpu_code: vec![],
         unchecked,
+        named_errors,
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
@@ -500,6 +524,7 @@ fn build(
         whole_copies,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
         added_keys: {
@@ -524,6 +549,7 @@ fn build(
         said.check(&program);
     }
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    crate::call_copies::run(&mut program);
     sort_c_exports(&mut program);
     (program, diags)
 }

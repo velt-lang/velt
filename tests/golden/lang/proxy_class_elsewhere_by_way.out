@@ -3,4 +3,6 @@ cast TypeError
 class TypeError
 listed TypeError
 held TypeError
-own 8
+given TypeError
+taken TypeError
+own 12

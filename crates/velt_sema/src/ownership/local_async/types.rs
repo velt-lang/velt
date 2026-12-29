@@ -59,6 +59,19 @@ pub(super) fn crossing_fns(
             }
             seen.insert(t, w);
             match cx.ty.kind(t).clone() {
+                // It may be whatever the program threw. Of the library's own, what crosses is what
+                // its functions are given.
+                TyKind::Adt(..) if cx.hides_thrown(t) => {
+                    if !w.library {
+                        dynamic.thrown.push(Why { error: false, ..w });
+                        // And whatever error it is, the `cause` the program gave it.
+                        if let Some((d, _)) = crate::names_cause::options_field(cx) {
+                            if !holds_no_cause(cx, d) {
+                                dynamic.fields_of(cx, d, &[], w);
+                            }
+                        }
+                    }
+                }
                 TyKind::Adt(d, args) if !holds_no_cause(cx, d) => {
                     let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                     // A field of a dynamic type holds what the program stores there (#4688); a
@@ -75,7 +88,12 @@ pub(super) fn crossing_fns(
                         continue;
                     }
                 }
-                TyKind::Promise(_, e) if is_dynamic(cx, e) => dynamic.thrown.push(w),
+                // One error type for all says nothing of what crosses: it is looked at then.
+                TyKind::Promise(_, e)
+                    if (is_dynamic(cx, e) || cx.hides_thrown(e)) && !cx.no_errors(e) =>
+                {
+                    dynamic.thrown.push(Why { error: false, ..w });
+                }
                 _ => {}
             }
             work.extend(crossing_parts(cx, t, below));
@@ -92,6 +110,7 @@ fn crossing_parts(
 ) -> Vec<TyId> {
     match cx.ty.kind(t).clone() {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => vec![],
+        TyKind::Adt(..) if cx.hides_thrown(t) => vec![],
         // No error of the program has a `cause`, which may be any value.
         TyKind::Adt(d, _) if holds_no_cause(cx, d) => vec![],
         TyKind::Adt(d, args) => {
@@ -103,7 +122,7 @@ fn crossing_parts(
             .map(|i| i.ty)
             .collect(),
         // What it rejects with is a value the program threw (`throws_dynamic`).
-        TyKind::Promise(v, e) if is_dynamic(cx, e) => vec![v],
+        TyKind::Promise(v, e) if is_dynamic(cx, e) || cx.hides_thrown(e) => vec![v],
         k => crate::types::contents(&k),
     }
 }
@@ -189,6 +208,11 @@ impl Dynamic {
             return;
         };
         let std = cx.scopes[a.module].is_std;
+        // The value of an error that carries one was thrown.
+        if std && a.name == "ThrownValue" {
+            self.thrown.push(why);
+            return;
+        }
         // What promises were rejected with (an `AggregateError`'s `errors`) was thrown.
         let known = a.fields.iter().filter_map(|f| errors_field(cx, f));
         if known.flatten().any(|&t| is_dynamic(cx, t)) {
@@ -286,6 +310,35 @@ pub(super) fn adt_parts_below(
     below: &[crate::hir::DefId],
 ) -> Vec<TyId> {
     adt_parts_where(cx, d, args, below, &|_, _, _| true)
+}
+
+/// What a value of type `t` holds, as its type says (an interface's implementations are the
+/// caller's to add): not what a function or a promise in it may throw. All of them name the one
+/// class `Error`, whose `cause` may be any value, and so may what a `ThrownValue` carries: every
+/// class with a callback could hold anything. What a promise may reject with is asked apart
+/// ([`super::rejected`]).
+pub(super) fn held_parts(cx: &mut Ctx, t: TyId, below: &[crate::hir::DefId]) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Adt(d, args) => {
+            let carrier = |c: &crate::hir::DefId| match &cx.info[c.0 as usize] {
+                DefInfo::Adt(a) => a.name == "ThrownValue" && cx.scopes[a.module].is_std,
+                _ => false,
+            };
+            let below: Vec<_> = (below.iter().copied()).filter(|c| !carrier(c)).collect();
+            adt_parts_below(cx, d, &args, &below)
+        }
+        TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            ..
+        } if cx.hides_thrown(throws) => {
+            params.push(cx.ty.promise_payload(ret).unwrap_or(ret));
+            params
+        }
+        TyKind::Promise(v, e) if cx.hides_thrown(e) => vec![v],
+        k => crate::types::contents(&k),
+    }
 }
 
 /// The types of what field `f` holds: its own, or for the `errors` of an `AggregateError` those of
@@ -471,6 +524,10 @@ fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
     let mut work = vec![(t, false)];
     while let Some((t, thrown)) = work.pop() {
         if !seen.insert((t, thrown)) {
+            continue;
+        }
+        if thrown && cx.hides_thrown(t) {
+            error = true;
             continue;
         }
         if is_dynamic(cx, t) {

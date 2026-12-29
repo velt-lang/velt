@@ -4,7 +4,7 @@
 type Failure = { code: number; reason: string };
 
 function fail(code: number): void {
-  throw { code: code, reason: "unavailable" };
+  throw { code: code, reason: "unavailable" } as any;
 }
 
 function main() {

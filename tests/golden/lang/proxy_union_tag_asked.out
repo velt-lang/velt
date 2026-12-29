@@ -1,0 +1,21 @@
+name on off 1
+name caught no kind
+key on off 1
+key caught no kind
+Reflect.set on off 1
+Reflect.set caught no kind
+copied on off 1
+copied caught no kind
+as another type on off 1
+as another type caught no kind
+not written on on 1
+not written caught no kind
+on, on, on, on, on 3
+off 3 off off off off 3
+off 3, off, off, off, off 3
+off none
+RangeError no kind
+RangeError no kind
+RangeError no kind
+RangeError no kind
+RangeError no kind

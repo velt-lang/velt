@@ -1,0 +1,40 @@
+// The same of a class's instance and an object of a declared type that got a key their type lacks, alone and
+// in an array, with a text of plain data after each.
+interface Row {
+  n: number;
+}
+class Box {
+  n = 1;
+}
+const box = (b: Box): string => JSON.stringify(b);
+const boxes = (b: Box[]): string => JSON.stringify(b);
+const row = (r: Row): string => JSON.stringify(r);
+const rows = (r: Row[]): string => JSON.stringify(r);
+const plain = (list: string[]): string => JSON.stringify(list);
+function said(what: string, run: () => string) {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+  console.log(plain(["a"]), box(new Box()), row({ n: 2 }));
+}
+const loud = (): any => ({ toJSON(): any { throw new RangeError("kept"); } });
+async function main() {
+  await Promise.resolve(0);
+  const b = new Box();
+  const r: Row = { n: 3 };
+  said("box before", () => box(b));
+  said("row before", () => row(r));
+  (b as unknown as { more?: any }).more = loud();
+  (r as unknown as { more?: any }).more = loud();
+  said("box", () => box(b));
+  said("boxes", () => boxes([new Box(), b]));
+  said("row", () => row(r));
+  said("rows", () => rows([r, r]));
+  delete (b as unknown as { more?: any }).more;
+  delete (r as unknown as { more?: any }).more;
+  said("box after", () => box(b));
+  said("row after", () => row(r));
+}
+main();

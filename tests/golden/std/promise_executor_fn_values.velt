@@ -55,7 +55,7 @@ function nested(n: number): Promise<number> {
 }
 
 function resolvers(n: number): Promise<number> {
-  const w = Promise.withResolvers<number, Negative>();
+  const w = Promise.withResolvers<number>();
   if (n < 0) {
     w.reject(new Negative("negative"));
   } else {

@@ -1,0 +1,15 @@
+// What a class's `toString` or `valueOf` throws arrives, whatever asks for the text (#7066).
+class Bad { constructor(public n: number) {} toString(): string { if (this.n > 0) { throw new RangeError("text " + this.n); } return "bad" + this.n; } }
+class Sub extends Bad { override toString(): string { return "sub " + super.toString(); } }
+class Val { valueOf(): number { throw new TypeError("value"); } }
+function show(b: Bad): string { return `<${b}>`; }
+function plus(b: Bad): string { return "+" + b; }
+for (const b of [new Bad(0), new Bad(1), new Sub(2)]) {
+  try { console.log(String(b)); } catch (e) { console.log("String", (e as Error).message); }
+  try { console.log(show(b)); } catch (e) { console.log("template", (e as Error).message); }
+  try { console.log(plus(b)); } catch (e) { console.log("plus", (e as Error).message); }
+  try { console.log([b, b].join("-")); } catch (e) { console.log("join", (e as Error).message); }
+  try { console.log(String(b as any)); } catch (e) { console.log("any", (e as Error).message); }
+  try { console.log(`${[b]}`); } catch (e) { console.log("array", (e as Error).message); }
+}
+try { console.log("v" + new Val()); } catch (e) { console.log((e as Error).message); }

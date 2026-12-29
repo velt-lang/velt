@@ -33,7 +33,7 @@ async function main() {
     try {
       const v = await work(fail).catch(viaH);
       console.log("value " + v);
-    } catch (e) {
+    } catch (e: any) {
       console.log("caught A " + e.a + ": " + e.message);
     }
   }

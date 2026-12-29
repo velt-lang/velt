@@ -13,97 +13,19 @@ use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
 thread_local! {
     /// The names of the functions the last check on this thread did without the bodies of.
     static SKIPPED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    /// The functions of std whose bodies it checked.
+    static LOOKED_AT: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
 }
 
 /// The check on this thread is about to look at its bodies' modes (`apply::modes`).
-pub(super) fn note(names: Vec<String>) {
+pub(super) fn note(names: Vec<String>, looked_at: Vec<String>) {
     SKIPPED.set(names);
+    LOOKED_AT.set(looked_at);
 }
 
-/// A std module of the tests, one function per reason.
-const PROBE: &str = r#"
-import { helperThrows, helperPlain } from "./probe_other";
-
-export class ProbeError extends Error {}
-
-export interface Thing { act(): void throws ProbeError }
-
-export class Base {
-  n = 0;
-  step(): number throws ProbeError { if (this.n > 3) { throw new ProbeError("n"); } return this.n; }
-  twice(): number throws ProbeError { return this.step() + this.step(); }
-}
-
-export function plain(n: number): number { return n + 1; }
-export function throwsOne(n: number): number { if (n > 3) { throw new ProbeError("n"); } return n; }
-export function callsOne(n: number): number { return throwsOne(n) + plain(n); }
-export function callsOther(n: number): number { return helperThrows(n) + helperPlain(n); }
-export function recursive(n: number): number { return n < 1 ? throwsOne(n) : recursive(n - 1); }
-export function textOfError(): string { return new ProbeError("n").toString(); }
-export function usesBase(b: Base): number throws ProbeError { return b.step(); }
-export function changes(xs: number[]): void { xs.push(1); }
-export function points(s: string): number { return [...s].length as number; }
-export function callsPoints(s: string): number { return points(s) + 1; }
-
-export function throughInterface(t: Thing): void { t.act(); }
-export function throughValue(f: () => void): void { f(); }
-export function throughAny(a: any): any { return a.x(); }
-export function generic<T>(x: T): T { return x; }
-export function walks(xs: Iterable<number>): number { let n = 0; for (const x of xs) { n += x; } return n; }
-export function holdsCode(xs: (() => void)[]): number { return xs.length as number; }
-export function holdsPromise(p: Promise<number>[]): number { return p.length as number; }
-export async function awaits(p: Promise<number>): Promise<number> { return await p; }
-export async function awaitsOwn(): Promise<number> { return await one(); }
-async function one(): Promise<number> { return 1; }
-
-export function plainText(s: string, n?: number, up: boolean = false): string { return up || (n ?? 1) > 2 ? s : "no"; }
-export function callsPlain(n: number): number { return plain(n) + plain(n); }
-export function inAny(n: number): number { const held: any = n; return held === 1 ? 1 : 2; }
-export function toAny(n: number): number { return inAny(n); }
-export function inRecord(n: number): number { const r: Record<string, number> = {}; r["n"] = n; return r["n"]; }
-export function toRecord(n: number): number { return inRecord(n); }
-export function* counts(n: number): Generator<number> { try { yield n; } catch (e) { yield 0; } }
-export function toCounts(n: number): Generator<number> { return counts(n); }
-export function inObject(n: number): number { const o = { n }; return o.n; }
-export function toObject(n: number): number { return inObject(n) + plain(n); }
-
-export class Cell<T> { constructor(public held: T) {} }
-export class CellOf<T> extends Cell<T> {}
-export class Counter { at: Cell<number> = new Cell<number>(0); last: CellOf<string>[] = []; }
-export class Queue { due: Cell<() => void>[] = []; }
-export function inField(c: Counter): number { return c.at.held; }
-export function codeInField(q: Queue): number { return q.due.length as number; }
-export function cellOfCode(c: CellOf<() => void>): number { return 1; }
-export function cellOfOwn<T>(c: CellOf<T>): number { return 1; }
-
-export class Kept {
-  constructor(public xs: number[]) { this.put(1); }
-  put(n: number): void { this.xs.push(n); }
-  given(): number[] { return this.xs; }
-  copied(): number[] { return this.given().slice(); }
-  itself(): Kept { return this; }
-}
-export class Listed { constructor() { listed.push(this); } }
-let listed: Listed[] = [];
-let counted = 0;
-export function usesState(): number { counted++; return counted; }
-export function reachesState(n: number): number { return usesState() + n; }
-export function callsReaching(n: number): number { return reachesState(n); }
-export class Counts { [Symbol.dispose](): void { counted++; } }
-export function endsCounts(n: number): number { const c = new Counts(); c[Symbol.dispose](); return n; }
-export function callsEnding(n: number): number { return endsCounts(n); }
-// The check follows no drop in a body of std's: this one is left out.
-export function dropsCounts(n: number): number { const c = new Counts(); return n; }
-export function makes(n: number): number[] { return [n]; }
-export function makesToo(n: number): number[] { return makes(n); }
-export function givesBack(xs: number[]): number[] { return xs; }
-"#;
-
-const OTHER: &str = r#"
-export class OtherError extends Error {}
-export function helperThrows(n: number): number { if (n > 5) { throw new OtherError("n"); } return n; }
-export function helperPlain(n: number): number { return n; }
-"#;
+#[path = "tests_probe.rs"]
+mod probe;
+use probe::{OTHER, PROBE};
 
 /// A module with nothing in it, of file `file`.
 fn blank(file: velt_common::FileId) -> crate::SourceModule {
@@ -242,9 +164,13 @@ fn open(bytes: Vec<u8>) -> StdKnown {
 
 /// What `known` says of function `name` of the tests' module: its flags and what it throws.
 fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
-    let at = PROBE
-        .find(&format!(" {name}("))
-        .or(PROBE.find(&format!(" {name}<")));
+    // (Declared, not called: a method has no word before its name.)
+    let at = [("function ", "("), ("function ", "<"), ("", "(")].iter();
+    let at = at.filter_map(|(word, end)| {
+        let found = PROBE.find(&format!(" {word}{name}{end}"))?;
+        Some(found + word.len())
+    });
+    let at = at.min();
     let functions = known.functions("std/probe");
     let owner = ["step", "twice"].contains(&name).then_some("Base.");
     let full = format!("std/probe::{}{name}", owner.unwrap_or_default());
@@ -291,23 +217,50 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
     let known = open(table("function main() {}"));
     let closed = CLOSED | CLOSED_BEYOND;
     let both = closed | SKIPS | SKIPS_BEYOND;
+    let mut wrong = vec![];
     for (name, flags, throws) in [
         ("plain", both, &[][..]),
         ("throwsOne", both, &["ProbeError"]),
         ("callsOne", both, &["ProbeError"]),
         ("callsOther", both, &["OtherError"]),
         ("recursive", both, &["ProbeError"]),
-        ("usesBase", both, &["ProbeError"]),
+        ("usesBase", both, &["Error"]),
         ("changes", both, &[]),
-        ("awaitsOwn", both, &[]),
+        ("awaitsOwn", both, &["Error"]),
         // It runs a hook (of `[...s]`), whose module nothing imports.
         ("points", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
         ("callsPoints", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
         // What it throws is a program's to say.
-        ("throughInterface", 0, &["ProbeError"]),
-        ("throughValue", 0, &[]),
-        ("walks", 0, &[]),
-        ("awaits", 0, &[]),
+        ("throughInterface", 0, &["Error"]),
+        ("throughValue", 0, &["Error"]),
+        ("walks", 0, &["Error"]),
+        ("awaits", 0, &["Error"]),
+        // Or its caller's, who gives it what it calls: std's own code there is no guess.
+        ("asks", 0, &["Error"]),
+        ("asksMaybe", 0, &["Error"]),
+        ("givesOn", 0, &["Error"]),
+        ("asksAgain", 0, &["Error"]),
+        ("gives", both, &["Error"]),
+        ("givesNone", both, &["Error"]),
+        ("givesNamed", both, &["Error"]),
+        ("givesGiven", both, &["Error"]),
+        ("givesHeld", 0, &["Error"]),
+        ("givesOpen", 0, &["Error"]),
+        ("givesAgain", 0, &["Error"]),
+        // Written by a closure, left out for a default nobody tells, or behind another type.
+        ("swaps", 0, &["Error"]),
+        ("givesSwaps", 0, &["Error"]),
+        ("givesDefault", 0, &["Error"]),
+        ("givesUndefined", 0, &["Error"]),
+        ("givesNothing", 0, &["Error"]),
+        ("givesInFor", 0, &["Error"]),
+        ("givesApart", 0, &["Error"]),
+        ("wraps", 0, &["Error"]),
+        ("givesWrapsHeld", 0, &["Error"]),
+        ("givesEither", 0, &["Error"]),
+        ("givesLater", 0, &["Error"]),
+        ("givesInValue", 0, &["Error"]),
+        ("givesInList", 0, &["Error"]),
         // What it throws is known, but its body is looked at: it uses module state.
         ("usesState", closed, &[]),
         ("reachesState", closed, &[]),
@@ -327,8 +280,11 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
     ] {
         let throws = throws.iter().map(|t| t.to_string()).collect();
         let (found, thrown) = says(&known, name);
-        assert_eq!((found & both, thrown), (flags, throws), "{name}");
+        if (found & both, &thrown) != (flags, &throws) {
+            wrong.push((name, found & both, thrown));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// A function that runs code of a module its own doesn't import is skipped only by a check that
@@ -369,6 +325,49 @@ fn skipped(src: &str, known: &StdKnown) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// An `any` opens the implementations of every type it may hold. The methods of std's whose bodies
+/// can't matter stay unchecked all the same; those of the program are checked.
+#[test]
+fn what_an_any_opens_of_std_is_not_looked_at() {
+    let known = open(table("function main() {}"));
+    let opts = CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    };
+    let check = |src: &str, known| {
+        let read = || (SKIPPED.take(), LOOKED_AT.take());
+        checked(&load(src), opts, known, read)
+    };
+    let own = |body: &str| {
+        format!(
+            "class Own implements Comparable<Own>, Iterable<number> {{\n  n = 1;\n  \
+             compareTo(other: Own): i64 {{ {body} }}\n  \
+             [Symbol.iterator](): Iterator<number> {{ {body} }}\n}}\n\
+             function main() {{ const o: any = new Own(); console.log(o != null); }}\n"
+        )
+    };
+    let throws = own("throw new RangeError(\"own\");");
+    let (errors, (_, looked_at)) = check(&throws, Some(&known));
+    assert_eq!(errors, Vec::<String>::new());
+    let opened = |names: &[String]| {
+        let of = |n: &&String| n.ends_with(".compareTo") || n.contains("::ArrayIterator.");
+        names.iter().filter(of).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(opened(&looked_at), Vec::<String>::new());
+    // Once code has the interface, its implementations are looked at.
+    let calls =
+        "function main() {\n  const o: any = 1;\n  const all: Iterable<number> = [1, 2];\n  \
+                 for (const x of all) console.log(x, o != null);\n}\n";
+    let (errors, (_, looked_at)) = check(calls, Some(&known));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_ne!(opened(&looked_at), Vec::<String>::new());
+    // What is wrong in the program's own is said as without the table.
+    let wrong = own("return \"no number\";");
+    let (with, _) = check(&wrong, Some(&known));
+    assert_eq!(with.len(), 2, "{with:?}");
+    assert_eq!(with, check(&wrong, None).0);
 }
 
 /// What a program brings that std's own check hasn't seen turns the answers off: all of them, or
@@ -431,7 +430,7 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
     ] {
         for base in ["Error", "ProbeError"] {
             let some = extends(base, body);
-            assert!(has(&some, "textOfError"), "{base} {body}: {some:?}");
+            assert!(all.iter().all(|f| has(&some, f)), "{base} {body}: {some:?}");
         }
     }
     for body in [
@@ -481,10 +480,15 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
 /// The functions of the tests' module that take only texts, numbers and booleans, if anything, and
 /// run nothing that has a value of a type that says too little of it (`throwsOne` makes an error,
 /// whose `cause` is an `unknown`).
-const PLAIN_ONES: [&str; 8] = [
+const PLAIN_ONES: [&str; 13] = [
     "awaitsOwn",
     "callsPlain",
     "dropsCounts",
+    "gives",
+    "givesGiven",
+    "givesNamed",
+    "givesNone",
+    "isOne",
     "makes",
     "makesToo",
     "one",
