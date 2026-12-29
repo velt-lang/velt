@@ -86,6 +86,7 @@ export async function loadVelt(source, host = {}) {
   // promise that settles meanwhile runs one of its own.
   let coming = false;
   let channel;
+  let asks = 0;
   const come = () => {
     coming = false;
     rt.enter(() => rt.exports.velt_turn());
@@ -162,7 +163,10 @@ export async function loadVelt(source, host = {}) {
       if (coming) return;
       coming = true;
       if (globalThis.setImmediate) return setImmediate(come);
-      // `setTimeout` waits 4 ms from its fifth call in a row on; a message does not wait.
+      // `setTimeout` waits 4 ms from its fifth call in a row on; a message does not wait. But WebKit
+      // runs a worker's messages before its timers and pictures for as long as there are any: each
+      // fourth turn comes by a timer, among them.
+      if (++asks % 4 === 0) return setTimeout(come);
       if (!channel) {
         channel = new MessageChannel();
         channel.port1.onmessage = come;
