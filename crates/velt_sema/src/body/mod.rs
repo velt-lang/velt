@@ -183,6 +183,7 @@ pub(crate) mod using;
 mod void_local;
 mod want;
 mod written_type;
+mod written_values;
 mod yield_infer;
 
 use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
@@ -272,6 +273,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The arrow checked next is a `then` / `catch` / `finally` callback: its result type is
     /// its own (`FnState::never_end`).
     pub promise_callback: bool,
+    /// In an object literal that is checked as one member of the union expected, which its fields
+    /// told (`expr/object.rs`): another round may tell another.
+    pub picked_member: bool,
     /// It is the handler of a rejection: a parameter without a type is a caught error.
     pub rejection_handler: bool,
     /// The value being checked fills slot `.1` of interface `.0` in an object literal implementing
