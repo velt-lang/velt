@@ -6,11 +6,12 @@
 //! document in a package's `tsCompat` folders is then linted on the same modules
 //! ([`crate::lint`]).
 
-use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::collections::{HashMap, HashSet};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use velt_common::{Diagnostic, Diagnostics, FileId, SourceMap, Span};
+use velt_common::{give_up, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::{ide, SourceModule};
 use velt_syntax::ast;
 
@@ -28,6 +29,8 @@ pub struct Analysis {
     pub diagnostics: Diagnostics,
     /// Loading and parsing reported no error (so sema's diagnostics are shown).
     pub loaded_cleanly: bool,
+    /// The load came to its end, with errors or not: `sm` has every file it read.
+    pub loaded_whole: bool,
     /// Sema's query tables (also for programs with errors), unless sema could not run.
     pub ide: Option<ide::Analysis>,
     /// The lint findings in the document: TypeScript compatibility (in `tsCompat` folders) and
@@ -35,9 +38,28 @@ pub struct Analysis {
     pub lint: Vec<Diagnostic>,
     /// Doc comment lookups ([`crate::docs`]), filled on demand.
     pub docs: crate::docs::Cache,
+    /// [`Analysis::linked`].
+    pub links: OnceLock<HashSet<PathBuf>>,
+}
+
+/// `path` without links; of a file that isn't on disk its folder's.
+pub fn resolved(path: &Path) -> Option<PathBuf> {
+    let folder = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    path.canonicalize().ok().or_else(folder)
 }
 
 impl Analysis {
+    /// The files that were read by another path than their own, through a link or spelled otherwise, by
+    /// their own. Found once: it asks the disk for each file.
+    pub fn linked(&self) -> &HashSet<PathBuf> {
+        self.links.get_or_init(|| {
+            let paths = self.sm.files().map(|(_, f)| &f.path);
+            paths
+                .filter_map(|p| resolved(p).filter(|real| real != p))
+                .collect()
+        })
+    }
+
     /// The document's module.
     pub fn module(&self) -> &SourceModule {
         &self.modules[self.root]
@@ -81,11 +103,11 @@ pub fn analyze(
     ts_folders: &mut crate::lint::FolderCache,
 ) -> Analysis {
     let mut analysis = check(loader, path, overlay);
-    let linted = catch_unwind(AssertUnwindSafe(|| {
-        crate::lint::findings(&analysis, path, overlay, ts_folders)
-    }));
+    let linted = isolated(|| crate::lint::findings(&analysis, path, overlay, ts_folders));
     // A crash in the lint costs its findings, not the document's analysis.
     analysis.lint = linted.unwrap_or_default();
+    // Here, not on the thread that hears of the first change.
+    analysis.linked();
     analysis
 }
 
@@ -113,6 +135,15 @@ pub fn check(
     }
 }
 
+/// `work`, whose internal error is its own; not one that was told to stop, which ends the analysis.
+fn isolated<T>(work: impl FnOnce() -> T) -> std::thread::Result<T> {
+    let done = catch_unwind(AssertUnwindSafe(work));
+    match done {
+        Err(panic) if give_up::is_given_up(&*panic) => resume_unwind(panic),
+        done => done,
+    }
+}
+
 /// One load and check of [`analyze`], with `preload` up front: the analysis, and the std modules
 /// the check demanded that could not be served in place.
 fn analyze_once(
@@ -123,9 +154,8 @@ fn analyze_once(
 ) -> (Analysis, Vec<String>) {
     let mut sm = SourceMap::new();
     let mut diagnostics = vec![];
-    let loaded = catch_unwind(AssertUnwindSafe(|| {
-        loader.load_preloaded(path, overlay, preload, &mut sm, &mut diagnostics)
-    }));
+    let loaded =
+        isolated(|| loader.load_preloaded(path, overlay, preload, &mut sm, &mut diagnostics));
     let loaded = match loaded {
         Ok(Ok(loaded)) => loaded,
         Ok(Err(msg)) => return (standalone(path, overlay, msg), vec![]),
@@ -148,9 +178,11 @@ fn analyze_once(
         root,
         diagnostics,
         loaded_cleanly,
+        loaded_whole: true,
         ide: None,
         lint: vec![],
         docs: Default::default(),
+        links: Default::default(),
     };
     let refused = run_sema(
         &mut analysis,
@@ -199,10 +231,10 @@ fn run_sema(analysis: &mut Analysis, more: Option<MoreLoads>) -> Vec<String> {
         Some(batch)
     };
     let root = analysis.root;
-    let checked = catch_unwind(AssertUnwindSafe(|| {
+    let checked = isolated(|| {
         let load: Option<&velt_sema::LoadFn> = has_more.then_some(&serve);
         ide::check_for_ide(&base, root, load)
-    }));
+    });
     let (added, load_diags) = match shared.into_inner() {
         Ok((_, _, added, diags)) => (added, diags),
         Err(poisoned) => {
@@ -291,9 +323,11 @@ pub fn parsed(path: &Path, src: &str) -> Analysis {
         root: 0,
         diagnostics,
         loaded_cleanly: false,
+        loaded_whole: false,
         ide: None,
         lint: vec![],
         docs: Default::default(),
+        links: Default::default(),
     }
 }
 
