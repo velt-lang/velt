@@ -30,10 +30,10 @@ fn an_edit_that_first_needs_a_module_of_std_is_checked_cold() {
 }
 
 /// A generator that an object held as `any` gives is converted by a function of a std module that
-/// only a pass after the bodies asks for. A reload has no way to load it, and says so: what it made
-/// without it is another program, whatever the versions' facts say.
+/// only a pass after the bodies asks for: the first check loaded it there, and a reload has it from it.
+/// (One without it would make another program: a pass that misses a module refuses the reload.)
 #[test]
-fn a_std_module_that_a_pass_after_the_bodies_needs_refuses_the_reload() {
+fn a_std_module_that_a_pass_after_the_bodies_needs_is_the_first_checks() {
     let src = "type Plugin = { name: string; stream?: (n: number) => AsyncGenerator<string> };
 const held: any = {
   name: \"p\",
@@ -47,6 +47,17 @@ async function run(p: Plugin): Promise<string> {
 }
 async function main() { console.log(apart(2), await run(held as Plugin)); }
 ";
-    let out = edit(src, "return n * 2;", "const k = n * 5; return k;");
-    refused(&out, "a pass after the bodies needs a std module");
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for text in [
+        "const k = n * 5; return k;",
+        "return n * 2;",
+        "return n * n;",
+    ] {
+        let out = d.reload(&[("main.velt", &src.replace("return n * 2;", text))]);
+        assert!(
+            matches!(out, Reload::Warm) && d.whole.is_none(),
+            "{out:?}, {:?}",
+            d.whole
+        );
+    }
 }
