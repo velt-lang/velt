@@ -73,6 +73,7 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
         if word.is_empty() {
             continue;
         }
+        let commented = comments(lo);
         // What nothing uses, and types, which are no values.
         if [
             "let",
@@ -84,11 +85,11 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
             "enum",
         ]
         .contains(&before)
-            && !comments(lo)
+            && !commented
         {
             declared.insert(lo);
         }
-        before = word;
+        before = if commented { "" } else { word };
         if word.starts_with(|c: char| !c.is_ascii_digit()) {
             words.push(word.to_string());
         }
@@ -215,6 +216,15 @@ const REFUSED: &[&str] = &[
 /// What the check doesn't say it knows the name in: the parts of a namespace, an alias a recursive one names.
 /// Rather no than wrong, but seldom.
 const UNCLEAR: &str = "would mean something else";
+
+/// A comment that ends in `type` declares nothing of the line after it.
+#[test]
+fn a_comment_declares_no_name() {
+    let text = "// Read as the value type.\n\ntype Slot = number;\nconst one: Slot = 1; // the const\nlet two = one;\n";
+    let (declared, _) = names(text);
+    let declared: Vec<_> = declared.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(declared, ["Slot", "one", "two"]);
+}
 
 #[test]
 fn a_rename_that_is_given_is_right() {
