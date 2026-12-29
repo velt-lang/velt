@@ -1,0 +1,30 @@
+100644 644 true false
+true true
+true
+100600 600 true false
+true true
+true
+100755 755 true false
+true true
+true
+100444 444 true false
+true true
+true
+100640 640 true false
+true true
+true
+107751 751 true false
+true true
+true
+100000 0 true false
+true true
+true
+fstatSync 100640
+openedStats 100640
+folder 40755 false true false
+folder 40700 false true false
+folder 41777 false true false
+link 120000 false true
+dangling 120000 false true
+device 20666 false false
+33.184 number
