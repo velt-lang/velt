@@ -47,6 +47,7 @@ import type { Workspace } from "velt/package";
 
 export const workspace: Workspace = {
   members: ["packages/*", "apps/*", "tools/cli"],
+  version: "0.7.0",                             // the version of the members that ask for it
   velt: "0.2",                                  // the toolchain of every member
   registry: "https://registry.example.com",     // the registry of every member
   dependencies: {                               // requirements members share
@@ -61,6 +62,9 @@ export const workspace: Workspace = {
   or `target`); a `!` prefix excludes (`"!packages/legacy"`). A glob that matches no package is
   an error, so a typo does not silently drop a member. A `package.velt` in the root itself is a
   member when `"."` is listed.
+- `version`: that of every member whose `package.velt` says `version: "workspace"`, so a release of all
+  is one number changed. A member with a number of its own keeps it. The file's `version` is a
+  semver version; one that isn't is an error there.
 - `velt`, `registry`: as in `package.velt`, for every member. Setting them in a member is an
   error that points at the workspace file: one toolchain and one registry per resolution is what
   makes one lock possible.
@@ -97,6 +101,15 @@ that depend on each other in a cycle are an error, since they are built in depen
 use `testkit`, which is built on `core`), so they have no part in the order; `--affected` follows
 them, as a change to `testkit` can break `core`'s tests.
 `"workspace"` in a package that no workspace lists is an error that says so.
+
+`version: "workspace"` is read in one place on each side, where a package's directory is read:
+`manifestAt` (`packages/vpm/src/manifest/manifest_at.velt`) and `Manifest::from_path` put the number of
+the nearest `velt.workspace.velt` that lists the package in its place (`memberVersion`,
+`vpm::workspace::member_version`). So the lock, a requirement, the editor, `velt manifest` and a package
+outside the workspace that depends on the member by a path or from its repository see the number, and
+the workspace's file is an input of what was built with it. Only who reads the text alone sees the word:
+an edit of the file, and the registry, which refuses it. Where there is no number, the error names the
+member's file and the workspace's.
 
 ### One resolution, one lock
 
@@ -154,6 +167,7 @@ What goes out is a package that builds on its own (`publishedMember` in
 
 | In the member | Published |
 |---|---|
+| `version: "workspace"` | the workspace's `version` |
 | `core: "workspace"`, a member | `core: "0.4.0"`, that member's version, which accepts compatible ones |
 | `json: "workspace"`, the workspace's | the `version` the workspace requires; none is an error |
 | no `velt`, `registry`, `registries` | the workspace's |
@@ -245,6 +259,7 @@ velt.workspace.velt:4:5: error: `apps/*` matches no package (no directory it nam
 packages/server/package.velt:6:11: error: `core` is a member of this workspace; write `core: "workspace"`
 packages/server/package.velt:3:3: error: `velt` is set by the workspace (velt.workspace.velt:5); remove it here
 packages/server/package.velt:7:11: error: `jsno: "workspace"`, but no member and no workspace dependency is named `jsno` (did you mean `json`?)
+packages/core/package.velt:3:13: error: `version` is `"workspace"`, but velt.workspace.velt has no `version`: add one there, or write the version here
 packages/app/package.velt:5:11: error: members depend on each other in a cycle: app → core → app
 packages/core/velt.lock.json: a member of a workspace has no lockfile of its own; the workspace's is the velt.lock.json beside velt.workspace.velt (delete this one)
 ```

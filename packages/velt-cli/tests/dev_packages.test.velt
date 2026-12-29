@@ -1,0 +1,152 @@
+// `velt dev` and where a program's packages come from: a change of package.velt or of the
+// package.local.velt it started with restarts the program with the new ones; a local file that appears
+// later is only said.
+
+import { symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { ChildProcess, spawn } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "./support/sandbox";
+
+/** A `velt dev --control` in the sandbox's `app`. */
+class Session {
+  #child: ChildProcess;
+  #read: string = "";
+
+  /** In `cwd`, of the program `input` when it isn't the package's there. */
+  constructor(s: Sandbox, cwd: string = "app", input: string[] = []) {
+    this.#child = spawn(s.velt, ["dev", "--control", ...input], {
+      cwd: s.path(cwd),
+      env: new Map<string, string>(Object.entries(s.env)),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+  }
+
+  /** Sends the command `line`, unless it is "", and reads the events up to the next one named `event`. */
+  async until(event: string, line: string = ""): Promise<string> {
+    if (line != "") {
+      await this.#child.write(`${line}\n`);
+    }
+    while (true) {
+      const end = this.#read.indexOf("\n");
+      if (end < 0) {
+        const more = await this.#child.readStdout(4096);
+        if (more == "") {
+          throw new Error(`velt dev ended before \`${event}\``);
+        }
+        this.#read += more;
+        continue;
+      }
+      const said = this.#read.slice(0, end);
+      this.#read = this.#read.slice(end + 1);
+      if (said.includes(`"event":"${event}"`)) {
+        return said;
+      }
+      // The local files it holds are said before it starts.
+      const late = event == "local" && said.includes(`"event":"started"`);
+      if (late || said.includes(`"event":"failed"`)) {
+        throw new Error(said);
+      }
+    }
+  }
+
+  async stop(): Promise<void> {
+    await this.#child.write(`{"do":"stop"}\n`);
+    await this.#child.wait();
+    this.#child.close();
+  }
+}
+
+const BUILD = `{"do":"build","id":1}`;
+
+function app(s: Sandbox, lib: string): void {
+  s.write(
+    "app/package.velt",
+    `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { lib: { path: "../${lib}" } } };\n`,
+  );
+}
+
+function local(s: Sandbox, at: string, lib: string): void {
+  s.write(
+    `${at}package.local.velt`,
+    `export const local: LocalPackage = { dependencies: { lib: { path: "${lib}" } } };\n`,
+  );
+}
+
+/** The program `app`, which goes on, and the packages `one` and `two`, each called `lib`. */
+async function desk(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  for (const dir of ["one", "two"]) {
+    s.write(
+      `${dir}/package.velt`,
+      `export const pkg: Package = { name: "lib", version: "0.1.0" };\n`,
+    );
+    s.write(`${dir}/src/lib.velt`, `export function said(): string {\n  return "${dir}";\n}\n`);
+  }
+  app(s, "one");
+  s.write(
+    "app/src/main.velt",
+    `import { said } from "lib";\n\nwhile (said() != "") {\n  await sleep(50);\n}\n`,
+  );
+  return s;
+}
+
+describe("velt dev", () => {
+  it("restarts with the packages a changed package.velt names", async () => {
+    const s = await desk();
+    const dev = new Session(s);
+    try {
+      await dev.until("started", BUILD);
+      app(s, "two");
+      expect(await dev.until("restarted", BUILD)).toContain("the packages changed");
+      // Another layout of the same is no change.
+      s.edit("app/package.velt", `version:`, `  version:`);
+      await dev.until("swapped", BUILD);
+    } finally {
+      await dev.stop();
+    }
+  });
+
+  it("holds the local files it started with, and only says a later one", async () => {
+    const s = await desk();
+    local(s, "app/", "../two");
+    const dev = new Session(s);
+    try {
+      expect(await dev.until("local", BUILD)).toContain("package.local.velt: dependencies.lib");
+      await dev.until("started");
+      local(s, "", "one");
+      type Said = { later: string[]; message: string };
+      const said = JSON.parse<Said>(await dev.until("local"));
+      // The compiler writes paths with `\\` on Windows.
+      const later = said.later.map((file: string): string => file.replaceAll("\\", "/"));
+      expect(later).toEqual([s.path("package.local.velt")]);
+      expect(said.message).toContain("package.local.velt appeared in");
+      expect(said.message).toContain(": looked at from the next start");
+      await dev.until("swapped", BUILD);
+      local(s, "app/", "../one");
+      expect(await dev.until("restarted", BUILD)).toContain("the packages changed");
+    } finally {
+      await dev.stop();
+    }
+  });
+
+  it("holds them also when it is started by a path through a link", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await desk();
+    local(s, "app/", "../two");
+    symlinkSync(s.path("app"), s.path("link"));
+    const dev = new Session(s, "", ["link/src/main.velt"]);
+    try {
+      expect(await dev.until("local", BUILD)).toContain("package.local.velt: dependencies.lib");
+      await dev.until("started");
+      local(s, "app/", "../one");
+      expect(await dev.until("restarted", BUILD)).toContain("the packages changed");
+    } finally {
+      await dev.stop();
+    }
+  });
+});

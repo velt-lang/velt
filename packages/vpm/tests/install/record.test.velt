@@ -1,6 +1,6 @@
 // The install record: all of what the compiler reads, and the inputs that make it out of date.
 
-import { WORKSPACE_FILE } from "registry-core";
+import { LOCAL_FILE, WORKSPACE_FILE } from "registry-core";
 import { sha256 } from "velt/crypto";
 import { hexEncode } from "velt/encoding";
 import { readFileBytesSync, readFileSync } from "velt/fs";
@@ -47,6 +47,17 @@ async function record(w: World, dir: string, options: InstallOptions): Promise<R
   return JSON.parse<RecordJson>(readFileSync(recordFile(dir, options.target)));
 }
 
+/** The inputs of `r` but the places where a local file could be, which all have none. */
+function manifestsIn(r: RecordJson): string[] {
+  return Object.keys(r.inputs).filter((path: string): bool => {
+    if (!path.endsWith(`/${LOCAL_FILE}`)) {
+      return true;
+    }
+    expect(r.inputs[path]).toBe("");
+    return false;
+  });
+}
+
 function hash(path: string): string {
   return hexEncode(sha256(readFileBytesSync(path)));
 }
@@ -59,7 +70,7 @@ describe("the install record", () => {
     const lib = w.local("lib", `dependencies: { util: "1" }`);
     w.depends(`lib: { path: "../lib" }`, `velt: "0.6"`);
     const r = await record(w, w.app, { ...PLAIN, target: LINUX });
-    expect(r.format).toBe(3);
+    expect(r.format).toBe(4);
     expect(r.velt).toBe("0.6.0");
     expect(r.target).toBe(LINUX);
     expect(r.registry).toBe(w.loc.describe());
@@ -82,7 +93,7 @@ describe("the install record", () => {
       join(w.app, "velt.lock.json"),
       join(lib, "package.velt"),
     ];
-    const listed = Object.keys(r.inputs);
+    const listed = manifestsIn(r);
     listed.sort();
     expect(listed).toEqual(inputs);
     for (const path of inputs) {
@@ -119,7 +130,7 @@ describe("the install record", () => {
     expect(r.workspace).toBe(repo);
     expect(r.members).toEqual([a, b]);
     expect(r.packages.map((p: PackageJson): string => p.name)).toEqual(["a"]);
-    expect(Object.keys(r.inputs)).toEqual([
+    expect(manifestsIn(r)).toEqual([
       join(a, "package.velt"),
       join(b, "package.velt"),
       join(repo, "velt.lock.json"),
