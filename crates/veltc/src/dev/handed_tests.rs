@@ -18,7 +18,7 @@ fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
     let (seed, closures) = (CountedSeed::default(), ClosureNames::default());
     written(
         &program,
-        &seed,
+        (&seed, &velt_opt::DevParams::default()),
         &closures,
         library,
         &files,

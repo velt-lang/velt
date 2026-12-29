@@ -12,12 +12,31 @@
 //! is of it.
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{AdtKind, Def, DefId, FieldDef};
+use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};
 
 use crate::lower::Cx;
 
 /// A definition's parts in order: a name and what is said of it.
 type Shape = Vec<(String, String)>;
+
+/// A pointer looks the same whether the caller or the callee keeps the argument.
+/// Record the final modes used by call.rs and abi.rs, including the receiver. A
+/// result belongs to the caller by its type. The VIR passes don't change this ABI.
+/// The prefix distinguishes a recorded empty list from a missing one.
+fn ownership(f: &FnDef) -> String {
+    let mut modes = String::with_capacity(1 + f.params.len());
+    modes.push('p');
+    modes.extend(f.params.iter().map(|p| passing(p.mode)));
+    modes
+}
+
+fn passing(mode: PassMode) -> char {
+    match mode {
+        PassMode::Owned => 'o',
+        PassMode::Copy => 'c',
+        PassMode::Borrow | PassMode::BorrowMut => 'b',
+    }
+}
 
 /// The shapes of a program's named definitions, by kind and qualified name. One name may be
 /// several definitions' (the hidden structs of object literals, overloads).
@@ -78,7 +97,7 @@ impl Cx<'_> {
         Shapes(out)
     }
 
-    fn shapes_of(&self, def: &Def) -> Vec<(String, Shape)> {
+    pub(super) fn shapes_of(&self, def: &Def) -> Vec<(String, Shape)> {
         match def {
             // An object type is spelled out where it is used.
             Def::Adt(a) if a.kind == AdtKind::Anon => vec![],
@@ -116,11 +135,14 @@ impl Cx<'_> {
                 let throws = own.map(|t| self.type_key(t)).unwrap_or_default();
                 let ret = self.type_key(f.ret);
                 let sig = format!("({}) => {ret} throws {throws}", params.join(", "));
-                let mut out = vec![(format!("fn {}", f.name), vec![(String::new(), sig)])];
+                let mut out = vec![(format!("fn {}", f.name), vec![(ownership(f), sig)])];
                 if !f.captures.is_empty() {
                     let local = |c: &velt_sema::hir::Capture| {
                         let l = f.body.locals.get(c.inner.0 as usize)?;
-                        Some((l.name.clone(), self.type_key(l.ty)))
+                        // The environment uses the capture's own mode, including in an async body.
+                        let ty = self.type_key(l.ty);
+                        let how = (passing(c.mode), c.counted, l.boxed, f.shares_captures);
+                        Some((l.name.clone(), format!("{how:?} {ty}")))
                     };
                     let captures = f.captures.iter().filter_map(local).collect();
                     out.push((format!("captures {}", f.name), captures));
