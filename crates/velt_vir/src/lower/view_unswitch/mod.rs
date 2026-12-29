@@ -60,6 +60,7 @@ mod handover;
 mod notes;
 pub(super) mod plain;
 mod runs;
+pub(super) mod whole;
 
 use super::FnLower;
 use crate::vir::{self, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -117,14 +118,18 @@ impl FnLower<'_, '_> {
         }
         let versions = self.view_loop_versions();
         self.view_loops.loops.clear();
+        let mut whole = whole::Whole::default();
         for mut v in versions {
             if v.h == BlockId(0) {
                 let body = self.split_entry();
                 let first = v.region.iter_mut().filter(|b| **b == v.h);
                 first.for_each(|b| *b = body);
                 v.h = body;
+                // (Another block has the first one's code now.)
+                whole = whole::Whole::default();
             }
-            self.version(&v, params);
+            self.read_whole(&mut whole);
+            self.version(&v, &mut whole, params);
         }
     }
 
@@ -343,6 +348,7 @@ impl FnLower<'_, '_> {
             tests,
             run,
         }: &Version,
+        whole: &mut whole::Whole,
         params: usize,
     ) {
         let h = *h;
@@ -386,19 +392,10 @@ impl FnLower<'_, '_> {
             outside.retain(|l| !lent.contains(l));
         }
         outside.extend(self.poll_inputs());
-        for (i, (stmts, term)) in self.blocks.iter_mut().enumerate().take(copies) {
-            if self.live[i] && !inside.contains(&BlockId(i as u32)) {
-                let mut note = |l: &mut Local| {
-                    outside.insert(*l);
-                };
-                stmts.iter_mut().for_each(|s| stmt_locals(s, &mut note));
-                term.iter_mut().for_each(|t| term_locals(t, &mut note));
-            }
-        }
         let mut fresh = FxHashMap::default();
         let mut copied = vec![];
         // The accesses past the length of an array known plain: only the range error.
-        let proven = self.plain_headers(h, region, boxes, tests, params);
+        let proven = self.plain_headers((h, region), boxes, tests, whole, params);
         let (mut errors, mut added) = (FxHashMap::default(), vec![]);
         for &b in region {
             let past = branch_on(&self.blocks, b).and_then(|c| self.view_loops.past.get(&c));
@@ -413,13 +410,23 @@ impl FnLower<'_, '_> {
         for &b in region.iter().chain(&added) {
             let (mut stmts, mut term) = self.blocks[b.0 as usize].clone();
             let mut rename = |l: &mut Local| {
-                if l.0 as usize >= params && !outside.contains(l) {
-                    *l = *fresh.entry(*l).or_insert_with(|| {
-                        let d = self.locals[l.0 as usize].clone();
-                        self.locals.push(d);
-                        Local(self.locals.len() as u32 - 1)
-                    });
+                if (l.0 as usize) < params || outside.contains(l) {
+                    return;
                 }
+                if let Some(own) = fresh.get(l) {
+                    *l = *own;
+                    return;
+                }
+                let live = &self.live;
+                if whole.mentioned(*l, |b| live[b.0 as usize] && !inside.contains(&b)) {
+                    outside.insert(*l);
+                    return;
+                }
+                let d = self.locals[l.0 as usize].clone();
+                self.locals.push(d);
+                let own = Local(self.locals.len() as u32 - 1);
+                fresh.insert(*l, own);
+                *l = own;
             };
             stmts.iter_mut().for_each(|s| stmt_locals(s, &mut rename));
             term.iter_mut().for_each(|t| term_locals(t, &mut rename));
@@ -554,15 +561,7 @@ impl FnLower<'_, '_> {
         }
         // The test before the loop, entered by every jump into it from outside.
         let entry = self.new_block();
-        for i in 0..copies {
-            if !self.live[i] || inside.contains(&BlockId(i as u32)) {
-                continue;
-            }
-            if let Some(t) = self.blocks[i].1.take() {
-                let t = super::cfg::remap_term(t, |s| if s == h { entry } else { s });
-                self.blocks[i].1 = Some(t);
-            }
-        }
+        self.enter_by(whole, (h, entry), &inside, copies);
         self.live[entry.0 as usize] = true;
         self.loc = self.block_locs[h.0 as usize].1;
         let mut at = entry;
