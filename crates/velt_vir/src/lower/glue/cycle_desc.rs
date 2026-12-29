@@ -309,6 +309,7 @@ impl super::super::Cx<'_> {
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,
     /// then a `(trace glue, descriptor)` pair per descriptor, filled in by [`Self::cycle_table_fill`]
     /// once every function is built, so every release site has made its type's descriptor.
+    /// (`StaticData::is_glue_list` knows it by that form.)
     pub(in crate::lower) fn cycle_table(&mut self) -> StaticId {
         if let Some(id) = self.cycle_table {
             return id;
