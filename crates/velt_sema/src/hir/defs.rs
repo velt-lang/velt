@@ -121,7 +121,6 @@ impl std::ops::Index<usize> for Defs {
     }
 }
 
-/// To write one that is there: an absent one has no place to be written to.
 impl FromIterator<Def> for Defs {
     fn from_iter<I: IntoIterator<Item = Def>>(defs: I) -> Self {
         Vec::from_iter(defs).into()

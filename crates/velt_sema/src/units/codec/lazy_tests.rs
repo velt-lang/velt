@@ -124,8 +124,6 @@ fn deep(levels: u32) -> Expr {
     e
 }
 
-/// A unit opened with sema's decode stack decodes an entry deeper than an ordinary stack holds
-/// when the check reads it later, outside the scope that opened it.
 /// The head of a type's record is read apart ([`DefTable::adt_head`]): it says what the record says, of a
 /// table decoded on demand and of one that isn't, and nothing of an entry that is no type.
 #[test]
@@ -161,6 +159,8 @@ fn a_type_s_head_says_what_its_record_says() {
     assert!(types.is_some_and(|n| n > 100), "std's types: {types:?}");
 }
 
+/// A unit opened with sema's decode stack decodes an entry deeper than an ordinary stack holds
+/// when the check reads it later, outside the scope that opened it.
 #[test]
 fn an_entry_is_decoded_with_the_stack_its_unit_was_opened_with() {
     let run = || {
