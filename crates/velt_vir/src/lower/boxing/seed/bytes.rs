@@ -238,7 +238,7 @@ impl CountedSeed {
         });
         chunks::list(out, proxied.iter(), proxies);
         chunks::list(out, all_traced.iter(), traced);
-        texts(out, known.iter());
+        known.write(out);
         chunks::list(out, shapes.0.iter(), |out, (name, all)| {
             text(out, name);
             chunks::list(out, all.iter(), |out, shape| {
@@ -294,7 +294,7 @@ impl CountedSeed {
             },
             proxies: c.list(read_proxies)?.pop(),
             traced: c.list(read_traced)?.pop(),
-            known: c.list(Chunks::text)?.into_iter().collect(),
+            known: super::known::Known::read(c)?,
             shapes: {
                 let part = |c: &mut Chunks| Some((c.text()?, c.text()?));
                 let shapes = c.list(|c| Some((c.text()?, c.list(|c| c.list(part))?)))?;

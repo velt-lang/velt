@@ -549,10 +549,11 @@ impl DevSession {
                 _ => own_tables.push((print, i)),
             }
         }
-        let named: Vec<(&str, Vec<usize>)> = (program.funcs.iter())
-            .filter(|f| define.contains(f.symbol.as_str()))
-            .map(|f| (f.symbol.as_str(), positions::named(program, f)))
-            .collect();
+        let named = crate::bodies::each(&program.funcs, |f| {
+            let defined = define.contains(f.symbol.as_str());
+            defined.then(|| (f.symbol.as_str(), positions::named(program, &f.whole())))
+        });
+        let named: Vec<(&str, Vec<usize>)> = named.into_iter().flatten().collect();
         let wanted: Vec<usize> = own_desc
             .into_iter()
             .chain(own_tables.iter().map(|t| t.1))

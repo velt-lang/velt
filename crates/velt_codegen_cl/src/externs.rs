@@ -113,8 +113,9 @@ impl Kind {
 /// For each extern of `program`: whether a function calls it or takes its address, or a static
 /// holds it.
 pub(crate) fn used(program: &Program) -> Vec<bool> {
-    let mut by_code = vec![];
-    for f in &program.funcs {
+    let by_code = crate::bodies::each(&program.funcs, |f| {
+        let mut by_code = vec![];
+        let f = &*f.whole();
         for block in &f.blocks {
             if let Terminator::Call {
                 callee: Callee::Extern(id),
@@ -129,8 +130,9 @@ pub(crate) fn used(program: &Program) -> Vec<bool> {
                 by_code.push(*id);
             }
         }
-    }
-    used_of(program, by_code)
+        by_code
+    });
+    used_of(program, by_code.into_iter().flatten())
 }
 
 /// [`used`], where the functions use the externs `by_code`.

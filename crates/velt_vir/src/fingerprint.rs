@@ -199,6 +199,7 @@ impl<'p> Canon<'p> {
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
     /// hashes it, BLAKE3, next to the compiler and target).
     pub fn text(&self, func: &Function) -> String {
+        debug_assert!(!func.is_packed(), "a body put away has no text");
         let mut out = String::new();
         let _ = write!(out, "fn(");
         func.params.iter().for_each(|t| self.ty(&mut out, *t));
@@ -658,6 +659,7 @@ pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
 
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
+    debug_assert!(!func.is_packed(), "a body put away has no operands");
     func.blocks.iter().flat_map(block_operands).collect()
 }
 

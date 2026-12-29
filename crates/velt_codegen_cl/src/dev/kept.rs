@@ -80,7 +80,7 @@ impl Kept {
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
             addresses: FxHashMap::default(),
-            refs: program.funcs.iter().map(refs).collect(),
+            refs: crate::bodies::each(&program.funcs, |f| refs(&f.whole())),
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };

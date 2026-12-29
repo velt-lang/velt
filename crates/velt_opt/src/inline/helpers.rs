@@ -1,15 +1,13 @@
 //! Debug builds' inlining: only the compiler's small helpers and std's trivial forwarders are
-//! inlined (`run_helpers`, `std_forwarders`), so user code keeps its calls and stays debuggable.
+//! inlined (`help`, `std_forwarders`), so user code keeps its calls and stays debuggable.
 
-use velt_vir::vir::{Callee, Function, Inline, Program, Terminator};
+use velt_vir::vir::{AggLayout, Callee, ExternId, Function, Inline, Program, Terminator};
 
 use super::{cost, never_returns, splice, TRIVIAL_COST};
 use crate::callgraph::direct_calls;
+use crate::{numrep, parallel};
 
-/// Inline every direct call to a function marked in `helpers` (debug builds: the compiler's
-/// small helpers only, so user code keeps its calls and stays debuggable). Helpers must not
-/// call each other.
-/// [`run_helpers`] into function `fi` alone, the helpers' bodies from `bodies` (as they were
+/// [`help`] into function `fi` alone, the helpers' bodies from `bodies` (as they were
 /// when they were lowered: `velt dev`'s kept debug pipeline, lib.rs).
 pub(crate) fn run_helpers_into(
     program: &mut Program,
@@ -78,40 +76,7 @@ pub(crate) fn run_helpers_where(
     }
 }
 
-pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
-    let mut changed = false;
-    for fi in 0..program.funcs.len() {
-        if helpers[fi] {
-            continue;
-        }
-        let original_blocks = program.funcs[fi].blocks.len();
-        for bi in 0..original_blocks {
-            let Terminator::Call {
-                callee: Callee::Func(callee),
-                args,
-                ..
-            } = &program.funcs[fi].blocks[bi].term
-            else {
-                continue;
-            };
-            let ci = callee.0 as usize;
-            // A declaration (an `Import` without a body) stays a call.
-            if !helpers.get(ci).copied().unwrap_or(false)
-                || program.funcs[ci].blocks.is_empty()
-                || !splice::arity_matches(args, &program.funcs[ci])
-            {
-                continue;
-            }
-            let body = program.funcs[ci].clone();
-            let resume = splice::resume_extern(&program.externs);
-            splice::inline_call(&program.aggs, &mut program.funcs[fi], bi, &body, resume);
-            changed = true;
-        }
-    }
-    changed
-}
-
-/// Add to `helpers` (debug builds, [`run_helpers`]) the standard library's trivial functions
+/// Add to `helpers` (debug builds, [`help`]) the standard library's trivial functions
 /// (cost at most `TRIVIAL_COST`: a forwarder such as `appendJsonString(out, s)` or a builder's
 /// one-call method, and the forwarders generated code for std writes): each is a function the
 /// backend would compile, for a call that stepping through user code never enters. Those that
@@ -132,6 +97,98 @@ pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
     }
 }
 
+/// What [`help`] learns of a program.
+pub(crate) struct Helped {
+    /// The helpers ([`crate::debug_inlined`]).
+    pub helpers: Vec<bool>,
+    /// Their bodies.
+    pub bodies: rustc_hash::FxHashMap<usize, Function>,
+    /// Each function's part of the parameter facts, once the helpers are inlined.
+    pub calls: Vec<numrep::params::Calls>,
+}
+
+/// Inlines every direct call of the compiler's small helpers and std's forwarders
+/// ([`crate::debug_inlined`]; debug builds alone, so user code keeps its calls and stays debuggable;
+/// helpers do not call each other): on every core, a function whose body is put away having it only
+/// while its turn lasts. The helpers' bodies stay out.
+pub(crate) fn help(program: &mut Program) -> Helped {
+    let int32 = numrep::int32_helpers(&program.funcs);
+    let mut funcs: Vec<(&mut Function, bool)> = (program.funcs.iter_mut().zip(int32))
+        .filter(|(f, _)| f.is_packed())
+        .map(|(f, int32)| {
+            let named = int32 || super::is_append(f);
+            (f, named)
+        })
+        .filter(|(f, named)| *named || of_std(f))
+        .collect();
+    parallel::for_each(
+        &mut funcs,
+        || (),
+        |(), (f, named)| {
+            f.unpack();
+            if !*named && !may_forward(f) {
+                f.pack();
+            }
+        },
+    );
+    let helpers = crate::debug_inlined(&program.funcs);
+    let bodies: rustc_hash::FxHashMap<usize, Function> = (helpers.iter().enumerate())
+        .filter(|(_, h)| **h)
+        .map(|(i, _)| (i, program.funcs[i].clone()))
+        .collect();
+    let mut calls: Vec<numrep::params::Calls> = Vec::new();
+    calls.resize_with(program.funcs.len(), Default::default);
+    let resume = splice::resume_extern(&program.externs);
+    let aggs = &program.aggs;
+    let mut funcs: Vec<_> = program
+        .funcs
+        .iter_mut()
+        .zip(&mut calls)
+        .enumerate()
+        .collect();
+    parallel::for_each(
+        &mut funcs,
+        || (),
+        |(), (i, (f, calls))| {
+            f.with_body(|f| {
+                if !helpers[*i] && !bodies.is_empty() {
+                    inline_into(aggs, f, resume, &bodies);
+                }
+                **calls = numrep::params::calls_of(f);
+            });
+        },
+    );
+    Helped {
+        helpers,
+        bodies,
+        calls,
+    }
+}
+
+/// Inlines the direct calls of the functions `bodies` has into `func`.
+fn inline_into(
+    aggs: &[AggLayout],
+    func: &mut Function,
+    resume: Option<ExternId>,
+    bodies: &rustc_hash::FxHashMap<usize, Function>,
+) {
+    for bi in 0..func.blocks.len() {
+        let Terminator::Call {
+            callee: Callee::Func(callee),
+            args,
+            ..
+        } = &func.blocks[bi].term
+        else {
+            continue;
+        };
+        let body = bodies.get(&(callee.0 as usize));
+        if let Some(body) = body.filter(|b| !b.blocks.is_empty() && splice::arity_matches(args, b))
+        {
+            splice::inline_call(aggs, func, bi, body, resume);
+        }
+    }
+}
+
 /// Is function `i` of `funcs` one [`std_forwarders`] adds to `helpers`? It looks at the function and
 /// at those it calls alone. `helper`: is a function one of them already?
 pub(crate) fn is_std_forwarder(
@@ -148,14 +205,18 @@ pub(crate) fn is_std_forwarder(
     !helper(i) && may_forward(&funcs[i]) && !direct_calls(&funcs[i]).any(calls_helper)
 }
 
-/// May `f` be a [`std_forwarders`] helper, by itself?
-fn may_forward(f: &Function) -> bool {
+/// May `f` be a [`std_forwarders`] helper, by its name?
+fn of_std(f: &Function) -> bool {
     // Not std/lang: the compiler's hooks and the language's runtime code, whose calls
     // stay visible in a debug build's code. Except the helpers of the code generated
     // for `deepEqual` and `toEqual` (std/lang/equal), which only that code calls.
     let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
-    let std = (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
-    std
+    (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD)
+}
+
+/// May `f` be a [`std_forwarders`] helper, by itself?
+fn may_forward(f: &Function) -> bool {
+    of_std(f)
                 && !f.blocks.is_empty()
                 // Exported too: the std cache's objects may call it (its body stays).
                 && f.linkage != velt_vir::vir::Linkage::Import

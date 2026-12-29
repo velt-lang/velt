@@ -21,8 +21,7 @@ impl CountedSeed {
             &self.unseeded_types,
             &self.unseeded_defs,
         ];
-        let mut bytes = self.known.capacity() * size_of::<String>()
-            + self.known.iter().map(String::capacity).sum::<usize>();
+        let mut bytes = self.known.bytes();
         for set in sets.into_iter().flatten().chain([&self.keeping]) {
             bytes +=
                 set.len() * size_of::<String>() + set.iter().map(String::capacity).sum::<usize>();
@@ -61,18 +60,13 @@ impl CountedSeed {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;
         }
-        let gone: FxHashSet<_> = self
-            .known
-            .difference(&next.known)
-            .filter(|k| !retired.known.contains(*k))
-            .cloned()
-            .collect();
+        let gone = self.known.without([&next.known, &retired.known]);
         if !gone.is_empty() {
             let keep = |out: &mut Vec<std::collections::BTreeSet<String>>,
                         sets: &[std::collections::BTreeSet<String>]| {
                 out.resize_with(sets.len(), Default::default);
                 for (to, from) in out.iter_mut().zip(sets) {
-                    to.extend(from.iter().filter(|k| gone.contains(*k)).cloned());
+                    to.extend(from.iter().filter(|k| gone.contains(k)).cloned());
                 }
             };
             keep(&mut retired.types, &self.types);
@@ -81,7 +75,7 @@ impl CountedSeed {
             keep(&mut retired.unseeded_defs, &self.unseeded_defs);
             retired
                 .keeping
-                .extend(self.keeping.iter().filter(|k| gone.contains(*k)).cloned());
+                .extend(self.keeping.iter().filter(|k| gone.contains(k)).cloned());
             retired.known.extend(gone);
         }
         for (key, shape) in &self.shapes.0 {
@@ -108,13 +102,13 @@ impl CountedSeed {
         // A function with no captures has no separate captures entry.
         // When the function itself returns, losing or gaining that entry
         // matters just as much as changing a captured field's type.
-        let changed = retired
-            .known
-            .intersection(&next.known)
-            .filter_map(|k| k.strip_prefix("fn "))
+        let both = [&retired.shapes.0, &next.shapes.0];
+        let changed = (both.into_iter().flat_map(|s| s.keys()))
+            .filter(|k| both.iter().any(|s| !s.contains_key(*k)))
+            .filter_map(|k| k.strip_prefix("captures "))
             .filter(|name| {
-                let key = format!("captures {name}");
-                retired.shapes.0.contains_key(&key) != next.shapes.0.contains_key(&key)
+                let function = format!("fn {name}");
+                retired.known.contains(&function) && next.known.contains(&function)
             })
             .min();
         if let Some(name) = changed {
@@ -143,7 +137,7 @@ impl CountedSeed {
                 }
                 if let Some(shapes) = new {
                     if key.starts_with("fn ") {
-                        self.known.insert(key.clone());
+                        self.known.insert_function(&key);
                     }
                     self.shapes.0.insert(key, shapes);
                 } else {
@@ -190,7 +184,7 @@ impl CountedSeed {
     }
 
     fn named_change(&self, next: &Self) -> Option<String> {
-        let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
+        let both = |name: &&String| self.known.contains(name) && next.known.contains(name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
             .chain((self.defs.iter().zip(&next.defs).zip(DEF_SETS)).map(|((a, b), w)| (a, b, w)))
@@ -230,12 +224,10 @@ impl CountedSeed {
         self.shapes.change(&next.shapes).or_else(|| {
             // Every function both versions know should have both records.
             // If either list is incomplete, refuse the swap.
-            self.known
-                .intersection(&next.known)
-                .filter(|k| k.starts_with("fn "))
-                .filter(|k| !self.shapes.0.contains_key(*k) || !next.shapes.0.contains_key(*k))
-                .min()
-                .map(|k| format!("the signature of {} is unknown", &k[3..]))
+            let shapes = [&self.shapes.0, &next.shapes.0];
+            let name = self.known.function_without_shape(&next.known, shapes)?;
+            let shown = name.map_or("a function", |k| &k[3..]);
+            Some(format!("the signature of {shown} is unknown"))
         })
     }
 }
@@ -256,7 +248,7 @@ fn each_retired_name_is_charged_once() {
     let mut before = retired.retired_bytes();
     for key in ["fn a", "fn b"] {
         let mut running = CountedSeed::default();
-        running.known.insert(key.into());
+        running.known.insert_function(key);
         running
             .shapes
             .0

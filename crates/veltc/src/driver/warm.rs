@@ -359,11 +359,13 @@ pub(super) enum DevOpt {
 }
 
 /// What a reload leaves for after its answer, when nobody waits: the copy of the kept check for the
-/// next one, and the checked programs it is done with to drop. On a thread with the compiler's
+/// next one, the checked programs it is done with to drop, and the compiled program's bodies to put
+/// away (`velt_vir::vir::Packed`). On a thread with the compiler's
 /// stack: copying and dropping go down a program's expressions as deep as they nest.
 pub fn between_saves(
     kept: Option<&mut velt_sema::KeptCheck>,
     lowering: Option<&mut velt_vir::KeptLowering>,
+    program: Option<&mut (vir::Program, velt_opt::DebugKept)>,
     waiting: &velt_sema::Waiting,
 ) {
     let work = || {
@@ -372,6 +374,9 @@ pub fn between_saves(
         }
         if let Some(kept) = kept {
             kept.prepare(waiting);
+        }
+        if let Some((program, kept)) = program {
+            kept.pack(program, waiting);
         }
         // What the reload and the making of these freed: the process keeps running.
         super::memory::give_back();
@@ -430,11 +435,19 @@ pub(super) fn lower_kept(
     let Some(program) = hir.take() else {
         return Ok(None);
     };
-    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, lower_opts)?;
+    let lower_opts = velt_vir::LowerOptions {
+        packs_after: Some(sess.packs_after.unwrap_or(PACKS_AFTER)),
+        ..*lower_opts
+    };
+    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, &lower_opts)?;
     sess.counted_seed = Some(seed);
     sess.kept_lowering = Some(kept.with_interfaces(sess.interfaces.clone()));
     Ok(Some((p, DevOpt::Whole)))
 }
+
+/// The functions of a program for `velt dev` whose bodies stay as they are built, before the others'
+/// are put away: a small program is spared the work.
+const PACKS_AFTER: usize = 256;
 
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.

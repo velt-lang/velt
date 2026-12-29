@@ -155,8 +155,13 @@ fn arena_size(program: &vir::Program, names: &[DevFunction], first: bool) -> usi
         .iter()
         .zip(names)
         .filter(|(_, n)| n.code.is_some())
-        .flat_map(|(f, _)| &f.blocks)
-        .map(|b| b.stmts.len() + 1)
+        .map(|(f, _)| {
+            f.whole()
+                .blocks
+                .iter()
+                .map(|b| b.stmts.len() + 1)
+                .sum::<usize>()
+        })
         .sum();
     let data: usize = program.statics.iter().map(|s| s.bytes.len() + 16).sum();
     (statements * BYTES_PER_STATEMENT + data * 2 + names.len() * 64).clamp(MIN_ARENA, FIRST_ARENA)

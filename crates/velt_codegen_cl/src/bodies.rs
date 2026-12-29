@@ -80,7 +80,27 @@ fn take_body(func: &mut vir::Function) -> vir::Function {
         param_attrs: func.param_attrs.clone(),
         inline_calls: vec![],
         c_abi: func.c_abi.clone(),
+        packed: vir::Packed::default(),
         ..*func
     };
     std::mem::replace(func, left)
+}
+
+/// What `of` says of each of `funcs`, in order. With bodies put away on every core, as taking them
+/// out is most of the work; without, here.
+pub(crate) fn each<'p, R: Send>(
+    funcs: &'p [vir::Function],
+    of: impl Fn(&'p vir::Function) -> R + Sync,
+) -> Vec<R> {
+    let few = match funcs.iter().any(vir::Function::is_packed) {
+        true => 64,
+        false => usize::MAX,
+    };
+    let jobs = velt_vir::parallel::jobs();
+    let parts = velt_vir::parallel::map_chunks(funcs, 32, few, jobs, |at, some| {
+        (at..at + some.len())
+            .map(|i| of(&funcs[i]))
+            .collect::<Vec<R>>()
+    });
+    parts.into_iter().flatten().collect()
 }
