@@ -474,7 +474,11 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
-        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x) {
+        // Not the object lowering makes of a list of the fields of one of the same type, for a spread of
+        // it (`crate::spread_sources`): it holds what is stored in those.
+        let copied = matches!(self.cx.ty.kind(x.ty), TyKind::Array(_));
+        let holds_fn = !copied && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x);
+        if !dynamic(e.ty) && holds_fn {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
         let mut fields = vec![];
