@@ -25,11 +25,11 @@ try {
   console.log(both(1));
   both(11);
 } catch (e) {
-  console.log(e.items.map((i) => i * 2).join());
+  if (e instanceof MyErr) console.log(e.items.map((i) => i * 2).join());
 }
 try {
   both(11);
-} catch (e) {
+} catch (e: any) {
   switch (e.kind) {
     case "a":
       console.log("A");

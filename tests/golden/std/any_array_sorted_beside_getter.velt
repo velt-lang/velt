@@ -1,0 +1,68 @@
+// The array of an `any`, used as a `number[]`, in a program where a getter throws: no operation on
+// the array runs the getter, and each gives what it gives anywhere, in a plain function, an async
+// one and a generator. What a comparator throws is caught (one of texts: that of numbers throws nothing).
+const loud: any = {
+  get no() {
+    throw new RangeError("no");
+  },
+};
+const empty: string = "";
+const held: any = { nm: "nm", xs: [3, 1, 2], names: ["b", "a"] };
+const none: number[] | null = [null, [1]][0];
+
+function sorted(from: number[] | null): number[] {
+  return (from || held.xs).slice().sort((a, b) => a - b);
+}
+
+async function later(from: number[] | null): Promise<number[]> {
+  await Promise.resolve();
+  const xs = (from || held.xs) as number[];
+  xs.sort((a, b) => b - a);
+  return xs.toSorted((a, b) => a - b);
+}
+
+function* steps(from: number[] | null): Generator<number> {
+  for (const x of (from || held.xs).slice().sort((a, b) => b - a)) {
+    yield x;
+  }
+}
+
+function refused(from: string[] | null): string {
+  try {
+    (from || held.names).sort((a, b) => {
+      if (a > "") {
+        throw new TypeError("not these");
+      }
+      return a < b ? -1 : 1;
+    });
+    return "sorted";
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function others(): string {
+  const xs = held.xs as number[];
+  xs.push(9);
+  xs.reverse();
+  const cut = xs.splice(1, 1);
+  xs.unshift(7);
+  xs.length = 3;
+  return `${xs.join()} ${cut.join()} ${xs.indexOf(9)} ${xs.at(-1)}`;
+}
+
+async function main() {
+  console.log(/n/.test(empty || held.nm));
+  console.log(sorted(none), sorted([5, 4]));
+  console.log(await later(none), await later([5, 4]));
+  console.log([...steps(none)], [...steps([4, 5])]);
+  console.log(refused(null), refused(["d", "c"]), refused([]));
+  console.log(others());
+  try {
+    console.log(loud.no);
+  } catch (e) {
+    console.log(String(e));
+  }
+}
+
+main();

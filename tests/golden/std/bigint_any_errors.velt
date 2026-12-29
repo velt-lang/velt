@@ -6,7 +6,7 @@
 // structure. Other values held as `any` still convert.
 import { catchPanic, PanicError } from "velt/task";
 
-async function report(name: string, body: () => Promise<string, Error>) {
+async function report(name: string, body: () => Promise<string>) {
   try {
     console.log(name, await catchPanic(body));
   } catch (e) {

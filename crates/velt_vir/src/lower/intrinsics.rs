@@ -114,6 +114,9 @@ impl FnLower<'_, '_> {
             }
             (I::FnAddress, [f]) => self.fn_address(f, ty),
             (I::SlotSize, []) => self.slot_size(ty),
+            (I::PromiseRejects, []) => {
+                Operand::Const(crate::vir::Const::Bool(self.first_rejects()), Ty::Bool)
+            }
             (I::FrameAddress, []) => self.frame_address(ty),
             (I::SlotPut, [at, v]) => self.slot_put(at, v),
             (I::SlotTransfer, [v]) => self.slot_transfer(v),
@@ -374,7 +377,10 @@ impl FnLower<'_, '_> {
             (I::Panic, [a]) => {
                 // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
                 if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
-                    if hir::failed_conversion(s).is_some_and(|m| self.throw_type_error(m)) {
+                    let one = self.cx.hir.types().one_error.is_some();
+                    let failed = hir::failed_conversion(s)
+                        .or_else(|| hir::failed_assertion(s).filter(|_| one));
+                    if failed.is_some_and(|m| self.throw_type_error(m)) {
                         return unit();
                     }
                 }
@@ -502,6 +508,9 @@ impl FnLower<'_, '_> {
             }
             (I::NullAs, []) => self.null_as(ty),
             (I::FnCapturesNothing, [f]) => self.fn_captures_nothing(f),
+            (I::FnMayThrow, [f]) => {
+                Operand::Const(crate::vir::Const::Bool(self.fn_may_throw(f.ty)), Ty::Bool)
+            }
             (I::FieldUnset, [f]) => self.field_unset(f),
             (I::FieldLeftUnset, [f]) => self.field_left_unset(f),
             (I::FnLength, [f]) => self.fn_length(f),

@@ -1,0 +1,46 @@
+// Node twin: const_read_early_caught.mjs.
+// check: no leaks
+// A `const` of a function read by a closure while its initializer still runs throws a
+// `ReferenceError`, which a `catch` takes, also in a program that gives a function to an overloaded
+// function whose first signature it doesn't fit.
+function on(f: (n: number) => number): string;
+function on(f: (s: string) => string): string;
+function on(f: any): string {
+  return String(f("7"));
+}
+
+function make<T>(f: () => T): T {
+  return f();
+}
+
+function main(): void {
+  const early = () => late.n;
+  let out = "none";
+  const late: { n: number } = make(() => {
+    try {
+      out = String(early());
+    } catch (e: unknown) {
+      out = "caught " + String(e);
+    }
+    return { n: 1 };
+  });
+  console.log(out, early());
+  console.log(
+    on((s: string) => {
+      if (early() > 5) {
+        return "";
+      }
+      return s + "!";
+    }),
+  );
+  const read = (k: string): string => {
+    try {
+      return k + early();
+    } catch (e: any) {
+      return k + e.name;
+    }
+  };
+  console.log(read("a"));
+}
+
+main();

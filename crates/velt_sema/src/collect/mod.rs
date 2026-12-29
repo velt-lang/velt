@@ -153,6 +153,7 @@ pub(crate) struct Added {
 /// Phases 2 to 5 of the module docs, for what starts at `from`.
 fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     crate::gpu::find_types(cx);
+    cx.find_error_params(from);
     // Before signatures: an intrinsic's parameters take their modes from its declaration.
     crate::decorators::intrinsics(cx, from.defs);
     cx.name_symbol_keys();
@@ -162,6 +163,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     c_struct::check_all(cx, items);
     cx.shapes_done = true;
     cx.check_deferred_ts_returns();
+    cx.check_deferred_error_arguments();
     // Before any method key is computed: `get message()` of a class extending `Error`.
     crate::error_message::mark_getters(cx, from.defs);
     sigs::resolve_sigs(cx, items, from);

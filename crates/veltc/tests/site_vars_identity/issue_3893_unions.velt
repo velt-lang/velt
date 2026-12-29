@@ -4,7 +4,7 @@
 class IoFailure extends Error {}
 class Aborted extends Error {}
 
-async function second(label: string, read: () => Promise<string, IoFailure | Aborted>) {
+async function second(label: string, read: () => Promise<string>) {
   try {
     console.log(label, await read());
   } catch (e) {
@@ -12,7 +12,7 @@ async function second(label: string, read: () => Promise<string, IoFailure | Abo
   }
 }
 
-async function pass(label: string, text: () => Promise<string, IoFailure | Aborted>) {
+async function pass(label: string, text: () => Promise<string>) {
   await second(label, text);
 }
 

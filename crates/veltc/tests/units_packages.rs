@@ -185,7 +185,8 @@ fn a_check_without_the_packages_unit_on_disk_goes_on_with_std_s() {
 /// package's code for something only the whole program knows, with why its packages are checked
 /// with it instead of in std's unit (`units::fit`). Those without a reason change nothing there.
 const PROGRAMS: &[(&str, Option<&str>)] = &[
-    ("anyf", Some("it makes an `any` of a function that throws")),
+    // (That a call through `any` may throw is a rule: the packages were checked with it.)
+    ("anyf", None),
     ("del", Some("it deletes a property")),
     ("ext", None),
     ("freeze", Some("it freezes a type")),

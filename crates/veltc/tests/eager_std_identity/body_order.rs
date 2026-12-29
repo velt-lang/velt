@@ -58,9 +58,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     ("golden/lang/generator_default_value.velt", Kind::Thrown),
     ("golden/std/performance_observer.velt", Kind::Thrown),
-    // `W<null>` is thrown by no code: a first round stored it, before the result of `probe` was
-    // known.
-    ("body_order/stored_again.velt", Kind::Thrown),
     // The message names the first of several places, which is the order's.
     (
         "golden/lang/errors/fewer_param_hide_followed.velt",

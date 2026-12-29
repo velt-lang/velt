@@ -499,7 +499,7 @@ fn a_package_s_function_types_are_solved_in_every_round() {
     let programs = [
         ("functions", None),
         ("promises", None),
-        // More than the package's check knew them to throw: not over its unit.
+        // More than the package's check knew them to throw.
         ("throwing", STORES),
         ("throwing_through", STORES),
     ];

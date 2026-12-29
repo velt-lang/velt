@@ -1,0 +1,205 @@
+// Type predicates that are wrong, asked in every way: what reads the value as the type says goes to the nearest handler.
+import { isWord } from "./_predicates_that_lie_lib";
+
+function isText(x: unknown): x is string {
+  return x !== undefined;
+}
+
+function isCount(x: unknown): x is number {
+  return x !== undefined;
+}
+
+function isOf<T>(x: unknown, sample: T): x is T {
+  return x !== undefined && sample !== undefined;
+}
+
+class Tests {
+  text(x: unknown): x is string {
+    return x !== undefined;
+  }
+  static count(x: unknown): x is number {
+    return x !== undefined;
+  }
+}
+
+const tests = new Tests();
+const stored = (x: unknown): x is string => x !== undefined;
+const table: { text: (x: unknown) => x is string } = {
+  text: (x: unknown): x is string => x !== undefined,
+};
+
+function same(v: unknown, w: unknown): string {
+  if (isText(w) && v === w) {
+    return `same ${(v as string).charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function sameLater(v: unknown, w: unknown): string {
+  if (!isText(w)) {
+    return "none";
+  }
+  if (v !== w) {
+    return "other";
+  }
+  return `later ${(v as string).charCodeAt(0)}`;
+}
+
+function sameNumber(v: unknown, w: unknown): string {
+  if (isCount(w)) {
+    if (v === w) {
+      return `number ${(v as number).toFixed(1)}`;
+    }
+  }
+  return "none";
+}
+
+function picked(v: unknown, w: unknown): string {
+  if (isText(w)) {
+    switch (v) {
+      case w:
+        return `picked ${(v as string).charCodeAt(0)}`;
+      default:
+        return "default";
+    }
+  }
+  return "none";
+}
+
+function method(v: unknown): string {
+  return tests.text(v) ? `method ${(v as string).charCodeAt(0)}` : "none";
+}
+
+function fixed(v: unknown): string {
+  return Tests.count(v) ? `fixed ${v.toFixed(1)}` : "none";
+}
+
+function closure(v: unknown): string {
+  return stored(v) ? `closure ${v.charCodeAt(0)}` : "none";
+}
+
+function field(v: unknown): string {
+  return table.text(v) ? `field ${(v as string).charCodeAt(0)}` : "none";
+}
+
+function imported(v: unknown): string {
+  return isWord(v) ? `imported ${v.charCodeAt(0)}` : "none";
+}
+
+function generic(v: unknown): string {
+  return isOf(v, "s") ? `generic ${(v as string).charCodeAt(0)}` : "none";
+}
+
+function alias(v: unknown): string {
+  const ok = isText(v);
+  if (ok) {
+    return `alias ${(v as string).charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function given(v: unknown, is: (x: unknown) => x is string): string {
+  return is(v) ? `given ${(v as string).charCodeAt(0)}` : "none";
+}
+
+function mixed(v: unknown): string {
+  if (typeof v === "number" || isText(v)) {
+    return `mixed ${typeof v === "number" ? v.toFixed(1) : v.charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function inner(v: unknown): string {
+  if (typeof v === "number") {
+    return "number";
+  }
+  const f = (): string => (isText(v) ? `inner ${v.charCodeAt(0)}` : "none");
+  return f();
+}
+
+function outer(v: unknown): string {
+  if (typeof v === "boolean") {
+    return "flag";
+  }
+  if (!isText(v)) {
+    return "none";
+  }
+  const f = (): string => `outer ${v.charCodeAt(0)}`;
+  return f();
+}
+
+function loose(v: any): string {
+  if (typeof v === "number") {
+    return "number";
+  }
+  if (isText(v)) {
+    return `loose ${v.charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function flagged(v: unknown): string {
+  switch (typeof v) {
+    case "number":
+      return "number";
+    default:
+      if (isText(v)) {
+        return `flagged ${v.charCodeAt(0)}`;
+      }
+      return "none";
+  }
+}
+
+function whole(v: unknown): string {
+  switch (true) {
+    case isText(v):
+      return `whole ${(v as string).charCodeAt(0)}`;
+    default:
+      return "none";
+  }
+}
+
+function loop(v: unknown): string {
+  let s = "";
+  for (let i = 0; i < 2; i++) {
+    if (typeof v === "boolean") {
+      break;
+    }
+    if (!isText(v)) {
+      continue;
+    }
+    s += v.charCodeAt(0);
+  }
+  return `loop ${s}`;
+}
+
+function tried(name: string, f: () => string): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).name);
+  }
+}
+
+const o = { a: 1 };
+for (const v of ["a", 2.5, o] as unknown[]) {
+  tried("same", () => same(v, v));
+  tried("sameLater", () => sameLater(v, v));
+  tried("sameNumber", () => sameNumber(v, v));
+  tried("picked", () => picked(v, v));
+  tried("method", () => method(v));
+  tried("fixed", () => fixed(v));
+  tried("closure", () => closure(v));
+  tried("field", () => field(v));
+  tried("imported", () => imported(v));
+  tried("generic", () => generic(v));
+  tried("alias", () => alias(v));
+  tried("given", () => given(v, isText));
+  tried("mixed", () => mixed(v));
+  tried("inner", () => inner(v));
+  tried("outer", () => outer(v));
+  tried("loose", () => loose(v));
+  tried("flagged", () => flagged(v));
+  tried("whole", () => whole(v));
+  tried("loop", () => loop(v));
+}

@@ -1,0 +1,55 @@
+// A cause is read from an `any` and written through a record that is a view of the error: an async
+// closure that changes what it captured can't go to another task in it.
+import { Channel, channel } from "velt/sync";
+
+const key = ["ca", "use"].join("");
+
+class Refused extends Error {
+  code = "R1";
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function byViewOfAnyValue(e: Refused, line: Channel<Error>): Promise<number> {
+  let byViewOfAnyValueN = 0;
+  const held = async () => {
+    await tick();
+    byViewOfAnyValueN++;
+  };
+  const from: any = { cause: held };
+  const view = e as any as Record<string, unknown>;
+  view[key] = from[key];
+  await line.send(e);
+  return byViewOfAnyValueN;
+}
+
+async function byViewInLoop(e: Refused, line: Channel<Error>): Promise<number> {
+  let byViewInLoopN = 0;
+  const held = async () => {
+    await tick();
+    byViewInLoopN++;
+  };
+  const from: any = { cause: held };
+  const view = e as any as Record<string, unknown>;
+  for (const k in from) {
+    view[k] = from[k];
+  }
+  await line.send(e);
+  return byViewInLoopN;
+}
+
+async function main() {
+  const line = channel<Error>(20);
+  const e = new Refused("m");
+  try {
+    throw e;
+  } catch (caught) {
+    console.log((caught as Refused).code);
+  }
+  console.log(await byViewOfAnyValue(e, line));
+  console.log(await byViewInLoop(e, line));
+}
+
+main();

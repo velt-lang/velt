@@ -40,7 +40,7 @@ async function handle(n: i64): Promise<string> {
   return `${shown.label} ${describe(new Plain())} ${n}`;
 }
 
-async function run<E>(f: (n: i64) => Promise<string, E>, n: i64): Promise<string, E> {
+async function run(f: (n: i64) => Promise<string>, n: i64): Promise<string> {
   return await f(n);
 }
 

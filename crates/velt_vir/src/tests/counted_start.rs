@@ -8,8 +8,8 @@ use crate::{lower_started, CountedSeed, LowerOptions};
 
 use super::can_throw_missed::PROGRAM as THROWS;
 use super::counted_seed::{
-    lower, reads, writes, COLLECTED, TWIN, V1, V3, V3_FN_COMPARED, WALK_V1, WALK_V2, WEAKREF_V1,
-    WEAK_V1, WEAK_V2,
+    lower, reads, writes, COLLECTED, TWIN, V1, V3_FN_COMPARED, V3_PLAIN as V3, WALK_V1, WALK_V2,
+    WEAKREF_V1, WEAK_V1, WEAK_V2,
 };
 use super::std_src::check_src_for;
 

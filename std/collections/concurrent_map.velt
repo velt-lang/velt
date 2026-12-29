@@ -156,7 +156,7 @@ export class ConcurrentMap<K = u64, V extends Frozen = u64> {
    * `shared` is an atomic integer, a box of its own) and returns what it returns, or
    * `undefined` if the map has no `key`.
    */
-  read<R, E>(key: K, f: (value: shared<V>) => R throws E): R | undefined throws E {
+  read<R>(key: K, f: (value: shared<V>) => R): R | undefined {
     const k = keyWord(key);
     if (typeIs<V, u64>()) {
       const w = getWord(this, k, key);

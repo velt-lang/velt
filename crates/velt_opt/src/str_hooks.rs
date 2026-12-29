@@ -114,7 +114,7 @@ static APPEND_SYMBOLS: LazyLock<[(String, String); 8]> = LazyLock::new(|| {
         let hook = (velt_common::std_hooks::HOOKS.iter()).find(|h| h.name == name);
         let hook = hook.expect("ICE: a string core hook missing from the table");
         let entry = format!("{}{name}", prebuilt::PREFIX);
-        (entry, velt_vir::mangle::mangle(&hook.qualified()))
+        (entry, velt_vir::mangle::mangle(hook.qualified()))
     })
 });
 

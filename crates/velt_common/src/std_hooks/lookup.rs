@@ -13,7 +13,7 @@ pub fn find(qualified: &str) -> Option<&'static Hook> {
 
 /// Is the definition with qualified name `qualified` a hook lowering calls by name?
 pub fn is_lowered(qualified: &str) -> bool {
-    static LOWERED: std::sync::OnceLock<std::collections::HashSet<String>> =
+    static LOWERED: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
         std::sync::OnceLock::new();
     LOWERED
         .get_or_init(|| {

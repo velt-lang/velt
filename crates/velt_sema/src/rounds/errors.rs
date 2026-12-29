@@ -59,9 +59,10 @@ fn errors_in<'a>(diags: impl Iterator<Item = &'a Diagnostic>) -> Vec<Error> {
 /// off is there in each of those checks, however many they are, and the check with everything off
 /// is the last one of them: its errors are the program's.
 pub(super) fn lasting_errors(cx: &Ctx, early: Vec<Error>) -> Vec<Error> {
-    let starts_over = cx.fn_sites.proxy_fields_on()
-        || cx.any_calls_flagged()
-        || cx.without_views_from_any().is_some();
+    // (With one error type nothing is started over for what throws: `starts_over_with_errors`.)
+    let throws = !crate::throws::common::common().types
+        && (cx.fn_sites.proxy_fields_on() || cx.any_calls_flagged());
+    let starts_over = throws || cx.without_views_from_any().is_some();
     if !starts_over {
         return vec![];
     }

@@ -42,6 +42,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         object,                 // "implementations"
         function,               // "implementations"
         throwing_ops: _,        // Spans of operations in bodies, as `super_calls`.
+        tested_reads: _,        // The same.
         super_calls: _,         // Spans of calls in bodies: read when that body is lowered.
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
@@ -66,9 +67,11 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
+        ends_uncaught: _,       // Per function.
         viewless_callbacks: _,  // Per function.
         gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
         unchecked,   // "reached std"
+        named_errors: _, // Read by a test only.
         hooks_demanded, // "flags"
         entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,
@@ -88,6 +91,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         whole_copies, // "type tables"
         extra_sources, // "type tables"
         any_rejecting, // "type tables"
+        // Read by what can throw alone, whose answers a kept lowering compares (velt_vir `can_throw`).
+        any_held: _,
         source_members, // "type tables"
         symbol_members, // "type tables"
     } = h.p;

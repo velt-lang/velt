@@ -37,6 +37,14 @@ impl Word {
         Word { likely, refused }
     }
 
+    /// None may start, for the reason `why`.
+    pub fn refused(why: &str) -> Word {
+        Word {
+            likely: false,
+            refused: Some(why.into()),
+        }
+    }
+
     /// The line it is sent as.
     pub fn line(&self) -> String {
         let likely = if self.likely { "likely" } else { "unknown" };

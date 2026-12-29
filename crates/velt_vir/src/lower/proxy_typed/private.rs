@@ -25,14 +25,21 @@ pub(in crate::lower) fn own_slots(a: &hir::AdtDef) -> bool {
     SLOTS.contains(&a.name.as_str())
 }
 
+/// Is the field `f` of the class `a` one no trap answers for: a private one (`#x`), or one of a class of
+/// std with internal slots?
+pub(in crate::lower) fn private_name(a: &hir::AdtDef, f: &hir::FieldDef) -> bool {
+    !f.weak && (f.name.starts_with('#') || own_slots(a))
+}
+
 impl Cx<'_> {
     /// Is field `index` of the class `ty` a private one (`#x`), or one of a class of std with internal
     /// slots ([`own_slots`])? No trap answers for it.
     pub(in crate::lower) fn private_field(&self, ty: TyId, index: u32) -> bool {
         match self.raw_kind(self.ph_rep(ty)) {
             TyKind::Adt(d, _) => match self.hir.def(*d) {
-                hir::Def::Adt(a) => (a.fields.get(index as usize))
-                    .is_some_and(|f| !f.weak && (f.name.starts_with('#') || own_slots(a))),
+                hir::Def::Adt(a) => {
+                    (a.fields.get(index as usize)).is_some_and(|f| private_name(a, f))
+                }
                 _ => false,
             },
             _ => false,

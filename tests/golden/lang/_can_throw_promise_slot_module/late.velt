@@ -1,0 +1,8 @@
+import { Load } from "./load";
+
+export class Late implements Load {
+  constructor(readonly f: (n: number) => number) {}
+  load(n: number): Promise<number> {
+    return Promise.resolve(this.f(n));
+  }
+}

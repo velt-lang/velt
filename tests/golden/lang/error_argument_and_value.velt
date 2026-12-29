@@ -1,0 +1,47 @@
+// A type's parameter that was its promise's error and the type of a value too: left out of the promise with
+// the warning, and what is given is the value's type. What is caught is an `Error`, so it goes there as the
+// class it is.
+class IoErr extends Error {
+  code = 5;
+}
+
+type Held<E> = { p: Promise<number, E>; last: E | null; on: (e: E) => void };
+
+async function use<E>(h: Held<E>, last: E): Promise<number> {
+  h.last = last;
+  h.on(last);
+  return await h.p;
+}
+
+async function main() {
+  const io: Held<IoErr> = {
+    p: Promise.reject(new IoErr("io")),
+    last: null,
+    on: (e) => console.log(e.code),
+  };
+  try {
+    await io.p;
+  } catch (e) {
+    io.last = e as IoErr;
+    io.on(e as IoErr);
+  }
+  console.log(io.last?.code);
+  const text: Held<string> = {
+    p: Promise.reject(new IoErr("text")),
+    last: "last",
+    on: (e) => console.log(e.length),
+  };
+  text.on("four");
+  try {
+    await use(text, "three");
+  } catch (e) {
+    console.log(e instanceof IoErr, text.last);
+    try {
+      text.last = e as any;
+    } catch (wrong) {
+      console.log(wrong instanceof TypeError, text.last);
+    }
+  }
+}
+
+main();

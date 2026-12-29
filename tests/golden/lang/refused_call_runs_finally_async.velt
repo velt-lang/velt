@@ -1,0 +1,11 @@
+// As refused_call_runs_finally.velt, after an `await` in an async function (#7066).
+async function f(o: any): Promise<void> {
+  try {
+    await null;
+    o.nope();
+  } finally {
+    console.log("finally");
+  }
+}
+
+await f({});

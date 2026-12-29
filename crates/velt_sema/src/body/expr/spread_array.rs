@@ -494,10 +494,10 @@ impl FnCx<'_, '_> {
             || self.cx.fn_throws_differ(et, elem) == Some(true)
     }
 
-    /// Promises and generators spread into an array of a wider error type convert one by one
-    /// (`Intrinsic::PromiseWiden`, `generator_widen`), as each element pushed would.
+    /// Promises spread into an array of a wider error type convert one by one
+    /// (`Intrinsic::PromiseWiden`), as each element pushed would.
     fn widens_at_run_time(&mut self, et: TyId, elem: TyId) -> bool {
-        self.widens_promise(et, elem) || self.generator_widens(et, elem)
+        self.widens_promise(et, elem)
     }
 
     /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
