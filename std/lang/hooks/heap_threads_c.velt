@@ -1,0 +1,49 @@
+// velt/lang/hooks (internal): the C library's names in a WebAssembly program of several threads. Its
+// `malloc` and the rest are std's heap (heap_spans.velt), so a block may come from either and go
+// back to either, and the library's are never linked. Its copies and fills are.
+
+import { export as cExport } from "velt/ffi/export";
+import { Ptr } from "velt/ffi/ptr";
+import { give, place, ptr, regrow, roomOf, take } from "./heap_spans";
+
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+@cExport("malloc")
+export function cMalloc(size: usize): Ptr<u8> | null {
+  return ptr(take(size === 0 ? 1 : (size as u64)));
+}
+
+@cExport("calloc")
+export function cCalloc(n: usize, size: usize): Ptr<u8> | null {
+  const all = (n as u64) * (size as u64);
+  const p = ptr(take(all === 0 ? 1 : all));
+  if (p !== null) {
+    // SAFETY: the block just taken has `all` bytes at least.
+    unsafe {
+      memset$heap(p, 0, all as usize);
+    }
+  }
+  return p;
+}
+
+@cExport("realloc")
+export function cRealloc(p: Ptr<u8> | null, size: usize): Ptr<u8> | null {
+  const at = Ptr.addressOf(p) as u64;
+  if (at === 0) {
+    return cMalloc(size);
+  }
+  return ptr(regrow(at, roomOf(at), 16, size === 0 ? 1 : (size as u64)));
+}
+
+@cExport("aligned_alloc")
+export function cAlignedAlloc(align: usize, size: usize): Ptr<u8> | null {
+  return ptr(place(size === 0 ? 1 : (size as u64), align as u64));
+}
+
+@cExport("free")
+export function cFree(p: Ptr<u8> | null): void {
+  const at = Ptr.addressOf(p) as u64;
+  if (at !== 0) {
+    give(at);
+  }
+}
