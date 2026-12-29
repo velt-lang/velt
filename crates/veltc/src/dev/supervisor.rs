@@ -38,6 +38,8 @@ use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
 use super::listeners::{Built, Handover, Report};
+use super::local_files::{later, LocalFiles};
+use super::packages::manifest_files;
 use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
@@ -66,6 +68,8 @@ pub struct Supervisor {
     last_restarted: bool,
     /// The manifest's and lockfile's modification times when the last build started.
     manifest_seen: Vec<Option<SystemTime>>,
+    /// The `package.local.velt` files, which are fixed at the start.
+    local: LocalFiles,
     /// When the running version started (how long it ran picks the delay of a restart after a
     /// panic).
     started: Option<Instant>,
@@ -118,6 +122,7 @@ enum Outcome {
 impl Supervisor {
     /// Prepare a session (starts the dev channel server).
     pub fn new(args: DevArgs) -> Result<Supervisor, String> {
+        let local = LocalFiles::hold(args.build.input.as_deref());
         let (tx, reports) = std::sync::mpsc::channel();
         let last_word = LastWord::default();
         let word = last_word.clone();
@@ -135,11 +140,12 @@ impl Supervisor {
         interrupt::install();
         settle_lockfile(&args.build);
         let cache = vpm::Locations::from_env().ok().map(|loc| loc.cache);
-        let watcher = first_watcher(
+        let mut watcher = first_watcher(
             Watcher::default(),
             watched_input(&args).as_deref(),
             cache.as_deref(),
         );
+        watcher.seed_files(local.held().to_vec());
         Ok(Supervisor {
             args,
             watcher,
@@ -150,6 +156,7 @@ impl Supervisor {
             dev_socket,
             reports,
             manifest_seen: vec![],
+            local,
             last_restarted: false,
             started: None,
             quick_panics: 0,
@@ -195,7 +202,8 @@ impl Supervisor {
         };
         let again = std::mem::take(&mut self.unlike);
         self.manifest_seen = manifest_stamps;
-        let manifest = manifest_files(watched_input(&self.args).as_deref());
+        let mut manifest = manifest_files(watched_input(&self.args).as_deref());
+        manifest.extend_from_slice(self.local.held());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
         let ms = since.elapsed().as_millis();
         match outcome {
@@ -343,6 +351,7 @@ impl Supervisor {
     fn manifest_stamps(&self) -> Vec<Option<SystemTime>> {
         manifest_files(watched_input(&self.args).as_deref())
             .iter()
+            .chain(self.local.held())
             .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
             .collect()
     }
@@ -531,6 +540,9 @@ impl Supervisor {
                 self.quick_panics = 0;
                 self.answers.saved();
                 return Wake::Changed(since);
+            }
+            for file in self.local.appeared() {
+                crate::style::line(format_args!("velt dev: {}", later(&file)));
             }
             if self.is_told() {
                 return Wake::Changed(Instant::now());
@@ -778,21 +790,6 @@ fn program_dirs(input: Option<&Path>) -> Vec<PathBuf> {
         dirs.push(root);
     }
     dirs
-}
-
-/// The package manifest and lockfile, when the program is in a package.
-fn manifest_files(input: Option<&Path>) -> Vec<PathBuf> {
-    let start = input
-        .and_then(Path::parent)
-        .filter(|d| !d.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    match vpm::manifest::find_package_root(&start) {
-        Some(root) => vec![
-            root.join(vpm::manifest::MANIFEST_FILE),
-            root.join(vpm::lockfile::LOCK_FILE),
-        ],
-        None => vec![],
-    }
 }
 
 #[cfg(test)]

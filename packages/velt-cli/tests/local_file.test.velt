@@ -1,0 +1,175 @@
+// `package.local.velt` in the commands: an app beside a workspace takes its packages from there on this
+// machine, and what is committed builds as before.
+
+import { rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { Sandbox } from "./support/sandbox";
+
+function manifest(name: string, version: string, fields: string = ""): string {
+  return `export const pkg: Package = { name: "${name}", version: "${version}", ${fields} };\n`;
+}
+
+/** Writes the library `name` in `at`, which says `said`. */
+function library(s: Sandbox, at: string, name: string, version: string, said: string): void {
+  s.write(`${at}/package.velt`, manifest(name, version));
+  s.write(`${at}/src/lib.velt`, `export const said: string = "${said}";\n`);
+}
+
+function local(s: Sandbox, at: string, fields: string): void {
+  s.write(`${at}package.local.velt`, `export const local: LocalPackage = { ${fields} };\n`);
+}
+
+/** The program `app`, which says what `ui` and its own `MODE` are, with `ui` 1.0.0 from the registry. */
+async function desk(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  library(s, "published", "ui", "1.0.0", "ui of the registry");
+  await s.ok("published", ["publish"]);
+  library(s, "desk/ui", "ui", "1.1.0", "ui of the desk");
+  s.write(
+    "app/package.velt",
+    manifest("app", "0.1.0", `dependencies: { ui: "1" }, define: { MODE: "\\"plain\\"" }`),
+  );
+  s.write(
+    "app/src/main.velt",
+    `import { said } from "ui";\n\ndeclare const MODE: string;\n\nconsole.log(said, MODE);\n`,
+  );
+  return s;
+}
+
+const UI = `dependencies: { ui: { path: "../desk/ui" } }`;
+
+describe("package.local.velt", () => {
+  it("counts while it is there, and says so", async () => {
+    const s = await desk();
+    expect(await s.out("app", ["run"])).toBe("ui of the registry plain\n");
+    const lock = s.read("app/velt.lock.json");
+
+    // A build that was up to date sees it appear, change and go.
+    local(s, "app/", UI);
+    const first = await s.run("app", ["run"]);
+    expect(first.out).toBe("ui of the desk plain\n");
+    expect(first.err).toContain("note: package.local.velt: dependencies.ui");
+    local(s, "app/", `${UI}, define: { MODE: "\\"mine\\"" }`);
+    expect(await s.out("app", ["run"])).toBe("ui of the desk mine\n");
+    expect((await s.run("app", ["run"])).err).toContain("dependencies.ui, define.MODE");
+    expect(s.read("app/velt.lock.json")).toBe(lock);
+
+    // Without it for one command.
+    const none = await s.run("app", ["run", "--local", "none"]);
+    expect(none.out).toBe("ui of the registry plain\n");
+    expect(none.err).not.toContain("package.local.velt");
+    const locked = await s.run("app", ["run", "--locked"]);
+    expect(locked.out).toBe("ui of the registry plain\n");
+    expect(locked.err).toContain("package.local.velt left out: --locked builds what is committed");
+    expect(await s.out("app", ["run"])).toBe("ui of the desk mine\n");
+    expect((await s.run("app", ["build", "--release", "--backend", "cranelift"])).err).toContain(
+      "warning: this release build has what package.local.velt says",
+    );
+
+    rmSync(s.path("app/package.local.velt"));
+    const last = await s.run("app", ["run"]);
+    expect(last.out).toBe("ui of the registry plain\n");
+    expect(last.err).not.toContain("package.local.velt");
+  });
+
+  it("may be another file, or in a folder above", async () => {
+    const s = await desk();
+    local(s, "", `dependencies: { ui: { path: "desk/ui" } }`);
+    const above = await s.run("app", ["run"]);
+    expect(above.out).toBe("ui of the desk plain\n");
+    expect(above.err).toContain(`note: ${s.path("package.local.velt")}: dependencies.ui`);
+    local(s, "app/other/", `define: { MODE: "\\"other\\"" }`);
+    expect(await s.out("app", ["run", "--local", "other/package.local.velt"])).toBe(
+      "ui of the registry other\n",
+    );
+    expect(await s.fails("app", ["run", "--local", "gone"])).toContain("there is no file `gone`");
+  });
+
+  it("is in what `velt manifest --json` says", async () => {
+    const s = await desk();
+    local(s, "app/", UI);
+    type View = {
+      dependencies: Record<string, string>;
+      local: {
+        files: string[];
+        places: string[];
+        manifest: { dependencies: Record<string, { path: string }> };
+      };
+    };
+    const json = JSON.parse<View>(await s.out("app", ["manifest", "--json"]));
+    expect(json.dependencies.ui).toBe("1");
+    expect(json.local.manifest.dependencies.ui.path).toBe(s.path("desk/ui"));
+    expect(json.local.files).toEqual([s.path("app/package.local.velt")]);
+    expect(json.local.places).toContain(s.path("package.local.velt"));
+    expect(s.has("app/target")).toBe(false);
+    const none = await s.out("app", ["manifest", "--json", "--local", "none"]);
+    expect(none).toContain(`"files": []`);
+    expect(none).not.toContain(s.path("desk/ui"));
+  });
+
+  it("leaves a refused install without what it says", async () => {
+    const s = await desk();
+    await s.ok("app", ["install"]);
+    local(s, "app/", `dependencies: { ui: { path: "../nowhere" } }`);
+    expect(await s.fails("app", ["run"])).toContain("nowhere");
+    rmSync(s.path("app/package.local.velt"));
+    expect(await s.out("app", ["run"])).toBe("ui of the registry plain\n");
+    local(s, "app/", `version: "2.0.0"`);
+    const error = await s.fails("app", ["check"]);
+    expect(error).toContain("package.local.velt");
+    expect(error).toContain("`version` is package.velt's to say");
+  });
+
+  it("isn't what `velt add`, `update` and `publish` are about", async () => {
+    const s = await desk();
+    await s.ok("app", ["install"]);
+    const lock = s.read("app/velt.lock.json");
+    local(s, "app/", UI);
+    const added = await s.ok("app", ["add", "ui@1.0.0"]);
+    expect(added).toContain("note: package.local.velt still takes `ui` from");
+    expect(s.read("app/velt.lock.json")).toBe(lock);
+    expect(await s.ok("app", ["update"])).toContain(
+      "note: package.local.velt left out: `velt update` is about what is committed",
+    );
+    expect(await s.fails("app", ["publish"])).toContain("package.local.velt` is in force here");
+  });
+
+  it("stops `velt publish` also where a package further down comes from it", async () => {
+    const s = await desk();
+    s.write("mid/package.velt", manifest("mid", "1.0.0", `dependencies: { ui: "1" }`));
+    s.write("mid/src/lib.velt", `export { said } from "ui";\n`);
+    await s.ok("mid", ["publish"]);
+    s.write("top/package.velt", manifest("top", "1.0.0", `dependencies: { mid: "1" }`));
+    s.write("top/src/lib.velt", `export { said } from "mid";\n`);
+    local(s, "", `dependencies: { ui: { path: "desk/ui" } }`);
+    // Before there is a lock it isn't known.
+    expect(await s.fails("top", ["publish"])).toContain("package.local.velt` is in force here");
+    await s.ok("top", ["install", "--local", "none"]);
+    expect(await s.fails("top", ["publish"])).toContain("package.local.velt` is in force here");
+    // What doesn't use it goes out.
+    local(s, "", `dependencies: { other: { path: "desk/ui" } }`);
+    expect(await s.ok("top", ["publish"])).toContain("Published `top`");
+  });
+
+  it("stops `velt publish --workspace` before the first member goes out", async () => {
+    const s = await desk();
+    s.write(
+      "repo/velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["core", "card"] };\n`,
+    );
+    library(s, "repo/core", "core", "0.1.0", "core");
+    s.write(
+      "repo/card/package.velt",
+      manifest("card", "0.1.0", `dependencies: { core: "workspace", ui: "1" }`),
+    );
+    s.write("repo/card/src/lib.velt", `export { said } from "ui";\n`);
+    await s.ok("repo", ["install"]);
+    local(s, "repo/", `dependencies: { ui: { path: "../desk/ui" } }`);
+    const refused = await s.fails("repo", ["publish", "--workspace"]);
+    expect(refused).toContain("package.local.velt` is in force here");
+    expect(refused).not.toContain("Published");
+    expect(s.has("home/registry/core/index.json")).toBe(false);
+    // The member it doesn't change isn't held up.
+    expect(await s.ok("repo", ["publish", "-p", "core"])).toContain("Published `core`");
+  });
+});
