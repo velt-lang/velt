@@ -532,6 +532,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "push_scope(ScopeKind::Uncaught)",
         Ends("glue, which has nobody to throw to"),
     ),
+    (
+        "shape/glue.rs",
+        "shape_any_try",
+        ".throw_type_error_text(",
+        OF_ANY,
+    ),
 ];
 
 /// Every `.rs` file under `dir`, with its path relative to `root`.

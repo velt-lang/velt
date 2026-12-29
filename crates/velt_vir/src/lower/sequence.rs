@@ -412,7 +412,7 @@ impl FnLower<'_, '_> {
             }
             K::Index { base, index, .. } => {
                 let bt = self.sub(base.ty);
-                self.cx.array_view(bt)
+                self.may_view(bt)
                     || self.reads_proxy_or_view(base)
                     || self.reads_proxy_or_view(index)
             }

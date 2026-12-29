@@ -1,7 +1,7 @@
 //! A read of an array brings a view's element up to date (std's `arrayViewSyncAt`), which runs a
-//! proxy's trap where the original is one. It may throw at the types whose arrays may be views of a
-//! proxy, as the read itself (lower/can_throw/array_views.rs), and not at every type of a program
-//! where some accessor throws.
+//! proxy's trap where the original is one, and fails where the element isn't of the view's type. It may
+//! throw at the types whose arrays may be views, as the read itself (lower/can_throw/array_views.rs),
+//! and not at every type of a program where some accessor throws.
 
 use super::*;
 use crate::lower::ignoring_errors_of;
@@ -37,11 +37,15 @@ fn throws(src: &str, of: &str) -> bool {
     f.params.len() > 2
 }
 
+/// An element that isn't a number goes on as an error from where it is read, with no proxy too; no pass is
+/// spent to find that out.
 #[test]
-fn a_view_is_read_without_an_error_where_no_proxy_is() {
+fn a_view_is_read_with_an_error_where_no_proxy_is() {
     let src = SRC.replace("PROXY", "");
-    assert!(!throws(&src, "f32"));
-    assert!(!throws(&src, "string"));
+    assert!(throws(&src, "f32"));
+    assert!(throws(&src, "string"));
+    let (_, passes) = ignoring_errors_of("no function", || lower_src(&src));
+    assert_eq!(passes, 0);
 }
 
 #[test]
@@ -53,10 +57,10 @@ fn a_view_that_may_be_a_proxys_throws() {
     assert_eq!(passes, 0);
 }
 
-/// A view's helper can't hand an error on: it stands in where its hook throws nothing for the element's
-/// type, however many errors all functions share and whatever a proxy that is no list throws.
+/// A view's helper can't hand an error on: it stands in only where none goes on, never for a read of the
+/// program's, whatever a proxy that is no list throws.
 #[test]
-fn the_helper_of_a_view_goes_by_its_element() {
+fn a_read_whose_error_goes_on_uses_no_helper() {
     let nums = |proxy: &str| {
         let v = lower_src(&SRC.replace("PROXY", proxy));
         let f = v.funcs.iter().find(|f| f.symbol.ends_with("_V4nums"));
@@ -69,8 +73,7 @@ fn the_helper_of_a_view_goes_by_its_element() {
     let object = "const o: any = new Proxy({ a: 1 }, { get(o: any, k: any): any { throw new RangeError(\"trap\"); } });
 try { console.log(o.a); } catch (e) { console.log((e as Error).message); }
 ";
-    assert!(nums("") > 0);
-    assert_eq!(nums(object), nums(""));
-    // (One of a list may be behind a list of numbers too.)
-    assert_eq!(nums(PROXY), 0);
+    for proxy in ["", object, PROXY] {
+        assert_eq!(nums(proxy), 0, "{proxy}");
+    }
 }

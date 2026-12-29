@@ -182,7 +182,7 @@ impl FnLower<'_, '_> {
         given: Option<Operand>,
         reach: Reach,
     ) -> (Place, Option<Operand>) {
-        if !self.cx.array_view(t) {
+        if !self.may_view(t) {
             return (self.content(arr, t), given);
         }
         let i = match given {
@@ -207,7 +207,7 @@ impl FnLower<'_, '_> {
         reach: Reach,
         span: velt_common::Span,
     ) -> Place {
-        let given = match self.cx.array_view(t) {
+        let given = match self.may_view(t) {
             true => Some(given.unwrap_or_else(|| self.expr(index))),
             false => given,
         };
@@ -243,7 +243,7 @@ impl FnLower<'_, '_> {
         reach: Reach,
         at_len: Option<vir::BlockId>,
     ) -> Option<Place> {
-        if !self.cx.array_view(t) {
+        if !self.may_view(t) {
             return None;
         }
         let i = match given {

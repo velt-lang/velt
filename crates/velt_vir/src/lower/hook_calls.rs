@@ -250,7 +250,7 @@ impl<R> Val<R> {
 
 /// The function a hook call goes to: one instance per shape with its dictionary when the hook is
 /// shared in this pass (shape/), else the instance of these type arguments. [`Call::emit_std`]
-/// and [`Call::emit_fault`] always call the latter, so a hook they emit stays per type.
+/// chooses alike; [`Call::emit_fault`] always calls the latter, so a hook it emits stays per type.
 /// A prebuilt hook's declared function (`Call::declared`) is called as an extern.
 enum Target {
     Func(FuncId, Option<StaticId>),

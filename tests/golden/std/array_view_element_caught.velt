@@ -1,0 +1,124 @@
+// check: no leaks
+// An element of an `any`'s array that isn't of the type the array is viewed as: the `TypeError` (Velt's
+// own check, Node has none) reaches the `catch` its function is called in, wherever it is read, with no
+// `Proxy` in the program (#7937).
+const mixed: any = [1, "two", 3];
+const xs = mixed as number[];
+const rows: any = [[1, 2], ["a"], 5];
+const table = rows as number[][];
+const pair: any = [1, "b"];
+
+interface Item {
+  id: number;
+  tags: string[];
+}
+const parsed: any = JSON.parse('[{"id":1,"tags":["x"]},{"id":"no","tags":[]},7]');
+const items = parsed as Item[];
+
+function at(ys: number[], i: number): number {
+  return ys[i];
+}
+
+function firstOf<T>(ys: T[], from: number): T {
+  for (let i = from; i < ys.length; i++) {
+    return ys[i];
+  }
+  throw new RangeError("empty");
+}
+
+function total(ys: number[]): number {
+  let n = 0;
+  for (const y of ys) {
+    n += y;
+  }
+  return n;
+}
+
+function* each(ys: number[]) {
+  for (const y of ys) {
+    yield y;
+  }
+}
+
+async function later(ys: number[]): Promise<number> {
+  return ys[1];
+}
+
+function tell(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError);
+  }
+}
+
+tell("here", () => console.log(xs[1]));
+tell("function", () => console.log(at(xs, 1)));
+tell("fine", () => console.log(at(xs, 0), at(xs, 2), xs.length));
+tell("generic", () => console.log(firstOf(xs, 1)));
+tell("for of", () => console.log(total(xs)));
+tell("generator", () => {
+  for (const y of each(xs)) {
+    console.log("got", y);
+  }
+});
+tell("spread", () => console.log([...xs].length));
+tell("map", () => console.log(xs.map((x) => x + 1).length));
+tell("reduce", () => console.log(xs.reduce((a, b) => a + b, 0)));
+tell("indexOf", () => console.log(xs.indexOf(3)));
+tell("slice", () => console.log(xs.slice(1).length));
+tell("join", () => console.log(xs.join()));
+tell("json", () => console.log(JSON.stringify(xs)));
+tell("destructured", () => {
+  const [, b] = xs;
+  console.log(b);
+});
+tell("sort", () => {
+  xs.sort((a, b) => a - b);
+});
+tell("nested", () => console.log(total(table[0]), table[1][0]));
+tell("no array", () => console.log(table[2].length));
+tell("tuple", () => {
+  const p = pair as [number, number];
+  console.log(p[1]);
+});
+tell("object", () => console.log(items[0].id, items[1].id));
+tell("no object", () => console.log(items[2].id));
+later(xs)
+  .then((n) => console.log("later", n))
+  .catch((e) => console.log("later", e instanceof TypeError));
+
+// Elements that are objects of a class.
+class Table {
+  name: string = "t";
+}
+const shelf: any = [new Table(), 5, new Table()];
+const tables = shelf as Table[];
+function nameAt(ts: Table[], i: number): string {
+  return ts[i].name;
+}
+tell("class", () => console.log(nameAt(tables, 0), nameAt(tables, 1)));
+tell("class here", () => console.log(tables[1].name));
+tell("class for of", () => {
+  for (const t of tables) {
+    console.log("got", t.name);
+  }
+});
+
+// Texts, lists and options: each type's own, read by a function of its own.
+const texts = (["x", 1] as any) as string[];
+const maybes = (["x", {}] as any) as (string | null)[];
+const lists = ([[1], 1] as any) as number[][];
+function textAt(ts: string[], i: number): string {
+  return ts[i];
+}
+function maybeAt(ts: (string | null)[], i: number): string | null {
+  return ts[i];
+}
+function listAt(ts: number[][], i: number): number {
+  return ts[i].length;
+}
+tell("texts", () => console.log(textAt(texts, 0), textAt(texts, 1)));
+tell("options", () => console.log(maybeAt(maybes, 0), maybeAt(maybes, 1)));
+tell("lists", () => console.log(listAt(lists, 0), listAt(lists, 1)));

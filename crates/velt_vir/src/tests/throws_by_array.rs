@@ -1,6 +1,6 @@
-//! A generic function over a `T[]` throws what a proxy's trap does only for the arrays that may be
-//! views of a proxy (lower/can_throw/ `Source::Viewed`): one of `bool[]` returns its result plainly
-//! in a program whose `f64[]`s may be.
+//! A generic function over a `T[]` throws what an operation on a view may (a trap, an element of another
+//! type, a refused write) only for the arrays that may be views (lower/can_throw/ `Source::Viewed`): one
+//! of `bool[]` returns its result plainly in a program whose `f64[]`s may be.
 
 use super::*;
 
@@ -79,7 +79,7 @@ fn a_program_without_a_view_pays_nothing_for_its_arrays() {
     }
 }
 
-/// With a view of one array type that a proxy may be behind, what reads an array of that type may throw,
+/// With a view of one array type, what reads an array of that type may throw,
 /// and nothing else does.
 #[test]
 fn a_view_of_one_type_is_none_of_another() {
@@ -94,12 +94,18 @@ fn a_view_of_one_type_is_none_of_another() {
     assert_eq!(with("place", "[1.5]) as f32[]"), [true, false, false]);
 }
 
-/// Without a proxy a view runs no trap, whatever else throws in the program.
+/// Without a proxy a view may still hold an element of another type or a frozen array: what uses arrays
+/// of its type may throw, and nothing else does.
 #[test]
-fn a_view_without_a_proxy_throws_nothing() {
-    let v = lower_src(&TABLES.replace("VIEW", "w.names = some([\"b\"]) as string[];"));
-    for name in ["put", "at", "nameLength"] {
-        assert!(!method_throws(&v, name), "{name}");
+fn a_view_without_a_proxy_throws_for_its_type_alone() {
+    for (view, throws) in [
+        ("w.names = some([\"b\"]) as string[];", [false, false, true]),
+        ("w.state = some([1.5]) as number[];", [true, true, false]),
+        ("w.place = some([1.5]) as f32[];", [true, false, false]),
+    ] {
+        let v = lower_src(&TABLES.replace("VIEW", view));
+        let found = ["put", "at", "nameLength"].map(|name| method_throws(&v, name));
+        assert_eq!(found, throws, "{view}");
     }
 }
 
@@ -244,8 +250,7 @@ fn what_an_any_runs_is_no_callback_of_the_program() {
 #[test]
 fn a_sort_and_a_record_throw_for_their_own_types() {
     for (view, throws) in [
-        // (A getter is no part of an array: a view without a proxy behind it runs nothing.)
-        ("w.least(some([2, 1]) as number[]);", ""),
+        ("w.least(some([2, 1]) as number[]);", "least"),
         (
             "w.counts = some({ a: 1 }) as Record<string, number>;",
             "count",
@@ -307,24 +312,26 @@ w.stones = raw([new Stone(1)]) as Stone[];
 try { console.log(w.point(1), w.stone(1), w.row(1), w.maybe(1), w.stones.length); boom(\"2\"); } catch { console.log(\"caught\"); }
 ";
     const PROXY: &str = "new Proxy(xs, { get(o: any, k: any): any { boom(k); return o[k]; } })";
-    for (made, thrower) in [(PROXY, "stone"), ("xs", "")] {
+    for made in [PROXY, "xs"] {
         let v = lower_src(&LISTS.replace("MADE", made));
         for name in ["point", "stone", "row", "maybe"] {
-            assert_eq!(method_throws(&v, name), name == thrower, "{name}, {made}");
+            assert_eq!(method_throws(&v, name), name == "stone", "{name}, {made}");
         }
     }
 }
 
-/// A list of numbers may be a view that runs a trap only where the program makes a proxy of what may be a
-/// list: told by what makes the target, not by its type. One of objects may hold any proxy.
+/// Whatever the program makes proxies of, a list throws where one of its type may be a view, and one of
+/// a type no `any` is converted to doesn't.
 #[test]
-fn a_list_of_numbers_goes_by_what_the_proxies_are_of() {
+fn a_list_goes_by_its_views_whatever_the_proxies_are_of() {
     const TARGETS: &str = "class Props { n = 1; }
 interface Sized { length: number }
 class Point { constructor(public x: number) {} }
 class World {
   counts: u32[] = [];
   points: Point[] = [];
+  flags: bool[] = [];
+  flag(x: number): number { this.flags.push(x > 0); return x; }
   count(x: number): number { this.counts.push(x as u32); return x; }
   point(x: number): number { this.points.push(new Point(x)); return x; }
 }
@@ -335,7 +342,7 @@ MAKER
 const w = new World();
 w.counts = some([1, 2]) as u32[];
 w.points = some([new Point(1)]) as Point[];
-try { console.log(w.count(1), w.point(1), String(made().a)); boom(\"2\"); } catch { console.log(\"caught\"); }
+try { console.log(w.count(1), w.point(1), w.flag(1), String(made().a)); boom(\"2\"); } catch { console.log(\"caught\"); }
 ";
     const HANDLER: &str = "{ get(o: any, k: any): any { boom(k); return 1; } }";
     let given = |before: &str, target: &str| {
@@ -361,11 +368,10 @@ try { console.log(w.count(1), w.point(1), String(made().a)); boom(\"2\"); } catc
         format!("function of(...t: any[]): any {{ return new Proxy(t, {HANDLER}); }} function made(): any {{ return of(1); }}"),
         format!("function made(): any {{ const h: any = {HANDLER}; const l: any = [1]; return new Proxy(l, h); }}"),
     ];
-    for (makers, counts) in [(&objects[..], false), (&lists[..], true)] {
-        for maker in makers {
-            let v = lower_src(&TARGETS.replace("MAKER", maker));
-            assert_eq!(method_throws(&v, "count"), counts, "{maker}");
-            assert!(method_throws(&v, "point"), "{maker}");
+    for maker in objects.iter().chain(&lists) {
+        let v = lower_src(&TARGETS.replace("MAKER", maker));
+        for (name, throws) in [("count", true), ("point", true), ("flag", false)] {
+            assert_eq!(method_throws(&v, name), throws, "{name}, {maker}");
         }
     }
 }

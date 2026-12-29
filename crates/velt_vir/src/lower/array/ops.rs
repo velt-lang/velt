@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
         }
         // `const n = xs.push(x)`: the length after the push, of the array pushed to.
         let len = i == I::ArrayPush && !self.cx.is_unit(ty);
-        if !caller && self.cx.array_view(aty) {
+        if !caller && self.may_view(aty) {
             // The `undefined` box of an unset field (undefined_array.rs), before any sync.
             self.undefined_view_op(i, &arr, aty);
             // Each operation on a view syncs and writes back what it needs (array_view_ops.rs).
@@ -394,7 +394,7 @@ impl FnLower<'_, '_> {
         let [(a, ta), (i, ti), (b, tb), (j, tj)] = <[_; 4]>::try_from(ops).expect("four indices");
         let pa = self.elem_place_checked(arr, aty, a, ta);
         let pb = self.elem_place_checked(arr, aty, b, tb);
-        let view = self.cx.array_view(inner);
+        let view = self.may_view(inner);
         let (ui, uj) = (
             self.view_index(i.clone(), ti),
             self.view_index(j.clone(), tj),
