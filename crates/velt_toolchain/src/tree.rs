@@ -3,6 +3,10 @@
 //! process id is given out again once its process is gone.
 
 use std::process::Child;
+use std::time::Duration;
+
+/// How long all below a child is looked for: one that can't be stopped (another user's) may start others for good.
+const LOOKS: Duration = Duration::from_secs(5);
 
 /// What ends a child and all below it. Made right after the child was started.
 pub(crate) struct Tree {
@@ -23,11 +27,17 @@ impl Tree {
     /// Kills `child`, which this was made for and which hasn't been waited for, and all below it, and
     /// waits for its end.
     pub(crate) fn kill(&self, child: &mut Child) {
+        self.kill_within(child, LOOKS);
+    }
+
+    fn kill_within(&self, child: &mut Child, looks: Duration) {
+        #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+        let _ = looks;
         #[cfg(target_os = "linux")]
-        below::kill(child.id());
+        below::kill(child.id(), looks);
         #[cfg(target_vendor = "apple")]
         {
-            let _killed = below::kill(child.id());
+            let _killed = below::kill(child.id(), looks);
             #[cfg(test)]
             tests::KILLED.set(format!("{_killed:?}"));
         }
@@ -85,41 +95,62 @@ mod below {
     /// program, say.
     const STOPS: Duration = Duration::from_secs(1);
 
-    /// Kills all below `top`, a child that hasn't been waited for. Each is stopped before it is asked for
-    /// its own: a process that runs could start another that nobody sees, or wait for one, whose id is
-    /// another's then. `top` is left stopped.
-    pub(super) fn kill(top: u32) {
-        let Ok(top) = pid_t::try_from(top) else {
-            return;
-        };
+    /// One that is stopped, and when it started: with its process id that tells it from a later one.
+    pub(super) struct One {
+        pub(super) pid: pid_t,
+        born: Option<u64>,
+    }
+
+    /// Kills all below `top`, a child that hasn't been waited for and is left stopped. They are looked for
+    /// `looks` long at most.
+    pub(super) fn kill(top: u32, looks: Duration) {
+        if let Ok(top) = pid_t::try_from(top) {
+            end(&stop_all(top, looks));
+        }
+    }
+
+    /// Stops `top` and all below it. Each is stopped before it is asked for its own: a process that runs
+    /// could start another that nobody sees, or wait for one, whose id is another's then.
+    pub(super) fn stop_all(top: pid_t, looks: Duration) -> Vec<One> {
+        let since = Instant::now();
+        let born_top = born(top);
         stop(top);
-        // Each with its parent, from the top down.
-        let mut all = vec![(top, 0)];
+        // From the top down.
+        let mut all = vec![One {
+            pid: top,
+            born: born_top,
+        }];
         let mut known = 0;
         // Until a look finds none that is new: one that was in the kernel when it was stopped comes out
         // with the child it was starting.
-        while known != all.len() {
+        while known != all.len() && since.elapsed() < looks {
             known = all.len();
             let mut next = 0;
-            while let Some(&(of, _)) = all.get(next) {
+            while let Some(of) = all.get(next).map(|one| one.pid) {
                 next += 1;
                 for pid in children(of) {
-                    if all.iter().any(|&(p, _)| p == pid) || parent(pid) != Some(of) {
+                    let born_at = born(pid);
+                    if all.iter().any(|one| one.pid == pid) || parent(pid) != Some(of) {
                         continue;
                     }
                     stop(pid);
-                    if parent(pid) == Some(of) {
-                        all.push((pid, of));
+                    if born_at.is_some() && born(pid) == born_at {
+                        all.push(One { pid, born: born_at });
                     } else {
-                        // Its parent waited for it all the same, or the system did (`SIGCHLD` ignored).
+                        // It ended meanwhile, and another has its id.
                         signal(pid, libc::SIGCONT);
                     }
                 }
             }
         }
-        for &(pid, of) in all[1..].iter().rev() {
-            if parent(pid) == Some(of) {
-                signal(pid, libc::SIGKILL);
+        all
+    }
+
+    /// Kills all but the first of `all`, from the last up, each if it is still the one that was stopped.
+    pub(super) fn end(all: &[One]) {
+        for one in all[1..].iter().rev() {
+            if born(one.pid) == one.born {
+                signal(one.pid, libc::SIGKILL);
             }
         }
     }
@@ -160,6 +191,12 @@ mod below {
     fn parent(pid: pid_t) -> Option<pid_t> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         field(&stat, 1)?.parse().ok()
+    }
+
+    /// When `pid` started, in the system's ticks.
+    fn born(pid: pid_t) -> Option<u64> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        field(&stat, 19)?.parse().ok()
     }
 
     /// Field `n` of a `stat` file after the name: the state, the parent, …
@@ -230,6 +267,13 @@ mod below {
             unsafe { libc::kill(self.pid, signal) };
         }
 
+        /// Stops it if it is still there.
+        fn stop(&self) {
+            if unique(self.pid).is_some_and(|p| p.id == self.id) {
+                self.signal(libc::SIGSTOP);
+            }
+        }
+
         /// Kills it if it is still there: whether it was.
         fn end(&mut self) -> bool {
             let Some(p) = unique(self.pid).filter(|p| p.id == self.id) else {
@@ -253,8 +297,9 @@ mod below {
         }
     }
 
-    /// Kills `top`, a child that hasn't been waited for, and all below it: those it killed.
-    pub(super) fn kill(top: u32) -> Vec<One> {
+    /// Kills `top`, a child that hasn't been waited for, and all below it, looked for twice `looks` at
+    /// most: those it killed.
+    pub(super) fn kill(top: u32, looks: Duration) -> Vec<One> {
         let mut all: Vec<One> = vec![];
         let Ok(top) = pid_t::try_from(top) else {
             return all;
@@ -263,12 +308,12 @@ mod below {
             return all;
         };
         let first = One::new(top, &first);
-        first.signal(libc::SIGSTOP);
+        first.stop();
         all.push(first);
-        find(&mut all, |all, new| {
-            all[new..].iter().for_each(|one| one.signal(libc::SIGSTOP));
+        find(&mut all, looks, |all, new| {
+            all[new..].iter().for_each(One::stop)
         });
-        find(&mut all, |all, _| {
+        find(&mut all, looks, |all, _| {
             let since = Instant::now();
             let mut there = || {
                 all.iter_mut()
@@ -284,11 +329,12 @@ mod below {
 
     /// Adds to `all` what those in it started, until two looks in a row find none. Before each look, `then`
     /// does what is to be done to them; those from the number it is given on are new.
-    fn find(all: &mut Vec<One>, then: impl Fn(&mut [One], usize)) {
+    fn find(all: &mut Vec<One>, looks: Duration, then: impl Fn(&mut [One], usize)) {
         let mut nothing: Option<Instant> = None;
         let mut quiet = 0;
         let mut new = all.len();
-        while quiet < 2 {
+        let since = Instant::now();
+        while quiet < 2 && since.elapsed() < looks {
             then(all, new);
             new = all.len();
             let mut silent = false;
@@ -455,6 +501,48 @@ mod tests {
         for _ in 0..20 {
             all_end(Command::new("sh").args(["-c", &script]));
         }
+    }
+
+    /// Where the time for the looks is over, the first ends all the same, and none is left stopped: the
+    /// sleep goes on to its end.
+    #[cfg(unix)]
+    #[test]
+    fn the_looks_have_an_end() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 3 & echo up; wait"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(out.next().unwrap().unwrap(), "up");
+        Tree::of(&child).kill_within(&mut child, Duration::ZERO);
+        assert!(child.try_wait().unwrap().is_some());
+        let (tell, closed) = channel();
+        std::thread::spawn(move || tell.send(out.count()));
+        assert_eq!(closed.recv_timeout(GUARD), Ok(0), "it is stopped");
+    }
+
+    /// One whose parent somebody else ends between the stop and the kill ends too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn one_whose_parent_is_gone_ends() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sh -c 'sleep 100 & echo up; wait' & wait"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(out.next().unwrap().unwrap(), "up");
+        let all = super::below::stop_all(child.id().try_into().unwrap(), super::LOOKS);
+        assert_eq!(all.len(), 3);
+        super::below::signal(all[1].pid, libc::SIGKILL);
+        std::thread::sleep(Duration::from_millis(50));
+        super::below::end(&all);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let (tell, closed) = channel();
+        std::thread::spawn(move || tell.send(out.count()));
+        assert_eq!(closed.recv_timeout(GUARD), Ok(0), "it lives on");
     }
 
     /// Once `stop` is back, the processes below stay the ones they are: none is started, and none is
