@@ -309,6 +309,9 @@ pub struct Program {
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    /// Those of `any_call_names` whose member an argument of the call may replace, or that a getter or a
+    /// proxy's trap gives: such a call reads the member before its arguments. Sorted.
+    pub read_first: Vec<String>,
     pub std_noted: Vec<String>, // Additive: the `stdUsed` names live code notes, sorted (velt_vir `starter.rs`).
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
