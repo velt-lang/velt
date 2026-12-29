@@ -1,0 +1,17 @@
+// The class of a value compared in a generic function, which also gives it back.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+function same<T>(a: T, b: T): T | null {
+  return a === b ? a : null;
+}
+const k: any = same<any>(o.constructor, new Shape(2 as number).constructor);
+console.log(k.made, k.twice([1, 2]));
