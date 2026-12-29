@@ -191,6 +191,21 @@ fn a_first_build_starts_from_what_the_package_shares() {
     assert_eq!(machine.run("damaged.velt", FIRST), (cold, passes));
 }
 
+/// What another folder's program of the same name and place left is no start where it doesn't use the
+/// package: the package's own start has what it lacks.
+#[test]
+fn a_program_of_the_name_without_the_package_is_no_start_before_the_package_s() {
+    let machine = Machine::new();
+    machine.warm();
+    let old = machine.dir.path().join("old");
+    write(&old.join("package.velt"), &package("app", ""));
+    write(&old.join("src/first.velt"), APART);
+    let file = old.join("src/first.velt");
+    let out = machine.velt(&["run", file.to_str().unwrap()]);
+    assert!(passes(&out) >= 2, "it has nothing to start from");
+    assert_eq!(machine.run("first.velt", FIRST), ("2 2\n".into(), 1));
+}
+
 /// A start would lack what a program uses of the package beyond its main module: such a program is
 /// built from nothing.
 #[test]

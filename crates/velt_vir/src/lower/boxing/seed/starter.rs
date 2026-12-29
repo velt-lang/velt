@@ -127,6 +127,15 @@ impl CountedSeed {
         Some(seed)
     }
 
+    /// The start for `program` that the same program of another checkout left (`text`), which may be of
+    /// another version. `None` when it names a part of std `program` doesn't use.
+    pub fn from_checkout(text: &str, program: &hir::Program) -> Option<CountedSeed> {
+        let mut seed = CountedSeed::starter_from_text(text)?;
+        // No check says whether `program` has use for these.
+        seed.any_call_keys.retain(|key| !is_lowerings(key));
+        seed.names_no_more(program).then_some(seed)
+    }
+
     /// Does it name no part of std that `program` doesn't use (`stdUsed`)? The code of one it names is asked
     /// for: that of std a check left out (TLS), or of a module that wasn't loaded (the names of time zones,
     /// for a `Date` in an `any`). No program starts from one that does, whatever it was asked to start from.

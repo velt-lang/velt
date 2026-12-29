@@ -11,7 +11,12 @@
 //! it.) `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a build from nothing at any time, and
 //! `--release` always is one.
 //!
-//! A program that has no entry to start from starts from what others count that use a package it uses,
+//! An entry is kept under the path of the program's file. A package's program has another under the
+//! package's name and the file's place in it ([`place_in_package`]): a fresh checkout, or a worktree, starts
+//! from what any other one left last. That counts as a build from nothing too, as the next paragraph has it.
+//! One that lacks what a package's starter has gives way to it.
+//!
+//! A program that has neither to start from starts from what others count that use a package it uses,
 //! where there is such a starter: `velt cache warm-packages` leaves two for a package ([`leave_starter`],
 //! [`Start`], velt_vir `lower/boxing/seed/starter.rs`), of the programs the compiler makes up from what the
 //! package exports. That counts as a build from
@@ -47,6 +52,16 @@ pub(crate) const COUNTED_START: &str = "VELT_COUNTED_START";
 const MOST_BUILDS: u32 = 50;
 /// In percent of what the last build from nothing counted.
 const MOST_GROWTH: usize = 110;
+
+/// Where a package's program is, whichever folder the package is in: its name, and the file below it.
+fn place_in_package(opts: &BuildOptions, input: &Path) -> Option<Vec<u8>> {
+    let package = opts.packages.as_ref()?.package_of(input)?;
+    let file = vpm::relpath::relative(
+        &input.canonicalize().ok()?,
+        &package.root.canonicalize().ok()?,
+    );
+    Some(format!("in\0{}\0{file}", package.name).into_bytes())
+}
 
 /// What the last build of a program left.
 #[derive(Debug, Default, PartialEq)]
@@ -105,6 +120,8 @@ impl Entry {
 /// Where the last build of a program left its counted types, and what they were.
 pub(super) struct LastCounted {
     key: Key,
+    /// Where it is left for the same program of another checkout.
+    named: Option<Key>,
     last: Entry,
     /// What to start from where `last` isn't fit to.
     starter: Option<CountedSeed>,
@@ -167,17 +184,18 @@ fn starter_of(
     CountedSeed::starter_from_text(std::str::from_utf8(&text).ok()?)
 }
 
-/// The starter of the first package `program` uses that has one.
+/// The starter of the first package `program` uses that has one, and the package.
 fn starter_for(
     cache: &velt_build_cache::Cache,
     target: &str,
     program: &hir::Program,
-) -> Option<CountedSeed> {
+) -> Option<(String, CountedSeed)> {
     (velt_vir::packages_of(program).iter()).find_map(|p| {
         let mut starters = STARTS
             .iter()
             .filter_map(|s| starter_of(cache, target, p, *s));
-        starters.find(|s| s.is_start_of(p, program))
+        let starter = starters.find(|s| s.is_start_of(p, program))?;
+        Some((p.clone(), starter))
     })
 }
 
@@ -219,12 +237,14 @@ impl LastCounted {
         let cache = build_cache::cache()?;
         let input = std::path::absolute(&opts.input).ok()?;
         let target = opts.target();
+        let place = place_in_package(opts, &input);
         let input = input.as_os_str().as_encoded_bytes();
         let built = key(&target, input);
-        let key = match dev {
-            true => key(&target, &[input, b"\0dev"].concat()),
-            false => built,
+        let of = |what: &[u8]| match dev {
+            true => key(&target, &[what, b"\0dev"].concat()),
+            false => key(&target, what),
         };
+        let (key, named) = (of(input), place.map(|p| of(&p)));
         let version = sess.dev_start == DevStart::Next;
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Entry::default(), None),
@@ -239,13 +259,28 @@ impl LastCounted {
                 let first = !last.is_fit() && !version;
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
-                let package = || starter_for(cache, &target, program);
-                let starter = build.or_else(|| first.then(package).flatten());
+                let other = || {
+                    let left = entry(cache, named.as_ref()?).filter(Entry::is_fit)?;
+                    CountedSeed::from_checkout(&left.seed.to_text(), program)
+                };
+                let from_others = || match (other(), starter_for(cache, &target, program)) {
+                    // One from before the program used the package, or of another program of the name,
+                    // lacks what the package's has.
+                    (Some(left), Some((package, starter))) => {
+                        match left.is_start_of(&package, program) {
+                            true => Some(left),
+                            false => Some(starter),
+                        }
+                    }
+                    (left, starter) => left.or(starter.map(|(_, s)| s)),
+                };
+                let starter = build.or_else(|| first.then(from_others).flatten());
                 (last, starter)
             }
         };
         Some(LastCounted {
             key,
+            named,
             last,
             starter,
             version,
@@ -271,7 +306,9 @@ impl LastCounted {
                 false => self.last.next(seed),
             };
             let text = next.to_text();
-            cache.replace_key(KIND, &self.key, text.as_bytes());
+            for key in [Some(&self.key), self.named.as_ref()].into_iter().flatten() {
+                cache.replace_key(KIND, key, text.as_bytes());
+            }
         }
     }
 }

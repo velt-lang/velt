@@ -103,6 +103,46 @@ fn a_program_that_counts_nothing_starts_without_its_await_steps() {
     assert_eq!(run(dir, src).0, "done\n");
 }
 
+/// The same package in another folder starts from what this one left; another program that has its name
+/// and its place starts from that too, and does what it does when it starts from nothing.
+#[test]
+fn a_package_in_another_folder_starts_from_what_the_first_left() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let build = |folder: &str, name: &str, src: &str| {
+        let root = dir.join(folder);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let manifest =
+            format!("export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};\n");
+        std::fs::write(root.join("package.velt"), manifest).unwrap();
+        std::fs::write(root.join("src/main.velt"), src).unwrap();
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("run")
+            .current_dir(&root)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_LOWER_PROFILE", "1")
+            .output()
+            .unwrap();
+        let passes = lowerings(&out);
+        (String::from_utf8_lossy(&out.stdout).into_owned(), passes)
+    };
+    let (printed, first) = build("one", "app", SHARED);
+    assert!(first >= 2, "a first build finds the counted types: {first}");
+    assert_eq!(build("two", "app", SHARED), (printed.clone(), 1));
+    // Another package's program at the same place has nothing to start from.
+    assert_eq!(build("three", "other", SHARED), (printed, first));
+    let other = "class Leaf { v = 1; }
+const leaf = new Leaf();
+const all = [leaf, leaf];
+all[0].v = 3;
+console.log(all[1].v);
+";
+    let alone = build("four", "fourth", other).0;
+    assert_eq!(build("five", "app", other).0, alone);
+    assert_eq!(alone, "3\n");
+}
+
 #[test]
 fn a_damaged_entry_costs_a_pass_and_is_replaced() {
     let dir = test_dir::TestDir::new();
