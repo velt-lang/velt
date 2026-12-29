@@ -50,6 +50,12 @@ impl Checks {
         }
     }
 
+    /// The text of the next check that begins.
+    fn next(&self) -> String {
+        let long = std::time::Duration::from_secs(30);
+        self.begins.recv_timeout(long).unwrap()
+    }
+
     /// Has no check begun since?
     pub(super) fn is_idle(&self) -> bool {
         self.begins.try_recv().is_err()
@@ -807,5 +813,139 @@ fn a_file_read_through_a_link_is_checked_again() {
         json!({ "changes": changes }),
     );
     assert_eq!(marks(&mut client, &app, 1).len(), 1);
+    client.shutdown();
+}
+
+/// A text with a grammar error isn't checked while it is typed on, but at once for what its user asks.
+#[test]
+fn a_text_that_does_not_parse_is_checked_when_it_is_asked_about() {
+    let (mut client, checks) = start();
+    let doc = uri("broken.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    let broken = GOOD.replace("log(n)", "log(n.)");
+    client.change(&doc, 2, &broken);
+    assert_eq!(marks(&mut client, &doc, 2).len(), 1);
+    // The client asks this by itself, and once more with the next letter: neither starts a check.
+    let tokens = json!({ "textDocument": { "uri": doc } });
+    let first = client.send("textDocument/semanticTokens/full", tokens.clone());
+    let typed = GOOD.replace("log(n)", "log(n.t)");
+    client.change(&doc, 3, &typed);
+    client.answer(&first).response_result.unwrap_err();
+    // The text with the letter parses: it is the next that is checked.
+    assert_eq!(checks.next(), typed);
+    checks.go_on();
+    // A completion is what its user waits for.
+    client.change(&doc, 4, &broken);
+    let (line, col) = pos_of(&broken, "n.)", 2);
+    let asked = client.send("textDocument/completion", at(&doc, line, col));
+    assert_eq!(checks.next(), broken);
+    checks.go_on();
+    let items = client.answer(&asked).response_result.unwrap();
+    assert!(items.is_array(), "{items}");
+    drop(checks);
+    client.shutdown();
+}
+
+/// What a client asks by itself of a text with a grammar error is answered once that stays as it is.
+#[test]
+fn a_text_that_stays_broken_is_checked_after_a_while() {
+    let (mut client, checks) = start();
+    let doc = uri("stays_broken.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    checks.go_on();
+    let broken = GOOD.replace(" = 1;", " 1;");
+    client.change(&doc, 2, &broken);
+    let tokens = json!({ "textDocument": { "uri": doc } });
+    let asked = client.send("textDocument/semanticTokens/full", tokens);
+    assert_eq!(checks.next(), broken);
+    checks.go_on();
+    client.answer(&asked).response_result.unwrap();
+    drop(checks);
+    client.shutdown();
+}
+
+/// A letter that breaks the text ends the check that runs, and none of the broken text follows it.
+#[test]
+fn a_text_that_breaks_while_it_is_checked_is_not_checked_again() {
+    let (mut client, checks) = start();
+    let doc = uri("breaks.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    client.change(&doc, 2, &GOOD.replace("log(n)", "log(n.)"));
+    assert_eq!(marks(&mut client, &doc, 2).len(), 1);
+    checks.go_on();
+    // Another document's checks come one after the other: that of the broken text would be between them.
+    let other = uri("breaks_other.velt");
+    client.open(&other, GOOD);
+    assert_eq!(checks.next(), GOOD);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &other, 1), [""; 0]);
+    let next = GOOD.replace("log(n)", "log(n + n)");
+    client.change(&other, 2, &next);
+    assert_eq!(checks.next(), next);
+    checks.go_on();
+    drop(checks);
+    client.shutdown();
+}
+
+/// What is still asked of a text that breaks further on is answered, though nothing more is said.
+#[test]
+fn a_request_that_waits_is_answered_by_the_text_that_broke_behind_it() {
+    let (mut client, checks) = start();
+    let doc = uri("breaks_behind.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let (line, col) = pos_of(GOOD, "n: number", 1);
+    let asked = client.send("textDocument/completion", at(&doc, line, col));
+    let broken = GOOD.replace("log(n)", "log(n.)");
+    client.change(&doc, 2, &broken);
+    client.synced();
+    checks.go_on();
+    assert_eq!(checks.next(), broken);
+    checks.go_on();
+    client.answer(&asked).response_result.unwrap();
+    drop(checks);
+    client.shutdown();
+}
+
+/// A file with a grammar error that another reads: what is asked of that one is answered by the places
+/// there are now.
+#[test]
+fn a_file_that_breaks_is_read_as_it_is_now() {
+    let (mut client, checks) = start();
+    let (lib, app) = (uri("breaks_lib.velt"), uri("breaks_app.velt"));
+    let (def, uses) = (
+        "export function f() {}\n",
+        "import { f } from \"./breaks_lib\";\nfunction main() {\n  f();\n}\n",
+    );
+    for (doc, text) in [(&lib, def), (&app, uses)] {
+        let path = doc.to_file_path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        client.open(doc, text);
+    }
+    checks.begins_with(def);
+    checks.go_on();
+    checks.begins_with(uses);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &lib, 1), [""; 0]);
+    assert_eq!(marks(&mut client, &app, 1), [""; 0]);
+    client.change(&lib, 2, &format!("\n{def}const x =\n"));
+    assert!(!marks(&mut client, &lib, 2).is_empty());
+    let (line, col) = pos_of(uses, "f();", 0);
+    let asked = client.send("textDocument/definition", at(&app, line, col));
+    assert_eq!(checks.next(), uses);
+    checks.go_on();
+    let said = client.answer(&asked).response_result.unwrap();
+    assert!(
+        said.to_string()
+            .contains("\"start\":{\"character\":16,\"line\":1}"),
+        "{said}"
+    );
+    drop(checks);
     client.shutdown();
 }
