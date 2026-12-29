@@ -184,6 +184,9 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let Ok(loaded) = loaded else {
         return left(1);
     };
+    // This function ends with the program: what only the start's build needed, its files among it, would
+    // stay as long.
+    drop(sess);
     // SAFETY: C's `atexit`, given a function that only writes a word of this process's.
     unsafe { atexit(ending) };
     let code = loaded.main()();
