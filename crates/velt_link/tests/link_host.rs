@@ -72,7 +72,7 @@ fn object_triple(triple: &str) -> String {
 }
 
 /// `int32_t velt_main(void) { write_i64(1, 42); write_byte(1, '\n'); flush(); return 7; }`
-fn build_object(triple: &str) -> Vec<u8> {
+fn build_object(triple: &str, value: i64) -> Vec<u8> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true").unwrap();
     let isa = cranelift_codegen::isa::lookup_by_name(triple)
@@ -122,7 +122,7 @@ fn build_object(triple: &str) -> Vec<u8> {
         let fb = module.declare_func_in_func(write_byte, b.func);
         let ff = module.declare_func_in_func(flush, b.func);
         let one = b.ins().iconst(types::I32, 1);
-        let v = b.ins().iconst(types::I64, 42);
+        let v = b.ins().iconst(types::I64, value);
         b.ins().call(fi, &[one, v]);
         let nl = b.ins().iconst(types::I8, 10);
         b.ins().call(fb, &[one, nl]);
@@ -175,7 +175,7 @@ impl Setup {
         let rt = build_standin_rt(&dir, &triple);
         let obj_ext = if cfg!(windows) { "obj" } else { "o" };
         let obj = dir.join(format!("main.{obj_ext}"));
-        std::fs::write(&obj, build_object(&object_triple(&triple))).unwrap();
+        std::fs::write(&obj, build_object(&object_triple(&triple), 42)).unwrap();
         Setup {
             triple,
             dir,
@@ -660,6 +660,24 @@ fn bundled_linker_links_and_runs() {
         velt_link::link_bundled(&setup.request(&objects, &exe, release), &bundled)
             .unwrap_or_else(|e| panic!("bundled link failed (release={release}):\n{e}"));
         assert_runs(&exe);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            use object::Object;
+            let build_id = |path: &Path| {
+                let bytes = std::fs::read(path).unwrap();
+                let elf = object::File::parse(&*bytes).unwrap();
+                elf.build_id().unwrap().unwrap().to_vec()
+            };
+            let id = build_id(&exe);
+            assert_eq!(id.len(), if release { 20 } else { 8 });
+            if !release {
+                let other = setup.dir.join("other.o");
+                std::fs::write(&other, build_object(&setup.triple, 43)).unwrap();
+                let out = setup.dir.join("other");
+                velt_link::link_bundled(&setup.request(&[other], &out, false), &bundled).unwrap();
+                assert_ne!(id, build_id(&out));
+            }
+        }
     }
     #[cfg(unix)]
     links_a_library_the_kit_has_not(&setup, &bundled);

@@ -28,6 +28,48 @@ pub fn link_executable(
     native: &[velt_link::NativeLink],
     c_libs: &[String],
 ) -> Result<Linked, String> {
+    link_prepared(
+        target,
+        program_objects,
+        exe,
+        Profile::Release { strip_debug },
+        native,
+        c_libs,
+    )
+}
+
+/// A release build with debug info keeps symbols but still uses release link settings.
+pub(crate) enum Profile {
+    Debug,
+    Release { strip_debug: bool },
+}
+
+impl Profile {
+    pub(crate) fn new(release: bool, debug_info: bool) -> Self {
+        if release {
+            Self::Release {
+                strip_debug: !debug_info,
+            }
+        } else {
+            Self::Debug
+        }
+    }
+
+    fn debug_bytes(&self, size: usize) -> Option<usize> {
+        matches!(self, Self::Debug).then_some(size)
+    }
+}
+
+/// Link with the build profile when the driver knows it.
+pub(crate) fn link_prepared(
+    target: &str,
+    program_objects: &[PathBuf],
+    exe: &Path,
+    profile: Profile,
+    native: &[velt_link::NativeLink],
+    c_libs: &[String],
+) -> Result<Linked, String> {
+    let strip_debug = matches!(profile, Profile::Release { strip_debug: true });
     let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
         .first()
@@ -41,8 +83,12 @@ pub fn link_executable(
         objects.push(entry);
     }
     let stamp_path = stamp_path(exe);
-    let linker = velt_link::linker_identity(target);
-    let key = link_key(
+    let mut linker = velt_link::linker_identity(target);
+    // A release build with debug info otherwise has the same settings as a debug build.
+    if matches!(profile, Profile::Debug) && target.ends_with("-linux-gnu") {
+        linker.push_str(" --build-id=fast");
+    }
+    let (key, bytes) = link_key(
         target,
         &objects,
         &runtime_lib,
@@ -56,15 +102,18 @@ pub fn link_executable(
     // A link that fails half-way must not leave a stamp that matches the old executable.
     let _ = std::fs::remove_file(&stamp_path);
     let tmp = temporary_output(exe);
-    let linked = velt_link::link(&velt_link::LinkRequest {
-        target,
-        objects: &objects,
-        runtime_lib: &runtime_lib,
-        output: &tmp,
-        release: strip_debug,
-        native,
-        c_libs,
-    })
+    let linked = velt_link::link_for_build(
+        &velt_link::LinkRequest {
+            target,
+            objects: &objects,
+            runtime_lib: &runtime_lib,
+            output: &tmp,
+            release: strip_debug,
+            native,
+            c_libs,
+        },
+        profile.debug_bytes(bytes),
+    )
     .and_then(|()| {
         replace(&tmp, exe).map_err(|e| format!("cannot write `{}`: {e}", exe.display()))
     });
@@ -167,11 +216,27 @@ fn link_key(
     strip_debug: bool,
     (native, c_libs): (&[velt_link::NativeLink], &[String]),
     linker: &str,
-) -> String {
+) -> (String, usize) {
+    let mut total = 0usize;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (target, strip_debug).hash(&mut h);
+    let fast = hardware_crc();
     for o in objects {
-        std::fs::read(o).ok().hash(&mut h);
+        let data = std::fs::read(o).ok();
+        // Use the bytes we read. On a read error leave the thread count to the linker.
+        total = total.saturating_add(data.as_ref().map_or(usize::MAX, Vec::len));
+        if fast {
+            // As for std source keys in velt_loader::std_ast, cover every byte twice.
+            use std::hash::BuildHasher;
+            data.as_deref()
+                .map(|bytes| {
+                    let fold = foldhash::fast::FixedState::with_seed(0x05ee_da57).hash_one(bytes);
+                    (bytes.len(), crc32fast::hash(bytes), fold)
+                })
+                .hash(&mut h);
+        } else {
+            data.hash(&mut h);
+        }
     }
     runtime_lib.hash(&mut h);
     file_stamp(runtime_lib).hash(&mut h);
@@ -187,7 +252,30 @@ fn link_key(
     }
     c_libs.hash(&mut h);
     linker.hash(&mut h);
-    format!("{:016x}", h.finish())
+    // An old key is exactly 16 hex digits. Even equal digits must miss across formats.
+    let prefix = if fast { "2-" } else { "" };
+    (format!("{prefix}{:016x}", h.finish()), total)
+}
+
+/// Keep the old stamp on machines where crc32fast would take its software path.
+fn hardware_crc() -> bool {
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "x86_64"))]
+    {
+        std::is_x86_feature_detected!("pclmulqdq")
+            && std::is_x86_feature_detected!("sse4.1")
+            && std::is_x86_feature_detected!("ssse3")
+    }
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), target_arch = "aarch64"))]
+    {
+        std::arch::is_aarch64_feature_detected!("crc")
+    }
+    #[cfg(not(all(
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
+    {
+        false
+    }
 }
 
 /// The stamp file's contents: the link key and the executable it produced (size, modification
@@ -232,6 +320,63 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn only_a_debug_build_can_limit_threads() {
+        assert_eq!(Profile::new(false, false).debug_bytes(100), Some(100));
+        assert_eq!(Profile::new(false, true).debug_bytes(100), Some(100));
+        assert_eq!(Profile::new(true, false).debug_bytes(100), None);
+        assert_eq!(Profile::new(true, true).debug_bytes(100), None);
+    }
+
+    #[test]
+    fn object_contents_and_length_change_the_stamp_even_at_the_same_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let obj = tmp.path().join("hook.o");
+        let runtime = tmp.path().join("runtime.a");
+        std::fs::write(&runtime, b"runtime").unwrap();
+        let paths = [obj.clone()];
+        let key = || link_key("t", &paths, &runtime, false, (&[], &[]), "L");
+        let mut bytes = vec![0; 65537];
+        std::fs::write(&obj, &bytes).unwrap();
+        let time = file_stamp(&obj).unwrap().1;
+        let old = key();
+        assert_eq!(old.1, bytes.len());
+        let rewrite = |contents: &[u8]| {
+            std::fs::write(&obj, contents).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&obj)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+            key()
+        };
+        for at in [0, 32769, bytes.len() - 1] {
+            bytes[at] = 1;
+            assert_ne!(old, rewrite(&bytes));
+            bytes[at] = 0;
+        }
+        let short = rewrite(&bytes[1..]);
+        assert_ne!(old.0, short.0);
+        assert_eq!(short.1, bytes.len() - 1);
+        assert_eq!(old, rewrite(&bytes));
+    }
+
+    #[test]
+    fn a_stamp_with_the_old_format_cannot_match_the_new_hash() {
+        if !hardware_crc() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("app");
+        std::fs::write(&exe, b"exe").unwrap();
+        let key = link_key("t", &[], &exe, false, (&[], &[]), "L");
+        let key = key.0;
+        let old = key.strip_prefix("2-").unwrap();
+        assert_eq!(old.len(), 16);
+        assert_ne!(stamp(&key, &exe), stamp(old, &exe));
     }
 
     #[test]

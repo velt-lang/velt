@@ -181,12 +181,11 @@ pub(super) fn link_stage(
     let t = Instant::now();
     let packages = opts.packages.as_ref();
     let native = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
-    let linked = crate::link::link_executable(
+    let linked = crate::link::link_prepared(
         target,
         objects,
         &paths.executable,
-        // Release settings strip debug info (and PDB generation on Windows).
-        opts.release && !opts.debug_info,
+        crate::link::Profile::new(opts.release, opts.debug_info),
         &native.map_err(BuildError::Failed)?,
         &crate::native::c_link_args(&sess.c_libs, target),
     )

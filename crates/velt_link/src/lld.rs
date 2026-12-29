@@ -18,10 +18,14 @@ pub(crate) fn flavor(kind: KitKind) -> &'static str {
 }
 
 /// The arguments after `-flavor` for linking `req` with `kit`.
-pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
+pub(crate) fn args_for_build(
+    req: &LinkRequest,
+    kit: &Kit,
+    debug: bool,
+) -> Result<Vec<OsString>, String> {
     match kit.kind {
         KitKind::WindowsMsvc => coff_args(req, kit),
-        KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit)),
+        KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit, debug)),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
         KitKind::MacOs => Ok(macho_args(req, kit)),
     }
@@ -68,9 +72,9 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
 
 /// `ld.lld` for glibc: a position-independent executable against the kit's stub libraries,
 /// started by the kit's `crt1.o`.
-fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
+fn elf_gnu_args(req: &LinkRequest, kit: &Kit, debug: bool) -> Vec<OsString> {
     let (loader, _) = kit::linux_dynamic_loader(kit.arch);
-    let mut args = elf_common_args(req);
+    let mut args = elf_common_args(req, debug && !req.release);
     args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from));
     // A package's shared library may refer to glibc symbols the stubs don't list; the dynamic
     // loader resolves them at run time.
@@ -124,7 +128,7 @@ fn elf_musl_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> 
                 .into(),
         );
     }
-    let mut args = elf_common_args(req);
+    let mut args = elf_common_args(req, false);
     args.extend(["-static", "-no-pie"].map(OsString::from));
     args.extend(["-o".into(), req.output.into()]);
     for f in ["crt1.o", "crti.o", "crtbegin.o"] {
@@ -144,11 +148,16 @@ fn elf_musl_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> 
 }
 
 /// What `cc` passes `ld` on every ELF link, plus the release settings.
-fn elf_common_args(req: &LinkRequest) -> Vec<OsString> {
+fn elf_common_args(req: &LinkRequest, fast_id: bool) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--eh-frame-hdr",
         "--hash-style=gnu",
-        "--build-id",
+        // Keep a build ID for debuggers without a SHA-1 pass over every local edit.
+        if fast_id {
+            "--build-id=fast"
+        } else {
+            "--build-id"
+        },
         "-z",
         "relro",
         "-z",
@@ -210,6 +219,10 @@ mod tests {
             kind,
             arch,
         }
+    }
+
+    fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
+        args_for_build(req, kit, !req.release)
     }
 
     fn strings(args: &[OsString]) -> Vec<String> {
@@ -288,6 +301,22 @@ mod tests {
             .unwrap(),
         );
         assert!(r.contains(&"/OPT:REF".to_string()) && !r.contains(&"/DEBUG".to_string()));
+    }
+
+    #[test]
+    fn release_with_debug_info_keeps_the_release_build_id() {
+        let k = kit(KitKind::LinuxGnu, Arch::X86_64);
+        let r = req("x86_64-unknown-linux-gnu", &[], Path::new("rt.a"), false);
+        for (debug, expected) in [(true, "--build-id=fast"), (false, "--build-id")] {
+            let args = strings(&args_for_build(&r, &k, debug).unwrap());
+            assert_eq!(
+                args.iter()
+                    .filter(|a| a.starts_with("--build-id"))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [expected]
+            );
+        }
     }
 
     #[test]

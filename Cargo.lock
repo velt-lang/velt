@@ -1642,7 +1642,9 @@ name = "veltc"
 version = "0.6.0"
 dependencies = [
  "cc",
+ "crc32fast",
  "flate2",
+ "foldhash",
  "libc",
  "libmimalloc-sys",
  "lsp-server",

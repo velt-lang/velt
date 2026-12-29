@@ -120,6 +120,12 @@ pub fn runtime_lib_name(target: &str) -> &'static str {
 
 /// CONTRACT: produce an executable. Error string should include the linker's stderr.
 pub fn link(req: &LinkRequest) -> Result<(), String> {
+    link_for_build(req, None)
+}
+
+/// As [`link`], with the total size of the objects when the caller made a debug build.
+/// A release build with debug info keeps symbols too, so `req.release` alone cannot tell.
+pub fn link_for_build(req: &LinkRequest, debug_object_bytes: Option<usize>) -> Result<(), String> {
     if let Some(flavor) = wasm::WasmFlavor::from_triple(req.target) {
         return wasm::link(req, flavor);
     }
@@ -153,7 +159,13 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
         _ => None,
     };
     match choice {
-        bundled::Choice::Bundled(b) => link_with_bundled(req, &b, os),
+        bundled::Choice::Bundled(b) => link_with_bundled(
+            req,
+            &b,
+            os,
+            debug_object_bytes.is_some(),
+            debug_object_bytes,
+        ),
         _ => link_with_system(req, os)
             .map_err(|e| with_bundled_reason(e, why_not_bundled.as_deref())),
     }
@@ -249,16 +261,28 @@ pub fn link_bundled(req: &LinkRequest, b: &bundled::Bundled) -> Result<(), Strin
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     native::check_files(req.native)?;
-    link_with_bundled(req, b, os)
+    link_with_bundled(req, b, os, !req.release, None)
 }
 
-fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> Result<(), String> {
+fn link_with_bundled(
+    req: &LinkRequest,
+    b: &bundled::Bundled,
+    os: TargetOs,
+    debug: bool,
+    debug_object_bytes: Option<usize>,
+) -> Result<(), String> {
     let mut cmd = b.command(lld::flavor(b.kit.kind));
-    let args = lld::args(req, &b.kit)?;
+    let args = lld::args_for_build(req, &b.kit, debug)?;
     if os == TargetOs::Windows {
         coff_run::run_coff_linker(cmd, args, req.output)?;
     } else {
         cmd.args(args);
+        // A small program can pull in a large native archive outside the object count.
+        if !req.release && req.native.is_empty() && req.c_libs.is_empty() {
+            small_link(&mut cmd, req.target, debug_object_bytes, || {
+                std::thread::available_parallelism().ok().map(|n| n.get())
+            });
+        }
         // Kept to the end of the link, as `order`.
         let host = match os {
             TargetOs::MacOs => host_libs::macos_libs(req, &b.kit)?,
@@ -278,6 +302,23 @@ fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> R
         native::place_dlls(req.native, req.output)?;
     }
     Ok(())
+}
+
+/// On four CPUs starting lld's workers costs more than they save for a small link.
+/// Leave larger machines at lld's default: their workers can already help at this size.
+fn small_link(
+    cmd: &mut Command,
+    target: &str,
+    debug_object_bytes: Option<usize>,
+    cpus: impl FnOnce() -> Option<usize>,
+) {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && target == "x86_64-unknown-linux-gnu"
+        && debug_object_bytes.is_some_and(|size| size <= 3 * 1024 * 1024)
+        && cpus().is_some_and(|n| n <= 4)
+    {
+        cmd.arg("--threads=1");
+    }
 }
 
 /// Which linker [`link`] uses for a target, and why (for `velt doctor`).
@@ -498,6 +539,28 @@ pub(crate) fn native_search_dirs(exe: Option<&Path>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_small_debug_link_gets_a_thread_limit() {
+        let args = |target, bytes, cpus| {
+            let mut cmd = Command::new("lld");
+            small_link(&mut cmd, target, bytes, || cpus);
+            cmd.get_args().map(|arg| arg.to_owned()).collect::<Vec<_>>()
+        };
+        let linux = "x86_64-unknown-linux-gnu";
+        let limit = 3 * 1024 * 1024;
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            assert_eq!(args(linux, Some(limit), Some(4)), ["--threads=1"]);
+        } else {
+            assert!(args(linux, Some(limit), Some(4)).is_empty());
+        }
+        assert!(args(linux, Some(1), Some(5)).is_empty());
+        assert!(args(linux, Some(1), None).is_empty());
+        assert!(args(linux, Some(limit + 1), Some(4)).is_empty());
+        assert!(args(linux, None, Some(4)).is_empty());
+        assert!(args("aarch64-unknown-linux-gnu", Some(1), Some(4)).is_empty());
+        assert!(args("x86_64-apple-darwin", Some(1), Some(4)).is_empty());
+    }
 
     #[test]
     fn classify_triples() {
