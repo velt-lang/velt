@@ -183,7 +183,8 @@ struct Owned {
     made: Slots,
     input: Option<Vec<SourceModule>>,
     sources: Option<Vec<SourceModule>>,
-    loads: Option<StdLoads>,
+    /// Boxed: `before` has it (`ForReload::served`).
+    loads: Option<Box<StdLoads>>,
     /// What the last round began with: a reload's check asks what is new to it.
     assumed: Assumed,
 }
@@ -249,7 +250,12 @@ impl PendingKept {
         // module): a reload starts from these modules (`KeptCheck::reload_reparsed`).
         self.owned.input = Some(input);
         self.owned.sources = Some(sources);
-        self.owned.loads = loads;
+        self.owned.loads = loads.map(Box::new);
+        if let (Some(before), Some(loads)) = (&mut self.owned.before, &self.owned.loads) {
+            // SAFETY: at a stable address, and dropped after `before` (`Owned::drop`) and its copies,
+            // which read nothing through it once their reload is over.
+            before.for_reload.served = Some(unsafe { &*std::ptr::from_ref(loads.as_ref()) });
+        }
         Ok(KeptCheck {
             copies: Copies::default(),
             owned: self.owned,

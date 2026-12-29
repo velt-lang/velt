@@ -114,6 +114,7 @@ pub(crate) fn of(mut cx: Ctx<'static>, waiting: &Waiting) -> Option<Option<Rc<Ru
     if crate::analysis::before_generated_differs(&mut cx) {
         return Some(None);
     }
+    cx.for_reload.past_bodies = true;
     cx.rules = Asked::Keep(types, waiting.clone());
     if !cx.rules.over() {
         crate::analyze_after_phase(&mut cx);
