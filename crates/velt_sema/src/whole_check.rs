@@ -13,6 +13,7 @@ pub(crate) fn check_on_current_thread(
     loads: Option<Loads>,
     stack_budget: usize,
 ) -> (Option<Checked>, Diagnostics) {
+    let _end = crate::par::End;
     timings::start();
     if opts.units {
         units::forget_refusal();

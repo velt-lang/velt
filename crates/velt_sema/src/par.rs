@@ -46,8 +46,32 @@ where
     R: Send,
     F: Fn(&T) -> R + Sync,
 {
+    // Trial only. Keep the binary, std unit, and cached objects identical between turns.
+    static HOW: OnceLock<(bool, usize, bool)> = OnceLock::new();
+    let &(reuse, min, trace) = HOW.get_or_init(|| {
+        (
+            std::env::var_os("TRIAL_POOL").is_some(),
+            std::env::var("TRIAL_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(MIN_WEIGHT),
+            std::env::var_os("TRIAL_TRACE").is_some(),
+        )
+    });
+    struct Time(usize, usize, std::time::Instant);
+    impl Drop for Time {
+        fn drop(&mut self) {
+            eprintln!(
+                "trial-map items={} weight={} us={}",
+                self.0,
+                self.1,
+                self.2.elapsed().as_micros()
+            );
+        }
+    }
+    let _time = trace.then(|| Time(items.len(), weight, std::time::Instant::now()));
     let n = threads().min(items.len());
-    if n <= 1 || weight < MIN_WEIGHT {
+    if n <= 1 || weight < min {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
@@ -63,26 +87,58 @@ where
         done
     };
     let mut parts: Vec<Vec<(usize, R)>> = Vec::with_capacity(n);
-    std::thread::scope(|s| {
-        // The workers recurse over the HIR like the checking thread: the same stack.
-        let spawned: Vec<_> = (1..n)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .name("velt-sema-worker".into())
+
+    let pooled = reuse
+        && POOL.with(|slot| {
+            let Ok(mut slot) = slot.try_borrow_mut() else {
+                return false;
+            };
+            if slot.is_none() {
+                *slot = rayon_core::ThreadPoolBuilder::new()
+                    .num_threads(n - 1)
+                    .thread_name(|_| "velt-sema-worker".into())
                     .stack_size(SEMA_STACK_BYTES)
-                    .spawn_scoped(s, || velt_common::give_up::go_on(token.clone(), work))
-                    .ok()
-            })
-            .collect();
-        // The checking thread works too (and alone when no worker could be started).
-        parts.push(work());
-        for handle in spawned {
-            match handle.join() {
-                Ok(part) => parts.push(part),
-                Err(panic) => std::panic::resume_unwind(panic),
+                    .build()
+                    .ok();
             }
-        }
-    });
+            let Some(pool) = slot.as_ref() else {
+                return false;
+            };
+            let others = std::sync::Mutex::new(Vec::with_capacity(n - 1));
+            pool.in_place_scope(|s| {
+                for _ in 1..n {
+                    s.spawn(|_| {
+                        let part = velt_common::give_up::go_on(token.clone(), work);
+                        others.lock().unwrap().push(part);
+                    });
+                }
+                parts.push(work());
+            });
+            parts.extend(others.into_inner().unwrap());
+            true
+        });
+    if !pooled {
+        std::thread::scope(|s| {
+            // The workers recurse over the HIR like the checking thread: the same stack.
+            let spawned: Vec<_> = (1..n)
+                .filter_map(|_| {
+                    std::thread::Builder::new()
+                        .name("velt-sema-worker".into())
+                        .stack_size(SEMA_STACK_BYTES)
+                        .spawn_scoped(s, || velt_common::give_up::go_on(token.clone(), work))
+                        .ok()
+                })
+                .collect();
+            // The checking thread works too (and alone when no worker could be started).
+            parts.push(work());
+            for handle in spawned {
+                match handle.join() {
+                    Ok(part) => parts.push(part),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+        });
+    }
     let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
     for (i, r) in parts.into_iter().flatten() {
         out[i] = Some(r);
@@ -105,6 +161,18 @@ pub(crate) fn module_weight<'a>(
 /// The least weight [`map`] starts threads for: below it, starting them costs more than the
 /// work they would split.
 const MIN_WEIGHT: usize = 2_000;
+thread_local! {
+    static POOL: std::cell::RefCell<Option<rayon_core::ThreadPool>> = const { std::cell::RefCell::new(None) };
+}
+/// Ends a trial pool with its check, including when a newer edit cancels the check.
+pub(crate) struct End;
+impl Drop for End {
+    fn drop(&mut self) {
+        POOL.with(|s| {
+            drop(s.take());
+        });
+    }
+}
 
 #[cfg(test)]
 mod tests {
