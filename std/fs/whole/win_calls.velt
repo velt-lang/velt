@@ -200,6 +200,8 @@ export function statsOfInfo(info: u32[], link: bool): Stats {
     size: ((info[8] as u64) << 32) | (info[9] as u64),
     mtimeMs: sec * 1000 + nsec / 1e6,
     bits: kind | permissions,
+    user: 0,
+    group: 0,
   };
 }
 
