@@ -358,6 +358,7 @@ impl Cx<'_> {
                 return Err(format!("the edit changes the captures of `{name}`"));
             }
         }
+velt_common::mark("same: small ones");
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
             .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
@@ -420,6 +421,7 @@ impl Cx<'_> {
                 return differs("what closures capture");
             }
             self.captured_types = Some(now);
+velt_common::mark("same: captured types");
         }
         if let Some(was) = was.key_orders {
             let now =
@@ -428,6 +430,7 @@ impl Cx<'_> {
                 return differs("the order a type's keys are listed in");
             }
             self.key_orders = Some(now);
+velt_common::mark("same: key orders");
         }
         let mut changed = vec![];
         if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
@@ -435,6 +438,7 @@ impl Cx<'_> {
                 return differs("what the program stores");
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
+velt_common::mark("same: fn writes");
         }
         for (callee, was) in was.callee_stores {
             let now = self.find_summary_of(replaceable::CalleeId::of(callee));
@@ -442,6 +446,7 @@ impl Cx<'_> {
                 changed.push(About::Stores(callee));
             }
         }
+velt_common::mark("same: callee stores");
         if let (Some(was), Some(now)) = (was.fields_named, &self.assigned_fields) {
             let asked = self.readers.keys().copied();
             changed.extend(asked.filter(|about| match about {
@@ -460,6 +465,7 @@ impl Cx<'_> {
                 }
             }
         }
+velt_common::mark("same: field writes");
         let bodies = self.readers.keys().filter(|about| match about {
             About::Body(d) => edited(hir.program(between()), files, *d),
             _ => false,

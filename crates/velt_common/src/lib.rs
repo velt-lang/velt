@@ -405,3 +405,16 @@ impl fmt::Display for Diagnostic {
 }
 
 pub type Diagnostics = Vec<Diagnostic>;
+
+/// Trace only: the time since the last mark of this thread.
+pub fn mark(what: &str) {
+    use std::time::Instant;
+    thread_local!(static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("VELT_MARKS").is_some()) {
+        let now = Instant::now();
+        let d = LAST.replace(Some(now)).map_or(0.0, |l| (now - l).as_secs_f64() * 1000.0);
+        if d >= 0.2 { eprintln!("velt-mark {d:8.1} {what}"); }
+        LAST.set(Some(Instant::now()));
+    }
+}

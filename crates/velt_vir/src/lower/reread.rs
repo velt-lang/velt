@@ -92,6 +92,7 @@ impl Cx<'_> {
         if let Some(a) = self.assigned_fields.as_mut() {
             // Who asked is built again ([`About::Assigned`]).
             self.fields_named = a.read_again((hir, between()), again);
+velt_common::mark("again: assigned fields");
         }
         if let Some(w) = self.fn_writes.as_mut() {
             // Who asked is built again ([`About::Writes`]).
@@ -107,6 +108,7 @@ impl Cx<'_> {
             self.writes_were = before.map(Rc::new);
             self.field_writes = Some(was);
         }
+velt_common::mark("again: field writes");
         if let Some(mut was) = self.value_params.take() {
             let same = Rc::get_mut(&mut was)
                 .is_some_and(|w| w.read_again(hir.program(between()), again, moved));
@@ -115,7 +117,9 @@ impl Cx<'_> {
             }
             self.value_params = Some(was);
         }
+velt_common::mark("again: value params");
         let same_callees = self.scan_callees_again(again);
+velt_common::mark("again: callees");
         #[cfg(debug_assertions)]
         self.assert_read_again();
         Ok(same_callees)

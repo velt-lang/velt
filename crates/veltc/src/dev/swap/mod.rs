@@ -343,6 +343,7 @@ fn attempt(
     (edited, last): (&[PathBuf], bool),
     load: impl FnOnce(&Session) -> Result<(), String>,
 ) -> Option<Reloaded> {
+    velt_common::mark("ATTEMPT");
     let began = std::time::SystemTime::now();
     let missing = settled::missing(edited);
     let verbose = flags.verbose;
@@ -393,8 +394,10 @@ fn attempt(
             }
             found
         };
+        velt_common::mark("attempt: session");
         let started = Instant::now();
         let out = driver::compile_for_jit_warm(&mut sess, opts, cold_files, edited);
+        velt_common::mark("attempt: after warm");
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
@@ -470,6 +473,7 @@ fn attempt(
             .representation_change(next)
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
+    velt_common::mark("attempt: representation change");
     let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
@@ -542,6 +546,7 @@ fn attempt(
             });
         }
     };
+    velt_common::mark("attempt: edits, loads");
     let overtaken = || {
         settled::torn(&sess, began)
             || (changed.is_some() && settled::unsettled(&sess, began, &missing))
@@ -559,6 +564,7 @@ fn attempt(
         let said = lowered(&program, sess.dev_changed.as_ref().map(|c| &c.funcs[..]), &whole);
         crate::style::line(format_args!("velt dev: {said}"));
     }
+    velt_common::mark("attempt: torn");
     if changed.is_some() && !last && driver::decline_library() {
         carried.seed = Some(running);
         carried.not_taken(None, &closures, changes);
@@ -589,11 +595,12 @@ fn attempt(
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     session.widening(carried.params.widened(&sess.dev_params));
+    velt_common::mark("attempt: memory");
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
-    // A restart is decided before anything of the running version is touched.
+    velt_common::mark("SWAPPED");
     let restarts = matches!(outcome, Ok(Reload::Restart(_)));
     if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
@@ -641,7 +648,9 @@ fn attempt(
     sess.record_details("jit", &steps);
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
+    velt_common::mark("reported");
     let files = files_read(&sess, opts, carried);
+    velt_common::mark("files read listed");
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },

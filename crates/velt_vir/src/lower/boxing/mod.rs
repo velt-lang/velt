@@ -572,6 +572,7 @@ impl Cx<'_> {
         self.shared_locks.clear();
         self.close_flags(&mut next);
         self.close_any_held(&mut next);
+velt_common::mark("close: flags, any held");
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
         next.set_fns.extend(self.facts.set_fns.iter().copied());
@@ -605,6 +606,7 @@ impl Cx<'_> {
         }
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
+velt_common::mark("close: classes, fns, dyns");
         self.close_tuples(&mut next);
         self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
@@ -614,6 +616,7 @@ impl Cx<'_> {
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
+velt_common::mark("close: views, proxies");
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
         next.frozen_arrays
@@ -638,6 +641,7 @@ impl Cx<'_> {
             next.dyn_types.extend(reach.iter().copied());
             work.extend(next.dyn_types.all(record::between()).copied());
         }
+velt_common::mark("close: undefined arrays");
         let mut seen = FxHashSet::default();
         loop {
             while let Some(t) = work.pop() {
@@ -670,12 +674,14 @@ impl Cx<'_> {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
+velt_common::mark("close: shares, locks");
                 if self.cycle_facts {
                     // Over the counted types this pass closed, not those it started from: the
                     // cycle set of a cold build's first pass is then the program's, and the code
                     // that reads it (`Cx::tracked_class`) costs no pass of its own.
                     let started = std::mem::replace(&mut self.boxing, next);
                     let (cycles, _, disposed) = self.cycle_analysis(false);
+velt_common::mark("close: cycle analysis");
                     let builds = self.reads_built(&cycles);
                     next = std::mem::replace(&mut self.boxing, started);
                     work.extend(disposed.into_iter().filter(|t| !seen.contains(t)));

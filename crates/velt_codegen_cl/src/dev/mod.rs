@@ -356,7 +356,9 @@ impl DevSession {
         let running = self.running.as_mut()?;
         let whole = verifies().then(|| running.clone());
         let start = std::time::Instant::now();
+velt_common::mark("swap: begins");
         let mut change = kept.change(running, program, changed)?;
+velt_common::mark("swap: change");
         if let Some(old) = &whole {
             let new = Facts::update(old, program, &changed.funcs);
             let decision = classify::classify(old, &new);
@@ -380,9 +382,11 @@ impl DevSession {
             Ok(state) => state,
             Err(reason) => return Some(Ok(Reload::Restart(reason))),
         };
+velt_common::mark("swap: state");
         let running = self.running.as_mut()?;
         let defined = change.indices(running, &keys);
         let part = (!keys.is_empty()).then(|| part::of(program, &defined));
+velt_common::mark("swap: part");
         let mut first = vec![];
         // Before the facts become this version's: one that isn't taken in is not what runs.
         if let Some(part) = &part {
@@ -405,7 +409,9 @@ impl DevSession {
                 return Some(Err(missing));
             }
         }
+velt_common::mark("swap: widening, c functions");
         kept.apply(running, program, change);
+velt_common::mark("swap: apply facts");
         if let Some(old) = &whole {
             let same = Facts::update(old, program, &changed.funcs) == *running;
             assert!(same, "ICE: a kept comparison learns otherwise");
