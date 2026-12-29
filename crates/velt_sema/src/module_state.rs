@@ -30,11 +30,14 @@ mod locked_props;
 mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
+#[path = "module_state_says.rs"]
+mod says;
 
 use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
+pub(crate) use says::{called_by_c, says_of_locks, OF_LOCKS, OF_STD};
 
 /// The reach graph's node for any generator body (`Facts::any_generator`): no definition has
 /// this id.
@@ -561,10 +564,20 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let im = Implicit::new(cx, weak);
     // Nearly always nothing a callback runs uses module state, which following the callbacks
     // alone tells: the graph of every body, which the messages name a path of, is not built then.
-    if !props && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
+    let keeps = cx.rules.keeps_checks();
+    if !props && !keeps && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
         return;
     }
     add_unnamed(cx, &im, &mut facts);
+    if keeps {
+        let named = withs.iter().filter_map(|w| match w.0.kind {
+            E::Closure(c) | E::FnRef(c, _) => Some(c),
+            _ => None,
+        });
+        let all: Vec<DefId> = callbacks.iter().copied().chain(named).collect();
+        cx.rules
+            .note_below_locks(says::below_locks(cx, &facts, &dispatch, &all));
+    }
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
         proxies.reach(cx, bodies);
