@@ -38,24 +38,25 @@ def objects(root, work):
     path = root / SCHED
     plain, pads = pair(path.read_bytes())
     full, alternative = pair(plain)
-    names, small = pair(alternative)
+    other, small = pair(alternative)
     total = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
     added = len(plain) - len(full)
-    print("package bytes without/with the extra object and index", total - added, total)
-    listed = set(names.decode().splitlines())
+    print("package bytes without/with the extra object", total - added, total)
     entries = {line.split()[1] for line in path.with_suffix(".manifest").read_text().splitlines()
                if line.startswith("entry ") and line.split()[1].startswith(("velt_hook_", "velt_obj_"))}
-    assert listed and listed < entries
-    for name, data, expected in [("pads", pads, entries), ("full", full, entries),
-                                 ("compact", small, listed)]:
+    for name, data in [("pads", pads), ("full", full), ("compact", small)]:
         obj = work / (name + ".o")
         obj.write_bytes(data)
-        defined = definitions(obj)
-        assert not expected - defined, sorted(expected - defined)
-        assert defined.intersection(entries) == expected
+        expected = {s for s in definitions(obj) if s.startswith(("velt_hook_", "velt_obj_"))}
+        if name == "compact":
+            assert expected and expected < entries
+        else:
+            assert expected == entries, sorted(expected ^ entries)
         sections = sp.check_output(["readelf", "-SW", obj], text=True, env=dict(os.environ, LC_ALL="C"))
         count = re.search(r"There are (\d+) section headers", sections)[1]
         print(name, len(data), "bytes,", len(expected), "entries,", count, "sections")
+    missing = definitions(work / "full.o") - definitions(work / "compact.o")
+    assert set(other.decode().split("\0")) == {n for n in missing if not n.startswith("velt_obj_")}
     return full, small
 
 
@@ -92,8 +93,7 @@ def build(root, env, directory, source, count=False, check=False):
     return wall, *stages
 
 
-def check_choice(root, work, full, small):
-    directory = work / "compact"
+def check_choice(root, directory, full, small):
     regex = (SMALL / "regex.velt").read_text()
     edited = regex + "\nconsole.log(Date.now() > 0);\n"
     for compact, program, expected in [(False, regex, full), (True, regex, small),
@@ -107,6 +107,22 @@ def check_choice(root, work, full, small):
         if not compact:
             reference = output
         assert output == reference + (b"true\n" if program == edited else b"")
+
+
+def check_cached_calls(root, directory, full):
+    # The cache can contain calls not present in the final VIR, including digits4.
+    # Force the unit even after a first build has learned that a whole check costs less.
+    text = (root / "share/velt/warm/number_parse_int.velt").read_text()
+    for compact in (False, True):
+        env = dict(environment(directory, compact), VELT_UNITS="always", VELT_BUILD_STAMP="off",
+                   VELT_STD_OBJECT_FILL="1")
+        build(root, env, directory, text, check=True)
+        assert any(p.read_bytes() == full for p in directory.glob("example.std/hook*.o"))
+        output = sp.check_output([directory / "example"], env=env, cwd=directory)
+        if compact:
+            assert output == reference
+        else:
+            reference = output
 
 
 def measure(sides):
@@ -140,9 +156,9 @@ def main():
     root = args.install.resolve()
     full, small = objects(root, work)
     sides = {}
-    packages = {"compact": root}
+    packages = {"compact": root, "full": root}
     if args.old:
-        packages.update(full=root, old=args.old.resolve(), control=args.old.resolve())
+        packages.update(old=args.old.resolve(), control=args.old.resolve())
     for name, package in packages.items():
         directory = work / name
         directory.mkdir()
@@ -150,12 +166,15 @@ def main():
         env = environment(directory, name == "compact")
         sp.run([package / "bin/velt", "cache", "warm"], cwd=directory, env=env, check=True)
         sides[name] = package, env, directory
-    check_choice(root, work, full, small)
+    # Both directions: warm with =0, consume with =1, and vice versa.
+    for side in ("full", "compact"):
+        check_choice(root, work / side, full, small)
+        check_cached_calls(root, work / side, full)
     if args.old:
         measure(sides)
     if args.golden:
         for compact in (False, True):
-            env = environment(work / "compact", compact)
+            env = environment(work / ("compact" if compact else "full"), compact)
             env.update(VELT_GOLDEN_COMPILER=str(root / "bin/veltc"), VELT_GOLDEN_MODES="debug",
                        VELT_GOLDEN_WORK=str(work / f"golden-{compact}"), VELT_PREBUILT_HOOKS="1")
             sp.run([args.golden.resolve(), "--exact", "golden", "--nocapture"], env=env, check=True)

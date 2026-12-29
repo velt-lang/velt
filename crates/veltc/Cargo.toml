@@ -42,6 +42,8 @@ serde_json = "1.0.151"
 notify = "8"
 velt_toolchain.workspace = true
 sha2.workspace = true
+# Read the undefined names in the ELF objects of a debug link.
+object = { version = "0.39", default-features = false, features = ["read_core", "elf"] }
 
 [target.'cfg(unix)'.dependencies]
 # Stopping the supervised program with SIGTERM.

@@ -255,6 +255,8 @@ pub struct Session {
     pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
+    /// The executor's two alternatives, until the program objects exist.
+    pending_executor: Option<std_cache::compact::Pending>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
     /// into [`Session::cycle_sites`], their spans in [`Session::sm`]: `velt check --perf`.
     pub want_cycle_sites: bool,

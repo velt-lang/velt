@@ -23,7 +23,7 @@
 //! no std objects: the cache costs speed, never correctness.
 
 pub(in crate::driver) mod asked;
-mod compact;
+pub(super) mod compact;
 mod compile;
 mod key;
 mod made;

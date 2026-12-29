@@ -8,6 +8,7 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
+    sess.pending_executor = None;
     if matches!(opts.emit, Emit::Exe | Emit::Obj) {
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
     }

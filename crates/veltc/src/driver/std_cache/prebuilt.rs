@@ -730,9 +730,9 @@ pub(in crate::driver) fn link(
         place.clear();
     }
     let catches = super::prebuilt_pair::catches(program);
-    let compact =
-        (!opts.release && !catches && super::compact::enabled(target)).then_some(&*program);
-    let placed = super::prebuilt_pair::put(&place, &objects, catches, compact)
+    let defer = super::compact::defer(opts, target, catches);
+    let pending = defer.then_some(&mut sess.pending_executor);
+    let placed = super::prebuilt_pair::put(&place, &objects, catches, pending)
         .map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {

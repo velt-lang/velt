@@ -35,19 +35,6 @@ pub(super) fn split(file: &[u8]) -> Option<(&[u8], &[u8])> {
     rest.split_at_checked(len)
 }
 
-fn object_of<'a>(
-    file: &'a [u8],
-    catching: bool,
-    compact: Option<&vir::Program>,
-) -> Option<&'a [u8]> {
-    let (plain, pads) = split(file)?;
-    if catching || !plain.starts_with(MAGIC) {
-        return Some(if catching { pads } else { plain });
-    }
-    let (full, alternative) = split(plain)?;
-    Some(super::compact::choose(alternative, compact).unwrap_or(full))
-}
-
 /// Is the file at `path` a pair ([`join`])? Its first bytes say so.
 pub(super) fn is_pair(path: &std::path::Path) -> std::io::Result<bool> {
     use std::io::Read;
@@ -77,7 +64,7 @@ pub(super) fn compile(
     });
     let mut full = full.map_err(|_| "compiling it without pads panicked")??;
     if compact {
-        full = join(&full, &super::compact::compile(plain, opts)?);
+        full = join(&full, &super::compact::compile(plain, opts, &full)?);
     }
     Ok(join(&full, &catching?))
 }
@@ -89,10 +76,17 @@ pub(super) fn put(
     place: &super::Place,
     objects: &[PathBuf],
     catches: bool,
-    compact: Option<&vir::Program>,
+    mut pending: Option<&mut Option<super::compact::Pending>>,
 ) -> Result<Vec<PathBuf>, String> {
-    let one =
-        |(n, from): (usize, &PathBuf)| put_one(place, &format!("hook{n}"), from, catches, compact);
+    let one = |(n, from): (usize, &PathBuf)| {
+        put_one(
+            place,
+            &format!("hook{n}"),
+            from,
+            catches,
+            pending.as_deref_mut(),
+        )
+    };
     objects.iter().enumerate().map(one).collect()
 }
 
@@ -102,18 +96,27 @@ pub(super) fn put_one(
     name: &str,
     from: &std::path::Path,
     catches: bool,
-    compact: Option<&vir::Program>,
+    pending: Option<&mut Option<super::compact::Pending>>,
 ) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", from.display());
     if !is_pair(from).map_err(failed)? {
         return place.put_named(name, from);
     }
     let file = std::fs::read(from).map_err(failed)?;
-    let object = object_of(&file, catches, compact);
-    place.put_bytes(
-        name,
-        object.ok_or_else(|| format!("{}: cut short", from.display()))?,
-    )
+    let short = || format!("{}: cut short", from.display());
+    let (plain, pads) = split(&file).ok_or_else(short)?;
+    if catches || !plain.starts_with(MAGIC) {
+        return place.put_bytes(name, if catches { pads } else { plain });
+    }
+    let (full, _) = split(plain).ok_or_else(short)?;
+    if let Some(slot) = pending.filter(|s| s.is_none()) {
+        *slot = Some(super::compact::Pending {
+            name: name.into(),
+            file,
+        });
+        return Ok(place.dir.join(format!("{name}.{}", place.ext)));
+    }
+    place.put_bytes(name, full)
 }
 
 /// Does a call in `program` go on in a cleanup pad when the callee panics?
@@ -213,32 +216,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_entry_after_an_edit_needs_the_full_object() {
-        let name = "velt_obj_string";
-        let plain = join(b"full", &join(name.as_bytes(), b"small"));
-        let file = join(&plain, b"pads");
-        let mut p = vir::Program::default();
-        let entry = |s: &str| vir::Function::new(s.into(), vec![], Ty::Unit, vir::Linkage::Import);
-        p.funcs.push(entry(name));
-        assert_eq!(object_of(&file, false, Some(&p)).unwrap(), b"small");
-        assert_eq!(object_of(&file, false, None).unwrap(), b"full");
-        assert_eq!(object_of(&file, true, Some(&p)).unwrap(), b"pads");
-        p.funcs.push(entry("velt_obj_string_more"));
-        assert_eq!(object_of(&file, false, Some(&p)).unwrap(), b"full");
-        let bad = join(&join(b"full", &join(&[255], b"bad")), b"pads");
-        assert_eq!(object_of(&bad, false, Some(&p)).unwrap(), b"full");
+    fn only_a_plain_link_can_defer_an_alternative() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = super::super::Place {
+            dir: tmp.path().join("placed"),
+            ext: "o".into(),
+        };
+        let from = tmp.path().join("executor");
+        let file = join(&join(b"full", &join(b"other", b"bad")), b"pads");
+        std::fs::write(&from, file).unwrap();
+        let mut pending = None;
+        let path = put_one(&place, "hook", &from, true, Some(&mut pending)).unwrap();
+        assert!(pending.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), b"pads");
+        put_one(&place, "hook", &from, false, None).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"full");
+        put_one(&place, "hook", &from, false, Some(&mut pending)).unwrap();
+        pending
+            .unwrap()
+            .place(&place, std::slice::from_ref(&path), true)
+            .unwrap();
+        // An unknown alternative always falls back to the full object.
+        assert_eq!(std::fs::read(&path).unwrap(), b"full");
     }
 
     #[test]
     fn a_pair_gives_back_each_object() {
         let file = join(b"\x7fELF plain", b"\x7fELF with pads");
-        assert_eq!(object_of(&file, false, None), Some(&b"\x7fELF plain"[..]));
         assert_eq!(
-            object_of(&file, true, None),
-            Some(&b"\x7fELF with pads"[..])
+            split(&file),
+            Some((&b"\x7fELF plain"[..], &b"\x7fELF with pads"[..]))
         );
-        assert_eq!(object_of(b"\x7fELF alone", true, None), None);
+        assert_eq!(split(b"\x7fELF alone"), None);
         // Cut short within the first object.
-        assert_eq!(object_of(&file[..20], false, None), None);
+        assert_eq!(split(&file[..20]), None);
     }
 }
