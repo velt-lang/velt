@@ -532,7 +532,8 @@ fn jit_images_are_registered() {
     let mut steps = vec![];
     let loaded = session.load_timed(&program, &mut steps).unwrap();
     let names: Vec<&str> = steps.iter().map(|(step, _)| *step).collect();
-    assert_eq!(names, ["compile", "finalize", "unwind", "debug info"]);
+    let all = ["facts", "compile", "finalize", "unwind", "debug info"];
+    assert_eq!(names, all);
     assert!(is_described(loaded.main() as usize as u64));
     let images = jit::registered_images_for_tests();
     let file = object::File::parse(&*images[0]).unwrap();

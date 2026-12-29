@@ -9,7 +9,7 @@ use crate::{bodies, compile_functions, emit_object_from, emit_object_on, emit_re
 /// A program of `n` functions of very different sizes (so threads finish out of order), some
 /// taking float remainders (`fmod`, `fmodf`: declared when a function first needs them), with
 /// source locations (line tables), all called from `velt_main`.
-fn many_functions(n: u32) -> Program {
+pub(crate) fn many_functions(n: u32) -> Program {
     let (mut pb, _rt) = ProgramBuilder::new();
     pb.p.files = vec!["many.velt".into()];
     let mut ids = Vec::new();

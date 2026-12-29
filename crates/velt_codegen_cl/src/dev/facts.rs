@@ -14,6 +14,10 @@ use super::roles;
 use velt_vir::fingerprint::{
     fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
 };
+use velt_vir::parallel::{jobs, map_chunks};
+
+/// The functions a thread takes at a time.
+const CHUNK: usize = 64;
 
 /// Facts about one function of a version.
 #[derive(Clone, PartialEq)]
@@ -90,8 +94,13 @@ pub(crate) struct ModuleState {
 }
 
 impl Facts {
-    /// Gather the facts of `program`.
+    /// Gather the facts of `program`, the functions' on every core: the text of each is written out for
+    /// its print, which took most of what `velt dev` did before it compiled a large program.
     pub(crate) fn of(program: &Program) -> Facts {
+        Facts::of_on(program, jobs())
+    }
+
+    fn of_on(program: &Program, jobs: usize) -> Facts {
         let canon = Canon::new(program, Mode::HotReload);
         let (tables, repeated) = tables(program, &canon);
         let mut facts = Facts {
@@ -115,8 +124,14 @@ impl Facts {
             }
         }
         let pinned = PinnedStatics::of_all(program);
-        for (i, func) in program.funcs.iter().enumerate() {
-            let (fn_facts, main) = function_facts(program, &canon, &pinned, i, func);
+        let of = |first: usize, funcs: &[Function]| -> Vec<_> {
+            let one = |(n, func)| function_facts(program, &canon, &pinned, first + n, func);
+            funcs.iter().enumerate().map(one).collect()
+        };
+        let found = map_chunks(&program.funcs, CHUNK, 2 * CHUNK, jobs, of);
+        let found = found.into_iter().flatten();
+        facts.funcs.reserve(program.funcs.len());
+        for (func, (fn_facts, main)) in program.funcs.iter().zip(found) {
             facts.main.extend(main);
             facts.funcs.insert(func.symbol.clone(), fn_facts);
         }
@@ -734,5 +749,22 @@ fn stmt_operands(stmt: &Stmt) -> Vec<&velt_vir::vir::Operand> {
         Stmt::MemCopyDyn { dst, src, len, .. } => vec![dst, src, len],
         Stmt::MemSet { dst, byte, len } => vec![dst, byte, len],
         Stmt::Nop => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The facts are the same on any number of threads.
+    #[test]
+    fn facts_are_the_same_on_any_number_of_threads() {
+        let program = crate::tests::parallel::many_functions(700);
+        let one = Facts::of_on(&program, 1);
+        assert_eq!(one.funcs.len(), program.funcs.len());
+        assert!(!one.main.is_empty());
+        for jobs in [2, 3, 8] {
+            assert!(Facts::of_on(&program, jobs) == one, "{jobs} threads");
+        }
     }
 }

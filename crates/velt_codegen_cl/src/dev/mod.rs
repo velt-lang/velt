@@ -303,13 +303,14 @@ impl DevSession {
         self.load_timed(program, &mut vec![])
     }
 
-    /// [`DevSession::load`], appending the time of its steps (`compile`, `finalize`, `unwind`,
+    /// [`DevSession::load`], appending the time of its steps (`facts`, `compile`, `finalize`, `unwind`,
     /// `debug info`) to `timings` (for `velt dev --timings`).
     pub fn load_timed(
         &mut self,
         program: &vir::Program,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<JitProgram, String> {
+        let start = std::time::Instant::now();
         verify(program)?;
         let main_index = program
             .funcs
@@ -319,6 +320,7 @@ impl DevSession {
         let all: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
         let facts = Facts::of(program);
         let statics = Statics::of(&facts, Some);
+        timings.push(("facts", start.elapsed()));
         let code = self.install(program, &all, true, &statics, State::New, timings)?;
         self.running = Some(facts);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
@@ -750,6 +752,11 @@ impl JitProgram {
     }
 }
 
+/// In a compiler with debug assertions alone: `velt dev` verified the program after its last pass, and
+/// this went over a large one once more before anything of it ran.
 fn verify(program: &vir::Program) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Ok(());
+    }
     velt_vir::verify(program).map_err(|errs| format!("invalid VIR:\n  {}", errs.join("\n  ")))
 }

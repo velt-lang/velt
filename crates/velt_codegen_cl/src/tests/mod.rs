@@ -23,7 +23,7 @@ mod kept_lines;
 mod link;
 mod math_ops;
 mod objects;
-mod parallel;
+pub(crate) mod parallel;
 mod rounding;
 mod static_atomic;
 mod struct_fields;
