@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check an installed Linux x64 package made with VELT_COMPACT_HOOKS=1.
+"""Check an installed Linux x64 package with the compact executor.
 
     WORK=<empty> python3 bench/build/compact.py <install>
     WORK=<empty> ICOUNT=<icount> python3 bench/build/compact.py <install> --old <0.6.0>
@@ -127,6 +127,8 @@ def check_choice(root, directory, full, small, path):
         cases.extend([(True, edited, full), (True, original, small)])
     for compact, program, expected in cases:
         env = environment(directory, compact)
+        if compact:
+            env.pop("VELT_COMPACT_HOOKS")  # Check the package default.
         build(root, env, directory, program, check=True)
         placed = [obj.read_bytes() for obj in directory.glob("example.std/hook*.o")]
         assert expected in placed, [len(b) for b in placed]

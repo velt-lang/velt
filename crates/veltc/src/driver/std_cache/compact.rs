@@ -18,7 +18,7 @@ use super::prebuilt_pair::{join, split};
 
 pub(super) fn enabled(target: &str) -> bool {
     target == "x86_64-unknown-linux-gnu"
-        && std::env::var("VELT_COMPACT_HOOKS").is_ok_and(|s| s == "1")
+        && !std::env::var("VELT_COMPACT_HOOKS").is_ok_and(|s| s == "0")
 }
 
 /// A VIR key needs the link inputs before code generation. Use the full object then.

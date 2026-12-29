@@ -64,7 +64,12 @@ pub(super) fn compile(
     });
     let mut full = full.map_err(|_| "compiling it without pads panicked")??;
     if compact {
-        full = join(&full, &super::compact::compile(plain, opts, &full)?);
+        let alternative = super::compact::compile(plain, opts, &full)?;
+        let pair = join(&full, &alternative);
+        // Bound the extra download, including the export index and both headers.
+        if pair.len() - full.len() <= 900_000 {
+            full = pair;
+        }
     }
     Ok(join(&full, &catching?))
 }
