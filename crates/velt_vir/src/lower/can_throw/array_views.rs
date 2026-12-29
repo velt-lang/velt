@@ -201,3 +201,36 @@ fn element<'h>(types: &TyTable, def: impl Fn(DefId) -> &'h Def, f: &hir::FnDef) 
     let of = is_std(&f.name) && matches!(def(*d), Def::Adt(a) if a.name == view);
     args.first().copied().filter(|_| of)
 }
+
+impl Solver<'_, '_> {
+    /// In `velt dev`: may the program's function `f` throw after a small edit, though nothing in it does
+    /// now? One that has an array that may be a view at hand, whose first `push` or read would make it
+    /// one that throws: its callers would change with it, and one that runs already is a restart. So it is
+    /// one from the start.
+    pub(super) fn may_come_to_throw(&self, f: &hir::FnDef) -> bool {
+        self.dev && self.view_faults() && !self.viewed.is_empty() && !is_std(&f.name) && {
+            let at_hand = f.body.locals.iter().map(|l| l.ty).chain([f.ret]);
+            at_hand.into_iter().any(|t| self.holds_viewed(t, DEPTH))
+        }
+    }
+
+    /// Is a value of the type `t` an array that may be a view, or has it one within?
+    fn holds_viewed(&self, t: TyId, depth: u32) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let types = &self.p.types;
+        let within = |x: TyId| self.holds_viewed(x, depth - 1);
+        match types.kind(t) {
+            TyKind::Array(x) => self.viewed.may(self.p, types, t) || within(*x),
+            TyKind::Option(x, _) | TyKind::Promise(x, _) | TyKind::Shared(x) => within(*x),
+            TyKind::Tuple(xs) => xs.iter().any(|x| within(*x)),
+            TyKind::Adt(d, args) => {
+                args.iter().any(|x| within(*x))
+                    || matches!(self.p.def(*d), Def::Adt(a) if !is_std(&a.name)
+                        && a.fields.iter().any(|x| within(x.ty)))
+            }
+            _ => false,
+        }
+    }
+}

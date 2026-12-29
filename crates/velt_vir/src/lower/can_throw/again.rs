@@ -52,7 +52,7 @@ impl Reading {
         (of, missed): (&[DefId], &BTreeSet<DefId>),
     ) -> Reading {
         let mut s = Solver::new(p, types, standing, Some(known));
-        s.shapes = before.shapes;
+        (s.shapes, s.dev) = (before.shapes, before.dev);
         s.calm.clone_from(&before.calm);
         s.trap_flags();
         let there = |d: &DefId| (d.0 as usize) < p.defs.len();

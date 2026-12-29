@@ -160,7 +160,7 @@ impl Cx<'_> {
             &mut self.types,
             &self.counted_missed,
             self.standing.clone(),
-            self.shapes.wanted,
+            (self.shapes.wanted, self.jit),
             Some(super::Closures { known: &known, hir }),
             calm,
         )

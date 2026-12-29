@@ -54,7 +54,7 @@ pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
         types,
         &BTreeSet::new(),
         Standing::default(),
-        true,
+        (true, false),
         None,
         vec![],
     );
@@ -71,7 +71,7 @@ pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
             types,
             &BTreeSet::from([d]),
             Standing::default(),
-            true,
+            (true, false),
             None,
             vec![],
         );

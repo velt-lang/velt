@@ -141,6 +141,8 @@ pub(super) struct CanThrow {
     fns: Vec<bool>,
     /// Do instances of one shape share a body (shape/mod.rs), and so an answer?
     shapes: bool,
+    /// Was it found for `velt dev` (`Solver::may_come_to_throw`)?
+    dev: bool,
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
@@ -216,6 +218,7 @@ impl CanThrow {
         let CanThrow {
             fns,
             shapes,
+            dev,
             by,
             slots,
             plain,
@@ -245,7 +248,7 @@ impl CanThrow {
         let types = |t: &Option<Vec<TyId>>| t.as_deref().map(|t| t.iter().copied().collect());
         let promises: (Option<FxHashSet<TyId>>, _) = (types(promises), types(&other.promises));
         let flags = [
-            views, traps, trapped, held, texts, runs_traps, records, shapes,
+            views, traps, trapped, held, texts, runs_traps, records, shapes, dev,
         ];
         let others = [
             &other.views,
@@ -256,6 +259,7 @@ impl CanThrow {
             &other.runs_traps,
             &other.records,
             &other.shapes,
+            &other.dev,
         ];
         let its_arrays = (standing.arrays != other.standing.arrays) && *arrays;
         alone(
@@ -291,16 +295,18 @@ impl CanThrow {
         types: &mut TyTable,
         missed: &BTreeSet<DefId>,
         standing: Standing,
-        shapes: bool,
+        (shapes, dev): (bool, bool),
         known: Option<Closures<'_>>,
         calm: Vec<bool>,
     ) -> CanThrow {
         let mut solver = solve::Solver::new(p, types, &standing, known);
         solver.shapes = shapes;
+        solver.dev = dev;
         solver.calm = calm;
         let mut c = solver.solve(missed);
         c.standing = standing;
         c.shapes = shapes;
+        c.dev = dev;
         c
     }
 

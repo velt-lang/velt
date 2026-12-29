@@ -254,6 +254,7 @@ fn lower_passes<'h>(
         cx.shapes.wanted = shape::wanted(opts.shapes);
         // Types are asked for from here on, which depend on what throws.
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
+        cx.jit = opts.jit;
         let seed = opts.counted_seed.filter(|_| pass == 0);
         let standing = seed.map(|s| cx.seeded_standing(s));
         cx.take_can_throw(handed.can_throw.take(), standing);
@@ -273,7 +274,6 @@ fn lower_passes<'h>(
         cx.entries = opts.entries;
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
-        cx.jit = opts.jit;
         cx.unwinding.always = opts.pads;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;

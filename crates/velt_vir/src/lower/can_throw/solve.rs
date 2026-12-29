@@ -80,6 +80,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) records: Viewed,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
+    /// Is it lowered for `velt dev`?
+    pub(super) dev: bool,
     /// The definitions of which nothing has to be read (calm.rs), by number; empty: none are known.
     pub(super) calm: Vec<bool>,
     /// Does the program have std's `Proxy`?
@@ -140,6 +142,7 @@ impl<'p, 't> Solver<'p, 't> {
             viewed: standing.arrays.clone(),
             records: standing.records.clone(),
             shapes: false,
+            dev: false,
             calm: vec![],
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
@@ -248,7 +251,7 @@ impl<'p, 't> Solver<'p, 't> {
                     if super::missing::ignored(&f.name) {
                         found.clear();
                     }
-                    if missed.contains(&d) {
+                    if missed.contains(&d) || self.may_come_to_throw(f) {
                         found.push(Source::Always);
                     }
                     if f.is_async || f.is_generator {
