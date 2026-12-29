@@ -354,7 +354,7 @@ impl FnCx<'_, '_> {
                     },
                     true => ast::Stmt {
                         kind: ast::StmtKind::If {
-                            cond,
+                            cond: Box::new(cond),
                             then: ast::Block {
                                 stmts: vec![ast::Stmt {
                                     kind: ast::StmtKind::Expr(assign),
@@ -430,7 +430,7 @@ impl FnCx<'_, '_> {
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond: present,
+                cond: Box::new(present),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Expr(copy),

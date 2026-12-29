@@ -340,6 +340,15 @@ impl Codec for u128 {
     }
 }
 
+impl Codec for velt_common::U128 {
+    fn enc(&self, w: &mut Writer) {
+        self.get().enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        u128::dec(r).into()
+    }
+}
+
 impl Codec for f64 {
     fn enc(&self, w: &mut Writer) {
         w.out.extend_from_slice(&self.to_bits().to_le_bytes());
@@ -413,6 +422,19 @@ impl<T: Codec> Codec for Vec<T> {
         }
         r.leave();
         out
+    }
+}
+
+/// As the `Vec` it is.
+impl<T: Codec> Codec for crate::ast::Few<T> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        for v in self {
+            v.enc(w);
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Vec::dec(r).into()
     }
 }
 

@@ -224,7 +224,7 @@ impl Reader<'_> {
             ExprKind::Lit(Lit::Int {
                 value,
                 suffix: None,
-            }) => ValueKind::Num(Some(*value)),
+            }) => ValueKind::Num(Some(value.get())),
             ExprKind::Lit(Lit::Int { .. } | Lit::Float { .. }) => ValueKind::Num(None),
             ExprKind::Lit(Lit::Bool(b)) => ValueKind::Bool(*b),
             ExprKind::Lit(Lit::Null) => {

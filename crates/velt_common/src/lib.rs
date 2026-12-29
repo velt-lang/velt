@@ -23,6 +23,7 @@ pub mod shown;
 pub mod std_modules;
 pub mod std_hooks;
 pub mod stop;
+mod u128_words;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -59,6 +60,7 @@ impl Span {
 
 pub use deferred::DeferredRead;
 pub use room::Room;
+pub use u128_words::U128;
 
 /// A source file: its path and its text. The text of a file added with
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.

@@ -79,7 +79,7 @@ fn place_of(e: &ast::Expr) -> Option<(&str, u128)> {
 
 fn whole(e: &ast::Expr) -> Option<u128> {
     match &strip_parens(e).kind {
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(*value),
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.get()),
         _ => None,
     }
 }

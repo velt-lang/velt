@@ -27,7 +27,7 @@ impl FnCx<'_, '_> {
 
     /// Records the type guards that the constant `local`, declared as `v`, holds.
     fn note_guard_const(&mut self, local: LocalId, v: &ast::VarDecl) {
-        if let Some((ty, index)) = written_guard(v.ty.as_ref(), v.init.as_ref()) {
+        if let Some((ty, index)) = written_guard(v.ty.as_deref(), v.init.as_ref()) {
             if let Some(t) = self.resolve_quiet(ty) {
                 let own = (local, String::new());
                 self.f.guard_consts.insert(own, (t, index));

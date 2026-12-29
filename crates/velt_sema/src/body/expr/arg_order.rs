@@ -325,7 +325,7 @@ fn int_literal(e: &ast::Expr) -> Option<(u128, bool)> {
         ast::ExprKind::Lit(ast::Lit::Int {
             value,
             suffix: None,
-        }) => Some((*value, false)),
+        }) => Some((value.get(), false)),
         ast::ExprKind::Unary {
             op: ast::UnaryOp::Neg,
             expr,

@@ -403,11 +403,11 @@ impl FnCx<'_, '_> {
         for (i, p) in params.iter().enumerate() {
             // A group parameter that admits a nothing (`g?: string`, `g: string | undefined`)
             // gets it when the group did not take part, as in JavaScript.
-            let nothing = p.ty.as_ref().and_then(admitted_nothing);
+            let nothing = p.ty.as_deref().and_then(admitted_nothing);
             let optional = p.optional || nothing.is_some();
             let mut value = match p.rest {
-                true => self.replacer_rest(i, p.ty.as_ref(), re, span),
-                false => self.replacer_arg(i, optional, p.default.as_ref(), groups, span),
+                true => self.replacer_rest(i, p.ty.as_deref(), re, span),
+                false => self.replacer_arg(i, optional, p.default.as_deref(), groups, span),
             };
             // The group reads as `string | null`: `undefined` for a `string | undefined`.
             let is_group = !p.rest && groups.is_some_and(|n| (1..=n).contains(&i));
@@ -436,7 +436,7 @@ impl FnCx<'_, '_> {
                 c_const: false,
                 c_global: None,
             };
-            stmts.push(stmt(ast::StmtKind::Var(decl), span));
+            stmts.push(stmt(ast::StmtKind::Var(Box::new(decl)), span));
         }
         match body {
             ast::ArrowBody::Expr(e) => {
@@ -540,7 +540,7 @@ impl FnCx<'_, '_> {
         let index = || {
             expr(
                 E::Lit(ast::Lit::Int {
-                    value: i as u128,
+                    value: velt_common::U128::new(i as u128),
                     suffix: None,
                 }),
                 span,
@@ -569,7 +569,7 @@ impl FnCx<'_, '_> {
             _ if i == n + 1 => expr(
                 E::Cast {
                     expr: Box::new(member(m(), "index", span)),
-                    ty: named_type("number", span),
+                    ty: Box::new(named_type("number", span)),
                 },
                 span,
             ),
@@ -597,8 +597,8 @@ impl FnCx<'_, '_> {
 /// `(<match>, <subject>): ret throws E => { body }`: the parameters are typed from std's
 /// function type.
 fn adapter(
-    ret: &Option<ast::TypeExpr>,
-    throws: &Option<ast::TypeExpr>,
+    ret: &Option<Box<ast::TypeExpr>>,
+    throws: &Option<Box<ast::TypeExpr>>,
     body: ast::Block,
     span: Span,
 ) -> ast::Expr {
@@ -615,11 +615,11 @@ fn adapter(
     };
     expr(
         E::Arrow {
-            type_params: vec![],
-            params: vec![param(MATCH), param(SUBJECT)],
+            type_params: vec![].into(),
+            params: vec![param(MATCH), param(SUBJECT)].into(),
             ret: ret.clone(),
             throws: throws.clone(),
-            body: ast::ArrowBody::Block(body),
+            body: ast::ArrowBody::Block(Box::new(body)),
             is_async: false,
         },
         span,
