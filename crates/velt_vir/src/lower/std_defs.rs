@@ -22,6 +22,8 @@
 //! function named by a receiver's prefix without a row (`anyStr_trimLeft`), which lowering would
 //! never call, is an internal error in any program that loads its module (`unlisted_method`).
 
+use std::cell::OnceCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
@@ -42,6 +44,8 @@ pub(super) struct StdDefs<'h> {
     /// What holds an error's `cause` ([`Cx::no_cause`]), in a program that gives none: the class,
     /// and the type of its options.
     no_cause: Option<(DefId, Option<DefId>)>,
+    /// The prelude's `JsonError` (json.rs), once asked for.
+    pub(super) json_error: OnceCell<Option<DefId>>,
 }
 
 /// The canonical std module whose second name `module` is: what follows its last `/std/`, for a
@@ -110,7 +114,7 @@ fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<De
 }
 
 impl<'h> Cx<'h> {
-    fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
+    pub(super) fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
         let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
             let mut defs = StdDefs::default();

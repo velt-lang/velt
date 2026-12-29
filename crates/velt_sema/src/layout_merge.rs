@@ -158,7 +158,7 @@ pub(crate) fn merge(cx: &mut Ctx) {
         field_tys: &field_tys,
         ty: &cx.ty,
     };
-    for def in cx.defs.iter_mut().flatten() {
+    for def in cx.defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => visit::block(&mut f.body.block, &mut r),
             Def::Global(g) => visit::expr(&mut g.init, &mut r),

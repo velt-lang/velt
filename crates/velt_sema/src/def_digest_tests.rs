@@ -219,13 +219,13 @@ fn what_is_said_beside_a_definition_counts() {
                 p.decorators.insert(hir::DecoratorTarget::Def(d), vec![u]);
             }),
             Box::new(move |p| {
-                let Def::Fn(f) = &mut p.defs[d.0 as usize] else {
+                let Some(Def::Fn(f)) = p.defs.get_mut(d.0 as usize) else {
                     return;
                 };
                 f.body.block.stmts.pop();
             }),
             Box::new(move |p| {
-                let Def::Fn(f) = &mut p.defs[d.0 as usize] else {
+                let Some(Def::Fn(f)) = p.defs.get_mut(d.0 as usize) else {
                     return;
                 };
                 f.throws = Some(ty);

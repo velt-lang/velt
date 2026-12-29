@@ -290,7 +290,7 @@ fn build(
     ends: bool,
 ) -> (hir::Program, Diagnostics) {
     body::lazy_std::walk_throws(&mut cx);
-    let mut unchecked = finalize::build_defs(&mut cx);
+    let (mut unchecked, heads) = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     unchecked.retain(|d| !cx.entries.contains_key(d));
     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
@@ -441,9 +441,7 @@ fn build(
     let mut program = hir::Program {
         own_object_changes,
         types: ty.table,
-        defs: (defs.into_vec().into_iter())
-            .map(|d| d.expect("ICE: definition left unfilled without an error"))
-            .collect(),
+        defs: defs.into_program().with_heads(heads),
         entry,
         impls,
         anon_shapes,
@@ -655,7 +653,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 .expect("ICE: sort_c_exports: an export taken twice")
         })
         .collect();
-    for d in p.defs.iter_mut() {
+    for (_, d) in p.defs.present_mut() {
         let hir::Def::Fn(f) = d else {
             continue;
         };

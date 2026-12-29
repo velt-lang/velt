@@ -6,11 +6,38 @@
 
 use velt_syntax::ast::GeneratorSpec;
 
-use super::{enums, structs};
+use super::{enums, structs, Codec, Reader};
 use crate::body::LocalKind;
 use crate::decorators::{Inline, Variant, VariantCond, VariantTest};
 use crate::defs::*;
+use crate::hir;
 use crate::intrinsic_decls::DeclaredIntrinsic;
+
+/// The start of a type's record, which `AdtInfo`'s encoding begins with.
+pub(crate) struct AdtHead {
+    pub qual_name: String,
+    pub kind: hir::AdtKind,
+    pub generics: usize,
+}
+
+/// The head of the record that starts at `r`, when that is a type's ([`DefInfo::Adt`]): what stands for
+/// one of a std module the program doesn't load is made from it, without the rest of the record.
+pub(crate) fn adt_head(r: &mut Reader) -> Option<AdtHead> {
+    if r.tag() != 1 {
+        return None;
+    }
+    let _name = String::dec(r);
+    let qual_name = String::dec(r);
+    let kind = hir::AdtKind::dec(r);
+    let _module = usize::dec(r);
+    let _span = velt_common::Span::dec(r);
+    let generics = Generics::dec(r).names.len();
+    (!r.failed()).then_some(AdtHead {
+        qual_name,
+        kind,
+        generics,
+    })
+}
 
 structs! {
     Generics { names, bounds, defaults, constraints, consts }

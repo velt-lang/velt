@@ -339,13 +339,18 @@ impl<'h> Whole<'h> {
     }
 
     /// Every definition, by id.
-    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h [Def] {
+    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h velt_sema::hir::Defs {
         &self.0.defs
     }
 
     /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
     pub(super) fn is_object_entry(self, d: DefId) -> bool {
         velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Is class `d` in the program by its head alone (`velt_sema::hir::Defs::is_head`)?
+    pub(super) fn is_head(self, d: DefId) -> bool {
+        self.0.defs.is_head(d)
     }
 
     /// Does the program call functions of std's prebuilt object (`Program::entries`)?

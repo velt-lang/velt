@@ -328,7 +328,7 @@ pub(super) fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
 }
 
 /// Whether `defs` declare a function or a variable of the platform's C library.
-fn declares_c(defs: &[hir::Def]) -> bool {
+fn declares_c(defs: &hir::Defs) -> bool {
     (defs.iter().filter_map(c_library_of)).any(|(library, _)| library == C_LIBRARY)
 }
 
@@ -418,13 +418,16 @@ mod tests {
     /// loads no library for it (a static library, no DLL).
     #[test]
     fn the_c_library_brings_the_out_of_line_stdio_with_msvc() {
-        let links = |defs: &[hir::Def]| -> Vec<String> {
-            (declares_c(defs).then(|| DECLARES_C.to_string()).into_iter()).collect()
+        let links = |defs: Vec<hir::Def>| -> Vec<String> {
+            (declares_c(&defs.into())
+                .then(|| DECLARES_C.to_string())
+                .into_iter())
+            .collect()
         };
-        let c = links(&[snprintf_from("c")]);
-        let other_library = links(&[snprintf_from("sqlite3")]);
+        let c = links(vec![snprintf_from("c")]);
+        let other_library = links(vec![snprintf_from("sqlite3")]);
         assert_eq!(c, [DECLARES_C]);
-        assert!(other_library.is_empty() && links(&[]).is_empty());
+        assert!(other_library.is_empty() && links(vec![]).is_empty());
         assert!(c_system_libraries(&c).is_empty(), "velt dev would load it");
         for msvc in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
             assert_eq!(link_args(&c, msvc), ["legacy_stdio_definitions.lib"]);

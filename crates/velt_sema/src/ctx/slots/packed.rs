@@ -218,6 +218,40 @@ impl<T> Packed<T> {
         }
     }
 
+    /// The values that are a slot's own, with its number, to write: not the common one. All are filled.
+    pub(super) fn own_mut(&mut self) -> impl Iterator<Item = (usize, &mut T)> {
+        let common = self.raw.common;
+        self.raw.at.iter().enumerate().filter_map(move |(i, p)| {
+            let p = p.get();
+            assert!(
+                !p.is_null(),
+                "ICE: a definition table written with entries not decoded"
+            );
+            // SAFETY: a value of this slot alone, given out once, with `&mut self`.
+            (p != common).then(|| (i, unsafe { &mut *p.cast::<T>() }))
+        })
+    }
+
+    /// The values that are a slot's own, in the slots' order, and where each slot's is among them
+    /// (`none` for one with the common value). All are filled.
+    pub(super) fn into_own(self, none: u32) -> (Vec<T>, Vec<u32>) {
+        let own = |p: *mut ()| p != self.raw.common;
+        let n = self.raw.at.iter().filter(|p| own(p.get())).count();
+        let (mut values, mut at) = (Vec::with_capacity(n), Vec::with_capacity(self.raw.at.len()));
+        for slot in &self.raw.at {
+            assert!(!slot.get().is_null(), "ICE: an empty slot taken");
+            if !own(slot.get()) {
+                at.push(none);
+                continue;
+            }
+            at.push(values.len() as u32);
+            let p = slot.replace(std::ptr::null_mut());
+            // SAFETY: the slot's own value, moved out: the slot is empty now and won't drop it.
+            values.push(unsafe { p.cast::<T>().read() });
+        }
+        (values, at)
+    }
+
     /// The values in the slots' order, all of which are filled.
     pub(super) fn into_values(self) -> impl Iterator<Item = T> {
         let n = self.raw.at.len();
