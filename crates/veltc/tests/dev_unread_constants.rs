@@ -177,3 +177,44 @@ fn a_constant_that_may_throw_now_restarts_the_program() {
     write("kit.velt", KIT);
     wait(mark, "shows first, started");
 }
+
+/// The other way round: the save that is the first to install code on workers, which read a constant that
+/// was left out until then.
+#[test]
+fn a_save_that_first_installs_code_on_workers_has_every_constant() {
+    let program = |import: &str, body: &str| {
+        format!(
+            "{import}import * as kit from \"./kit\";
+async function shows(): Promise<string> {{
+  {body}
+}}
+async function main() {{
+  let shown = \"\";
+  while (true) {{
+    const now = await shows();
+    if (now !== shown) {{
+      shown = now;
+      console.log(`shows ${{now}}`);
+    }}
+    await sleep(5);
+  }}
+}}
+"
+        )
+    };
+    let dir = test_dir::TestDir::new();
+    let write = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+    write("kit.velt", KIT);
+    write("main.velt", &program("", "return kit.first();"));
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_THREADS", "2")]);
+    let wait = |mark, line: &str| {
+        (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{line}: {e}"));
+    };
+    wait(dev.mark(), "shows first");
+    let mark = dev.mark();
+    let install = "import { installOnWorkers } from \"velt/task\";\n";
+    let body = "const code = installOnWorkers(async (): Promise<string> => kit.second());
+  return await code.spawnOn(0, async (f: () => Promise<string>) => await f());";
+    write("main.velt", &program(install, body));
+    wait(mark, "shows base and second");
+}
