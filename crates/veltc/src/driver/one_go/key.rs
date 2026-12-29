@@ -138,6 +138,8 @@ impl Parts {
             stops_unwind,
             called_by_name,
             c_abi,
+            // (The debug builds that come here put no body away.)
+            packed: _,
         } = func;
         let flags = [
             is_poll,

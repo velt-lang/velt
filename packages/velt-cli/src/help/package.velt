@@ -1,7 +1,7 @@
 // velt-cli (internal): the help of the commands on the current package.
 
 import { CommandHelp } from "./command_help";
-import { LOCKED, TEMPLATE } from "./options";
+import { LOCAL, LOCKED, TEMPLATE } from "./options";
 
 /** `velt new --help`. */
 export function newHelp(): CommandHelp {
@@ -34,7 +34,7 @@ export function initHelp(): CommandHelp {
     about:
       "Like `velt new`, in the current directory. The package is named after the directory " +
       "unless --name is given. Existing files are never overwritten without --force (an " +
-      "existing README.md is kept and `target/` is added to an existing .gitignore). With " +
+      "existing README.md is kept and `target/` and `package.local.velt` are added to an existing .gitignore). With " +
       "--editor, adds only the editor's files (for VS Code `.vscode/launch.json`, so F5 " +
       "debugs the program, and `.vscode/extensions.json`) to the current package, or to the " +
       "current directory outside one (or to --dir), keeping existing files.",
@@ -110,7 +110,7 @@ export function installHelp(): CommandHelp {
     summary: "Resolve and fetch dependencies, write velt.lock.json",
     usage: ["install [--locked]"],
     about: "",
-    options: [LOCKED],
+    options: [LOCKED, LOCAL],
     examples: [["velt install --locked", "install exactly what velt.lock.json says"]],
   };
 }
@@ -175,12 +175,13 @@ export function manifestHelp(): CommandHelp {
   return {
     name: "manifest",
     summary: "Check the package's manifest, or print it as JSON",
-    usage: ["manifest [--json]"],
+    usage: ["manifest [--json] [--local <file>|none]"],
     about:
       "Reads package.velt the way every command does (as data, without running anything) and " +
       "reports its errors. With --json it prints the manifest as JSON with the defaults " +
-      "filled in, for tools that cannot read Velt.",
-    options: [["--json", "print the manifest as JSON on stdout"]],
+      "filled in, for tools that cannot read Velt, and under `local` what package.local.velt " +
+      "files make of it.",
+    options: [["--json", "print the manifest as JSON on stdout"], LOCAL],
     examples: [
       ["velt manifest", "check package.velt"],
       ["velt manifest --json", "the current package's manifest as JSON"],

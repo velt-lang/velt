@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
         Self::push(&mut stmts, bind, p.span);
         let var = |kind, pattern: ast::Pattern, init: ast::Expr| {
             let span = pattern.span;
-            let decl = T::Var(ast::VarDecl {
+            let decl = T::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern,
                 ty: None,
@@ -40,7 +40,7 @@ impl FnCx<'_, '_> {
                 span,
                 c_const: false,
                 c_global: None,
-            });
+            }));
             ast::Stmt { kind: decl, span }
         };
         let index = || syn.name(&syn.index);
@@ -63,8 +63,8 @@ impl FnCx<'_, '_> {
         let each = ast::Stmt {
             kind: T::For {
                 init: Some(Box::new(init)),
-                cond: Some(syn.binary(BinaryOp::Lt, index(), syn.int(n))),
-                update: Some(next),
+                cond: Some(Box::new(syn.binary(BinaryOp::Lt, index(), syn.int(n)))),
+                update: Some(Box::new(next)),
                 body: syn.block(vec![var(p.kind, p.pattern.clone(), element), body]),
             },
             span: p.span,
@@ -78,7 +78,7 @@ impl FnCx<'_, '_> {
         else {
             unreachable!("ICE: a `for` made above");
         };
-        let (init, cond, update) = (init.as_deref(), cond.as_ref(), update.as_ref());
+        let (init, cond, update) = (init.as_deref(), cond.as_deref(), update.as_deref());
         self.for_loop(init, cond, update, body, p.label, &each, &mut stmts);
         self.pop_scope();
         let block = hir::Block {

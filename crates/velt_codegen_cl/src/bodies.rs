@@ -80,6 +80,7 @@ fn take_body(func: &mut vir::Function) -> vir::Function {
         param_attrs: func.param_attrs.clone(),
         inline_calls: vec![],
         c_abi: func.c_abi.clone(),
+        packed: Default::default(),
         ..*func
     };
     std::mem::replace(func, left)

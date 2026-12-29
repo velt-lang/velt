@@ -334,7 +334,7 @@ impl FnCx<'_, '_> {
     fn lit_number(&mut self, lit: &ast::SignedLit) -> Option<Num> {
         let (f, suffix) = match &lit.lit {
             ast::Lit::Int { value, suffix } => {
-                let n = i128::try_from(*value).ok()?;
+                let n = i128::try_from(value.get()).ok()?;
                 let n = if lit.negative { -n } else { n };
                 let float = suffix
                     .as_deref()

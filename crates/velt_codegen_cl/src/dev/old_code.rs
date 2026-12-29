@@ -17,6 +17,15 @@ const LEAST: usize = 48 << 10;
 pub(super) struct OldCode {
     swaps: u32,
     bytes: usize,
+    retired: usize,
+}
+
+impl super::DevSession {
+    /// The current size of all records kept for names that went away.
+    /// A record is shared by every swap since that name first left.
+    pub fn retired_bytes_are(&mut self, bytes: usize) {
+        self.old_code.retired = bytes;
+    }
 }
 
 impl OldCode {
@@ -32,14 +41,13 @@ impl OldCode {
     }
 
     /// The bytes they keep.
-    #[cfg(test)]
     pub fn bytes(&self) -> usize {
-        self.bytes
+        self.bytes.saturating_add(self.retired)
     }
 
     /// Why the host restarts now, once there is too much.
     pub fn full(&self) -> Option<String> {
-        (self.swaps >= SWAPS && self.bytes >= BYTES)
+        (self.swaps >= SWAPS && self.bytes() >= BYTES)
             .then(|| format!("reclaiming the memory of {} hot swaps", self.swaps))
     }
 }
@@ -55,6 +63,18 @@ mod tests {
             old.add(bytes);
         }
         old.swaps()
+    }
+
+    #[test]
+    fn retired_names_count_towards_the_same_limit() {
+        let mut old = OldCode::default();
+        for _ in 0..SWAPS {
+            old.add(0);
+        }
+        old.retired = BYTES - old.bytes() - 1;
+        assert!(old.full().is_none());
+        old.retired += 1;
+        assert!(old.full().is_some());
     }
 
     #[test]

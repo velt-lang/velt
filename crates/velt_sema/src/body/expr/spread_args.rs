@@ -449,7 +449,7 @@ fn index(object: &ast::Expr, k: usize) -> ast::Expr {
     let lit = ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Lit(ast::Lit::Int {
-            value: k as u128,
+            value: velt_common::U128::new(k as u128),
             suffix: None,
         }),
         span,

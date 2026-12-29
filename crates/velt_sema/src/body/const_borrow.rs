@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
         self.note_this_alias(
             (local, name.span),
             LocalKind::Const,
-            v.ty.as_ref(),
+            v.ty.as_deref(),
             Some(&h),
         );
         let pat = self.pat(P::Binding(local, UseMode::Borrow), ty, name.span);
@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
         // Checked as the ordinary declaration checks it (`simple_decl`), which gets it back when
         // it is no reference load.
         let h = match ann {
-            Some(t) if v.ty.as_ref().is_some_and(crate::body::is_readonly_array) => {
+            Some(t) if v.ty.as_deref().is_some_and(crate::body::is_readonly_array) => {
                 let h = self.expr(e, Some(t), Want::Move);
                 self.readonly_array_arg(h, t)
             }

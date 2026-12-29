@@ -608,7 +608,7 @@ impl Ctx<'_> {
                 .gen
                 .binding
                 .handles
-                .get(fp, u32::try_from(*value).ok()?)?;
+                .get(fp, u32::try_from(value.get()).ok()?)?;
             return match self.ty.kind(ty) {
                 crate::hir::TyKind::Adt(d, _)
                     if self.adt(*d).is_some_and(|a| a.kind == AdtKind::Class) =>

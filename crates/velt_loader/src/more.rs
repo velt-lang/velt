@@ -46,6 +46,10 @@ pub struct LoadState {
     pub(crate) warned_old_extension: HashSet<String>,
     /// std's snapshot ([`crate::std_snapshot`]), read once per program.
     pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+    /// The program's files whose parse gave their module alone ([`crate::ParsedFiles`]).
+    pub(crate) parsed_alone: HashSet<velt_common::FileId>,
+    /// How many of the program's files the load parsed itself.
+    pub parses: usize,
 }
 
 impl LoadState {
@@ -181,6 +185,9 @@ impl<'a, 'o> Loader<'a, 'o> {
             variant_busy: Default::default(),
             variant_star_busy: Default::default(),
             variant_cut: false,
+            parsed_alone: state.parsed_alone,
+            parses: state.parses,
+            size: 0,
         }
     }
 
@@ -205,6 +212,8 @@ impl<'a, 'o> Loader<'a, 'o> {
             conditions: self.conditions,
             warned_old_extension: self.warned_old_extension,
             snapshot: self.snapshot,
+            parsed_alone: self.parsed_alone,
+            parses: self.parses,
         }
     }
 }

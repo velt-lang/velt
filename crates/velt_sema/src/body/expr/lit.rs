@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         });
         match l {
             ast::Lit::Int { value, suffix } => {
-                self.int_lit(*value, suffix.as_deref(), exp, span, negated)
+                self.int_lit(value.get(), suffix.as_deref(), exp, span, negated)
             }
             ast::Lit::Float { value, suffix } => {
                 self.float_lit(*value, suffix.as_deref(), exp, span)
