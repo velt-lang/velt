@@ -151,6 +151,13 @@ function main() {
   attempt("bad crc", () => gunzip(badCrc));
   attempt("bad header", () => inflate([1, 2, 3, 4]));
   attempt("bad block type", () => inflateRaw([7, 0, 0]));
+  // Zeros after the last member (`tar cz |` fills its last block with them) and what follows are left
+  // out, as in Node; anything else has to be a member.
+  const two = bytes(TWO);
+  const filled = two.concat([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  console.log(streamed("gzip", filled, 1), streamed("gzip", filled, 100), gunzip(filled).length);
+  console.log(streamed("gzip", filled.concat(two), 7), streamed("gzip", two.concat([0]), 1));
+  attempt("not a member", () => gunzip(two.concat([120, 121])));
   try {
     streamed("gzip", g.slice(0, 40), 10);
   } catch (e) {
