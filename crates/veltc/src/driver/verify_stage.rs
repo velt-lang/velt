@@ -13,6 +13,8 @@ pub(super) fn run(
     program: &vir::Program,
     dev_opt: Option<&warm::DevOpt>,
 ) -> Result<(), BuildError> {
+    // From here on the stages have work for every core: one compile of a package's C goes on beside.
+    vpm::native::c_build::leave_cores(usize::MAX);
     let t = Instant::now();
     let verified = match dev_opt {
         // The functions of the last version passed already.

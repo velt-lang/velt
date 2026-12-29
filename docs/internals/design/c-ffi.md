@@ -1130,10 +1130,13 @@ Every library is a logical name in `native.c`, with one source per target:
   only `native/`, zig's own headers and that SDK; anything else is refused, since the package
   would not ship it. A bundle is reused while a hash of its inputs
   (zig's version, flags, target, package, the target's sources, defines, includes and links,
-  and every file under
-  `native/`) is
-  unchanged. Libraries are built when a program links or loads them
-  (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
+  and every file under `native/`) is unchanged. For packages allowed to use native code,
+  a build can start compiling C sources while it checks the program. Linking or loading waits
+  for the result and checks the inputs again. In `--timings`, `c sources` gives the time the
+  program waited, and `beside` the duration of the longest overlapping library build.
+  A package containing a Rust crate waits for the check because Cargo can run build scripts.
+  A speculative `velt dev` host starts no compiler. Installation builds no libraries.
+  `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
   ([native_abi.md](../contracts/native_abi.md)); a registry package's C sources are built on the user's
   machine only for a target it has no bundle for. Building a git or url package from source
@@ -1157,8 +1160,9 @@ Every library is a logical name in `native.c`, with one source per target:
   (`env!("CARGO_MANIFEST_DIR")`) stays. The static library is one object with no name for others but
   the crate's functions and variables, those of the shared one (`keep_names`, for Linux with rustc's `rust-objcopy`,
   for macOS with `ld -r`). Its Rust standard library, and C it has compiled in, are its own, so a
-  program can have the crates of several packages, whichever rustc built each. Constructors, and what crates as linkme gather by
-  section, are kept in it as rustc keeps them in the shared library. A crate built from a path
+  program can have the crates of several packages, whichever rustc built each. Constructors, and the lists that crates as linkme gather by
+  section, are kept in it as rustc keeps them in the shared library. Such a list is found by its section's name, so in a
+  release the entries of two packages' crates under one name are one list. A crate built from a path
   outside `native/` is refused, as a C include is. A release build links the crate's static
   library, which carries Rust's standard library, beside `velt_support`. Building
   a git or url package's crate runs its build scripts, so it needs `VELT_NATIVE_FROM_SOURCE=1`

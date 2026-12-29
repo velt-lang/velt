@@ -23,7 +23,9 @@ use crate::native::{
 };
 
 mod apple_sdk;
+mod runs;
 mod system_names;
+pub use runs::{leave_cores, Stop};
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
@@ -52,9 +54,6 @@ const STRIP: &str = "-s";
 /// The toolchain's header for native code that completes a `Completion<R>` (#2187 step 6).
 pub const VELT_H: &str = "velt.h";
 
-/// The most sources compiled at once, for one library, under the machine's core count.
-const MAX_JOBS: usize = 16;
-
 /// What to build.
 pub struct CBuildRequest<'a> {
     /// Package root (contains package.velt and `native/`).
@@ -75,6 +74,8 @@ pub struct CBuildRequest<'a> {
     /// Told after that when zig's cache has no C runtime of the target yet, which the first link
     /// for it builds: minutes for Windows (#6856).
     pub first_for_target: &'a dyn Fn(),
+    /// Ends the build where somebody else may: it fails then.
+    pub stop: &'a Stop,
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -104,14 +105,18 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
-    let tmp = req.out.with_extension("tmp");
-    clean(&tmp)?;
+    // Its own name: a compiler of a process that was ended may still write to that one's.
+    let tmp = req
+        .out
+        .with_extension(format!("tmp-{}", std::process::id()));
+    clean_left(req.out)?;
     let built = (|| {
         let tool = Tool {
             zig: &zig,
             cache: &cache,
             target: zig_target,
             velt_h: req.velt_h,
+            stop: req.stop,
         };
         let c = build_libraries(&req, &tool, &tmp).map_err(|(lib, e)| match lib {
             Some(lib) => format!("package `{name}`, C library `{lib}`: {e}"),
@@ -161,6 +166,21 @@ fn clean(dir: &Path) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// Removes what builds of `out` that were ended have left. Under its lock: none is being built.
+fn clean_left(out: &Path) -> Result<(), String> {
+    let prefix = out.with_extension("tmp");
+    let (Some(dir), Some(prefix)) = (out.parent(), prefix.file_name()) else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if (name.to_string_lossy()).starts_with(&*prefix.to_string_lossy()) {
+            clean(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The [`key`] of `req` now. Beside the bundle's is kept what it was made of with each file's state
@@ -290,6 +310,7 @@ pub(super) struct Tool<'a> {
     target: &'a str,
     /// velt.h's directory, searched for `<velt.h>` ([`CBuildRequest::velt_h`]).
     velt_h: Option<&'a Path>,
+    stop: &'a Stop,
 }
 
 impl Tool<'_> {
@@ -321,18 +342,18 @@ impl Tool<'_> {
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
         // read as a separator.
-        let out = Command::new(self.zig)
+        let mut command = Command::new(self.zig);
+        command
             .args(args)
             .current_dir(crate::relpath::plain(dir))
             .env_remove("CPATH")
             .env_remove("C_INCLUDE_PATH")
             .envs(self.caches())
-            .env("SOURCE_DATE_EPOCH", "0")
-            .output()
+            .env("SOURCE_DATE_EPOCH", "0");
+        let (done, stderr) = runs::run(&mut command, self.stop)
             .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if out.status.success() {
-            return Ok(stderr.into_owned());
+        if done {
+            return Ok(stderr);
         }
         Err(format!(
             "`zig {}` failed:\n{}",
@@ -468,7 +489,7 @@ fn absolute(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("`{}` is not valid UTF-8", path.display()))
 }
 
-/// Compile each of `config`'s sources, some at once, into `objects`. Each runs in the package's
+/// Compile each of `config`'s sources, some at once ([`runs`]), into `objects`. Each runs in the package's
 /// root with its path relative to it, so no directory of this machine's reaches the object.
 fn compile_all(
     root: &Path,
@@ -478,45 +499,22 @@ fn compile_all(
 ) -> Result<(), String> {
     let sdk_arg = sdk.map(absolute).transpose()?;
     let sdk_arg = sdk_arg.as_deref();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let jobs = cores.clamp(1, MAX_JOBS);
-    let sources: Vec<(usize, &String)> = config.sources.iter().enumerate().collect();
-    for batch in sources.chunks(jobs) {
-        let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
-            let running: Vec<_> = batch
-                .iter()
-                .map(|(n, source)| {
-                    scope.spawn(move || {
-                        let object = absolute(&objects.join(object_name(*n)))?;
-                        let deps = objects.join(format!("{n}.d"));
-                        let deps_arg = absolute(&deps)?;
-                        let lib = (config, sdk_arg);
-                        let mut args = compile_args(tool.target, lib, source, &object, &deps_arg);
-                        if let Some(dir) = tool.velt_h {
-                            args.push(format!("-isystem{}", crate::relpath::plain(dir).display()));
-                        }
-                        tool.run(root, &args)
-                            .map_err(|e| format!("compiling `{source}`: {e}"))?;
-                        let list = std::fs::read_to_string(&deps).map_err(|e| {
-                            format!(
-                                "compiling `{source}`: zig wrote no list of the files it read: {e}"
-                            )
-                        })?;
-                        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
-                    })
-                })
-                .collect();
-            running
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err("a compile's thread panicked".to_string()))
-                })
-                .collect()
-        });
-        results.into_iter().collect::<Result<(), String>>()?;
-    }
-    Ok(())
+    runs::each(config.sources.len(), |n| {
+        let source = &config.sources[n];
+        let object = absolute(&objects.join(object_name(n)))?;
+        let deps = objects.join(format!("{n}.d"));
+        let deps_arg = absolute(&deps)?;
+        let mut args = compile_args(tool.target, (config, sdk_arg), source, &object, &deps_arg);
+        if let Some(dir) = tool.velt_h {
+            args.push(format!("-isystem{}", crate::relpath::plain(dir).display()));
+        }
+        tool.run(root, &args)
+            .map_err(|e| format!("compiling `{source}`: {e}"))?;
+        let list = std::fs::read_to_string(&deps).map_err(|e| {
+            format!("compiling `{source}`: zig wrote no list of the files it read: {e}")
+        })?;
+        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
+    })
 }
 
 /// `zig cc`'s arguments for `source` of `config`, against the macOS SDK `sdk` if given

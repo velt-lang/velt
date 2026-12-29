@@ -15,6 +15,7 @@ use crate::cli::Emit;
 use velt_loader as loader;
 
 pub(crate) mod all_std;
+pub(crate) mod c_sources;
 mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
@@ -446,7 +447,9 @@ fn compile_to_vir_linking(
     velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
+    let c_sources = c_sources::begin(sess, opts, dest, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
+    c_sources.keep();
     if let Some(rounds) = rounds {
         rounds.note(sess, opts, true);
     }
