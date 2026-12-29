@@ -1,33 +1,32 @@
 // vpm (internal): whether a file that a search upward found is the user's own to follow, by who owns it
 // and who may write to it and its folders.
 
-import { realpathSync } from "velt/fs";
+import { realpathSync, statSync } from "velt/fs";
 import { platform } from "velt/os";
 import { dirname } from "velt/path";
 import { execSync } from "velt/process/child";
 import { parentOf } from "./paths";
 
 /** Who owns a file or folder, by number, and whether every user may write to it. */
-type Rights = { owner: string; open: bool };
+type Rights = { owner: number; open: bool };
 
-/** The rights of `path`, where its links lead, as `ls` has them; null when it can't say. */
+/** The rights of `path`, where its links lead; null when they can't be read. */
 function rightsOf(path: string): Rights | null {
   try {
-    const ran = execSync("ls", ["-ldnL", "--", path]);
-    // `drwxrwxrwt 9 0 0 …`: the last but one of the letters is for others to write.
-    const parts = ran.stdout.trim().split(/\s+/);
-    return ran.ok && parts.length > 3 ? { owner: parts[2], open: parts[0][8] != "-" } : null;
+    const { uid, mode } = statSync(path);
+    return { owner: uid, open: (mode & 0o002) != 0 };
   } catch (e) {
     return null;
   }
 }
 
-/** The number of the user who runs velt, or "" when it can't be told. */
-function userNumber(): string {
+/** The number of the user who runs velt, or -1 when it can't be told. */
+function userNumber(): number {
   try {
-    return execSync("id", ["-u"]).stdout.trim();
+    const said = execSync("id", ["-u"]).stdout.trim();
+    return said == "" ? -1 : Number(said);
   } catch (e) {
-    return "";
+    return -1;
   }
 }
 
@@ -54,12 +53,13 @@ function foldersOf(root: string, file: string): string[] {
 }
 
 /**
- * Why `file`, which is in the package's folder `root` or in one above it, isn't to be followed: another
- * user of this machine owns it or may write to it, or to a folder on the way. Null when it is.
+ * Why `file`, which is in the folder `root`, the package's, or in one above it, isn't to be followed:
+ * another user of this machine owns it or may write to it, or to a folder on the way. Null when it is.
  *
  * The owner of `root`, the user who runs velt and the administrator are trusted. In a `root` that is open to
  * all, as everything is on some mounted disks, the letters say nothing: the file must then belong to one
- * of the first two. On Windows rights aren't looked at.
+ * of the first two. On Windows rights aren't looked at. The compiler has the same rule
+ * (crates/vpm/src/rights.rs).
  */
 export function notToFollow(root: string, file: string): string | null {
   if (platform() == "win32") {
@@ -67,8 +67,8 @@ export function notToFollow(root: string, file: string): string | null {
   }
   const own = rightsOf(root);
   const lettersCount = own == null || !own.open;
-  let user: string | null = null;
-  const isOwn = (owner: string): bool => {
+  let user: number | null = null;
+  const isOwn = (owner: number): bool => {
     if (owner == own?.owner) {
       return true;
     }
@@ -79,15 +79,13 @@ export function notToFollow(root: string, file: string): string | null {
   for (const folder of foldersOf(root, file)) {
     const rights = rightsOf(folder);
     if (
-      rights == null ||
-      (rights.open && lettersCount) ||
-      (rights.owner != "0" && !isOwn(rights.owner))
+      rights == null || (rights.open && lettersCount) || (rights.owner != 0 && !isOwn(rights.owner))
     ) {
       return `${folder} is a folder that other users of this machine may write to`;
     }
   }
   const rights = rightsOf(file);
-  if (rights == null || !(isOwn(rights.owner) || (lettersCount && rights.owner == "0"))) {
+  if (rights == null || !(isOwn(rights.owner) || (lettersCount && rights.owner == 0))) {
     return "it is a file of another user";
   }
   return rights.open && lettersCount ? "other users of this machine may write to it" : null;
