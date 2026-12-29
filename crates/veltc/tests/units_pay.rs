@@ -36,6 +36,9 @@ fn rounds() -> String {
 /// (`VELT_UNITS_MORE_ROUNDS`): what the way it goes is told by, whatever program takes that many.
 const OVER: &str = "// over twice the rounds by the unit\n";
 
+/// In a program whose check counts one round more by the unit than it takes.
+const ONE_MORE: &str = "// a round more by the unit\n";
+
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
                       const c = new AbortController();\nc.abort();\n\
@@ -356,17 +359,32 @@ fn a_program_with_syntax_errors_is_loaded_once() {
 /// What a program that `fetch` brings enough of std for its check begins with.
 const FETCHES: &str = "async function f() {\n  await fetch(\"\");\n}\n";
 
-/// Which of the checks of `texts`, one after another, start from the unit.
-fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
+/// The checks of `texts`, one after another: whether each starts from the unit, and the rounds it counts.
+fn checks(dir: &Path, main: &str, texts: &[&str]) -> Vec<(bool, usize)> {
     let check = |(k, text): (usize, &&str)| {
         let edited = format!("{text}{FETCHES}console.log({k});\n");
         std::fs::write(dir.join(main), edited).unwrap();
-        let more = if text.contains(OVER) { "2" } else { "0" };
+        let more = match text {
+            t if t.contains(OVER) => "2",
+            t if t.contains(ONE_MORE) => "1",
+            _ => "0",
+        };
         let (_, _, said) = velt_counting(dir, dir, "cache", &["check", main], None, more);
-        assert!(said.contains("the check took"), "{said}");
-        said.contains(LOADED)
+        let took = said
+            .split_once("the check took ")
+            .and_then(|(_, n)| n.split_once(' '));
+        let rounds = took.and_then(|(n, _)| n.parse().ok());
+        (
+            said.contains(LOADED),
+            rounds.unwrap_or_else(|| panic!("{said}")),
+        )
     };
     texts.iter().enumerate().map(check).collect()
+}
+
+/// Which of [`checks`] start from the unit.
+fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
+    checks(dir, main, texts).into_iter().map(|c| c.0).collect()
 }
 
 /// A check goes whole when it takes more than twice the rounds by the unit that it takes whole, and
@@ -380,14 +398,13 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
     // Rounds whole and by the unit: 1 and 2, 2 and 3.
-    let twice = golden("lang/object_view_of_copy.velt");
-    let told = golden("lang/any_literal_shared.velt");
-    assert_eq!(
-        checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
-        [true; 3]
-    );
-    let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
-    assert_eq!(ways, [true, false, true, true]);
+    let twice = format!("{}{ONE_MORE}", golden("lang/object_view_of_copy.velt"));
+    let told = format!("{}{ONE_MORE}", golden("lang/any_literal_shared.velt"));
+    // (By the unit?, the rounds it counted.)
+    let ways = checks(dir, "twice.velt", &[twice.as_str(); 3]);
+    assert_eq!(ways, [(true, 2); 3]);
+    let ways = checks(dir, "told.velt", &[told.as_str(); 4]);
+    assert_eq!(ways, [(true, 3), (false, 2), (true, 3), (true, 3)]);
     // An edit brings the rounds and the next takes them away.
     let ways = checks_by_unit(dir, "over.velt", &["", OVER, "", "", "", "", ""]);
     assert_eq!(ways, [true, true, false, false, false, true, true]);
