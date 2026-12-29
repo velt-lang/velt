@@ -111,8 +111,10 @@ range of arguments its callers could pass and widens it with the calls in the ne
 (`velt_opt::DevParams`). Once unknown, an argument stays unknown. Only a version that runs
 changes the ranges used for the next save.
 
-The host fills new slots first. If one existing function needs to accept more values, its slot
-changes before the slots of its callers. If several such slots change, or the module state
+The host fills new slots first. Existing functions that must accept more values come next,
+callees before callers, including calls through new helpers. Until the other slots change,
+their old bodies still make their old calls. A recursive call reaches its own new slot.
+If two slots that must accept more values need each other first, or if the module state
 descriptor must change too, the host restarts the program.
 
 **What counts as the same type.** A definition both versions have is compared by what the source

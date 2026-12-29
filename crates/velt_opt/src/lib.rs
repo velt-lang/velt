@@ -173,7 +173,7 @@ mod numrep;
 mod parallel;
 mod range_versions;
 mod return_slots;
-mod scc;
+use velt_vir::scc;
 mod shared_exits;
 mod simplify_cfg;
 mod srclocs;

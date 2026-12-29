@@ -18,6 +18,12 @@ const SCORE: &str = r#"export function score(n: number): number {
 "#;
 
 fn waiting(warm: &str, saves: &[i32], next: &str) {
+    with_callee(warm, saves, next, |_| {
+        "import { score } from \"./score\";".into()
+    });
+}
+
+fn with_callee(warm: &str, saves: &[i32], next: &str, code: impl Fn(i32) -> String) {
     let dir = test_dir::TestDir::new();
     let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
     write(
@@ -28,11 +34,12 @@ setInterval(() => { call(); }, 50);
     );
     write("score.velt", SCORE);
     let caller = |n: i32| {
+        let score = code(n);
         write(
             "call.velt",
             &format!(
                 r#"import {{ readLineSync }} from "velt/process";
-import {{ score }} from "./score";
+{score}
 export function call(): void {{
   console.log("entered");
   readLineSync();
@@ -93,4 +100,32 @@ fn a_reverted_save_keeps_the_earlier_arguments() {
 #[test]
 fn a_cold_reload_also_accepts_the_old_argument() {
     waiting("off", &[4], "answer 6");
+}
+
+/// Both score and inner take -1 before the first save, then positive
+/// arguments. The waiting caller resumes with -1 after both saves.
+fn pair(n: i32, through_new: bool) -> String {
+    let (bridge, call) = if through_new && n >= 0 {
+        (
+            format!("function bridge(): number {{ return inner({n}); }}"),
+            "bridge()".to_owned(),
+        )
+    } else {
+        (String::new(), format!("inner({n})"))
+    };
+    let outer = SCORE.replace("return sum;", &format!("return sum + {call};"));
+    let inner = SCORE
+        .replace("score", "inner")
+        .replace("return sum;", &format!("return sum + {n};"));
+    format!("{inner}\n{bridge}\n{outer}")
+}
+
+#[test]
+fn two_widened_functions_and_a_waiting_caller() {
+    with_callee("1", &[4, 5], "answer 25", |n| pair(n, false));
+}
+
+#[test]
+fn a_new_helper_reaches_the_other_widened_function() {
+    with_callee("1", &[4, 5], "answer 25", |n| pair(n, true));
 }

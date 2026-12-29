@@ -13,85 +13,157 @@ impl DevSession {
     }
 }
 
-/// A widened function may itself make calls with new arguments. For two such
-/// functions there need not be a safe order. A new module descriptor also has
-/// its own order, which a caller using the new block must respect.
-pub(super) fn conflict(
+/// Which old slots must be filled before any other caller changes. The first
+/// `defined` functions of the part have bodies. The others keep their old code.
+pub(super) fn order(
     widening: &FxHashSet<String>,
-    keys: &[String],
+    part: &vir::Program,
+    defined: usize,
     new_descriptor: bool,
-) -> Option<String> {
+    has_slot: impl Fn(&str) -> bool,
+) -> Result<Vec<usize>, String> {
     if widening.is_empty() {
-        return None;
+        return Ok(vec![]);
     }
-    let mut changed = keys.iter().filter(|k| widening.contains(*k));
-    changed.next()?;
+    let bodies = &part.funcs[..defined];
+    let wider = |i: usize| i < defined && widening.contains(&bodies[i].symbol);
+    let mut pending = (0..defined).filter(|&i| wider(i));
+    let Some(first) = pending.next() else {
+        return Ok(vec![]);
+    };
     if new_descriptor {
-        return Some("the new calls and the module initializers must change together".into());
+        return Err("the new calls and the module initializers must change together".into());
     }
-    changed
-        .next()
-        .map(|_| "the new calls need more than one function in place first".into())
+    if pending.next().is_none() {
+        return Ok(vec![first]);
+    }
+
+    // During publication, an old slot that isn't widening still invokes old
+    // code with its old calls. A new helper or a pinned body is already the
+    // new code. Follow it, including addresses reached through static data.
+    let mut edges = vec![vec![]; defined + part.statics.len()];
+    for (i, f) in bodies.iter().enumerate() {
+        if wider(i) || !has_slot(&f.symbol) {
+            let calls = super::facts::references(f);
+            edges[i].extend(
+                calls
+                    .into_iter()
+                    .map(|(id, _)| id as usize)
+                    .filter(|&j| j < defined),
+            );
+            edges[i].extend(
+                super::facts::static_references(f)
+                    .into_iter()
+                    .map(|s| defined + s as usize),
+            );
+        }
+    }
+    for (i, data) in part.statics.iter().enumerate() {
+        for (_, target) in &data.relocs {
+            match target {
+                vir::Const::Func(f) if (f.0 as usize) < defined => {
+                    edges[defined + i].push(f.0 as usize)
+                }
+                vir::Const::Static(s) => edges[defined + i].push(defined + s.0 as usize),
+                _ => {}
+            }
+        }
+    }
+    // A recursive call reaches the same new slot. Two different old slots
+    // in the same component would each need the other to change first.
+    let mut order = vec![];
+    for group in velt_vir::scc::sccs(&edges) {
+        let mut slots = group.into_iter().filter(|&i| wider(i));
+        if let Some(i) = slots.next() {
+            if slots.next().is_some() {
+                return Err("the new calls need two functions in a cycle in place together".into());
+            }
+            order.push(i);
+        }
+    }
+    Ok(order)
 }
 
-/// No old code calls a new key. Fill those empty slots first, then the one
-/// widened entry point, then the callers which can now use it.
-pub(super) fn before_callers(
-    order: &mut [usize],
-    trampolines: &[Option<usize>],
-    widening: &FxHashSet<String>,
-    program: &vir::Program,
-    define: &FxHashSet<&str>,
-) {
-    if widening.is_empty() {
-        return;
+/// A store releases the ones before it. A running thread can enter a new
+/// caller at once, so fill empty slots first (#880). Then either the widened
+/// callees in dependency order or the new descriptor's init, drop and rest:
+/// the first user of a new block initializes it once with the code those
+/// slots hold, so the old initializers would lose the edit for good (#2811).
+/// Keep this linear even when a save changes many functions at once.
+pub(crate) fn store_order(trampolines: &[Option<usize>], priority: &[usize]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(trampolines.len());
+    let mut placed = vec![false; trampolines.len()];
+    for (i, t) in trampolines.iter().enumerate() {
+        if t.is_some() {
+            placed[i] = true;
+            order.push(i);
+        }
     }
-    let old = order.partition_point(|&i| trampolines[i].is_some());
-    if let Some(at) = order[old..].iter().position(|&i| {
-        let key = &program.funcs[i].symbol;
-        widening.contains(key) && define.contains(key.as_str())
-    }) {
-        order[old..=old + at].rotate_right(1);
+    for &i in priority {
+        if let Some(done) = placed.get_mut(i) {
+            if !*done {
+                *done = true;
+                order.push(i);
+            }
+        }
     }
+    order.extend((0..placed.len()).filter(|&i| !placed[i]));
+    order
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vir::{BasicBlock, BlockId, Callee, FuncId, Function, Linkage, Terminator, Ty};
 
-    #[test]
-    fn new_slots_then_the_widened_entry_then_its_callers() {
-        let names = ["caller", "new", "wider", "added"];
-        let mut program = vir::Program::default();
-        for key in names {
-            program.funcs.push(vir::Function::new(
+    fn plan(calls: &[(usize, u32)], descriptor: bool) -> Result<Vec<usize>, String> {
+        let mut p = vir::Program::default();
+        for key in ["caller", "new", "outer", "inner"] {
+            p.funcs.push(Function::new(
                 key.into(),
                 vec![],
-                vir::Ty::Unit,
-                vir::Linkage::Internal,
+                Ty::Unit,
+                Linkage::Internal,
             ));
         }
-        let trampolines = [None, Some(1), None, Some(3)];
-        let mut order = super::super::store_order(&trampolines, &[]);
-        let widening = ["wider".to_string()].into_iter().collect();
-        let keys = names.map(str::to_string);
-        assert!(conflict(&widening, &keys, false).is_none());
-        before_callers(
-            &mut order,
-            &trampolines,
-            &widening,
-            &program,
-            &names.into_iter().collect(),
-        );
-        assert_eq!(order, [1, 3, 2, 0]);
+        for &(from, to) in calls {
+            p.funcs[from].blocks.push(BasicBlock {
+                stmts: vec![],
+                term: Terminator::Call {
+                    callee: Callee::Func(FuncId(to)),
+                    args: vec![],
+                    dest: None,
+                    next: BlockId(0),
+                    unwind: None,
+                },
+            });
+        }
+        let widening = ["inner".to_string(), "outer".to_string()]
+            .into_iter()
+            .collect();
+        let first = order(&widening, &p, 4, descriptor, |key| key != "new")?;
+        Ok(super::super::store_order(
+            &[None, Some(1), None, None],
+            &first,
+        ))
     }
 
     #[test]
-    fn two_widened_bodies_or_a_new_descriptor_need_a_restart() {
-        let keys = ["first", "second"].map(str::to_string);
-        let widening = keys.iter().cloned().collect();
-        assert!(conflict(&widening, &keys, false).is_some());
-        assert!(conflict(&widening, &keys[..1], true).is_some());
-        assert!(conflict(&widening, &["other".into()], true).is_none());
+    fn new_slots_then_widened_callees_then_callers() {
+        for calls in [vec![(2, 3)], vec![(2, 1), (1, 3)], vec![(2, 3), (3, 3)]] {
+            assert_eq!(plan(&calls, false).unwrap(), [1, 3, 2, 0]);
+        }
+        // A path through an unchanged slot still calls the old way.
+        assert_eq!(
+            plan(&[(2, 3), (3, 0), (0, 2)], false).unwrap(),
+            [1, 3, 2, 0]
+        );
+    }
+
+    #[test]
+    fn two_widened_slots_in_a_cycle_or_a_new_descriptor_need_a_restart() {
+        assert!(plan(&[(2, 3), (3, 2)], false).is_err());
+        assert!(plan(&[(2, 1), (1, 3), (3, 2)], false).is_err());
+        assert!(plan(&[], true).is_err());
     }
 }
