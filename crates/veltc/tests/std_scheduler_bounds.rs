@@ -1,7 +1,5 @@
-//! The executor in Velt with more than one worker, or against a copy of std with a module added:
-//! each program checks one thing of its build (the
-//! worker count's bound, a latch's buffer of wakers, a wake delivered while worker 0 decides the
-//! program's end). Split from std_scheduler.rs by size.
+//! Executor tests with several workers or a copy of std. Each program checks one property,
+//! such as a wake delivered while worker 0 decides whether the program has ended.
 
 use std::path::Path;
 
@@ -9,6 +7,8 @@ use no_window::command;
 
 #[path = "std_scheduler_bounds/held.rs"]
 mod held;
+#[path = "std_scheduler_bounds/later.rs"]
+mod later;
 mod no_window;
 mod rc_stats;
 mod test_dir;

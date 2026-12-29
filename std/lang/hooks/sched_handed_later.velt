@@ -7,8 +7,8 @@
 // So while a rejection is listed, or a task's report already waits here, the task's report waits
 // (`defer`): the task is kept (a reference), with the list's number then. After a decision
 // (`decided`), the oldest one waiting is reported once no entry listed before it is left; at the
-// program's end, whatever waits is (`atExit`). A report ends the program, so one is reported at
-// most. Late, never early.
+// program's end, whatever waits is (`atExit`). A report ends the program, but a drop can
+// return quietly if a combinator handled the rejection while it waited. Then try the next.
 
 import { atomicAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as jn from "./sched_join";
@@ -17,7 +17,7 @@ import * as hr from "./sched_node_handed";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
-/** The tasks whose report waits: a stack of cells (`C_NEXT`, `C_TASK`, `C_SEQ`), never taken. */
+/** The tasks whose report waits: a stack of cells (`C_NEXT`, `C_TASK`, `C_SEQ`). */
 const LATER = new Atomic<u64>(0);
 
 const C_NEXT: usize = 0;
@@ -25,8 +25,11 @@ const C_TASK: usize = 8;
 const C_SEQ: usize = 16;
 const C_SIZE: usize = 24;
 
-/** 1 while a thread reports a task that waited (`report`): one at a time. */
+/** One reader of the stack, including while it drops a result. Other decisions ask it to look again. */
 const TAKING = new Atomic<u32>(0);
+const READING: u32 = 1;
+const AGAIN: u32 = 2;
+const EXITING: u32 = 4;
 
 /**
  * Does a task's rejection nobody claims wait for a decision now (`defer`): an unclaimed rejection
@@ -49,32 +52,58 @@ export function defer(k: usize): void {
   m.st(c + C_TASK, k);
   m.st(c + C_SEQ, m.load(t.main() + t.E_HR_SEQ));
   m.pushStack(atomicAddress(LATER), c, C_NEXT);
-  // A decision that emptied the list before the push reported nothing: this thread does.
-  if (!hr.pending()) {
-    decided();
-  }
+  // Look even during a listing: the decision may have finished before the push.
+  decided();
 }
 
 /** A decision ran (sched_node_handed.velt `tryDecide`): the oldest report waiting may come now. */
 @inline("always")
 export function decided(): void {
-  if (LATER.load("relaxed") !== 0) {
-    decidedSlow();
+  // As in sched_turn_hold.velt, the push and this look are sequentially consistent.
+  if (LATER.load() !== 0) {
+    drain(false);
   }
 }
 
-@noInline
-function decidedSlow(): void {
-  const c = oldest();
-  if (!hr.listedUpTo(m.ld(c + C_SEQ))) {
-    report(c);
-  }
-}
-
-/** The program ends (sched_node_handed.velt `atExit`, after its decisions): one that waits comes. */
+/** At the end, even a report that waited for an earlier decision is due. */
 export function atExit(): void {
-  if (stdUsed("handedRejections") && LATER.load("relaxed") !== 0) {
-    report(oldest());
+  if (stdUsed("handedRejections") && LATER.load() !== 0) {
+    drain(true);
+  }
+}
+
+/** A decision may still be dropping its last result after it took the cell off the list. */
+export function reporting(): bool {
+  return TAKING.load() !== 0;
+}
+
+/**
+ * Own the walk before looking at even the first cell. A competing decision, including one
+ * from a drop on this thread, sets a bit and returns. Either the owner sees that bit before
+ * it leaves or the new decision is itself the owner. Never wait here for a drop to finish.
+ */
+@noInline
+function drain(atEnd: bool): void {
+  const a = atomicAddress(TAKING);
+  if ((m.or32(a, READING | (atEnd ? EXITING : AGAIN)) & READING) !== 0) {
+    return;
+  }
+  let all = atEnd;
+  while (true) {
+    const requests = m.swap32(a, READING);
+    all = all || (requests & EXITING) !== 0;
+    while (true) {
+      const c = oldest();
+      if (c === 0 || (!all && hr.listedUpTo(m.ld(c + C_SEQ)))) {
+        break;
+      }
+      // A combinator may have handled the rejection in the meantime. Its drop
+      // returns quietly, and the next rejection still needs a decision.
+      report(c);
+    }
+    if (m.cas32(a, READING, 0) === READING) {
+      return;
+    }
   }
 }
 
@@ -94,15 +123,11 @@ function oldest(): usize {
  * combinator handled the task meanwhile) comes back, its cell gone. One thread at a time.
  */
 function report(c: usize): void {
-  if (TAKING.exchange(1) !== 0) {
-    return;
-  }
   const k = m.ld(c + C_TASK);
   unlinkOldest(c);
   m.release(c, C_SIZE);
   jn.dropLater(k);
   wk.release(k);
-  TAKING.store(0);
 }
 
 /** Takes cell `c`, the stack's bottom, off it: pushes only change its top. */
