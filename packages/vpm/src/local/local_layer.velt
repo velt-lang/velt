@@ -17,6 +17,7 @@ import { readFileBytesSync } from "velt/fs";
 import { dirname, join } from "velt/path";
 import { isFile } from "../files/kind";
 import { below, parentOf } from "../files/paths";
+import { sameDirectory } from "../files/real";
 import { notToFollow } from "../files/rights";
 import { gitIn } from "../git/run_git";
 import { ManifestRefused } from "../manifest/manifest_at";
@@ -136,6 +137,12 @@ function layerAt(path: string, own: bool): LocalLayer throws VpmError {
   return { path, fields, fromSource: file.fromSource, own };
 }
 
+/** Whether `files` has `path`, which may be there by another name of its folder, as a link gives one. */
+function holds(files: string[], path: string): bool {
+  return files.includes(path) ||
+    files.some((file: string): bool => sameDirectory(dirname(file), dirname(path)));
+}
+
 /** Where a local file for the package in `root` can be: beside it, and in each folder above. */
 export function localPlaces(root: string): string[] {
   const places: string[] = [];
@@ -175,8 +182,7 @@ export function localLayers(
   const untrusted: { path: string; why: string }[] = [];
   for (const path of places) {
     const dir = dirname(path);
-    const held = choice.kind != "held" || choice.files.includes(path);
-    if (held && isFile(path)) {
+    if (isFile(path) && (choice.kind != "held" || holds(choice.files, path))) {
       const why = notToFollow(root, path);
       if (why != null) {
         untrusted.push({ path, why });

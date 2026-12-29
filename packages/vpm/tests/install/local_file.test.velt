@@ -2,7 +2,7 @@
 // machine.
 
 import { LOCAL_FILE, WORKSPACE_FILE } from "registry-core";
-import { existsSync, readFileSync, rmSync, symlinkSync } from "velt/fs";
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { removeEnv } from "velt/process";
@@ -224,8 +224,9 @@ describe("a package.local.velt in a folder above", () => {
     execSync("chmod", ["644", at]);
     expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
 
-    const shared = join(d.root, "shared");
     const led = d.file("shared", UI);
+    // Where the link leads is named by its real path.
+    const shared = realpathSync(join(d.root, "shared"));
     rmSync(at);
     symlinkSync(led, at);
     expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
