@@ -577,8 +577,9 @@ A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, 
 
 No runtime has file functions: velt/fs is std code on every target. A native build calls
 std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
-files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
-pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
+files (std/fs/rt_files.velt) and directories (std/fs/rt_dirs.velt). Each async form is a job of
+the executor's blocking pool. On WebAssembly's one thread the job runs at once and gives its
+result at the task's next poll.
 
 Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
 std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on
