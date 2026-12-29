@@ -19,12 +19,15 @@ export const TAKEN: i32 = 3;
  * WebSocket), open until they are closed. In a hash table by the stream's id, at most half full,
  * each behind its place where others have that; not a `Map`, which every server would compile, also
  * one without `maxConnections`.
+ *
+ * Internal to the server. `TlsLimit` uses `states`, `full` and `placeOf` and overrides
+ * `makeRoom` and `remove`.
  */
 export class ConnectionLimit {
   /** As Node takes it: 0 and less let none in, a fraction as many as the next whole number. */
   private max: number;
   /** 0 for none, STAYS while serving, TAKEN for a handler, higher values for a delayed end (TlsLimit). */
-  protected states: i32[] = [];
+  states: i32[] = [];
   private conns: TcpStream[] = [];
   private size: i64 = 0;
   /** How many of them handlers took over. */
@@ -73,12 +76,12 @@ export class ConnectionLimit {
     }
   }
 
-  protected full(): bool {
+  full(): bool {
     return (this.size as number) >= this.max;
   }
 
   /** Whether there is room for one more, once those that needn't be there are gone. */
-  protected makeRoom(): bool {
+  makeRoom(): bool {
     if (this.size == 0) {
       return false;
     }
@@ -142,7 +145,7 @@ export class ConnectionLimit {
   }
 
   /** The place of the connection `id`, or the empty one where it would be. */
-  protected placeOf(id: u64): i64 {
+  placeOf(id: u64): i64 {
     let at = this.home(id);
     while (this.states[at] != 0 && this.conns[at].id() != id) {
       at = (at + 1) & this.mask();
@@ -156,7 +159,7 @@ export class ConnectionLimit {
   }
 
   /** Empties place `at`, if one is there, and moves up those that lay behind it for it. */
-  protected remove(at: i64) {
+  remove(at: i64) {
     if (this.states[at] == 0) {
       return;
     }

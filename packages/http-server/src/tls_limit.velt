@@ -43,7 +43,7 @@ export class TlsLimit extends ConnectionLimit {
     }
   }
 
-  protected override makeRoom(): bool {
+  override makeRoom(): bool {
     // The client may have read the end before the task waiting for it runs again. Look only at
     // TLS ends, in turn, so even many stalled clients cost a refusal at most LOOK_AT probes.
     const checks = this.endings.length as i64;
@@ -64,7 +64,7 @@ export class TlsLimit extends ConnectionLimit {
     return super.makeRoom();
   }
 
-  protected override remove(at: i64) {
+  override remove(at: i64) {
     if (this.states[at] >= ENDING) {
       // Keep the list dense. Move the last connection into the gap and fix its index.
       const index = (this.states[at] - ENDING) as i64;
