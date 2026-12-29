@@ -2,6 +2,7 @@
 // machine, and what is committed builds as before.
 
 import { rmSync } from "velt/fs";
+import { platform } from "velt/os";
 import { describe, expect, it } from "velt/test";
 import { Sandbox } from "./support/sandbox";
 
@@ -109,6 +110,7 @@ describe("package.local.velt", () => {
       { args: [], said: "own" },
       { args: [], said: "other", change: () => mode("app/", "other") },
       { args: none, said: "plain" },
+      { args: [], said: "other" },
       { args: [], said: "plain", change: () => rmSync(s.path(own)) },
       { args: b, said: "b" },
       { args: b, said: "b2", change: () => mode("b/", "b2") },
@@ -125,10 +127,21 @@ describe("package.local.velt", () => {
         expect(ran.err.includes("define.MODE")).toBe(said != "plain");
       }
     }
-    // By the environment too.
-    const env = { VELT_LOCAL: s.path("a/package.local.velt") };
-    expect(await s.out("app", ["run"])).toBe("ui of the registry plain\n");
-    expect((await s.run("app", ["run"], env)).out).toBe("ui of the registry a\n");
+    // By the environment too, with the path as one writes it here.
+    const back = (path: string): string =>
+      platform() == "win32" ? path.replaceAll("/", "\\") : path;
+    for (const [cwd, path] of [
+      ["app", s.path("a/package.local.velt")],
+      ["app", "../a/package.local.velt"],
+      ["app/src", "../../a/package.local.velt"],
+    ]) {
+      expect(await s.out("app", ["run"])).toBe("ui of the registry plain\n");
+      for (const VELT_LOCAL of [path, back(path)]) {
+        expect((await s.run(cwd, ["run"], { VELT_LOCAL })).out).toBe("ui of the registry a\n");
+      }
+      expect(await s.out(cwd, ["run", "--local", back(path)])).toBe("ui of the registry a\n");
+      expect(await s.out(cwd, ["run", `--local=${back(path)}`])).toBe("ui of the registry a\n");
+    }
   });
 
   it("is taken from where the command starts, by `check` and `test` too", async () => {
