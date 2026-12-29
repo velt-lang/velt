@@ -292,6 +292,16 @@ fn check_renaming(
                 Some((mut cx, at, bytes)) => {
                     *std_bytes.borrow_mut() = Some(bytes);
                     let o = o.reorder_std(&at);
+                    // TRIAL: the program's rounds begin with what the packages' own found.
+                    if let (true, Ok(names)) = (
+                        units::at::trial_no_glue(),
+                        std::fs::read_to_string(path.with_extension("assumed")),
+                    ) {
+                        let mut a = assumed.borrow_mut();
+                        (a.views, a.view_extends) = (true, true);
+                        a.added_classes = names.lines().map(str::to_string).collect();
+                        units::at::units_say(format_args!("TRIAL begins with the views of the unit"));
+                    }
                     // std's stage first: `install` adds no generated module to std's unit.
                     cx.units_stage = units::Stage::Std;
                     install(&mut cx);
@@ -450,6 +460,10 @@ fn check_renaming(
                 // Packages whose own check found what the program would have to begin with.
                 if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
                     let found = units::fit::unknown_to_packages(&std_cx, &assumed.borrow());
+                    if let (true, Some(path)) = (units::at::trial(), &disk) {
+                        let names = assumed.borrow().added_classes.join("\n");
+                        let _ = std::fs::write(path.with_extension("assumed"), names);
+                    }
                     if let Some(what) = found {
                         units::at::refuse_packages(format_args!("one of them {what}"));
                     }
@@ -521,7 +535,9 @@ fn check_renaming(
     if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
         if let Some(what) = units::fit::unknown_to_packages(&cx, &assumed.borrow()) {
             units::at::check_again(format_args!("it {what}"));
-            return ((None, vec![]), Default::default());
+            if !units::at::trial() {
+                return ((None, vec![]), Default::default());
+            }
         }
     }
     // Not with std as a unit of its own: a kept check reloads over the load's module order.

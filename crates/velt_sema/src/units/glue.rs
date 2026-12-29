@@ -99,6 +99,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         .chain(&asked)
         .copied()
         .filter(|d| d.0 < app)
+        .filter(|&d| !(super::at::trial_no_glue() && of_package(cx, d)))
         .collect();
     glue.sort();
     // The std modules the program loaded when the bodies checked so far were: a dispatch is
@@ -295,6 +296,7 @@ pub(crate) fn before_throws(cx: &mut Ctx, d: DefId) {
         && cx.unit_sums.declared_now
         && d.0 < cx.unit_base
         && !cx.unit_glue.contains(&d)
+        && !(super::at::trial_no_glue() && of_package(cx, d))
         && (cx.glue_bodies.contains(&d)
             || cx.fn_sites.seeds.std_catches.contains(&d)
             || super::asked::is_answered_otherwise(cx, d))
@@ -317,4 +319,9 @@ pub(super) fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
         .map(|m| m.path.as_str());
     let std_stage = path.is_some_and(crate::body::expr::proxy::proxy_in_std_stage);
     cx.loads_adt("Proxy") != std_stage
+}
+
+/// TRIAL.
+pub(crate) fn of_package(cx: &Ctx, d: DefId) -> bool {
+    cx.try_fn(d).is_some_and(|f| !cx.modules[f.module].is_std)
 }

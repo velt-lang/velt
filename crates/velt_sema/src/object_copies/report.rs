@@ -9,6 +9,10 @@ use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 pub(super) fn report_write(cx: &mut Ctx, c: &Copy, w: &Write) {
+    // TRIAL: the unit's bodies copy where the program's would see the object itself.
+    if crate::units::at::trial_no_glue() {
+        return;
+    }
     cx.object_copies.left_out.note_refused(c);
     let (from, to) = (cx.display(c.from), cx.display(c.to));
     let (field, label) = if w.name.is_empty() {
@@ -68,6 +72,9 @@ pub(super) fn report_seen(
     how: Seen,
     in_keys: &[String],
 ) {
+    if crate::units::at::trial_no_glue() {
+        return;
+    }
     let (what, why) = look_words(cx, t, how, in_keys);
     if c.literal {
         return report_literal(cx, c, what, span);

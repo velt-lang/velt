@@ -36,6 +36,7 @@ impl Ctx<'_> {
         let held = crate::any_iface_sites::instantiated_at(self, &noted, may);
         if !held.is_empty() {
             self.fn_sites.found.held_in.extend(held);
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
             crate::timings::mark("mark: a promise held in a type parameter's value");
         }

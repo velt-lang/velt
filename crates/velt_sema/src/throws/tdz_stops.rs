@@ -22,6 +22,7 @@ impl Ctx<'_> {
         for d in decls {
             grew |= self.fn_sites.found.tdz_stops.insert(*d);
         }
+        if grew { crate::units::at::grew(line!(), file!(), ""); }
         self.fn_sites.grew |= grew;
         if grew {
             // What this check's sets took from those reads' errors goes when the next check

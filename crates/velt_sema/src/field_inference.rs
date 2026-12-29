@@ -279,6 +279,11 @@ pub(crate) fn field_type<'m>(
 }
 
 /// Is there a field whose type is still to be found ([`infer`])?
+/// TRIAL.
+pub(crate) fn pending_at(cx: &Ctx) -> Vec<Span> {
+    cx.field_inference.pending.iter().map(|p| p.field.name.span).collect()
+}
+
 pub(crate) fn any_pending(cx: &Ctx) -> bool {
     !cx.field_inference.pending.is_empty()
 }

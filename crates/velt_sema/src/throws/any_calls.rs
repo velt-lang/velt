@@ -317,6 +317,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
             // What this check found rests on the types committed with the `any`.
             cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
             cx.fn_sites.found.early_lasts = true;
+            crate::units::at::grew(line!(), file!(), "");
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -348,6 +349,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
         cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
         cx.fn_sites.found.early_lasts = cx.fn_sites.any_now.unclear_report;
+        crate::units::at::grew(line!(), file!(), "");
         cx.fn_sites.grew = true;
         crate::timings::mark("mark: any_calls checked again (an unclear report)");
         return false;
@@ -363,6 +365,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         } else {
             "mark: any_calls checked again (the last round)"
         });
+        crate::units::at::grew(line!(), file!(), "");
         cx.fn_sites.grew = true;
         return false;
     }
@@ -438,6 +441,7 @@ impl Ctx<'_> {
             || chained && holds(self, &held, false, Holds::Throwing);
         if rejects {
             self.fn_sites.found.any_rejects = true;
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
             // What the next check would find at first: an `await` of one throws, and where they
             // are written.

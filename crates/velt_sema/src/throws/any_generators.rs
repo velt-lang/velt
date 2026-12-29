@@ -136,6 +136,7 @@ impl Ctx<'_> {
         }
         if self.any_generators() {
             self.fn_sites.found.any_generators = true;
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
         }
     }

@@ -115,6 +115,7 @@ impl Ctx<'_> {
         // Where the calls through `any` throw nothing so far, a program found to have one that
         // throws is checked again anyway (`any_calls_now`).
         if late && !self.fn_sites.is_last() && self.any_calls_now() {
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
         }
     }

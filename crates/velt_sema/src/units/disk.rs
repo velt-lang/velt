@@ -334,6 +334,7 @@ impl OnDisk {
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     super::at::say_taken(cx);
+    super::at::say_open(cx);
     let bytes = std::rc::Rc::new(Bytes::from(codec::encode_unit(cx)));
     if super::at::read_only(path) {
         return OnDisk {

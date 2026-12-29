@@ -17,6 +17,9 @@ use crate::hir::DefId;
 pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'static str> {
     // Of the packages alone, also over std's finished unit.
     let no_program = cx.units_stage != Stage::App || cx.makes_unit();
+    if super::at::trial() {
+        say_where(cx, assumed, no_program);
+    }
     // What the rounds found that bodies are checked otherwise for: the next stage and the program
     // that takes the unit from disk begin without it.
     let found = assumed
@@ -93,4 +96,60 @@ fn implements_what_packages_call(cx: &Ctx) -> bool {
         let by = callers.get(&i.iface).into_iter().flatten();
         cx.has_impl(i) && by.into_iter().any(of_package)
     })
+}
+
+/// TRIAL: every reason, with the modules it is of.
+fn say_where(cx: &Ctx, assumed: &Assumed, no_program: bool) {
+    use super::at::units_say;
+    let module = |s: &velt_common::Span| {
+        let m = cx.modules.iter().find(|m| m.file == s.file);
+        m.map_or("?".to_string(), |m| m.path.clone())
+    };
+    let stage = if no_program { "unit" } else { "program" };
+    let say = |what: &str, at: Vec<String>| {
+        let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+        at.into_iter().for_each(|m| *by.entry(m).or_default() += 1);
+        by.retain(|m, _| !m.starts_with("std/"));
+        if !by.is_empty() {
+            units_say(format_args!("TRIAL {stage} where, {what}: {} modules {by:?}", by.len()));
+        }
+    };
+    let spans = |v: &[velt_common::Span]| v.iter().map(module).collect::<Vec<_>>();
+    say("record views", spans(&assumed.record_views));
+    say("record copies written", spans(&assumed.record_lost));
+    say("literals left out", spans(&assumed.left_out.places().collect::<Vec<_>>()));
+    say("kept literals", spans(&assumed.kept_literals.places().collect::<Vec<_>>()));
+    say("fields without type", spans(&crate::field_inference::pending_at(cx)));
+    for (what, names) in [
+        ("frozen", &assumed.frozen),
+        ("made interfaces", &assumed.made_ifaces),
+        ("static tables", &assumed.static_tables),
+        ("literal unions", &assumed.literal_unions),
+        ("view tests", &assumed.view_tests),
+        ("deleted", &assumed.deleted),
+        ("classes added to", &assumed.added_classes),
+    ] {
+        if !names.is_empty() {
+            units_say(format_args!("TRIAL {stage} names, {what}: {} {:?}", names.len(), &names[..names.len().min(12)]));
+        }
+    }
+    super::at::say_all(stage, &[
+        (!cx.union_views.assumed.is_empty(), "sees unions as others"),
+        (cx.gpu.used(), "gpu"),
+        (crate::field_inference::any_pending(cx), "pending fields"),
+        (cx.added_keys.writes(), "added keys"),
+        (cx.kept_lists.spreads(), "kept lists spread"),
+        (cx.whole.hides(), "hides keys"),
+        (cx.loads_adt("Proxy"), "loads Proxy"),
+        (!no_program && implements_what_packages_call(cx), "implements what packages call"),
+    ]);
+    if no_program {
+        return;
+    }
+    let bases: Vec<String> = (cx.unit_base as usize..cx.info.len())
+        .filter_map(|i| crate::collect::base_class(cx, DefId(i as u32)))
+        .filter_map(|b| cx.adt(b))
+        .map(|a| cx.modules[a.module].path.clone())
+        .collect();
+    say("class extended of", bases);
 }

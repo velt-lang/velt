@@ -247,7 +247,21 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
     }
     let own = OwnTypes::of(cx);
     let changed = |d: DefId, qs: &[Question]| qs.iter().any(|q| q.changed(cx, d, &own));
+    if super::at::trial() {
+        let mut by: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for (d, qs) in &cx.unit_sums.asked {
+            let std = cx.try_fn(*d).is_none_or(|f| cx.modules[f.module].is_std);
+            for q in qs.iter().filter(|q| q.changed(cx, *d, &own)) {
+                let name = format!("{q:?}");
+                let name = name.split('(').next().unwrap_or_default().to_string();
+                let n = by.entry(name).or_default();
+                if std { n.0 += 1 } else { n.1 += 1 }
+            }
+        }
+        super::at::units_say(format_args!("TRIAL asked otherwise (of std, of packages): {by:?}"));
+    }
     let mut out: Vec<DefId> = (cx.unit_sums.asked.iter())
+        .filter(|(d, _)| !(super::at::trial_no_glue() && super::glue::of_package(cx, **d)))
         .filter(|(d, qs)| changed(**d, qs))
         .map(|(d, _)| *d)
         .collect();
@@ -259,6 +273,9 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
 /// each function of the unit whose errors one of them needs: the program's types are looked through
 /// once.
 pub(crate) fn is_answered_otherwise(cx: &mut Ctx, d: DefId) -> bool {
+    if super::at::trial_no_glue() && super::glue::of_package(cx, d) {
+        return false;
+    }
     let Some(qs) = cx.unit_sums.asked.get(&d) else {
         return false;
     };

@@ -43,6 +43,11 @@ impl Ctx<'_> {
     /// implements with a method that throws an `IoError`): the body stays as it is, and the
     /// program is spared a check of all of it.
     pub(super) fn std_types_grown(&mut self, groups: &Groups) {
+        if self.makes_unit() && crate::units::at::trial_keep() && !self.fn_sites.is_last() {
+            for (d, _) in crate::units::at::open_catches(self) {
+                self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
+            }
+        }
         let app = self.units_stage == crate::units::Stage::App;
         if !app || self.fn_sites.is_last() {
             return;
@@ -70,7 +75,12 @@ impl Ctx<'_> {
             if self.join_errors(given, now) == given {
                 continue;
             }
-            self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
+            if self.fn_sites.found.std_catches.insert(d) {
+                self.fn_sites.grew = true;
+                let what = format!("{} {src:?}: {} -> {}", self.fn_info(d).name,
+                    given.map_or("none".into(), |t| self.display(t)), now.map_or("none".into(), |t| self.display(t)));
+                crate::units::at::grew(line!(), file!(), &what);
+            }
         }
     }
 }

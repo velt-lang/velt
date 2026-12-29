@@ -70,10 +70,15 @@ impl Ctx<'_> {
             }
             todo.extend(f.throw_srcs.iter().cloned());
             if let Some(t) = self.fn_throws(d) {
-                grew |= self.add_recursion_hint(d, t);
+                if self.add_recursion_hint(d, t) {
+                    grew = true;
+                    let what = format!("{} throws {}", self.fn_info(d).name, self.display(t));
+                    crate::units::at::grew(line!(), file!(), &what);
+                }
             }
         }
         if grew {
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
         }
         grew
@@ -166,6 +171,7 @@ impl Ctx<'_> {
             Some(p) => _ = found.part_slots.insert((p, slot), all),
             None => _ = found.slots.insert((iface, slot), (span, all)),
         }
+        crate::units::at::grew(line!(), file!(), "");
         self.fn_sites.grew = true;
         true
     }

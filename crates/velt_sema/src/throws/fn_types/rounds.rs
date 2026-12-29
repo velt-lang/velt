@@ -98,6 +98,7 @@ impl FnTypeSeeds {
                 "takes a promise out of a type parameter",
             ),
         ];
+        crate::units::at::say_all("seeds", &all);
         all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
     }
 
@@ -308,6 +309,7 @@ impl FnSites {
             self.found.exact = true;
         }
         self.found.no_vars = true;
+        crate::units::at::grew(line!(), file!(), "");
         self.grew = true;
         let quiet = std::mem::take(&mut self.quiet);
         merge_seeds(&mut self.found, quiet, &self.flows);

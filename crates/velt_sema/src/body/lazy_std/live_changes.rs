@@ -74,6 +74,7 @@ impl Assumed {
             (!deleted.is_empty(), "deletes a property"),
             (*record_refusals, "has records that refuse a write"),
         ];
+        crate::units::at::say_all("assumed", &all);
         all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
     }
 }

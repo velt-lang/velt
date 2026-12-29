@@ -16,6 +16,7 @@ impl Ctx<'_> {
             return;
         }
         if self.fn_sites.found.methods.insert(name.to_string()) {
+            crate::units::at::grew(line!(), file!(), "");
             self.fn_sites.grew = true;
             self.fn_sites.sites_grew = true;
         }

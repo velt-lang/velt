@@ -205,7 +205,30 @@ pub(crate) fn check_again_for_errors() {
     ask_again(Again::ForErrors, format_args!("it has errors"));
 }
 
+/// TRIAL: a unit with packages is used whatever is known against it, and each reason is said.
+pub(crate) fn trial() -> bool {
+    std::env::var_os("VELT_TRIAL_FIT").is_some()
+}
+
+/// TRIAL: no body of the unit is checked again for what the program answers otherwise.
+pub(crate) fn trial_no_glue() -> bool {
+    std::env::var_os("VELT_TRIAL_GLUE").is_some()
+}
+
+/// TRIAL: says each reason that holds.
+pub(crate) fn say_all(of: &str, all: &[(bool, &str)]) {
+    if trial() {
+        for (_, what) in all.iter().filter(|(is, _)| *is) {
+            units_say(format_args!("TRIAL reason, {of}: {what}"));
+        }
+    }
+}
+
 fn ask_again(again: Again, why: std::fmt::Arguments) {
+    if trial() {
+        units_say(format_args!("TRIAL would check again: {why}"));
+        return;
+    }
     let mut w = which();
     if w.used && w.again == Again::No {
         // With a part of the packages in the unit it says nothing of the unit with all of them.
@@ -225,6 +248,10 @@ fn ask_again(again: Again, why: std::fmt::Arguments) {
 /// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
 /// Says why.
 pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
+    if trial() {
+        units_say(format_args!("TRIAL would refuse the packages: {why}"));
+        return;
+    }
     super::made::refuse(why.to_string());
     check_again(why);
 }
@@ -411,4 +438,86 @@ mod tests {
         assert!(!is_apart(&modules, &[true, false, false, false]));
         assert!(!is_apart(&modules, &[true, true, false, true]));
     }
+}
+
+/// TRIAL: who asks for a round of grown sets (`VELT_TRIAL_GREW`).
+pub(crate) fn grew(line: u32, file: &str, what: &str) {
+    if std::env::var_os("VELT_TRIAL_GREW").is_some() {
+        eprintln!("velt-grew: {file}:{line} {what}");
+    }
+}
+
+/// TRIAL: the functions of a unit that note what a call of theirs throws in a type (a `catch`), where a program
+/// can make that call throw more: what it can change (glue, what asked something of the program, methods it may
+/// override, slots it may implement) and what calls it. With why.
+pub(crate) fn open_catches(cx: &crate::ctx::Ctx) -> Vec<(crate::hir::DefId, String)> {
+    use crate::defs::{DefInfo, ThrowSrc};
+    use crate::hir::DefId;
+    let mut why: rustc_hash::FxHashMap<DefId, String> = Default::default();
+    let fns: Vec<DefId> = (0..cx.info.len())
+        .filter(|&i| matches!(cx.info[i], DefInfo::Fn(_)))
+        .map(|i| DefId(i as u32))
+        .collect();
+    for &d in &fns {
+        let declared = cx.fn_info(d).declared_throws.is_some_and(|t| !t.from_body);
+        let of = match () {
+            _ if declared => continue,
+            _ if cx.glue_bodies.contains(&d) => "glue",
+            _ if crate::ownership::by_program::may_override(cx, d) => "overridable",
+            _ if cx.unit_sums.asked.contains_key(&d) => "asked",
+            _ => continue,
+        };
+        why.insert(d, of.to_string());
+    }
+    let open = |s: &ThrowSrc, why: &rustc_hash::FxHashMap<DefId, String>| match s {
+        ThrowSrc::Call(g, ..) => why.get(g).map(|w| format!("{} ({w})", cx.fn_info(*g).name)),
+        ThrowSrc::Slot { iface, slot, .. } => {
+            let i = cx.iface(*iface)?;
+            let m = i.methods.get(*slot as usize)?;
+            m.throws.is_none().then(|| format!("{}.{} (slot)", i.name, m.name))
+        }
+        _ => None,
+    };
+    loop {
+        let before = why.len();
+        for &d in &fns {
+            let f = cx.fn_info(d);
+            if why.contains_key(&d) || f.declared_throws.is_some_and(|t| !t.from_body) {
+                continue;
+            }
+            if let Some(w) = f.throw_srcs.iter().find_map(|s| open(s, &why)) {
+                why.insert(d, format!("calls {}", w.chars().take(90).collect::<String>()));
+            }
+        }
+        if why.len() == before {
+            break;
+        }
+    }
+    (cx.unit_sums.typed_throws.iter())
+        .filter_map(|(d, srcs)| Some((*d, srcs.iter().find_map(|(s, _)| open(s, &why))?)))
+        .collect()
+}
+
+pub(super) fn say_open(cx: &crate::ctx::Ctx) {
+    if std::env::var_os("VELT_TRIAL_OPEN").is_none() {
+        return;
+    }
+    let mut lines: Vec<String> = (open_catches(cx).into_iter())
+        .map(|(d, why)| {
+            let f = cx.fn_info(d);
+            let std = if cx.modules[f.module].is_std { "std" } else { "package" };
+            format!("{std} {}: {why}", f.name)
+        })
+        .collect();
+    lines.sort();
+    let all = cx.unit_sums.typed_throws.len();
+    eprintln!("velt-open: {} of {all} that note what a call throws", lines.len());
+    for l in lines {
+        eprintln!("velt-open: {l}");
+    }
+}
+
+/// TRIAL (`VELT_TRIAL_KEEP`): a unit that is made notes no such call as throwing nothing.
+pub(crate) fn trial_keep() -> bool {
+    std::env::var_os("VELT_TRIAL_KEEP").is_some()
 }
