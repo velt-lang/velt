@@ -23,6 +23,7 @@ mod browser_lists;
 mod executor_object;
 mod golden_marks;
 mod no_window;
+mod threads_module;
 mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
@@ -42,6 +43,9 @@ mod panic_line;
 /// Standard output under WASI: std's writer.
 #[path = "wasm_goldens/stdout.rs"]
 mod stdout;
+/// Programs of several threads in a browser.
+#[path = "wasm_goldens/threads_in_a_browser.rs"]
+mod threads_in_a_browser;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;
