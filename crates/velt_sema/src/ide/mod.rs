@@ -81,13 +81,14 @@ pub fn check_for_ide(
     root: usize,
     load: Option<&crate::LoadFn>,
 ) -> Analysis {
+    use velt_common::give_up;
+    let token = give_up::token();
     std::thread::scope(|s| {
+        let check = || check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET);
         let spawned = std::thread::Builder::new()
             .name("velt-sema-ide".into())
             .stack_size(crate::SEMA_STACK_BYTES)
-            .spawn_scoped(s, || {
-                check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET)
-            });
+            .spawn_scoped(s, move || give_up::go_on(token, check));
         match spawned {
             Ok(handle) => handle
                 .join()
@@ -283,7 +284,10 @@ impl Analysis {
 
     /// The definition the name at `offset` of `file` denotes (a use or the declaration itself).
     pub fn def_at(&self, file: FileId, offset: u32) -> Option<DefRef> {
-        innermost(self.refs.iter(), file, offset).cloned()
+        // Not the function the parser makes of a script's statements, whose name is empty and stands
+        // where the first of them begins, perhaps with a name.
+        let written = self.refs.iter().filter(|(s, _)| s.lo < s.hi);
+        innermost(written, file, offset).cloned()
     }
 
     /// The definition the name whose span is exactly `span` denotes (a use or the declaration
@@ -377,7 +381,7 @@ impl Analysis {
     pub fn members_of_type_at(&self, file: FileId, offset: u32) -> Vec<(String, DefRef, String)> {
         if let Some(d) = self.def_at(file, offset) {
             if d.kind.is_type() {
-                return self.members.statics(self, &d);
+                return written_members(self.members.statics(self, &d));
             }
         }
         match self.type_id_at(file, offset) {
@@ -426,6 +430,12 @@ impl Analysis {
         self.effects.get(&def.span)?.mutation.as_ref()
     }
 
+    /// Every name in `file` that denotes something, and what.
+    pub fn names_in(&self, file: FileId) -> impl Iterator<Item = (Span, &DefRef)> {
+        let here = self.refs.iter().filter(move |(s, _)| s.file == file);
+        here.map(|(s, d)| (*s, d))
+    }
+
     /// Every span naming `def` (its declaration included), in source order.
     pub fn references(&self, def: &DefRef) -> Vec<Span> {
         let mut spans: Vec<Span> = self
@@ -441,9 +451,13 @@ impl Analysis {
 }
 
 /// `members` without those a symbol constant names (`property_order::SYMBOL_KEY_PREFIX`): they
-/// are written with the constant (`o[KEY]`), which a member list cannot name.
+/// are written with the constant (`o[KEY]`), which a member list cannot name. Nor the signatures of an
+/// overloaded method, which is listed itself.
 fn written_members(mut members: Vec<(String, DefRef, String)>) -> Vec<(String, DefRef, String)> {
-    members.retain(|(name, ..)| !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX));
+    members.retain(|(name, ..)| {
+        !name.starts_with(crate::property_order::SYMBOL_KEY_PREFIX)
+            && crate::overloads::sig_of(name).is_none()
+    });
     members
 }
 

@@ -61,7 +61,9 @@ impl Cx<'_> {
     fn adt_or_iface_name(&self, d: DefId) -> String {
         match self.hir.def(d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
-            velt_sema::hir::Def::Interface(i) => i.name.to_string(),
+            velt_sema::hir::Def::Interface(i) => {
+                crate::lower::keys::shown_name(&i.name).to_string()
+            }
             _ => "?".into(),
         }
     }

@@ -582,6 +582,7 @@ impl Ctx<'_> {
             let t = cx.present(t);
             matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
+        crate::check_work::add_generic_cast_walk();
         let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
         // (`cast<A | B>`: the object converted is one of a member.)
         let mut objects = vec![];

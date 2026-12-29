@@ -36,8 +36,10 @@ mod jsx_completion;
 mod line_index;
 mod lint;
 mod manifest;
+mod names;
 mod references;
 mod registry;
+mod rename;
 mod sema_query;
 mod semantic_tokens;
 mod server;
@@ -205,16 +207,22 @@ pub fn serve_stdio(loader: &dyn ProgramLoader) -> Result<(), String> {
 /// Serve LSP on `connection` (initialize handshake, then the main loop) until `exit` or until the
 /// client disconnects. Runs on a dedicated large-stack thread.
 pub fn serve(connection: Connection, loader: &dyn ProgramLoader) -> Result<(), String> {
+    // std's modules and function bodies are read back on these stacks: a thread of the parser's own
+    // for each is thousands of threads for one document.
+    let thread = |name: &str| {
+        let builder = std::thread::Builder::new().name(name.into());
+        builder.stack_size(SERVER_STACK_BYTES)
+    };
+    let (jobs, to_check) = crossbeam_channel::unbounded();
+    let (found, done) = crossbeam_channel::unbounded();
     std::thread::scope(|s| {
-        let spawned = std::thread::Builder::new()
-            .name("velt-lsp".into())
-            .stack_size(SERVER_STACK_BYTES)
-            .spawn_scoped(s, || {
-                // std's modules and function bodies are read back on this stack: a thread of the
-                // parser's own for each is thousands of threads for one document.
-                velt_syntax::with_stack_of(SERVER_STACK_BYTES, || server::run(&connection, loader))
-            });
-        match spawned {
+        let checks = move || server::check(loader, &to_check, &found);
+        let checks = move || velt_syntax::with_stack_of(SERVER_STACK_BYTES, checks);
+        (thread("velt-lsp-check").spawn_scoped(s, checks))
+            .map_err(|e| format!("cannot start the thread that checks: {e}"))?;
+        let serve = || server::run(&connection, loader, jobs, done);
+        let serve = move || velt_syntax::with_stack_of(SERVER_STACK_BYTES, serve);
+        match thread("velt-lsp").spawn_scoped(s, serve) {
             Ok(handle) => handle
                 .join()
                 .unwrap_or_else(|_| Err("the language server crashed".into())),

@@ -1,0 +1,414 @@
+// velt/lang/hooks (internal): the blocks of the allocator of a WebAssembly program of several
+// threads (heap_threads.velt).
+//
+// - Memory comes in runs of 64 KiB pages (heap_pages.velt). A run is one large block, or a span:
+//   blocks of one size class, owned by the thread that took it.
+// - A thread takes blocks from its own spans and gives its own blocks back to them with no atomic
+//   operation. A block of another thread's span goes on a stack of its owner's (`H_REMOTE`), which
+//   the owner empties when a span of its runs dry.
+// - The page map says for each page how far it is from the first page of its run, where the run's
+//   header is, so any address inside a block finds it.
+
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressAtomicRmw,
+  addressLoad,
+  addressStore,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
+import { PAGE, PAGE_BITS, ld, pagesGive, pagesTake, runOf, st } from "./heap_pages";
+
+declare c("c") function memcpy$heap(
+  dst: Ptr<u8> | null,
+  src: Ptr<u8> | null,
+  n: usize,
+): Ptr<u8> | null;
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** The most bytes a block holds on wasm32 (heap_wasm.velt). */
+const MAX_BLOCK: u64 = 2147483647;
+
+// A run's header, in its first bytes.
+/** The size of a span's blocks; 0: the run is one large block. */
+const R_SIZE: u64 = 0;
+/** The heap that owns the span. */
+const R_HEAP: u64 = 4;
+/** The run's pages. */
+const R_PAGES: u64 = 8;
+/** The blocks given back (a list through their first word), and the first never handed out. */
+const R_FREE: u64 = 12;
+const R_NEXT_NEW: u64 = 16;
+/** The blocks handed out and not given back. */
+const R_USED: u64 = 20;
+/**
+ * The span's neighbours in its heap's list of spans of the class with blocks left, and whether
+ * it is in it.
+ */
+const R_NEXT: u64 = 24;
+const R_PREV: u64 = 28;
+const R_LISTED: u64 = 32;
+const R_CLASS: u64 = 36;
+const R_HEADER: u64 = 64;
+
+/**
+ * Blocks of up to 1 KiB have a class per 16 bytes, larger ones four per doubling, up to
+ * `LARGEST`.
+ */
+const SMALL: u64 = 1024;
+const LARGEST: u64 = 65536;
+const CLASSES: u64 = 88;
+/** A span of blocks above `SMALL` has 8 pages, any other one. */
+const MEDIUM_PAGES: u64 = 8;
+
+// A thread's heap: the first span of each class with blocks left, then its stack of blocks other
+// threads gave back.
+const H_REMOTE: u64 = CLASSES * 4;
+const H_SIZE: u64 = H_REMOTE + 32;
+
+/** This thread's heap (0: none yet). */
+const HEAP = new ThreadLocal<u64>(0);
+
+@inline("always")
+export function ptr(a: u64): Ptr<u8> | null {
+  // SAFETY: only passed to the C library, as the address of a block.
+  return unsafe { Ptr.orNull<u8>(a as usize) };
+}
+
+/** The class of a block of `size` bytes (1 to `LARGEST`). */
+@inline("always")
+function classOf(size: u64): u64 {
+  if (size <= SMALL) {
+    return (size + 15) / 16 - 1;
+  }
+  return classAbove(size);
+}
+
+/** `classOf` above `SMALL`: 64 on, four to a doubling. */
+function classAbove(size: u64): u64 {
+  let c: u64 = 64;
+  let top: u64 = SMALL * 2;
+  while (size > top) {
+    top *= 2;
+    c += 4;
+  }
+  const step = top / 8;
+  return c + (size - top / 2 - 1) / step;
+}
+
+/** The size of class `c`'s blocks. */
+function sizeOf(c: u64): u64 {
+  if (c < 64) {
+    return (c + 1) * 16;
+  }
+  const base = SMALL << ((c - 64) / 4);
+  return base + (((c - 64) % 4) + 1) * (base / 4);
+}
+
+/** This thread's heap, made at its first block (0: no memory). */
+@noInline
+function makeHeap(): u64 {
+  // A page: its span's blocks could not hold the first heap.
+  const h = pagesTake(1);
+  if (h !== 0) {
+    // SAFETY: the page just taken.
+    unsafe {
+      memset$heap(ptr(h), 0, H_SIZE as usize);
+    }
+    HEAP.set(h);
+  }
+  return h;
+}
+
+/** `size` bytes (not 0) aligned to 16 at least; 0 when there are none. */
+@inline("always")
+export function take(size: u64): u64 {
+  if (size <= LARGEST) {
+    const h = HEAP.get();
+    if (h !== 0) {
+      const c = classOf(size);
+      const s = ld(h + c * 4);
+      if (s !== 0) {
+        const b = ld(s + R_FREE);
+        if (b !== 0) {
+          st(s + R_FREE, ld(b));
+          st(s + R_USED, ld(s + R_USED) + 1);
+          if (MARKS) {
+            marks.handed(b, ld(s + R_SIZE));
+          }
+          return b;
+        }
+      }
+    }
+  }
+  return takeSlow(size);
+}
+
+@noInline
+function takeSlow(size: u64): u64 {
+  if (size > LARGEST) {
+    return takeLarge(size, 16);
+  }
+  let h = HEAP.get();
+  if (h === 0) {
+    h = makeHeap();
+    if (h === 0) {
+      return 0;
+    }
+  }
+  const c = classOf(size);
+  let s = ld(h + c * 4);
+  if (s === 0 || !refill(s)) {
+    // What other threads gave back may be of this class, or free a whole span.
+    drain(h);
+    s = ld(h + c * 4);
+    while (s !== 0 && ld(s + R_FREE) === 0 && !refill(s)) {
+      // Full: out of the list until a block of it comes back.
+      unlist(h, s);
+      s = ld(h + c * 4);
+    }
+    if (s === 0) {
+      s = newSpan(h, c);
+      if (s === 0) {
+        return 0;
+      }
+    }
+  }
+  const b = ld(s + R_FREE);
+  st(s + R_FREE, ld(b));
+  st(s + R_USED, ld(s + R_USED) + 1);
+  if (MARKS) {
+    marks.handed(b, ld(s + R_SIZE));
+  }
+  return b;
+}
+
+/** Puts some never handed out blocks of span `s` on its list: false when there are none. */
+function refill(s: u64): bool {
+  const size = ld(s + R_SIZE);
+  let at = ld(s + R_NEXT_NEW);
+  const end = s + (ld(s + R_PAGES) << PAGE_BITS);
+  if (at + size > end) {
+    return false;
+  }
+  // About 4 KiB of them, so that a span's pages are touched as they are needed.
+  let n = size >= 4096 ? 1 : 4096 / size;
+  let last = at;
+  const first = at;
+  at += size;
+  while (n > 1 && at + size <= end) {
+    st(last, at);
+    last = at;
+    at += size;
+    n--;
+  }
+  st(last, 0);
+  if (MARKS) {
+    for (let b = first; b < at; b += size) {
+      marks.fresh(b);
+    }
+  }
+  st(s + R_FREE, first);
+  st(s + R_NEXT_NEW, at);
+  return true;
+}
+
+/** A new span of class `c` in heap `h`, first in its list, some blocks on its own; 0: no memory. */
+function newSpan(h: u64, c: u64): u64 {
+  const size = sizeOf(c);
+  const pages = size <= SMALL ? 1 : MEDIUM_PAGES;
+  const s = pagesTake(pages);
+  if (s === 0) {
+    return 0;
+  }
+  st(s + R_SIZE, size);
+  st(s + R_HEAP, h);
+  st(s + R_PAGES, pages);
+  st(s + R_FREE, 0);
+  st(s + R_NEXT_NEW, s + R_HEADER);
+  st(s + R_USED, 0);
+  st(s + R_CLASS, c);
+  enlist(h, s);
+  refill(s);
+  return s;
+}
+
+function enlist(h: u64, s: u64): void {
+  const at = h + ld(s + R_CLASS) * 4;
+  const next = ld(at);
+  st(s + R_NEXT, next);
+  st(s + R_PREV, 0);
+  st(s + R_LISTED, 1);
+  if (next !== 0) {
+    st(next + R_PREV, s);
+  }
+  st(at, s);
+}
+
+function unlist(h: u64, s: u64): void {
+  const next = ld(s + R_NEXT);
+  const before = ld(s + R_PREV);
+  if (next !== 0) {
+    st(next + R_PREV, before);
+  }
+  if (before !== 0) {
+    st(before + R_NEXT, next);
+  } else {
+    st(h + ld(s + R_CLASS) * 4, next);
+  }
+  st(s + R_LISTED, 0);
+}
+
+/** Takes back what other threads gave this heap's spans. */
+function drain(h: u64): void {
+  // SAFETY: the heap's stack, changed only atomically.
+  let b = unsafe {
+    addressAtomicRmw<u32>((h + H_REMOTE) as usize, "exchange", 0, "acquire")
+  } as u64;
+  while (b !== 0) {
+    const next = ld(b);
+    giveOwn(h, runOf(b), b);
+    b = next;
+  }
+}
+
+/** A large block: a run of its own, the block at `align` (a power of two, 16 at least) in it. */
+@noInline
+export function takeLarge(size: u64, align: u64): u64 {
+  if (size > MAX_BLOCK) {
+    return 0;
+  }
+  const from = align > R_HEADER ? align : R_HEADER;
+  const pages = (from + size + PAGE - 1) >> PAGE_BITS;
+  const s = pagesTake(pages);
+  if (s === 0) {
+    return 0;
+  }
+  st(s + R_SIZE, 0);
+  st(s + R_PAGES, pages);
+  const p = (s + from) & ~(align - 1);
+  if (MARKS) {
+    // The word a span has its free blocks in.
+    st(s + R_FREE, p);
+  }
+  return p;
+}
+
+/** Gives back the live block `p`. */
+@inline("always")
+export function give(p: u64): void {
+  const s = runOf(p);
+  if (MARKS) {
+    marks.runLive(p, s + R_PAGES);
+    if (ld(s + R_SIZE) !== 0) {
+      marks.returned(p, ld(s + R_SIZE), s + R_HEADER);
+    } else {
+      marks.starts(p, ld(s + R_FREE));
+    }
+  }
+  const h = HEAP.get();
+  if (ld(s + R_SIZE) !== 0 && ld(s + R_HEAP) === h) {
+    giveOwn(h, s, p);
+    return;
+  }
+  giveSlow(s, p);
+}
+
+@inline("always")
+function giveOwn(h: u64, s: u64, p: u64): void {
+  st(p, ld(s + R_FREE));
+  st(s + R_FREE, p);
+  const used = ld(s + R_USED) - 1;
+  st(s + R_USED, used);
+  if (used === 0 || ld(s + R_LISTED) === 0) {
+    giveRare(h, s, used);
+  }
+}
+
+/** A block came back to a span that was full, or was its last: the span is listed, or goes. */
+@noInline
+function giveRare(h: u64, s: u64, used: u64): void {
+  if (ld(s + R_LISTED) === 0) {
+    enlist(h, s);
+  }
+  // The only one of its class stays: a block taken and given back in turns keeps it.
+  if (used === 0 && (ld(s + R_NEXT) !== 0 || ld(s + R_PREV) !== 0)) {
+    unlist(h, s);
+    if (MARKS) {
+      const size = ld(s + R_SIZE);
+      for (let b = s + R_HEADER; b < ld(s + R_NEXT_NEW); b += size) {
+        marks.untouched(b, size);
+      }
+    }
+    pagesGive(s, ld(s + R_PAGES));
+  }
+}
+
+/** A large block's run goes back; another thread's block goes on that thread's stack. */
+@noInline
+function giveSlow(s: u64, p: u64): void {
+  if (ld(s + R_SIZE) === 0) {
+    pagesGive(s, ld(s + R_PAGES));
+    return;
+  }
+  const at = (ld(s + R_HEAP) + H_REMOTE) as usize;
+  // SAFETY: the owner's stack, changed only atomically; the block is this thread's until it
+  // is on it.
+  let head = unsafe { addressAtomicLoad<u32>(at, "relaxed") };
+  while (true) {
+    st(p, head as u64);
+    // SAFETY: as above.
+    const was = unsafe { addressAtomicCas<u32>(at, head, p as u32, "release", "relaxed") };
+    if (was === head) {
+      return;
+    }
+    head = was;
+  }
+}
+
+/** The bytes the live block `p` has room for. */
+export function roomOf(p: u64): u64 {
+  const s = runOf(p);
+  const size = ld(s + R_SIZE);
+  return size !== 0 ? size : s + (ld(s + R_PAGES) << PAGE_BITS) - p;
+}
+
+/** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
+@inline("always")
+export function place(size: u64, align: u64): u64 {
+  if (align <= 16) {
+    return take(size);
+  }
+  if (align <= 64) {
+    // A run's first block starts at 64, and a class for a multiple of `align` (a power of two) has
+    // blocks of that size, each a multiple of `align` from the first.
+    return take((size + align - 1) & ~(align - 1));
+  }
+  return takeLarge(size, align);
+}
+
+/**
+ * The live block `p` of `old` bytes (both not 0), allocated with `align`, grown or shrunk to
+ * `size` bytes (not 0); 0 when refused, and `p` is still the caller's then.
+ */
+@noInline
+export function regrow(p: u64, old: u64, align: u64, size: u64): u64 {
+  const room = roomOf(p);
+  if (size <= room && size > room / 2) {
+    return p;
+  }
+  const q = place(size, align);
+  if (q !== 0) {
+    const n = old < size ? old : size;
+    // SAFETY: `n` bytes of two live blocks, the new one not yet seen by anybody.
+    unsafe {
+      memcpy$heap(ptr(q), ptr(p), n as usize);
+    }
+    give(p);
+  }
+  return q;
+}

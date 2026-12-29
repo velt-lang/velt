@@ -19,9 +19,9 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
+import * as hs from "#js-turns";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";
-import * as loop from "./sched_loop";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as rt from "./sched_root";
@@ -89,10 +89,11 @@ function turn(): void {
     return;
   }
   const e = workers.started();
+  hs.back(e);
   while (true) {
     if (PHASE.get() === ROOT_RUNS) {
       const k = ROOT.get() as usize;
-      if (t.rootLeft(k, false)) {
+      if (t.rootLeft(k, hs.SHARED)) {
         rt.rootEnd(e, k);
         const state = STATE.get() as usize;
         // SAFETY: `finish` is the compiled `(ptr) -> i32` of this root's state, a pointer-sized
@@ -108,15 +109,15 @@ function turn(): void {
         PHASE.set(AFTER_MAIN);
         continue;
       }
-    } else if (!rt.soloLive(e)) {
+    } else if (!hs.live(e)) {
       rt.finishTail(e);
       ended(0);
       return;
     }
-    loop.turnSolo(e);
+    hs.step(e);
     const w = hw.take();
     if (w !== hw.NONE) {
-      flushForExit();
+      hs.flush();
       // Rounded up by the glue; -1: no timer, a host promise may still settle.
       set_timer(w as f64);
       return;
@@ -128,6 +129,7 @@ function turn(): void {
 function ended(code: i32): void {
   PHASE.set(NO_PROGRAM);
   set_timer(-1.0);
+  hs.ends();
   flushForExit();
   done(code);
 }
@@ -152,6 +154,7 @@ const PENDING = new ThreadLocal<u64>(0);
 
 /** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
+  hs.keep();
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).
   m.st(f, unsafe { exportedAddress(hostPoll) });

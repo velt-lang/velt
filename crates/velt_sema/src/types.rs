@@ -576,31 +576,41 @@ impl Types {
 
     /// Resolve a primitive type name (`i64`, `number`, `string`, ...).
     pub fn primitive(&mut self, name: &str) -> Option<TyId> {
-        let k = match name {
-            "i8" => TyKind::Int(IntTy::I8),
-            "i16" => TyKind::Int(IntTy::I16),
-            "i32" => TyKind::Int(IntTy::I32),
-            "i64" => TyKind::Int(IntTy::I64),
-            "isize" => TyKind::Int(IntTy::ISize),
-            "u8" => TyKind::Int(IntTy::U8),
-            "u16" => TyKind::Int(IntTy::U16),
-            "u32" => TyKind::Int(IntTy::U32),
-            "u64" => TyKind::Int(IntTy::U64),
-            "usize" => TyKind::Int(IntTy::USize),
-            "f32" => TyKind::Float(FloatTy::F32),
-            "f16" => TyKind::Float(FloatTy::F16),
-            "bf16" => TyKind::Float(FloatTy::BF16),
-            "f64" | "number" => TyKind::Float(FloatTy::F64),
-            // `boolean` is TypeScript's name, so code can be shared with `tsc` (#353).
-            "bool" | "boolean" => TyKind::Bool,
-            "string" => TyKind::Str,
-            "symbol" | "unique symbol" => TyKind::Symbol,
-            "void" => TyKind::Unit,
-            "never" => TyKind::Never,
-            _ => TyKind::Simd(crate::hir::SimdTy::named(name)?),
-        };
-        Some(self.intern(k))
+        primitive_kind(name).map(|k| self.intern(k))
     }
+}
+
+/// The primitive type `name` is the name of.
+fn primitive_kind(name: &str) -> Option<TyKind> {
+    Some(match name {
+        "i8" => TyKind::Int(IntTy::I8),
+        "i16" => TyKind::Int(IntTy::I16),
+        "i32" => TyKind::Int(IntTy::I32),
+        "i64" => TyKind::Int(IntTy::I64),
+        "isize" => TyKind::Int(IntTy::ISize),
+        "u8" => TyKind::Int(IntTy::U8),
+        "u16" => TyKind::Int(IntTy::U16),
+        "u32" => TyKind::Int(IntTy::U32),
+        "u64" => TyKind::Int(IntTy::U64),
+        "usize" => TyKind::Int(IntTy::USize),
+        "f32" => TyKind::Float(FloatTy::F32),
+        "f16" => TyKind::Float(FloatTy::F16),
+        "bf16" => TyKind::Float(FloatTy::BF16),
+        "f64" | "number" => TyKind::Float(FloatTy::F64),
+        // `boolean` is TypeScript's name, so code can be shared with `tsc` (#353).
+        "bool" | "boolean" => TyKind::Bool,
+        "string" => TyKind::Str,
+        "symbol" | "unique symbol" => TyKind::Symbol,
+        "void" => TyKind::Unit,
+        "never" => TyKind::Never,
+        _ => TyKind::Simd(crate::hir::SimdTy::named(name)?),
+    })
+}
+
+/// Is `name` the name of a type before any declaration of the program is asked (`number`, `boolean`,
+/// `bigint`)? Velt's own among them a declaration may use, and hides ([`velt_only_type_name`]).
+pub fn is_built_in_type_name(name: &str) -> bool {
+    name == "bigint" || primitive_kind(name).is_some()
 }
 
 /// Is `name` one of the built-in type names TypeScript does not have (`i8`..`u64`, `isize`,

@@ -75,11 +75,7 @@ pub fn is_edited_here(path: &Path) -> bool {
 /// Where `src`'s bodies have room, in order, and whether each is a constant's value
 /// (`Body::copied`).
 fn ends(path: &Path, src: &str) -> Vec<(u32, bool)> {
-    let opts = velt_syntax::ParseOptions {
-        plain_ts: vpm::sources::is_plain_ts(path),
-        tsx: path.extension().is_some_and(|e| e == "tsx"),
-        defines: None,
-    };
+    let opts = vpm::sources::parse_options(path);
     let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
     let mut out: Vec<(u32, bool)> = (module.items.iter())
         // The top-level statements have no body of their own.

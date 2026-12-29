@@ -285,9 +285,10 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+            let mut keys: Vec<(TyId, TyId)> = super::record::table(|o| {
                 self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
             });
+            keys.sort_unstable_by_key(|(k, _)| k.0);
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -675,7 +676,7 @@ impl<'h> Cx<'h> {
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) => match self.hir.def(*d) {
                 hir::Def::Adt(a) => a.name.clone(),
                 hir::Def::Enum(e) => e.name.clone(),
-                hir::Def::Interface(i) => i.name.clone(),
+                hir::Def::Interface(i) => super::keys::shown_name(&i.name).to_string(),
                 _ => "?".into(),
             },
             TyKind::Str => "string".into(),

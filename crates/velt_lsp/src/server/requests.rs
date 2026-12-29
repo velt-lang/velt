@@ -27,7 +27,7 @@ use super::Server;
 use crate::index::scope;
 use crate::line_index::LineIndex;
 use crate::{
-    code_lens, definition, highlight, hover, inlay_hints, manifest, references, sema_query,
+    code_lens, definition, highlight, hover, inlay_hints, manifest, references, rename, sema_query,
     semantic_tokens, signature_help, symbols,
 };
 
@@ -278,8 +278,7 @@ impl Server<'_> {
 
     fn references(&mut self, p: &lsp_types::ReferenceParams) -> Option<Vec<Location>> {
         let pos = &p.text_document_position;
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let spans = references::references(
             analysis,
             offset(analysis, pos),
@@ -298,20 +297,26 @@ impl Server<'_> {
         p: &lsp_types::RenameParams,
     ) -> Result<Option<WorkspaceEdit>, RequestError> {
         let pos = &p.text_document_position;
-        if self.analysis(&pos.text_document.uri).is_none() {
-            return Ok(None);
-        }
-        let Some(analysis) = self.analyses.get(&pos.text_document.uri) else {
+        let Some(analysis) = self.analysis(&pos.text_document.uri) else {
             return Ok(None);
         };
-        let spans = references::rename(analysis, offset(analysis, pos), &p.new_name)
+        let edits = rename::rename(analysis, offset(analysis, pos), &p.new_name)
+            .map_err(RequestError::InvalidParams)?;
+        let path = analysis.sm.get(analysis.file()).path.clone();
+        let check = |texts| {
+            let mut overlay = self.docs.overlay();
+            overlay.extend(texts);
+            crate::analysis::check(self.loader, &path, &overlay)
+        };
+        rename::is_right(analysis, &edits, &p.new_name, check)
             .map_err(RequestError::InvalidParams)?;
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
-        for s in spans {
-            if let Some(loc) = self.location(analysis, s) {
-                let edit = TextEdit::new(loc.range, p.new_name.clone());
-                changes.entry(loc.uri).or_default().push(edit);
-            }
+        for (at, text) in edits {
+            let loc = self.location(analysis, at).ok_or_else(|| {
+                RequestError::InvalidParams("a file that names it has no address".into())
+            })?;
+            let edit = TextEdit::new(loc.range, text);
+            changes.entry(loc.uri).or_default().push(edit);
         }
         Ok(Some(WorkspaceEdit::new(changes)))
     }
@@ -328,8 +333,7 @@ impl Server<'_> {
     }
 
     fn definition(&mut self, pos: &TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
-        self.analysis(&pos.text_document.uri)?;
-        let analysis = self.analyses.get(&pos.text_document.uri)?;
+        let analysis = self.analysis(&pos.text_document.uri)?;
         let at = offset(analysis, pos);
         let span = match sema_query::def_at(analysis, at) {
             Some(def) => def.span,

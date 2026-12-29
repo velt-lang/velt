@@ -95,6 +95,35 @@ fn small_programs_load_only_the_std_modules_they_need() {
     }
 }
 
+/// An array of numbers needs array methods, but none of the encoders a Buffer
+/// can name. Check the files a build loaded, even if it drops the code later.
+#[test]
+fn numbers_in_an_any_leave_the_buffer_encoders_unloaded() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("main.velt"),
+        "const a: any = [104, 105]; console.log(a.toString());\n",
+    )
+    .unwrap();
+    let mut cmd = command(dir, &["build", "-o", "main"], &[("VELT_UNITS", "off")]);
+    cmd.env_remove("VELT_BUILD_STAMP")
+        .env_remove("VELT_EAGER_STD")
+        .env_remove("VELT_CHECK_ALL_STD");
+    output(cmd);
+    let stamp = dir.join(format!("main{}.build-stamp", std::env::consts::EXE_SUFFIX));
+    let stamp = std::fs::read_to_string(stamp).unwrap();
+    let loaded = |name: &str| {
+        stamp
+            .lines()
+            .any(|l| l.starts_with("file ") && l.ends_with(name))
+    };
+    assert!(loaded("any_array_methods.velt"));
+    for name in ["encoded_text.velt", "hex_encode.velt", "base64_encode.velt"] {
+        assert!(!loaded(name), "{name} loaded for a number array");
+    }
+}
+
 /// A database client with typed rows declares generated functions, which a program that only
 /// connects never uses: it loaded `Proxy`'s modules and every other such global, whose code its
 /// binary then had.

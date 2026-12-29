@@ -44,18 +44,14 @@ pub(super) struct LocMap {
     /// Path per `FileId` in texts the program prints: as `files`, but `std/<path>` for a
     /// standard-library file.
     shown: Vec<String>,
-    /// Byte offset of the start of each line, per file: of a file whose text is read on its first
-    /// use (std's files a check by units has stubs of), made on the first location asked of it.
+    /// Byte offset of the start of each line, per file: made on the first location asked of it (a
+    /// program has places in a few of its files, and std's are many).
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
-    /// The files whose texts are read on their first use and were not when the tables were made.
-    unread: Vec<Option<SourceFile>>,
-    /// The spare blanks of each file's text, which its columns leave out.
-    rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
-    /// Each file as the source map has it: the path the names above are made of, and the text its
-    /// lines are of.
-    of: Vec<(std::path::PathBuf, std::sync::Arc<String>)>,
+    /// Each file as the source map has it: the path the names above are made of, the text its lines
+    /// are of, and the spare blanks in it, which its columns leave out.
+    of: Vec<SourceFile>,
 }
 
 /// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
@@ -81,14 +77,13 @@ fn line_starts_of(text: &str) -> Vec<u32> {
     out
 }
 
-/// The line starts of `f`, or the file they are made of on the first location asked of it.
-fn lines_of(f: &SourceFile) -> (std::sync::OnceLock<Vec<u32>>, Option<SourceFile>) {
-    let starts = std::sync::OnceLock::new();
-    if f.is_unread() {
-        return (starts, Some(f.copy()));
+/// `path` with forward slashes.
+fn slashed(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    match path.contains('\\') {
+        true => path.replace('\\', "/"),
+        false => path.into_owned(),
     }
-    let _ = starts.set(line_starts_of(f.text()));
-    (starts, None)
 }
 
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
@@ -99,8 +94,6 @@ impl LocMap {
     pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
-        let mut unread = vec![];
-        let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
         let mut of = vec![];
@@ -111,44 +104,42 @@ impl LocMap {
         // a file the root doesn't prefix as it is is compared canonically too. A std file the
         // root prefixes costs no call.
         let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
+        // Nearly every file of std has the root's own text before it: no path is taken apart then. As
+        // the system spells them: a `\` is part of a name on Unix. (`C:` is no root.)
+        let root_text = std_root.and_then(|r| r.to_str());
+        let root_text = root_text.filter(|r| !r.ends_with(':'));
+        let root_text = root_text.map(|r| format!("{r}{}", std::path::MAIN_SEPARATOR));
         for (_, f) in sm.files() {
-            let path = f.path.display().to_string().replace('\\', "/");
-            let in_std = std_root
-                .and_then(|r| {
-                    f.path
-                        .strip_prefix(r)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
+            let path = slashed(&f.path);
+            let below = root_text.as_deref().zip(f.path.to_str());
+            let in_std = below
+                .and_then(|(r, file)| file.strip_prefix(r))
+                .filter(|rel| !rel.starts_with(['/', '\\', '.']))
+                .map(|rel| format!("std/{}", slashed(rel.as_ref())))
+                .or_else(|| {
+                    let rel = f.path.strip_prefix(std_root?).ok()?;
+                    Some(format!("std/{}", slashed(rel)))
                 })
                 .or_else(|| {
                     let root = canonical_root.as_ref()?;
                     let file = std::fs::canonicalize(&f.path).ok()?;
-                    file.strip_prefix(root)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
+                    let rel = file.strip_prefix(root).ok()?;
+                    Some(format!("std/{}", slashed(rel)))
                 });
             let generated_std = path.starts_with(GENERATED_STD);
-            shown.push(match &in_std {
-                Some(rel) => format!("std/{}", rel.display().to_string().replace('\\', "/")),
-                None => path.clone(),
-            });
-            files.push(path);
-            let (starts, later) = lines_of(f);
-            line_starts.push(starts);
-            unread.push(later);
-            of.push((f.path.clone(), f.src.clone()));
-            rooms.push(f.room().clone());
+            line_starts.push(std::sync::OnceLock::new());
+            of.push(f.copy());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
             std_files.push(in_std.is_some() || generated_std);
+            shown.push(in_std.unwrap_or_else(|| path.clone()));
+            files.push(path);
         }
         LocMap {
             files,
             shown,
             line_starts,
-            unread,
-            rooms,
             std_files,
             of,
         }
@@ -156,10 +147,8 @@ impl LocMap {
 
     /// Where each line of file `i` starts.
     fn starts(&self, i: usize) -> Option<&[u32]> {
-        Some(self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
-            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
-        }))
+        let starts = self.line_starts.get(i)?;
+        Some(starts.get_or_init(|| line_starts_of(self.of[i].text())))
     }
 
     /// The tables for `sm`, a reload's files: those of the files it shares with the ones at hand
@@ -167,17 +156,16 @@ impl LocMap {
     pub(super) fn again(mut self, sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
         let files: Vec<&SourceFile> = sm.files().map(|(_, f)| f).collect();
         let same = self.files.len() == files.len()
-            && (self.of.iter().zip(&files)).all(|((path, _), f)| *path == f.path);
+            && (self.of.iter().zip(&files)).all(|(had, f)| had.path == f.path);
         if !same {
             return LocMap::new(sm, std_root);
         }
         for (i, f) in files.into_iter().enumerate() {
             // (The text of one read on its first use may be read by now.)
-            if f.is_deferred() || !std::sync::Arc::ptr_eq(&self.of[i].1, &f.src) {
-                (self.line_starts[i], self.unread[i]) = lines_of(f);
-                self.of[i].1 = f.src.clone();
+            if f.is_deferred() || !std::sync::Arc::ptr_eq(&self.of[i].src, &f.src) {
+                self.line_starts[i] = std::sync::OnceLock::new();
             }
-            self.rooms[i].clone_from(f.room());
+            self.of[i] = f.copy();
         }
         debug_assert!(
             self.is_of(&LocMap::new(sm, std_root)),
@@ -192,7 +180,8 @@ impl LocMap {
         self.files == new.files
             && self.shown == new.shown
             && self.std_files == new.std_files
-            && format!("{:?}", self.rooms) == format!("{:?}", new.rooms)
+            && (self.of.iter().zip(&new.of))
+                .all(|(a, b)| format!("{:?}", a.room()) == format!("{:?}", b.room()))
             && (self.line_starts.iter().zip(&new.line_starts))
                 .all(|(a, b)| a.get().zip(b.get()).is_none_or(|(a, b)| a == b))
     }
@@ -208,7 +197,7 @@ impl LocMap {
         let starts = self.starts(i)?;
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let start = starts[line - 1];
-        let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
+        let col = span.lo - start - self.of[i].room().within(start, span.lo) + 1;
         Some(SrcLoc {
             file: span.file.0,
             line: line as u32,
@@ -282,7 +271,7 @@ impl velt_sema::Files for DigestFiles {
     }
 
     fn room(&self, file: FileId) -> Option<&Room> {
-        self.0.as_ref()?.rooms.get(file.0 as usize)
+        Some(self.0.as_ref()?.of.get(file.0 as usize)?.room())
     }
 }
 
@@ -524,6 +513,57 @@ mod tests {
         assert_eq!(at(failed, 4), Some((1, 5)));
         assert_eq!(sm.read_failures(), vec![(failed, "gone".to_string())]);
         assert_eq!(at(FileId(0), 4), Some((2, 2)));
+    }
+
+    /// A program loads hundreds of std's files and has places in a few: only those are read for
+    /// their lines.
+    #[test]
+    fn the_lines_of_a_file_are_found_when_a_place_in_it_is_asked() {
+        let mut sm = SourceMap::new();
+        for i in 0..100 {
+            sm.add(format!("f{i}.velt"), "a\nb\n");
+        }
+        let m = LocMap::new(&sm, None);
+        let made = || -> Vec<usize> {
+            let made = |i: &usize| m.line_starts[*i].get().is_some();
+            (0..100).filter(made).collect()
+        };
+        assert!(made().is_empty());
+        assert_eq!(m.loc(Span::new(FileId(7), 2, 3)).map(|l| l.line), Some(2));
+        assert!(m.shown_path(FileId(8)).is_some() && !m.is_std(Span::new(FileId(9), 0, 0)));
+        assert_eq!(made(), [7]);
+    }
+
+    /// The root's text before a path says the same as the path taken apart.
+    #[test]
+    fn a_path_below_the_std_root_is_std_however_it_is_written() {
+        let root = std::path::Path::new("/opt/velt/std");
+        let shown = |path: &str| {
+            let mut sm = SourceMap::new();
+            sm.add(path, "x");
+            let m = LocMap::new(&sm, Some(root));
+            m.shown_path(FileId(0)).map(String::from).unwrap()
+        };
+        assert_eq!(shown("/opt/velt/std/fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(shown("/opt/velt/std//fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(shown("/opt/velt/std/./fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(
+            shown("/opt/velt/std2/open.velt"),
+            "/opt/velt/std2/open.velt"
+        );
+        assert_eq!(shown("/opt/velt/std"), "std/");
+    }
+
+    /// On Unix a backslash is part of a name: this file lies beside the root, not below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_beside_the_std_root_with_a_backslash_in_its_name_is_not_std() {
+        let mut sm = SourceMap::new();
+        sm.add(r"/opt/velt/std\app.velt", "x");
+        sm.add(r"/opt/velt/std/a\b.velt", "x");
+        let m = LocMap::new(&sm, Some(std::path::Path::new("/opt/velt/std")));
+        let std = |i| m.is_std(Span::new(FileId(i), 0, 0));
+        assert_eq!((std(0), std(1)), (false, true));
     }
 
     #[test]

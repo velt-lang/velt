@@ -1,12 +1,35 @@
 //! The writes to a field that an expression makes, as [`super`] reads them; and the values made
 //! dynamic for one use alone.
 
-use super::Write;
+use super::{Uses, Write};
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind};
 use crate::key_order::SPREAD_RESULT;
 
 impl Ctx<'_> {
+    /// Does the program store a value that may be of type `to`, which an object's field of type
+    /// `from` can't hold as it is, into a field of an interface, whose object's field it may be?
+    pub(super) fn setter_stores(&mut self, from: TyId, to: TyId, uses: &Uses) -> bool {
+        // The fields the getters read that the source assigns: other setter calls are those of
+        // the accessors made for implementations.
+        let mut fields = self.object_impls.views.fields.clone();
+        let noted = &self.object_impls.views.writes;
+        fields.retain(|f| {
+            noted
+                .iter()
+                .any(|(at, n, any)| at.is_none() && !any && n == f)
+        });
+        let stores = |w: &&Write| w.at.is_none() && fields.contains(&w.name);
+        uses.writes.iter().filter(stores).any(|w| match w.value {
+            Some(v) if !self.has_type_params(v) => {
+                let v = self.view_core(v);
+                self.one_type(v, to) && !self.one_type(v, from)
+            }
+            Some(_) => true,
+            None => false,
+        })
+    }
+
     /// The write `e` makes, if it is one; `Err` for one that fills the new object of a spread
     /// (`{ ...r }`, a local of `locals`), which nothing else holds yet (`spread_posts.rs`).
     pub(super) fn field_write(

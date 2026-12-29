@@ -32,6 +32,10 @@ pub(super) struct Elsewhere {
     held: Option<FxHashSet<TyId>>,
     /// Whether objects keep keys their type lacks ([`keeps_keys`]), once asked.
     keeps_keys: Option<bool>,
+    /// [`Ctx::instantiated_view_targets`], once asked: each time a walk over the whole program.
+    deferred: Option<Vec<TyId>>,
+    /// Whether an object cast to the type may be seen again ([`Known::seen`]), once asked.
+    seen: FxHashMap<TyId, bool>,
 }
 
 impl Ctx<'_> {
@@ -150,10 +154,22 @@ impl Known {
 
     /// May the program see an object again that it casts to `t`? One that gets to `t` in another way than
     /// by a cast to it alone counts: as one of its union, or in a field of another object that is cast.
+    /// Asked of each object type that lacks a field the cast's type requires.
     fn seen(&mut self, cx: &mut Ctx, t: TyId, uses: &Uses) -> bool {
-        let deferred = cx.instantiated_view_targets();
+        if let Some(&seen) = self.elsewhere.seen.get(&t) {
+            return seen;
+        }
+        let deferred =
+            (self.elsewhere.deferred.take()).unwrap_or_else(|| cx.instantiated_view_targets());
+        let seen = self.find_seen(cx, t, &deferred, uses);
+        self.elsewhere.deferred = Some(deferred);
+        self.elsewhere.seen.insert(t, seen);
+        seen
+    }
+
+    fn find_seen(&mut self, cx: &mut Ctx, t: TyId, deferred: &Vec<TyId>, uses: &Uses) -> bool {
         let views = &cx.object_impls.views;
-        let others = [&views.members, &views.elements, &deferred];
+        let others = [&views.members, &views.elements, deferred];
         if !views.targets.contains(&t)
             || others.iter().any(|o| o.contains(&t))
             || views.given.iter().any(|g| g.0 == t)
@@ -161,7 +177,7 @@ impl Known {
             return true;
         }
         if self.elsewhere.held.is_none() {
-            let mut targets = [&views.targets, &views.members, &views.elements, &deferred]
+            let mut targets = [&views.targets, &views.members, &views.elements, deferred]
                 .map(|t| t.as_slice())
                 .concat();
             targets.extend(views.given.iter().map(|g| g.0));

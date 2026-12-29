@@ -371,7 +371,7 @@ impl Ty {
 }
 
 /// A set of definitions as the program has it.
-pub type DefSet = std::collections::HashSet<DefId>;
+pub type DefSet = rustc_hash::FxHashSet<DefId>;
 
 /// The program's sets of definitions that say something of each: part of its digest.
 pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 12] {

@@ -156,7 +156,7 @@ pub(super) fn global_modules(
     let mut files: Vec<PathBuf> = entries
         .into_iter()
         .map(|e| e.path())
-        .filter(|p| vpm::probe::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
+        .filter(|p| vpm::steady::is_file(p) && p.extension().is_some_and(|e| e == "velt"))
         .collect();
     files.sort();
     files

@@ -17,23 +17,28 @@ import * as wa from "velt/lang/hooks/sched_io_waiter";
 import * as wr from "velt/lang/hooks/sched_io_write";
 import { aborted, closed, failed, ok, osError, value } from "velt/net/fd_socket";
 import { acked } from "velt/net/fd_acked";
-import { addressOf, check, checkNow, handOff } from "velt/net/fd_io";
+import { addressOf, check, handOff } from "velt/net/fd_io";
 
 /**
  * Waits for the bytes of wait `f` (`wt.waitLinked`, `K_WRITTEN` or `K_DRAINED`, on handle `h`) to
- * go out, then the stream's state. When another task closed it meanwhile, as Node per kind of
- * close: a `close` sends what is buffered (Node's `end()`), so the write succeeds once its bytes
- * are out, or fails with the error that stopped them; an `abort` dropped them (Node's
- * `destroy()`), and the write fails so.
+ * go out: the write succeeded then, else the stream's state says how it failed. When another task
+ * closed it meanwhile, as Node per kind of close: a `close` sends what is buffered (Node's
+ * `end()`), so the write succeeds once its bytes are out, or fails with the error that stopped
+ * them; an `abort` dropped them (Node's `destroy()`), and the write fails so.
  */
 async function waitOut(h: u64, f: usize): Promise<IoStatus> {
   // SAFETY: `waitLinked` makes a heap future, given up to the promise; its result is an i64.
   const end = await unsafe { promiseAt<i64>(f) };
-  if (tb.lookup(h) !== 0) {
-    return checkNow(h);
-  }
+  // The bytes are out: what another worker did to the stream since then, a close, an abort or an
+  // error it met, is not the write's.
   if (end === wa.OUT) {
     return ok();
+  }
+  const s = tb.enter(h);
+  if (s !== 0) {
+    const st = check(s);
+    tb.leave(s);
+    return st;
   }
   if (end === wa.ABORTED) {
     return aborted();
@@ -142,7 +147,7 @@ export async function drained(h: u64, max: u64): Promise<IoStatus> {
   }
   if (wt.satisfied(s, io.K_DRAINED, max as usize)) {
     tb.leave(s);
-    return checkNow(h);
+    return st;
   }
   const f = wt.waitLinked(s, h, io.K_DRAINED, max);
   tb.leave(s);
