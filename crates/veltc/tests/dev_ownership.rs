@@ -1,0 +1,141 @@
+//! A save that changes who keeps an argument restarts the program.
+mod no_window;
+#[allow(dead_code)]
+mod reload_support;
+mod test_dir;
+
+use reload_support::{Dev, Mark};
+use std::io::Write;
+
+const MAIN: &str = r#"import { readLineSync } from "velt/process";
+import { f, Box, previous } from "./lib";
+function call(): void {
+  const b = new Box();
+  console.log("entered");
+  readLineSync();
+  const before = previous();
+  const value = f(b);
+  b.n = 13;
+  console.log("answer", before, value, previous());
+}
+setInterval(() => { call(); }, 50);
+"#;
+
+const LIB: &str = r#"export class Box { n = 7; }
+let kept: Box | null = null;
+export function previous(): number {
+  const v = kept;
+  return v === null ? -1 : v.n;
+}
+export function f(x: Box): number { return x.n; }
+"#;
+
+fn save(keep: bool) {
+    let dir = test_dir::TestDir::new();
+    let lib = |store| {
+        let text = if store {
+            LIB.replace("return x.n;", "kept = x; return x.n;")
+        } else {
+            LIB.to_string()
+        };
+        std::fs::write(dir.path().join("lib.velt"), text).unwrap();
+    };
+    std::fs::write(dir.path().join("main.velt"), MAIN).unwrap();
+    lib(!keep);
+    let (dev, mut input) = Dev::waiting(
+        dir.path(),
+        &[("VELT_DEBUG_ALLOC", "1"), ("VELT_RC_STATS", "1")],
+    );
+    dev.wait_stdout(Mark::default(), "entered").unwrap();
+    let mark = dev.mark();
+    lib(keep);
+    dev.wait_stderr_any(
+        mark,
+        &[
+            "velt dev: restarted",
+            "velt dev: hot-swapped",
+            "velt dev: build failed",
+        ],
+    )
+    .unwrap();
+    let log = dev.stderr_since(mark).join("\n");
+    assert!(
+        log.contains("velt dev: restarted (the signature of "),
+        "{log}"
+    );
+    dev.wait_stdout(mark, "entered").unwrap();
+    writeln!(input, "continue").unwrap();
+    let expected = if keep {
+        "answer -1 7 13"
+    } else {
+        "answer -1 7 -1"
+    };
+    assert_eq!(dev.stdout_line(mark, "answer ").unwrap(), expected);
+    let log = dev.stderr_since(Mark::default()).join("\n");
+    assert!(!log.contains("velt debug-alloc:"), "{log}");
+}
+
+#[test]
+fn the_function_now_keeps_its_argument() {
+    save(true);
+}
+
+#[test]
+fn the_function_no_longer_keeps_its_argument() {
+    save(false);
+}
+
+#[test]
+fn a_closure_in_the_edited_file_keeps_the_other_argument() {
+    let dir = test_dir::TestDir::new();
+    let lib = dir.path().join("lib.velt");
+    let before = LIB.replace(
+        "export function f(x: Box): number { return x.n; }",
+        r#"export function run(): number {
+  const f = (x: Box, y: Box): number => { kept = y; return x.n + y.n - 7; };
+  const b = new Box();
+  const other = new Box();
+  const n = f(b, other);
+  other.n = 11;
+  b.n = 13;
+  return n;
+}"#,
+    );
+    std::fs::write(&lib, &before).unwrap();
+    std::fs::write(
+        dir.path().join("main.velt"),
+        r#"import { run, previous } from "./lib";
+setInterval(() => { console.log("result", run(), previous()); }, 50);
+"#,
+    )
+    .unwrap();
+    let dev = Dev::start_with_env(
+        dir.path(),
+        &["--timings"],
+        &[
+            ("VELT_DEV_WARM", "1"),
+            ("VELT_DEBUG_ALLOC", "1"),
+            ("VELT_RC_STATS", "1"),
+        ],
+    );
+    dev.wait_stdout(Mark::default(), "result 7 11").unwrap();
+    let mark = dev.mark();
+    // Both versions write the same slot. A change to which slots are
+    // assigned would make the compiler lower the whole program again.
+    std::fs::write(lib, before.replace("kept = y;", "kept = x;")).unwrap();
+    dev.wait_stderr_any(
+        mark,
+        &[
+            "velt dev: restarted",
+            "velt dev: hot-swapped",
+            "velt dev: build failed",
+        ],
+    )
+    .unwrap();
+    // Closure parameters have fixed modes. Storing a different one can swap.
+    let log = dev.stderr_since(mark).join("\n");
+    assert!(!log.contains("velt dev: build failed"), "{log}");
+    dev.wait_stdout(mark, "result 7 13").unwrap();
+    let log = dev.stderr_since(Mark::default()).join("\n");
+    assert!(!log.contains("velt debug-alloc:"), "{log}");
+}
