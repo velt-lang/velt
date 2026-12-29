@@ -50,8 +50,14 @@ use message::{call_site, declaration, report, stored_in_any};
 /// variable they captured (module docs); returns the closures reported. `flags` are the
 /// propagated node flags of [`super`] (`STORED` is used). A closure that crosses itself (one of
 /// the seeds) has its own assignments reported by [`super`], and only those of the closures it
-/// makes here.
-pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) -> FxHashSet<DefId> {
+/// makes here. `carries`: whether a value of a node's type can hold a function; one that can't (a text)
+/// takes nothing across, as in [`super`], whatever else goes through the library's functions it does.
+pub(super) fn check_crossing_callbacks(
+    cx: &mut Ctx,
+    g: &Graph,
+    flags: &[u8],
+    carries: &[bool],
+) -> FxHashSet<DefId> {
     let mut work: Vec<(usize, Why)> = g
         .seeds
         .iter()
@@ -92,7 +98,7 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
             // A node keeps its preferred reason (`Why::rank`): one found later may be better (a
             // value the program hands to a library, after a type inside the library that only
             // happens to have the closure's shape), and only some reasons are reported.
-            if why[n].is_some_and(|old| !w.before(&old, cx)) {
+            if !carries[n] || why[n].is_some_and(|old| !w.before(&old, cx)) {
                 continue;
             }
             why[n] = Some(w);
