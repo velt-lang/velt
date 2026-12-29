@@ -43,6 +43,9 @@ struct Running {
     uri: Url,
     /// The change its analysis had seen.
     seen: u64,
+    /// The document's text it ran on: another one since that says the same doesn't end it.
+    file: FileId,
+    text: String,
     done: Receiver<Diagnostics>,
     stop: Token,
 }
@@ -144,6 +147,7 @@ impl Server<'_> {
                 continue;
             };
             let (path, seen) = (doc.path.clone(), self.analyses.latest());
+            let (file, text) = (analysis.file(), analysis.text().to_string());
             let job = caught(|| {
                 let root = analysis.root;
                 (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
@@ -169,6 +173,8 @@ impl Server<'_> {
                 self.slow.running = Some(Running {
                     uri,
                     seen,
+                    file,
+                    text,
                     done,
                     stop,
                 });
@@ -187,10 +193,13 @@ impl Server<'_> {
         let fresh = !run.stop.is_given_up() && self.analyses.is_fresh(&run.uri, run.seen);
         if version.is_some() && fresh && !self.pending.contains_key(&run.uri) {
             if let Some(analysis) = self.analyses.fresh(&run.uri) {
-                let diags = diagnostics::for_document(analysis, &found, &|p| self.uri_of(p));
-                let (file, text) = (analysis.file(), analysis.text().to_string());
-                self.publish(run.uri.clone(), diags, version);
-                self.slow.found.insert(run.uri, Found { file, text, found });
+                let (file, text) = (run.file, run.text);
+                let found = Found { file, text, found };
+                self.slow.found.insert(run.uri.clone(), found);
+                self.slow.text_changed(&run.uri, analysis.text());
+                let found = self.slow.found(&run.uri);
+                let diags = diagnostics::for_document(analysis, found, &|p| self.uri_of(p));
+                self.publish(run.uri, diags, version);
             }
         }
         self.start_slow();

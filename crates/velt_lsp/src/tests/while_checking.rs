@@ -36,26 +36,31 @@ impl ProgramLoader for Held {
     }
 }
 
-struct Checks {
+pub(super) struct Checks {
     begins: Receiver<String>,
     go_on: Sender<()>,
 }
 
 impl Checks {
     /// Waits until a check of `text` begins, and lets go on those of others before it.
-    fn begins_with(&self, text: &str) {
+    pub(super) fn begins_with(&self, text: &str) {
         let long = std::time::Duration::from_secs(30);
         while self.begins.recv_timeout(long).unwrap() != text {
             self.go_on.send(()).unwrap();
         }
     }
 
-    fn go_on(&self) {
+    /// Has no check begun since?
+    pub(super) fn is_idle(&self) -> bool {
+        self.begins.try_recv().is_err()
+    }
+
+    pub(super) fn go_on(&self) {
         self.go_on.send(()).unwrap();
     }
 }
 
-fn start() -> (Client, Checks) {
+pub(super) fn start() -> (Client, Checks) {
     let (begin, begins) = channel();
     let (go_on, wait) = channel();
     let loader = Held {
@@ -349,7 +354,7 @@ fn an_untouched_mark_moves_before_the_check_ends() {
     checks.begins_with(&wrong);
     checks.go_on();
     assert_eq!(marks(&mut client, &doc, 1).len(), 1);
-    let shifted = format!("\n{wrong}");
+    let shifted = format!("const more = 1;\n{wrong}");
     client.change(&doc, 2, &shifted);
     checks.begins_with(&shifted);
     barrier(&mut client);
