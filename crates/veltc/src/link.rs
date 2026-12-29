@@ -28,6 +28,44 @@ pub fn link_executable(
     native: &[velt_link::NativeLink],
     c_libs: &[String],
 ) -> Result<Linked, String> {
+    link_prepared(
+        target,
+        program_objects,
+        exe,
+        Profile::Release { strip_debug },
+        native,
+        c_libs,
+    )
+}
+
+/// A release build with debug info keeps symbols but still uses release link settings.
+pub(crate) enum Profile {
+    Debug,
+    Release { strip_debug: bool },
+}
+
+impl Profile {
+    pub(crate) fn new(release: bool, debug_info: bool) -> Self {
+        if release {
+            Self::Release {
+                strip_debug: !debug_info,
+            }
+        } else {
+            Self::Debug
+        }
+    }
+}
+
+/// Link with the build profile when the driver knows it.
+pub(crate) fn link_prepared(
+    target: &str,
+    program_objects: &[PathBuf],
+    exe: &Path,
+    profile: Profile,
+    native: &[velt_link::NativeLink],
+    c_libs: &[String],
+) -> Result<Linked, String> {
+    let strip_debug = matches!(profile, Profile::Release { strip_debug: true });
     let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
         .first()
@@ -66,7 +104,9 @@ pub fn link_executable(
         c_libs,
     })
     .and_then(|()| {
-        replace(&tmp, exe).map_err(|e| format!("cannot write `{}`: {e}", exe.display()))
+        profile
+            .publish(&tmp, exe)
+            .map_err(|e| format!("cannot write `{}`: {e}", exe.display()))
     });
     if linked.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -91,6 +131,62 @@ fn unique() -> String {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("{}-{n}", std::process::id())
+}
+
+impl Profile {
+    fn publish(&self, tmp: &Path, exe: &Path) -> std::io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::Debug) {
+            return publish_debug(tmp, exe, exchange);
+        }
+        replace(tmp, exe)
+    }
+}
+
+/// On btrfs and ext4 a rename over an existing file can wait for the new file's data.
+/// Exchange the two names atomically instead. A debug executable can be rebuilt after
+/// a crash: both stamps check its length and modification time before reusing it.
+#[cfg(target_os = "linux")]
+fn publish_debug(
+    tmp: &Path,
+    exe: &Path,
+    swap: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    // Unlike rename, RENAME_EXCHANGE could swap a file with a directory. Only try it
+    // for a previous ordinary file. The first build and unsupported filesystems use rename.
+    if exe.symlink_metadata().is_ok_and(|m| m.is_file()) && swap(tmp, exe).is_ok() {
+        // The old executable has only the temporary name, even if it is still running.
+        let _ = std::fs::remove_file(tmp);
+        Ok(())
+    } else {
+        replace(tmp, exe)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exchange(tmp: &Path, exe: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(tmp.as_os_str().as_bytes())?;
+    let to = CString::new(exe.as_os_str().as_bytes())?;
+    // Use the system call directly so the compiler also runs on libc versions without
+    // renameat2. SAFETY: both pointers are live, nul-terminated paths for this call.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// Rename the linked `tmp` to `exe`. Where the executable of a running program cannot be
@@ -232,6 +328,99 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn short_output_invalidates_the_link_even_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("app");
+        std::fs::write(&exe, b"complete").unwrap();
+        let linked = stamp("key", &exe);
+        let file = std::fs::File::options().write(true).open(&exe).unwrap();
+        let time = file.metadata().unwrap().modified().unwrap();
+        for length in [7, 0] {
+            file.set_len(length).unwrap();
+            file.set_modified(time).unwrap();
+            assert_ne!(stamp("key", &exe), linked);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exchange_only_replaces_an_ordinary_file_and_can_fall_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("app");
+        let tmp = temporary_output(&exe);
+        std::fs::write(&tmp, b"first").unwrap();
+        publish_debug(&tmp, &exe, |_, _| panic!("no file to exchange")).unwrap();
+        for errno in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            std::fs::write(&tmp, errno.to_ne_bytes()).unwrap();
+            let mut tried = false;
+            publish_debug(&tmp, &exe, |_, _| {
+                tried = true;
+                Err(std::io::Error::from_raw_os_error(errno))
+            })
+            .unwrap();
+            assert!(tried);
+            assert!(!tmp.exists());
+            assert_eq!(std::fs::read(&exe).unwrap(), errno.to_ne_bytes());
+        }
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&tmp, b"new").unwrap();
+        assert!(publish_debug(&tmp, &folder, |_, _| panic!("directory")).is_err());
+        assert!(folder.is_dir() && tmp.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_exchange_publishes_the_new_program_and_unlinks_the_old_one() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("app");
+        let tmp = temporary_output(&exe);
+        std::fs::copy("/bin/sh", &exe).unwrap();
+        let mut old = Command::new(&exe)
+            .args(["-c", "echo ready; read line || exit 17"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(old.stdout.take().unwrap());
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        assert_eq!(line, "ready\n");
+        let new = std::fs::read("/bin/true").unwrap();
+        std::fs::copy("/bin/true", &tmp).unwrap();
+        Profile::Debug.publish(&tmp, &exe).unwrap();
+        assert!(!tmp.exists());
+        assert!(std::fs::read(&exe).unwrap() == new);
+        assert!(Command::new(&exe).status().unwrap().success());
+        assert_eq!(old.wait().unwrap().code(), Some(17));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn concurrent_publications_leave_one_whole_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("app");
+        std::fs::write(&exe, b"old").unwrap();
+        let start = std::sync::Barrier::new(2);
+        let publish = |byte| {
+            let tmp = temporary_output(&exe);
+            std::fs::write(&tmp, vec![byte; 65536]).unwrap();
+            start.wait();
+            Profile::Debug.publish(&tmp, &exe).unwrap();
+            assert!(!tmp.exists());
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| publish(1));
+            s.spawn(|| publish(2));
+        });
+        let result = std::fs::read(&exe).unwrap();
+        assert_eq!(result.len(), 65536);
+        assert!(result.iter().all(|&b| b == 1) || result.iter().all(|&b| b == 2));
     }
 
     #[test]
