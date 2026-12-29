@@ -87,6 +87,25 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     walk_units_on(cx, loaded)
 }
 
+/// The classes, structs, enums and interfaces the last walk met in the code the program reaches, with what
+/// those hold and extend and what extends them. `None` before a walk.
+pub(crate) fn types_met(cx: &Ctx) -> Option<FxHashSet<DefId>> {
+    let live = &cx.units_walk.state.as_ref()?.lazy.live;
+    let mut met = live.adts.clone();
+    met.extend(live.ifaces.iter().copied());
+    // The type each is replaced by when the program is built, also by another name (std's
+    // `ErrorOptions` is `{ cause?: unknown }` then).
+    let mut todo: Vec<DefId> = met.iter().copied().collect();
+    while let Some(d) = todo.pop() {
+        let twins = [
+            cx.readonly_twins.get(&d).map(|t| t.0),
+            cx.array_twins.get(&d).copied(),
+        ];
+        todo.extend(twins.into_iter().flatten().filter(|&t| met.insert(t)));
+    }
+    Some(met)
+}
+
 /// Take the code out of every function of a program nothing lowers (`DefTable::leave_out_code`).
 /// A walk that goes on from an earlier one still has what the code reached.
 pub(crate) fn leave_out_code(cx: &mut Ctx) {

@@ -13,14 +13,17 @@ impl<'h> Cx<'h> {
     pub(super) fn adt_def(&self, d: DefId) -> &'h hir::AdtDef {
         match self.hir.def(d) {
             hir::Def::Adt(a) => a,
-            _ => ice("expected a struct/class definition"),
+            _ => ice(format_args!(
+                "expected a struct/class, not definition {}",
+                d.0
+            )),
         }
     }
 
     pub(super) fn enum_def(&self, d: DefId) -> &'h hir::EnumDef {
         match self.hir.def(d) {
             hir::Def::Enum(e) => e,
-            _ => ice("expected an enum definition"),
+            _ => ice(format_args!("expected an enum, not definition {}", d.0)),
         }
     }
 

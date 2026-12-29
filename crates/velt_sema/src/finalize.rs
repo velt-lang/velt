@@ -82,6 +82,10 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
         _ => 0,
     };
     let mut heads = vec![];
+    let met = match std_defs > 0 && !cx.lazy.check_only {
+        true => crate::body::lazy_std::types_met(cx),
+        false => None,
+    };
     // (Of a check's program nothing is lowered: it has no class of theirs at all.)
     let named = match cx.lazy.check_only {
         true => FxHashSet::default(),
@@ -102,6 +106,10 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
         }
         if cx.defs[i].is_some() {
             finish_fn(cx, i);
+            continue;
+        }
+        if i < std_defs && heads::is_unmet(cx, i, met.as_ref(), &named) {
+            cx.defs.mark_absent(i);
             continue;
         }
         if let Some(a) = (i < std_defs).then(|| heads::of(cx, i, &named)).flatten() {

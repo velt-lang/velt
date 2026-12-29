@@ -349,7 +349,10 @@ impl<'h> Cx<'h> {
                 hir::Def::Adt(_) => Ty::Agg(self.value_agg(t)),
                 hir::Def::Enum(_) if self.is_c_like_enum(d) => Ty::I64,
                 hir::Def::Enum(_) => Ty::Agg(self.value_agg(t)),
-                _ => ice("type refers to a non-type definition"),
+                _ => ice(format_args!(
+                    "type refers to definition {}, which is no type of the program",
+                    d.0
+                )),
             },
             TyKind::Option(..) => {
                 // Of `T | null | undefined` the `T | null`, as `kind` has it.

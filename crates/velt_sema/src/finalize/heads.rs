@@ -69,6 +69,31 @@ pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<Def> {
     }))
 }
 
+/// Is definition `i` of std's unit a type that no code the program reaches has met (`met`,
+/// `lazy_std::types_met`), nor code of its own names (`named`)?
+pub(super) fn is_unmet(
+    cx: &Ctx,
+    i: usize,
+    met: Option<&FxHashSet<DefId>>,
+    named: &FxHashSet<DefId>,
+) -> bool {
+    use crate::units::kind;
+    let (Some(met), Some((kind, _))) = (met, cx.unit_sums.places.get(i)) else {
+        return false;
+    };
+    let d = DefId(i as u32);
+    let made = || {
+        cx.info
+            .adt_head(i)
+            .is_some_and(|h| MADE_BY_LOWERING.contains(&h.qual_name.as_str()))
+    };
+    matches!(kind, kind::ADT | kind::ENUM | kind::IFACE)
+        && !met.contains(&d)
+        && !named.contains(&d)
+        && !cx.shared_shapes.contains(&d)
+        && !made()
+}
+
 /// The classes of modules the program doesn't load that code of the app's own names, and what those
 /// hold. A program can't import one without loading its module, but code made for it names some: what
 /// is thrown may be of any class of error, and std's unit knows every one, so that the source generator

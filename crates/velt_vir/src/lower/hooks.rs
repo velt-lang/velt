@@ -386,10 +386,13 @@ impl super::Cx<'_> {
                 let Some(TyKind::Adt(c, _)) = f.self_ty.map(|t| self.kind(t)) else {
                     continue;
                 };
-                let class_generics = self.adt_def(c).generics;
+                // (By units the class of a method nobody reaches may not be in the program.)
+                let hir::Def::Adt(class) = self.hir.def(c) else {
+                    continue;
+                };
                 if f.name.ends_with(".valueOf")
                     && f.params.len() == 1
-                    && f.generics == class_generics
+                    && f.generics == class.generics
                     && !(f.is_async || f.is_generator)
                     && (any || (f.throws).is_none_or(|t| matches!(self.kind(t), TyKind::Never)))
                 {
