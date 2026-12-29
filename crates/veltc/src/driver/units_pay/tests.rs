@@ -225,7 +225,6 @@ fn a_large_program_goes_by_the_unit_while_that_takes_no_more_rounds() {
 /// program tries the unit once more, and doesn't take over those rounds as its own.
 #[test]
 fn a_large_program_is_tried_again_by_another_compiler() {
-    let checks = Note::default();
     let note = Note {
         last: Some(1),
         used: Used::parse("w+-+3006"),
@@ -233,13 +232,13 @@ fn a_large_program_is_tried_again_by_another_compiler() {
     };
     let read = Note::parse(&note.text()).unwrap();
     assert_eq!(read, note);
-    let same = read.clone().of_compiler(8, &checks);
+    let same = read.clone().of_compiler(8);
     assert!(same.not_for_large().is_some());
-    let other = read.of_compiler(9, &checks);
+    let other = read.of_compiler(9);
     assert!(other.not_for_large().is_none());
     assert_eq!((other.last, other.used), (note.last, note.used));
     for old in ["2 - 0 - 1 u+-+3348:3006:3348", "4 1 1 whole 1 -"] {
-        let old = Note::parse(old).unwrap().of_compiler(8, &checks);
+        let old = Note::parse(old).unwrap().of_compiler(8);
         assert!(old.not_for_large().is_none());
         // One of over three rounds is whole for them once more, and then forgets them.
         let next = Note {
@@ -272,7 +271,7 @@ fn a_build_of_a_large_program_asks_its_checks() {
             last: Some(1),
             ..Note::default()
         };
-        build.of_compiler(now, checks).not_for_large()
+        build.with_checks(checks, now).not_for_large()
     };
     let more = check(&[(false, 1), (true, 2)]);
     assert!(build(&more, 8).is_some());
@@ -285,7 +284,7 @@ fn a_build_of_a_large_program_asks_its_checks() {
         ..Note::default().after(true, 2, Some(8))
     };
     let more = check(&[(false, 1), (true, 9)]);
-    assert!(own.of_compiler(8, &more).not_for_large().is_none());
+    assert!(own.with_checks(&more, 8).not_for_large().is_none());
 }
 
 /// A check by the unit tells how much of std the program uses as a whole one does: an edit that takes

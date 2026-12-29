@@ -83,6 +83,7 @@ const LARGE_PROGRAM: usize = 40_000;
 /// `for_unit`: it was loaded for the unit. `VELT_UNITS_SAY` tells why not.
 pub(super) fn pays(
     sess: &Session,
+    opts: &BuildOptions,
     scope: &CheckScope,
     note: &Note,
     loaded: &Loaded,
@@ -93,11 +94,15 @@ pub(super) fn pays(
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
+    let not_for_large = || match scope.check_only {
+        true => note.not_for_large(),
+        false => note.clone().asking_checks(opts).not_for_large(),
+    };
     let why = if let Some(why) = little(scope, note, loaded, for_unit) {
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
-    } else if let (true, Some(why)) = (size > LARGE_PROGRAM, note.not_for_large()) {
+    } else if let Some(why) = (size > LARGE_PROGRAM).then(not_for_large).flatten() {
         format!("it has {size} bytes of source and {why}")
     } else {
         velt_sema::units_say(format_args!(
@@ -274,15 +279,21 @@ impl Note {
         let note = read().unwrap_or_default();
         match scope.check_only {
             true => note,
-            false => note.of_compiler(compiler(), &Note::of_checks(opts)),
+            false => note.of_compiler(compiler()),
         }
     }
 
-    /// The note of the program's `velt check`s, as it is for whatever std.
-    fn of_checks(opts: &BuildOptions) -> Note {
+    /// The note of a large program's builds with what its `velt check`s know, whatever std they were of.
+    fn asking_checks(self, opts: &BuildOptions) -> Note {
         let path = crate::build_cache::cache().and_then(|c| Note::path(c, opts, true));
         let text = path.and_then(|p| std::fs::read_to_string(p).ok());
-        text.and_then(|t| Note::parse(&t)).unwrap_or_default()
+        let checks = text.and_then(|t| Note::parse(&t)).unwrap_or_default();
+        self.with_checks(&checks, compiler())
+    }
+
+    fn with_checks(mut self, checks: &Note, now: u64) -> Note {
+        self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
+        self
     }
 
     fn path(
@@ -346,12 +357,11 @@ impl Note {
     }
 
     /// The note for builds by the compiler `now`: how many rounds the unit took another, which a large
-    /// program would keep to, isn't its. `checks`: the note of the program's checks.
-    fn of_compiler(mut self, now: u64, checks: &Note) -> Note {
+    /// program would keep to, isn't its.
+    fn of_compiler(mut self, now: u64) -> Note {
         if self.by.is_some_and(|by| by != now) {
             (self.unit, self.whole, self.since, self.by) = (None, None, 0, None);
         }
-        self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
         self
     }
 
@@ -551,6 +561,11 @@ impl Rounds {
         };
         (asked && !sess.generator_build).then(|| {
             let (note, text) = (note(), root_text(opts));
+            let large = is_large(sess, loaded);
+            let note = match large && !scope.check_only {
+                true => note.asking_checks(opts),
+                false => note,
+            };
             Rounds {
                 check_only: scope.check_only,
                 by_unit: scope.units,
@@ -564,7 +579,7 @@ impl Rounds {
                     bodies::uses_much(scope.check_only, loaded),
                     bodies::names_much(scope.check_only, &text),
                 ),
-                large: is_large(sess, loaded),
+                large,
             }
         })
     }
