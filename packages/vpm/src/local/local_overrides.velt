@@ -1,0 +1,143 @@
+// vpm (internal): where local files take packages from, and what they make of a manifest.
+
+import {
+  Data,
+  DataKind,
+  Dependency,
+  decodeManifest,
+  FromSource,
+  Manifest,
+  withEntry,
+  withLocal,
+} from "registry-core";
+import { ManifestRefused } from "../manifest/manifest_at";
+import { localPath, NO_FIELDS, requirementOf } from "../manifest/dependencies";
+import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+import { Workspace } from "../workspace/workspace";
+import { VpmError } from "../vpm_error";
+import { LocalLayer } from "./local_layer";
+
+/** Where one package is taken from, as its entry in a manifest has it, and the local file that says so. */
+export type LocalOverride = { dep: Dependency; data: Data; file: string };
+
+function text(s: string): Data {
+  return new Data(DataKind.Str, s, false, [], []);
+}
+
+function object(key: string, value: Data): Data {
+  return new Data(DataKind.Object, "", false, [value], [key]);
+}
+
+/** The names of `list`, a list of dependencies in a manifest's data, or none. */
+function namesIn(list: Data | null): string[] {
+  return list == null ? [] : [...list.keys];
+}
+
+/** What the local files of one install say. */
+export class LocalOverrides {
+  readonly layers: LocalLayer[];
+  /** By name; the nearest file goes first, and what a file names before what a workspace has. */
+  readonly byName: Map<string, LocalOverride> = new Map();
+  /** The files of the workspaces their paths lead to. */
+  readonly workspaces: Workspace[] = [];
+  /** The packages that came from where a local file says, for the line about it. */
+  readonly used: Set<string> = new Set();
+
+  /**
+   * `own` is the root of the workspace that is installed, and `names` are the packages that are built
+   * where they are: the root, or the members.
+   */
+  constructor(layers: LocalLayer[], own: string | null, names: string[]) throws VpmError {
+    this.layers = layers;
+    for (const layer of layers) {
+      this.#named(layer);
+    }
+    // A path to one member leads to its whole workspace.
+    for (const { dep, file } of [...this.byName.values()]) {
+      const dir = localPath(dep);
+      const root = dir == null ? null : findWorkspaceRoot(dir);
+      const known = this.workspaces.some((w: Workspace): bool => w.root == root);
+      if (dir == null || root == null || root == own || known || workspaceListing(dir) == null) {
+        continue;
+      }
+      const workspace = Workspace.load(root);
+      this.workspaces.push(workspace);
+      for (const m of workspace.members) {
+        if (!this.byName.has(m.name)) {
+          const data = object("path", text(m.dir));
+          this.byName.set(m.name, { dep: { ...NO_FIELDS, path: m.dir }, data, file });
+        }
+      }
+    }
+    for (const name of names) {
+      this.byName.delete(name);
+    }
+  }
+
+  get isEmpty(): bool {
+    return this.layers.length == 0;
+  }
+
+  #named(layer: LocalLayer): void throws VpmError {
+    for (const list of ["dependencies", "devDependencies"]) {
+      const entries = layer.fields.get(list);
+      if (entries == null) {
+        continue;
+      }
+      // As the entries of a manifest that has nothing else.
+      let alone = object("dependencies", entries);
+      alone = withEntry(withEntry(alone, "name", text("local")), "version", text("0.0.0"));
+      let read: Map<string, Dependency>;
+      try {
+        read = decodeManifest(alone).dependencies;
+      } catch (e) {
+        throw new ManifestRefused(layer.path, (e as Error).message);
+      }
+      for (const [name, dep] of read) {
+        const data = entries.get(name);
+        if (data != null && !this.byName.has(name)) {
+          this.byName.set(name, { dep, data, file: layer.path });
+        }
+      }
+    }
+  }
+
+  /**
+   * The data `pkg` of the package with the manifest `manifest` as it is built here; `root`: of the one
+   * that is built, whose own local file counts. A path keeps the version that its entry asked for.
+   */
+  dataOf(pkg: Data, manifest: Manifest, root: bool): Data {
+    let out = pkg;
+    for (const layer of this.layers) {
+      if (root && layer.own) {
+        out = withLocal(out, layer.fields);
+      }
+    }
+    for (const list of ["dependencies", "devDependencies"]) {
+      for (const name of namesIn(out.get(list))) {
+        const over = this.byName.get(name);
+        if (over == null) {
+          continue;
+        }
+        const was = manifest.dependencies.get(name) ?? manifest.devDependencies.get(name);
+        const asked = was == null ? null : requirementOf(was);
+        const bare = localPath(over.dep) != null && requirementOf(over.dep) == null;
+        const entry =
+          bare && asked != null ? withEntry(over.data, "version", text(asked)) : over.data;
+        const entries = out.get(list);
+        if (entries != null) {
+          out = withEntry(out, list, withEntry(entries, name, entry));
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Which packages' sources may be built here by the word of a local file. */
+  get fromSource(): FromSource {
+    return {
+      all: this.layers.some((l: LocalLayer): bool => l.fromSource.all),
+      names: this.layers.flatMap((l: LocalLayer): string[] => l.fromSource.names),
+    };
+  }
+}
