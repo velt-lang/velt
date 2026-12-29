@@ -1,0 +1,11 @@
+given true
+statSync true
+stat true
+statSync true
+stat true
+lstatSync true
+lstat true
+through the link true
+fstatSync true
+openedStats true
+/ 0 0 number number
