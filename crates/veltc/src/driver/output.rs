@@ -180,8 +180,10 @@ pub(super) fn link_stage(
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let packages = opts.packages.as_ref();
-    let libraries = crate::native::program_links(packages, &sess.c_libs, opts.release, target)
-        .map_err(BuildError::Failed)?;
+    let libraries = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    super::c_sources::record(sess, t);
+    let libraries = libraries.map_err(BuildError::Failed)?;
+    let t = Instant::now();
     let linked = crate::link::link_executable(
         target,
         objects,

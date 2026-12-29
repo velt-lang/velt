@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod c_source_platforms;
+mod c_sources_beside;
 #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
 mod c_sources_handed;
 mod no_window;
