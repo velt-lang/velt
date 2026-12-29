@@ -102,7 +102,7 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
-        let (module, _) = name.split_once("::")?;
+        let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;
         new.then(|| module.to_string())
