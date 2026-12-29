@@ -61,7 +61,7 @@ use velt_vir::vir;
 
 use super::Use;
 use crate::driver::heap_hooks::ObjectHeap;
-use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
+use crate::driver::{BuildError, BuildOptions, Session};
 
 /// The build cache's kind for prebuilt hook modules' objects.
 pub(super) const KIND: &str = "stdhook";
@@ -724,28 +724,7 @@ pub(in crate::driver) fn link(
     }
     define_statics(program, &linked.statics);
     define_tls(program, &linked.tls);
-    let place =
-        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
-    if sess.turn.is_none() {
-        sess.turn = place.lock(sess.verbose);
-    }
-    // No std object placed: what an earlier build left there goes.
-    if sess.std_objects.is_empty() {
-        place.clear();
-    }
-    let catches = super::prebuilt_pair::catches(program);
-    let defer = super::compact::defer(opts, target, catches);
-    let pending = defer.then_some(&mut sess.pending_executor);
-    let placed = super::prebuilt_pair::put(&place, &objects, catches, pending)
-        .map_err(BuildError::Failed)?;
-    sess.std_objects.extend(placed);
-    if super::stats() {
-        crate::style::line(format_args!(
-            "velt: prebuilt hooks: {} objects linked",
-            objects.len()
-        ));
-    }
-    Ok(())
+    super::prebuilt_pair::place(sess, opts, target, program, &objects)
 }
 
 /// `velt cache warm`: compile and store the object of every module with a `prebuilt` hook that

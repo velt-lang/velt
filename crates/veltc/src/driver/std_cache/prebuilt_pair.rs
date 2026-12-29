@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 
+use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator, Ty};
 
 /// What a file with two objects starts with: no object format's first bytes.
@@ -109,6 +110,38 @@ fn check_download_size(extra: usize) -> Result<(), String> {
     if extra > 900_000 {
         return Err(format!(
             "the compact executor adds {extra} bytes to the Linux x64 package (limit 900000)"
+        ));
+    }
+    Ok(())
+}
+
+/// Place the program's prebuilt objects under the output lock. Only the executor
+/// with a smaller alternative can wait for the other link inputs.
+pub(super) fn place(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    target: &str,
+    program: &vir::Program,
+    objects: &[PathBuf],
+) -> Result<(), BuildError> {
+    let place =
+        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
+    if sess.turn.is_none() {
+        sess.turn = place.lock(sess.verbose);
+    }
+    // No std object placed: what an earlier build left there goes.
+    if sess.std_objects.is_empty() {
+        place.clear();
+    }
+    let catches = catches(program);
+    let defer = super::compact::defer(opts, target, catches);
+    let pending = defer.then_some(&mut sess.pending_executor);
+    let placed = put(&place, objects, catches, pending).map_err(BuildError::Failed)?;
+    sess.std_objects.extend(placed);
+    if super::stats() {
+        crate::style::line(format_args!(
+            "velt: prebuilt hooks: {} objects linked",
+            objects.len()
         ));
     }
     Ok(())
