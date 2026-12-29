@@ -330,10 +330,7 @@ impl<'m> Kept<'m> {
         if waits() || [defs, types_now] != before[..2] || cx.diags.len() != reported {
             return None;
         }
-        let Some(consts) = (before[2] <= consts).then(|| cx.kept_consts[before[2]..].to_vec())
-        else {
-            return None;
-        };
+        let consts = cx.kept_consts.get(before[2]..consts)?.to_vec();
         let dispatch = Dispatch::new(cx);
         let mut kept = Kept {
             after: Functions {

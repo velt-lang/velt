@@ -256,11 +256,11 @@ function main() {
     let named = "a function that names a constant the inference keeps";
     let edits = [
         ("return n * 2;", "return n * 3;"),
+        ("fill();\n  fill();", "fill();\n  fill();\n  fill();"),
         ("pass(N.a);", "pass(N.b);"),
         ("pass(N.a);", "pass(N.a); console.log(1);"),
-        ("fill();\n  fill();", "fill();\n  fill();\n  fill();"),
     ];
     let said = asked(src, &edits);
     let said: Vec<Option<&str>> = said.iter().map(Option::as_deref).collect();
-    assert_eq!(said, [None, Some(named), Some(named), None]);
+    assert_eq!(said, [None, None, Some(named), Some(named)]);
 }
