@@ -99,8 +99,10 @@ serves each connection; requests on one connection are answered in order.
   for each byte of data; more gets 413.
 - The handler runs once a request's head has arrived; a body it does not read is skipped before
   the connection's next request (one larger than `maxBodySize` closes the connection instead).
-- With `maxConnections` connections open, idle ones and WebSockets too, one more is closed as it is
-  accepted (Node's `server.maxConnections`; 0 lets none in). The default sets no limit.
+- `maxConnections` counts open connections, including idle ones and WebSockets. At the limit
+  the server can close a connection that has sent its last bytes and is waiting for the peer
+  to close. If it finds no room, it closes the new connection on acceptance. Zero lets none in.
+  The default sets no limit.
 - A connection that waits more than `idleTimeout` milliseconds (5000, Node's `keepAliveTimeout`)
   for its next request is closed.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
@@ -320,9 +322,11 @@ port do not have, a `host` field with the same, a `content-length` that does not
 the handler, and a connection that resets or opens streams it may not, sends empty DATA frames,
 or floods CONTINUATION frames is closed with `ENHANCE_YOUR_CALM` (rapid reset, CVE-2023-44487,
 and its relatives). `close()` sends GOAWAY: streams in flight finish, then each connection
-closes. Every connection closes lingering: it stops sending, then reads and drops what the
-client still sends, until the client closes or pauses for 2 s (within 1 MiB and 10 s), so a
-client still sending is not reset before it has read the GOAWAY and its last responses. The design and
+closes. To give the client time to read GOAWAY and the last responses, the server stops sending
+and reads and drops incoming data until the client closes, pauses for 2 s or reaches a limit
+of 10 s or 1 MiB. Over TLS with `maxConnections` set, the server first waits for the last writes
+under `writeTimeout`. It then allows up to 16 MiB with the same time limits and can end that
+wait early to admit a new client. The design and
 its benchmarks are in
 [docs/internals/design/http2.md](../../../docs/internals/design/http2.md).
 
