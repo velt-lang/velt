@@ -95,6 +95,9 @@ pub(crate) struct Kept<'m> {
     slots: FxHashMap<DefId, Vec<usize>>,
     /// How many definitions, types and kept constants there were.
     sizes: [usize; 3],
+    /// The constants the inference keeps in the module state (`crate::kept_consts::keep`), each for a
+    /// function that names it.
+    consts: Vec<DefId>,
     /// What else the inference reads ([`surroundings`]), from the first type the passes made on.
     from: usize,
     surroundings: [u64; 4],
@@ -139,6 +142,19 @@ fn family(cx: &Ctx, d: DefId) -> Vec<DefId> {
         }
     }
     out
+}
+
+/// Do the functions `of` name one of the constants `consts`?
+fn names_one(cx: &Ctx, of: &[DefId], consts: &[DefId]) -> bool {
+    let mut hit = false;
+    for m in of.iter().filter(|_| !consts.is_empty()) {
+        if let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] {
+            visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                hit |= matches!(e.kind, E::Global(g) if consts.contains(&g));
+            });
+        }
+    }
+    hit
 }
 
 /// The parameters a function borrows and shares into what it keeps, itself or through one it calls
@@ -310,9 +326,11 @@ impl<'m> Kept<'m> {
         };
         let mut noted = Noted::default();
         super::infer::infer_noting(cx, Some(&mut noted));
-        if waits() || sizes(cx) != before || cx.diags.len() != reported {
+        let [defs, types_now, consts] = sizes(cx);
+        if waits() || [defs, types_now] != before[..2] || cx.diags.len() != reported {
             return None;
         }
+        let consts = cx.kept_consts.get(before[2]..consts)?.to_vec();
         let dispatch = Dispatch::new(cx);
         let mut kept = Kept {
             after: Functions {
@@ -330,6 +348,7 @@ impl<'m> Kept<'m> {
             slots: dispatch.slots(),
             dispatch,
             sizes: before,
+            consts,
             from: types,
             surroundings,
         };
@@ -432,6 +451,12 @@ impl<'m> Kept<'m> {
         let fns = std::mem::replace(&mut cx.kept_fns, self.kept_fns.clone());
         let reported = cx.diags.len();
         let (consts, made) = (cx.kept_consts.len(), cx.made.consts.len());
+        // In the module state, as the kept check's records have them; none of the functions asked
+        // again names one ([`Again::add`]), so those that keep them are as they were.
+        cx.kept_consts.extend(&self.consts);
+        cx.made.consts.extend(&self.consts);
+        let mut after = self.sizes;
+        after[2] += self.consts.len();
         let done = Again {
             kept: self,
             early: &early,
@@ -442,13 +467,12 @@ impl<'m> Kept<'m> {
             gone: FxHashSet::default(),
         }
         .run(cx, edited);
-        let done =
-            done.and_then(
-                |()| match sizes(cx) == self.sizes && cx.diags.len() == reported {
-                    true => Ok(()),
-                    false => Err("something is reported, or a constant kept"),
-                },
-            );
+        let done = done.and_then(
+            |()| match sizes(cx) == after && cx.diags.len() == reported {
+                true => Ok(()),
+                false => Err("something is reported, or a constant kept"),
+            },
+        );
         if done.is_err() {
             cx.diags.truncate(reported);
             cx.kept_consts.truncate(consts);
@@ -542,6 +566,9 @@ impl<'m> Again<'_, 'm> {
     /// module variable's value.
     fn roots(&self, cx: &mut Ctx<'m>, d: DefId) -> Result<Vec<DefId>, &'static str> {
         let i = d.0 as usize;
+        if self.kept.consts.contains(&d) {
+            return Err("a constant the inference keeps");
+        }
         if let DefInfo::Global(_) = &self.early.info[i] {
             let mut out = made_by(&cx.info[i]);
             out.extend(made_by(&self.early.info[i]));
@@ -567,10 +594,15 @@ impl<'m> Again<'_, 'm> {
         };
         // Its closures as they were: one the edit took away is as the check left it.
         let was = family(cx, d);
+        let mut keeps = names_one(cx, &was, &self.kept.consts);
         swap(cx, self.early, &was);
         let mut of = family(cx, d);
         let new: Vec<DefId> = of.iter().copied().filter(|m| !was.contains(m)).collect();
         swap(cx, self.early, &new);
+        keeps |= names_one(cx, &of, &self.kept.consts);
+        if keeps {
+            return Err("a function that names a constant the inference keeps");
+        }
         of.retain(|m| matches!(&self.early.defs[m.0 as usize], Some(Def::Fn(_))));
         // A closure that is no longer made is nobody's.
         for gone in was.iter().filter(|m| !of.contains(m)) {
