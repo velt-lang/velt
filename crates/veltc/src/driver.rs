@@ -21,6 +21,7 @@ mod error_arguments;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+pub(crate) mod jsx_runtime;
 mod last_counted;
 pub(crate) mod memory;
 mod one_go;
@@ -142,6 +143,9 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    /// The errors are those of a second check with another JSX runtime too (`jsx_runtime`), whose files
+    /// aren't this session's.
+    pub checked_twice: bool,
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).

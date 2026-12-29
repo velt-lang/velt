@@ -72,6 +72,9 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
     };
     let answer = answer(sess, args, &result, &[], None, code);
     answer.print();
+    if sess.checked_twice {
+        return ExitCode::from(code);
+    }
     asked.keep((sess, &seen), &opts, (began, &project), &answer);
     ExitCode::from(code)
 }
