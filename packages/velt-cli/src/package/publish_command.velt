@@ -13,6 +13,7 @@ import { join } from "velt/path";
 import {
   addNative,
   below,
+  changedBy,
   Bundles,
   checkPublic,
   findPackageRoot,
@@ -98,7 +99,12 @@ export async function publishCommand(
   await publishMembers(
     workspace,
     members,
-    checkImports,
+    async (root, onlyLibraries) => {
+      checkUnchanged(root);
+      if (!onlyLibraries) {
+        await checkImports(root);
+      }
+    },
     async (root, onlyLibraries) => await publishOne(root, {
       ...args,
       nativeOnly: onlyLibraries,
@@ -127,8 +133,19 @@ async function checkImports(root: string): Promise<void> throws VpmError {
   }
 }
 
+/** Throws when a local file changes how the package at `root` is built here. */
+function checkUnchanged(root: string): void throws VpmError {
+  const local = changedBy(root);
+  if (local != null) {
+    throw new VpmError(
+      `\`${local}\` is in force here, and what is published must be what was built and tested without it: move it away, build and test, then publish`,
+    );
+  }
+}
+
 /** Publishes the package at `root`. */
 async function publishOne(root: string, args: PublishArgs): Promise<void> throws VpmError {
+  checkUnchanged(root);
   const { nativeOnly } = args;
   const manifest = ownManifestAt(root);
   // Before anything is built for it.

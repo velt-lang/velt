@@ -60,13 +60,31 @@ impl Dev {
 
     /// `velt dev` with `mode` of `input` in `dir`.
     pub fn start_of(dir: &Path, input: &str, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Self::with_input(dir, input, mode, env, Stdio::null())
+    }
+
+    /// A program that reads one line to let a call in progress continue after a save.
+    #[allow(dead_code)]
+    pub fn waiting(dir: &Path, env: &[(&str, &str)]) -> (Dev, std::process::ChildStdin) {
+        let mut dev = Self::with_input(dir, "main.velt", &["--timings"], env, Stdio::piped());
+        let input = dev.child.stdin.take().expect("piped input");
+        (dev, input)
+    }
+
+    fn with_input(
+        dir: &Path,
+        input: &str,
+        mode: &[&str],
+        env: &[(&str, &str)],
+        stdin: Stdio,
+    ) -> Dev {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.envs(env.iter().copied());
         cmd.arg("dev")
             .args(mode)
             .arg(input)
             .current_dir(dir)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("start velt dev");

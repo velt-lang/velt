@@ -5,7 +5,7 @@
 //
 //   export const workspace: Workspace = { members: ["packages/*", "!packages/old"] };
 
-import { checkRegistry, checkToolchain } from "./checks";
+import { checkRegistry, checkToolchain, checkVersion } from "./checks";
 import { Data, DataKind } from "./data";
 import { decodeDependencies } from "./dependencies";
 import { Dependency } from "./dependency";
@@ -22,6 +22,8 @@ export const WORKSPACE_FILE = "velt.workspace.velt";
 export type WorkspaceFile = {
   /** Globs of member directories, `!` in front to exclude; `.` is the root itself. */
   members: string[];
+  /** The version of every member that says `version: "workspace"`. */
+  version: string | null;
   toolchain: string | null;
   registry: string | null;
   /** The registry of every package under a root, by root, for every member. */
@@ -93,6 +95,7 @@ function members(p: Problems, v: Data): string[] {
 function decode(p: Problems, value: Data): WorkspaceFile {
   const ws: WorkspaceFile = {
     members: [],
+    version: null,
     toolchain: null,
     registry: null,
     registries: new Map<string, string>(),
@@ -106,6 +109,10 @@ function decode(p: Problems, value: Data): WorkspaceFile {
     const v = value.items[i];
     if (key == "members") {
       ws.members = members(p, v);
+    } else if (key == "version") {
+      ws.version = p.string(v, "version");
+      const version = ws.version;
+      p.check(version != null ? checkVersion(version) : null);
     } else if (key == "velt") {
       ws.toolchain = p.string(v, "velt");
       const toolchain = ws.toolchain;
