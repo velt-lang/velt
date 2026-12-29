@@ -69,6 +69,7 @@ export { hostName, isLoopback, isTlsOrLoopback, UrlHost, urlHost } from "./manif
 export { readWorkspaceFile, WORKSPACE_FILE, WorkspaceFile } from "./manifest/workspace_file";
 export { Variant } from "./manifest/variant";
 export { ManifestError } from "./manifest/manifest_error";
+export { INHERITED_VERSION } from "./manifest/manifest";
 export { decodeManifest, readManifest } from "./manifest/decode";
 export {
   FromSource,

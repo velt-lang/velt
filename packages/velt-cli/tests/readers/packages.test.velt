@@ -149,6 +149,22 @@ const QUESTIONS: Question[] = [
     at: null,
   },
   {
+    what: "a member whose version is its workspace's",
+    answer: "ui on low",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui", "low"], version: "0.7.0"`);
+      s.edit("lib/low/package.velt", "0.1.0", "workspace");
+      app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../lib/low" }`);
+    },
+    at: null,
+  },
+  {
+    what: "a member whose workspace has no version for it",
+    answer: REFUSED,
+    change: (s) => s.edit("lib/low/package.velt", "0.1.0", "workspace"),
+    at: null,
+  },
+  {
     what: "a dependency with dev dependencies that aren't there",
     answer: "ui on low",
     change: (s) => library(

@@ -104,10 +104,11 @@ export class LocalOverrides {
 
   /**
    * The data `pkg` of the package with the manifest `manifest` as it is built here; `root`: of the one
-   * that is built, whose own local file counts. A path keeps the version that its entry asked for.
+   * that is built, whose own local file counts. `manifest` has the number of its version. A path keeps the version that its entry asked for.
    */
   dataOf(pkg: Data, manifest: Manifest, root: bool): Data {
-    let out = pkg;
+    // The number, where a workspace's member leaves it to the workspace: whoever reads this has no other.
+    let out = withEntry(pkg, "version", text(manifest.version));
     for (const layer of this.layers) {
       if (root && layer.own) {
         out = withLocal(out, layer.fields);
