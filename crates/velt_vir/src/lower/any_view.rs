@@ -29,6 +29,8 @@
 //! run on another type's layout). A program without typed proxies has no views: there `P` holds
 //! only its own layout, and the conversion stays checked by type.
 
+pub(super) mod walk;
+
 use velt_common::Span;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
@@ -106,11 +108,19 @@ impl FnLower<'_, '_> {
     /// a proxy: an object of another type becomes a view of it (module docs), written to `out`,
     /// and on to `done`; anything else goes on in the current block.
     pub(super) fn any_view(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        self.any_view_made(p, ty, out, done, true);
+        self.any_view_made(p, ty, out, (done, done), true);
     }
 
-    /// [`Self::any_view`], `make`: also of an object that has no live view.
-    fn any_view_made(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId, make: bool) {
+    /// [`Self::any_view`], on to `new` with one made here; `make`: also of an object that has no live
+    /// view.
+    pub(super) fn any_view_made(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        (done, new): (BlockId, BlockId),
+        make: bool,
+    ) {
         if self.cx.is_class(ty) || !matches!(self.cx.kind(ty), TyKind::Adt(..)) {
             return;
         }
@@ -157,7 +167,7 @@ impl FnLower<'_, '_> {
         self.view_put(data, r.clone());
         let tagged = self.proxy_tag(r);
         self.assign(out.clone(), Rvalue::Use(tagged));
-        self.goto(done);
+        self.goto(new);
         self.switch_to(no);
     }
 
@@ -253,39 +263,15 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// An object the `any` at `p` (owned) holds, of a type with a pair of `core`, as a view of it
-    /// into `val`, and on to `made`, unless a member of it is no value of `core`'s literal type for
-    /// it; anything else goes on in the current block.
-    pub(super) fn any_view_of_sources(
-        &mut self,
-        p: &Place,
-        core: TyId,
-        val: &Place,
-        made: BlockId,
-    ) {
-        let sources = self.view_sources(core);
-        self.for_view_sources(p, &sources, |lw| {
-            match lw.literal_members_fit(p, &sources, core) {
-                None => lw.any_view(p, core, val, made),
-                Some(fits) => {
-                    let (view, not) = (lw.new_block(), lw.new_block());
-                    lw.branch(fits, view, not);
-                    lw.switch_to(view);
-                    lw.any_view(p, core, val, made);
-                    lw.goto(not);
-                    lw.switch_to(not);
-                }
-            }
-        });
-    }
-
     /// In any other `AnyTo` to `ty`, which would copy the object the `any` at `p` (owned) holds:
     /// one that a live view at `ty` may stand for is that view, into `out` and on to `done`
     /// (a view the program holds, converted to `any`, is its object there: converted back
     /// without this, it would be a copy).
     pub(super) fn any_live_view(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
         let sources = self.view_sources(ty);
-        self.for_view_sources(p, &sources, |lw| lw.any_view_made(p, ty, out, done, false));
+        self.for_view_sources(p, &sources, |lw| {
+            lw.any_view_made(p, ty, out, (done, done), false)
+        });
     }
 
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
@@ -299,56 +285,6 @@ impl FnLower<'_, '_> {
             pairs.retain(|p| p.1 == ty);
             pairs.into_iter().map(|p| p.0).collect::<Vec<_>>()
         })
-    }
-
-    /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
-    /// then goes on with the others.
-    fn for_view_sources(&mut self, p: &Place, sources: &[TyId], yes: impl Fn(&mut Self)) {
-        let Some(imp) = self.cx.hir.any_impl().filter(|_| !sources.is_empty()) else {
-            return;
-        };
-        let (hit, no) = (self.new_block(), self.new_block());
-        for &s in sources {
-            let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, s));
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
-            let next = self.new_block();
-            self.branch(is, hit, next);
-            self.switch_to(next);
-        }
-        for &s in sources {
-            self.view_source_as_base(p, imp, s, hit);
-        }
-        self.goto(no);
-        self.switch_to(hit);
-        yes(self);
-        self.goto(no);
-        self.switch_to(no);
-    }
-
-    /// Where the `any` at `p` was made of an object of class `s` held as one of its base classes
-    /// (#5492): on to `hit`. Its descriptor is the base class's, so the object's own class id
-    /// tells; the glue of that descriptor goes by it too (`any_subclass_dispatch`).
-    fn view_source_as_base(&mut self, p: &Place, imp: u32, s: TyId, hit: BlockId) {
-        let d = match self.cx.kind(s) {
-            TyKind::Adt(d, _) if self.cx.is_class(s) && self.cx.has_header(d) => d,
-            _ => return,
-        };
-        let id = self.cx.class_id(d);
-        for base in self.cx.self_and_bases(s).into_iter().skip(1) {
-            let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, base));
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
-            let (held, next) = (self.new_block(), self.new_block());
-            self.branch(is, held, next);
-            self.switch_to(held);
-            let vt = self.obj_vtable(Operand::Copy(proj(p, Proj::Field(0))), base);
-            let own = self.vtable_class_id(vt);
-            let id = cint(id as i128, Ty::U64);
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, own, id));
-            self.branch(is, hit, next);
-            self.switch_to(next);
-        }
     }
 
     /// In `AnyTo` to a proxiable type: when the `any` at `p` (owned) holds `null` or `undefined`,

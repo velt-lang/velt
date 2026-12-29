@@ -273,3 +273,11 @@ fn a_build_by_units_that_makes_views_stays_by_units() {
         assert_eq!(run_src(src, None), want, "whole program:\n{src}");
     }
 }
+
+/// A new key written to an object that is cast to a record is the object's by units too: whether the
+/// program's objects keep one is asked of the program's walk (velt_sema `live_extra_keys.rs`
+/// `keeps_keys`). By units nothing was live there, and the write was refused (#7852).
+#[test]
+fn a_key_added_through_a_record_is_the_object_s_by_units() {
+    run_by_units(&["lang/record_view_refused_typed"]);
+}
