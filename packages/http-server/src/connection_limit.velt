@@ -55,6 +55,12 @@ export class ConnectionLimit {
     if (this.states.length > 0) {
       this.remove(this.placeOf(conn.id()));
     }
+    // A drained end may have made room for a new client before the old task handed
+    // its socket over. In that case the linger has already had its turn.
+    if (what == TAKEN && this.full() && conn.isLingering()) {
+      conn.endLingering();
+      return true;
+    }
     if (what == TAKEN ? !this.ended(conn) : what != LEAVES) {
       this.add(conn, what == TAKEN ? TAKEN : STAYS);
     }
