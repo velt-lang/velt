@@ -17,6 +17,8 @@ pub(super) struct Looks<'a> {
     /// The prelude's `Proxy` class: a `Proxy` object made an `any` shows its target, which is
     /// an `any` already, and never its handler.
     pub proxy: Option<DefId>,
+    /// The prelude's `JsonValue`, which holds what was read of a text or built with its own methods.
+    pub json_value: Option<DefId>,
     pub tys: &'a Types,
     /// The copies made so far (span and converted-to type), for [`copy_flow::sources`].
     pub copies: &'a CopyIndex,
@@ -127,6 +129,10 @@ impl Looks<'_> {
                     // compares two objects.
                     Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq => {
                         if args.iter().any(|a| self.primitive_operand(a)) {
+                            return;
+                        }
+                        // Nor does one of two `JsonValue`s, which hold no object of the program.
+                        if args.iter().all(|a| self.json_operand(a)) {
                             return;
                         }
                         (Seen::Identity, &args[..])
@@ -247,6 +253,28 @@ impl Looks<'_> {
             TyKind::Never => true,
             TyKind::Option(x, _) => self.primitive(*x),
             _ => false,
+        }
+    }
+
+    /// Is the `any` operand `a` a value made dynamic of a type that has only `JsonValue`s and primitives?
+    fn json_operand(&self, a: &Expr) -> bool {
+        match &a.kind {
+            E::ToDyn { expr, .. } => self.json_only(expr.ty),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } => args.first().is_some_and(|x| self.json_operand(x)),
+            // A union, member by member (as in `boxed`).
+            E::Match { arms, .. } => arms.iter().all(|a| self.json_operand(&a.body)),
+            _ => self.primitive_operand(a),
+        }
+    }
+
+    fn json_only(&self, t: TyId) -> bool {
+        match self.tys.kind(t) {
+            TyKind::Adt(d, _) => Some(*d) == self.json_value,
+            TyKind::Option(x, _) => self.json_only(*x),
+            _ => self.primitive(t),
         }
     }
 
