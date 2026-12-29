@@ -140,20 +140,28 @@ function main() { try { console.log(g(), f(1)); } catch (e) { console.log(e.name
 /// nothing at all is left out by the body's check, which only sema's answer tells.
 #[test]
 fn a_catch_that_caught_nothing_is_checked_again_once_the_call_may_throw() {
-    // (One that throws an error of its own beside it has the same interface before and after.)
-    for own in ["", "if (w.b === 9) throw new Error(\"b\"); "] {
-        let src = format!(
-            "type Wide = {{ a?: string; b?: number }};
+    refused_for_the_catch("");
+}
+
+/// The same of a body that throws an error of its own beside it, whose interface stays what it was.
+#[test]
+fn a_catch_in_a_body_that_throws_anyway_is_checked_again_too() {
+    refused_for_the_catch("if (w.b === 9) throw new Error(\"b\"); ");
+}
+
+/// `own`: what the body with the `catch` does before it.
+fn refused_for_the_catch(own: &str) {
+    let src = format!(
+        "type Wide = {{ a?: string; b?: number }};
 function first(w: Wide): number {{ return Object.entries(w).length; }}
 function caught(w: Wide): number {{ {own}try {{ return late(w); }} catch (e) {{ console.log(e.message); return 0; }} }}
 function main() {{ const w: Wide = {{ a: \"x\" }}; console.log(first(w), caught(w), late(w)); }}
 function late(w: Wide): number {{ return (w.a ?? \"none\").length; }}
 "
-        );
-        let edited = src.replacen("(w.a ?? \"none\")", "Object.entries(w)", 1);
-        assert_ne!(src, edited);
-        // (A version the reload takes is compared with the cold one.)
-        let out = super::reloads(&src, &[edited, src.clone()]);
-        super::refused(&out, "sees of");
-    }
+    );
+    let edited = src.replacen("(w.a ?? \"none\")", "Object.entries(w)", 1);
+    assert_ne!(src, edited);
+    // (A version the reload takes is compared with the cold one.)
+    let out = super::reloads(&src, &[edited, src.clone()]);
+    super::refused(&out, "sees of");
 }
