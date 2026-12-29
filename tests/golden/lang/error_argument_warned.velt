@@ -1,0 +1,62 @@
+// A type argument that named a std type's errors (`Promise<T, E>`) is left out with a warning, one for the
+// file, so that code written for the version that took it still runs (#7066).
+import { TaskScope, taskScope } from "velt/task";
+
+class Failed extends Error {}
+
+class Refused extends Failed {}
+
+class Numbers implements IterableIterator<number, Failed> {
+  #left = 2;
+  next(): IteratorResult<number> {
+    return this.#left > 0 ? { value: this.#left--, done: false } : { done: true };
+  }
+  [Symbol.iterator](): IterableIterator<number, Failed> {
+    return this;
+  }
+}
+
+function* counted(n: number): Generator<number, Failed | RangeError> {
+  yield n;
+  if (n > 1) {
+    throw new Refused("too many");
+  }
+}
+
+async function* later(): AsyncGenerator<string, Failed> {
+  yield "later";
+}
+
+async function read(n: number): Promise<number, Failed> {
+  if (n > 1) {
+    throw new Refused("no " + n);
+  }
+  return n;
+}
+
+async function outcome(p: Promise<number, Failed | RangeError>): Promise<string, never> {
+  try {
+    return "read " + (await p);
+  } catch (e) {
+    return e instanceof Refused ? "refused: " + e.message : "other";
+  }
+}
+
+async function main(): Promise<void> {
+  console.log([...new Numbers()], [...counted(1)]);
+  for await (const s of later()) {
+    console.log(s);
+  }
+  console.log(await outcome(read(1)), "/", await outcome(read(2)));
+  const made = new Promise<number, Failed>((resolve) => resolve(1));
+  const ready: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+  ready.resolve();
+  await ready.promise;
+  const all: PromiseSettledResult<number, Failed>[] = await Promise.allSettled([made, read(3)]);
+  console.log(all.map((r) => r.status));
+  console.log(
+    await taskScope<number, Failed>(async (scope: TaskScope<Failed>): Promise<number> => 4),
+  );
+}
+
+main();

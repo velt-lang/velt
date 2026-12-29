@@ -40,6 +40,8 @@ pub(crate) fn skeleton(module: &ast::Module) -> ast::Module {
         items,
         span: module.span,
         jsx_import_source: module.jsx_import_source.clone(),
+        typescript: module.typescript,
+        value_catches: module.value_catches.clone(),
         fn_names: module.fn_names.clone(),
     }
 }

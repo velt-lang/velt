@@ -24,13 +24,13 @@ async function main() {
   try {
     const none = await lookup("no-such-host.invalid");
     console.log(none);
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.code);
   }
   try {
     const taken = await bindUdp(addr);
     console.log(taken.port);
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.code);
   }
   server.close();

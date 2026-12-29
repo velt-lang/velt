@@ -1,5 +1,5 @@
 // Closures thrown to another task, or on one, that no other task shares a changed variable with.
-async function use(p: Promise<number, any>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   try {
     await p;
   } catch (e) {
@@ -7,7 +7,7 @@ async function use(p: Promise<number, any>): Promise<void> {
   }
 }
 
-async function job(): Promise<number, any> {
+async function job(): Promise<number> {
   let n = 0;
   throw (async (): Promise<number> => {
     n += 1;
@@ -15,7 +15,7 @@ async function job(): Promise<number, any> {
   }) as any;
 }
 
-async function pair(): Promise<number, any> {
+async function pair(): Promise<number> {
   let n = 0;
   const add = async (): Promise<void> => {
     n += 1;

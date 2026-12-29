@@ -16,8 +16,8 @@ import { ANNOTATIONS, BODIES, HEAD, IMPORTS, WHOLE } from "./_whole";
 
 const REFUSED = "refused";
 
-/** The keys the package manager doesn't read yet: `workers` (#5224). */
-const UNREAD = ["workers", "process", "perWorker", "checked"];
+/** The modules the cases of `workers` name: the compiler asks whether they are there. */
+const MODULES = ["src/a.velt", "src/b.ts", "src/c.tsx", "src/d.js", "e.mjs"];
 
 /**
  * Of how many cases one is compared. Each starts the compiler: milliseconds, but more than half a
@@ -70,7 +70,10 @@ async function agree(all: string[]): Promise<void> {
   let next: usize = 0;
   const worker = async (n: i64): Promise<void> => {
     const dir = join(root, `${n}`);
-    mkdirSync(dir);
+    mkdirSync(join(dir, "src"), { recursive: true });
+    for (const file of MODULES) {
+      writeFileSync(join(dir, file), "");
+    }
     while (next < cases.length) {
       const text = cases[next];
       next++;
@@ -94,6 +97,73 @@ async function agree(all: string[]): Promise<void> {
       `${wrong.length} of ${cases.length} manifests are read differently:\n${wrong.slice(0, 10).join("\n")}`,
     );
   }
+}
+
+/** What schema.rs maps the keys a user picks to (`Entry`), and the table of its keys, if it has any. */
+const ENTRIES = new Map<string, string>([
+  ["Str", ""],
+  ["Num", ""],
+  ["Import", ""],
+  ["Dependency", "DEPENDENCY"],
+  ["CLibrary", "C_LIBRARY"],
+  ["CPlatform", "C_PLATFORM"],
+]);
+
+/** Every key of a `package.velt` in the text of schema.rs, as a path; `*` for a key the user picks. */
+function schemaKeys(schema: string): string[][] {
+  const tables = new Map<string, [string, string][]>();
+  for (const part of schema.split("\npub const ").slice(1)) {
+    const fields: [string, string][] = [];
+    for (const f of part.matchAll(/key: "([^"]+)",\s*kind: Kind::([\s\S]*?),\s*ty:/g)) {
+      fields.push([f[1] ?? "", f[2] ?? ""]);
+    }
+    tables.set(part.slice(0, part.indexOf(":")), fields);
+  }
+  const out: string[][] = [];
+  const walk = (table: string, at: string[]): void => {
+    const fields = tables.get(table) ?? [];
+    if (fields.length == 0) {
+      throw new Error(`no keys found in the table ${table} of schema.rs`);
+    }
+    for (const [key, kind] of fields) {
+      const path = [...at, key];
+      out.push(path);
+      const inner = /^(Object|Entries)\(([A-Z_]+)\)/.exec(kind);
+      const entry = /^Map\(Entry::([A-Za-z]+)\)/.exec(kind);
+      if (inner != null) {
+        walk(inner[2] ?? "", inner[1] == "Object" ? path : [...path, "*"]);
+      } else if (entry != null) {
+        const keys = ENTRIES.get(entry[1] ?? "");
+        if (keys == undefined) {
+          throw new Error(`${path.join(".")}: does Entry::${entry[1] ?? ""} have keys of its own?`);
+        }
+        if (keys != "") {
+          walk(keys, [...path, "*"]);
+        }
+      }
+    }
+  };
+  walk("PACKAGE", []);
+  return out;
+}
+
+/** Whether `value` has something at `path`, from its part `i` on. */
+function has(value: any, path: string[], i: usize): bool {
+  if (i == path.length) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return path[i] == "*" && value.some((v: any): bool => has(v, path, i + 1));
+  }
+  if (value == null || typeof value != "object") {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if ((path[i] == "*" || path[i] == key) && has(value[key], path, i + 1)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const A = `{ name: "a", version: "1.0.0" }`;
@@ -128,22 +198,24 @@ describe("both readers of package.velt agree", () => {
   });
 
   it("on every key the compiler reads", () => {
-    // The compiler's own list, so a key added there needs a case, which the package manager reads.
-    const schema = readFileSync(join(REPO, "crates/vpm/src/manifest/schema.rs"));
-    const from = schema.indexOf("pub const WORKSPACE");
-    const pkg = schema.slice(0, from) + schema.slice(schema.indexOf("\n];", from));
-    const cases = [...WHOLE, ...FIELDS.map(withFields)];
-    const read = cases.filter((text): bool => ours(text) != REFUSED);
-    const missing: string[] = [];
-    for (const m of pkg.matchAll(/key: "([A-Za-z0-9]+)"/g)) {
-      const key = m[1] ?? "";
-      const used = new RegExp(`(^|[ {])${key}: `);
-      if (!["name", "version", ...UNREAD].includes(key) && !read.some((f): bool => used.test(f))) {
-        missing.push(key);
+    // The compiler's own table, so a key added there needs a case, and the package manager has to
+    // read it and say what it read. (That both say the same is asked above.)
+    const keys = schemaKeys(readFileSync(join(REPO, "crates/vpm/src/manifest/schema.rs")));
+    const read: any[] = [];
+    for (const text of [...WHOLE, ...FIELDS.map(withFields)]) {
+      const json = ours(text);
+      if (json != REFUSED) {
+        read.push(JSON.parse(json) as any);
       }
     }
-    expect(pkg).toContain("nativeThreads");
-    expect(missing).toEqual([]);
+    const missing = keys.filter(
+      (path): bool => !read.some((value: any): bool => has(value, path, 0)),
+    );
+    const paths = keys.map((path): string => path.join("."));
+    for (const known of ["name", "workers.perWorker", "native.c.*.threads", "build.cpu"]) {
+      expect(paths).toContain(known);
+    }
+    expect(missing.map((path): string => path.join("."))).toEqual([]);
   });
 
   it("on names and version requirements", async () => {

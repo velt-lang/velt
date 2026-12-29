@@ -291,7 +291,7 @@ function boom(): number {
 async function three(): Promise<number> {
   return 3;
 }
-async function failing(): Promise<number, Error> {
+async function failing(): Promise<number> {
   throw new Error("went wrong");
 }
 const nothing: string | null = null;

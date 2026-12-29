@@ -41,10 +41,10 @@ pub(super) fn keeps_no_argument(
     hooks: &[usize],
 ) -> Result<(), String> {
     use velt_sema::hir::{Def, PassMode};
-    let names: HashSet<String> = hooks.iter().map(|&i| HOOKS[i].qualified()).collect();
+    let names: HashSet<&str> = hooks.iter().map(|&i| HOOKS[i].qualified()).collect();
     for def in &hir.defs {
         let Def::Fn(f) = def else { continue };
-        if !names.contains(&f.name) {
+        if !names.contains(f.name.as_str()) {
             continue;
         }
         if let Some(n) = f.params.iter().position(|p| p.mode == PassMode::Owned) {

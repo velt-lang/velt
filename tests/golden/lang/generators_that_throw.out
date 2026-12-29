@@ -1,0 +1,28 @@
+quiet 6
+held 6
+held end 6
+held cleanup 6
+broken 4
+by hand 0,1,2
+by hand end 0,1,2
+mapped 14
+given 3
+later 6
+later end 6
+later broken 4
+later by hand 0,1,2
+later by hand end 0,1,2
+quiet 6
+held 6
+held end RangeError end
+held cleanup RangeError cleanup
+broken RangeError cleanup
+by hand 0,1,2
+by hand end RangeError end
+mapped 14
+given RangeError given
+later 6
+later end RangeError async end
+later broken RangeError async cleanup
+later by hand 0,1,2
+later by hand end RangeError async end

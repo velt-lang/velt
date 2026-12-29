@@ -1,7 +1,7 @@
 fulfilled, dropped in its step
+  caught true
   freed f.a
   freed f.b
-  caught true
 rejected, dropped in its step
   freed r.a
   caught true

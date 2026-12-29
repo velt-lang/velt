@@ -192,8 +192,8 @@ macro_rules! with_any_method_hooks {
             any_num_value_of => lang_hooks_any_methods, "anyNum_valueOf", sig((f64, &[any]) -> any), lowered, method(Num);
             any_bool_to_string => lang_hooks_any_methods, "anyBool_toString", sig((bool, &[any]) -> any), lowered, method(Bool);
             any_bool_value_of => lang_hooks_any_methods, "anyBool_valueOf", sig((bool, &[any]) -> any), lowered, method(Bool);
-            any_promise_to_string => lang_hooks_any_methods, "anyPromise_toString", sig(<A, B>(&Promise(A, B), &[any]) -> any), lowered, method(Promise);
-            any_promise_value_of => lang_hooks_any_methods, "anyPromise_valueOf", sig(<A, B>(move Promise(A, B), &[any]) -> any), lowered, method(Promise);
+            any_promise_to_string => lang_hooks_any_methods, "anyPromise_toString", sig(<A>(&Promise(A, any), &[any]) -> any), lowered, method(Promise);
+            any_promise_value_of => lang_hooks_any_methods, "anyPromise_valueOf", sig(<A>(move Promise(A, any), &[any]) -> any), lowered, method(Promise);
             // any_array_methods.velt: an array's, at its element type.
             any_arr_push => lang_hooks_any_array_methods, "anyArr_push", sig(<A>(&mut [A], &[any]) -> any), lowered, method(Arr);
             any_arr_pop => lang_hooks_any_array_methods, "anyArr_pop", sig(<A>(&mut [A], &[any]) -> any), lowered, method(Arr);
@@ -226,8 +226,8 @@ macro_rules! with_any_method_hooks {
             any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             // A map's (also its file's) and a set's (collections/set.velt), with the value as an
             // `any` of its own class.
-            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(&Map(A, B), &[any], &any) -> any), lowered, method(Map);
-            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], &any) -> any), lowered, method(Set);
+            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(move Map(A, B), &[any], move any) -> any), lowered, method(Map);
+            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], move any) -> any), lowered, method(Set);
             // lang/record/any_syms.velt, symbol_in.velt and reflect.velt: a record's, keyed by std's symbols
             // (`Receiver::Rec`).
             any_rec_sym_get => lang_record_any_syms, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);

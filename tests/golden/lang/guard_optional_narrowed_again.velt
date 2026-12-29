@@ -197,7 +197,7 @@ console.log(tree(t1), t1.id, tree(null), tree(4));
 function err(e: unknown): string {
   try {
     throw e;
-  } catch (x) {
+  } catch (x: unknown) {
     if (isTree(x)) {
       if (x === null) {
         return "nul";

@@ -24,6 +24,8 @@ pub(crate) struct OfModule {
     facts: (u16, u16),
     traps: ModuleTraps,
     params: ModuleParams,
+    /// [`crate::names_cause::of_module`].
+    cause: (bool, bool),
 }
 
 impl OfModule {
@@ -34,6 +36,7 @@ impl OfModule {
             facts: Finds::of_module(&m.ast),
             traps: ModuleTraps::of(&m.ast),
             params: ModuleParams::of(&m.ast),
+            cause: crate::names_cause::of_module(&m.ast),
         })
     }
 
@@ -51,6 +54,9 @@ struct Answers {
     facts: u16,
     /// `Ctx::only_called`.
     only_called: FxHashSet<Span>,
+    /// Whether it names a `cause`, and other than to read it (`crate::names_cause`): what of std is
+    /// live, and what an error may hold.
+    cause: (bool, bool),
 }
 
 impl Answers {
@@ -63,6 +69,7 @@ impl Answers {
             makes_proxies: all().any(|m| m.makes_proxies),
             facts: facts.0 | read | ModuleTraps::of_all(all().map(|m| &m.traps)),
             only_called: ModuleParams::of_all(all().map(|m| &m.params)),
+            cause: all().fold((false, false), |c, m| (c.0 | m.cause.0, c.1 | m.cause.1)),
         }
     }
 }
@@ -105,6 +112,7 @@ fn same_answers(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Result<(), St
     let same = |p: &Span| was.only_called.contains(p) == now.only_called.contains(p);
     let other = cx.object_copies.makes_proxies.is_some() && was.makes_proxies != now.makes_proxies
         || cx.object_copies.trap_proxies.is_some() && was.facts != now.facts
+        || was.cause != now.cause
         || !cx.for_fns.asked.iter().all(same);
     if other {
         return Err("the edit changes a fact of the program's source".into());

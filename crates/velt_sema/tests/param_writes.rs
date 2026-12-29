@@ -256,3 +256,43 @@ fn an_array_a_function_value_owns_counts() {
         .code_writes_values
     );
 }
+
+/// The error that carries a thrown value which is no `Error` is a subclass of `Error`, whose methods
+/// read that value through `any`. Nothing makes one in a program that throws errors only: it isn't
+/// there, and neither is the code of std for `any`, by which any array counted as written (#7066).
+#[test]
+fn a_program_that_throws_errors_only_has_no_other_thrown_value() {
+    let program = |thrown: &str| {
+        ok_src(&format!(
+            "const len = (q: number[]): number => q.length;
+             function f(b: number[], v: any) {{ if (len(b) > 2) {{ throw {thrown}; }} }}
+             function main() {{ try {{ f([1], 1); }} catch (e) {{ console.log(\"caught\"); }} }}\n"
+        ))
+    };
+    let absent = |p: &velt_sema::hir::Program| {
+        let class = p.defs.iter().find_map(|d| match d {
+            velt_sema::hir::Def::Adt(a) if a.name.ends_with("::ThrownValue") => Some(a),
+            _ => None,
+        });
+        class.is_none_or(|a| a.absent && a.base.is_none())
+    };
+    // Of an interface's implementations a program that holds an `any` has all.
+    let compares = |p: &velt_sema::hir::Program| {
+        let name = "std/prelude/compare::f16.compareTo";
+        let named =
+            |d: &velt_sema::hir::Def| matches!(d, velt_sema::hir::Def::Fn(f) if f.name == name);
+        let at = p
+            .defs
+            .iter()
+            .position(named)
+            .expect("a method of the prelude");
+        !p.unchecked.contains(&velt_sema::hir::DefId(at as u32))
+    };
+    let errors = program("new Error(\"long\")");
+    assert!(absent(&errors));
+    assert!(!errors.code_writes_values);
+    let arrow = ok_src("const f = (n: number) => n + 1;\nfunction main() { console.log(f(1)); }\n");
+    assert!(absent(&arrow) && !compares(&arrow));
+    let any = program("v");
+    assert!(!absent(&any) && compares(&any));
+}

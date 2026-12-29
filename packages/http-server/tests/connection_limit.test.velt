@@ -1,10 +1,11 @@
 // `maxConnections`: a client that has read its connection to the end finds the place free.
-import { connect, connectTls, listen, TcpStream } from "velt/net";
+import { connect, connectTls, listen, listenTls, TcpStream } from "velt/net";
 import { connectWebSocket } from "velt/net/websocket";
 import { platform } from "velt/os";
 import { channel } from "velt/sync";
 import { describe, expect, it } from "velt/test";
 import { ConnectionLimit, ENTERS, LEAVES, STAYS, TAKEN } from "../src/connection_limit";
+import { TlsLimit } from "../src/tls_limit";
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { acceptWebSocket } from "../src/websocket";
 import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
@@ -33,6 +34,34 @@ async function answer(port: number, tls: bool): Promise<string | null> {
 }
 
 describe("maxConnections", () => {
+  it("makes room once a delayed TLS end is read, before its task runs again", async () => {
+    const l = await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: TEST_KEY });
+    const port = l.port;
+    const connecting = spawn(async () => await connectTls(`localhost:${port}`, { ca: TEST_CA }));
+    const server = await l.accept();
+    await server.alpnProtocol();
+    const client = await connecting;
+    const next = await connect(`127.0.0.1:${port}`);
+    const limit = new TlsLimit(1);
+    try {
+      expect(limit.tell(server, ENTERS)).toBe(true);
+      await server.drained();
+      limit.end(server);
+      // The next poll sends close_notify. Until then its place is still taken.
+      expect(limit.tell(next, ENTERS)).toBe(false);
+      expect(await client.readString()).toBe("");
+      expect(limit.tell(next, ENTERS)).toBe(true);
+      // Only now does the task that shut down the stream finish.
+      limit.tell(server, LEAVES);
+      expect(limit.tell(client, ENTERS)).toBe(false);
+    } finally {
+      next.close();
+      client.close();
+      server.close();
+      l.close();
+    }
+  });
+
   it("counts a connection until its end goes out", async () => {
     const l = await listen("127.0.0.1:0");
     const open: TcpStream[] = [];
@@ -58,6 +87,40 @@ describe("maxConnections", () => {
       s.close();
     }
     l.close();
+  });
+
+  it("keeps track of the other ends when one task finishes early", async () => {
+    const l = await listen("127.0.0.1:0");
+    const limit = new TlsLimit(3);
+    const all: TcpStream[] = [];
+    try {
+      for (let i = 0; i < 7; i++) {
+        all.push(await connect(`127.0.0.1:${l.port}`));
+      }
+      // Only the queued byte count matters here. Use plain streams to choose it.
+      for (let i = 0; i < 3; i++) {
+        const c = all[i];
+        expect(limit.tell(c, ENTERS)).toBe(true);
+        c.writeLater("end");
+        limit.end(c);
+      }
+      expect(limit.tell(all[3], ENTERS)).toBe(false);
+      await all[0].drained();
+      await all[1].drained();
+      await all[2].drained();
+      limit.tell(all[1], LEAVES);
+      for (let i = 3; i < 6; i++) {
+        expect(limit.tell(all[i], ENTERS)).toBe(true);
+      }
+      limit.tell(all[0], LEAVES);
+      limit.tell(all[2], LEAVES);
+      expect(limit.tell(all[6], ENTERS)).toBe(false);
+    } finally {
+      for (const c of all) {
+        c.close();
+      }
+      l.close();
+    }
   });
 
   it("doesn't count one again that made room for others, however late its task ends", async () => {

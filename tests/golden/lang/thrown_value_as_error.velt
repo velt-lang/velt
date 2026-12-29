@@ -1,0 +1,10 @@
+// In a TypeScript file any thrown value may be read as an `Error` (`e as Error`, a handler
+// `(e: Error) => …`), which nothing checks: it is the thrown value again where it is thrown on or
+// becomes an `unknown`.
+import { run } from "./_thrown_value_as_error";
+
+function main() {
+  run().then(() => console.log("done"));
+}
+
+main();

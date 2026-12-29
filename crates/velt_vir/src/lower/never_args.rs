@@ -6,7 +6,7 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// Is `t` the type of a parameter whose argument is kept, in a program whose functions take
@@ -141,10 +141,9 @@ impl FnLower<'_, '_> {
         };
         for (i, p) in kept.into_iter().enumerate() {
             self.take_temp(&p);
-            let f = self.cx.func_for(hook, vec![]);
             let at = self.addr(p);
             let first = Operand::Const(vir::Const::Bool(i == 0), Ty::Bool);
-            self.call(Callee::Func(f), vec![at, first], None, false);
+            self.call_plain(hook, vec![], vec![at, first], None);
         }
     }
 }

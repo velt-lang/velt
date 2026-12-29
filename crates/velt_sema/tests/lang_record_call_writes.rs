@@ -151,7 +151,7 @@ fn a_write_to_the_record_given_through_locals_calls_and_closures_makes_it_a_view
             "",
             "Meta",
             "m",
-            r#"try { throw x; } catch (e) { (e as Meta)["c"] = "new"; }"#,
+            r#"try { throw x as any; } catch (e: any) { (e as Meta)["c"] = "new"; }"#,
         ),
         (
             "",

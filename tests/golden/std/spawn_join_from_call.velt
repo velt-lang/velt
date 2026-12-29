@@ -1,8 +1,8 @@
 // check: no leaks
 // check: also with VELT_THREADS=1
 // check: also with VELT_THREADS=4
-// A `Promise.all` that a call gives `spawn` (a function's, a method's, a closure's, one with a
-// wider error type) runs on the task that made it, as its inputs do: the new task gets its results
+// A `Promise.all` that a call gives `spawn` (a function's, a method's, a closure's) runs on the
+// task that made it, as its inputs do: the new task gets its results
 // as they were when it settled, while the first one goes on changing the objects it kept. It used
 // to get them only as it ran itself, with the later changes, or with half of one.
 type Item = { n: number; tags: string[] };
@@ -26,8 +26,7 @@ function either(kept: Item[], one: boolean): Promise<Item[]> {
   return one ? Promise.all([make(kept, 1)]) : both(kept);
 }
 
-/** Its caller sees an error it can reject with, which the inner promise has none of. */
-function wider(kept: Item[]): Promise<Item[], Error> {
+function wider(kept: Item[]): Promise<Item[]> {
   return both(kept);
 }
 
@@ -36,19 +35,19 @@ function raced(kept: Item[]): Promise<Item[]> {
 }
 
 interface Maker {
-  go(): Promise<Item[], Error>;
+  go(): Promise<Item[]>;
 }
 
 class Plain implements Maker {
   kept: Item[] = [];
 
-  go(): Promise<Item[], Error> {
+  go(): Promise<Item[]> {
     return Promise.all([make(this.kept, 1), make(this.kept, 2)]);
   }
 }
 
 class Wider extends Plain {
-  override go(): Promise<Item[], Error> {
+  override go(): Promise<Item[]> {
     return both(this.kept);
   }
 }
@@ -58,7 +57,7 @@ function given(f: (kept: Item[]) => Promise<Item[]>, kept: Item[]): Promise<Item
 }
 
 /** How many tags the results have (1 each), and the objects this task kept (101 each). */
-async function check(name: string, kept: Item[], got: Promise<Item[], Error>): Promise<void> {
+async function check(name: string, kept: Item[], got: Promise<Item[]>): Promise<void> {
   for (let i = 0; i < 6; i++) {
     await null;
   }
@@ -85,7 +84,7 @@ async function joins(): Promise<void> {
   const f: Item[] = [];
   await check("closure", f, spawn(() => both(f)));
   const g: Item[] = [];
-  await check("wider closure", g, spawn((): Promise<Item[], Error> => both(g)));
+  await check("wider closure", g, spawn((): Promise<Item[]> => both(g)));
   const h: Item[] = [];
   await check("function value", h, spawn(given(both, h)));
 }
@@ -98,7 +97,7 @@ async function methods(): Promise<void> {
   }
 }
 
-function called(maker: Maker): Promise<Item[], Error> {
+function called(maker: Maker): Promise<Item[]> {
   return maker.go();
 }
 

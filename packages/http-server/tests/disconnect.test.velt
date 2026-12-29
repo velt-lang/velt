@@ -30,7 +30,7 @@ function endless(size: i64, cancelled: Gate, pulls: Shared<i64>): ReadableStream
 }
 
 /// An endless generator of 1 KiB chunks; `ended` hears its `finally`.
-async function* rows(ended: Gate): AsyncGenerator<u8[], never> {
+async function* rows(ended: Gate): AsyncGenerator<u8[]> {
   try {
     while (true) {
       yield Buffer.alloc(1024);
@@ -42,12 +42,7 @@ async function* rows(ended: Gate): AsyncGenerator<u8[], never> {
 
 /// A body of `a`, then `b` once `g` lets it go on; `ended` hears a `finally`, `early` whether it
 /// was left before its end.
-async function* twoPieces(
-  a: string,
-  b: string,
-  g: Gate,
-  early: Shared<i64>,
-): AsyncGenerator<u8[], never> {
+async function* twoPieces(a: string, b: string, g: Gate, early: Shared<i64>): AsyncGenerator<u8[]> {
   let finished = false;
   try {
     yield utf8Encode(a);
@@ -963,7 +958,7 @@ describe("shutting down with an open stream", () => {
     const started = gate();
     const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
       const signal = req.signal;
-      const source = async function* (): AsyncGenerator<u8[], never> {
+      const source = async function* (): AsyncGenerator<u8[]> {
         yield utf8Encode("first");
         arrive(started);
         await signal.whenAborted();

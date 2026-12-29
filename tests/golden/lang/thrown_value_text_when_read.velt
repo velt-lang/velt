@@ -1,0 +1,77 @@
+// A plain `catch (e)` is an `Error` whatever was thrown (#7066): its `message`, `name` and text are the
+// thrown value's own, asked for when they are read, and never stop the program.
+function messageOf<T extends { message: string }>(x: T): string {
+  return x.message;
+}
+
+class P {
+  x = 1;
+  toString(): string {
+    return "P!";
+  }
+}
+
+class G {
+  get message(): string {
+    console.log("asked");
+    return "from getter";
+  }
+}
+
+const vs: any[] = [
+  "text",
+  "",
+  7,
+  null,
+  undefined,
+  BigInt(10),
+  Symbol("s"),
+  new Date(0),
+  new P(),
+  new G(),
+  [1, 2],
+  [() => 1],
+  () => 1,
+  new Uint8Array(2),
+  new URL("http://a/b"),
+  Object.create(null),
+  { message: "m", name: "N" },
+  { a: 1 },
+  {
+    toString() {
+      return "own";
+    },
+  },
+  new Map([[1, 2]]),
+];
+let n = 0;
+for (const v of vs) {
+  try {
+    throw v;
+  } catch (e) {
+    console.log(n);
+    if (n != 7) {
+      console.log(e.message, "|", e.name, "|", String(e));
+    }
+    const { message } = e;
+    console.log(message === e.message, messageOf(e) === message);
+  }
+  n++;
+}
+try {
+  throw vs[0];
+} catch (e) {
+  e.message = "other";
+  e.name = "Mine";
+  console.log(e.message, e.name);
+}
+try {
+  throw vs[0];
+} catch ({ message }) {
+  console.log(message);
+}
+try {
+  throw [1, "t"] as [number, string] as any;
+} catch (e) {
+  console.log(e.message, e.name);
+}

@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
         let &(_, constant) = (hir.symbol_members().all(o).iter()).find(|(n, _)| n == name)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (_, v) = self.prelude_record(rec)?;
         let symbol_ty = self.cx.intern(TyKind::Symbol);
         let symbol = self.expr(&hir::Expr {
@@ -452,7 +452,7 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_OK);
             self.switch_to(plain);
         }
-        self.record_get_into(&r, (data, key), out, ty);
+        self.record_get_into(&r, (data, key), (out, out), ty);
         self.ret_status(ST_OK);
     }
 
@@ -478,7 +478,7 @@ impl FnLower<'_, '_> {
     ) -> Option<(TyId, vir::BlockId)> {
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (k, v) = self.prelude_record(ty)?;
         if !matches!(self.cx.kind(k), TyKind::Str) {
             return None;
@@ -497,7 +497,7 @@ impl FnLower<'_, '_> {
         self.prelude_record(ty)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+        if self.cx.std_hook_if_loaded(hook.qualified()).is_some() {
             return None;
         }
         self.record_get_ready(ty)
@@ -518,12 +518,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The value the record (`data`, of type `ty`) holds at the string `key`, boxed into `out`
-    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`.
+    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`; what that throws (an
+    /// accessor of the object the record is a view of) goes to `err`.
     fn record_get_into(
         &mut self,
         r: &Ready,
         (data, key): (vir::Local, vir::Local),
-        out: &Place,
+        (out, err): (&Place, &Place),
         ty: TyId,
     ) {
         let (k, _) = self
@@ -534,7 +535,7 @@ impl FnLower<'_, '_> {
         let ks = self.share_value(Operand::Copy(kp), k);
         let kslot = Place::local(self.copy_to_temp(ks, kvt));
         let this = self.any_this(data, ty);
-        self.any_invoke(r, this, vec![(kslot, k)], out);
+        self.any_invoke_handing(r, this, vec![(kslot, k)], out, err);
     }
 
     /// `rec.k(args)` on a record with string keys held by an `any` (`Object.create(null)`
@@ -578,7 +579,8 @@ impl FnLower<'_, '_> {
             self.switch_to(plain);
             read
         });
-        self.record_get_into(&r, (data, key), &held, ty);
+        let err = self.any_out(out);
+        self.record_get_into(&r, (data, key), (&held, &err), ty);
         if let Some(read) = read {
             self.goto(read);
             self.switch_to(read);

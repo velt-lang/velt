@@ -6,7 +6,7 @@ import { IoError } from "velt/io";
 import { AbortError } from "velt/task";
 import { serve } from "http-server";
 
-async function second(label: string, read: () => Promise<string, IoError | AbortError>) {
+async function second(label: string, read: () => Promise<string>) {
   try {
     console.log(label, await read());
   } catch (e) {
@@ -37,7 +37,7 @@ async function cancelThenText(
   label: string,
   body: ReadableStream<Uint8Array> | null,
   used: () => bool,
-  text: () => Promise<string, IoError | AbortError>,
+  text: () => Promise<string>,
   again: () => ReadableStream<Uint8Array> | null,
 ) {
   if (body != null) {

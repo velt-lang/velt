@@ -177,6 +177,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("rawRealloc", Op(I::RawRealloc)),
     ("slotPut", Op(I::SlotPut)),
     ("slotSizeOfFirst", Op(I::SlotSize)),
+    ("promiseRejectsOfFirst", Op(I::PromiseRejects)),
     ("slotForget", Op(I::SlotForget)),
     ("slotStore", Op(I::SlotStore)),
     ("slotTake", Op(I::SlotTake)),
@@ -217,6 +218,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("contextLeave", Op(I::ContextLeave)),
     // types.velt
     ("fnCapturesNothing", Op(I::FnCapturesNothing)),
+    ("fnMayThrow", Op(I::FnMayThrow)),
     ("fieldLeftUnset", Op(I::FieldLeftUnset)),
     ("holdsNull", Op(I::HoldsNull)),
     ("isExactClass", Op(I::IsExactClass)),

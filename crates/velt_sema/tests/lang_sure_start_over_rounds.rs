@@ -7,7 +7,7 @@ mod common;
 
 use common::programs::ok_src;
 
-/// `all` may not throw, which only the strict rule for `val`'s `catch` keeps: a start-over.
+/// A type found frozen only while the bodies are checked.
 const PROGRAM: &str = r#"
 interface Theme { name: string; dark: boolean }
 function lock(t: Theme): Theme { return Object.freeze(t); }
@@ -27,7 +27,7 @@ function val(data: any) {
     return 0;
   }
 }
-function all(): number throws never { return val({ items: [1, 2, 3] }); }
+function all(): number { return val({ items: [1, 2, 3] }); }
 
 const theme: Theme = { name: "t", dark: false };
 paint(theme);

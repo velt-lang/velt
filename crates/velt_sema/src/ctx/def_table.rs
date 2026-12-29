@@ -46,6 +46,8 @@ struct Kept {
     /// What the scans depend on beside their bodies ([`DefTable::kept_for`]).
     key: Key,
     scans: Vec<Option<Rc<Scan>>>,
+    /// The scan of every body that holds nothing.
+    nothing: Rc<Scan>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -303,8 +305,13 @@ impl<T> DefTable<T> {
         if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
             return Some(s.clone());
         }
-        let s = Rc::new(scan(self.at(i))?);
-        let scans = &mut self.kept.borrow_mut().scans;
+        let s = scan(self.at(i))?;
+        let mut kept = self.kept.borrow_mut();
+        let s = match s.is_empty() {
+            true => kept.nothing.clone(),
+            false => Rc::new(s),
+        };
+        let scans = &mut kept.scans;
         if scans.len() <= i {
             scans.resize(self.items.len(), None);
         }
@@ -494,17 +501,60 @@ pub(crate) mod decoded {
             const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     }
 
+    /// The functions of this crate in the backtrace `bt`, innermost first, but this table's, as
+    /// `ownership::kept_closures::bodies`. A frame's line of its own says its file, and then its name has no
+    /// path; built without debug info (as CI builds) there is no such line, and the path is in the symbol,
+    /// with the crate's hash (`velt_sema[1f3a…]::ownership::…`). Windows has no symbols then.
+    fn sites_of(bt: &str) -> Vec<String> {
+        let mut sites: Vec<String> = vec![];
+        let mut function = String::new();
+        let mut lines = bt.lines().map(str::trim).peekable();
+        while let Some(l) = lines.next() {
+            if let Some((_, f)) = l.split_once(": ").filter(|_| !l.starts_with("at ")) {
+                function = without_hashes(f);
+            }
+            let site = match lines.peek().and_then(|l| l.strip_prefix("at ")) {
+                Some(at) => {
+                    let at = at.replace('\\', "/");
+                    let file = at.split_once("crates/velt_sema/src/").map(|(_, f)| f);
+                    (file.and_then(|f| f.split_once(".rs:")))
+                        .map(|(f, _)| format!("{}::{function}", f.replace('/', "::")))
+                }
+                None if l.starts_with("at ") => None,
+                None => {
+                    let path = function.trim_start_matches('<');
+                    path.strip_prefix("velt_sema::").map(str::to_string)
+                }
+            };
+            sites.extend(site.filter(|s| !s.contains("def_table::")));
+        }
+        sites
+    }
+
+    /// `text` without the parts `[…]` that hold only a hash in hexadecimal digits.
+    fn without_hashes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('[') {
+            let (before, from) = rest.split_at(at);
+            let digits = from[1..].bytes().take_while(u8::is_ascii_hexdigit).count();
+            let hash = digits > 0 && from[1 + digits..].starts_with(']');
+            out.push_str(before);
+            let end = if hash { digits + 2 } else { 1 };
+            out.push_str(if hash { "" } else { "[" });
+            rest = &from[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     pub(crate) fn trace<T>() {
         if !tracing() {
             return;
         }
         let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let mut frames = bt
-            .lines()
-            .map(str::trim)
-            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
-            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+        let sites = sites_of(&bt);
+        let mut frames = sites.iter().map(String::as_str);
         let key = format!(
             "{} | {} <- {}",
             std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),

@@ -1,0 +1,68 @@
+value 2
+   value
+text n2
+   value
+quiet quiet
+   value
+nothing undefined
+   nothing
+assigned 12
+   
+looped 0
+   turn 0, turn 1
+the end throws threw TypeError: the finally's own
+   
+both throw threw TypeError: the finally's own
+   value
+the end returns -1
+   
+the end calls 1
+   2
+nested 2
+   inner, outer
+in a catch 2
+   in the catch
+steps 0 2
+   steps
+method 2
+   plain
+method 4
+   twice
+awaited 2
+   awaited
+awaits it 2
+   awaits it
+value threw RangeError: big 7
+   value
+text threw RangeError: big 7
+   value
+quiet quiet
+   value
+nothing threw RangeError: big 7
+   nothing
+assigned threw RangeError: big 7
+   
+looped threw RangeError: big 4
+   turn 0, turn 1, turn 2, turn 3, turn 4
+the end throws threw TypeError: the finally's own
+   
+both throw threw TypeError: the finally's own
+   value
+the end returns -1
+   
+the end calls threw RangeError: big 7
+   
+nested threw RangeError: big 7
+   inner, outer
+in a catch threw RangeError: big 7
+   in the catch
+steps threw RangeError: big 7
+   steps
+method threw RangeError: big 7
+   plain
+method threw RangeError: big 7
+   twice
+awaited threw RangeError: big 7
+   awaited
+awaits it threw RangeError: big 7
+   awaits it
