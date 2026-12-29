@@ -151,11 +151,14 @@ async function stepFor(member: Member, target: Locations): Promise<Step> throws 
   return { member, left: "nothing" };
 }
 
-/** Publishes `members`, which are in the order they depend on each other. */
+/**
+ * Publishes `members`, which are in the order they depend on each other, by `one`; `check` throws for a
+ * member that can't go out, and is asked of every one before the first does.
+ */
 export async function publishMembers(
   workspace: Workspace,
   members: Member[],
-  check: (root: string) => Promise<void> throws VpmError,
+  check: PublishOne,
   one: PublishOne,
 ): Promise<void> throws VpmError {
   warnUnusedRegistry(registryFor(members[0]));
@@ -165,8 +168,10 @@ export async function publishMembers(
     const step = await stepFor(member, registryFor(member));
     if (step.left == "all") {
       await checkMember(workspace, member, goingOut);
-      await check(member.dir);
       goingOut.add(member.name);
+    }
+    if (step.left != "nothing") {
+      await check(member.dir, step.left == "libraries");
     }
     steps.push(step);
   }

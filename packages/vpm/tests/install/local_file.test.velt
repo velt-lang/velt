@@ -2,7 +2,7 @@
 // machine.
 
 import { LOCAL_FILE, WORKSPACE_FILE } from "registry-core";
-import { existsSync, readFileSync, rmSync } from "velt/fs";
+import { existsSync, readFileSync, rmSync, symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { removeEnv } from "velt/process";
@@ -188,7 +188,7 @@ describe("a package.local.velt in a folder above", () => {
     const installed = await install(app, d.loc, PLAIN);
     expect(rootOf(installed, "ui")).not.toBe(join(d.lib, "ui"));
     expect(installed.lockChanged).toBe(true);
-    expect(installed.localLine).toBe(
+    expect(installed.localLine ?? "").toContain(
       `${at} is not used: ${open} is a folder that other users of this machine may write to`,
     );
     // One that belongs to somebody else is as open; only an administrator can make it so here.
@@ -203,9 +203,62 @@ describe("a package.local.velt in a folder above", () => {
       expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
     }
     // The package's own folder counts whatever its rights are.
+    execSync("chown", ["-R", "0", open]);
     execSync("chmod", ["777", app]);
     d.file("open/in/app", `dependencies: { ui: { path: "../../../lib/ui" } }`);
     expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+  });
+
+  it("isn't used when others may write to it, or to where its link leads", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const d = await Desk.make();
+    const at = d.file("app", UI);
+    execSync("chmod", ["666", at]);
+    const open = await d.install();
+    expect(rootOf(open, "ui")).not.toBe(join(d.lib, "ui"));
+    expect(open.localLine ?? "").toContain(
+      `${at} is not used: other users of this machine may write to it`,
+    );
+    execSync("chmod", ["644", at]);
+    expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
+
+    const shared = join(d.root, "shared");
+    const led = d.file("shared", UI);
+    rmSync(at);
+    symlinkSync(led, at);
+    expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
+    execSync("chmod", ["777", shared]);
+    expect((await d.install()).localLine ?? "").toContain(
+      `${at} is not used: ${shared} is a folder that other users`,
+    );
+  });
+
+  it("is used by its owner where everything is open to all", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const d = await Desk.make();
+    // As a mounted disk shows it: every letter is there, and one user has it all.
+    const above = d.file("", `dependencies: { ui: { path: "lib/ui" } }`);
+    for (const path of [d.root, d.app, above]) {
+      execSync("chmod", ["777", path]);
+    }
+    expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
+    // An open folder in one that keeps each user's files apart, as `/tmp` does.
+    execSync("chmod", ["1777", d.root]);
+    expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
+    // Only an administrator can make it a file of another user here.
+    if (execSync("chown", ["12345", above]).ok) {
+      expect((await d.install()).localLine ?? "").toContain(
+        `${above} is not used: it is a file of another user`,
+      );
+      const own = d.file("app", UI);
+      expect(rootOf(await d.install(), "ui")).toBe(join(d.lib, "ui"));
+      execSync("chown", ["12345", own]);
+      expect(rootOf(await d.install(), "ui")).not.toBe(join(d.lib, "ui"));
+    }
   });
 
   it("yields to a nearer one, and has dependencies alone", async () => {
@@ -287,6 +340,28 @@ describe("native code by the word of a package.local.velt", () => {
     await d.install();
     rmSync(join(d.app, LOCAL_FILE));
     expect(await d.error()).toContain("package `low` has native code");
+  });
+
+  it("doesn't extend that permission to another repository", async () => {
+    const d = await Desk.make();
+    const native = `native: { c: { x: { sources: ["native/x.c"], unchecked: true } } }`;
+    const ups = ["one", "two"].map((name: string): Upstream => {
+      const up = new Upstream();
+      up.write("package.velt", manifest("low", "1.0.0", native));
+      up.write("native/x.c", "int x(void) { return 1; }\n");
+      up.commit(name);
+      return up;
+    });
+    const allow = `allowNative: [{ name: "low", git: "${ups[0].url}" }]`;
+    d.depends(`low: { git: "${ups[0].url}" }`, allow);
+    await d.install();
+    const other = `dependencies: { low: { git: "${ups[1].url}" } }`;
+    d.file("", other);
+    expect(await d.error()).toContain("allowNative allows it only from");
+    rmSync(join(d.root, LOCAL_FILE));
+    // The package's own file can name it.
+    d.file("app", `${other}, allowNative: [{ name: "low", git: "${ups[1].url}" }]`);
+    expect(names(await d.install())).toEqual(["app", "low"]);
   });
 });
 

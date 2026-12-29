@@ -133,4 +133,43 @@ describe("package.local.velt", () => {
     );
     expect(await s.fails("app", ["publish"])).toContain("package.local.velt` is in force here");
   });
+
+  it("stops `velt publish` also where a package further down comes from it", async () => {
+    const s = await desk();
+    s.write("mid/package.velt", manifest("mid", "1.0.0", `dependencies: { ui: "1" }`));
+    s.write("mid/src/lib.velt", `export { said } from "ui";\n`);
+    await s.ok("mid", ["publish"]);
+    s.write("top/package.velt", manifest("top", "1.0.0", `dependencies: { mid: "1" }`));
+    s.write("top/src/lib.velt", `export { said } from "mid";\n`);
+    local(s, "", `dependencies: { ui: { path: "desk/ui" } }`);
+    // Before there is a lock it isn't known.
+    expect(await s.fails("top", ["publish"])).toContain("package.local.velt` is in force here");
+    await s.ok("top", ["install", "--local", "none"]);
+    expect(await s.fails("top", ["publish"])).toContain("package.local.velt` is in force here");
+    // What doesn't use it goes out.
+    local(s, "", `dependencies: { other: { path: "desk/ui" } }`);
+    expect(await s.ok("top", ["publish"])).toContain("Published `top`");
+  });
+
+  it("stops `velt publish --workspace` before the first member goes out", async () => {
+    const s = await desk();
+    s.write(
+      "repo/velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["core", "card"] };\n`,
+    );
+    library(s, "repo/core", "core", "0.1.0", "core");
+    s.write(
+      "repo/card/package.velt",
+      manifest("card", "0.1.0", `dependencies: { core: "workspace", ui: "1" }`),
+    );
+    s.write("repo/card/src/lib.velt", `export { said } from "ui";\n`);
+    await s.ok("repo", ["install"]);
+    local(s, "repo/", `dependencies: { ui: { path: "../desk/ui" } }`);
+    const refused = await s.fails("repo", ["publish", "--workspace"]);
+    expect(refused).toContain("package.local.velt` is in force here");
+    expect(refused).not.toContain("Published");
+    expect(s.has("home/registry/core/index.json")).toBe(false);
+    // The member it doesn't change isn't held up.
+    expect(await s.ok("repo", ["publish", "-p", "core"])).toContain("Published `core`");
+  });
 });

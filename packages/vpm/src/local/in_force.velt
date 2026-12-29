@@ -10,6 +10,7 @@ import { manifestAt } from "../manifest/manifest_at";
 import { localPath } from "../manifest/dependencies";
 import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
 import { Member } from "../workspace/member";
+import { Workspace } from "../workspace/workspace";
 import { VpmError } from "../vpm_error";
 import { manifestText } from "./data_text";
 import { AUTO_LOCAL, LocalChoice, LocalLayer, localLayers, localPlaces } from "./local_layer";
@@ -92,9 +93,9 @@ export function leftOut(root: string, locked: bool): string | null {
   return `${found.map((path: string): string => shownFile(path, root)).join(", ")} left out: ${locked ? "--locked builds" : "`velt update` is about"} what is committed`;
 }
 
-/** What is said of a local file that is there and not used, below `open` or in it. */
-export function notUsed(file: { path: string; open: string }): string {
-  return `${file.path} is not used: ${file.open} is a folder that other users of this machine may write to`;
+/** What is said of a local file that is there and not used. The record doesn't see a change of its rights. */
+export function notUsed(file: { path: string; why: string }): string {
+  return `${file.path} is not used: ${file.why} (once that is changed, run \`velt install\`, and start \`velt dev\` or the editor again)`;
 }
 
 /** The parts of the line about local files, or null when there are none. */
@@ -143,7 +144,29 @@ export function localView(root: string, choice: LocalChoice): LocalView throws V
   };
 }
 
-/** The local file that changes how the package in `root` is built, or null. */
+/**
+ * The names of the packages that the one with the dependencies `direct` is built from, directly or not, as
+ * `lock` has them; null when it lacks one.
+ */
+function builtFrom(direct: string[], lock: Lockfile | null): Set<string> | null {
+  const names = new Set(direct);
+  // A set's loop comes to what is added in it.
+  for (const name of names) {
+    const locked = lock?.get(name) ?? null;
+    if (locked == null) {
+      return null;
+    }
+    for (const next of locked.dependencies) {
+      names.add(next);
+    }
+  }
+  return names;
+}
+
+/**
+ * The local file that changes how the package in `root` is built, or null. Where the lock can't say what it
+ * is built from, any that takes a package from elsewhere may.
+ */
 export function changedBy(root: string): string | null throws VpmError {
   const workspaceRoot = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
   const { layers } = localLayers(root, workspaceRoot, AUTO_LOCAL);
@@ -151,11 +174,19 @@ export function changedBy(root: string): string | null throws VpmError {
   if (own != null) {
     return own.path;
   }
-  const { byName } = new LocalOverrides(layers, workspaceRoot, []);
-  const { dependencies, devDependencies } = manifestAt(root);
-  for (const name of [...dependencies.keys(), ...devDependencies.keys()]) {
-    const over = byName.get(name);
-    if (over != null) {
+  if (layers.length == 0) {
+    return null;
+  }
+  const { name, dependencies, devDependencies } = manifestAt(root);
+  const members =
+    workspaceRoot == null
+      ? [name]
+      : Workspace.load(workspaceRoot).members.map((m: Member): string => m.name);
+  const { byName } = new LocalOverrides(layers, workspaceRoot, members);
+  const direct = [...dependencies.keys(), ...devDependencies.keys()];
+  const names = builtFrom(direct, Lockfile.read(workspaceRoot ?? root));
+  for (const [name, over] of byName) {
+    if (names == null || names.has(name)) {
       return over.file;
     }
   }

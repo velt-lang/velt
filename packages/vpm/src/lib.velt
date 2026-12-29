@@ -70,6 +70,7 @@ export {
   parentOf,
   relative,
 } from "./files/paths";
+export { gitIn } from "./git/run_git";
 export { HttpError } from "./http/http_error";
 export { HttpLimits } from "./http/limits";
 export { HttpResponse, request, RequestOptions } from "./http/request";

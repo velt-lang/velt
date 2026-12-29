@@ -109,7 +109,7 @@ describe("velt dev", () => {
     await dev.until("started");
     local(s, "", "one");
     expect(await dev.until("local")).toContain(
-      `package.local.velt appeared in ${s.dir}: used from the next start`,
+      `package.local.velt appeared in ${s.dir}: looked at from the next start`,
     );
     await dev.until("swapped", BUILD);
     local(s, "app/", "../one");

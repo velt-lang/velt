@@ -311,11 +311,14 @@ export const local: LocalPackage = {
   `dependencies` alone, and changes only what the package or one it uses names. In a workspace the
   members have one resolution, so the file with dependencies is beside `velt.workspace.velt`, and one
   beside a member has the other fields. Only those of the package that is built count.
-- **Not from a folder that others may write to.** Going up from the package, the search ends at the first
-  folder that every user may write to (`/tmp`), or that belongs to somebody who is neither the
-  administrator nor the owner of the package's folder: no file in it or above it is used, and the line on
-  stderr says so of one that lies there. The rights are asked for (`ls -ldn`) only when there is a file.
-  The package's own folder always counts. On Windows no rights are looked at.
+- **Not where other users have a say** (`packages/vpm/src/files/rights.velt`, the one place with this
+  rule). A file isn't used, and the line on stderr says so, when every user may write to it, to a folder
+  above the package on the way to it (`/tmp`) or to the folder its link leads to, or when one of these
+  belongs to somebody who is neither the administrator, the owner of the package's folder nor the user
+  who runs velt. When the package's own folder is open to all, as everything is on some mounted disks, the
+  letters say nothing: the owners decide, and the file must belong to one of the last two. The rights are
+  asked for (`ls -ldn`) only when there is a file. A change of rights alone doesn't make an install out of
+  date: `velt install` looks again. On Windows no rights are looked at.
 - **A path leads to a whole workspace.** Where a file takes `ui` from a folder that is a member of another
   workspace, every member of that one which the package or one it uses names comes from there too. A
   version that isn't one that is asked for is an error. A path also goes before `"workspace"`, wherever
@@ -323,16 +326,17 @@ export const local: LocalPackage = {
 - **The lock** is read and never written while a local file changes something: a version it has holds, and
   another one is an error. `velt.lock.json` stays what it is without the file.
 - **`allowNative`** may be in the file. What `package.velt` allows from a repository is also allowed from
-  the folder a local file has in its place.
+  the folder a local file has in its place; from another repository or an archive it is not.
 - **Who leaves it out:** `--locked`, with a line that says so, and `velt add` and `velt update`, which are
-  about what is committed. `velt publish` refuses where one changes the package. A file that git tracks
-  is refused.
+  about what is committed. `velt publish` refuses where one changes the package or anything the lock has
+  it built from, for several members before the first goes out. A file that git tracks is refused.
 - **What is said.** Each command that builds says in one line on stderr which file changes what
   (`package.local.velt: dependencies.ui, build.cpu`; one above by its full path). A `--release` build
   warns.
 - **`--local <file>`** uses that file alone, `--local none` none (`$VELT_LOCAL` for the compiler).
 - **`velt dev`** holds the files it started with. A change of one is taken in as one of `package.velt`; one
-  that appears later is said, and used from the next start.
+  that appears later is said, and looked at from the next start. The language server takes in every
+  change of one, as of `package.velt`.
 - **`velt manifest --json`** has `local`: the `files`, the `places` where one is looked for, and the merged
   `manifest`. It fetches and writes nothing.
 

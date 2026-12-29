@@ -1,5 +1,5 @@
 //! The `package.local.velt` files of a `velt dev` session: those that are there when it starts hold for
-//! it to the end. One that appears later is said and used from the next start, so that whoever agreed
+//! it to the end. One that appears later is said and looked at from the next start, so that whoever agreed
 //! to what the session builds with isn't given something else. A change of one that holds is taken in
 //! as one of `package.velt` is.
 
@@ -24,10 +24,8 @@ impl LocalFiles {
         let Some(root) = root_of(input).filter(|_| !chosen) else {
             return LocalFiles::default();
         };
-        // As the package manager looks for them (packages/vpm/src/local/local_layer.velt).
-        let places = std::iter::once(root.as_path())
-            .chain((root.ancestors().skip(1)).take_while(|dir| !is_open(dir, &root)))
-            .map(|dir| dir.join(LOCAL_FILE));
+        // Which of these are used is the package manager's to say (packages/vpm/src/files/rights.velt).
+        let places = root.ancestors().map(|dir| dir.join(LOCAL_FILE));
         let (held, empty): (Vec<_>, Vec<_>) = places.partition(|f| f.is_file());
         let names: Vec<String> = (held.iter())
             .map(|f| f.to_string_lossy().replace('\\', "/"))
@@ -55,26 +53,11 @@ impl LocalFiles {
     }
 }
 
-/// Whether another user may write to the folder `dir`, which is above the package at `root`.
-#[cfg(unix)]
-fn is_open(dir: &Path, root: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let owner = std::fs::metadata(root).map(|m| m.uid());
-    std::fs::metadata(dir).map_or(true, |m| {
-        m.mode() & 0o002 != 0 || (m.uid() != 0 && owner.as_ref().ok() != Some(&m.uid()))
-    })
-}
-
-#[cfg(not(unix))]
-fn is_open(_: &Path, _: &Path) -> bool {
-    false
-}
-
 /// What is said of `file`, which appeared.
 pub(super) fn later(file: &Path) -> String {
     let dir = file.parent().unwrap_or(file);
     format!(
-        "{LOCAL_FILE} appeared in {}: used from the next start",
+        "{LOCAL_FILE} appeared in {}: looked at from the next start",
         dir.display()
     )
 }
@@ -103,6 +86,6 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         assert_eq!(files.appeared(), std::slice::from_ref(&file));
         assert!(files.appeared().is_empty());
-        assert!(later(&file).ends_with(": used from the next start"));
+        assert!(later(&file).ends_with(": looked at from the next start"));
     }
 }

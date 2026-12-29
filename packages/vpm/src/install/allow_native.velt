@@ -206,8 +206,9 @@ export function checkNative(
       missing.push(wanted);
       continue;
     }
-    // Allowed from a repository, it is from the directory a local file of this machine has in its place.
-    let allowed = led.has(pkg.name);
+    // Allowed from a repository, it is from the directory a local file of this machine has in its place; from
+    // another repository it isn't.
+    let allowed = pkg.source.kind == "path" && led.has(pkg.name);
     for (const entry of entries) {
       try {
         allowed = allows(entry, pkg.source) || allowed;
