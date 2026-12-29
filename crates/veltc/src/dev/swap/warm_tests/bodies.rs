@@ -289,8 +289,9 @@ function main() {
         1,
     );
     // The type of `g` is the same: any function may throw. The program had no error before.
-    refused(&reloads(src, std::slice::from_ref(&thrown)), "std");
-    // Where it had one, the reload is the program a cold build makes.
+    let out = reloads(src, std::slice::from_ref(&thrown));
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    // Nor is one where it had.
     let h = "function h(n: number): number { if (n > 5) throw new Error(\"h\"); return n; }
 console.log(h(1));
 ";

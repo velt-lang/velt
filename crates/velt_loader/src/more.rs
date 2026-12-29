@@ -321,9 +321,6 @@ pub fn load_more(
         let kept = skeleton(m, true);
         for why in std_index::violations(&m.ast) {
             if opts.refuse_out_of_rule {
-                if std::env::var_os("VELT_DIAG").is_some() {
-                    eprintln!("DIAG refused {} {why}", m.path)
-                }
                 out.refused.push(format!("`{}` {why}", m.path));
                 continue;
             }

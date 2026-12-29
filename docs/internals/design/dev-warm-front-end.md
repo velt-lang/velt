@@ -75,8 +75,10 @@ A save takes the cold front end when:
   where it is a function or a static atomic. The value of a constant that is an object or a call
   others don't read: they call the function that makes it (hot-reload.md "Module state"). Of any other
   constant they hold copies, and are checked again with it ("A. Change detection" below);
-- walking the live code again makes anything new live or demands a std module: the kept check
-  loads no std and checks no std body late;
+- the edit is the first to need a std module that can't be added to a check that has begun (one with a
+  class that extends another, as those of `JSON` and regular expressions have). Any other is loaded for
+  the reload, and what the edited code is the first to reach of std is checked ("The first use of a
+  part of std" below);
 - the edited bodies report any diagnostic (warnings included, which the cold build then shows),
   or the reload needs another round of the throws sets, the sharing retry, or generated code the
   kept check did not generate;
@@ -246,11 +248,29 @@ which makes new room.
 code observes, and one per kind of program-wide fact a body can change, computed from the checked
 HIR by structure and name (never by `TyId`, `DefId` or `Span`, which move when a body changes) and
 compared between versions. After a body edit, `velt dev -v` says whether everything but the
-edited functions and their closures kept its interface. A body edit that makes lazy std check
-more definitions (the first `new Map` in a program) changes the program's reached std, the
-declarations std's bodies assign, implementations and flags; such an edit takes the cold front
-end. Facts sema keeps out of the HIR (which functions return fresh values) are not in the
-summaries.
+edited functions and their closures kept its interface. What a fact says of single definitions is
+kept apart from what it says of the program, so a comparison tells three things: the fact says
+something of definitions only one version has (a type the edit made, a part of std it is the first to
+reach); it says something else of std's definitions or of types without a name, which no code of the
+program declares (a class of std's whose fields newly reached code assigns); or it says something else of
+what the program declares. The last alone sends the save to the cold front end. Facts sema keeps out
+of the HIR (which functions return fresh values) are not in the summaries.
+
+*The first use of a part of std.* An edited body may name, or need, what no code of the program did.
+- *Loading.* The kept check keeps the load's state, and a reload has a loader that goes on from it
+  (`velt_sema::Late`): a std module the edited code demands is loaded and added as in a first check, and
+  so is a global (`std/prelude/global/`) that it is the first to name (velt_loader
+  `globals/in_reload.rs`). What was loaded stays with the kept check; the next reload adds it again
+  without reading a file.
+- *Lowering.* A kept function was lowered by the answers it got: that std has no such function here,
+  that the program doesn't need a hook, that nobody assigns a type's objects. Lowering notes those
+  questions (velt_vir `lower/not_there.rs`), and a splice compares the answers. Where one is another
+  now, or a fact changed that no note covers (implementations, the tables of extra keys), the program is
+  lowered whole; `velt dev --timings` says why.
+- *Numbers.* Lowering makes types of its own, numbered after the program's. A type the edit brings is
+  numbered after those (`kept_numbers.rs`), so the kept ones keep theirs.
+- *Module state.* A module with a module-level `let`, or a constant that is made when the program
+  starts, changes the state every version shares: the save is checked cold, as one that adds a `let`.
 
 **C. A kept checking context** (`velt_sema`, used by the dev host only). The checked `Ctx` is
 consumed and changed by the finishing steps (`crates/velt_sema/src/program.rs`: layouts merged,
@@ -276,7 +296,7 @@ before them.
   `unsafe`, and its one caller says why the vectors are the checked ones. All the `unsafe` (the
   clone's lifetime erased, its drop first, `Send`, `adopt`) is in that one module.
   `borrows_only_what_it_owns` checks that every module the clone reads lies in a buffer the kept
-  check owns. The clone shares no generator and loads no std. A check in which generators
+  check owns. The clone shares no generator. A check in which generators
   ran is kept too, so the first edit after a start is warm; where their code needs a check of its
   own (`needs_rewrite`), the last check is the one kept. A script whose variables `script_locals`
   moved into `main` (another copy of the modules) keeps nothing.

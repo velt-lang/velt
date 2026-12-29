@@ -6,7 +6,7 @@ mod common;
 
 use common::programs::ok_src;
 use velt_sema::hir::Def;
-use velt_sema::interface::{is_closure_of, Change, Summary};
+use velt_sema::interface::{is_closure_of, Change, Summary, MARKS};
 
 /// The changes from the program `before` to the program `after`.
 fn changes(before: &str, after: &str) -> Vec<Change> {
@@ -101,7 +101,7 @@ fn the_error_set_is_part_of_the_interface() {
 }
 
 #[test]
-fn assigning_a_field_in_a_body_changes_the_declarations() {
+fn assigning_a_field_in_a_body_changes_the_marks() {
     let before = "class P { x: i64 = 0; }
                   function f(p: P) { console.log(p.x); }
                   function main() { const p = new P(); f(p); }";
@@ -109,14 +109,14 @@ fn assigning_a_field_in_a_body_changes_the_declarations() {
                  function f(p: P) { p.x = 1; console.log(p.x); }
                  function main() { const p = new P(); f(p); }";
     let found = changes(before, after);
-    assert!(found.contains(&Change::Fact("declarations")), "{found:?}");
+    assert!(found.contains(&Change::Fact(MARKS)), "{found:?}");
 }
 
 #[test]
-fn a_hook_that_starts_writing_changes_the_declarations() {
+fn a_hook_that_starts_writing_changes_the_marks() {
     // `C.toString` starts writing `this`: converting a `C` may write it now (`code_written`), so
     // `show<C>`, which converts its `T` (`runs_code` before and after), loses its param's
-    // read-only mark (#4475). Only the hook's body changed: the declarations carry the change.
+    // read-only mark (#4475). Only the hook's body changed: the types' marks carry the change.
     // `bump` assigns the field in both, so that only the hook's `this` moves.
     let rest = "function show<T>(q: T): number { return `${q}`.length; }
                 function main() { const c = new C(); c.bump(); console.log(show(c)); }";
@@ -128,10 +128,10 @@ fn a_hook_that_starts_writing_changes_the_declarations() {
     };
     let (before, after) = (class(""), class("this.bump(); "));
     let found = changes(&before, &after);
-    assert!(found.contains(&Change::Fact("declarations")), "{found:?}");
+    assert!(found.contains(&Change::Fact(MARKS)), "{found:?}");
     // No other function's summary moves (std's generic ones included): the fact carries it.
     let fns: Vec<_> = (found.iter())
-        .filter(|c| **c != Change::Fact("declarations"))
+        .filter(|c| **c != Change::Fact(MARKS))
         .collect();
     assert_eq!(fns, vec![&changed_fn("C.toString")]);
 }
@@ -186,7 +186,7 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     // too, and is no fact of its own: what can throw is asked with it, and its answers are compared.
     assert_eq!(
         changes(&before, &after),
-        vec![Change::Fact("reached std"), Change::Fact("dynamic members")]
+        vec![Change::Fact("reached std"), Change::Made("dynamic members")]
     );
     let held = |src: &str| ok_src(src).any_held.map(|types| types.len());
     assert!(held(&before) < held(&after));
@@ -390,7 +390,8 @@ fn the_first_any_in_a_body_changes_the_flags() {
     let before = format!("function f() {{ const x = 1; console.log(x); }}\n{main}");
     let after = format!("function f() {{ const x: any = 1; console.log(x); }}\n{main}");
     let found = changes(&before, &after);
-    assert!(found.contains(&Change::Fact("flags")), "{found:?}");
+    // (In what they say of the hooks of std the program needs.)
+    assert!(found.contains(&Change::News("flags")), "{found:?}");
 }
 
 /// A function that returns another object type than before is changed however deep and large the
@@ -483,4 +484,32 @@ fn a_module_named_like_a_leftover_has_its_functions() {
     let both = ["aa", "bb"].map(|f| changed_fn(&format!("part::{{taken out}}::{f}")));
     assert_eq!(changes, both);
     assert!(!changes.iter().any(|c| c.is_in(&["part"])));
+}
+
+/// A type only one version has, and one of std's that newly reached code assigns, say nothing of what the program
+/// declares.
+#[test]
+fn what_only_one_version_has_is_told_apart() {
+    let with = |body: &str| {
+        format!(
+            "class P {{ x: i64 = 0; }}
+             function f(p: P, s: string): i64 {{ {body} return p.x; }}
+             function main() {{ console.log(f(new P(), \"a\")); }}"
+        )
+    };
+    let own = |body: &str| -> Vec<Change> {
+        let found = changes(&with(""), &with(body));
+        assert!(!found.is_empty(), "{body}");
+        let edited = Change::Fn("f".into());
+        (found
+            .into_iter()
+            .filter(|c| !c.is_undeclared() && *c != edited))
+        .collect()
+    };
+    assert_eq!(
+        own("const m = new Map<string, i64>(); m.set(s, 1);"),
+        vec![]
+    );
+    assert_eq!(own("const o = { s, y: 1 }; o.y = 2;"), vec![]);
+    assert_eq!(own("p.x = 1;"), vec![Change::Fact(MARKS)]);
 }

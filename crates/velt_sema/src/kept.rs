@@ -638,10 +638,13 @@ impl KeptCheck {
             crate::timings::record("kept: bodies again", again.elapsed());
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
+            let loads = cx.loads_added.clone();
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
                 let said = last.said.as_ref().unwrap_or(kept_said);
                 if cx.diags.len() != from || kept_literals::said_in(said, &were) {
                     why = Some("something is reported of the edited code".to_string());
+                } else if last.loads != loads {
+                    why = Some("the edited code needs other modules of std".to_string());
                 } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
@@ -652,7 +655,7 @@ impl KeptCheck {
                             crate::timings::finish();
                             cx.loads = None;
                             copies.drop_later(cx);
-                            let next = Version::of(next.clone(), said);
+                            let next = Version::of(next.clone(), loads, said);
                             return Ok((
                                 Reloaded::Literals(edit, said.clone()),
                                 Some(next),
@@ -668,7 +671,7 @@ impl KeptCheck {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
-            let next = next.map(|bodies| Version::of(bodies, &diags));
+            let next = next.map(|bodies| Version::of(bodies, loads, &diags));
             Ok((
                 Reloaded::Program(program, diags),
                 next,

@@ -13,6 +13,8 @@
 //! starts from the kept check, and only an edit of literals, which is put into the finished program, is told them
 //! ([`KeptNumbers`]).
 
+use std::collections::VecDeque;
+
 use rustc_hash::FxHashMap;
 
 use crate::hir::numbers::Numbers;
@@ -127,7 +129,7 @@ fn pair_defs(old: &Program, new: &Program, first: usize) -> (Vec<DefId>, usize) 
     }
     // Several of a name: by what tells them apart, in the order they have.
     if !more.0.is_empty() {
-        let mut was: FxHashMap<u64, std::collections::VecDeque<usize>> = FxHashMap::default();
+        let mut was: FxHashMap<u64, VecDeque<usize>> = FxHashMap::default();
         more.0.sort_unstable();
         more.1.sort_unstable();
         for (i, h) in told_apart(old, &more.0) {
@@ -153,7 +155,7 @@ fn pair_defs(old: &Program, new: &Program, first: usize) -> (Vec<DefId>, usize) 
 /// Finds the numbers of `new`'s types among `old` into `to`, whose definitions are found: how many places there
 /// are then.
 fn pair_types(old: &TyTable, new: &Program, to: &mut NewNumbers) -> Result<usize, String> {
-    let mut free: FxHashMap<&TyKind, std::collections::VecDeque<TyId>> = FxHashMap::default();
+    let mut free: FxHashMap<&TyKind, VecDeque<TyId>> = FxHashMap::default();
     for t in (0..old.len() as u32).map(TyId) {
         free.entry(old.kind(t)).or_default().push_back(t);
     }

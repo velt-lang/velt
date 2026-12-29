@@ -390,7 +390,7 @@ mod tests {
                 defs: vec![],
                 types: types.map(TyId).to_vec(),
             };
-            p.number(&to, (0, 5), &Program::default());
+            p.number(&to, (0, 5), (&Program::default(), &TyTable::default()));
             p.union_shapes.keys().next().cloned().expect("the union")
         };
         assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(2), TyId(4)]);
