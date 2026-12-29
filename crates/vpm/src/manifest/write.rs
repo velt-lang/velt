@@ -169,7 +169,11 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     }
     if let Some(build) = &m.build {
         let cpu = build.cpu.iter().map(|c| format!("cpu: {}", string_lit(c)));
-        fields.push(format!("build: {}", inline_object(cpu)));
+        let wasm = build.wasm.iter().map(|w| {
+            let threads = w.threads.iter().map(|on| format!("threads: {on}"));
+            format!("wasm: {}", inline_object(threads))
+        });
+        fields.push(format!("build: {}", inline_object(cpu.chain(wasm))));
     }
     if let Some(workers) = &m.workers {
         let lists = worker_lists(workers).map(|(key, items)| {
@@ -339,6 +343,13 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         let mut o = Map::new();
         if let Some(cpu) = &build.cpu {
             o.insert("cpu".into(), json!(cpu));
+        }
+        if let Some(wasm) = &build.wasm {
+            let mut w = Map::new();
+            if let Some(threads) = wasm.threads {
+                w.insert("threads".into(), json!(threads));
+            }
+            o.insert("wasm".into(), Value::Object(w));
         }
         out.insert("build".into(), Value::Object(o));
     }

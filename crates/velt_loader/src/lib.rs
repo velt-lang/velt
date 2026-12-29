@@ -82,6 +82,7 @@ mod wanted;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+use velt_common::shown::shown;
 use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::SourceModule;
 use velt_syntax::ast;
@@ -167,7 +168,7 @@ pub fn load_program(
         Some(src) => src.clone(),
         None => loader
             .read(root)
-            .map_err(|e| format!("cannot read `{}`: {e}", root.display()))?,
+            .map_err(|e| format!("cannot read `{}`: {e}", shown(root)))?,
     };
     let dir = root.parent().unwrap_or(Path::new("")).to_path_buf();
     let origin = Origin::Root(dir);
@@ -315,7 +316,7 @@ impl Loader<'_, '_> {
             }
             Err(e) => {
                 self.diags.push(Diagnostic::error(
-                    format!("cannot read prelude `{}`: {e}", file.display()),
+                    format!("cannot read prelude `{}`: {e}", shown(file)),
                     Span::DUMMY,
                 ));
                 None
@@ -472,11 +473,7 @@ impl Loader<'_, '_> {
                     }
                     Err(e) => {
                         let span = Span::new(self.sm.add(file, String::new()), 0, 0);
-                        self.error(
-                            format!("cannot read `{}`: {e}", file.display()),
-                            vec![],
-                            span,
-                        );
+                        self.error(format!("cannot read `{}`: {e}", shown(file)), vec![], span);
                     }
                 }
                 return;
@@ -724,7 +721,10 @@ impl Loader<'_, '_> {
             Ok(s) => s,
             Err(e) => {
                 return self.error(
-                    format!("cannot read module `{spec}` (`{}`): {e}", file.display()),
+                    format!(
+                        "cannot read module `{spec}` (`{}`): {e}",
+                        velt_common::shown::shown(&file)
+                    ),
                     vec![],
                     span,
                 )

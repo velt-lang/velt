@@ -55,6 +55,7 @@ pub(super) use cycles_keys::CycleKey;
 pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
+pub(super) use seed::Names;
 pub use seed::{packages_of, CountedSeed};
 pub(super) use tuples::calls_back;
 

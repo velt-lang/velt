@@ -109,6 +109,15 @@ impl StdLoads {
         self.slots.as_ptr() as usize
     }
 
+    /// The batch that holds module `path`, if one was served.
+    fn known(&self, path: &str) -> Option<usize> {
+        *self.served.lock().ok()?.0.get(path)?
+    }
+
+    fn batch(&self, i: usize) -> &Batch {
+        (self.slots[i].get()).expect("ICE: a std batch used before it was served")
+    }
+
     /// Refuses module `path` after it was served: a std block it adds would change code checked
     /// before it (`collect::vector_extends`). The check stops, as for a refused demand, and the
     /// driver checks again with `path` up front ([`StdLoads::take_late_refused`]).
@@ -232,7 +241,7 @@ impl<'a> Loads<'a> {
     }
 
     fn batch(&self, i: usize) -> &'a Batch {
-        (self.kept.slots[i].get()).expect("ICE: a std batch used before it was served")
+        self.kept.batch(i)
     }
 
     /// [`Batch::needs`] of `batch`, about to be served as the `i`th, `served` the batch of each
@@ -354,19 +363,28 @@ impl<'m> Ctx<'m> {
             );
             return;
         }
-        let Some(loads) = self.loads else {
-            self.std_missed = true;
-            return;
+        let (kept, batch) = match self.loads {
+            Some(loads) => (loads.kept, loads.serve(path)),
+            None => {
+                let of = &self.for_reload;
+                let served = of.served.filter(|_| of.past_bodies);
+                let known = served.and_then(|s| Some((s, s.known(path)?)));
+                let Some((served, batch)) = known else {
+                    self.std_missed = true;
+                    return;
+                };
+                (served, Some(batch))
+            }
         };
-        let Some(batch) = loads.serve(path) else {
+        let Some(batch) = batch else {
             return;
         };
         add_needed(
             self,
             |cx| &mut cx.loads_added,
-            &|i| loads.batch(i).needs.clone(),
+            &|i| kept.batch(i).needs.clone(),
             batch,
-            &|cx, i| cx.add_batch(loads.batch(i)),
+            &|cx, i| cx.add_batch(kept.batch(i)),
         );
     }
 
