@@ -6,6 +6,7 @@
 //! again (another `velt test` in the package running the same harness) starts the old program or
 //! the new one, never a file the linker is still writing.
 
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -28,6 +29,27 @@ pub fn link_executable(
     native: &[velt_link::NativeLink],
     c_libs: &[String],
 ) -> Result<Linked, String> {
+    link_prepared(
+        target,
+        program_objects,
+        exe,
+        strip_debug,
+        native,
+        c_libs,
+        |_| Ok(()),
+    )
+}
+
+/// Finish a deferred object once the whole link line is known, including the C entry point.
+pub(crate) fn link_prepared(
+    target: &str,
+    program_objects: &[PathBuf],
+    exe: &Path,
+    strip_debug: bool,
+    native: &[velt_link::NativeLink],
+    c_libs: &[String],
+    prepare: impl FnOnce(&mut Inputs<'_>) -> Result<(), String>,
+) -> Result<Linked, String> {
     let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
         .first()
@@ -49,7 +71,8 @@ pub fn link_executable(
         strip_debug,
         (native, c_libs),
         &linker,
-    );
+        prepare,
+    )?;
     if std::fs::read_to_string(&stamp_path).ok() == Some(stamp(&key, exe)) {
         return Ok(Linked::UpToDate);
     }
@@ -156,6 +179,58 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| format!("cannot write `{}`: {e}", path.display()))
 }
 
+/// Read each object once for both the stamp and any choice that depends on its symbols.
+pub(crate) struct Inputs<'a> {
+    paths: &'a [PathBuf],
+    hash: DefaultHasher,
+    last: Option<usize>,
+}
+
+impl<'a> Inputs<'a> {
+    pub(crate) fn new(paths: &'a [PathBuf]) -> Self {
+        Self {
+            paths,
+            hash: DefaultHasher::new(),
+            last: None,
+        }
+    }
+
+    /// Record the deferred object's position. Hash its actual contents after it is placed.
+    /// A failed check ends the search for symbols, never the hashing.
+    pub(crate) fn inspect_except(
+        &mut self,
+        deferred: &Path,
+        mut accepts: impl FnMut(&[u8]) -> bool,
+    ) -> bool {
+        let Some(last) = self.paths.iter().position(|p| p == deferred) else {
+            return false;
+        };
+        self.last = Some(last);
+        "deferred".hash(&mut self.hash);
+        last.hash(&mut self.hash);
+        let mut fits = true;
+        for (i, path) in self.paths.iter().enumerate() {
+            if i != last {
+                let bytes = std::fs::read(path).ok();
+                fits = fits && bytes.as_deref().is_some_and(&mut accepts);
+                bytes.hash(&mut self.hash);
+            }
+        }
+        fits
+    }
+
+    fn finish(mut self) -> DefaultHasher {
+        let rest = match self.last {
+            None => self.paths,
+            Some(i) => &self.paths[i..=i],
+        };
+        for path in rest {
+            std::fs::read(path).ok().hash(&mut self.hash);
+        }
+        self.hash
+    }
+}
+
 /// Hash of everything the link reads or is configured by: target, settings, object contents, the
 /// archive and native libraries (path, size,
 /// modification time) and the linker ([`velt_link::linker_identity`]: the bundled lld and kit,
@@ -167,12 +242,12 @@ fn link_key(
     strip_debug: bool,
     (native, c_libs): (&[velt_link::NativeLink], &[String]),
     linker: &str,
-) -> String {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (target, strip_debug).hash(&mut h);
-    for o in objects {
-        std::fs::read(o).ok().hash(&mut h);
-    }
+    prepare: impl FnOnce(&mut Inputs<'_>) -> Result<(), String>,
+) -> Result<String, String> {
+    let mut inputs = Inputs::new(objects);
+    (target, strip_debug).hash(&mut inputs.hash);
+    prepare(&mut inputs)?;
+    let mut h = inputs.finish();
     runtime_lib.hash(&mut h);
     file_stamp(runtime_lib).hash(&mut h);
     for n in native {
@@ -187,7 +262,7 @@ fn link_key(
     }
     c_libs.hash(&mut h);
     linker.hash(&mut h);
-    format!("{:016x}", h.finish())
+    Ok(format!("{:016x}", h.finish()))
 }
 
 /// The stamp file's contents: the link key and the executable it produced (size, modification
@@ -235,7 +310,36 @@ mod tests {
     }
 
     #[test]
+    fn deferred_object_and_every_input_after_a_failed_check_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["first", "last", "next"].map(|p| tmp.path().join(p));
+        for p in &paths {
+            std::fs::write(p, b"one").unwrap();
+        }
+        let key = |deferred: usize| {
+            let mut input = Inputs::new(&paths);
+            assert!(!input.inspect_except(&paths[deferred], |_| false));
+            input.finish().finish()
+        };
+        let old = key(1);
+        assert_ne!(old, key(2));
+        std::fs::write(&paths[2], b"two").unwrap();
+        let next = key(1);
+        assert_ne!(old, next);
+        std::fs::write(&paths[1], b"two").unwrap();
+        assert_ne!(next, key(1));
+    }
+
+    #[test]
     fn key_changes_with_the_inputs() {
+        let link_key = |target,
+                        objects: &[PathBuf],
+                        runtime: &Path,
+                        strip,
+                        libs: (&[velt_link::NativeLink], &[String]),
+                        linker| {
+            super::link_key(target, objects, runtime, strip, libs, linker, |_| Ok(())).unwrap()
+        };
         let tmp = tempfile::tempdir().unwrap();
         let (obj, rt) = (tmp.path().join("a.o"), tmp.path().join("rt.a"));
         std::fs::write(&obj, b"one").unwrap();

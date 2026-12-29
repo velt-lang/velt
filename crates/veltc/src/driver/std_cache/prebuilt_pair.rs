@@ -232,10 +232,8 @@ mod tests {
         put_one(&place, "hook", &from, false, None).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"full");
         put_one(&place, "hook", &from, false, Some(&mut pending)).unwrap();
-        pending
-            .unwrap()
-            .place(&place, std::slice::from_ref(&path), true)
-            .unwrap();
+        let mut inputs = crate::link::Inputs::new(std::slice::from_ref(&path));
+        pending.unwrap().place(&place, &mut inputs, true).unwrap();
         // An unknown alternative always falls back to the full object.
         assert_eq!(std::fs::read(&path).unwrap(), b"full");
     }

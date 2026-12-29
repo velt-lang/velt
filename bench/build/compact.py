@@ -4,12 +4,14 @@
     WORK=<empty> python3 bench/build/compact.py <install>
     WORK=<empty> ICOUNT=<icount> python3 bench/build/compact.py <install> --old <0.6.0>
     WORK=<empty> VELT_GOLDEN=regex python3 bench/build/compact.py <install> --golden <golden test binary>
+    WORK=<empty> python3 bench/build/compact.py <install> --coverage <directory with names.jsonl logs>
 
 For --golden, build the test with cargo test -p veltc --test golden --no-run.
 Both debug links must give the same .out and exit code. The usual golden filters apply.
 The count is user instructions including the CLI and linker. No stats during measurement.
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import random
@@ -19,6 +21,7 @@ import subprocess as sp
 import time
 
 SMALL = Path(__file__).resolve().parent / "programs" / "small"
+ORDER = SMALL.parents[3] / "tests/golden/std/promise_combinators_order.velt"
 SCHED = "lib/hooks/x86_64-unknown-linux-gnu/lang_hooks_sched.o"
 
 
@@ -42,6 +45,7 @@ def objects(root, work):
     total = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
     added = len(plain) - len(full)
     print("package bytes without/with the extra object", total - added, total)
+    assert added <= 900_000, added
     entries = {line.split()[1] for line in path.with_suffix(".manifest").read_text().splitlines()
                if line.startswith("entry ") and line.split()[1].startswith(("velt_hook_", "velt_obj_"))}
     for name, data in [("pads", pads), ("full", full), ("compact", small)]:
@@ -70,6 +74,28 @@ def environment(directory, compact):
     return env
 
 
+def coverage(logs, work):
+    """Names recorded at the linker, one line per invocation. Count a source only once."""
+    offered = definitions(work / "compact.o")
+    paths = {}
+    for log in logs.rglob("names.jsonl"):
+        for line in log.read_text().splitlines():
+            path, kind, needed, libraries, _ = json.loads(line)
+            choices = paths.setdefault(path, [])
+            if kind == "full" and set(libraries) == {"libvelt_support.a"} and set(needed) <= offered:
+                kind = "compact"
+            choices.append(kind)
+    assert paths, "no link inputs found"
+    totals = {}
+    for path, choices in sorted(paths.items()):
+        choice = choices[0] if len(set(choices)) == 1 else "mixed"
+        if path.startswith("clock/"):
+            print(path, choice)
+        else:
+            totals[choice] = totals.get(choice, 0) + 1
+    print("goldens by executor", totals)
+
+
 def build(root, env, directory, source, count=False, check=False):
     src = directory / "main.velt"
     src.write_text(source)
@@ -93,11 +119,13 @@ def build(root, env, directory, source, count=False, check=False):
     return wall, *stages
 
 
-def check_choice(root, directory, full, small):
-    regex = (SMALL / "regex.velt").read_text()
-    edited = regex + "\nconsole.log(Date.now() > 0);\n"
-    for compact, program, expected in [(False, regex, full), (True, regex, small),
-                                       (True, edited, full), (True, regex, small)]:
+def check_choice(root, directory, full, small, path):
+    original = path.read_text()
+    edited = original + "\nconsole.log(Date.now() > 0);\n"
+    cases = [(False, original, full), (True, original, small)]
+    if path != ORDER:
+        cases.extend([(True, edited, full), (True, original, small)])
+    for compact, program, expected in cases:
         env = environment(directory, compact)
         build(root, env, directory, program, check=True)
         placed = [obj.read_bytes() for obj in directory.glob("example.std/hook*.o")]
@@ -126,12 +154,13 @@ def check_cached_calls(root, directory, full):
 
 
 def measure(sides):
-    for name in ("regex", "read_file", "hello"):
-        src = (SMALL / (name + ".velt")).read_text()
+    for name in ("regex", "read_file", "order", "hello"):
+        src = (ORDER if name == "order" else SMALL / (name + ".velt")).read_text()
+        at = src.rfind("\nconsole.log(") + 1 or src.index("console.log(")
         rows = {side: [] for side in sides}
         counts = {side: [] for side in sides}
         for i in range(-2, 15):
-            edit = src + f'\nconsole.log("edit {i + 2:03}");\n'
+            edit = src[:at] + f'console.log("edit {i + 2:03}"); ' + src[at:]
             for side in random.sample(list(sides), len(sides)):
                 row = build(*sides[side], edit)
                 if i >= 0:
@@ -150,11 +179,15 @@ def main():
     parser.add_argument("install", type=Path)
     parser.add_argument("--old", type=Path)
     parser.add_argument("--golden", type=Path)
+    parser.add_argument("--coverage", type=Path)
     args = parser.parse_args()
     work = Path(os.environ["WORK"]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     root = args.install.resolve()
     full, small = objects(root, work)
+    if args.coverage:
+        coverage(args.coverage, work)
+        return
     sides = {}
     packages = {"compact": root, "full": root}
     if args.old:
@@ -168,7 +201,8 @@ def main():
         sides[name] = package, env, directory
     # Both directions: warm with =0, consume with =1, and vice versa.
     for side in ("full", "compact"):
-        check_choice(root, work / side, full, small)
+        for path in (SMALL / "regex.velt", SMALL / "read_file.velt", ORDER):
+            check_choice(root, work / side, full, small, path)
         check_cached_calls(root, work / side, full)
     if args.old:
         measure(sides)

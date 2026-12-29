@@ -1,5 +1,5 @@
-//! A smaller alternative to the plain executor object. Programs using strings, output and
-//! errors often need its ordinary entries but none of its task hooks. Even with section
+//! A smaller alternative to the plain executor object. Programs using strings, file reads
+//! and promises often need only a small part of the executor. Even with section
 //! garbage collection the linker reads the whole symbol table and thousands of sections.
 //!
 //! Only packaging makes the alternative. The plain member of the executor pair then holds
@@ -8,9 +8,9 @@
 
 use std::collections::HashSet;
 
+use crate::link::Inputs;
 use object::{Object, ObjectSymbol};
-use std::path::PathBuf;
-use velt_common::std_hooks::prebuilt;
+use velt_common::std_hooks::{hook_index, prebuilt, HOOKS};
 use velt_vir::vir::{Linkage, Program};
 use velt_vir::ENTRY_PREFIX;
 
@@ -30,28 +30,95 @@ pub(super) fn defer(opts: &crate::driver::BuildOptions, target: &str, catches: b
         && !crate::driver::vir_key::wanted()
 }
 
-/// Group by source module. Which of its functions qualify as entries stays with
-/// `prebuilt_entries`. A module missing here only costs a build the larger object.
-fn ordinary(module: &str) -> bool {
-    module.starts_with("std/lang/string/")
-        || matches!(
-            module,
-            "std/lang/intrinsics/bits"
-                | "std/prelude/string"
-                | "std/lang/hooks/drop_queue"
-                | "std/lang/hooks/error"
-                | "std/lang/hooks/exit"
-                | "std/lang/hooks/heap"
-                | "std/lang/hooks/inspect"
-                | "std/lang/hooks/inspect_cycles"
-                | "std/lang/hooks/number_text"
-                | "std/lang/hooks/process"
-                | "std/lang/hooks/stdout"
-                | "std/lang/hooks/str_key"
-                | "std/lang/hooks/thrown_at"
-                | "std/lang/hooks/uncaught"
-        )
-}
+/// Keep module groups for ordinary entries and the scheduler operations for
+/// starting, awaiting and finishing tasks. An omitted root only costs the full link.
+/// The object itself supplies the actual list of definitions after optimization.
+const MODULES: &[&str] = &[
+    "std/fs/path_arg",
+    "std/fs/whole/ready",
+    "std/lang/array/range",
+    "std/lang/hooks/array",
+    "std/lang/hooks/drop_queue",
+    "std/lang/hooks/error",
+    "std/lang/hooks/exit",
+    "std/lang/hooks/futex_linux",
+    "std/lang/hooks/heap",
+    "std/lang/hooks/inspect",
+    "std/lang/hooks/inspect_cycles",
+    "std/lang/hooks/mem_raw",
+    "std/lang/hooks/number_float",
+    "std/lang/hooks/number_text",
+    "std/lang/hooks/process",
+    "std/lang/hooks/rw_self",
+    "std/lang/hooks/sched_blocking",
+    "std/lang/hooks/sched_debug",
+    "std/lang/hooks/sched_end",
+    "std/lang/hooks/sched_io_wait",
+    "std/lang/hooks/sched_mem",
+    "std/lang/hooks/sched_task",
+    "std/lang/hooks/stdout",
+    "std/lang/hooks/str_key",
+    "std/lang/hooks/thread_name",
+    "std/lang/hooks/thread_posix",
+    "std/lang/hooks/thrown_at",
+    "std/lang/hooks/transfer",
+    "std/lang/hooks/uncaught",
+    "std/lang/intrinsics/bits",
+    "std/lang/number/integer",
+    "std/lang/string/buffer_alloc",
+    "std/lang/string/builder_push",
+    "std/lang/string/code_units",
+    "std/lang/string/concat",
+    "std/lang/string/half_pos",
+    "std/lang/string/needle_scan",
+    "std/lang/string/positions",
+    "std/lang/string/search",
+    "std/lang/string/split",
+    "std/lang/string/text_parts",
+    "std/prelude/string",
+    "std/sync/hand_off",
+    "std/sync/hand_off_waker",
+    "std/sync/output",
+];
+
+const TASKS: &[usize] = &[
+    hook_index::program_thread,
+    hook_index::sched_all,
+    hook_index::sched_all_tick,
+    hook_index::sched_await_ready,
+    hook_index::sched_await_tick,
+    hook_index::sched_block_on,
+    hook_index::sched_box,
+    hook_index::sched_box_handled,
+    hook_index::sched_converts,
+    hook_index::sched_detach,
+    hook_index::sched_exit,
+    hook_index::sched_finish,
+    hook_index::sched_fut_alias,
+    hook_index::sched_given_back,
+    hook_index::sched_handled,
+    hook_index::sched_latch_free,
+    hook_index::sched_latch_new,
+    hook_index::sched_latch_open,
+    hook_index::sched_latch_wait,
+    hook_index::sched_microtask,
+    hook_index::sched_module_block,
+    hook_index::sched_module_ready,
+    hook_index::sched_module_state,
+    hook_index::sched_quiet,
+    hook_index::sched_race,
+    hook_index::sched_share,
+    hook_index::sched_sleep,
+    hook_index::sched_spawn,
+    hook_index::sched_start,
+    hook_index::sched_task_id,
+    hook_index::sched_tla_at,
+    hook_index::sched_transfer,
+    hook_index::sched_wrapped,
+    hook_index::sched_yield,
+    hook_index::sched_yield_drop,
+    hook_index::sched_yield_ready,
+];
 
 /// The same checked, optimized program. Keep the bodies, including everything the remaining
 /// entries call or take the address of. LLVM drops what nothing can reach.
@@ -60,13 +127,16 @@ pub(super) fn compile(
     opts: &velt_codegen_cl::CodegenOptions,
     full: &[u8],
 ) -> Result<Vec<u8>, String> {
-    let modules: Vec<_> = prebuilt::ENTRY_MODULES
+    let hooks: HashSet<_> = TASKS.iter().map(|&i| prebuilt::symbol(&HOOKS[i])).collect();
+    let modules: Vec<_> = MODULES
         .iter()
-        .filter(|m| ordinary(m))
         .map(|m| format!("{ENTRY_PREFIX}{}N", velt_vir::mangle::mangle(m)))
         .collect();
     for f in &mut plain.funcs {
-        if f.linkage == Linkage::Export && !modules.iter().any(|m| f.symbol.starts_with(m)) {
+        if f.linkage == Linkage::Export
+            && !hooks.contains(&f.symbol)
+            && !modules.iter().any(|m| f.symbol.starts_with(m))
+        {
             f.linkage = Linkage::Internal;
         }
     }
@@ -102,17 +172,16 @@ impl Pending {
     pub(in crate::driver) fn place(
         self,
         place: &super::Place,
-        objects: &[PathBuf],
+        inputs: &mut Inputs<'_>,
         plain: bool,
     ) -> Result<(), String> {
         let (full, alternative) = split(&self.file)
             .and_then(|(choices, _)| split(choices))
             .ok_or("incomplete executor object")?;
         let path = place.dir.join(format!("{}.{}", self.name, place.ext));
-        let others = objects.iter().filter(|o| **o != path);
         let start = std::time::Instant::now();
         let compact = split(alternative)
-            .filter(|(other, small)| plain && fits(other, small, others).unwrap_or(false))
+            .filter(|(other, small)| plain && fits(other, small, inputs, &path).unwrap_or(false))
             .map(|(_, small)| small);
         if super::stats() {
             let which = if compact.is_some() { "compact" } else { "full" };
@@ -126,16 +195,16 @@ impl Pending {
 /// Each object carries its own index: ELF's symbol and string tables. Check all
 /// undefined names, even weak references and ones in sections the linker may drop.
 /// Unknown objects, extra native libraries and unreadable tables take the full version.
-fn fits<'a>(
+fn fits(
     other: &[u8],
     small: &[u8],
-    objects: impl Iterator<Item = &'a PathBuf>,
+    inputs: &mut Inputs<'_>,
+    path: &std::path::Path,
 ) -> Option<bool> {
     let missing: HashSet<_> = other.split(|b| *b == 0).collect();
     let kept = exports(small)?;
-    for path in objects {
-        let data = std::fs::read(path).ok()?;
-        let file = elf(&data)?;
+    let accepts = |data: &[u8]| {
+        let file = elf(data)?;
         for symbol in file.symbols().filter(|s| s.is_undefined()) {
             let name = symbol.name_bytes().ok()?;
             let absent = if name.starts_with(ENTRY_PREFIX.as_bytes()) {
@@ -147,8 +216,9 @@ fn fits<'a>(
                 return Some(false);
             }
         }
-    }
-    Some(true)
+        Some(true)
+    };
+    Some(inputs.inspect_except(path, |data| accepts(data).unwrap_or(false)))
 }
 
 fn elf(bytes: &[u8]) -> Option<object::read::elf::ElfFile64<'_>> {
@@ -202,7 +272,7 @@ mod tests {
     #[test]
     fn cached_objects_can_need_entries_absent_from_the_program() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths = [tmp.path().join("app.o"), tmp.path().join("cached.o")];
+        let paths = ["app.o", "cached.o", "executor.o"].map(|p| tmp.path().join(p));
         let entry = "velt_obj_digits4";
         let mut names = vec![entry, "velt_obj_text", "weak_unwind"];
         let hooks: Vec<_> = prebuilt::of_object(prebuilt::EXECUTOR, false, false)
@@ -213,7 +283,7 @@ mod tests {
         let full = object(true, &names);
         let small = object(true, &["velt_obj_text"]);
         let other = other_exports(&full, &small).unwrap();
-        let fits = || fits(&other, &small, paths.iter()).unwrap_or(false);
+        let fits = || fits(&other, &small, &mut Inputs::new(&paths), &paths[2]).unwrap_or(false);
         std::fs::write(&paths[0], object(false, &["velt_obj_text"])).unwrap();
         assert!(!fits());
         std::fs::write(&paths[1], b"not ELF").unwrap();
