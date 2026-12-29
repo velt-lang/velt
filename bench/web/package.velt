@@ -9,7 +9,7 @@ export const pkg: Package = {
     "http-server": { path: "../../packages/http-server" },
     "velt/db/postgres": {
       git: "https://github.com/velt-lang/db",
-      rev: "0bc367173d2a0242602618732e556b113332d5b4",
+      rev: "710933472143c66cc68c2bcd1980f057b9cc6ea5",
       path: "packages/postgres",
     },
   },
