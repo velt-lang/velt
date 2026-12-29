@@ -1,6 +1,7 @@
 // velt/net/http (internal): `H2Options`, the limits an HTTP/2 connection serves with, and their
 // defaults.
 
+import { ConnectionLimit } from "../connection_limit";
 import { TcpStream } from "velt/net";
 import { AbortSignal } from "velt/task";
 import { HttpRequest } from "../request";
@@ -38,14 +39,15 @@ export type H2Options = {
 /// code takes it as a type parameter, so a program whose servers all say `http2: false`, which use
 /// `NoHttp2` alone, builds none of HTTP/2 (`serveHttp`'s variants, serve.velt).
 export interface Http2 {
-  /// Serves `conn` as HTTP/2 with the limits `opts` until it ends (`serveH2`).
+  /// Serves `conn` as HTTP/2 with the limits `opts` until it ends. True for a socket handed over to linger.
   serve(
     conn: TcpStream,
     initial: u8[],
     opts: H2Options,
     stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
     handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
-  ): Promise<void>;
+  ): Promise<bool>;
 }
 
 /// No HTTP/2: never asked to serve, as such a server has no HTTP/2 limits.
@@ -55,9 +57,11 @@ export class NoHttp2 implements Http2 {
     initial: u8[],
     opts: H2Options,
     stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
     handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<bool> {
     conn.close();
+    return false;
   }
 }
 
