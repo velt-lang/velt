@@ -162,3 +162,16 @@ fn decorators_are_visited() {
     let want: Vec<&str> = "a b c d e g h i j k l".split(' ').collect();
     assert_eq!(names, want);
 }
+
+#[test]
+fn visits_the_defaults_of_type_parameters_and_the_type_arguments_of_elements() {
+    let seen = walk(
+        "type Pair<T, U = First> = [T, U];\n\
+         function f<V = Second>(): void {}\n\
+         const e = <List<Third>><Row<Fourth> /></List>;\n",
+    );
+    for name in ["First", "Second", "Third", "Fourth"] {
+        let times = seen.types.iter().filter(|t| *t == name).count();
+        assert_eq!(times, 1, "{name} in {:?}", seen.types);
+    }
+}
