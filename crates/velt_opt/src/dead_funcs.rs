@@ -152,7 +152,7 @@ mod tests {
         }
         let mut p = pb.finish();
         p.funcs[1].pack();
-        run(&mut p);
+        remove(&mut p, vec![false, true]);
     }
 
     #[test]
