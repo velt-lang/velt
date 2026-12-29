@@ -1,0 +1,37 @@
+== readFile trimmed mean (median) ['old', 'guided']
+  parse                                 41.2 (40.6)    79.7 (79.7)   +38.5
+  sema                                  71.3 (71.6)   105.9 (106.0)   +34.6
+  lower                                  4.2 (3.9)    30.2 (29.4)   +26.0
+  verify                                 0.3 (0.3)     0.7 (0.7)   +0.4
+  optimize                               0.5 (0.5)     0.3 (0.4)   -0.2
+  codegen                                7.0 (6.4)     1.7 (1.7)   -5.3
+  link                                  11.2 (11.2)    19.1 (19.0)   +7.9
+    s check                             70.5 (70.8)   104.4 (104.4)   +34.0
+    s round: first                      63.4 (63.6)    60.9 (61.1)   -2.5
+    s ownership_passes                  28.7 (28.8)    18.5 (18.5)   -10.2
+    s body::check_bodies                25.0 (25.0)     0.0 (0.0)   -25.0
+    s ownership::infer_modes             6.8 (6.8)     0.0 (0.0)   -6.8
+    s collect::collect                   6.2 (6.1)     0.0 (0.0)   -6.2
+    s source rewrites                    5.8 (5.8)     8.4 (8.2)   +2.6
+    s ownership::check_locked            4.8 (4.8)     0.0 (0.0)   -4.8
+    s moves::check_all                   3.6 (3.6)     1.0 (1.1)   -2.6
+    s ownership::validate_moves          2.0 (2.0)     0.0 (0.0)   -2.0
+    s ownership::infer_local_async       2.1 (2.1)     6.2 (6.2)   +4.1
+    s record_keys::check_instantiations     2.0 (2.0)     1.4 (1.4)   -0.5
+    s module_state::check_locked_access     1.5 (1.5)     1.8 (1.8)   +0.3
+    s ownership::check_exclusive         1.4 (1.4)     2.9 (2.9)   +1.5
+    s json::check_json_types             1.3 (1.3)     0.0 (0.0)   -1.3
+    s weak_threads::check                1.1 (1.1)     1.2 (1.2)   +0.1
+    s check outside its round            7.0 (7.0)    43.5 (43.4)   +36.5
+  WALL plain                           155.3 (157.4)   286.7 (286.4)   +131.4
+  WALL -v                              149.2 (149.2)   289.9 (290.0)   +140.7
+  velt --version                         3.9 (3.8)     6.6 (6.5)   +2.7
+  total printed                        136.1 (136.5)   251.7 (251.5)   +115.6
+  outside total                         13.2 (12.8)    37.3 (38.5)   +24.0
+  function keys                          0.0 (0.0)     0.4 (0.4)   +0.4
+  compile                                0.0 (0.0)    11.9 (11.8)   +11.9
+    s units: app                         0.0 (0.0)    36.0 (36.3)   +36.0
+    s bodies: std                        0.0 (0.0)     6.5 (6.5)   +6.5
+    s bodies: program                    0.0 (0.0)     4.1 (4.1)   +4.1
+    s rewrite: asserted_targets          0.0 (0.0)     2.8 (2.7)   +2.8
+    s struct_tuples::check_instantiations     0.0 (0.0)     1.7 (1.7)   +1.7

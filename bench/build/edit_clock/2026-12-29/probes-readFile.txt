@@ -1,0 +1,21 @@
+no such function (inlined): ['velt_sema::analysis::analyze', 'velt_sema::anon::concrete_shapes', 'velt_sema::body::lazy_std::walk_throws', 'velt_sema::extra_keys::program_types', 'velt_sema::gpu::fill', 'velt_sema::module_state::build', 'velt_sema::ownership::kept_closures', 'velt_sema::ownership::kept_closures::kept_closures', 'velt_sema::units::disk::load']
+    0.0 ..  203.7   203.7 ms  x1  (whole build)
+    0.0 ..    4.3     0.5 ms  x4  velt_sema::units::std_facts::read
+    3.9 ..  112.6   108.9 ms  x1  velt_sema::whole_check::check_on_current_thread
+    3.9 ..  112.6   108.8 ms  x1  velt_sema::whole_check::check_renaming
+    8.0 ..    8.9     0.8 ms  x1  velt_sema::overloads::rewrite
+   13.2 ..   13.2     0.0 ms  x1  velt_sema::units::disk::path
+   13.3 ..   13.3     0.0 ms  x1  velt_sema::units::disk::bytes::open
+   24.9 ..   84.2    58.9 ms  x1  velt_sema::rounds::run_from
+   28.9 ..   67.6     5.5 ms  x2  velt_sema::throws::groups::build
+   36.3 ..  100.0     7.9 ms  x14  velt_sema::body::lazy_std::live::walk_set
+   79.5 ..   81.8     2.0 ms  x1  velt_sema::module_state::order
+   84.2 ..  112.5    26.6 ms  x1  velt_sema::program::build_checked
+   84.2 ..  112.5    26.6 ms  x1  velt_sema::program::build
+   84.6 ..   93.4     8.9 ms  x1  velt_sema::finalize::build_defs
+   93.5 ..  101.7     0.0 ms  x2  velt_sema::finalize::build_late_adts
+   93.5 ..   93.5     0.0 ms  x1  velt_sema::layout_merge::merge
+   93.5 ..   99.7     4.4 ms  x1  velt_sema::readonly::erase
+  100.4 ..  100.4     0.0 ms  x1  velt_sema::any::dyn_members
+  100.6 ..  100.6     0.0 ms  x1  velt_sema::extra_keys::extended
+  104.7 ..  109.1     1.9 ms  x3288  velt_sema::ownership::kept_closures::reaching
