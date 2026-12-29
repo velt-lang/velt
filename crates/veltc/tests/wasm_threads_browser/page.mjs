@@ -24,7 +24,7 @@ try {
   end = `exit ${await runVelt(fetch("program.wasm"), {
     workers: run.workers,
     host: new URL("./host.mjs", import.meta.url),
-    data: { asked: run.asked },
+    data: { asked: run.asked, noWait: run.page === "no-wait" },
     write: (stream, bytes) => {
       const said = decoders[stream - 1].decode(bytes, { stream: true });
       if (stream === 1) text += said;
@@ -39,7 +39,7 @@ text += line;
 // A stack that is out: the program's own check stops it, or the engine's limit on nested calls, whose
 // place each engine chooses. One end for both.
 const TRAP = "wasm trap: the stack ran out: calls too deep, or locals too large\n";
-if ((end === "exit 134" && text.endsWith(TRAP)) || /call stack size|too much recursion/.test(end)) {
+if ((end === "exit 134" && text.endsWith(TRAP)) || /^(RangeError: Maximum call stack size exceeded|InternalError: too much recursion)/.test(end)) {
   end = "the stack ran out";
   if (text.endsWith(TRAP)) text = text.slice(0, -TRAP.length);
 }

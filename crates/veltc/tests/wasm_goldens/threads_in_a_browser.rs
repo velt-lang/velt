@@ -86,6 +86,14 @@ fn programs_of_several_threads_run_in_a_browser() {
         missing_tool::missing_tool("a browser (VELT_BROWSER, see scripts/fetch-chrome.sh)");
         return;
     }
+    if let Some(dir) = &page {
+        let empty = std::fs::read_dir(dir).map_or(true, |mut files| files.next().is_none());
+        assert!(
+            empty,
+            "VELT_BROWSER_PAGE: {} has files already",
+            dir.display()
+        );
+    }
     let mut runs = Runs::default();
     let ran_on = |n: usize| {
         let on: Vec<String> = (0..n).map(|i| i.to_string()).collect();
@@ -129,6 +137,12 @@ fn programs_of_several_threads_run_in_a_browser() {
     });
     runs.add("atomic", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
         alone("this browser has no Atomics.waitAsync")
+    });
+    // One that waits for the host again and again on worker 0, which sleeps without it there.
+    runs.add("host_stays", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
+        "console: velt: the program runs on one thread: this browser has no Atomics.waitAsync\n\
+         500 200 0\n"
+            .into()
     });
     // Memory one thread adds and another uses at once.
     runs.std = Some(std_with("grow_probe", "adds, uses"));

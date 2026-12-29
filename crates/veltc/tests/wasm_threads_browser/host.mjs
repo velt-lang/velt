@@ -1,6 +1,8 @@
 // Host functions of worker 0 in a browser, for the programs of tests/wasm_threads and pictures.velt.
 // A worker draws when `requestAnimationFrame` calls it, once for each picture of the screen.
-export default ({ asked }) => {
+export default ({ asked, noWait }) => {
+  // This worker's own, before the program's first turn: page.mjs takes the page's.
+  if (noWait) delete Atomics.waitAsync;
   let drawn = 0;
   let last = 0;
   let longest = 0;
