@@ -10,6 +10,16 @@ import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot, workspaceListing } from "./find";
 import { Workspace } from "./workspace";
 
+/** Whether `manifest` leaves a dependency to the workspace. */
+export function usesWorkspace(manifest: Manifest): bool {
+  return [...manifest.dependencies.values()].some(isWorkspace);
+}
+
+/** Whether `dir` is `top` or below it. */
+function isBelow(dir: string, top: string): bool {
+  return dir == top || dir.startsWith(`${top}/`);
+}
+
 /**
  * Reads the manifests of path packages, each `"workspace"` in one replaced by what the package's own
  * workspace says. The compiler without a package manager reads them by the same rule
@@ -26,16 +36,19 @@ export class MemberManifests {
   /**
    * The manifest of the package in `dir`, for a build of `rootDir`. Its workspace is read only when the
    * manifest needs it: a package that says all itself doesn't depend on its neighbours being in order.
+   * A workspace outside the directory `within`, a repository's checkout, says nothing.
    */
-  at(dir: string, rootDir: string): Manifest throws VpmError {
+  at(dir: string, rootDir: string, within: string | null = null): Manifest throws VpmError {
     const manifest = manifestAt(dir);
-    if (![...manifest.dependencies.values()].some(isWorkspace)) {
+    if (!usesWorkspace(manifest)) {
       return manifest;
     }
     // A link (npm's `node_modules/x`) is no member; what it leads to may be.
     const own = manifestBase(dir, rootDir);
     const root = findWorkspaceRoot(own);
-    if (root == null || workspaceListing(own) == null) {
+    if (
+      root == null || (within != null && !isBelow(root, within)) || workspaceListing(own) == null
+    ) {
       return manifest;
     }
     const workspace = this.#workspaces.get(root) ?? Workspace.load(root);

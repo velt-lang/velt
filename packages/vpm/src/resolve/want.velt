@@ -12,11 +12,17 @@ import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
 import { ResolvedPackage, Source } from "./resolution";
 
+/**
+ * A git dependency. `whole`: a package of the same repository found it through their workspace, so it
+ * comes from the checkout of the whole commit that one is in.
+ */
+export type GitWant = { kind: "git"; spec: GitSpec; req: Requirement | null; whole: bool };
+
 /** What is asked for: a source, and the versions accepted of it (null for any). */
 export type Want =
   | { kind: "registry"; req: Requirement }
   | { kind: "path"; dir: string; req: Requirement | null }
-  | { kind: "git"; spec: GitSpec; req: Requirement | null }
+  | GitWant
   | { kind: "url"; spec: UrlSpec; req: Requirement | null };
 
 /** A named `Want`. */
@@ -58,7 +64,7 @@ function wantOf(
   const req = text == null ? null : parseRequirement(text);
   const git = GitSpec.of(dep);
   if (git != null) {
-    return { kind: "git", spec: git, req };
+    return { kind: "git", spec: git, req, whole: false };
   }
   const url = UrlSpec.of(dep);
   if (url != null) {

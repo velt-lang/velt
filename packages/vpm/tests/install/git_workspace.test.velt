@@ -1,0 +1,271 @@
+// Git dependencies that are members of a workspace in their own repository: neighbours and requirements
+// come from the workspace's file at the same commit, in one checkout.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { readDirSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
+import { LockedPackage } from "../../src/lock/locked_package";
+import { manifestOf, Upstream, write } from "../git/_upstream";
+import { manifest, put } from "../registry/_packages";
+import { LOCKED, PLAIN, UPDATE, World } from "./_world";
+
+const NATIVE = `native: { c: { low: { sources: ["native/low.c"], unchecked: true } } },`;
+
+/** A repository with the members `ui`, `mid` and `low`, which has C: each uses the next. */
+class Repo extends World {
+  readonly up: Upstream;
+
+  constructor() {
+    super();
+    this.up = new Upstream();
+    this.file(`members: ["packages/*"], dependencies: { util: "1" }`);
+    this.up.write("packages/ui/package.velt", manifestOf("ui", `mid: "workspace"`));
+    this.up.write(
+      "packages/mid/package.velt",
+      manifestOf("mid", `low: "workspace", util: "workspace"`),
+    );
+    this.low(1);
+  }
+
+  static async make(): Promise<Repo> {
+    const r = new Repo();
+    await r.publish("util", "1.0.0");
+    await r.publish("util", "2.0.0");
+    return r;
+  }
+
+  file(fields: string): void {
+    this.up.write(WORKSPACE_FILE, `export const workspace: Workspace = { ${fields} };\n`);
+  }
+
+  low(answer: i32): void {
+    this.up.write("packages/low/package.velt", manifest("low", "0.1.0", NATIVE));
+    this.up.write("packages/low/native/low.c", `int low(void) { return ${answer}; }\n`);
+  }
+
+  /** The app depends on `ui` of the repository, as `more` says. */
+  uses(more: string = `, path: "packages/ui"`): void {
+    this.depends(
+      `ui: { git: "${this.up.url}"${more} }`,
+      `allowNative: [{ name: "low", git: "${this.up.url}" }]`,
+    );
+  }
+
+  /** The source of each package in the app's lock, without the repository's address. */
+  sources(): string[] {
+    return this.lock.packages.map(
+      (p: LockedPackage): string => `${p.name} ${p.source.replace(`git+${this.up.url}`, "")}`,
+    );
+  }
+
+  /** The names in the cache's directory of the repository that are checkouts of whole commits. */
+  whole(): string[] {
+    const repositories = join(this.loc.cache, "git");
+    const names: string[] = [];
+    for (const repository of readDirSync(repositories)) {
+      names.push(...readDirSync(join(repositories, repository)));
+    }
+    return names.filter((n: string): bool => n.length == 40);
+  }
+}
+
+function rootOf(installed: Installed, name: string): string {
+  return installed.packages.find((p: GraphPackage): bool => p.name == name)?.root ?? "";
+}
+
+describe("a git dependency that is a member of its repository's workspace", () => {
+  it("takes its neighbours from one checkout of the same commit, and locks each", async () => {
+    const r = await Repo.make();
+    const commit = r.up.commit("one");
+    r.uses();
+    const installed = await r.install();
+    const locked = [
+      `low ?rev=${commit}&path=packages/low#${commit}`,
+      `mid ?rev=${commit}&path=packages/mid#${commit}`,
+      `ui ?path=packages/ui#${commit}`,
+      "util registry",
+    ];
+    expect(r.sources()).toEqual(locked);
+    // What the workspace requires, not the newest.
+    expect(r.locked("util")).toBe("1.0.0");
+    expect(r.whole()).toEqual([commit]);
+    expect(installed.notes[0]).toBe(
+      `the whole commit ${commit.slice(0, 12)} of ${r.up.url} was fetched: \`ui\` uses other packages of its workspace`,
+    );
+    expect((await r.install()).notes).toEqual([]);
+    const checkout = rootOf(installed, "ui").replace("/packages/ui", "");
+    expect(checkout).toContain(commit);
+    expect(rootOf(installed, "mid")).toBe(`${checkout}/packages/mid`);
+    expect(rootOf(installed, "low")).toBe(`${checkout}/packages/low`);
+    expect(installed.trees.filter((t): bool => t.kind == "tree").length).toBe(1);
+
+    // From the lock, also on a machine that has nothing yet.
+    rmSync(r.loc.cache, { recursive: true });
+    const again = await r.install(LOCKED);
+    expect(again.lockChanged).toBe(false);
+    expect(rootOf(again, "low")).toBe(`${checkout}/packages/low`);
+    expect(r.sources()).toEqual(locked);
+  });
+
+  it("moves with its neighbours to a new commit, only when updated", async () => {
+    const r = await Repo.make();
+    const first = r.up.commit("one");
+    r.uses(`, branch: "main", path: "packages/ui"`);
+    await r.install();
+    r.low(2);
+    r.file(`members: ["packages/*"], dependencies: { util: "2" }`);
+    const second = r.up.commit("two");
+    await r.install();
+    expect(r.sources()[0]).toBe(`low ?rev=${first}&path=packages/low#${first}`);
+    await r.install(UPDATE);
+    expect(r.sources()).toEqual([
+      `low ?rev=${second}&path=packages/low#${second}`,
+      `mid ?rev=${second}&path=packages/mid#${second}`,
+      `ui ?branch=main&path=packages/ui#${second}`,
+      "util registry",
+    ]);
+    expect(r.locked("util")).toBe("2.0.0");
+  });
+
+  /** The app with `ui`, and with `card`, which the repository has too, by the reference `ref`. */
+  function both(r: Repo, ref: string, ui: string = `branch: "main"`): void {
+    r.depends(
+      `ui: { git: "${r.up.url}", ${ui}, path: "packages/ui" }, card: { git: "${r.up.url}", ${ref}, path: "packages/card" }`,
+      `allowNative: [{ name: "low", git: "${r.up.url}" }]`,
+    );
+  }
+
+  it("shares its commit with a member that is added later", async () => {
+    const r = await Repo.make();
+    r.up.write("packages/card/package.velt", manifestOf("card", `low: "workspace"`));
+    const first = r.up.commit("one");
+    r.uses(`, branch: "main", path: "packages/ui"`);
+    await r.install();
+    r.low(2);
+    const second = r.up.commit("two");
+    both(r, `branch: "main"`);
+    await r.install();
+    expect(r.sources()[0]).toBe(`card ?branch=main&path=packages/card#${first}`);
+    expect(r.sources()[1]).toBe(`low ?rev=${first}&path=packages/low#${first}`);
+    expect(r.whole()).toEqual([first]);
+    await r.install(UPDATE);
+    expect(r.sources()[0]).toBe(`card ?branch=main&path=packages/card#${second}`);
+    expect(r.sources()[1]).toBe(`low ?rev=${second}&path=packages/low#${second}`);
+  });
+
+  it("says how to bring two commits together", async () => {
+    const r = await Repo.make();
+    const first = r.up.commit("one");
+    r.uses(`, branch: "main", path: "packages/ui"`);
+    await r.install();
+    // Not in the locked commit.
+    r.up.write("packages/card/package.velt", manifestOf("card", `low: "workspace"`));
+    const second = r.up.commit("two");
+    const at = (
+      a: string,
+      b: string,
+      x: string,
+      y: string,
+    ): string => `\`low\` is asked for from two commits of ${r.up.url}: \`${a}\` is at ${x.slice(0, 12)} and \`${b}\` at ${y.slice(0, 12)}`;
+    both(r, `branch: "main"`);
+    expect(await r.error()).toContain(
+      `${at("card", "ui", second, first)} (\`velt update\` moves both to the newest)`,
+    );
+    await r.install(UPDATE);
+    expect(r.sources()[2]).toBe(`mid ?rev=${second}&path=packages/mid#${second}`);
+    both(r, `rev: "${second}"`, `rev: "${first}"`);
+    expect(await r.error()).toContain(
+      `${at("card", "ui", second, first)} (give \`card\` and \`ui\` the same branch, tag or commit, or name \`low\` in this package's dependencies to choose one)`,
+    );
+  });
+
+  it("says that submodules aren't fetched, when a neighbour is missing", async () => {
+    const r = await Repo.make();
+    rmSync(join(r.up.dir, "packages/low"), { recursive: true });
+    r.up.write(".gitmodules", "");
+    r.up.commit("one");
+    r.uses();
+    expect(await r.error()).toContain("the repository has submodules, whose files aren't fetched");
+  });
+
+  it("may be at the repository's root", async () => {
+    const r = await Repo.make();
+    r.file(`members: [".", "packages/*"], dependencies: { util: "1" }`);
+    r.up.write("package.velt", manifestOf("top", `ui: "workspace"`));
+    const commit = r.up.commit("one");
+    r.depends(`top: { git: "${r.up.url}" }`, `allowNative: [{ name: "low", git: "${r.up.url}" }]`);
+    await r.install();
+    expect(r.whole()).toEqual([commit]);
+    expect(r.sources()[2]).toBe(`top #${commit}`);
+    expect(r.sources()[3]).toBe(`ui ?rev=${commit}&path=packages/ui#${commit}`);
+  });
+
+  it("is checked out alone when it needs no neighbour", async () => {
+    const r = await Repo.make();
+    // Wrong, but nobody asks it.
+    r.file(`members: ["packages/*", "gone"]`);
+    const commit = r.up.commit("one");
+    r.depends(
+      `low: { git: "${r.up.url}", path: "packages/low" }`,
+      `allowNative: [{ name: "low", git: "${r.up.url}" }]`,
+    );
+    await r.install();
+    expect(r.sources()).toEqual([`low ?path=packages/low&sparse=1#${commit}`]);
+    expect(r.whole()).toEqual([]);
+  });
+
+  it("asks for each package with native code, by its repository", async () => {
+    const r = await Repo.make();
+    r.up.commit("one");
+    r.depends(`ui: { git: "${r.up.url}", path: "packages/ui" }`);
+    const error = await r.error();
+    expect(error).toContain("package `low` (through `ui` → `mid` → `low`) has native code");
+    expect(error).toContain(`allowNative: [{ name: "low", git: "${r.up.url}" }]`);
+  });
+
+  it("isn't helped by a workspace that doesn't list it, or is outside the repository", async () => {
+    const r = await Repo.make();
+    r.file(`members: ["packages/low"]`);
+    r.up.commit("one");
+    r.uses();
+    const refused = "`mid` of `ui` is `\"workspace\"`, but `ui` is not a member of a workspace";
+    expect(await r.error()).toContain(refused);
+    rmSync(join(r.up.dir, WORKSPACE_FILE));
+    r.up.commit("two");
+    // Around the cache: it would list the checkout.
+    put(r.root, WORKSPACE_FILE, `export const workspace: Workspace = { members: ["**"] };\n`);
+    put(
+      r.root,
+      "app/velt.workspace.velt",
+      `export const workspace: Workspace = { members: ["."] };\n`,
+    );
+    expect(await r.error()).toContain(refused);
+  });
+
+  it("can't name what is outside the repository", async () => {
+    const r = await Repo.make();
+    r.file(`members: ["packages/*"], dependencies: { util: { path: "../util" } }`);
+    r.up.commit("one");
+    r.uses();
+    expect(await r.error()).toContain("`util` has a `path` that leads out of the repository");
+  });
+});
+
+describe("a git dependency without a `path` on a repository of several packages", () => {
+  it("is told where each is", async () => {
+    const r = await Repo.make();
+    write(r.up.dir, "tools/gen/package.velt", "not a manifest");
+    r.up.commit("one");
+    r.uses("");
+    expect(await r.error()).toContain(
+      "has neither a package.velt nor an npm package (a package.json with a `name`, or a workspace of them); `ui` is in `packages/ui`: add `path: \"packages/ui\"`",
+    );
+    r.depends(`other: { git: "${r.up.url}" }`);
+    expect(await r.error()).toContain(
+      "; its packages are packages/low (low), packages/mid (mid), packages/ui (ui), tools/gen: name one with `path`",
+    );
+  });
+});
