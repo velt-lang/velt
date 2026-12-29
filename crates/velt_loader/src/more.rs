@@ -50,6 +50,8 @@ pub struct LoadState {
     pub(crate) parsed_alone: HashSet<velt_common::FileId>,
     /// How many of the program's files the load parsed itself.
     pub parses: usize,
+    /// The globals no module named.
+    pub(crate) left_out: crate::globals::LeftOut,
 }
 
 impl LoadState {
@@ -214,6 +216,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             snapshot: self.snapshot,
             parsed_alone: self.parsed_alone,
             parses: self.parses,
+            left_out: Default::default(),
         }
     }
 }
@@ -291,6 +294,7 @@ pub fn load_more(
         taken.base = base.len();
     }
     let first_base = taken.base;
+    let left_out = std::mem::take(&mut taken.left_out);
     let overlay = (opts.overlay.iter().flat_map(|o| o.iter()))
         .map(|(p, s)| (file_key(p), s.clone()))
         .collect();
@@ -340,6 +344,7 @@ pub fn load_more(
         out.modules.push(std::mem::replace(m, kept));
     }
     *state = loader.into_state();
+    state.left_out = left_out;
     state.base = first_base;
     out
 }

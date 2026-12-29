@@ -112,7 +112,8 @@ fn warm_inner(
         let literals =
             sess.kept_lowering.is_some() && sess.dev_program.is_some() && sess.debug_kept.is_some();
         let said = sess.diagnostics.len();
-        let mut found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, literals);
+        let how = (sema_opts, &scope);
+        let mut found = reparsed(sess, opts, kept, cold_files, &edited, how, literals);
         if let Fast::Literals(edit, files) = &found {
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
@@ -128,7 +129,7 @@ fn warm_inner(
             }
             // The finished program holds a literal otherwise: made again.
             sess.diagnostics.truncate(said);
-            found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
+            found = reparsed(sess, opts, kept, cold_files, &edited, how, false);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
@@ -248,7 +249,7 @@ fn align_numbers(
         return;
     };
     let t = Instant::now();
-    let done = kept.align(before.hir(), checked, files);
+    let done = kept.align((before.hir(), before.types()), checked, files);
     // Without them its numbers say nothing of the version before.
     if let Ok(velt_sema::Aligned {
         apart: Some(why), ..
@@ -287,7 +288,9 @@ fn other_interfaces(
     };
     let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
     let mut left = running.changes(now);
-    left.retain(|c| !c.is_in(&edited));
+    // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself
+    // what it was told isn't there.)
+    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared());
     let Some(first) = left.first() else {
         return false;
     };
@@ -530,6 +533,22 @@ pub(super) fn optimize_kept(
     })
 }
 
+/// What a reload goes on loading std's modules with (`KeptCheck::later`): the first check's load, and the
+/// files of the modules that reloads were the first to need, after those of the first check.
+pub(super) struct Later {
+    state: velt_loader::LoadState,
+    files: velt_common::SourceMap,
+}
+
+impl Later {
+    pub(super) fn of(state: velt_loader::LoadState) -> Later {
+        Later {
+            state,
+            files: velt_common::SourceMap::new(),
+        }
+    }
+}
+
 /// The edit breaks a rule of unsafe code (`native::check_trust`): the cold front end reports it.
 const UNSAFE_CODE: &str = "the edit has unsafe code that needs a look";
 
@@ -549,6 +568,19 @@ enum Fast {
     Load,
 }
 
+/// The globals the modules of files `edited`, parsed again, are the first of the program to name.
+fn globals_used(
+    sess: &Session,
+    state: &velt_loader::LoadState,
+    modules: &[velt_sema::SourceModule],
+    edited: &[(velt_common::FileId, &velt_syntax::ast::Module)],
+) -> Vec<String> {
+    let texts: Vec<_> = (edited.iter())
+        .map(|&(id, ast)| (sess.sm.get(id).text(), ast))
+        .collect();
+    state.globals_used(modules, &texts, &sess.sm)
+}
+
 /// A warm reload without loading the program again: the kept build's files (`cold_files`), the
 /// program's own read again, those whose text changed parsed again (`velt_loader::reparse`)
 /// into the modules the kept check was given (`KeptCheck::reload_reparsed`). `literals`: an edit
@@ -559,7 +591,7 @@ fn reparsed(
     kept: &velt_sema::KeptCheck,
     cold_files: &velt_common::SourceMap,
     edited: &Located<'_>,
-    sema_opts: velt_sema::CheckOptions,
+    (sema_opts, scope): (velt_sema::CheckOptions, &CheckScope),
     literals: bool,
 ) -> Fast {
     let (paths, files) = (kept.module_paths(), kept.module_files());
@@ -594,8 +626,14 @@ fn reparsed(
         // A body that outgrew its room moves what follows it, which the kept check refuses.
         room.add(&mut sm, &f.path, now);
     }
-    sess.sm = sm;
+    // Those that reloads before this one loaded stand after the first check's, as they did then.
+    let mut kept_later = kept.later.borrow_mut();
+    let mut later = kept_later.as_mut().and_then(|l| l.downcast_mut::<Later>());
     sess.std_files.clone_from(&kept.std_files);
+    for (_, f) in later.iter().flat_map(|l| l.files.files()) {
+        sess.std_files.push(sm.add_file(f));
+    }
+    sess.sm = sm;
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
@@ -617,6 +655,7 @@ fn reparsed(
         }
     }
     let mut replaced = vec![];
+    let written = changed.clone();
     // The load's warnings, those of the files parsed again as they are now.
     let mut said = kept.load_said.clone();
     for id in changed {
@@ -648,7 +687,77 @@ fn reparsed(
     if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
         return Fast::Refused(UNSAFE_CODE.into());
     }
-    match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
+    let globals = match &later {
+        Some(later) => {
+            let texts: Vec<_> = (again.iter()).map(|&(m, ast)| (files[m].0, ast)).collect();
+            globals_used(sess, &later.state, modules, &texts)
+        }
+        None => vec![],
+    };
+    let had = sess.sm.files().count();
+    let own = super::std_cache::prebuilt_library_files(&kept.library_files);
+    let out = {
+        let shared = later.as_mut().map(|l| {
+            let base = (&mut l.state, modules);
+            let more = super::StdLoad::new(base, false, (opts, scope), (None, None));
+            std::sync::Mutex::new((&mut *sess, more))
+        });
+        let serve = |demanded: &[String]| {
+            let mut guard = shared.as_ref()?.lock().ok()?;
+            let (sess, more) = &mut *guard;
+            let batch = more.serve(sess, demanded);
+            // The library `velt dev` runs has the module, and its state, already.
+            let runs = |m: &velt_sema::SourceModule| own.contains(&sess.sm.get(m.file).path);
+            Some(match batch.modules.iter().any(runs) {
+                true => velt_sema::StdBatch {
+                    refused: demanded.to_vec(),
+                    ..Default::default()
+                },
+                false => batch,
+            })
+        };
+        let load = (shared.is_some()).then_some(velt_sema::Late {
+            run: &serve,
+            globals: &globals,
+        });
+        kept.reload_reparsed(replaced, root, &named, (sema_opts, load), literals)
+    };
+    // The kept check has them from here on, whatever came of this reload.
+    let new: Vec<_> = sess.sm.files().skip(had).collect();
+    if let Some(later) = later {
+        let more = !new.is_empty();
+        for (id, f) in new {
+            later.files.add_file(f);
+            sess.std_files.push(id);
+        }
+        // One of them may bring a conditional global with it, which the code was checked without.
+        let parsed = |id: &velt_common::FileId| {
+            let (file, main) = (
+                sess.sm.get(*id),
+                module_of.get(id).map(|&m| paths[m] == "main"),
+            );
+            let parsed = velt_loader::reparse(&file.path, *id, file.text(), main?);
+            Some((*id, parsed?.0))
+        };
+        let again: Vec<_> = match more {
+            true => written.iter().filter_map(parsed).collect(),
+            false => vec![],
+        };
+        let again: Vec<_> = again.iter().map(|(id, ast)| (*id, ast)).collect();
+        if more && globals_used(sess, &later.state, modules, &again) != globals {
+            drop(kept_later);
+            return reparsed(
+                sess,
+                opts,
+                kept,
+                cold_files,
+                edited,
+                (sema_opts, scope),
+                literals,
+            );
+        }
+    }
+    match out {
         Ok(velt_sema::Reloaded::Literals(edit, diags)) => {
             sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);

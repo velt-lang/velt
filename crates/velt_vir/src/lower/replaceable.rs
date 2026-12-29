@@ -227,7 +227,7 @@ impl<'h> Cx<'h> {
                 let hir::Def::Adt(a) = self.hir.def(d) else {
                     return true;
                 };
-                if w.keyed && self.hir.assigned_objects().contains(&d) {
+                if w.keyed && self.marked(crate::lower::not_there::Mark::Assigned, d) {
                     return true;
                 }
                 let Some((root, name)) = self.field_root(d, index) else {

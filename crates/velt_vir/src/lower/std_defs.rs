@@ -27,6 +27,7 @@ use std::cell::OnceCell;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use super::not_there::By;
 use super::whole::Whole;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
@@ -46,6 +47,17 @@ pub(super) struct StdDefs<'h> {
     no_cause: Option<(DefId, Option<DefId>)>,
     /// The prelude's `JsonError` (json.rs), once asked for.
     pub(super) json_error: OnceCell<Option<DefId>>,
+}
+
+impl StdDefs<'_> {
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
+    }
+
+    /// Is the module of the qualified name `name` loaded?
+    pub(super) fn has_module(&self, name: &str) -> bool {
+        self.modules.contains(split(name).map_or(name, |(m, _)| m))
+    }
 }
 
 /// The canonical std module whose second name `module` is: what follows its last `/std/`, for a
@@ -188,7 +200,9 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
-        crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o))
+        let found =
+            crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o));
+        self.noted(By::Name, name, found)
     }
 
     fn find_prelude_def(&self, name: &str, o: Overview<'_>) -> Option<DefId> {
@@ -197,36 +211,48 @@ impl<'h> Cx<'h> {
 
     /// The method with the qualified name `name` (`Map.set`).
     pub(in crate::lower) fn method_named(&self, name: &str) -> Option<DefId> {
-        super::record::answer("method_named", name, |o| {
+        let found = super::record::answer("method_named", name, |o| {
             self.def_where(
                 o,
                 |d| matches!(d, hir::Def::Fn(f) if f.name == name && f.self_ty.is_some()),
             )
-        })
+        });
+        self.noted(By::Method, name, found)
     }
 
     /// The function with the qualified name `name`, a closure in one too.
     pub(in crate::lower) fn fn_named(&self, name: &str) -> Option<DefId> {
-        super::record::answer("fn_named", name, |o| {
+        let found = super::record::answer("fn_named", name, |o| {
             self.def_where(o, |d| matches!(d, hir::Def::Fn(f) if f.name == name))
-        })
+        });
+        self.noted(By::Function, name, found)
     }
 
     /// The type with fields and the qualified name `name`, loaded or not.
     pub(in crate::lower) fn class_named(&self, name: &str) -> Option<DefId> {
-        super::record::answer("class_named", name, |o| {
+        let found = super::record::answer("class_named", name, |o| {
             self.def_where(o, |d| matches!(d, hir::Def::Adt(a) if a.name == name))
-        })
+        });
+        self.noted(By::Class, name, found)
     }
 
     /// [`Self::class_named`] whose module the program loads.
     pub(in crate::lower) fn class_loaded(&self, name: &str) -> Option<DefId> {
-        super::record::answer("class_loaded", name, |o| {
+        let found = super::record::answer("class_loaded", name, |o| {
             self.def_where(
                 o,
                 |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name),
             )
-        })
+        });
+        self.noted(By::Class, name, found)
+    }
+
+    /// `found`, asked for `by` the name `name`; that it isn't there is noted (not_there.rs).
+    fn noted(&self, by: By, name: &str, found: Option<DefId>) -> Option<DefId> {
+        if found.is_none() {
+            self.note_not_there(by, name);
+        }
+        found
     }
 
     /// The first definition that `is` it.
@@ -237,12 +263,16 @@ impl<'h> Cx<'h> {
 
     /// Does the program load the module of the qualified name `name`?
     pub(in crate::lower) fn std_module_loaded(&self, name: &str) -> bool {
-        crate::lower::record::answer("std_module", name, |o| self.find_std_module_loaded(name, o))
+        let ask = |o: Overview<'_>| self.find_std_module_loaded(name, o);
+        let loaded = crate::lower::record::answer("std_module", name, ask);
+        if !loaded {
+            self.note_not_there(By::Module, name);
+        }
+        loaded
     }
 
     fn find_std_module_loaded(&self, name: &str, o: Overview<'_>) -> bool {
-        let module = split(name).map_or(name, |(m, _)| m);
-        self.std_defs(o).modules.contains(module)
+        self.std_defs(o).has_module(name)
     }
 
     /// Hook `name`, missing under its canonical name, found under a second name of its module:
@@ -323,8 +353,7 @@ impl<'h> Cx<'h> {
 
     /// [`Self::std_hook_if_loaded`], and `None` too where sema left it unchecked.
     pub(super) fn std_hook_live(&self, name: &str) -> Option<DefId> {
-        self.std_hook_if_loaded(name)
-            .filter(|d| !self.hir.unchecked().contains(d))
+        self.std_hook_if_loaded(name).filter(|d| self.has_code(*d))
     }
 }
 

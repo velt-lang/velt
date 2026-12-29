@@ -305,7 +305,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let raise = velt_common::std_hooks::hook_index::panic_raise;
-        if !self.user_body && self.cx.hir.hooks_demanded().contains(raise) {
+        if !self.user_body && self.cx.demands(raise) {
             return self.panic_call(text);
         }
         self.record_throw_loc();

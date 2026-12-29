@@ -2,11 +2,12 @@
 //! step 3, "A. Change detection"): the gate of the body-edit fast path. Each top-level definition
 //! of the program's files is kept as its *shape* (its source text with every body cut out:
 //! `velt_syntax::bodies`) and the text of each of those bodies, by name. A save then either
-//! changed nothing, changed the bodies of some functions and nothing else, or changed something
-//! else (a signature, a type, an import, a definition added or removed), which only the cold
-//! front end handles. Comparing source text is conservative: a comment or a blank line inside a
+//! changed nothing, changed the bodies of some functions (and the names an import takes:
+//! `import_names`) and nothing else, or changed something else (a signature, a type, an import, a
+//! definition added or removed), which only the cold front end handles. Comparing source text is conservative: a comment or a blank line inside a
 //! body counts as a body edit, and one between definitions as another change.
 
+mod import_names;
 mod runs_once;
 mod users;
 
@@ -56,6 +57,8 @@ struct Def {
     bodies: Vec<Body>,
     /// It is an import or a list of exports.
     import: bool,
+    /// The names an import has in braces.
+    names: Option<import_names::Names>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +74,8 @@ struct Body {
 pub enum Edit {
     /// Nothing in the program's own files.
     None,
-    /// Only these function bodies (`greet`, `User.greet`), in file order.
+    /// Only these function bodies (`greet`, `User.greet`), in file order, and the names a file's imports
+    /// take (`velt_sema::IMPORTS`).
     Bodies(Vec<String>),
     /// Something else, the first such change said in words.
     Other(String),
@@ -81,7 +85,16 @@ impl std::fmt::Display for Edit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Edit::None => write!(f, "no change to the program's code"),
-            Edit::Bodies(names) => write!(f, "the bodies of {}", names.join(", ")),
+            Edit::Bodies(names) => {
+                let (imports, names): (Vec<&str>, Vec<&str>) =
+                    (names.iter().map(String::as_str)).partition(|n| *n == velt_sema::IMPORTS);
+                let imports = if imports.is_empty() {
+                    ""
+                } else {
+                    "names imported, and "
+                };
+                write!(f, "{imports}the bodies of {}", names.join(", "))
+            }
             Edit::Other(why) => write!(f, "{why}"),
         }
     }
@@ -292,6 +305,7 @@ impl Def {
             shape,
             bodies: texts,
             import: matches!(item.kind, ast::ItemKind::Import(_)),
+            names: import_names::Names::of(src, item),
         }
     }
 }
@@ -306,7 +320,8 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
 }
 
 /// The function bodies changed from `old` to `new`, each with its file, in file order; why not
-/// when something else changed.
+/// when something else changed. Where the names of a file's imports changed, `velt_sema::IMPORTS` with the
+/// file, and the bodies that name them.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
         return Err("a file of a fetched package changed".into());
@@ -331,7 +346,15 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 path.display()
             ));
         }
+        // The names imported otherwise, where an import differs.
+        let mut imported: Option<Vec<String>> = None;
         for (x, y) in a.defs.iter().zip(&b.defs) {
+            if x.shape != y.shape {
+                if let Some(names) = import_names::changed(x, y) {
+                    imported.get_or_insert_default().extend(names);
+                    continue;
+                }
+            }
             if x.name != y.name || x.shape != y.shape || x.bodies.len() != y.bodies.len() {
                 return Err(format!("{}: `{}` changed", path.display(), y.name));
             }
@@ -342,6 +365,16 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 let edit = (path.clone(), now.name.clone());
                 // (An initializer's function literals share its name.)
                 if was.text != now.text && !changed.contains(&edit) {
+                    changed.push(edit);
+                }
+            }
+        }
+        if let Some(names) = imported {
+            let users = import_names::users(a, b, &names)
+                .map_err(|why| format!("{}: {why}", path.display()))?;
+            for body in [velt_sema::IMPORTS.to_string()].into_iter().chain(users) {
+                let edit = (path.clone(), body);
+                if !changed.contains(&edit) {
                     changed.push(edit);
                 }
             }
@@ -582,14 +615,50 @@ const SPEED = 5;
         assert!(other(
             V1.replace("name: string = \"a\";", "name: string = \"b\";")
         ));
-        assert!(other(
-            V1.replace("import { helper }", "import { helper, more }")
-        ));
+        assert!(other(V1.replace("./util", "./other")));
         assert!(other(format!("{V1}\nfunction added() {{}}\n")));
         assert!(other(V1.replace("function twice", "function thrice")));
         assert!(other(
             V1.replace("class User {", "// a comment\nclass User {")
         ));
+    }
+
+    /// The names an import takes: with them the bodies that name one that comes or goes.
+    #[test]
+    fn the_names_of_an_import_are_an_edit() {
+        let bodies = |names: &[&str]| Edit::Bodies(names.iter().map(|s| s.to_string()).collect());
+        let to = |from: &str, to: &str| {
+            assert!(V1.contains(from), "{from}");
+            edit(V1, &V1.replace(from, to))
+        };
+        let import = velt_sema::IMPORTS;
+        assert_eq!(to("{ helper }", "{ helper, more }"), bodies(&[import]));
+        assert_eq!(to("{ helper }", "{\n  helper,\n}"), bodies(&[import]));
+        assert_eq!(
+            to("{ helper }", "{ more as helper }"),
+            bodies(&[import, "main"])
+        );
+        assert_eq!(
+            to("{ helper }", "{ helper, log }"),
+            bodies(&[import, "main"])
+        );
+        for (from, now) in [
+            // Named outside a body: a type, a parameter.
+            ("{ helper }", "{ helper, string }"),
+            ("{ helper }", "{ helper, n }"),
+            ("{ helper }", "{ }"),
+            ("{ helper }", "all, { helper }"),
+            ("import { helper }", "import type { helper }"),
+            ("import { helper }", "export { helper }"),
+        ] {
+            assert!(matches!(to(from, now), Edit::Other(_)), "{now}");
+        }
+        // A list of exports, and the root's statements.
+        for rest in ["export { helper };\n", "helper();\n"] {
+            let v = format!("{V1}{rest}");
+            let out = edit(&v, &v.replace("{ helper } from", "{ more as helper } from"));
+            assert!(matches!(out, Edit::Other(_)), "{rest}");
+        }
     }
 
     #[test]

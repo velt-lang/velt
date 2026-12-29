@@ -332,6 +332,8 @@ pub(super) fn check_loaded(
                 kept.load_said = said;
                 kept.std_files.clone_from(&sess.std_files);
                 kept.library_files = std_cache::prebuilt_library_entries();
+                let later = super::warm::Later::of(std::mem::take(&mut loaded.state));
+                *kept.later.borrow_mut() = Some(Box::new(later));
                 kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
                 Some(kept)
             }

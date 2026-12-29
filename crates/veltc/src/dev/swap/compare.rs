@@ -125,7 +125,7 @@ pub(super) fn by_content(vir: &str) -> String {
     // edit stopped reaching (some stay named by its tables), a cold one never builds them.
     blocks.retain(|b| !b.trim().is_empty());
     let mut blocks: Vec<Option<String>> = blocks.into_iter().map(Some).collect();
-    // The functions each block names (past its own header), and how many blocks name each one.
+    // The functions each block names (past its own header).
     let named: Vec<HashSet<String>> = (blocks.iter().flatten())
         .map(|b| match b.starts_with("fn[") {
             true => fns_named(b.split_once('\n').map_or("", |(_, body)| body)),
@@ -144,24 +144,19 @@ pub(super) fn by_content(vir: &str) -> String {
             at.entry(name).or_default().push(i);
         }
     }
-    // By other blocks than its own: a function only it calls is unused.
-    let mut users = vec![0usize; blocks.len()];
-    for (j, names) in named.iter().enumerate() {
-        for &i in names.iter().filter_map(|n| at.get(n.as_str())).flatten() {
-            users[i] += usize::from(i != j);
+    // From what others may call: functions left that call each other are unused too.
+    let mut used: Vec<bool> = internal.iter().map(Option::is_none).collect();
+    let mut left: Vec<usize> = (0..blocks.len()).filter(|&i| used[i]).collect();
+    while let Some(j) = left.pop() {
+        for &i in named[j].iter().filter_map(|n| at.get(n.as_str())).flatten() {
+            if !std::mem::replace(&mut used[i], true) {
+                left.push(i);
+            }
         }
     }
-    let mut unused: Vec<usize> = (0..blocks.len())
-        .filter(|&i| internal[i].is_some() && users[i] == 0)
-        .collect();
-    while let Some(j) = unused.pop() {
-        blocks[j] = None;
-        let names = named[j].iter().filter_map(|n| at.get(n.as_str()));
-        for &i in names.flatten().filter(|&&i| i != j) {
-            users[i] -= 1;
-            if users[i] == 0 {
-                unused.push(i);
-            }
+    for (block, used) in blocks.iter_mut().zip(used) {
+        if !used {
+            *block = None;
         }
     }
     let mut blocks: Vec<String> = blocks.into_iter().flatten().collect();

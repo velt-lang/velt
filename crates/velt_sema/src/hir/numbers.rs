@@ -194,7 +194,12 @@ impl Program {
     /// Gives every definition and type the number `to` says; `len`: how many places there are for each
     /// then. A place that nothing gets is what it is in `before`, which nothing in the program names: a type of
     /// it may still be known to who lowered `before`. A function's is empty ([`Def::Absent`]).
-    pub(crate) fn number(&mut self, to: &NewNumbers, len: (usize, usize), before: &Program) {
+    pub(crate) fn number(
+        &mut self,
+        to: &NewNumbers,
+        len: (usize, usize),
+        (before, kept): (&Program, &TyTable),
+    ) {
         let Program {
             types,
             defs,
@@ -282,7 +287,7 @@ impl Program {
             literal_orders: _,
             arrow_defaults,
         } = self;
-        types.number(to, len.1, &before.types);
+        types.number(to, len.1, kept);
         defs.present_mut().for_each(|(_, d)| d.number(to));
         let left = |i: usize| match before.defs.get(i) {
             Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),
@@ -385,7 +390,7 @@ mod tests {
                 defs: vec![],
                 types: types.map(TyId).to_vec(),
             };
-            p.number(&to, (0, 5), &Program::default());
+            p.number(&to, (0, 5), (&Program::default(), &TyTable::default()));
             p.union_shapes.keys().next().cloned().expect("the union")
         };
         assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(2), TyId(4)]);

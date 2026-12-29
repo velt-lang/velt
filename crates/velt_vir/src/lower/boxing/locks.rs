@@ -183,7 +183,7 @@ impl Cx<'_> {
                 _ => {
                     if self.counted_in(b, t) {
                         // A frozen mark (frozen_mark.rs) shares no count word with read mode.
-                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d));
+                        let frozen = matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.marked(crate::lower::not_there::Mark::Freezable, *d));
                         if b.weak.contains(&t) || frozen {
                             return false;
                         }

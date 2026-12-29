@@ -201,6 +201,14 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// The types of [`Self::hir`], and after them those lowering made.
+    pub fn types(&self) -> &hir::TyTable {
+        match &self.cx {
+            Some(cx) => &cx.types,
+            None => &self.hir().types,
+        }
+    }
+
     /// Takes the checked program out to `edit` it in place, which changes nothing but the values
     /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
     /// what it was. `Err`: `edit`'s, which left it alone.
@@ -261,6 +269,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.types.add_after(&program.types);
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();
@@ -268,6 +277,7 @@ impl KeptLowering {
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
+        let there = (self.hir.as_deref()).map_or(vec![], |old| cx.there_now(old));
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
@@ -277,6 +287,16 @@ impl KeptLowering {
             let new = || super::srcloc::LocMap::new(sm, opts.std_root);
             had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
         });
+        if let Some(name) = there.first() {
+            // Who asked may have told others: the program is lowered whole.
+            self.cx = None;
+            let program = self.hir.take().unwrap_or_else(|| super::ice("no program"));
+            let more = there.len() - 1;
+            return Err((
+                format!("the edit changes `{name}` and {more} more that code asked about"),
+                program,
+            ));
+        }
         let holds = self.places.of(files);
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
@@ -318,8 +338,7 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all
 }
 
-/// The first type whose number stands for another type in `new` than in `old`, or that only one of
-/// them has, if there is one.
+/// The first type of `old`'s whose number stands for another type in `new`, or for none, if there is one.
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     let (a, b) = (&old.types, &new.types);
     let kind = |p: &hir::Program, i: usize| {
@@ -340,12 +359,12 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
         name + &format!("{kind:?}").chars().take(200).collect::<String>()
     };
     let differs = |&i: &usize| {
-        i >= a.len() || i >= b.len() || {
+        i >= b.len() || {
             let i = hir::TyId(i as u32);
             a.kind(i) != b.kind(i)
         }
     };
-    let i = (0..a.len().max(b.len())).find(differs)?;
+    let i = (0..a.len()).find(differs)?;
     Some(format!(
         "type {i} of {} was {} and is {} (of {})",
         a.len(),
@@ -354,6 +373,19 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
         b.len()
     ))
 }
+
+use velt_sema::interface::{KEY_ORDERS, MARKS, SHAPES};
+
+/// What lowering is asked for again, or notes that it asked (not_there.rs, kept_answers.rs), where it is of new
+/// definitions.
+const ASKED: [&str; 6] = [
+    "declarations",
+    "decorators",
+    "flags",
+    MARKS,
+    SHAPES,
+    KEY_ORDERS,
+];
 
 /// Did a closure's interface change? Refuse the splice for any other interface change.
 fn changed_closures(
@@ -384,6 +416,11 @@ fn changed_closures(
             Change::Fn(name) if closure_of_own(&name) => {
                 closures.insert(name);
             }
+            // What of std is new to the program is told apart (not_there.rs), and lowering asks for no more of
+            // these than it notes.
+            Change::News(what) if ASKED.contains(&what) => {}
+            Change::Made(MARKS | KEY_ORDERS) => {}
+            fact @ Change::Fact(_) if fact.is_undeclared() => {}
             other => return Err(format!("the edit changes the interface of {other}")),
         }
     }

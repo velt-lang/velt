@@ -79,6 +79,8 @@ pub(super) struct Cx<'h> {
     pub(super) target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
     pub(super) cpu_checks: cpu_checks::CpuChecks,
+    /// What the program was asked for and lacks (not_there.rs).
+    pub(super) not_there: super::not_there::NotThere,
     /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
     pub(super) native_threads: Vec<(String, usize)>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the

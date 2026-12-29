@@ -157,7 +157,8 @@ impl Cx<'_> {
             let all = (0..self.hir.all_defs(o).len() as u32).map(DefId);
             let mut left_out = all.filter(|&c| {
                 matches!(self.hir.def(c), Def::Adt(a) if a.kind == AdtKind::Class)
-                    && (self.keeps_this(c) || self.hir.freezable().contains(&c))
+                    && (self.keeps_this(c)
+                        || self.marked(crate::lower::not_there::Mark::Freezable, c))
             });
             let collected = !left_out.any(|c| self.class_root(c) == root);
             self.lay.collected.insert(root, collected);

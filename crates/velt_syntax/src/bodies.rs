@@ -39,6 +39,28 @@ pub struct Body<'a> {
     pub copied: bool,
 }
 
+/// Where the names in braces of the import `item` of the source `src` are (`a, b as c` of
+/// `import d, { a, b as c } from "m"`): the offsets after the opening brace and of the closing one, before
+/// which blanks change nothing. `None` for any other item, a list of exports among them, and one written
+/// with a brace or a comment where it can't be told.
+pub fn import_list(src: &str, item: &ast::Item) -> Option<(u32, u32)> {
+    let ItemKind::Import(import) = &item.kind else {
+        return None;
+    };
+    if item.exported || import.from.is_empty() || crate::is_synthesized_import(import) {
+        return None;
+    }
+    let lo = item.span.lo as usize;
+    let text = src.get(lo..import.from_span.lo as usize)?;
+    let list = (text.trim_end_matches(['"', '\'', '`']).trim_end())
+        .strip_suffix("from")?
+        .trim_end()
+        .strip_suffix('}')?;
+    let open = list.find('{')? + 1;
+    let whole = !list[open..].contains(['{', '}']);
+    (whole && text.starts_with("import")).then_some(((lo + open) as u32, (lo + list.len()) as u32))
+}
+
 /// The bodies of `item` of the source `src`, in source order. A body the parser recovered or made
 /// itself, which is not in the source as it says, is left out.
 pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
@@ -200,5 +222,32 @@ let c = function* () { yield 1; };
             "{ yield 1; }",
         ];
         assert_eq!(found, all);
+    }
+
+    #[test]
+    fn the_names_of_an_import() {
+        let src = "import { a, b as c } from \"./m\";
+import d, {
+  type e, // Last.
+} from './m'
+import {} from \"./m\";
+import * as all from \"./m\";
+import \"./m\";
+import f from \"./m\";
+import { g /* } */ } from \"./m\";
+export { h } from \"./m\";
+export { a };
+";
+        let (module, diags) = crate::parse_file(FileId(0), src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let lists = module.items.iter().map(|i| import_list(src, i));
+        let lists: Vec<Option<&str>> = lists
+            .map(|l| l.map(|(lo, hi)| &src[lo as usize..hi as usize]))
+            .collect();
+        let mut expected = vec![None; 9];
+        expected[0] = Some(" a, b as c ");
+        expected[1] = Some("\n  type e, // Last.\n");
+        expected[2] = Some("");
+        assert_eq!(lists, expected);
     }
 }

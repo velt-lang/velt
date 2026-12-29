@@ -20,6 +20,7 @@ mod differential;
 mod errors_asked;
 mod found;
 mod generators;
+mod imports;
 mod lazy_return;
 mod literals;
 mod made_items;
@@ -28,6 +29,7 @@ mod numbers;
 mod plain_tuples;
 mod proxies;
 mod quiet;
+mod reach_std;
 mod readers;
 mod same_types;
 mod std_methods;
@@ -94,12 +96,19 @@ function later(): Promise<number> {
     ),
 ];
 
-/// A body that first reaches a std function: its code was never checked or made live, so the
-/// reload refuses (it once failed in lowering, killing `velt dev`).
+/// A body that first reaches a std function: its code was never checked or made live, and is for the
+/// reload (one that didn't once failed in lowering, killing `velt dev`).
 #[test]
-fn a_body_edit_reaching_std_code_first_refuses() {
+fn a_body_edit_reaching_std_code_first_reloads_warm() {
     for (src, from, to) in FIRST_STD_USES {
-        refused(&edit(src, from, to), "std");
+        let out = edit(src, from, to);
+        // (What `main` throws is found from what it calls: it is another function where the sort may throw.)
+        let throws = to.contains("sort");
+        let warm = |r: &Reload| match r {
+            Reload::Warm => !throws,
+            Reload::Refused(why) => throws && why == "the edit changes main",
+        };
+        assert!(out.iter().all(warm), "{from}: {out:?}");
     }
 }
 

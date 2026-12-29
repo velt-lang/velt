@@ -1,0 +1,101 @@
+//! A save whose code is the first to use something of std, and one that takes the last use away. What such a
+//! save makes is compared with a cold build, as every reload of [`Differential`] is.
+
+use super::differential::{Differential, Reload};
+
+const SRC: &str = "import { other } from \"./other\";
+const shown: string[] = [\"a\"];
+function edited(n: number, s: string): void {
+  try {
+    // here
+  } catch (e) { shown.push(\"caught\"); }
+  shown.push(s);
+}
+function main() {
+  edited(3, \"b\");
+  console.log(shown.join(\" \"), other());
+}
+";
+const OTHER: &str = "export function other(): string { return \"other\"; }\n";
+
+const NUMBER: &str = "const step = 5; console.log(step * n);";
+const MAP: &str =
+    "const m = new Map<string, number>(); m.set(s, n); if (m.has(s)) shown.push(\"has\");";
+const MAP_METHOD: &str =
+    "const m = new Map<string, number>([[s, n]]); m.forEach((v, k) => { shown.push(k); });";
+const ASYNC: &str = "void (async () => { await sleep(1); shown.push(\"late\"); })();";
+const ANY: &str = "const a: any = { n, s }; shown.push(String(a.s));";
+const SORT: &str = "shown.sort((a, b) => a < b ? -1 : 1);";
+const DATE: &str = "shown.push(new Date(0).toISOString());";
+const REGEXP: &str = "if (/b+/.test(s)) shown.push(s.replace(/b/g, \"c\"));";
+const JSON: &str = "shown.push(JSON.stringify({ n, s }));";
+/// Its module makes the object when the program starts.
+const STORAGE: &str = "shown.push(String(sessionStorage.length));";
+
+fn started() -> Differential {
+    Differential::start(&[("main.velt", SRC), ("other.velt", OTHER)]).expect("it builds")
+}
+
+fn with(line: &str) -> String {
+    SRC.replace("// here", line)
+}
+
+/// What a save did: why it was checked cold, or why it was lowered whole, or that few functions were lowered.
+fn saved(d: &mut Differential, text: &str) -> Result<Option<String>, String> {
+    let before = d.spliced;
+    match d.reload(&[("main.velt", text)]) {
+        Reload::Refused(why) => Err(why),
+        Reload::Warm if d.spliced > before => Ok(None),
+        Reload::Warm => Ok(Some(d.whole.clone().unwrap_or_default())),
+    }
+}
+
+#[test]
+fn the_first_use_of_a_part_of_std_is_no_cold_check() {
+    for line in [NUMBER, MAP, MAP_METHOD, ASYNC, SORT, DATE] {
+        let mut d = started();
+        let first = saved(&mut d, &with(line));
+        assert!(first.is_ok(), "{line}: {first:?}");
+    }
+}
+
+/// Once the kept check has the modules, only the edited code is lowered.
+#[test]
+fn a_part_of_std_that_was_used_before_is_lowered_in_addition() {
+    for line in [MAP, ANY] {
+        let mut d = started();
+        let _ = saved(&mut d, &with(line));
+        assert_eq!(saved(&mut d, SRC), Ok(None), "{line} taken out");
+        assert_eq!(saved(&mut d, &with(line)), Ok(None), "{line} again");
+        assert!(d.again.len() < 10, "{:?}", d.again);
+    }
+}
+
+/// A module that can't be added to a check that has begun: the save is checked cold.
+#[test]
+fn a_module_whose_classes_extend_others_is_loaded_by_a_cold_check() {
+    for line in [REGEXP, JSON] {
+        let first = saved(&mut started(), &with(line));
+        let why = first.expect_err(line);
+        assert!(why.contains("a std module"), "{line}: {why}");
+    }
+}
+
+/// The state every version shares has no place for it.
+#[test]
+fn a_module_with_state_of_its_own_is_loaded_by_a_cold_check() {
+    let why = saved(&mut started(), &with(STORAGE)).expect_err(STORAGE);
+    assert!(why.contains("module state"), "{why}");
+}
+
+#[test]
+fn many_saves_that_reach_std_give_what_a_cold_build_gives() {
+    let lines = ["", NUMBER, MAP, MAP_METHOD, ASYNC, ANY, SORT, DATE];
+    let mut d = started();
+    let (mut at, mut warm) = (7usize, 0);
+    for _ in 0..50 {
+        at = (at * 31 + 17) % 1009;
+        warm += usize::from(saved(&mut d, &with(lines[at % lines.len()])).is_ok());
+    }
+    assert!(warm > 25, "{warm} of 50 warm");
+}

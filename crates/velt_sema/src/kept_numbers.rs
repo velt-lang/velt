@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashMap;
 
 use crate::hir::numbers::Numbers;
-use crate::hir::{Def, DefId, NewNumbers, Program, TyId, TyKind};
+use crate::hir::{Def, DefId, NewNumbers, Program, TyId, TyKind, TyTable};
 use crate::interface::told_apart;
 use crate::units::codec::content_of;
 
@@ -43,10 +43,11 @@ pub struct Aligned {
     pub apart: Option<String>,
 }
 
-/// Gives `new`, a reload's program whose edits are in `files`, the numbers of `old`, the version before. `Err`,
-/// and `new` as it was: they start anew.
+/// Gives `new`, a reload's program whose edits are in `files`, the numbers of `old`, the version before. What kept
+/// them has the types `kept`: `old`'s, and after them its own, whose numbers a new type doesn't get. `Err`, and
+/// `new` as it was: they start anew.
 pub(crate) fn align(
-    old: &Program,
+    (old, kept): (&Program, &TyTable),
     new: &mut Program,
     files: &[velt_common::FileId],
 ) -> Result<(KeptNumbers, Aligned), String> {
@@ -59,13 +60,13 @@ pub(crate) fn align(
         defs,
         types: vec![],
     };
-    let types = pair_types(old, new, &mut to)?;
-    let empty = (places - new.defs.len()) + (types - new.types.len());
+    let types = pair_types(kept, new, &mut to)?;
+    let empty = places - new.defs.len();
     if empty > MOST_EMPTY {
         return Err(format!("{empty} numbers are free: they start anew"));
     }
     let gone = left_alone(old, places, &to);
-    new.number(&to, (places, types), old);
+    new.number(&to, (places, types), (old, kept));
     let done = Aligned {
         moved: true,
         empty,
@@ -151,14 +152,14 @@ fn pair_defs(old: &Program, new: &Program, first: usize) -> (Vec<DefId>, usize) 
     (to, places)
 }
 
-/// Finds the numbers of `new`'s types in `old` into `to`, whose definitions are found: how many places there
+/// Finds the numbers of `new`'s types among `old` into `to`, whose definitions are found: how many places there
 /// are then.
-fn pair_types(old: &Program, new: &Program, to: &mut NewNumbers) -> Result<usize, String> {
+fn pair_types(old: &TyTable, new: &Program, to: &mut NewNumbers) -> Result<usize, String> {
     let mut free: FxHashMap<&TyKind, VecDeque<TyId>> = FxHashMap::default();
-    for t in (0..old.types.len() as u32).map(TyId) {
-        free.entry(old.types.kind(t)).or_default().push_back(t);
+    for t in (0..old.len() as u32).map(TyId) {
+        free.entry(old.kind(t)).or_default().push_back(t);
     }
-    let mut places = old.types.len();
+    let mut places = old.len();
     for i in 0..new.types.len() {
         let mut kind = new.types.kind(TyId(i as u32)).clone();
         if (crate::types::children(&kind).iter()).any(|t| t.0 as usize >= i) {
@@ -230,8 +231,13 @@ fn compare(
         (Def::Global(was), Def::Global(now)) => was.ty == now.ty,
         _ => std::mem::discriminant(was) == std::mem::discriminant(now),
     };
+    // (One of them has a stub of what no code of its version reaches, which lowering never reads.)
+    let left_out = |i: usize| {
+        let d = DefId(i as u32);
+        old.unchecked.contains(&d) || new.unchecked.contains(&d)
+    };
     let mut both = old.defs.iter().zip(&new.defs).enumerate();
-    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now)) {
+    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now) && !left_out(*i)) {
         return Some(format!("`{}` is made of other parts", name(now)));
     }
     let as_before = new.impls.len() == old.impls.len()
