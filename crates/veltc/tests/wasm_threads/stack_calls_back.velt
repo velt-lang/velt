@@ -45,7 +45,7 @@ async function run(n: i64): Promise<bool> {
 }
 
 async function main() {
-  console.log(await spawn(run(50), { worker: 1 }), read.load());
-  await sleep(20);
+  // To stderr, which is written at once: what stdout still holds at a trap is lost (#8015).
+  console.error(await spawn(run(50), { worker: 1 }), read.load());
   console.log(await spawn(run(10000000), { worker: 1 }));
 }
