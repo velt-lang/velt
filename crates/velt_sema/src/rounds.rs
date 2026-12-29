@@ -211,7 +211,7 @@ fn run_from<'m>(
                     seeds = g;
                 }
                 let last = rounds == FN_SITE_ROUNDS;
-                let round = timings::grown_round(sets);
+                let round = timings::grown_round(sets, cx.makes_unit());
                 drop(cx);
                 (cx, entry) = new_cx(round, held, &seeds, last, &views);
             } else if starts_over(&cx, &assumed.borrow())

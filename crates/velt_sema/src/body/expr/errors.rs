@@ -362,7 +362,10 @@ impl FnCx<'_, '_> {
     pub(super) fn catch_type(&mut self, srcs: Vec<ThrowSrc>, span: Span) -> TyId {
         let t = crate::body::returns::srcs_now(self.cx, &srcs);
         // The error-set variables in it have the sets known now (`throws::var_known`).
-        let t = self.cx.assume_vars_known(t);
+        let mut t = self.cx.assume_vars_known(t);
+        if self.body_def.is_some_and(|d| self.cx.catches_any_error(d)) {
+            t = self.cx.ty.table.one_error;
+        }
         self.throw_check(ThrowCheck {
             srcs,
             observed: t,

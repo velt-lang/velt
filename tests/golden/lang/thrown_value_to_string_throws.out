@@ -1,0 +1,16 @@
+true false
+loud 1
+loud 1
+true false
+caught RangeError no text for 2
+caught RangeError no text for 2
+true false
+caught TypeError trapped
+caught TypeError trapped
+true false
+plain
+plain
+true false
+3
+3
+1

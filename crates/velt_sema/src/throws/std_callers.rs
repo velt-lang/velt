@@ -70,8 +70,28 @@ impl Ctx<'_> {
             if self.join_errors(given, now) == given {
                 continue;
             }
-            self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
+            if self.fn_sites.found.std_catches.insert(d) {
+                self.fn_sites.grew = true;
+                self.say_checked_again(d, &src);
+            }
         }
+    }
+
+    /// With `VELT_UNITS_SAY`: which function of the unit costs the program one more check of all of its code,
+    /// and the call the program made throw more.
+    fn say_checked_again(&self, d: DefId, src: &ThrowSrc) {
+        let what = match src {
+            ThrowSrc::Call(g, ..) => format!("`{}`", self.fn_info(*g).name),
+            ThrowSrc::Slot { iface, slot, .. } => match self.iface(*iface) {
+                Some(i) => format!("`{}.{}`", i.name, i.methods[*slot as usize].name),
+                None => "a method".to_string(),
+            },
+            _ => "a value of type any".to_string(),
+        };
+        let name = &self.fn_info(d).name;
+        crate::units::at::units_say(format_args!(
+            "one more round: `{name}` has the type of what its call of {what} throws, and the program made that more"
+        ));
     }
 }
 

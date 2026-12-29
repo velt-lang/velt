@@ -56,6 +56,8 @@ impl FnTypeSeeds {
             slots: _,
             part_slots: _,
             std_catches: _,
+            // Of the unit's own check: a finished one has none.
+            open_catches: _,
             // How the sets are found.
             no_vars: _,
             exact: _,
@@ -283,7 +285,14 @@ impl FnSites {
 
     /// The sets to check the program with again, when this check added to them.
     pub fn grown(&self) -> Option<FnTypeSeeds> {
-        let mut seeds = (self.grew && !self.last).then(|| self.found.clone())?;
+        let mut seeds = match self.grew {
+            _ if !self.again() => return None,
+            true => self.found.clone(),
+            // A unit's next check knows only this more: what else this one found it would keep, and each
+            // program read it.
+            false => self.seeds.clone(),
+        };
+        seeds.open_catches.extend(&self.open);
         // Reads of more late `const`s stop now: what the sets took from their `ReferenceError`
         // goes, and the next check infers them again (`throws::tdz_stops`).
         if let Some(re) = self.tdz_strip {
@@ -357,7 +366,7 @@ impl FnSites {
 
     /// Will the program be checked again (the passes after throws inference can be skipped)?
     pub fn again(&self) -> bool {
-        self.grew && !self.last
+        (self.grew || !self.open.is_empty()) && !self.last
     }
 }
 

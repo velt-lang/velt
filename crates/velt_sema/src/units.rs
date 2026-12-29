@@ -462,6 +462,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.fn_sites.fn_methods = false;
     cx.fn_sites.takes_errors = false;
     cx.fn_sites.any_promises = false;
+    cx.forget_open_catches();
     if let Some(a) = &mut cx.any {
         a.members = false;
     }
