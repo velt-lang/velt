@@ -1,0 +1,161 @@
+// velt-cli (internal): `velt publish --workspace` and `-p <glob>`: the members of a workspace, each after
+// the ones it depends on. All are looked at before one goes out, since a published version stays. What the
+// registry has already is left, so the same command goes on where a cut left it.
+
+import { UsageError } from "../args/usage_error";
+import { memberDependencies, selectMembers } from "../members/select";
+import { Selection } from "../members/selection";
+import { status } from "../terminal/style";
+import { IndexEntry, WORKSPACE_FILE } from "registry-core";
+import {
+  findWorkspaceRoot,
+  isAsPublished,
+  Locations,
+  Member,
+  promisedTargets,
+  publishedMember,
+  publishedRequirements,
+  publishedVersion,
+  VpmError,
+  Workspace,
+} from "vpm";
+import { currentDirectory, warnUnusedRegistry } from "./current";
+
+/** How one package is published, or its missing libraries added (`nativeOnly`). */
+export type PublishOne = (root: string, nativeOnly: bool) => Promise<void> throws VpmError;
+
+/** What to do with a member: publish it, add the libraries it lacks, or nothing. */
+type Step = { member: Member; left: "all" | "libraries" | "nothing" };
+
+/** `core 0.1.0`. */
+function named(member: Member): string {
+  return `\`${member.name}\` ${member.manifest.version}`;
+}
+
+/** The registry of `member`: the workspace's. */
+function registryFor(member: Member): Locations throws VpmError {
+  return Locations.fromEnv().forPackage(member.dir, member.manifest).forName(member.name);
+}
+
+/** The members `selection` names that are published at all, each after the ones it depends on. */
+export function publicMembers(
+  workspace: Workspace,
+  selection: Selection,
+): Member[] throws VpmError {
+  const selected = selectMembers(workspace, selection);
+  const members = selected.filter((m) => !m.manifest.isPrivate);
+  const hidden = selected.filter((m) => m.manifest.isPrivate);
+  if (members.length == 0) {
+    throw new VpmError(
+      `nothing to publish: ${hidden.map((m) => `\`${m.name}\``).join(", ")} ${hidden.length == 1 ? "is" : "are"} \`private: true\` in package.velt`,
+    );
+  }
+  if (hidden.length > 0) {
+    status("Skipping", `${hidden.map((m) => m.name).join(", ")} (\`private: true\`)`);
+  }
+  return members;
+}
+
+/** The members in the directory's workspace that `selection` names. */
+export function membersToPublish(selection: Selection): {
+  workspace: Workspace;
+  members: Member[];
+} throws UsageError | VpmError {
+  const cwd = currentDirectory();
+  const root = findWorkspaceRoot(cwd);
+  if (root == null) {
+    throw new UsageError(
+      `\`--workspace\` and \`-p\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it`,
+    );
+  }
+  const workspace = Workspace.load(root);
+  return { workspace, members: publicMembers(workspace, selection) };
+}
+
+/**
+ * Throws when `member` depends on a member whose version isn't published, and won't be by then: `before`
+ * are the names of those that are. Nobody could install it.
+ */
+export async function checkNeighbours(
+  workspace: Workspace,
+  member: Member,
+  before: Set<string>,
+): Promise<void> throws VpmError {
+  for (const other of memberDependencies(workspace, member)) {
+    if (before.has(other.name)) {
+      continue;
+    }
+    const to = registryFor(other);
+    if (await publishedVersion(to, other.manifest) == null) {
+      throw new VpmError(
+        `cannot publish \`${member.name}\`: it depends on the member \`${other.name}\`, whose version ${other.manifest.version} is not in the registry \`${to.describe()}\`; publish it too (\`velt publish -p ${other.name} -p ${member.name}\`, or \`--workspace\`)`,
+      );
+    }
+  }
+}
+
+/** What is left to do for `member`. */
+async function stepFor(member: Member, target: Locations): Promise<Step> throws VpmError {
+  const entry: IndexEntry | null = await publishedVersion(target, member.manifest);
+  if (entry == null) {
+    return { member, left: "all" };
+  }
+  // A cut between a package and its libraries leaves it without some.
+  const inRelease = member.manifest.native?.prebuilt != null;
+  const promised = inRelease ? [] : (promisedTargets(member.manifest) ?? []);
+  if (promised.some((t) => !entry.native.has(t))) {
+    return { member, left: "libraries" };
+  }
+  const changed =
+    isAsPublished(member.dir, entry)
+      ? ""
+      : `, with other contents than are here now: raise its \`version\` to publish these`;
+  status("Skipping", `${named(member)} (it is published already${changed})`);
+  return { member, left: "nothing" };
+}
+
+/** Publishes `members`, which are in the order they depend on each other. */
+export async function publishMembers(
+  workspace: Workspace,
+  members: Member[],
+  check: (root: string) => Promise<void> throws VpmError,
+  one: PublishOne,
+): Promise<void> throws VpmError {
+  warnUnusedRegistry(registryFor(members[0]));
+  const steps: Step[] = [];
+  const before = new Set<string>();
+  for (const member of members) {
+    publishedRequirements(publishedMember(workspace, member).manifest);
+    await checkNeighbours(workspace, member, before);
+    before.add(member.name);
+    const step = await stepFor(member, registryFor(member));
+    if (step.left == "all") {
+      await check(member.dir);
+    }
+    steps.push(step);
+  }
+  const todo = steps.filter((s) => s.left != "nothing");
+  const done: string[] = [];
+  for (const { member, left } of todo) {
+    status("Member", `${member.name} (${workspace.shown(member.dir)})`);
+    try {
+      await one(member.dir, left == "libraries");
+    } catch (e) {
+      const rest = todo
+        .slice(done.length as i64)
+        .map((s) => named(s.member))
+        .join(", ");
+      const so = done.length == 0 ? "nothing was published" : `published: ${done.join(", ")}`;
+      throw new VpmError(
+        `${e.message}\n${so}; left: ${rest}. The same command goes on from here once that is fixed`,
+      );
+    }
+    done.push(named(member));
+  }
+  const there = steps.length - todo.length;
+  const already = there == 0 ? "" : `, ${there} ${there == 1 ? "was" : "were"} there already`;
+  status(
+    "Finished",
+    `\`velt publish\` on ${steps.length} members: ${done.length} published${already}`,
+  );
+}
