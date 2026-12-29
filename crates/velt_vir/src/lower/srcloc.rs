@@ -104,14 +104,18 @@ impl LocMap {
         // a file the root doesn't prefix as it is is compared canonically too. A std file the
         // root prefixes costs no call.
         let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
-        // Nearly every file of std has the root's own text before it: no path is taken apart then.
-        let root_text = std_root.map(|r| slashed(r) + "/");
+        // Nearly every file of std has the root's own text before it: no path is taken apart then. As
+        // the system spells them: a `\` is part of a name on Unix. (`C:` is no root.)
+        let root_text = std_root.and_then(|r| r.to_str());
+        let root_text = root_text.filter(|r| !r.ends_with(':'));
+        let root_text = root_text.map(|r| format!("{r}{}", std::path::MAIN_SEPARATOR));
         for (_, f) in sm.files() {
             let path = slashed(&f.path);
-            let below = root_text.as_deref().and_then(|r| path.strip_prefix(r));
+            let below = root_text.as_deref().zip(f.path.to_str());
             let in_std = below
-                .filter(|rel| !rel.starts_with(['/', '.']))
-                .map(|rel| format!("std/{rel}"))
+                .and_then(|(r, file)| file.strip_prefix(r))
+                .filter(|rel| !rel.starts_with(['/', '\\', '.']))
+                .map(|rel| format!("std/{}", slashed(rel.as_ref())))
                 .or_else(|| {
                     let rel = f.path.strip_prefix(std_root?).ok()?;
                     Some(format!("std/{}", slashed(rel)))
@@ -548,6 +552,18 @@ mod tests {
             "/opt/velt/std2/open.velt"
         );
         assert_eq!(shown("/opt/velt/std"), "std/");
+    }
+
+    /// On Unix a backslash is part of a name: this file lies beside the root, not below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_beside_the_std_root_with_a_backslash_in_its_name_is_not_std() {
+        let mut sm = SourceMap::new();
+        sm.add(r"/opt/velt/std\app.velt", "x");
+        sm.add(r"/opt/velt/std/a\b.velt", "x");
+        let m = LocMap::new(&sm, Some(std::path::Path::new("/opt/velt/std")));
+        let std = |i| m.is_std(Span::new(FileId(i), 0, 0));
+        assert_eq!((std(0), std(1)), (false, true));
     }
 
     #[test]
