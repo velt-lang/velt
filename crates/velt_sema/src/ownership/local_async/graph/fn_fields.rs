@@ -180,9 +180,9 @@ impl FnFields {
         self.outside.contains(&d)
     }
 
-    /// May the program store something in the field `name` of an object by another way than by the object's
-    /// own type or a member of an `any`: the nodes of what it stores so. Through a view, whose field is one of
-    /// a function type, or in a record that may be one.
+    /// The nodes of what the program stores in the field `name` of an object other than by the object's own
+    /// type or a member of an `any`: through a view, whose field is one of a function type, or in a record
+    /// that may be a view.
     pub(super) fn stored_through_views<'a>(
         &'a self,
         cx: &'a Ctx,
