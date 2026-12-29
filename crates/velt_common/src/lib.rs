@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 pub mod chunks;
 pub mod cpu_features;
@@ -72,7 +72,9 @@ pub struct SourceFile {
     /// The spare blanks in its text ([`SourceMap::add_with_room`]).
     room: Room,
     /// The text with them, once it was asked for: some ten times as long as the text.
-    roomy: OnceLock<String>,
+    roomy: OnceLock<Arc<String>>,
+    /// That of a copy which has it: held once, however many are asked for it.
+    made: Arc<Mutex<Weak<String>>>,
 }
 
 impl SourceFile {
@@ -83,6 +85,7 @@ impl SourceFile {
             deferred: None,
             room: Room::default(),
             roomy: OnceLock::new(),
+            made: Arc::default(),
         }
     }
 
@@ -91,7 +94,7 @@ impl SourceFile {
     pub fn text(&self) -> &str {
         match &self.deferred {
             None if self.room.is_empty() => &self.src,
-            None => self.roomy.get_or_init(|| self.room.fill(&self.src)),
+            None => self.roomy.get_or_init(|| self.make_room()),
             Some(d) => d.text().unwrap_or(""),
         }
     }
@@ -112,7 +115,7 @@ impl SourceFile {
     }
 
     /// A copy of this file: one added deferred stays so, sharing its read with this one, and one with
-    /// room makes its text anew when it is asked for. So the files `velt dev` keeps between saves,
+    /// room takes or makes its text when it is asked for. So the files `velt dev` keeps between saves,
     /// copies of the build's, hold no blanks.
     pub fn copy(&self) -> SourceFile {
         SourceFile {
@@ -121,7 +124,27 @@ impl SourceFile {
             deferred: self.deferred.clone(),
             room: self.room.clone(),
             roomy: OnceLock::new(),
+            made: self.made.clone(),
         }
+    }
+
+    /// [`Self::text`] for one look at it: a text made for that isn't kept.
+    pub fn text_once(&self) -> std::borrow::Cow<'_, str> {
+        let held = self.deferred.is_some() || self.room.is_empty() || self.has_room_made();
+        match held {
+            true => std::borrow::Cow::Borrowed(self.text()),
+            false => std::borrow::Cow::Owned(self.room.fill(&self.src)),
+        }
+    }
+
+    /// The text with its blanks: that of a copy which holds it, else made.
+    fn make_room(&self) -> Arc<String> {
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.upgrade().unwrap_or_else(|| {
+            let text = Arc::new(self.room.fill(&self.src));
+            *made = Arc::downgrade(&text);
+            text
+        })
     }
 
     /// Does the file hold its text with the blanks, as it was asked for ([`Self::text`])?
@@ -178,6 +201,8 @@ impl SourceMap {
         let id = self.add(path, room.written(&src).into_owned());
         let file = &mut self.files[id.0 as usize];
         file.room = room;
+        let src = Arc::new(src);
+        file.made = Arc::new(Mutex::new(Arc::downgrade(&src)));
         file.roomy = src.into();
         id
     }
@@ -192,6 +217,7 @@ impl SourceMap {
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
             roomy: OnceLock::new(),
+            made: Arc::default(),
         });
         FileId(self.files.len() as u32 - 1)
     }

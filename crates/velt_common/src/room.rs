@@ -171,9 +171,18 @@ mod tests {
         let copied = copy.get(FileId(0));
         assert!(copied.is_written(V1) && !copied.is_written(&text));
         assert!(!copied.has_room_made(), "a copy holds the blanks unasked");
+        assert_eq!(copied.text_once(), text);
+        assert!(!copied.has_room_made(), "one look keeps nothing");
         assert_eq!(copied.text(), text);
         let end = sm.line_col(plain, V1.len() as u32);
         assert_eq!(sm.line_col(roomy, text.len() as u32), end);
+        // Asked for in both, it is one text; and made anew once nobody has it.
+        assert!(std::ptr::eq(copied.text(), sm.get(roomy).text()));
+        let mut last = SourceMap::new();
+        last.add_file(copied);
+        drop((sm, copy));
+        assert!(!last.get(FileId(0)).has_room_made());
+        assert_eq!(last.get(FileId(0)).text(), text);
     }
 
     #[test]

@@ -153,7 +153,7 @@ impl LocMap {
     /// Where each line of file `i` starts.
     fn starts(&self, i: usize) -> Option<&[u32]> {
         let starts = self.line_starts.get(i)?;
-        Some(starts.get_or_init(|| line_starts_of(self.of[i].text())))
+        Some(starts.get_or_init(|| line_starts_of(&self.of[i].text_once())))
     }
 
     /// The tables for `sm`, a reload's files: those of the files it shares with the ones at hand
