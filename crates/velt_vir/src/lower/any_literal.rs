@@ -1,9 +1,10 @@
 //! Values of literal types (`"on" | "off"`, `1 | 2`, `true`) in an `any`: held as the string,
 //! number or boolean the type names, which has no storage as a value of the type itself.
 
-use velt_sema::hir::{LitValue, TyId, TyKind};
+use velt_sema::hir::{LitValue, Nothing, TyId, TyKind};
 
 use super::any_fits::Fits;
+use super::any_member::{SLOT_GET, ST_OK};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
@@ -97,6 +98,11 @@ impl FnLower<'_, '_> {
             if !literal && !number && !inner {
                 continue;
             }
+            // Only a member of a literal type is read as the program reads one.
+            if !literal && !self.reads_literals(&from, core, seen) {
+                self.and_number_member((p, &name), &from, (to, number), fits, seen);
+                continue;
+            }
             let tmp = Place::local(self.temp(avt));
             let ta = self.addr(tmp.clone());
             let key = self.str_lit(&name);
@@ -104,12 +110,8 @@ impl FnLower<'_, '_> {
             let data = Operand::Copy(proj(p, Proj::Field(0)));
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
             self.any_get_name(&data, &desc, &name, (ka, ta));
-            if literal || number {
-                let ask = match number {
-                    true => Fits::Inner,
-                    false => Fits::Own,
-                };
-                let ok = self.accepts(&tmp, to, ask);
+            if literal {
+                let ok = self.value_accepts(&tmp, to);
                 let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(fits.clone()), ok);
                 self.assign(fits.clone(), both);
             } else {
@@ -127,6 +129,62 @@ impl FnLower<'_, '_> {
             self.drop_glue(tmp, any);
         }
         seen.pop();
+    }
+
+    /// Is one of the members that `core` checks ([`Self::checks_literals`]) of a literal type?
+    fn reads_literals(&mut self, from: &[TyId], core: TyId, seen: &[TyId]) -> bool {
+        let numbers = std::mem::take(&mut self.keeps_members);
+        let is = self.checks_literals(from, core, &mut seen.to_vec());
+        self.keeps_members = numbers;
+        is
+    }
+
+    /// [`Self::and_literal_members`] for the member `name` of the object the `any` at `p` holds, of the type
+    /// `to`, an integer's (`number`) or of an object with one within. It is a field of an object of a known
+    /// type: read without running code of the program, so that no error leaves here. One that can't be read
+    /// so fits.
+    fn and_number_member(
+        &mut self,
+        (p, name): (&Place, &str),
+        from: &[TyId],
+        (to, number): (TyId, bool),
+        fits: &Place,
+        seen: &[TyId],
+    ) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.temp(avt));
+        self.any_nothing_into(Nothing::Undefined, &tmp);
+        let key = self.str_lit(name);
+        let ka = self.operand_addr(key, Ty::Agg(STR_AGG));
+        let args = vec![
+            Operand::Copy(proj(p, Proj::Field(0))),
+            ka,
+            self.addr(tmp.clone()),
+        ];
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let st = self.any_slot(desc, SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        let (read, done) = (self.new_block(), self.new_block());
+        self.branch(ok, read, done);
+        self.switch_to(read);
+        if number {
+            let ok = self.accepts(&tmp, to, Fits::Inner);
+            let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(fits.clone()), ok);
+            self.assign(fits.clone(), both);
+        } else {
+            let core = self.option_core(to);
+            let known: Vec<TyId> = (from.iter().copied())
+                .filter(|&f| !self.cx.is_dynamic(f))
+                .collect();
+            self.for_view_sources(&tmp, &known, |lw| {
+                lw.and_literal_members(&tmp, from, core, fits, &mut seen.to_vec());
+            });
+        }
+        self.goto(done);
+        self.switch_to(done);
+        self.drop_glue(tmp, any);
     }
 
     /// Has `ty`, or an object type it holds, a member [`Self::literal_members_fit`] checks?
