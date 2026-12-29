@@ -63,6 +63,12 @@ impl Analyses {
         self.is_fresh(uri, *seen).then_some(analysis)
     }
 
+    /// [`Self::fresh`], to move it to a text that says the same ([`super::says_same`]).
+    pub(super) fn fresh_mut(&mut self, uri: &Url) -> Option<&mut Analysis> {
+        self.fresh(uri)?;
+        self.kept.get_mut(uri).map(|(analysis, _)| analysis)
+    }
+
     /// `analysis`, which began with change `seen`, is the latest of `uri`.
     pub(super) fn keep(&mut self, uri: &Url, analysis: Analysis, seen: u64) {
         self.kept.insert(uri.clone(), (analysis, seen));

@@ -3,6 +3,7 @@
 
 mod assists;
 mod client;
+mod comments;
 mod default_exports;
 mod demand;
 mod doc_comments;

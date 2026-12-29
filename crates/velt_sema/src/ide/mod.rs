@@ -10,6 +10,7 @@ mod display;
 mod effects;
 mod members;
 pub(crate) mod record;
+mod shift;
 mod snapshot;
 mod types;
 
@@ -24,6 +25,7 @@ use crate::SourceModule;
 pub use defref::{DefKind, DefRef};
 pub(crate) use display::named_param;
 pub use effects::Mutation;
+pub use shift::Shift;
 pub use types::{FieldView, LiteralKind, NamedKind, NamedType, TypeRef, TypeView};
 
 /// The intrinsic tags of a JSX runtime: `(tag, field definition, attribute type)`, shared by the
