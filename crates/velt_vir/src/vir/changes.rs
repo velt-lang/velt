@@ -1,5 +1,7 @@
 //! What a version of a program that is kept changed of the one before it (`velt dev`'s saves).
 
+use super::{Function, Program};
+
 /// See the module docs. Whoever keeps something of the version before looks at these alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
@@ -16,6 +18,27 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// What `now` has other than `was`, of whose functions `funcs` are other or new: found by looking at
+    /// all of both.
+    pub fn between(was: &Program, now: &Program, funcs: &[usize]) -> Changes {
+        fn others<T: PartialEq>(was: &[T], now: &[T]) -> Vec<usize> {
+            let both = was.iter().zip(now).enumerate();
+            both.filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect()
+        }
+        let symbols = (was.funcs.iter().zip(&now.funcs)).enumerate();
+        let renamed = |(i, (a, b)): (usize, (&Function, &Function))| {
+            a.symbol != b.symbol && !funcs.contains(&i)
+        };
+        Changes {
+            funcs: funcs.to_vec(),
+            renamed: symbols.into_iter().any(renamed),
+            aggs: others(&was.aggs, &now.aggs),
+            aggs_from: was.aggs.len(),
+            statics: others(&was.statics, &now.statics),
+            statics_from: was.statics.len(),
+        }
+    }
+
     /// What this and the version before it, which changed `before`, changed together.
     pub fn after(self, before: Changes) -> Changes {
         let both = |mut a: Vec<usize>, b: Vec<usize>| {

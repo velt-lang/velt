@@ -3,6 +3,7 @@
 //! version's `velt_main`) reaches the new code through direct calls, function addresses and a
 //! pinned state machine's entry.
 
+use velt_vir::vir::Changes;
 use velt_vir::vir::Ty::*;
 
 use super::jit::{call_capturing, stub_symbols};
@@ -436,9 +437,10 @@ fn a_version_that_failed_to_compile_never_ran() {
     let b = fb.call(b, Callee::Extern(missing), vec![], Some(Place::local(r)));
     fb.term(b, Terminator::Return(copy_local(r)));
     fails.funcs[answer] = fb.finish();
-    let why = session.reload_changed(&fails, &[helper, answer], &mut vec![]);
+    let changed = Changes::between(&first, &fails, &[helper, answer]);
+    let why = session.reload_changed(&fails, &changed, &mut vec![]);
     assert!(why.unwrap_err().contains("no_library_has_this"));
-    let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
+    let outcome = session.reload_changed(&next, &changed, &mut vec![]);
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains("201"));
 }

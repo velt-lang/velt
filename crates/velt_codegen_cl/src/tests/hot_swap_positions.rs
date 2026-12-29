@@ -2,6 +2,7 @@
 //! `DevSession::reload`: an edit that only moves them compiles nothing, and the running code
 //! gives the new ones.
 
+use velt_vir::vir::Changes;
 use velt_vir::vir::Ty::*;
 
 use super::jit::stub_symbols;
@@ -80,6 +81,7 @@ fn a_kept_version_writes_the_moved_positions_too() {
     let first = program(&texts, 1);
     let main = session.load(&first).expect("load").main();
     session.keep_running(&first);
+    let mut last = first;
     // The position alone, then with an edit of another function, then the position again.
     for (text, other, functions) in [
         ("main.velt:10:2", 1, 0),
@@ -88,8 +90,10 @@ fn a_kept_version_writes_the_moved_positions_too() {
     ] {
         texts.push(text);
         let next = program(&texts, other);
-        let outcome = session.reload_changed(&next, &[0, 1], &mut vec![]);
+        let changed = Changes::between(&last, &next, &[0, 1]);
+        let outcome = session.reload_changed(&next, &changed, &mut vec![]);
         assert_eq!(outcome, Ok(Reload::Swapped { functions }), "{text}");
         assert_eq!(main(), shown(text));
+        last = next;
     }
 }

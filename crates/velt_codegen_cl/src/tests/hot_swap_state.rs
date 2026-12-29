@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 
+use velt_vir::vir::Changes;
 use velt_vir::vir::Ty::*;
 
 use super::jit::stub_symbols;
@@ -297,7 +298,11 @@ fn a_version_put_away_swaps_as_a_whole_one() {
             if keeps {
                 small.keep_running(&away);
             }
-            let outcome = small.reload_changed(&spliced, &changed, &mut vec![]);
+            let outcome = small.reload_changed(
+                &spliced,
+                &Changes::between(&away, &spliced, &changed),
+                &mut vec![],
+            );
             assert_eq!(outcome, whole.reload(&next), "{hooked} {keeps} {changed:?}");
             let after = mains.map(run);
             assert_eq!(after[0].0, after[1].0);
