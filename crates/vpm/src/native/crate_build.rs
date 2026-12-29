@@ -134,6 +134,9 @@ pub(super) fn build_library(
         if crate_tools::with_zig(req.target) {
             crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
         }
+        let exports = super::together::of_shared(&bundle.join(&files.shared))?.exports;
+        let archive = bundle.join(to);
+        crate_tools::keep_names(&archive, &root, req.target, &exports, zig, bundle)?;
     }
     if let Some(import) = &files.import_lib {
         import_library(

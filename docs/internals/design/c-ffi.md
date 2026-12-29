@@ -1157,10 +1157,14 @@ Every library is a logical name in `native.c`, with one source per target:
   build on a machine of their own. No path of the machine is in the files: rustc and the C
   compiler write `native/…`, `/cargo/…` and `/rustc/<hash>/…` instead, with the author's own
   `RUSTFLAGS` kept, and a shared library has no debug information. A path a crate asks for itself
-  (`env!("CARGO_MANIFEST_DIR")`) stays. A crate built from a path
+  (`env!("CARGO_MANIFEST_DIR")`) stays. The static library is one object with no name for others but
+  the crate's functions and variables, those of the shared one (`keep_names`, for Linux with rustc's `rust-objcopy`,
+  for macOS with `ld -r`). Its Rust standard library, and C it has compiled in, are its own, so a
+  program can have the crates of several packages, whichever rustc built each. Constructors, and the lists that crates as linkme gather by
+  section, are kept in it as rustc keeps them in the shared library. Such a list is found by its section's name, so in a
+  release the entries of two packages' crates under one name are one list. A crate built from a path
   outside `native/` is refused, as a C include is. A release build links the crate's static
-  library, which carries Rust's standard library, beside `velt_support` (whose
-  `compiler_builtins` the crate's archive has too; the linker takes each symbol once). Building
+  library, which carries Rust's standard library, beside `velt_support`. Building
   a git or url package's crate runs its build scripts, so it needs `VELT_NATIVE_FROM_SOURCE=1`
   as C sources do.
 - **A crate's header**: a crate that lists no `headers` is checked against one written from it.
