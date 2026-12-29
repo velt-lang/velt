@@ -116,6 +116,23 @@ describe("a package from a repository", () => {
     expect(await with(`{ name: "sib", git: "${up.url}.git" }`)).toContain(
       "(a git dependency) has C sources, which it builds here with the pinned zig: set VELT_NATIVE_FROM_SOURCE=1 to allow it",
     );
+    // Two packages are one question, and one setting allows both.
+    put(up.dir, "two/package.velt", manifest("two", "0.1.0", NATIVE));
+    put(up.dir, "two/native/sib.c", "int two(void) { return 2; }\n");
+    write(
+      up.dir,
+      "lib/package.velt",
+      manifestOf("lib", `sib: { path: "../sib" }, two: { path: "../two" }`),
+    );
+    up.commit("two");
+    rmSync(join(w.app, "velt.lock.json"), { force: true });
+    const second = `{ name: "two", git: "${up.url}" }`;
+    expect(await with("")).toContain(`allowNative: [${entry}, ${second}]`);
+    const both = await with(`${entry}, ${second}`);
+    expect(both).toContain("`sib` from ");
+    expect(both).toContain("`two` from ");
+    expect(both.split("VELT_NATIVE_FROM_SOURCE=1").length).toBe(2);
+    expect(both).toContain("\nset VELT_NATIVE_FROM_SOURCE=1 to build all of them here");
   });
 
   it(

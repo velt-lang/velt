@@ -286,14 +286,18 @@ export async function installWorkspace(
       // No package is the root, but what comes next builds what the members use: each member's list
       // has to allow what that member uses.
       const native = new Set<string>();
+      const refused: string[] = [];
       for (const m of workspace.members) {
         try {
           for (const name of checkNative(rootOf(m), packagesOf(m), dirs)) {
             native.add(name);
           }
         } catch (e) {
-          throw new VpmError(`workspace member \`${m.name}\`: ${e.message}`);
+          refused.push(`workspace member \`${m.name}\`: ${e.message}`);
         }
+      }
+      if (refused.length > 0) {
+        throw new VpmError(refused.join("\n"));
       }
       return [...native].sort(compareUtf8);
     },
