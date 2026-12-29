@@ -64,11 +64,38 @@ fn insertion_points(src: &str) -> Vec<(usize, bool, usize)> {
         }
         let run_lo = src[..i].trim_end_matches(char::is_whitespace).len();
         let run_hi = i + (src[i..].len() - src[i..].trim_start_matches(char::is_whitespace).len());
-        let newline_ok =
-            !src[run_lo..run_hi].contains('\n') && !restricted(&src[..run_lo], &src[run_hi..]);
+        let newline_ok = !src[run_lo..run_hi].contains('\n')
+            && !restricted(&src[..run_lo], &src[run_hi..])
+            && !parts_safety_comment(src, run_lo, run_hi);
         out.push((i, newline_ok, run_lo));
     }
     out
+}
+
+/// Would a line break at `lo..hi` part unsafe code from the `// SAFETY:` comment on the line above?
+/// The compiler refuses the program then, and the formatter keeps the comment's line only for a
+/// program that has it (`format_source`).
+fn parts_safety_comment(src: &str, lo: usize, hi: usize) -> bool {
+    let start = src[..lo].rfind('\n').map_or(0, |n| n + 1);
+    let mut above = src[..start].lines().rev().map(str::trim_start);
+    let comment = above.by_ref().take_while(|l| l.starts_with("//"));
+    let line = src[hi..].lines().next().unwrap_or("");
+    line.contains("unsafe") && comment.into_iter().any(|l| l.contains("SAFETY:"))
+}
+
+#[test]
+fn a_safety_comment_keeps_its_line() {
+    let src = "// SAFETY: a.\n// More.\nlet b = unsafe { f(x) };\nlet c = unsafe { g(x) };\n";
+    let at = |text: &str| src.find(text).expect("the text");
+    for (before, parts) in [
+        ("= unsafe { f", true),
+        ("b =", true),
+        ("f(x)", false),
+        ("= unsafe { g", false),
+    ] {
+        let at = at(before);
+        assert_eq!(parts_safety_comment(src, at - 1, at), parts, "{before}");
+    }
 }
 
 /// Would a line break between `before` and `after` change the program? Automatic semicolon

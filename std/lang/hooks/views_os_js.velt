@@ -1,6 +1,10 @@
-// velt/lang/hooks (internal): `#views-os` on a JS host (the browser, workers): one thread, so the
-// lock of the table of views (views.velt) is never found held, and no C library to give the core
-// away with (views_os_c.velt elsewhere).
+// velt/lang/hooks (internal): `#views-os` on a JS host (the browser, workers), which has no C library
+// to give the core away with (views_os_c.velt elsewhere): the lock of the table of views (views.velt)
+// is never found held by a program of one thread, and one of several threads sleeps for a moment.
 
-/** Nothing: no other thread holds the lock. */
-export function yieldCore(): void {}
+import { yieldThread } from "#thread-yield";
+
+/** Lets another thread run, where there is one. */
+export function yieldCore(): void {
+  yieldThread();
+}

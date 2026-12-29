@@ -26,8 +26,8 @@ struct Keeper {
     ty: TyId,
 }
 
-pub(crate) fn kept_closures(cx: &Ctx) -> std::collections::HashSet<DefId> {
-    let mut out = std::collections::HashSet::new();
+pub(crate) fn kept_closures(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
+    let mut out = rustc_hash::FxHashSet::default();
     if !cx.kept_fns.on {
         return out;
     }

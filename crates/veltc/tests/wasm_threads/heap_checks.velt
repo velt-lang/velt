@@ -1,0 +1,22 @@
+import { keep, misuse } from "velt/task";
+
+// What the heap finds of a wrong use, of a small block and of one with pages of its own, each on a
+// worker that did not start the program.
+
+declare host("page") function asked(): f64;
+
+async function off(what: string, size: u64): Promise<void> {
+  misuse(what, size);
+}
+
+async function leaks(n: i64): Promise<void> {
+  keep(n);
+}
+
+async function main() {
+  const n = asked() as i64;
+  const what = ["right", "twice", "write", "inside"][n % 10];
+  await spawn(leaks(n / 100), { worker: 1 });
+  await spawn(off(what, n / 10 % 10 === 0 ? 200 : 300000), { worker: 1 });
+  console.log("went on");
+}
