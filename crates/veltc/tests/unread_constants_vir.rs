@@ -16,6 +16,10 @@ function counted(): () => number { calls += 1; return () => heavy(5); }
 class Made { n: number; constructor(n: number) { this.n = n; } run(): number { return heavy(this.n); } }
 class Loud { n: number; constructor(n: number) { this.n = heavy(n); } }
 class Held { n = 1; run(): number { return heavy(1); } [Symbol.dispose](): void { this.run(); } }
+type Options = { name?: string; at?: i64; run?: () => number };
+function part(run: () => number, options: Options = {}): () => number { return run; }
+let lowest: i64 = 1;
+function numbered(options: { name?: string; n: number } = { n: ++calls }): () => number { return () => heavy(options.n); }
 export function used(): number { return 1; }
 ";
 
@@ -60,6 +64,10 @@ fn a_constant_nothing_reads_is_left_out_with_what_it_calls() {
         "export const unread = new Map<string, () => number>([[\"a\", () => heavy(9)]]);",
         "export const unread: Made[] = [new Made(1)];\nexport const other = () => unread[0].run();",
         "export let unread = (): number => heavy(9);",
+        // What an object literal leaves out, and a negative number, do nothing.
+        "export const unread = part(() => heavy(9));",
+        "export const unread = part(() => heavy(9), { name: \"a\" });",
+        "export const unread: Options[] = [{ at: -1, run: () => heavy(9) }];",
         // One read by one that is left out.
         "export const inner = (): number => heavy(9);\nexport const unread = (): number => inner();",
     ] {
@@ -81,6 +89,11 @@ fn a_constant_whose_making_does_something_stays() {
         "export const unread = counted();",
         "export const unread = new Loud(1);",
         "export const unread = { deep: again(3), run: () => heavy(9) };\nexport const same = unread;",
+        // A default that counts, a field beside one left out that writes, and a number that may be too
+        // small to be negated.
+        "export const unread = numbered();",
+        "export const unread: Options = { name: `${heavy(1)}`, run: () => 1 };",
+        "export const unread: Options = { at: -lowest, run: () => heavy(9) };",
         // Its dispose runs at exit where the program drops its module state.
         "export const unread: Held[] = [new Held()];",
         "class Sub extends Held {}\nexport const unread: Sub[] = [new Sub()];",
