@@ -12,6 +12,7 @@ import * as mod from "./sched_module";
 import * as mk from "./sched_make";
 import * as wn from "./sched_node_woken";
 import * as order from "./sched_order";
+import * as pk from "#sched-park";
 import * as mv from "./sched_sleep_move";
 import * as st from "./sched_stats";
 import * as t from "./sched_task";
@@ -43,7 +44,7 @@ export function rootBegin(e: usize, poll: usize, state: usize): usize {
   }
   m.st(k + t.T_JOIN_STATE, 0);
   m.st(k + t.T_ROOT, state);
-  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT);
+  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.ROOT | pk.ROOT_FLAGS);
   // What the synchronous code before printed comes first: another worker may take the root from
   // this queue and poll it before this thread polls anything.
   wk.publishPrinted(e);

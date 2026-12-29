@@ -1,0 +1,61 @@
+// Pictures of worker 0 while every other worker computes: how long the longest of 300 took. On
+// worker 0 a picture is a `requestAnimationFrame` of its own (pictures_host.mjs).
+import { workerCount } from "velt/task";
+
+declare host("page") async function frame(): Promise<f64>;
+
+const stop = new Atomic<bool>(false);
+const pieces = new Atomic<i64>(0);
+
+function work(seed: i64): f64 {
+  let x = seed as f64;
+  for (let i = 0; i < 200000; i++) {
+    x = x * 1.0000001 + 0.5;
+  }
+  return x;
+}
+
+async function busy(id: i64): Promise<f64> {
+  let sum: f64 = 0.0;
+  while (!stop.load()) {
+    const bytes: f64[] = [];
+    for (let i = 0; i < 2000; i++) {
+      bytes.push(i as f64);
+    }
+    sum += work(id) + bytes[1999];
+    pieces.add(1);
+    await yieldNow();
+  }
+  return sum;
+}
+
+async function main() {
+  const n = workerCount();
+  const others = n - 1;
+  const tasks: Promise<f64>[] = [];
+  for (let i = 1; i < n; i++) {
+    tasks.push(spawn(busy(i), { worker: i }));
+  }
+  let last = await frame();
+  let longest: f64 = 0.0;
+  let late = 0;
+  let total: f64 = 0.0;
+  const frames = 300;
+  for (let i = 0; i < frames; i++) {
+    const now = await frame();
+    const took = now - last;
+    last = now;
+    total += took;
+    if (took > longest) {
+      longest = took;
+    }
+    if (took > 25.0) {
+      late++;
+    }
+  }
+  stop.store(true);
+  await Promise.all(tasks);
+  console.log(
+    `${others} busy beside worker 0: ${frames} pictures, mean ${Math.round(total / (frames as f64) * 100.0) / 100.0} ms, longest ${Math.round(longest * 10.0) / 10.0} ms, over 25 ms: ${late}, pieces ${pieces.load()}`,
+  );
+}
