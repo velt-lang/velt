@@ -119,7 +119,7 @@ pub(super) fn sema_stage(
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
-        sess.sm.truncate(before_load as usize);
+        sess.load_again(loaded, before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
         super::all_std::settled(sess)?;
     }

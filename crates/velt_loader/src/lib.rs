@@ -50,6 +50,7 @@
 //! The loader looks at the file system only through [`vpm::probe`] (as the npm resolver does),
 //! so a build can record what decided how its imports resolved (the build stamp).
 
+mod add;
 mod ambient;
 mod case;
 mod conditional;
@@ -65,6 +66,7 @@ mod once;
 mod options;
 mod own_code;
 mod packages;
+mod parsed;
 mod paths;
 mod pick;
 mod resolve;
@@ -96,6 +98,7 @@ pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
 pub use own_code::{OwnCode, OwnUses};
+pub use parsed::ParsedFiles;
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
 pub use spec::{package_module, resolve_spec, ModuleRef};
@@ -115,6 +118,8 @@ pub struct Loaded {
     pub later: LaterGlobals,
     /// What was asked of the program's own code, whose modules a load has from the start.
     pub own: OwnCode,
+    /// The load ended before it had all of the program ([`LoadOptions::stop_above`]).
+    pub stopped: bool,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -199,11 +204,24 @@ pub fn load_program(
     more::preload(&mut loader, &mut queue);
     loader.extra_phase = true;
     for file in opts.extra_roots {
+        if loader.stops() {
+            break;
+        }
         loader.add_extra_root(file, &origin, &mut queue);
         loader.resolve_all(&mut queue);
     }
-    if !opts.demand_std {
+    if !opts.demand_std && !loader.stops() {
         more::load_up_front(&mut loader, &mut queue);
+    }
+    if loader.stops() {
+        return Ok(Loaded {
+            modules: std::mem::take(&mut loader.modules),
+            root: root_index,
+            later: LaterGlobals::default(),
+            state: loader.into_state(),
+            own: OwnCode::default(),
+            stopped: true,
+        });
     }
     loader.check_dev_imports();
     loader.check_variants();
@@ -221,6 +239,7 @@ pub fn load_program(
         later,
         state: loader.into_state(),
         own: OwnCode::default(),
+        stopped: false,
     })
 }
 
@@ -304,6 +323,11 @@ struct Loader<'a, 'o> {
     variant_busy: std::collections::HashSet<(PathBuf, String)>,
     variant_star_busy: std::collections::HashSet<PathBuf>,
     variant_cut: bool,
+    /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
+    parsed_alone: std::collections::HashSet<FileId>,
+    parses: usize,
+    /// The bytes of the source that counts for [`LoadOptions::stop_above`].
+    size: usize,
 }
 
 impl Loader<'_, '_> {
@@ -348,84 +372,13 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// Parse and register a module (`key`: its [`file_key`]); returns its index.
-    fn add(
-        &mut self,
-        path: &Path,
-        key: PathBuf,
-        src: String,
-        canonical: String,
-        origin: Origin,
-    ) -> usize {
-        let edited = || {
-            !self.overlay.contains_key(&key)
-                && match &origin {
-                    Origin::Std(_) => false,
-                    Origin::Root(_) => true,
-                    Origin::Package { .. } => is_edited_here(path),
-                }
-        };
-        let file = match self.opts.edit_room.as_ref().filter(|_| edited()) {
-            Some(room) => room.add(self.sm, path, src),
-            None => self.sm.add(path, src),
-        };
-        let is_std = matches!(origin, Origin::Std(_));
-        self.warn_old_extension(file, path, &origin);
-        let plain_ts = vpm::sources::is_plain_ts(path);
-        // A std function body nothing before the type check reads is kept encoded until the
-        // check reaches it (#5249).
-        let mut lazy_bodies = Default::default();
-        let mut ast = if is_std {
-            let on_disk = !self.overlay.contains_key(&key);
-            let (ast, lazy) = self.parse_std(path, file, plain_ts, on_disk);
-            lazy_bodies = lazy;
-            ast
-        } else {
-            self.ambient.read_declarations(self.sm, path);
-            let opts = velt_syntax::ParseOptions {
-                defines: self.ambient.defines(),
-                ..vpm::sources::parse_options(path)
-            };
-            let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
-            self.diags.extend(parsed.diags);
-            let typed = ambient::global_vars(&parsed.ambient);
-            if !typed.is_empty() {
-                self.global_vars.push((self.modules.len(), typed));
-            }
-            self.ambient
-                .declared(parsed.ambient, file, parsed.is_module);
-            parsed.module
-        };
-        import_meta::fill(&mut ast, path, canonical == "main");
-        if is_std {
-            import_meta::no_suppressed_error(&mut ast);
-        }
-        let index = self.modules.len();
-        self.by_file.insert(key, index);
-        let package = match &origin {
-            Origin::Package { name, .. } => Some(name.clone()),
-            _ => None,
-        };
-        self.modules.push(SourceModule {
-            path: canonical,
-            is_std,
-            package,
-            worker_class: locate::workers::class(self.opts.packages, path, &origin),
-            extra: is_std && self.std_extras,
-            file,
-            ast: ast.into(),
-            imports: Default::default(),
-            jsx_runtime: None,
-            lazy_bodies,
-        });
-        self.origins.push((path.to_path_buf(), origin));
-        index
-    }
-
     /// Resolve the imports of every queued module, and of the modules that loads.
     fn resolve_all(&mut self, queue: &mut VecDeque<usize>) {
         loop {
             while let Some(index) = queue.pop_front() {
+                if self.stops() {
+                    return;
+                }
                 self.resolve_imports(index, queue);
             }
             // Conditional globals once everything else is loaded: what they add may load more.
