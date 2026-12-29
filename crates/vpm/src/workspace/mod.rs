@@ -204,7 +204,8 @@ impl Workspace {
         manifest.toolchain = self.file.toolchain.clone();
         manifest.registry = self.file.registry.clone();
         manifest.registries = self.file.registries.clone();
-        for (name, dep) in manifest.dependencies.iter_mut() {
+        let dev = manifest.dev_dependencies.iter_mut();
+        for (name, dep) in manifest.dependencies.iter_mut().chain(dev) {
             if !dep.is_workspace() {
                 continue;
             }

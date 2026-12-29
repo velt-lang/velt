@@ -98,6 +98,10 @@ pub struct Manifest {
     /// `dependencies`, keyed by package name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, Dependency>,
+    /// `devDependencies`: what only the package's own tests, benches and tools import. Nobody who
+    /// depends on the package gets them. No name is in both lists.
+    #[serde(skip)]
+    pub dev_dependencies: BTreeMap<String, Dependency>,
     /// `paths`: import specifier pattern → module path relative to the package root
     /// (`"@app/*" = "src/*"`, see [`crate::paths`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -179,6 +183,27 @@ pub struct BuildConfig {
     /// `$VELT_CPU`, take precedence). Checked here for its spelling, by the build for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<String>,
+    /// `wasm`: how the program is built for WebAssembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<WasmConfig>,
+}
+
+/// The `build.wasm` object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WasmConfig {
+    /// `threads: true`: several threads in a browser, as `velt build --threads` (`None`: not
+    /// written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<bool>,
+}
+
+impl Manifest {
+    /// `build.wasm.threads`: the package's program runs on several threads in a browser.
+    pub fn wasm_threads(&self) -> bool {
+        let wasm = self.build.as_ref().and_then(|b| b.wasm.as_ref());
+        wasm.and_then(|w| w.threads).unwrap_or(false)
+    }
 }
 
 /// The `jsx` object (docs/internals/contracts/jsx.md "Choosing the provider").
@@ -370,6 +395,11 @@ impl Manifest {
     /// The `tsCompat` folders of the package rooted at `root`, as paths under it.
     pub fn ts_compat_dirs(&self, root: &Path) -> Vec<PathBuf> {
         self.ts_compat.iter().map(|dir| root.join(dir)).collect()
+    }
+
+    /// Every dependency the package itself is built with: `dependencies`, then `devDependencies`.
+    pub fn own_dependencies(&self) -> impl Iterator<Item = (&String, &Dependency)> {
+        self.dependencies.iter().chain(&self.dev_dependencies)
     }
 
     /// The package version as a parsed semver version (validated on parse).

@@ -139,7 +139,9 @@ pub(super) fn units_std_key(
         memo.list(&rel);
         let hash = match loaded.state.std_file_hash_kept(file) {
             Some(hash) => hash,
-            None => memo.hash(&rel, file)?,
+            None => memo.hash(&rel, file, |stat, hash| {
+                loaded.state.std_file_hashed(file, stat, hash);
+            })?,
         };
         h.part(rel.as_bytes());
         h.part(hash.as_bytes());
@@ -318,7 +320,13 @@ impl HashMemo {
     }
 
     /// The hash of std file `file` (`rel` below the std root), noted as read for the build stamp.
-    fn hash(&mut self, rel: &str, file: &std::path::Path) -> Option<String> {
+    /// Only a fresh read of a settled file can also confirm the installed snapshot for a stub.
+    fn hash(
+        &mut self,
+        rel: &str,
+        file: &std::path::Path,
+        fresh: impl FnOnce((u64, u128), &str),
+    ) -> Option<String> {
         let now = vpm::probe::stat(file);
         let settled = now.filter(|&(_, time)| vpm::probe::is_settled(time));
         if let Some((size, time)) = settled {
@@ -335,7 +343,10 @@ impl HashMemo {
         let hash = vpm::probe::content_hash(text.as_bytes());
         self.read += 1;
         // Kept only when the file did not change while it was read.
-        if let Some((size, time)) = settled.filter(|&s| vpm::probe::stat(file) == Some(s)) {
+        if let Some((size, time)) =
+            settled.filter(|s| s.0 == text.len() as u64 && vpm::probe::stat(file) == Some(*s))
+        {
+            fresh((size, time), &hash);
             self.asked
                 .insert(rel.to_string(), (size, time, hash.clone()));
         }
@@ -412,7 +423,18 @@ mod tests {
     fn hash_once(dir: &std::path::Path, rel: &str, path: &std::path::Path) -> (String, usize) {
         let mut memo = HashMemo::in_dir(Some(dir.to_path_buf()));
         memo.list(rel);
-        let hash = memo.hash(rel, path).unwrap();
+        let mut fresh = None;
+        let hash = memo
+            .hash(rel, path, |stat, hash| {
+                fresh = Some((stat, hash.to_owned()));
+            })
+            .unwrap();
+        if memo.read == 0 {
+            assert!(fresh.is_none(), "a remembered hash confirmed the snapshot");
+        } else {
+            let saved = memo.asked.get(rel).map(|(s, t, h)| ((*s, *t), h.clone()));
+            assert_eq!(fresh, saved);
+        }
         let read = memo.read;
         memo.save();
         (hash, read)

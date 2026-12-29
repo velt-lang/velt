@@ -32,10 +32,9 @@ use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 use velt_syntax::ast::{self, ExprKind, ItemKind, Lit, ObjectProp, PatternKind, TypeExprKind};
 
 use super::{
-    check_cpu, check_dependency, check_dependency_name, check_description, check_entry,
-    check_import_source, check_keyword, check_name, check_registry, check_toolchain, check_version,
-    default_entry, schema, BuildConfig, Dependency, DetailedDependency, JsxConfig, Manifest,
-    Package, MAX_KEYWORDS,
+    check_dependency, check_dependency_name, check_description, check_entry, check_import_source,
+    check_keyword, check_name, check_registry, check_toolchain, check_version, default_entry,
+    schema, Dependency, DetailedDependency, JsxConfig, Manifest, Package, MAX_KEYWORDS,
 };
 
 /// File name of the manifest written in Velt.
@@ -330,6 +329,7 @@ impl Reader<'_> {
             },
             toolchain: None,
             dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -389,15 +389,16 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
-                "private" => match v.kind {
-                    ValueKind::Bool(b) => manifest.private = b,
-                    ref other => self.error(
-                        format!("`private` must be a boolean, not {}", other.describe()),
-                        v.span,
-                    ),
-                },
+                "private" => {
+                    if let Some(b) = self.bool(v, "private") {
+                        manifest.private = b;
+                    }
+                }
                 "registries" => manifest.registries = self.registries(v),
-                "dependencies" => manifest.dependencies = self.dependencies(v),
+                "dependencies" => manifest.dependencies = self.dependencies(v, "dependencies"),
+                "devDependencies" => {
+                    manifest.dev_dependencies = self.dependencies(v, "devDependencies");
+                }
                 "paths" => manifest.paths = self.paths(v),
                 "imports" => manifest.imports = self.imports(v, true),
                 "hostModules" => manifest.host_modules = self.host_modules(v),
@@ -425,6 +426,7 @@ impl Reader<'_> {
                 value.span,
             );
         }
+        self.dev_dependencies(value, &manifest);
         if let Some(w) = &manifest.workers {
             let unknown = w
                 .checked
@@ -481,55 +483,6 @@ impl Reader<'_> {
             words.push(word.clone());
         }
         words
-    }
-
-    fn dependencies(&mut self, value: &Value) -> BTreeMap<String, Dependency> {
-        let mut out = BTreeMap::new();
-        for (key, v) in self.object(value, "`dependencies`").unwrap_or_default() {
-            self.check(check_dependency_name(&key.name), key.span);
-            let dep = match &v.kind {
-                ValueKind::Str(req) => Dependency::Version(req.clone()),
-                ValueKind::Object(fields) => {
-                    let mut detailed = DetailedDependency::default();
-                    for (k, fv) in fields {
-                        if k.name == "strip" {
-                            detailed.strip = self.small_integer(fv, "strip");
-                            continue;
-                        }
-                        let slot = match k.name.as_str() {
-                            "version" => &mut detailed.version,
-                            "path" => &mut detailed.path,
-                            "git" => &mut detailed.git,
-                            "branch" => &mut detailed.branch,
-                            "tag" => &mut detailed.tag,
-                            "rev" => &mut detailed.rev,
-                            "url" => &mut detailed.url,
-                            "sha256" => &mut detailed.sha256,
-                            _ => {
-                                self.unknown_key(k, schema::DEPENDENCY);
-                                continue;
-                            }
-                        };
-                        *slot = self.string(fv, &k.name).map(str::to_string);
-                    }
-                    Dependency::Detailed(detailed)
-                }
-                other => {
-                    self.error(
-                        format!(
-                            "dependency `{}` must be a version requirement or an object, not {}",
-                            key.name,
-                            other.describe()
-                        ),
-                        v.span,
-                    );
-                    continue;
-                }
-            };
-            self.check(check_dependency(&key.name, &dep), v.span);
-            out.insert(key.name.clone(), dep);
-        }
-        out
     }
 
     fn paths(&mut self, value: &Value) -> BTreeMap<String, String> {
@@ -613,21 +566,6 @@ impl Reader<'_> {
         Some(config)
     }
 
-    fn build(&mut self, value: &Value) -> Option<BuildConfig> {
-        let mut config = BuildConfig::default();
-        for (key, v) in self.object(value, "`build`")? {
-            if key.name != "cpu" {
-                self.unknown_key(key, schema::BUILD);
-                continue;
-            }
-            if let Some(s) = self.string(v, "cpu") {
-                self.check(check_cpu(s), v.span);
-                config.cpu = Some(s.to_string());
-            }
-        }
-        Some(config)
-    }
-
     fn object<'v>(&mut self, value: &'v Value, what: &str) -> Option<&'v [(ast::Ident, Value)]> {
         match &value.kind {
             ValueKind::Object(fields) => Some(fields),
@@ -678,6 +616,19 @@ impl Reader<'_> {
             _ => {
                 self.error(
                     format!("`{key}` must be a whole number from 0 to 16"),
+                    value.span,
+                );
+                None
+            }
+        }
+    }
+
+    fn bool(&mut self, value: &Value, key: &str) -> Option<bool> {
+        match value.kind {
+            ValueKind::Bool(b) => Some(b),
+            ref other => {
+                self.error(
+                    format!("`{key}` must be a boolean, not {}", other.describe()),
                     value.span,
                 );
                 None
@@ -781,7 +732,9 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 mod allow_native;
+mod build;
 mod c_platforms;
+mod dependencies;
 mod host;
 mod host_modules;
 mod imports;

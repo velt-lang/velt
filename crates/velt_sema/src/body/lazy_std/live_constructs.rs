@@ -194,6 +194,9 @@ pub(crate) struct Assumed {
     pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
+    /// And of those that hold anything, as the program writes what another type than the value's
+    /// (`crate::deleted_props`), sorted.
+    pub(crate) widened: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
     /// (`Ctx::record_views_late`): the writes such a view refuses count from the start.
     pub(crate) record_refusals: bool,
@@ -573,6 +576,6 @@ crate::units::codec::structs! {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
-        no_fills, fills_late, literal_views, deleted, record_refusals,
+        no_fills, fills_late, literal_views, deleted, widened, record_refusals,
     }
 }

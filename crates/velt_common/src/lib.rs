@@ -17,6 +17,7 @@ pub mod own_arrays;
 pub mod own_collections;
 pub mod pure_std;
 mod room;
+pub mod shown;
 // Before `std_hooks`, whose table takes its paths from this one's macro.
 #[macro_use]
 pub mod std_modules;
@@ -348,7 +349,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 format!(
                     "{}:{}:{}: {}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     sev,
@@ -362,7 +363,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 out.push_str(&format!(
                     "\n  --> {}:{}:{}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     l.message

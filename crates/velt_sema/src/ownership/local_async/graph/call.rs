@@ -74,6 +74,7 @@ impl Walk<'_, '_> {
                     self.g.insts.entry(*g).or_default().push(site);
                 }
                 self.callbacks(*g, args);
+                self.put_in_record(*g, args);
                 self.g.fills_records |= !self.std && self.fills_record(*g, args);
                 if let (true, [x]) = (gives_argument(self.cx, *g), args) {
                     return self.value(x, to);

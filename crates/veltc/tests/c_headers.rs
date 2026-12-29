@@ -16,6 +16,8 @@ mod zig_env;
 mod fn_pointers;
 #[path = "c_headers/tests_aside.rs"]
 mod tests_aside;
+#[path = "c_headers/unrecorded.rs"]
+mod unrecorded;
 
 /// A package `bind` (manifest fields `native` after its version; `lib`, its source; `files`,
 /// more files) and a program `app` that depends on it and allows its native code.
@@ -619,6 +621,11 @@ fn git(dir: &Path, args: &[&str]) {
 /// latest commit is fetched), with a `VELT_ZIG` that doesn't exist: a fetched package's
 /// declarations are compared with its record, and clang never runs.
 fn check_from_git(dir: &Path, home: &Path) -> Output {
+    check_from_git_with(dir, home, &dir.join("no-zig"))
+}
+
+/// [`check_from_git`] with the zig `zig`.
+fn check_from_git_with(dir: &Path, home: &Path, zig: &Path) -> Output {
     let _ = std::fs::remove_file(dir.join("app/velt.lock.json"));
     velt_cli::command()
         .args(["check", "--target", "x86_64-unknown-linux-gnu"])
@@ -626,7 +633,7 @@ fn check_from_git(dir: &Path, home: &Path) -> Output {
         .env("NO_COLOR", "1")
         .env("VELT_HOME", home)
         .env("VELT_REGISTRY", home.join("registry"))
-        .env("VELT_ZIG", dir.join("no-zig"))
+        .env("VELT_ZIG", zig)
         .output()
         .unwrap()
 }
@@ -679,14 +686,6 @@ fn a_fetched_package_s_declarations_are_compared_with_its_record() {
         "{out}"
     );
     assert_eq!(out.matches("error:").count(), 1, "{out}");
-    // No record.
-    git(&bind, &["rm", "-q", "c-headers.json"]);
-    git(&bind, &["commit", "-q", "-m", "unrecorded"]);
-    let out = output(&check_from_git(dir.path(), &home));
-    assert!(
-        out.contains("package `bind` declares C functions, but was published without a record"),
-        "{out}"
-    );
 }
 
 /// Make `app`'s dependency on `bind` a git dependency, on `bind`'s branch `main`.

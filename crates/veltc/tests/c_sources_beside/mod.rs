@@ -1,0 +1,86 @@
+//! The C libraries of a program begun beside its check (`src/native/ahead.rs`).
+
+use super::*;
+
+/// The libraries are begun beside the check: a program that doesn't pass it says what it always said, and
+/// nothing of a C file that is wrong too.
+#[test]
+fn a_program_with_errors_says_nothing_of_its_c_sources() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    let good = std::fs::read_to_string(tiny.join("native/tiny.c")).unwrap();
+    let main = app.join("src/main.velt");
+    std::fs::write(&main, format!("{MAIN}const wrong: string = 1;\n")).unwrap();
+    std::fs::write(tiny.join("native/tiny.c"), "int nope\n").unwrap();
+    for args in [&["run"][..], &["build", "--release"]] {
+        let o = velt(&app, &home, &[], args);
+        let out = text(&o);
+        assert!(!o.status.success(), "{out}");
+        assert!(out.contains("mismatched types"), "{out}");
+        assert!(!out.contains("tiny.c"), "{out}");
+    }
+    // The program mended, it is told of the C file.
+    std::fs::write(&main, MAIN).unwrap();
+    let out = text(&velt(&app, &home, &[], &["run"]));
+    assert!(out.contains("compiling `native/tiny.c`"), "{out}");
+    // And that mended, the library a stopped build had begun is whole.
+    std::fs::write(tiny.join("native/tiny.c"), good).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "42\n4\n9\n");
+    let left = std::fs::read_dir(tiny.join("target/velt-native")).unwrap();
+    let left: Vec<_> = (left.flatten().map(|e| e.file_name()))
+        .filter(|n| n.to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// `--timings` has a line for them, and one for how long they took beside the check: only a build that began
+/// them there has that.
+#[test]
+fn timings_say_how_long_c_sources_took() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let o = ok(velt(&app, &home, &[], &["build", "--timings"]));
+    let out = text(&o);
+    let at = out.find("velt: c sources").expect(&out);
+    let beside = out[at..].lines().nth(1).unwrap();
+    assert!(beside.contains("beside"), "{out}");
+}
+
+/// The host built for a possible next version may neither compile nor load a library.
+/// Look for the first thing a compile creates, its bundle lock, even if it is stopped.
+#[test]
+fn an_ahead_host_starts_no_c_build() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["dev", "--host", "src/main.velt"])
+        .env("VELT_HOME", home)
+        .env("VELT_DEV_QUIET", "1")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).is_empty(), "{}", text(&o));
+    assert!(!dir.path().join("tiny/target/velt-native").exists());
+}
+
+#[test]
+fn a_package_without_permission_starts_no_c_build() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    package(&dir.path().join("tiny"), &native(""));
+    let user = dir.path().join("app");
+    app(&user, "", "{ path: \"../tiny\" }");
+    let o = velt(&user, &home, &[], &["build"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("allowNative"), "{}", text(&o));
+    assert!(!dir.path().join("tiny/target/velt-native").exists());
+}

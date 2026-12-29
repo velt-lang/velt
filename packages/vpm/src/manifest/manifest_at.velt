@@ -30,6 +30,15 @@ export class ManifestRefused extends VpmError {
   }
 }
 
+/** The manifest `text`, which is the file `path`'s or is made of it. */
+export function readAs(text: string, path: string): Manifest throws VpmError {
+  try {
+    return readManifest(text);
+  } catch (e) {
+    throw new ManifestRefused(path, (e as Error).message);
+  }
+}
+
 /** The manifest of the package rooted at `dir`. */
 export function manifestAt(dir: string): Manifest throws VpmError {
   const path = join(dir, MANIFEST_FILE);
@@ -58,11 +67,7 @@ export function manifestAt(dir: string): Manifest throws VpmError {
   } catch (e) {
     throw new VpmError(`${path}: the manifest is not valid UTF-8`);
   }
-  try {
-    return readManifest(text);
-  } catch (e) {
-    throw new ManifestRefused(path, (e as Error).message);
-  }
+  return readAs(text, path);
 }
 
 /**

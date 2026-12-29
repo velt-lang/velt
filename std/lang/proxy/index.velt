@@ -124,18 +124,16 @@ export class Proxy {
    */
   static #nothing(target: any): Proxy {
     const word = target === null ? "null" : "undefined";
-    // Made over an object, as the constructor takes no other target.
-    const p = new Proxy(
-      {},
-      {
-        get(_t: any, key: string | symbol, _r: any): any {
-          panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
-        },
-        set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
-          panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
-        },
+    // Made over an array, as the constructor takes no other target. (A `{}` held as an `any` may
+    // get properties: programs with proxies would keep every object's added keys for it.)
+    const p = new Proxy([], {
+      get(_t: any, key: string | symbol, _r: any): any {
+        panic(`TypeError: Cannot read properties of ${word} (reading '${proxyKeyText(key)}')`);
       },
-    );
+      set(_t: any, key: string | symbol, _v: any, _r: any): boolean {
+        panic(`TypeError: Cannot set properties of ${word} (setting '${proxyKeyText(key)}')`);
+      },
+    });
     p.#target = target;
     p.#view = true;
     return p;

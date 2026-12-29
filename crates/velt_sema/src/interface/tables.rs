@@ -228,7 +228,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         // Without the closures: each is compared as a function, and one more or fewer in an edited
         // body is that body's.
         let mut declared = h.names(fns.iter().copied());
-        declared.retain(|name| !name.contains("::{closure#"));
+        declared.retain(|name| super::outer(name) == *name);
         (
             h.ty(*ty),
             h.names(slots.iter().copied()),
@@ -281,7 +281,16 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (views, objects, tested, (uncopied, unkept), extended);
+    let walked: Vec<(u64, u64, &(String, u32))> = (object_views.walked.iter())
+        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
+        .collect();
+    let views = (
+        views,
+        objects,
+        (tested, walked),
+        (uncopied, unkept),
+        extended,
+    );
     let dynamic = finish((
         members,
         array_methods_open,

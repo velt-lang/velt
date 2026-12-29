@@ -303,6 +303,9 @@ pub(crate) enum Glue {
     AnyUnboxTryWritten,
     /// `AnyUnboxTry` where the error leaves the caller: a view is as in `AnyUnboxTryWritten`.
     AnyUnboxTryLazy,
+    /// As the glue it stands in for, one part of the conversion (any_view/walk.rs).
+    AnyWalk(super::any_view::walk::Walk),
+    AnyFill(super::any_view::walk::Walk),
     /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
     /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
     AnyElements,
@@ -461,6 +464,8 @@ impl Glue {
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
             Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
+            Glue::AnyWalk(_) => "anywalk",
+            Glue::AnyFill(_) => "anyfill",
             Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
@@ -583,6 +588,7 @@ impl Glue {
             | Glue::AnyUnboxTryKept
             | Glue::AnyUnboxTryWritten
             | Glue::AnyUnboxTryLazy => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => of.glue().sig(),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
@@ -733,6 +739,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     matches!(g, Glue::AnyUnboxTryWritten | Glue::AnyUnboxTryLazy);
                 lw.any_unbox_try_body(&args, ty)
             }
+            Glue::AnyWalk(of) | Glue::AnyFill(of) => lw.any_part_body(&args, (g, of), ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
@@ -752,7 +759,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::FromAnyTry { .. } => lw.glue_from_any_try_body(&args, (ty, g)),
         }
-        let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
+        let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
         // A tracked class's object drop that reaches its own class through its fields' types is
         // out of line too: the drop glue of the array of its children then inlines into the
         // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)
@@ -763,13 +770,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 && lw.cx.tracked_class(ty)
                 && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
-        // Out of line, so the drop glue that calls it inlines as it did without it.
-        if out_of_line {
-            f.inline = vir::Inline::Never;
-        }
-        // Its failures return to the caller rather than stop: inlined, its slow path would sit
-        // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
-        if g.gives_error_back() {
+        // Out of line, so the drop glue that calls it inlines as it did without it. And one whose failures
+        // return to the caller rather than stop: inlined, its slow path would sit in the caller's hot
+        // code, as `AnyUnbox`'s doesn't (#4712).
+        if out_of_line || g.fails_to_caller() {
             f.inline = vir::Inline::Never;
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object

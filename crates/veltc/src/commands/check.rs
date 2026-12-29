@@ -72,6 +72,9 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
     };
     let answer = answer(sess, args, &result, &[], None, code);
     answer.print();
+    if sess.checked_twice {
+        return ExitCode::from(code);
+    }
     asked.keep((sess, &seen), &opts, (began, &project), &answer);
     ExitCode::from(code)
 }
@@ -648,7 +651,7 @@ fn location(sm: &SourceMap, span: Span) -> Value {
     let (line, column) = sm.line_col(span.file, span.lo);
     let (end_line, end_column) = sm.line_col(span.file, span.hi);
     json!({
-        "file": file.path.to_string_lossy(),
+        "file": velt_common::shown::shown(&file.path).to_string(),
         "line": line,
         "column": column,
         "endLine": end_line,

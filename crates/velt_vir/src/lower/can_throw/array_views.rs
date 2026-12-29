@@ -184,7 +184,8 @@ impl Solver<'_, '_> {
 }
 
 impl Cx<'_> {
-    /// Is `d` a function of an array's view? At a type whose arrays are no views it throws nothing, and what its body could throw there never runs: not found to be missed (`Cx::miss`).
+    /// Is `d` a function of an array's view? At a type whose arrays are no views it throws nothing, and
+    /// what its body could throw there never runs: not found to be missed (`Cx::miss`).
     pub(in crate::lower) fn is_view_fn(&self, d: DefId) -> bool {
         let def = |d| self.hir.def(d);
         matches!(def(d), Def::Fn(f) if element(self.hir.types(), def, f).is_some())

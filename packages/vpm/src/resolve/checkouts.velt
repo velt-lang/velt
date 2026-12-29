@@ -1,0 +1,47 @@
+// vpm (internal): what one resolution knows of the git checkouts it uses.
+
+import { checkout, checkoutDir } from "../git/checkout";
+import { treeChecksum } from "../git/tree";
+import { isDirectory } from "../files/kind";
+import { Locations } from "../registry/locations";
+import { MemberManifests } from "../workspace/member_manifests";
+
+/** The checkouts of one resolution. Several packages may be in one, whose files never change. */
+export class Checkouts {
+  /** Reads the manifests of the packages in them. */
+  readonly manifests: MemberManifests = new MemberManifests();
+  /** What `velt install` tells the user of them. */
+  readonly notes: string[] = [];
+  #loc: Locations;
+  #checksums: Map<string, string> = new Map();
+
+  constructor(loc: Locations) {
+    this.#loc = loc;
+  }
+
+  /**
+   * The checkout of `commit` of `url` for the package `name`, whole or `only` one directory. `whole`:
+   * for a package that would be checked out alone if it didn't need its neighbours.
+   */
+  of(name: string, url: string, commit: string, only: string | null, whole: bool): string {
+    const fetched = !isDirectory(checkoutDir(this.#loc, url, commit, only));
+    const root = checkout(this.#loc, url, commit, only);
+    if (fetched && whole) {
+      this.notes.push(
+        `the whole commit ${commit.slice(0, 12)} of ${url} was fetched: \`${name}\` uses other packages of its workspace`,
+      );
+    }
+    return root;
+  }
+
+  /** The checksum of the checkout in `root`. */
+  checksum(root: string): string {
+    const known = this.#checksums.get(root);
+    if (known != null) {
+      return known;
+    }
+    const checksum = treeChecksum(root);
+    this.#checksums.set(root, checksum);
+    return checksum;
+  }
+}

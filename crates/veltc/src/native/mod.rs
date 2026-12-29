@@ -103,13 +103,14 @@ fn compiler_symbol(f: &hir::ExternFnDef, name: &str) -> Diagnostic {
     )
 }
 
-/// What the linker adds for a program: the C libraries of `c_libs` built from `sources`.
+/// What the linker takes for a program's `c_libs`: the files of those built from `sources`, and all it
+/// names, with what those need.
 pub fn program_links(
     graph: Option<&PackageGraph>,
     c_libs: &[String],
     release: bool,
     target: &str,
-) -> Result<Vec<velt_link::NativeLink>, String> {
+) -> Result<LinkedLibraries, String> {
     c_sources::links(graph, c_libs, release, target)
 }
 
@@ -123,14 +124,15 @@ pub fn has_c(
     spans.any(|(_, span)| !std_files.contains(&span.file))
 }
 
+pub(crate) mod ahead;
 mod c_decls;
 mod c_sources;
 mod headers;
 mod missing_libs;
 pub use c_decls::{link_args as c_link_args, links as c_links};
 pub use c_sources::{
-    dev_libraries as c_dev_libraries, first_for_target, system_libraries as c_system_libraries,
-    velt_h_dir,
+    are_built as c_are_built, dev_libraries as c_dev_libraries, first_for_target,
+    system_libraries as c_system_libraries, velt_h_dir, Linked as LinkedLibraries,
 };
 pub use headers::{
     inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,
