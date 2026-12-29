@@ -360,7 +360,13 @@ Steps, each measured on its own:
    check --std` compares them, `bench_programs`' `all_of_std_checks_without_diagnostics`). A
    hello world's check from the unit on disk: 1,816M to 1,678M instructions (-7.6%).
 2. Done: the modules of std the program does not reach are stubs (`driver/all_std.rs`
-   `add_stubs`): path, file and text, no syntax. The unit keeps each std module's imports
+   `add_stubs`): path, file and text, no syntax. A stub can defer reading its text until a
+   diagnostic or a line table needs it. On a first build the unit key hashes the installed
+   file. When the hash matches the toolchain's snapshot and the settled size and time agree
+   before and after the read, the stub can use that entry. A memo hit alone cannot confirm
+   it. First use checks the installed file again. Later builds can use the local index,
+   which records the installed size and time and points into the toolchain's snapshot.
+   The unit keeps each std module's imports
    (`units/imports.rs`) and the facts file beside it what the rewrites read of all of std
    (`units/std_facts.rs`).
 3. Done: the modules the program does reach are read as skeletons (velt_loader
