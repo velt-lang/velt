@@ -19,8 +19,8 @@
 //!   has stopped. After the empty line of `failed` comes one line more, its diagnostics as JSON.
 //! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
 //!   has for this very process ([`program`], `dev/handed.rs`); 0: none.
-//! - **Changed** (JIT host): `changed\n`: the sources aren't those of the program it was handed any more.
-//! - **Unlike** (JIT host): `unlike <why>\n`: that program isn't what its sources give.
+//! - **Changed** (JIT host): `changed\n` → `ok\n`: the sources aren't those of the program it was handed any more.
+//! - **Unlike** (JIT host): `unlike <why>\n` → `ok\n`: that program isn't what its sources give.
 //! - **Read** (JIT host under `velt dev --control`): `read\n`, once it has read every file of its build.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
 //!   sends `reload` there, with the files that changed, for every later version ([`reload`]). An answer
@@ -206,13 +206,21 @@ pub fn report_read(socket: &OsStr) -> io::Result<()> {
     (&connect(socket)?).write_all(b"read\n")
 }
 
-/// Host side: what the check of the program this process was handed found.
+/// Host side: what the check of the program this process was handed found. An error unless the supervisor has
+/// heard it.
 pub fn report_told(socket: &OsStr, told: &Told) -> io::Result<()> {
     let line = match told {
         Told::Changed => "changed\n".into(),
         Told::Unlike(why) => format!("unlike {}\n", why.replace(['\n', '\r'], " ")),
     };
-    (&connect(socket)?).write_all(line.as_bytes())
+    let stream = connect(socket)?;
+    (&stream).write_all(line.as_bytes())?;
+    expect_line(&stream, "ok")
+}
+
+/// Supervisor side: it was heard.
+pub fn reply_heard(stream: &Stream) -> io::Result<()> {
+    (&*stream).write_all(b"ok\n")
 }
 
 /// Host side: report a build to the supervisor at `socket`, one that `failed` with its diagnostics.

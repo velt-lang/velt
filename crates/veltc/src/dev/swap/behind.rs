@@ -208,6 +208,11 @@ pub(super) fn check(
     if let Some(why) = behind.superseded(&sess) {
         return Ended::Superseded(why);
     }
+    if std::env::var_os(BEHIND_AFTER_ENV)
+        .is_some_and(|f| std::fs::read(f).is_ok_and(|t| t == b"another"))
+    {
+        return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
+    }
     match same(session, opts, carried, behind, (&mut sess, built.ok())) {
         Ok(()) => Ended::Same,
         Err(why) => match behind.unsure(&sess) {
@@ -228,11 +233,6 @@ fn same(
 ) -> Result<(), String> {
     let program = program.ok_or("its sources don't build")?;
     let running = behind.running.take().ok_or("it was checked before")?;
-    if std::env::var_os(BEHIND_AFTER_ENV)
-        .is_some_and(|f| std::fs::read(f).is_ok_and(|t| t == b"another"))
-    {
-        return Err(format!("asked for by {BEHIND_AFTER_ENV}"));
-    }
     let counted = carried.seed.clone().unwrap_or_default();
     let next = sess.counted_seed.take();
     let closures = sess.closures.take();

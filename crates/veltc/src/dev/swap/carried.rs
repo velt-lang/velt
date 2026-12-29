@@ -64,8 +64,18 @@ pub struct Carried {
     pub handed: Option<Vec<u8>>,
 }
 
+/// What a process ends with whose program isn't what its sources give, where nobody hears of it. The supervisor
+/// sees a program that ended by itself, as it would with any code but a panic's: it builds at the next save.
+const UNHEARD_EXIT: i32 = 70;
+
+/// For tests: a supervisor that hears nothing.
+const UNHEARD_ENV: &str = "VELT_DEV_UNHEARD";
+
 /// Tells the supervisor what the check found; is there one that heard it?
 fn tell(told: &Told) -> bool {
+    if std::env::var_os(UNHEARD_ENV).is_some() {
+        return false;
+    }
     let socket = std::env::var_os(crate::dev::SOCKET_ENV);
     socket.is_some_and(|s| crate::dev::handover::report_told(&s, told).is_ok())
 }
@@ -159,10 +169,13 @@ impl Carried {
             }
             Ended::Another(why) => {
                 self.unlike = true;
-                // The supervisor starts it again from a build, and says so.
-                let line = format!("velt dev: {}", crate::dev::told::unlike(&why));
+                // The supervisor stops this process, builds it again and says so. If it doesn't hear of it, the
+                // program doesn't run on either.
+                let line = format!("velt dev: {}; it ends", crate::dev::told::unlike(&why));
                 if !tell(&Told::Unlike(why)) {
                     crate::style::error(&line);
+                    crate::style::flush();
+                    std::process::exit(UNHEARD_EXIT);
                 }
             }
         }

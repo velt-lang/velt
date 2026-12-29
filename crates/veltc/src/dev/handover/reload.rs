@@ -7,8 +7,9 @@
 //!   program must restart to run the new version), or `failed\n` (the new version did not
 //!   build); then one line per source file the build read, and an empty line; after `failed` one line
 //!   more, the diagnostics as JSON. Before it builds, one
-//!   line says whether the next host may start beside it ([`Word`]). After a `restart` whose line ends in
-//!   [`CARRIES`], and its files, comes the version to restart into ([`program`]).
+//!   line says whether the next host may start beside it ([`Word`]). With a version to restart into
+//!   the line is `hands <reason>` in place of `restart`, and the version ([`program`]) comes after the files.
+//!   Only to a supervisor that said it takes one (`handed::TAKES_ENV`).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -16,11 +17,6 @@ use std::path::PathBuf;
 use crate::dev::ahead::Word;
 
 use super::{expect_line, program, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
-
-/// Ends the line of a restart that a version follows. `velt` may be replaced while `velt dev` runs, so either
-/// side may be of a `velt` that knows of no such version: it leaves out the blanks at a line's end, and builds;
-/// and what it writes doesn't end so, and nobody waits for more.
-const CARRIES: &str = " \t";
 
 /// What a host did with a new version.
 #[derive(Debug, PartialEq, Eq)]
@@ -73,9 +69,8 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded, program: Option<&[u8]>) -
     let (head, files) = match reply {
         Reloaded::Swapped { functions, files } => (format!("swapped {functions}"), files),
         Reloaded::Restart { reason, files } => {
-            let carries = program.map_or("", |_| CARRIES);
-            let reason = reason.replace('\n', " ");
-            (format!("restart {}{carries}", reason.trim_end()), files)
+            let head = program.map_or("restart", |_| "hands");
+            (format!("{head} {}", reason.replace('\n', " ")), files)
         }
         Reloaded::Failed { files, .. } => ("failed".to_string(), files),
     };
@@ -116,17 +111,14 @@ pub fn request_reload(
     request.push('\n');
     (&*stream).write_all(request.as_bytes())?;
     let mut reader = BufReader::new(stream.take(MAX_REPORT));
-    let (head, carries) = loop {
+    let head = loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         match Word::read(line.trim_end()) {
             Some(word) => ahead(word),
-            None => {
-                let carries = line.trim_end_matches(['\r', '\n']).ends_with(CARRIES);
-                break (line.trim_end().to_string(), carries);
-            }
+            None => break line.trim_end().to_string(),
         }
     };
     let files = super::read_files(&mut reader)?;
@@ -138,10 +130,12 @@ pub fn request_reload(
     }
     if let Some(reason) = head.strip_prefix("restart ") {
         let reason = reason.to_string();
+        return Ok(Reloaded::Restart { reason, files });
+    }
+    if let Some(reason) = head.strip_prefix("hands ") {
+        let reason = reason.to_string();
         // (Without it the restart is one that builds.)
-        if carries {
-            *program = read_program(&mut reader).unwrap_or(None);
-        }
+        *program = read_program(&mut reader).unwrap_or(None);
         return Ok(Reloaded::Restart { reason, files });
     }
     match head.as_str() {
@@ -286,27 +280,34 @@ mod tests {
         assert_eq!(answer.expect("it is answered"), (restart, None));
     }
 
-    /// A supervisor of such a `velt` reads a restart with a version as one without, and hangs up on the rest
-    /// when it stops the process.
+    /// A restart may be refused by the supervisor (the next host fails to build), and the host is asked again on
+    /// the same channel: after a restart without a version nothing is left there of the first answer.
     #[test]
-    fn a_version_is_nothing_to_a_supervisor_that_knows_of_none() {
+    fn a_host_is_asked_again_after_a_restart() {
         let (host, supervisor, _server) = channel();
-        let sends = std::thread::spawn(move || {
-            let restart = Reloaded::Restart {
-                reason: "Point gained a field".into(),
-                files: vec![PathBuf::from("/a/main.velt").into()],
-            };
-            // More than the channel holds.
-            reply_reload(&host, &restart, Some(&vec![7; 8 << 20]))
+        let restart = || Reloaded::Restart {
+            reason: "Point gained a field".into(),
+            files: vec![],
+        };
+        let swapped = Reloaded::Swapped {
+            functions: 1,
+            files: vec![],
+        };
+        let handed: [Option<&[u8]>; 3] = [None, Some(b"swapped 7\n\n"), None];
+        let answers = std::thread::spawn(move || {
+            for (reply, program) in [restart(), restart(), swapped].iter().zip(handed) {
+                wait_reload(&host).unwrap();
+                reply_reload(&host, reply, program).unwrap();
+            }
         });
-        let mut reader = BufReader::new((&supervisor).take(MAX_REPORT));
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(line.trim_end(), "restart Point gained a field");
-        let files = super::super::read_files(&mut reader).unwrap();
-        assert_eq!(files, [PathBuf::from("/a/main.velt").into()]);
-        drop(reader);
-        drop(supervisor);
-        assert!(sends.join().unwrap().is_err());
+        let mut program = None;
+        let mut ask = || {
+            let reply = request_reload(&supervisor, &[], |_| (), &mut program).unwrap();
+            (matches!(reply, Reloaded::Restart { .. }), program.clone())
+        };
+        assert_eq!(ask(), (true, None));
+        assert_eq!(ask(), (true, handed[1].map(<[u8]>::to_vec)));
+        assert_eq!(ask(), (false, None));
+        answers.join().unwrap();
     }
 }

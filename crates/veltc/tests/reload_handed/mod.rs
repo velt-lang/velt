@@ -23,8 +23,9 @@ fn part(text: &str) -> String {
 }
 
 struct Case {
-    dir: TestDir,
+    // (Dropped first: Windows removes no directory that a program runs in.)
     dev: Dev,
+    dir: TestDir,
 }
 
 impl Case {
@@ -254,6 +255,41 @@ fn a_version_that_panics_at_its_start_is_started_again_as_it_was() {
     case.was_right();
 }
 
+/// `velt dev` that ends, asked to or killed, takes every process of its own with it, also while a version is
+/// handed over and while it is checked.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn nothing_is_left_of_a_hand_over() {
+    for (step, line) in [
+        ("is handed over", "velt dev: handed over in"),
+        ("is checked", WAITS),
+    ] {
+        for killed in [false, true] {
+            let gate = TestDir::new();
+            let gate = gate.path().join("never").to_string_lossy().into_owned();
+            let env = [("VELT_DEV_BEHIND_AFTER", gate.as_str())];
+            let mut case = Case::start(&program("", "one", ""), &env);
+            assert_eq!(case.dev.processes().len(), 1);
+            let mark = case.save("main.velt", &program("", "two", ""));
+            case.says(mark, line);
+            match killed {
+                true => case.dev.kill_hard(),
+                false => case.dev.stop_only(),
+            }
+            // timing: a limit on processes that don't end.
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !case.dev.processes().is_empty() {
+                assert!(
+                    std::time::Instant::now() < limit,
+                    "killed: {killed}, while a version {step}: {}",
+                    case.dev.described()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+}
+
 /// A version that isn't what its sources give, which no program should have: it is said, also without `-v`, and
 /// the program starts again from a build at once. Nothing is handed over any more.
 #[test]
@@ -267,7 +303,7 @@ fn a_version_that_is_another_program_is_said_and_replaced() {
         let case = Case::start_with(&program("", "one", ""), args, &env);
         let mark = case.save("main.velt", &program("", "two", ""));
         case.says(mark, UNLIKE);
-        case.says(mark, "); started again from a build in ");
+        case.says(mark, "velt dev: started again from a build in ");
         let starts = |mark| {
             let printed = case.dev.stdout_since(mark);
             printed.iter().filter(|l| *l == "two").count()
@@ -286,6 +322,57 @@ fn a_version_that_is_another_program_is_said_and_replaced() {
         let runs = usize::from(!args.is_empty());
         assert_eq!(case.said(mark, RUNS), runs, "{said:?}");
     }
+}
+
+/// Such a version doesn't run on where what replaces it doesn't build, as a version does that is right.
+#[test]
+fn a_version_that_is_another_program_is_stopped_first() {
+    let gate = TestDir::new();
+    let gate = gate.path().join("go");
+    let env = [("VELT_DEV_BEHIND_AFTER", gate.to_str().unwrap())];
+    let runs = |case: &Case| {
+        let mark = case.dev.mark();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        !case.dev.stdout_since(mark).is_empty()
+    };
+    let bad = "export function part(): string { return 1; }\n";
+    for (told, still) in [("another", false), ("", true)] {
+        let case = Case::start(&program("", "one", ""), &env);
+        let mark = case.save("main.velt", &program("", "two", ""));
+        case.says(mark, WAITS);
+        // It waits for the check, and doesn't build.
+        let bad = case.save("part.velt", bad);
+        std::fs::write(&gate, told).unwrap();
+        case.says(bad, "velt dev: build failed");
+        if !still {
+            case.says(bad, "it is stopped, and starts again from a build");
+            case.says(bad, "velt dev: build failed; waiting for changes");
+        }
+        // timing: a program that runs prints every 10 ms.
+        assert_eq!(runs(&case), still, "{:?}", case.dev.stderr_since(mark));
+        let good = case.save("part.velt", &part("part2"));
+        case.prints(good, "own1 part2");
+        std::fs::remove_file(&gate).unwrap();
+    }
+}
+
+/// Such a version ends also where its supervisor doesn't hear of it.
+#[test]
+fn a_version_that_is_another_program_ends_unheard() {
+    let gate = TestDir::new();
+    let gate = gate.path().join("go");
+    std::fs::write(&gate, "another").unwrap();
+    let env = [
+        ("VELT_DEV_BEHIND_AFTER", gate.to_str().unwrap()),
+        ("VELT_DEV_UNHEARD", "1"),
+    ];
+    let case = Case::start(&program("", "one", ""), &env);
+    let mark = case.save("main.velt", &program("", "two", ""));
+    case.says(mark, UNLIKE);
+    case.says(mark, "program exited with code 70; waiting for changes");
+    let next = case.save("part.velt", &part("part2"));
+    case.prints(next, "own1 part2");
+    assert_eq!(case.said(next, RUNS), 0);
 }
 
 /// Such a version that ends in a panic, before the check is through or after: what starts then is built.

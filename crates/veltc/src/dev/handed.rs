@@ -24,6 +24,9 @@ use crate::driver::{self, HookLibrary};
 
 /// `off`: every restart builds the program again.
 pub const HANDS_ENV: &str = "VELT_DEV_HANDS";
+/// Set for a host whose supervisor takes a version with an answer that restarts: `velt` may be replaced while
+/// `velt dev` runs, and a supervisor that knows of none would read it as the next line.
+pub const TAKES_ENV: &str = "VELT_DEV_TAKES";
 /// Set for a process the supervisor has a version for.
 pub const HANDED_ENV: &str = "VELT_DEV_HANDED";
 

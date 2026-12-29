@@ -76,6 +76,9 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             return left(1);
         }
     };
+    let takes = std::env::var_os(handed::TAKES_ENV).is_some();
+    // (Not for a `velt dev` that the program starts.)
+    std::env::remove_var(handed::TAKES_ENV);
     pass_program_args(&opts.input, args);
     // (After these, which are set for the program and not by it.)
     handed::starts();
@@ -153,7 +156,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
                 let built = behind.is_none().then_some((&mut sess, own));
                 let state = super::swap::Carried::of_start(behind.as_ref(), built);
-                let hands = !args.control;
+                let hands = takes && !args.control;
                 super::swap::serve_reloads(
                     channel,
                     opts.clone(),

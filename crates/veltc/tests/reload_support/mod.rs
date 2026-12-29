@@ -87,6 +87,13 @@ impl Dev {
         self.child.wait().expect("waited for");
     }
 
+    /// End the supervisor alone, as its user does ([`stop`]).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn stop_only(&mut self) {
+        stop(&mut self.child);
+    }
+
     /// The supervisor's process id.
     #[allow(dead_code)]
     pub fn id(&self) -> u32 {

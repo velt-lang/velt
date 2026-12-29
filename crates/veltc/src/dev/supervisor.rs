@@ -33,7 +33,7 @@ use crate::dev::handover::{ReadFile, Stream};
 
 use super::ahead::Word;
 use super::child::{Launch, Running};
-use super::handed::{self, HANDED_ENV, HANDS_ENV};
+use super::handed::{self, HANDED_ENV, HANDS_ENV, TAKES_ENV};
 use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
@@ -78,9 +78,8 @@ pub struct Supervisor {
     /// What a host found of the version it was handed.
     last_word: LastWord,
     answers: Answers,
-    /// The version that runs isn't what its sources give, and what is said of it: the next rebuild starts
-    /// it again from a build.
-    unlike: Option<String>,
+    /// The version that ran wasn't what its sources give and is stopped: the next rebuild starts it again.
+    unlike: bool,
     /// Why the next rebuild runs without a change: the running version ended with this exit
     /// code (a panic, [`PANIC_EXIT`]), so the same sources start again.
     restart_after: Option<i32>,
@@ -112,8 +111,6 @@ enum Outcome {
     /// The running host died (or stopped answering) during the reload, which it should never
     /// do (what happened); a new one runs the new version.
     Recovered(String, Vec<ReadFile>),
-    /// The version that ran wasn't what its sources give (what is said of it): one that was built runs now.
-    Rebuilt(String, Vec<ReadFile>),
     /// The build failed; it read these files.
     Failed(Vec<ReadFile>),
 }
@@ -160,7 +157,7 @@ impl Supervisor {
             handed: None,
             last_word,
             answers: Answers::default(),
-            unlike: None,
+            unlike: false,
         })
     }
 
@@ -196,14 +193,7 @@ impl Supervisor {
             }
             (_, outcome) => outcome,
         };
-        let outcome = match (self.unlike.take(), outcome) {
-            (Some(what), Outcome::Replaced(files)) => Outcome::Rebuilt(what, files),
-            (Some(what), other) => {
-                crate::style::error(&format!("velt dev: {what}"));
-                other
-            }
-            (None, outcome) => outcome,
-        };
+        let again = std::mem::take(&mut self.unlike);
         self.manifest_seen = manifest_stamps;
         let manifest = manifest_files(self.args.build.input.as_deref());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
@@ -212,7 +202,11 @@ impl Supervisor {
             Outcome::Replaced(files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                let verb = if first { "started" } else { "reloaded" };
+                let verb = match (first, again) {
+                    (true, _) => "started",
+                    (_, true) => "started again from a build",
+                    _ => "reloaded",
+                };
                 crate::style::line(format_args!("velt dev: {verb} in {ms} ms"));
             }
             Outcome::Swapped(functions, files) => {
@@ -229,13 +223,6 @@ impl Supervisor {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
                 crate::style::line(format_args!("velt dev: {what}; restarted it in {ms} ms"));
-            }
-            Outcome::Rebuilt(what, files) => {
-                self.watcher
-                    .set(files.into_iter().chain(manifest), &snapshot);
-                crate::style::error(&format!(
-                    "velt dev: {what}; started again from a build in {ms} ms"
-                ));
             }
             Outcome::Failed(files) => {
                 self.watcher
@@ -259,7 +246,7 @@ impl Supervisor {
         match outcome {
             Outcome::Restarted(..) | Outcome::Recovered(..) => self.last_restarted = true,
             Outcome::Swapped(..) | Outcome::Replaced(_) => self.last_restarted = false,
-            Outcome::Failed(_) | Outcome::Rebuilt(..) => {}
+            Outcome::Failed(_) => {}
         }
         outcome
     }
@@ -365,6 +352,7 @@ impl Supervisor {
     /// One that isn't quiet runs the version the last process built, where that is this one.
     fn start_host(&self, quiet: bool) -> Result<Running, String> {
         let mut launch = host_launch(&self.args, &self.env)?;
+        launch.env.push((TAKES_ENV.into(), "1".into()));
         if quiet {
             launch.env.push((QUIET_ENV.into(), "1".into()));
             return Running::start(&launch);
@@ -588,12 +576,15 @@ impl Supervisor {
             self.handed = None;
             self.env.push((HANDS_ENV.into(), "off".into()));
             let what = told::unlike(&why);
+            let then = match runs {
+                true => "; it is stopped, and starts again from a build",
+                false => "",
+            };
+            crate::style::error(&format!("velt dev: {what}{then}"));
+            // Not even while that is built, which may fail: what it does isn't what its sources say.
             if runs {
-                // (A host that isn't asked is replaced.)
-                self.channel = None;
-                self.unlike = Some(what);
-            } else {
-                crate::style::error(&format!("velt dev: {what}"));
+                self.stop_running();
+                self.unlike = true;
             }
         }
         rebuilds

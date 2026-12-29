@@ -318,8 +318,9 @@ the time of the code alone, not of the front end.
   itself, and `-v` says why.
 - **No file.** The bytes go through the dev channel, and the supervisor gives them only to the process it
   started for them. It keeps them until the next save, so a version that ends in a panic starts again
-  from them too. An answer that carries a version says so at the end of its line, in blanks: `velt` may be
-  replaced while `velt dev` runs, and one that knows of no such version reads and writes a plain restart.
+  from them too. `velt` may be replaced while `velt dev` runs, so a supervisor
+  says to each host that it takes versions (`VELT_DEV_TAKES`), and an answer that carries one has a line of
+  its own (`hands`): with a `velt` on either side that knows of none, a restart is one that builds.
 - **The check behind it** (`dev/swap/behind.rs`). The new host has nothing a reload builds on, so it builds the
   sources once more, cold, while the program runs. That keeps a check as every cold build does. Before
   anything of the running version is touched the two are compared by content
@@ -336,8 +337,9 @@ the time of the code alone, not of the front end.
     ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
     `-v` says so, and the next save is built;
   - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
-    supervisor drops it, starts the program again from a build and says so, always; from then on this
-    `velt dev` hands nothing over.
+    supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
+    then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the
+    program's process ends itself.
 - **A save meanwhile.** One that changes only bodies waits for the check, once that has read the sources: the
   rest of it is never longer than another. Any other stops it (`velt_common::stop`, asked between two
   functions) and is built at once; nothing of a stopped check is kept.

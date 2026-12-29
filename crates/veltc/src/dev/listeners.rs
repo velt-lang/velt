@@ -178,8 +178,10 @@ fn serve(stream: Stream, state: &State) {
             let _ = handover::program::send(&stream, program);
         }
         Ok(Request::Told(told)) => {
+            // (One whose host isn't known is not heard: the host is told so by the connection's end.)
             if let Ok(pid) = sender(&stream) {
                 (state.reports)(Report::Told(pid, told));
+                let _ = handover::reply_heard(&stream);
             }
         }
         Ok(Request::Read) => {

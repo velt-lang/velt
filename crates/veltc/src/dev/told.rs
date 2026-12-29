@@ -73,4 +73,35 @@ mod tests {
             assert!(answers.rebuilds(&Told::Unlike("f".into()), true));
         }
     }
+
+    /// The host knows whether it was heard, and with it who it is.
+    #[test]
+    fn what_is_told_is_answered() {
+        use crate::dev::handover::report_told;
+        use crate::dev::listeners::{Handover, Report};
+        let word = LastWord::default();
+        let of = word.clone();
+        let dev = Handover::start(move |report| {
+            if let Report::Told(pid, told) = report {
+                of.put(pid.unwrap_or(0), told);
+            }
+        })
+        .unwrap();
+        for told in [Told::Changed, Told::Unlike("code\nin f".into())] {
+            report_told(dev.name(), &told).unwrap();
+            let (host, heard) = word.take().expect("it is there once it is answered");
+            assert_eq!(host, std::process::id());
+            let one_line = Told::Unlike("code in f".into());
+            assert_eq!(
+                heard,
+                if told == Told::Changed {
+                    told
+                } else {
+                    one_line
+                }
+            );
+        }
+        let gone = format!("{}-gone", dev.name().to_string_lossy());
+        assert!(report_told(gone.as_ref(), &Told::Changed).is_err());
+    }
 }

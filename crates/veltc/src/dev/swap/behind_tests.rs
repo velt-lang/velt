@@ -109,11 +109,14 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
     }
     assert!(carried.kept.is_none() && carried.own.is_none());
 
-    // The same code and texts, and a line further down in what a debugger is told alone.
-    let (ended, _) = checked(moved, |_| ());
-    match &ended {
-        Ended::Another(why) => assert!(why.contains("told"), "{why}"),
-        other => panic!("{other:?}"),
+    // The same code and texts, and a line further down in what a debugger is told alone. (With Microsoft's
+    // linker a program has no such lines, in either build.)
+    if BuildOptions::default().has_line_info() {
+        let (ended, _) = checked(moved, |_| ());
+        match &ended {
+            Ended::Another(why) => assert!(why.contains("told"), "{why}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     // The same code, another line in the message: the sources changed.
