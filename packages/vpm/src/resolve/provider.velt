@@ -49,6 +49,8 @@ export class Provider {
   readonly warnings: Set<string> = new Set();
   /** Reads the manifests of path packages outside `manifests`. */
   readonly members: MemberManifests = new MemberManifests();
+  /** Reads those of packages in checkouts, which never change. */
+  readonly #checkouts: MemberManifests = new MemberManifests();
   /** Whether a locked version was offered from the cache, without asking the registry. */
   usedCache: bool = false;
   #loc: Locations;
@@ -106,7 +108,9 @@ export class Provider {
         break;
       case "git":
         try {
-          candidate = this.#fetched(gitCandidate(this.#loc, name, want.spec, this.#locked(name)));
+          candidate = this.#fetched(
+            gitCandidate(this.#loc, name, want, this.#locked(name), this.#checkouts),
+          );
         } catch (e) {
           throw new VpmError(`git dependency \`${name}\`: ${e.message}`);
         }
