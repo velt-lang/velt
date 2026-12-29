@@ -24,6 +24,7 @@ import { Locations } from "../registry/locations";
 import { publishedRequirements } from "../registry/publish";
 import { Unreachable } from "../registry/unreachable";
 import { VpmError } from "../vpm_error";
+import { MemberManifests } from "../workspace/member_manifests";
 import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
@@ -46,6 +47,8 @@ function versionIn(text: string): Version | null {
 export class Provider {
   /** What the user should know about the candidates. */
   readonly warnings: Set<string> = new Set();
+  /** Reads the manifests of path packages outside `manifests`. */
+  readonly members: MemberManifests = new MemberManifests();
   /** Whether a locked version was offered from the cache, without asking the registry. */
   usedCache: bool = false;
   #loc: Locations;
@@ -97,6 +100,7 @@ export class Provider {
           name,
           want.dir,
           this.#manifests.get(want.dir) ?? null,
+          this.members,
           this.#rootDir,
         );
         break;

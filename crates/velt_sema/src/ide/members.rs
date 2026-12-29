@@ -64,24 +64,24 @@ pub(super) enum TypeKind {
 
 pub(super) struct TypeMembers {
     pub instance: Vec<Member>,
-    statics: Vec<Member>,
+    pub statics: Vec<Member>,
     pub kind: TypeKind,
     /// Declared in the standard library.
     pub is_std: bool,
 }
 
 /// An `extend` block: target pattern over `n` params, its instance methods.
-struct Extension {
-    target: TyId,
-    n: usize,
-    methods: Vec<Member>,
+pub(super) struct Extension {
+    pub target: TyId,
+    pub n: usize,
+    pub methods: Vec<Member>,
 }
 
 pub(super) struct Members {
     pub types: FxHashMap<DefId, TypeMembers>,
     /// Declaration span of each type definition (for `DefRef` → `DefId`).
-    by_span: FxHashMap<Span, DefId>,
-    extensions: Vec<Extension>,
+    pub by_span: FxHashMap<Span, DefId>,
+    pub extensions: Vec<Extension>,
     /// The prelude's `Error` and the classes that extend it.
     pub errors: FxHashSet<DefId>,
 }

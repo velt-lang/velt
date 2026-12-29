@@ -69,6 +69,9 @@ export type Installed = {
   pin: string | null;
   /** The directories of the workspace's members; none outside a workspace. */
   members: string[];
-  /** The manifests on this machine that the result depends on, as absolute paths. */
+  /**
+   * The manifests on this machine that the result depends on, and the files of other workspaces, as
+   * absolute paths.
+   */
   manifests: string[];
 };

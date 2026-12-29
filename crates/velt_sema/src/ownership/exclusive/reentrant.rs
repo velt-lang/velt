@@ -42,6 +42,31 @@ pub(super) struct Again {
     pub counted: Captures,
 }
 
+impl Again {
+    /// Gives the first a cell and has the others counted.
+    pub(super) fn put(&self, cx: &mut Ctx) {
+        super::super::cells::box_captures(cx, self.cells.clone());
+        super::super::cells::count_captures(cx, &self.counted);
+    }
+
+    /// Are they `o`'s, those of the closures in `leave` aside?
+    pub(super) fn same_but_for(&self, o: &Again, leave: &FxHashSet<DefId>) -> bool {
+        let same = |a: &Captures, b: &Captures| {
+            let all = a.iter().filter(|(d, _)| !leave.contains(d));
+            let others = b.keys().filter(|d| !leave.contains(d)).count();
+            all.clone().count() == others && all.into_iter().all(|(d, ls)| b.get(d) == Some(ls))
+        };
+        same(&self.cells, &o.cells) && same(&self.counted, &o.counted)
+    }
+
+    /// Those of the closures `fns`.
+    pub(super) fn of_only(mut self, fns: &FxHashSet<DefId>) -> Again {
+        self.cells.retain(|d, _| fns.contains(d));
+        self.counted.retain(|d, _| fns.contains(d));
+        self
+    }
+}
+
 /// The captures of the closures `fns` that a closure changes and that may be called again by the
 /// code it runs.
 pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
