@@ -67,6 +67,7 @@ mod made;
 mod names;
 mod proxies;
 mod starter;
+mod tables;
 mod text;
 mod traced;
 mod wanted;
@@ -81,6 +82,7 @@ use crate::lower::Cx;
 pub(in crate::lower) use names::Names;
 use starter::modules_of;
 pub use starter::packages_of;
+use tables::TableName;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share
 /// them: a version of `velt dev` that a reload lowered into the one before has the same.
@@ -150,9 +152,9 @@ pub struct Counted {
     pub(in crate::lower) borrowed: bool,
     /// The modules of packages the program loaded, of a build (starter.rs).
     modules: BTreeSet<String>,
-    /// The implementation tables of each interface (its name) that the trace glue dispatches on:
-    /// their implementation's index and type. Not compared: no live value carries them.
-    iface_tables: Vec<(String, u32, String)>,
+    /// The implementation tables that the trace glue dispatches on. Not compared: no live value carries
+    /// them.
+    iface_tables: BTreeSet<TableName>,
     /// More sets that are compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
@@ -295,7 +297,7 @@ impl CountedSeed {
         });
         let sets = self.defs.iter().chain(&self.unseeded_defs).flatten();
         sets.chain(self.proxies.iter().flat_map(|p| &p.roots))
-            .chain(self.iface_tables.iter().map(|(d, ..)| d))
+            .chain(self.iface_tables.iter().map(|t| &t.iface))
             .chain(self.traced.iter().flat_map(|t| t.generic_ifaces()))
             .chain(made)
     }
@@ -370,7 +372,7 @@ pub(in crate::lower) fn without_seed<'a>(
 
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
-    pub(in crate::lower) fn seed(&self, b: &Boxing) -> CountedSeed {
+    pub(in crate::lower) fn seed(&mut self, b: &Boxing) -> CountedSeed {
         let mut seed = self.names_in(b, &Names::default());
         let all = &mut *seed;
         all.keeping = self.keeping_types();
@@ -381,14 +383,17 @@ impl Cx<'_> {
 
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
     /// what only tells two versions apart.
-    pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
-        let mut seed = self.names_in(b, self.numbered_names());
+    pub(in crate::lower) fn start(&mut self, b: &Boxing) -> CountedSeed {
+        let names = self.numbered_names().clone();
+        let mut seed = self.names_in(b, &names);
         seed.modules = modules_of(self.hir.all_defs(record::between()));
         seed
     }
 
     /// The names of what `b` holds.
-    fn names_in(&self, b: &Boxing, names: &Names) -> CountedSeed {
+    fn names_in(&mut self, b: &Boxing, names: &Names) -> CountedSeed {
+        let tables = b.iface_traced.whole(record::between());
+        let iface_tables = self.tables_named(tables, names);
         // Every field, so that a new one cannot be forgotten here.
         let Boxing {
             roots,
@@ -497,12 +502,6 @@ impl Cx<'_> {
             weak,
         ];
         let held = held.into_iter().flat_map(|s| s.all(o));
-        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole(o).iter())
-            .filter_map(|(d, of)| Some((self.seed_def_name(*d, names)?, of)))
-            .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
-            .map(|(d, i, t)| (d, i, self.seed_type_name(t, names)))
-            .collect();
-        tables.sort();
         let traced = built_classes.whole(o).iter();
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
         let made = held.chain(proxy_traced.all(o)).chain(traced).copied();
@@ -527,7 +526,7 @@ impl Cx<'_> {
                 types(&mut direct_fns.all(o)),
                 types(&mut built_classes.whole(o).iter()),
             ],
-            iface_tables: tables,
+            iface_tables,
             defs: vec![
                 defs(&mut roots.all(o)),
                 defs(&mut recursive.all(o)),
@@ -601,6 +600,7 @@ impl Cx<'_> {
             }
         }
         let tys = self.seed_types(seed, &defs, &names);
+        let iface_tables = self.tables_of_seed(&seed.iface_tables, &tys, &defs, &names);
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
@@ -639,19 +639,7 @@ impl Cx<'_> {
             let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
-            let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
-            for (d, i, t) in &seed.iface_tables {
-                if let (Some([d]), Some([t])) = (
-                    defs.get(d).map(Vec::as_slice),
-                    tys.get(t).map(Vec::as_slice),
-                ) {
-                    tables.entry(*d).or_default().push((*i, *t));
-                }
-            }
-            for of in tables.values_mut() {
-                of.sort_by_key(|&(i, t)| (i, t.0));
-            }
-            b.iface_traced.set(tables);
+            b.iface_traced.set(iface_tables);
             if let Some(traced) = &seed.traced {
                 let envs = self.envs_of_seed(&traced.envs, &tys, &defs);
                 b.closures_traced.set(!envs.is_empty());

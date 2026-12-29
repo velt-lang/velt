@@ -301,6 +301,7 @@ fn lower_passes<'h>(
             seeded = !seed.is_empty();
             cx.borrowed_start = seeded && seed.borrowed;
             counted = cx.with_seed(counted, seed);
+            cx.check_tables(&counted);
             cx.boxing = counted.clone();
         }
         // Not where the pass computes which types can form cycles: what a record's glue shares while

@@ -27,7 +27,7 @@ impl Cx<'_> {
     ) -> FxHashMap<String, Vec<TyId>> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.iter().flat_map(|(.., parts)| parts);
-        let tables = seed.iface_tables.iter().map(|(.., t)| t);
+        let tables = seed.iface_tables.iter().map(|t| &t.ty);
         let wanted: FxHashSet<&String> = (seed
             .types
             .iter()
