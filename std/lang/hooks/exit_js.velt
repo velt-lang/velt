@@ -19,6 +19,6 @@ export function exitProcess(code: i32): never {
 
 /** The JS host calls this after a trap, which skips the program's usual exit. */
 @cExport("velt_flush")
-export function velt_flush(): void {
+function velt_flush(): void {
   flushBounded();
 }
