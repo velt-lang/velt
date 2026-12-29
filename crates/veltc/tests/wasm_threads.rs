@@ -149,6 +149,10 @@ fn a_loop_of_yields_lets_the_hosts_promises_settle() {
     check_by("drive.mjs", "host_spin", &[1, 2, 4], 3, 0, |_| {
         "1050 true true\n".into()
     });
+    // One task, which its worker takes on again with nothing else queued.
+    check_by("drive.mjs", "host_alone", &[1, 2, 4], 3, 0, |_| {
+        "5 true\n".into()
+    });
 }
 
 /// A thread the stall monitor adds never says it is worker 0: a task that asked before it called the
