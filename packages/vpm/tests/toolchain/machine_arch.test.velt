@@ -1,0 +1,22 @@
+// The machine's processor, which picks the pinned zig: on Windows as Windows keeps it, whatever this
+// program was built for; elsewhere this program's own.
+
+import { arch, platform } from "velt/os";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { machineArch } from "#machine-arch";
+import { hostArch } from "../../src/toolchain/host";
+
+const ENVIRONMENT = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
+
+describe("the machine's processor", () => {
+  it("is the one Windows runs on, also for an emulated program", () => {
+    if (platform() != "win32") {
+      expect(machineArch()).toBe(hostArch());
+      return;
+    }
+    const said = execSync("reg", ["query", ENVIRONMENT, "/v", "PROCESSOR_ARCHITECTURE"]).stdout;
+    expect(machineArch()).toBe(said.includes("ARM64") ? "aarch64" : hostArch());
+    console.log(`machine ${machineArch()}, this program ${arch()}`);
+  });
+});
