@@ -1,0 +1,27 @@
+// A task that is always ready beside one that waits for the host: the loop ends once the host's
+// promises settled, for which the turn has to go back to the host. Native programs and timers get
+// their turn in such a loop anyway.
+declare host("test") async function num(n: i32): Promise<i32>;
+
+const stop = new Atomic<bool>(false);
+
+async function spins(): Promise<bool> {
+  let rounds = 0;
+  while (!stop.load()) {
+    await yieldNow();
+    rounds++;
+  }
+  return rounds > 0;
+}
+
+async function main() {
+  const loop = spawn(spins());
+  let sum: i32 = 0;
+  for (let i: i32 = 0; i < 10; i++) {
+    sum += await num(i);
+  }
+  await sleep(5);
+  const all = await Promise.all([num(1), num(2), num(3)]);
+  stop.store(true);
+  console.log(sum, all[0] + all[1] + all[2], await loop);
+}
