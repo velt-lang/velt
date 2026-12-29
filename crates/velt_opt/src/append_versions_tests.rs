@@ -356,7 +356,11 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
     for at in [0, 1] {
         let (p, call) = local_append(at);
         let main = p.funcs.last().expect("main");
-        assert!(of_local(main, call), "the address assigned in block {at}");
+        let held = LocalAddresses::of(main);
+        assert!(
+            held.appended(main, call),
+            "the address assigned in block {at}"
+        );
     }
     // A parameter's array is not a local one.
     let (mut p, call) = local_append(1);
@@ -365,7 +369,7 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
         panic!("the append's block calls it");
     };
     args[0] = copy_local(Local(0));
-    assert!(!of_local(main, call));
+    assert!(!LocalAddresses::of(main).appended(main, call));
 }
 
 /// `main(n, m)`: a local header `h` (`p = &h`) and `for i < n { s += (*p).len; if i % m == 0 {

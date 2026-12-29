@@ -81,7 +81,7 @@ export function writeUtf8(d: u8[], s: string, offset: usize = 0): usize {
   if (offset > d.length) {
     panic("RangeError: offset is out of bounds");
   }
-  return writeText(d, s, offset, n);
+  return writeText(d, s, offset, d.length - offset);
 }
 
 /**
