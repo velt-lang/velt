@@ -155,11 +155,9 @@ pub(super) fn note(cx: &mut Ctx) {
             _ => work.extend(crate::types::children(&k)),
         }
     }
-    // What such a write stores is a function the program holds as `any`.
-    if !held.is_empty() {
-        for t in methods {
-            cx.note_method_view(t);
-        }
+    // Also where no function is held: another literal's method, read as a value, is one.
+    for t in methods {
+        cx.note_method_view(t);
     }
     // In the order the types were made, which doesn't depend on the walk.
     taken.sort_unstable_by_key(|t| t.0);
