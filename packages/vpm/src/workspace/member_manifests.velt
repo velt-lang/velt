@@ -6,19 +6,15 @@ import { join } from "velt/path";
 import { parentOf } from "../files/paths";
 import { manifestBase } from "../files/real";
 import { isWorkspace } from "../manifest/dependencies";
-import { manifestAt } from "../manifest/manifest_at";
+import { manifestAt, writtenManifestAt } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot, workspaceListing } from "./find";
+import { inheritsVersion, isBelow } from "./member_version";
 import { Workspace } from "./workspace";
 
-/** Whether `manifest` leaves a dependency to the workspace. */
+/** Whether `manifest`, as it is written, leaves its version or a dependency to the workspace. */
 export function usesWorkspace(manifest: Manifest): bool {
-  return [...manifest.dependencies.values()].some(isWorkspace);
-}
-
-/** Whether `dir` is `top` or below it. */
-function isBelow(dir: string, top: string): bool {
-  return dir == top || dir.startsWith(`${top}/`);
+  return inheritsVersion(manifest) || [...manifest.dependencies.values()].some(isWorkspace);
 }
 
 /**
@@ -46,7 +42,7 @@ export class MemberManifests {
    * A workspace outside the directory `within`, a repository's checkout, says nothing.
    */
   at(dir: string, rootDir: string, within: string | null = null): Manifest throws VpmError {
-    const manifest = manifestAt(dir);
+    const manifest = writtenManifestAt(dir);
     if (!usesWorkspace(manifest)) {
       return manifest;
     }
@@ -56,7 +52,7 @@ export class MemberManifests {
     if (
       root == null || (within != null && !isBelow(root, within)) || workspaceListing(own) == null
     ) {
-      return manifest;
+      return manifestAt(dir, within);
     }
     for (let at: string | null = own; at != null; at = at == root ? null : parentOf(at)) {
       this.#files.add(join(at, WORKSPACE_FILE));
@@ -64,6 +60,6 @@ export class MemberManifests {
     const workspace = this.#workspaces.get(root) ?? Workspace.load(root);
     this.#workspaces.set(root, workspace);
     const member = workspace.memberAt(own);
-    return member == null ? manifest : workspace.effectiveManifest(member);
+    return member == null ? manifestAt(dir, within) : workspace.effectiveManifest(member);
   }
 }

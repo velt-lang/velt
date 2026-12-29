@@ -62,6 +62,7 @@ pub fn diagnostics(
             text,
             dir,
         ));
+        diags.extend(vpm::manifest::read::missing_version(FileId(0), text, dir));
         // The `workers` entries that name no file of the package (#5224).
         diags.extend(vpm::manifest::read::missing_workers_files(
             FileId(0),

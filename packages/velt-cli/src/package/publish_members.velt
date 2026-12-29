@@ -87,6 +87,13 @@ function builtFrom(workspace: Workspace, member: Member): Member[] {
   return found;
 }
 
+/** What to do for a new version of `member`: where its number is written. */
+function raise(workspace: Workspace, member: Member): string {
+  return member.inheritsVersion
+    ? `raise the workspace's \`version\` in ${WORKSPACE_FILE}`
+    : `raise the \`version\` of \`${member.name}\` in ${workspace.shown(member.dir)}/${MANIFEST_FILE}`;
+}
+
 /**
  * Throws when `member` can't go out: something in its manifest is only its workspace's, or a member it is
  * built from isn't in the registry as it is here, so that nobody could install or build what is
@@ -115,7 +122,7 @@ async function checkMember(
     }
     if (!await isAsPublished(other.dir, to, entry)) {
       throw new VpmError(
-        `${cannot}, which has changed since its version ${other.manifest.version} was published; raise the \`version\` of \`${other.name}\` in ${workspace.shown(other.dir)}/${MANIFEST_FILE} and publish it too`,
+        `${cannot}, which has changed since its version ${other.manifest.version} was published; ${raise(workspace, other)} and publish it too`,
       );
     }
   }
@@ -132,7 +139,11 @@ export async function checkAlone(
 }
 
 /** What is left to do for `member`. */
-async function stepFor(member: Member, target: Locations): Promise<Step> throws VpmError {
+async function stepFor(
+  workspace: Workspace,
+  member: Member,
+  target: Locations,
+): Promise<Step> throws VpmError {
   const entry: IndexEntry | null = await publishedVersion(target, member.manifest);
   if (entry == null) {
     return { member, left: "all" };
@@ -146,7 +157,7 @@ async function stepFor(member: Member, target: Locations): Promise<Step> throws 
   const changed =
     await isAsPublished(member.dir, target, entry)
       ? ""
-      : `, and has changed since: raise its \`version\` to publish what is here`;
+      : `, and has changed since: ${raise(workspace, member)} to publish what is here`;
   status("Skipping", `${named(member)} (it is published already${changed})`);
   return { member, left: "nothing" };
 }
@@ -165,7 +176,7 @@ export async function publishMembers(
   const steps: Step[] = [];
   const goingOut = new Set<string>();
   for (const member of members) {
-    const step = await stepFor(member, registryFor(member));
+    const step = await stepFor(workspace, member, registryFor(member));
     if (step.left == "all") {
       await checkMember(workspace, member, goingOut);
       goingOut.add(member.name);
