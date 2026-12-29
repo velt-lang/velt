@@ -199,6 +199,20 @@ pub fn load_program(
     }
     let mut queue: VecDeque<usize> = (0..loader.modules.len()).collect();
     loader.resolve_all(&mut queue);
+    // Before the extra roots: a module that is loaded as one of std's ([`SourceModule::extra`]) stays
+    // that, and these are the program's.
+    more::preload(&mut loader, &mut queue);
+    loader.extra_phase = true;
+    for file in opts.extra_roots {
+        if loader.stops() {
+            break;
+        }
+        loader.add_extra_root(file, &origin, &mut queue);
+        loader.resolve_all(&mut queue);
+    }
+    if !opts.demand_std && !loader.stops() {
+        more::load_up_front(&mut loader, &mut queue);
+    }
     if loader.stops() {
         return Ok(Loaded {
             modules: std::mem::take(&mut loader.modules),
@@ -208,17 +222,6 @@ pub fn load_program(
             own: OwnCode::default(),
             stopped: true,
         });
-    }
-    // Before the extra roots: a module that is loaded as one of std's ([`SourceModule::extra`]) stays
-    // that, and these are the program's.
-    more::preload(&mut loader, &mut queue);
-    loader.extra_phase = true;
-    for file in opts.extra_roots {
-        loader.add_extra_root(file, &origin, &mut queue);
-        loader.resolve_all(&mut queue);
-    }
-    if !opts.demand_std {
-        more::load_up_front(&mut loader, &mut queue);
     }
     loader.check_dev_imports();
     loader.check_variants();

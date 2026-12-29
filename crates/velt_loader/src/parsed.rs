@@ -98,7 +98,20 @@ mod tests {
     impl Program {
         /// The program loaded over the files `sm` has, with what `parsed` has.
         fn load(&mut self, parsed: ParsedFiles, stop_above: Option<usize>) -> (Loaded, usize) {
+            self.load_with(parsed, stop_above, &[])
+        }
+
+        /// [`Self::load`] with the further roots `extra`.
+        fn load_with(
+            &mut self,
+            parsed: ParsedFiles,
+            stop_above: Option<usize>,
+            extra: &[&str],
+        ) -> (Loaded, usize) {
+            let src = self.dir.path().join("src");
+            let extra: Vec<_> = extra.iter().map(|f| src.join(f)).collect();
             let opts = LoadOptions {
+                extra_roots: &extra,
                 std_root: Some(self.dir.path().join("std")),
                 parsed: parsed.into(),
                 stop_above,
@@ -205,5 +218,20 @@ mod tests {
         assert!(!second.stopped);
         assert_eq!(second.state.parses, 1);
         assert_eq!(second.modules.iter().filter(|m| !m.is_std).count(), 3);
+    }
+
+    /// Also where one of the further roots is what brings it over.
+    #[test]
+    fn a_load_ends_in_a_further_root_too() {
+        let files = [("main.velt", "console.log(1);\n"), FILES[1], FILES[2]];
+        let mut p = program(&files);
+        let above = |n: usize| Some(files[..n].iter().map(|f| f.1.len()).sum::<usize>());
+        let (first, _) = p.load_with(Default::default(), above(1), &["a.velt"]);
+        assert!(first.stopped, "b.velt, which a.velt imports, isn't loaded");
+        assert_eq!(first.modules.iter().filter(|m| !m.is_std).count(), 2);
+        p.sm.truncate(0);
+        let (whole, _) = p.load_with(Default::default(), above(3), &["a.velt"]);
+        assert!(!whole.stopped);
+        assert_eq!(whole.modules.iter().filter(|m| !m.is_std).count(), 3);
     }
 }
