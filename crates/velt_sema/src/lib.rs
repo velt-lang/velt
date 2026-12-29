@@ -296,6 +296,7 @@ pub use dispatch::{instantiation_work, InstantiationWork};
 pub use error_message::may_have_getters as may_have_error_message_getters;
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
+pub use kept_owned::Late;
 pub use kept_imports::IMPORTS;
 pub use kept_literals::{LiteralEdit, Reloaded};
 pub use kept_numbers::Aligned;

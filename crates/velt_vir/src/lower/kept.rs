@@ -380,7 +380,10 @@ fn refuse(
     let other = changes.iter().find(|c| match c {
         Change::Fn(name) => !closure_of_own(name),
         // What of std is new to the program is told apart (not_there.rs).
-        Change::Fact(_) => !c.is_reached_std(),
+        // (Nor does lowering ask for all there is of these.)
+        Change::News(what) => !["declarations", "decorators"].contains(what),
+        Change::Made(_) => true,
+        Change::Fact(_) => !c.is_undeclared(),
     });
     other.map(|c| format!("the edit changes the interface of {c}"))
 }

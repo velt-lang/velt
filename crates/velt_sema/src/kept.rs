@@ -37,7 +37,7 @@ use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version};
-use crate::kept_owned::{Ends, Loader, Owned};
+use crate::kept_owned::{Ends, Late, Loader, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_edited, others_stay, same_at, same_nested_items, same_signature, same_source,
@@ -417,7 +417,7 @@ impl KeptCheck {
         replaced: Vec<(usize, velt_syntax::ast::Module)>,
         root: usize,
         edited: &[(String, String)],
-        (opts, load): (crate::CheckOptions, Option<&crate::LoadFn>),
+        (opts, load): (crate::CheckOptions, Option<Late>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
@@ -471,7 +471,7 @@ impl KeptCheck {
         modules: &[SourceModule],
         root: usize,
         edited: &[(String, String)],
-        (opts, load): (crate::CheckOptions, Option<&crate::LoadFn>),
+        (opts, load): (crate::CheckOptions, Option<Late>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         struct Shared<'a>(
@@ -507,7 +507,7 @@ impl KeptCheck {
             &self.scans,
             &self.gpu,
             load.zip(self.owned.loads.as_deref())
-                .map(|(run, kept)| Loader { run, kept }),
+                .map(|(late, kept)| Loader { late, kept }),
         );
         let last = self.versions.borrow().last.clone();
         {
@@ -527,6 +527,9 @@ impl KeptCheck {
             if let Some(loader) = loader {
                 // SAFETY: `cx` is dropped before this returns, but for the literals' way, which takes them out.
                 unsafe { loader.give(&mut cx) };
+                for path in loader.late.globals {
+                    cx.demand_std(path);
+                }
             }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept

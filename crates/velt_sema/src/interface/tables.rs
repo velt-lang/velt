@@ -4,11 +4,12 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use super::fact::{Fact, Parts};
 use super::hashing::{finish, unordered, Hashing};
 use crate::hir::{self, DecoratorTarget};
 
-/// Each kind of fact and its hash, in a fixed order.
-pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
+/// Each kind of fact, in a fixed order.
+pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     let hir::Program {
         types: _,               // Hashed where a type is used, by structure.
         defs,                   // Functions per function; the rest as declarations.
@@ -96,26 +97,27 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         source_members, // "type tables"
         symbol_members, // "type tables"
     } = h.p;
-    let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
+    let mut declarations = Parts::new("declarations");
+    for (i, d) in defs.iter().enumerate() {
+        // (A constant that is left unchecked is a stub: `Summary::of` says no version has it.)
+        if unchecked.contains(&hir::DefId(i as u32)) {
+            continue;
+        }
+        if let Some((name, hash)) = h.declaration(d) {
+            declarations.add(&[&name], hash);
+        }
+    }
     // Which object types have a field assigned: a flag of each declaration until it became a table
     // of the program (#2943), and a change of it still changes the declarations.
-    let assigned = h.sorted_names(assigned_objects.iter().copied());
-    let freezable = h.sorted_names(freezable.iter().copied());
-    let disposed = h.sorted_names(disposed_explicitly.iter().copied());
-    let code_written = h.sorted_names(code_written.iter().copied());
+    declarations.all("assigned", h.names(assigned_objects.iter().copied()));
+    declarations.all("freezable", h.names(freezable.iter().copied()));
+    declarations.all("disposed", h.names(disposed_explicitly.iter().copied()));
+    declarations.all("written", h.names(code_written.iter().copied()));
     // The fields whose reads test their slot, by class name and field index.
-    let mut unset: Vec<(String, u32)> = (unset_fields.iter())
-        .map(|&(c, f)| (h.name(c).to_string(), f))
-        .collect();
-    unset.sort_unstable();
-    let declarations = finish((
-        unordered(declarations),
-        assigned,
-        freezable,
-        disposed,
-        (code_written, code_writes_values),
-        unset,
-    ));
+    for &(c, f) in unset_fields {
+        declarations.add(&[h.name(c)], ("unset", f));
+    }
+    declarations.whole(code_writes_values);
     // An implementation stands for itself by its content: its index moves.
     let imp = |h: &mut Hashing, i: u32| -> u64 {
         let Some(hir::ImplDef {
@@ -131,89 +133,70 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         let head = (h.ty(*ty), generics, h.name(*iface));
         finish((head, h.tys(iface_args), h.names(methods.iter().copied())))
     };
-    let mut all: Vec<u64> = (0..impls.len() as u32).map(|i| imp(h, i)).collect();
-    all.sort_unstable();
-    let mut ups: Vec<_> = (upcasts.iter())
-        .map(|(i, ts)| (h.name(*i), h.names(ts.iter().copied())))
-        .collect();
-    ups.sort_unstable();
-    let mut up_impls: Vec<_> = (upcast_impls.iter())
-        .map(|(i, js)| {
-            (
-                imp(h, *i),
-                js.iter().map(|j| imp(h, *j)).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    up_impls.sort_unstable();
-    let mut ext: Vec<_> = (extension_impls.iter())
-        .map(|(i, bounds)| {
-            let bounds: Vec<_> = (bounds.iter())
-                .map(|hir::ImplBound { param, iface, args }| (param, h.name(*iface), h.tys(args)))
-                .collect();
-            (imp(h, *i), finish(bounds))
-        })
-        .collect();
-    ext.sort_unstable();
-    let mut bounds: Vec<_> = (dyn_bounds.iter())
-        .map(|(i, bs)| {
-            let bs: Vec<_> = bs
-                .iter()
-                .map(|(b, args)| (h.name(*b), h.tys(args)))
-                .collect();
-            (h.name(*i).to_string(), finish(bs))
-        })
-        .collect();
-    bounds.sort_unstable();
+    let mut implementations = Parts::new("implementations");
+    for i in 0..impls.len() as u32 {
+        implementations.add(&h.names_of_impl(i), imp(h, i));
+    }
+    for (i, ts) in upcasts {
+        implementations.add(&[h.name(*i)], ("up", h.names(ts.iter().copied())));
+    }
+    for (i, js) in upcast_impls {
+        let to: Vec<u64> = js.iter().map(|j| imp(h, *j)).collect();
+        implementations.add(&h.names_of_impl(*i), (imp(h, *i), to));
+    }
+    for (i, bounds) in extension_impls {
+        let bounds: Vec<_> = (bounds.iter())
+            .map(|hir::ImplBound { param, iface, args }| (param, h.name(*iface), h.tys(args)))
+            .collect();
+        implementations.add(&h.names_of_impl(*i), ("bounds", imp(h, *i), bounds));
+    }
+    for (i, bs) in dyn_bounds {
+        let bs: Vec<_> = (bs.iter())
+            .map(|(b, args)| (h.name(*b), h.tys(args)))
+            .collect();
+        implementations.add(&[h.name(*i)], ("bound", bs));
+    }
     let any = (
         any_impl.map(|i| imp(h, i)),
         [unknown, object, function].map(|d| h.opt_name(*d)),
     );
-    let implementations = finish((all, ups, up_impls, ext, bounds, any));
+    implementations.whole(any);
 
-    let anon = (anon_shapes.iter())
-        .map(|(fields, d)| {
-            let fields: Vec<_> = (fields.iter())
-                .map(|(name, t, optional, presence)| (name, h.ty(*t), optional, presence))
-                .collect();
-            (h.name(*d).to_string(), finish(fields))
-        })
-        .collect();
-    let unions = (union_shapes.iter())
-        .map(|(ts, d)| (h.name(*d).to_string(), finish(h.tys(ts))))
-        .collect();
-    let mut ops: Vec<_> = type_ops.iter().map(|(a, b)| (h.ty(*a), h.ty(*b))).collect();
-    ops.sort_unstable();
+    let mut tables = Parts::new("type tables");
+    for (fields, d) in anon_shapes {
+        let fields: Vec<_> = (fields.iter())
+            .map(|(name, t, optional, presence)| (name, h.ty(*t), optional, presence))
+            .collect();
+        tables.add(&[h.name(*d)], ("shape", fields));
+    }
+    for (ts, d) in union_shapes {
+        tables.add(&[h.name(*d)], ("union", h.tys(ts)));
+    }
+    tables.all("template", h.names(union_templates.values().copied()));
+    for (a, b) in type_ops {
+        let names = h.names_in(&[*a]);
+        tables.add(&names, (h.ty(*a), h.ty(*b)));
+    }
     // The orders the literals write keys in, by type name: how lowering lists the keys.
-    let mut keys: Vec<_> = (key_orders.iter())
-        .map(|(d, order)| (h.name(*d).to_string(), order))
-        .collect();
-    keys.sort_unstable();
+    for (d, order) in key_orders {
+        tables.add(&[h.name(*d)], ("keys", order));
+    }
     // The object types whose objects keep the keys their type lacks: one more field each.
-    let extra = h.sorted_names(extra_keys.iter().copied());
-    let whole = h.sorted_names(whole_copies.keys().copied());
-    let mut sources = h.tys(extra_sources);
-    sources.sort_unstable();
-    // Whose promises have the layout of one that rejects.
-    let mut rejecting = h.tys(any_rejecting);
-    rejecting.sort_unstable();
-    let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
-        .map(|&(d, this)| (h.name(d), this))
-        .collect();
-    members.sort_unstable();
-    let symbols: Vec<(&str, &str)> = (symbol_members.iter())
-        .map(|(n, d)| (n.as_str(), h.name(*d)))
-        .collect();
-    let extra = ((extra, whole), sources, members, rejecting, symbols);
-    let templates = h.sorted_names(union_templates.values().copied());
-    let type_tables = finish((
-        unordered(anon),
-        unordered(unions),
-        templates,
-        ops,
-        keys,
-        extra,
-    ));
+    tables.all("extra", h.names(extra_keys.iter().copied()));
+    tables.all("whole", h.names(whole_copies.keys().copied()));
+    // (Whose promises have the layout of one that rejects, the second.)
+    for (which, types) in [("source", extra_sources), ("rejects", any_rejecting)] {
+        for &t in types {
+            let names = h.names_in(&[t]);
+            tables.add(&names, (which, h.ty(t)));
+        }
+    }
+    for &(d, this) in source_members {
+        tables.add(&[h.name(d)], ("member", this));
+    }
+    for (n, d) in symbol_members {
+        tables.add(&[h.name(*d)], ("symbol", n));
+    }
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();
@@ -243,33 +226,30 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|((f, args), g)| (h.name(*g).to_string(), finish((h.name(*f), h.tys(args)))))
         .collect();
 
-    let members = dyn_members.as_ref().map(|m| {
-        let items = (m.iter())
-            .map(|(d, members)| {
-                let members: Vec<_> = (members.iter())
-                    .map(
-                        |hir::DynMember {
-                             name,
-                             kind,
-                             def,
-                             owner,
-                             rest,
-                         }| {
-                            (name, format!("{kind:?}"), h.name(*def), h.ty(*owner), *rest)
-                        },
-                    )
-                    .collect();
-                (h.name(*d).to_string(), finish(members))
-            })
+    let mut dynamic = Parts::new("dynamic members");
+    dynamic.made(dyn_members.is_some());
+    for (d, members) in dyn_members.iter().flatten() {
+        let members: Vec<_> = (members.iter())
+            .map(
+                |hir::DynMember {
+                     name,
+                     kind,
+                     def,
+                     owner,
+                     rest,
+                 }| {
+                    (name, format!("{kind:?}"), h.name(*def), h.ty(*owner), *rest)
+                },
+            )
             .collect();
-        unordered(items)
-    });
+        dynamic.add(&[h.name(*d)], members);
+    }
     let mut calls = any_call_names.clone();
     calls.sort_unstable();
     let mut methods: Vec<_> = generic_dyn_methods.iter().collect();
     methods.sort_unstable();
-    let arg_free = h.sorted_names(arg_free_generic_fns.iter().copied());
-    let views = h.sorted_names(any_fn_views.iter().copied());
+    dynamic.all("free", h.names(arg_free_generic_fns.iter().copied()));
+    dynamic.all("view", h.names(any_fn_views.iter().copied()));
     let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
@@ -284,52 +264,36 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let walked: Vec<(u64, u64, &(String, u32))> = (object_views.walked.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (
-        views,
-        objects,
-        (tested, walked),
-        (uncopied, unkept),
-        extended,
-    );
-    let dynamic = finish((
-        members,
-        array_methods_open,
-        calls,
-        methods,
-        arg_free,
-        views,
-        added_keys,
-    ));
+    let views = (objects, (tested, walked), (uncopied, unkept), extended);
+    dynamic.made((calls, methods));
+    dynamic.whole((array_methods_open, views, added_keys));
 
-    let uses = (decorators.iter())
-        .map(|(target, uses)| {
-            let (tag, d, i) = match *target {
-                DecoratorTarget::Def(d) => (0u8, d, 0),
-                DecoratorTarget::Field(d, i) => (1, d, i),
-                DecoratorTarget::Param(d, i) => (2, d, i),
-            };
-            let mut s = DefaultHasher::new();
-            for hir::Decorator { def, args, span: _ } in uses {
-                h.name(*def).hash(&mut s);
-                args.len().hash(&mut s);
-                args.iter().for_each(|a| h.tree(a, &mut s));
-            }
-            (format!("{tag}:{}:{i}", h.name(d)), s.finish())
-        })
-        .collect();
-    let exports: Vec<_> = (c_exports.iter())
-        // `CTy` holds no ids.
-        .map(
-            |hir::CExport {
-                 def,
-                 name,
-                 params,
-                 ret,
-                 span: _,
-             }| { (h.name(*def), name, format!("{params:?} {ret:?}")) },
-        )
-        .collect();
-    let decorators = finish((unordered(uses), exports));
+    let mut decorated = Parts::new("decorators");
+    for (target, uses) in decorators {
+        let (tag, d, i) = match *target {
+            DecoratorTarget::Def(d) => (0u8, d, 0),
+            DecoratorTarget::Field(d, i) => (1, d, i),
+            DecoratorTarget::Param(d, i) => (2, d, i),
+        };
+        let mut s = DefaultHasher::new();
+        for hir::Decorator { def, args, span: _ } in uses {
+            h.name(*def).hash(&mut s);
+            args.len().hash(&mut s);
+            args.iter().for_each(|a| h.tree(a, &mut s));
+        }
+        decorated.add(&[h.name(d)], (tag, i, s.finish()));
+    }
+    // `CTy` holds no ids.
+    for hir::CExport {
+        def,
+        name,
+        params,
+        ret,
+        span: _,
+    } in c_exports
+    {
+        decorated.add(&[h.name(*def)], (name, format!("{params:?} {ret:?}")));
+    }
 
     let bits = (
         (null_proto_records, void_members_kept, own_object_changes),
@@ -342,18 +306,27 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         any_generator_casts,
         (closes_delegates, gives_cause),
     );
-    let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
+    let mut flags = Parts::new("flags");
+    flags.whole((bits, c_callbacks));
+    for i in (0..velt_common::std_hooks::HOOKS.len()).filter(|&i| hooks_demanded.contains(i)) {
+        flags.reached(i);
+    }
+    let whole = |what, hash: u64| {
+        let mut of = Parts::new(what);
+        of.whole(hash);
+        of.done()
+    };
     vec![
-        ("declarations", declarations),
-        ("implementations", implementations),
-        ("type tables", type_tables),
-        ("counted types", finish(counted)),
-        ("module state", finish(state)),
-        ("entry", finish(h.opt_name(*entry))),
-        (super::REACHED_STD, finish(reached)),
-        ("generated instances", unordered(generated)),
-        ("dynamic members", dynamic),
-        ("decorators", decorators),
-        ("flags", flags),
+        declarations.done(),
+        implementations.done(),
+        tables.done(),
+        whole("counted types", finish(counted)),
+        whole("module state", finish(state)),
+        whole("entry", finish(h.opt_name(*entry))),
+        whole(super::REACHED_STD, finish(reached)),
+        whole("generated instances", unordered(generated)),
+        dynamic.done(),
+        decorated.done(),
+        flags.done(),
     ]
 }

@@ -46,6 +46,8 @@ pub struct LoadState {
     pub(crate) warned_old_extension: HashSet<String>,
     /// std's snapshot ([`crate::std_snapshot`]), read once per program.
     pub(crate) snapshot: Option<crate::std_snapshot::StdSnapshot>,
+    /// The globals no module named.
+    pub(crate) left_out: crate::globals::LeftOut,
 }
 
 impl LoadState {
@@ -205,6 +207,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             conditions: self.conditions,
             warned_old_extension: self.warned_old_extension,
             snapshot: self.snapshot,
+            left_out: Default::default(),
         }
     }
 }
@@ -282,6 +285,7 @@ pub fn load_more(
         taken.base = base.len();
     }
     let first_base = taken.base;
+    let left_out = std::mem::take(&mut taken.left_out);
     let overlay = (opts.overlay.iter().flat_map(|o| o.iter()))
         .map(|(p, s)| (file_key(p), s.clone()))
         .collect();
@@ -331,6 +335,7 @@ pub fn load_more(
         out.modules.push(std::mem::replace(m, kept));
     }
     *state = loader.into_state();
+    state.left_out = left_out;
     state.base = first_base;
     out
 }

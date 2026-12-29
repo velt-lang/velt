@@ -5,7 +5,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::hir::{self, Def, DefId, FnDef, TyId, TyKind};
 
@@ -55,6 +55,35 @@ impl<'p> Hashing<'p> {
     pub fn sorted_names(&self, ds: impl IntoIterator<Item = DefId>) -> Vec<&'p str> {
         let mut names = self.names(ds);
         names.sort_unstable();
+        names
+    }
+
+    /// The names of the definitions that the types `ts` are made of.
+    pub fn names_in(&self, ts: &[TyId]) -> Vec<&'p str> {
+        let (mut names, mut seen, mut left) = (vec![], FxHashSet::default(), ts.to_vec());
+        while let Some(t) = left.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let kind = self.p.types.kind(t);
+            if let TyKind::Adt(d, _) | TyKind::Dyn(d, _) | TyKind::Closure(d) = kind {
+                names.push(self.name(*d));
+            }
+            left.extend(crate::types::children(kind));
+        }
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// Whose the implementation `i` is: the names in its interface and its types.
+    pub fn names_of_impl(&self, i: u32) -> Vec<&'p str> {
+        let Some(imp) = self.p.impls.get(i as usize) else {
+            return vec![];
+        };
+        let types: Vec<TyId> = [&[imp.ty], &imp.iface_args[..]].concat();
+        let mut names = self.names_in(&types);
+        names.push(self.name(imp.iface));
         names
     }
 

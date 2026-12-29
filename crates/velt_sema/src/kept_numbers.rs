@@ -228,8 +228,13 @@ fn compare(
         (Def::Global(was), Def::Global(now)) => was.ty == now.ty,
         _ => std::mem::discriminant(was) == std::mem::discriminant(now),
     };
+    // (One of them has a stub of what no code of its version reaches, which lowering never reads.)
+    let left_out = |i: usize| {
+        let d = DefId(i as u32);
+        old.unchecked.contains(&d) || new.unchecked.contains(&d)
+    };
     let mut both = old.defs.iter().zip(&new.defs).enumerate();
-    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now)) {
+    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now) && !left_out(*i)) {
         return Some(format!("`{}` is made of other parts", name(now)));
     }
     let as_before = new.impls.len() == old.impls.len()

@@ -290,7 +290,7 @@ fn other_interfaces(
     let mut left = running.changes(now);
     // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself
     // what it was told isn't there.)
-    left.retain(|c| !c.is_in(&edited) && !c.is_reached_std());
+    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared());
     let Some(first) = left.first() else {
         return false;
     };
@@ -545,6 +545,19 @@ enum Fast {
     Load,
 }
 
+/// The globals the modules of files `edited`, parsed again, are the first of the program to name.
+fn globals_used(
+    sess: &Session,
+    state: &velt_loader::LoadState,
+    modules: &[velt_sema::SourceModule],
+    edited: &[(velt_common::FileId, &velt_syntax::ast::Module)],
+) -> Vec<String> {
+    let texts: Vec<_> = (edited.iter())
+        .map(|&(id, ast)| (sess.sm.get(id).text(), ast))
+        .collect();
+    state.globals_used(modules, &texts, &sess.sm)
+}
+
 /// A warm reload without loading the program again: the kept build's files (`cold_files`), the
 /// program's own read again, those whose text changed parsed again (`velt_loader::reparse`)
 /// into the modules the kept check was given (`KeptCheck::reload_reparsed`). `literals`: an edit
@@ -591,8 +604,8 @@ fn reparsed(
         room.add(&mut sm, &f.path, now);
     }
     // Those that reloads before this one loaded stand after the first check's, as they did then.
-    let mut later = kept.later.borrow_mut();
-    let mut later = later.as_mut().and_then(|l| l.downcast_mut::<Later>());
+    let mut kept_later = kept.later.borrow_mut();
+    let mut later = kept_later.as_mut().and_then(|l| l.downcast_mut::<Later>());
     sess.std_files.clone_from(&kept.std_files);
     for (_, f) in later.iter().flat_map(|l| l.files.files()) {
         sess.std_files.push(sm.add_file(f));
@@ -619,6 +632,7 @@ fn reparsed(
         }
     }
     let mut replaced = vec![];
+    let written = changed.clone();
     // The load's warnings, those of the files parsed again as they are now.
     let mut said = kept.load_said.clone();
     for id in changed {
@@ -650,6 +664,13 @@ fn reparsed(
     if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
         return Fast::Refused(UNSAFE_CODE.into());
     }
+    let globals = match &later {
+        Some(later) => {
+            let texts: Vec<_> = (again.iter()).map(|&(m, ast)| (files[m].0, ast)).collect();
+            globals_used(sess, &later.state, modules, &texts)
+        }
+        None => vec![],
+    };
     let had = sess.sm.files().count();
     let own = super::std_cache::prebuilt_library_files(&kept.library_files);
     let out = {
@@ -672,15 +693,45 @@ fn reparsed(
                 false => batch,
             })
         };
-        let load = (shared.is_some()).then_some(&serve as &velt_sema::LoadFn);
+        let load = (shared.is_some()).then_some(velt_sema::Late {
+            run: &serve,
+            globals: &globals,
+        });
         kept.reload_reparsed(replaced, root, &named, (sema_opts, load), literals)
     };
     // The kept check has them from here on, whatever came of this reload.
     let new: Vec<_> = sess.sm.files().skip(had).collect();
     if let Some(later) = later {
+        let more = !new.is_empty();
         for (id, f) in new {
             later.files.add_file(f);
             sess.std_files.push(id);
+        }
+        // One of them may bring a conditional global with it, which the code was checked without.
+        let parsed = |id: &velt_common::FileId| {
+            let (file, main) = (
+                sess.sm.get(*id),
+                module_of.get(id).map(|&m| paths[m] == "main"),
+            );
+            let parsed = velt_loader::reparse(&file.path, *id, file.text(), main?);
+            Some((*id, parsed?.0))
+        };
+        let again: Vec<_> = match more {
+            true => written.iter().filter_map(parsed).collect(),
+            false => vec![],
+        };
+        let again: Vec<_> = again.iter().map(|(id, ast)| (*id, ast)).collect();
+        if more && globals_used(sess, &later.state, modules, &again) != globals {
+            drop(kept_later);
+            return reparsed(
+                sess,
+                opts,
+                kept,
+                cold_files,
+                edited,
+                (sema_opts, scope),
+                literals,
+            );
         }
     }
     match out {

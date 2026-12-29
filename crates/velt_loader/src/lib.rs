@@ -214,12 +214,16 @@ pub fn load_program(
         let std = opts.std_root.clone().unwrap_or_default();
         Origin::Std(std).canonical(file)
     };
-    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
+    let globals = std::mem::take(&mut loader.globals);
+    let left_out = globals::LeftOut::of(&globals, canonical);
+    let later = LaterGlobals::of(globals, &modules, canonical);
+    let mut state = loader.into_state();
+    state.left_out = left_out;
     Ok(Loaded {
         modules,
         root: root_index,
         later,
-        state: loader.into_state(),
+        state,
         own: OwnCode::default(),
     })
 }

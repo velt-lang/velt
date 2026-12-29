@@ -9,7 +9,7 @@ function edited(n: number, s: string): void {
   shown.push(s);
 }
 function main() {
-  edited(3, \"b\");
+  try { edited(3, \"b\"); } catch (e) { shown.push(\"caught\"); }
   console.log(shown.join(\" \"), other());
 }
 ";

@@ -26,6 +26,7 @@
 //! sema keeps to itself without putting them in the HIR (which functions return fresh values,
 //! `fresh_returns`), which the per-function passes read from the kept checking context.
 
+mod fact;
 mod hashing;
 mod std_defs;
 mod tables;
@@ -35,6 +36,7 @@ pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::hir::{self, Def, DefId};
+use fact::{named, Defined, Differs, Fact};
 use hashing::Hashing;
 
 /// The interfaces of a checked program's functions and its program-wide facts.
@@ -45,7 +47,8 @@ pub struct Summary {
     /// each name keeps the sorted hashes of every function that has it.
     fns: FxHashMap<String, Vec<u64>>,
     /// Per kind of fact, in a fixed order.
-    facts: Vec<(&'static str, u64)>,
+    facts: Vec<Fact>,
+    defs: Defined,
     /// The std functions lazy std left unchecked (stubs): a body edit that makes the program
     /// reach one is a change of the `reached std` fact, not of the function's interface.
     unchecked: FxHashSet<String>,
@@ -61,12 +64,18 @@ pub enum Change {
     Fn(String),
     /// A kind of program-wide fact (`declarations`, `reached std`, ...).
     Fact(&'static str),
+    /// What such a fact says of definitions only one version has: a type the edit made, a part of std it
+    /// is the first to reach.
+    News(&'static str),
+    /// What it says of std's definitions and of types no code declares, too: one that std code reached now
+    /// assigns.
+    Made(&'static str),
 }
 
 impl Change {
-    /// Is it that the versions reach other parts of std?
-    pub fn is_reached_std(&self) -> bool {
-        *self == Change::Fact(REACHED_STD)
+    /// Does it say nothing of what the program's code declares?
+    pub fn is_undeclared(&self) -> bool {
+        matches!(self, Change::News(_) | Change::Made(_)) || *self == Change::Fact(REACHED_STD)
     }
 
     /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?
@@ -156,6 +165,13 @@ impl std::fmt::Display for Change {
             }
             Change::Fn(name) => write!(f, "{name}"),
             Change::Fact(what) => write!(f, "the program's {what}"),
+            Change::News(what) => write!(f, "what the program's {what} say of new definitions"),
+            Change::Made(what) => {
+                write!(
+                    f,
+                    "what the program's {what} say of types it doesn't declare"
+                )
+            }
         }
     }
 }
@@ -166,13 +182,32 @@ impl Summary {
         let mut h = Hashing::new(p);
         let mut fns: FxHashMap<String, Vec<u64>> = FxHashMap::default();
         let mut unchecked = FxHashSet::default();
+        let mut defs = Defined::default();
+        let made: FxHashSet<DefId> = (p.anon_shapes.iter().map(|(_, d)| *d))
+            .chain(p.union_shapes.iter().map(|(_, d)| *d))
+            .chain(p.union_templates.values().copied())
+            .collect();
         for (i, d) in p.defs.iter().enumerate() {
-            let Def::Fn(f) = d else { continue };
             let id = DefId(i as u32);
+            let Def::Fn(f) = d else {
+                let name = h.name(id);
+                if !p.unchecked.contains(&id) {
+                    defs.all.insert(named(name));
+                }
+                let own = !name.starts_with("std/") && !made.contains(&id);
+                if own && !matches!(d, Def::ExternFn(_) | Def::Absent) {
+                    defs.declared.insert(named(name));
+                }
+                continue;
+            };
             if p.unchecked.contains(&id) {
                 unchecked.insert(f.name.clone());
             } else {
                 let hash = h.function(id, f);
+                defs.all.insert(named(h.name(id)));
+                if !f.name.starts_with("std/") {
+                    defs.declared.insert(named(h.name(id)));
+                }
                 fns.entry(compared(&f.name)).or_default().push(hash);
             }
         }
@@ -182,6 +217,7 @@ impl Summary {
             fns,
             facts,
             unchecked,
+            defs,
         }
     }
 
@@ -190,31 +226,30 @@ impl Summary {
     /// has (its module loaded on demand), is part of the `reached std` fact.
     pub fn changes(&self, newer: &Summary) -> Vec<Change> {
         let mut out: Vec<Change> = (self.facts.iter().zip(&newer.facts))
-            .filter(|(a, b)| a != b)
-            .map(|(a, _)| Change::Fact(a.0))
+            .filter_map(|(a, b)| match a.differs(b, (&self.defs, &newer.defs)) {
+                Differs::No => None,
+                Differs::News => Some(Change::News(a.what)),
+                Differs::Made => Some(Change::Made(a.what)),
+                Differs::Yes => Some(Change::Fact(a.what)),
+            })
             .collect();
         // A closure of an unchecked function has no definition in that version.
         let reached = |name: &String| {
             let outer = outer(name);
             self.unchecked.contains(outer) || newer.unchecked.contains(outer)
         };
-        // Std functions are named by their module's path, `std/…::name`.
         let loaded = |name: &String| name.starts_with("std/");
         let only_one: Vec<&String> = (self.fns.keys().filter(|n| !newer.fns.contains_key(*n)))
             .chain(newer.fns.keys().filter(|n| !self.fns.contains_key(*n)))
             .collect();
         // Loaded in one version only: reached, even where lazy std checked all of it.
         let fact = Change::Fact(REACHED_STD);
-        if std::env::var_os("VELT_DIAG").is_some() {
-            let show = |what: &str, v: Vec<&String>| if !v.is_empty() { eprintln!("DIAG {what} {}: {:?}", v.len(), v.iter().take(12).collect::<Vec<_>>()) };
-            show("reached now", self.unchecked.difference(&newer.unchecked).collect());
-            show("no longer reached", newer.unchecked.difference(&self.unchecked).collect());
-            show("in one version", only_one.iter().copied().filter(|n| loaded(n)).collect());
-        }
         if only_one.iter().any(|n| loaded(n)) && !out.contains(&fact) {
-            let at = self.facts.iter().position(|f| f.0 == REACHED_STD);
+            let at = self.facts.iter().position(|f| f.what == REACHED_STD);
             let before = |c: &Change| match c {
-                Change::Fact(f) => self.facts.iter().position(|x| x.0 == *f) < at,
+                Change::Fact(f) | Change::News(f) | Change::Made(f) => {
+                    self.facts.iter().position(|x| x.what == *f) < at
+                }
                 Change::Fn(_) => false,
             };
             let i = out.iter().take_while(|c| before(c)).count();
