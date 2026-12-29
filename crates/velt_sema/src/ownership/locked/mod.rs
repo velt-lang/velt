@@ -64,13 +64,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     read_only::check(cx);
     let mut res = values::Resolver::default();
     let found = callbacks::find(cx, &mut res);
-    if cx.rules.keeps_checks() {
-        let named = found.named.iter().map(|n| n.0);
-        let run = found.callbacks.iter().map(|c| c.0).chain(named).collect();
-        let unknown = !found.opaque.is_empty();
-        let noted = crate::kept_checks::Callbacks::of(cx, run, &res.looked, unknown);
-        cx.rules.note_callbacks(noted);
-    }
+    found.keep(cx, &res);
     if found.callbacks.is_empty() && found.named.is_empty() && found.opaque.is_empty() {
         return vec![];
     }

@@ -34,6 +34,20 @@ pub(super) struct Found {
     pub(super) reads: Vec<(DefId, DefId)>,
 }
 
+impl Found {
+    /// Notes the callbacks for a reload that keeps the lock checks (`crate::kept_checks`).
+    pub(super) fn keep(&self, cx: &mut Ctx, res: &Resolver) {
+        if !cx.rules.keeps_checks() {
+            return;
+        }
+        let named = self.named.iter().map(|n| n.0);
+        let run = self.callbacks.iter().map(|c| c.0).chain(named).collect();
+        let unknown = !self.opaque.is_empty();
+        let noted = crate::kept_checks::Callbacks::of(cx, run, &res.looked, unknown);
+        cx.rules.note_callbacks(noted);
+    }
+}
+
 /// Every callback of the program's `with` calls.
 pub(super) fn find(cx: &mut Ctx, res: &mut Resolver) -> Found {
     let fns: Vec<DefId> = cx.unit_fns();
