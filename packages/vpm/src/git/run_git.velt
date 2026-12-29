@@ -41,17 +41,22 @@ function isLocal(name: string): bool {
   return LOCAL_ENV.includes(platform() == "win32" ? name.toUpperCase() : name);
 }
 
-/** The environment git runs in: this program's without `LOCAL_ENV`, and `extra`. */
-function environment(extra: Map<string, string>): ExecOptions {
+/**
+ * The environment git runs in: this program's without `LOCAL_ENV`, of which the settings it has for git
+ * stay `withSettings`, and `extra`.
+ */
+function environment(extra: Map<string, string>, withSettings: bool = false): ExecOptions {
   extra.set("GIT_TERMINAL_PROMPT", "0");
   extra.set("LC_ALL", "C");
   const all = Object.entries(envAll());
-  if (!all.some(([name, _]): bool => isLocal(name))) {
+  const goes = (name: string): bool =>
+    isLocal(name) && !(withSettings && name.toUpperCase().startsWith("GIT_CONFIG"));
+  if (!all.some(([name, _]): bool => goes(name))) {
     return { env: extra };
   }
   const env = new Map<string, string>();
   for (const [name, value] of all) {
-    if (!isLocal(name)) {
+    if (!goes(name)) {
       env.set(name, value);
     }
   }
@@ -133,6 +138,37 @@ function ran(args: string[], opts: ExecOptions): string throws VpmError {
     }
   }
   throw new VpmError(last);
+}
+
+// What a repository's own configuration can name a program with, besides what `gitIn` turns off itself.
+const PROGRAMS =
+  "^(filter\\..*\\.(clean|smudge|process|required)|diff\\..*\\.(command|textconv)|diff\\.external|core\\.(sshcommand|gitproxy|askpass)|credential\\.(.*\\.)?helper|remote\\..*\\.(uploadpack|vcs))$";
+
+/**
+ * Runs git in the folder `dir` of somebody's working tree, with its folder's own programs off: git finds
+ * the repository as it always does, and what that one's configuration names to be run isn't. The user's own
+ * configuration holds.
+ */
+export function gitIn(dir: string, args: string[]): ExecResult throws IoError | VpmError {
+  const none = platform() == "win32" ? "NUL" : "/dev/null";
+  const off = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${none}`];
+  const at = [...off, "-C", dir];
+  const options = environment(new Map(), true);
+  const names = new Set<string>();
+  // The second is the first again but in a repository whose working trees have settings of their own.
+  for (const scope of ["--local", "--worktree"]) {
+    const read = ["config", scope, "--includes", "-z", "--name-only", "--get-regexp", PROGRAMS];
+    for (const name of execSync("git", [...at, ...read], options).stdout.split("\0")) {
+      if (name.includes("=")) {
+        throw new VpmError(`git has no way to leave out the setting \`${name}\` of the repository`);
+      }
+      if (name != "") {
+        names.add(name);
+      }
+    }
+  }
+  const unset = [...names].flatMap((name: string): string[] => ["-c", `${name}=`]);
+  return execSync("git", [...off, ...unset, "-C", dir, ...args], options);
 }
 
 /**

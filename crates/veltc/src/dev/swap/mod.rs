@@ -47,6 +47,7 @@ pub fn serve_reloads(
         hands,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
+    let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
@@ -94,6 +95,11 @@ pub fn serve_reloads(
                         files: (source_files(opts.packages.as_ref()).into_iter())
                             .map(Into::into)
                             .collect(),
+                    }
+                } else if super::packages::are_others(&opts, locked, &changed) {
+                    Reloaded::Restart {
+                        reason: "the packages changed".into(),
+                        files: vec![],
                     }
                 } else {
                     let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
@@ -347,6 +353,7 @@ fn attempt(
     let running = carried.seed.take().unwrap_or_default();
     let closures = carried.closures.clone();
     let mut sess = cold_session(flags, &running, &carried.closures);
+    sess.dev_params = carried.params.clone();
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -404,8 +411,11 @@ fn attempt(
         if !matches!(out, Ok(Some(_))) {
             unused = sess.dev_program.take().zip(sess.debug_kept.take());
         }
+        let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
+        } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
+            crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }
         match out {
             Ok(Some(p)) => {
@@ -414,6 +424,7 @@ fn attempt(
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
                     let mut cold = cold_session(flags, &running, &carried.closures);
+                    cold.dev_params = carried.params.clone();
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
                     cold.closures_in_place = sess.literals_only;
@@ -444,6 +455,7 @@ fn attempt(
                 // say what the warm front end took until it gave up.
                 let before = sess.before;
                 sess = cold_session(flags, &running, &carried.closures);
+                sess.dev_params = carried.params.clone();
                 sess.before = before;
                 sess.record_time("warm try", started.elapsed());
             }
@@ -555,7 +567,7 @@ fn attempt(
     }
     if let Some(reason) = changed {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
@@ -577,6 +589,7 @@ fn attempt(
     }
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
+    session.widening(carried.params.widened(&sess.dev_params));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
@@ -613,13 +626,14 @@ fn attempt(
     // may go on: its new host fails to build.
     if restarts {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
     }
     if !taken {
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
     } else {
         carried.seed = next;
+        carried.params = sess.dev_params.clone();
         if carried.kept_lowering.is_some() {
             carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
         }
