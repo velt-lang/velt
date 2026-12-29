@@ -169,7 +169,21 @@ fn spelled_of<R>(
 fn check_pairs(src: &str) -> usize {
     spelled(src, |cx, all| {
         let mut twins = 0;
+        // How a type begins tells that it is none of a seed's names, never of its own.
+        let names: Vec<String> = all.iter().map(|(_, t)| t.clone()).collect();
+        assert!(all.iter().all(|(t, _)| cx.may_be_one_of(*t, &names)));
+        let mut told = 0;
+        for (t, _) in &all {
+            let others = |n: &&String| !cx.may_be_one_of(*t, std::slice::from_ref(*n));
+            told += names.iter().filter(others).count();
+        }
+        assert!(
+            2 * told > names.len() * names.len(),
+            "{told} of {}²",
+            names.len()
+        );
         for (i, (a, x)) in all.iter().enumerate() {
+            assert!(cx.may_be_one_of(*a, std::slice::from_ref(x)), "{x}");
             for (b, y) in &all[i + 1..] {
                 let mut same = Same {
                     cx,
