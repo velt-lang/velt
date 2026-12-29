@@ -95,6 +95,26 @@ export function fromSourceSetting(): string throws VpmError {
   return value;
 }
 
+/** The refusal of a package whose libraries would be built here, which the user has to allow. */
+class NotAllowed extends VpmError {
+  /** What would be built, without how to allow it. */
+  readonly what: string;
+
+  constructor(what: string, how: string) {
+    super(`${what}${how}`);
+    this.what = what;
+  }
+}
+
+/** One error for all of `refused`: one setting allows them together. */
+function notAllowed(refused: NotAllowed[]): VpmError {
+  if (refused.length == 1) {
+    return refused[0];
+  }
+  const lines = refused.map((e: NotAllowed): string => e.what);
+  return new VpmError(`${lines.join("\n")}\nset ${FROM_SOURCE_VAR}=1 to build all of them here`);
+}
+
 /** Whether the libraries of a registry package (`crate`: with a Rust crate) may be built here. */
 function mayBuild(crate: bool): bool throws VpmError {
   const setting = fromSourceSetting();
@@ -133,8 +153,9 @@ function remoteLibrary(
       hasCrate(manifest)
         ? `a Rust crate, which it builds here with ${CARGO_BUILD}`
         : "C sources, which it builds here with the pinned zig";
-    throw new VpmError(
-      `\`${name}\` from ${from} has ${what}: set ${FROM_SOURCE_VAR}=1 to allow it`,
+    throw new NotAllowed(
+      `\`${name}\` from ${from} has ${what}`,
+      `: set ${FROM_SOURCE_VAR}=1 to allow it`,
     );
   }
   return builtIn(join(work, target));
@@ -143,20 +164,22 @@ function remoteLibrary(
 /** How a crate is built from source: what the user agrees to. */
 const CARGO_BUILD = "cargo (running the crate's build scripts)";
 
-/** The message for `shown` without a library for `target`, which may not be built here. */
+/** The error for `shown` without a library for `target`, which may not be built here. */
 function missingTarget(
   shown: string,
   target: string,
   published: string[],
   crate: bool,
-): string throws VpmError {
+): NotAllowed throws VpmError {
   const list = published.length == 0 ? "none" : published.join(", ");
   const missing = `${shown} has no prebuilt native library for ${target} (published: ${list})`;
   const build =
     crate ? `its Rust crate here with ${CARGO_BUILD}` : "its C sources here with the pinned zig";
-  return fromSourceSetting() == "0" && !crate
-    ? `${missing}, and ${FROM_SOURCE_VAR}=0 says that none is built here.\nTake the variable away to build ${build}, or ask the package author to publish this target.`
-    : `${missing}.\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
+  const how =
+    fromSourceSetting() == "0" && !crate
+      ? `, and ${FROM_SOURCE_VAR}=0 says that none is built here.\nTake the variable away to build ${build}, or ask the package author to publish this target.`
+      : `.\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
+  return new NotAllowed(missing, how);
 }
 
 /** What is recorded of the libraries in the release of the package in `dir`, by target. */
@@ -205,9 +228,8 @@ async function registryLibrary(
   const sources = builtIn(join(loc.cachedNativeRoot(name, version), `${target}-source`));
   if (checksum == null) {
     if (!mayBuild(crate)) {
-      throw new VpmError(
-        missingTarget(shown, target, [...(own == null ? served.keys() : inRelease.keys())], crate),
-      );
+      const published = [...(own == null ? served.keys() : inRelease.keys())];
+      throw missingTarget(shown, target, published, crate);
     }
     return sources;
   }
@@ -309,11 +331,22 @@ export async function nativeLibraries(
   if (root != null && own != null) {
     libraries.set(root.manifest.name, own);
   }
+  const refused: NotAllowed[] = [];
   for (const pkg of packages) {
-    const library = await libraryOf(loc, pkg, pkg.source, dirs.get(pkg.name) ?? "", lock, target);
-    if (library != null) {
-      libraries.set(pkg.name, library);
+    try {
+      const library = await libraryOf(loc, pkg, pkg.source, dirs.get(pkg.name) ?? "", lock, target);
+      if (library != null) {
+        libraries.set(pkg.name, library);
+      }
+    } catch (e) {
+      if (!(e instanceof NotAllowed)) {
+        throw e;
+      }
+      refused.push(e);
     }
+  }
+  if (refused.length > 0) {
+    throw notAllowed(refused);
   }
   // Two names that differ only in `-` and `_` would share library and symbol names.
   const seen = new Map<string, string>();
