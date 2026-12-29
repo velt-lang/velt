@@ -50,3 +50,37 @@ fn timings_say_how_long_c_sources_took() {
     let beside = out[at..].lines().nth(1).unwrap();
     assert!(beside.contains("beside"), "{out}");
 }
+
+/// The host built for a possible next version may neither compile nor load a library.
+/// Look for the first thing a compile creates, its bundle lock, even if it is stopped.
+#[test]
+fn an_ahead_host_starts_no_c_build() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["dev", "--host", "src/main.velt"])
+        .env("VELT_HOME", home)
+        .env("VELT_DEV_QUIET", "1")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).is_empty(), "{}", text(&o));
+    assert!(!dir.path().join("tiny/target/velt-native").exists());
+}
+
+#[test]
+fn a_package_without_permission_starts_no_c_build() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    package(&dir.path().join("tiny"), &native(""));
+    let user = dir.path().join("app");
+    app(&user, "", "{ path: \"../tiny\" }");
+    let o = velt(&user, &home, &[], &["build"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("allowNative"), "{}", text(&o));
+    assert!(!dir.path().join("tiny/target/velt-native").exists());
+}

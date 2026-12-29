@@ -1129,10 +1129,13 @@ Every library is a logical name in `native.c`, with one source per target:
   only `native/`, zig's own headers and that SDK; anything else is refused, since the package
   would not ship it. A bundle is reused while a hash of its inputs
   (zig's version, flags, target, package, the target's sources, defines, includes and links,
-  and every file under
-  `native/`) is
-  unchanged. Libraries are built when a program links or loads them
-  (`crates/veltc/src/native/c_sources.rs`), never at install. `velt publish` builds every
+  and every file under `native/`) is unchanged. For packages allowed to use native code,
+  a build can start compiling C sources while it checks the program. Linking or loading waits
+  for the result and checks the inputs again. In `--timings`, `c sources` gives the time the
+  program waited, and `beside` the duration of the longest overlapping library build.
+  A package containing a Rust crate waits for the check because Cargo can run build scripts.
+  A speculative `velt dev` host starts no compiler. Installation builds no libraries.
+  `velt publish` builds every
   `targets` entry, and installs fetch and verify the bundles
   ([native_abi.md](../contracts/native_abi.md)); a registry package's C sources are built on the user's
   machine only for a target it has no bundle for. Building a git or url package from source

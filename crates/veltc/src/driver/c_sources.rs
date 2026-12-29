@@ -18,7 +18,10 @@ pub(super) fn begin(
         VirFor::Jit => true,
         VirFor::Other => false,
     };
-    let begins = runs && !sess.generator_build && !sess.has_errors();
+    let begins = runs
+        && !sess.generator_build
+        && !sess.has_errors()
+        && crate::dev::ahead::refuse("compile or load C code").is_ok();
     let modules = if begins { &loaded.modules[..] } else { &[] };
     Ahead::start(opts.packages.as_ref(), (&sess.sm, modules), &opts.target())
 }

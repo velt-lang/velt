@@ -41,45 +41,71 @@ pub fn are_built(c_libs: &[String]) -> bool {
     c_libs.iter().any(|l| l.starts_with(BUNDLED))
 }
 
-/// The bundle of `package` for `target`: published, or built here unless it is told to `stop`.
-pub(super) fn bundle_of(
+/// A manifest may have gained a crate since the graph was read. Leave this package
+/// to the ordinary build in that case. The other packages share the same stop signal.
+pub(super) fn build_beside(
     package: &GraphPackage,
     target: &str,
     stop: &c_build::Stop,
-) -> Result<NativeLib, String> {
+) -> Result<(), String> {
+    let Some(CBundle::FromSource(out)) = &package.c_bundle else {
+        return Ok(());
+    };
+    let manifest = Manifest::installed_at(&package.root)?;
+    if !manifest
+        .c_source_libraries()
+        .any(|(_, lib)| lib.crate_dir.is_some())
+    {
+        build(package, target, out, &manifest, stop)?;
+    }
+    Ok(())
+}
+
+/// The bundle of `package` for `target`: published, or built here.
+fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> {
     match &package.c_bundle {
         Some(CBundle::Prebuilt(lib)) => Ok((**lib).clone()),
         Some(CBundle::FromSource(out)) => {
             let manifest = Manifest::installed_at(&package.root)?;
-            c_build::build(CBuildRequest {
-                root: &package.root,
-                manifest: &manifest,
-                target,
-                out,
-                origin: NativeOrigin::BuiltFromSource,
-                velt_h: velt_h_dir().as_deref(),
-                // Nobody asked for this build, and it can take half a minute.
-                compiling: &|| {
-                    if package.fetched {
-                        let version = &manifest.package.version;
-                        crate::style::status(
-                            "Building",
-                            &format!(
-                                "native library of `{}` {version} for {target}",
-                                package.name
-                            ),
-                        );
-                    }
-                },
-                first_for_target: &|| first_for_target(target),
-                stop,
-            })
+            build(package, target, out, &manifest, &Default::default())
         }
         None => Err(format!(
             "package `{}` has no bundle of its C libraries for {target}",
             package.name
         )),
     }
+}
+
+fn build(
+    package: &GraphPackage,
+    target: &str,
+    out: &std::path::Path,
+    manifest: &Manifest,
+    stop: &c_build::Stop,
+) -> Result<NativeLib, String> {
+    c_build::build(CBuildRequest {
+        root: &package.root,
+        manifest,
+        target,
+        out,
+        origin: NativeOrigin::BuiltFromSource,
+        velt_h: velt_h_dir().as_deref(),
+        // Nobody asked for this build, and it can take half a minute.
+        compiling: &|| {
+            if package.fetched {
+                let version = &manifest.package.version;
+                crate::style::status(
+                    "Building",
+                    &format!(
+                        "native library of `{}` {version} for {target}",
+                        package.name
+                    ),
+                );
+            }
+        },
+        first_for_target: &|| first_for_target(target),
+        stop,
+    })
 }
 
 /// The libraries of `c_libs` built from `sources`: each with its bundle's directory and files.
@@ -108,7 +134,7 @@ fn bundled(
             if let Some(CBundle::FromSource(out)) = &found.c_bundle {
                 super::ahead::finish(out)?;
             }
-            bundles.push((package, bundle_of(found, target, &Default::default())?));
+            bundles.push((package, bundle_of(found, target)?));
         }
         let lib = bundles
             .iter()
