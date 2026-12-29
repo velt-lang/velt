@@ -105,3 +105,34 @@ function main() {
         assert_eq!(d.whole, None, "{version}");
     }
 }
+
+/// A closure that captures another variable tells lowering nothing it didn't know (the program has a
+/// closure of that function type there), and still the counted types may be others: `a` then owns itself
+/// through it. Capturing one more value of a type it captured before changes none.
+#[test]
+fn an_edit_of_what_a_closure_captures_counts_again() {
+    let main = "class Leaf { n: number = 2; }
+class Node { run: (() => number) | null = null; n: number = 1; }
+function make(): number {
+  const a = new Node();
+  const b = new Leaf();
+  const c = new Leaf();
+  a.run = () => b.n;
+  return (a.run?.() ?? 0) + a.n + b.n + c.n;
+}
+function main() { console.log(make()); }
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let other = main.replace("() => b.n", "() => c.n");
+    let out = d.reload(&[("main.velt", &other)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    assert_eq!(d.whole, None);
+    let ring = main.replace("() => b.n", "() => a.n");
+    let out = d.reload(&[("main.velt", &ring)]);
+    let said = format!("{out:?} {:?}", d.whole);
+    assert!(said.contains("counts other types"), "{said}");
+    // And from there, where the closure owns nothing that leads back.
+    let out = d.reload(&[("main.velt", main)]);
+    let said = format!("{out:?} {:?}", d.whole);
+    assert!(said.contains("counts other types"), "{said}");
+}
