@@ -11,7 +11,7 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use velt_common::chunks::{self, Chunks};
 use velt_sema::ClosureNames;
@@ -40,12 +40,21 @@ pub struct Handed {
     pub files: Vec<ReadFile>,
     /// The program's own files among them, by which an edit is told from another.
     pub own: Vec<PathBuf>,
-    /// What its generators read (`driver::Session::generator_inputs`).
+    /// What its generators and the constants of C headers read (`driver::Session::generator_inputs`).
     pub generators: Vec<String>,
     /// The C libraries its functions name (`driver::Session::c_libs`), which its process loads itself.
     pub c_libs: Vec<String>,
     /// The C headers its constants come from (`KeptCheck::c_inputs`).
     pub c_inputs: Vec<String>,
+}
+
+impl Handed {
+    /// Is what its generators and the constants of its C headers were made from still so? (Its sources are
+    /// the supervisor's to watch, and compared behind the program.)
+    pub fn holds(&self) -> Result<(), String> {
+        let holds = driver::stamp::holds(&self.generators);
+        (holds.then_some(())).ok_or("what a generator or a C header read changed".into())
+    }
 }
 
 /// What a process answers for as long as it is as it started: which compiler it is, and what its builds
@@ -59,9 +68,22 @@ struct Surroundings {
 
 impl Surroundings {
     fn now() -> Surroundings {
+        // A C library is built by the process that loads it, before its program runs; but the constants of a
+        // C header are in the program that is handed over, and those are read with the compilers and the
+        // system's headers that these name.
+        const COUNT: [&str; 8] = [
+            "PATH",
+            "HOME",
+            "USERPROFILE",
+            "SDKROOT",
+            "DEVELOPER_DIR",
+            "MACOSX_DEPLOYMENT_TARGET",
+            "CARGO",
+            "RUSTC",
+        ];
         let counts = |name: &OsString| {
             let name = name.to_string_lossy().to_uppercase();
-            name.starts_with("VELT_") || ["PATH", "HOME", "USERPROFILE"].contains(&name.as_str())
+            name.starts_with("VELT_") || COUNT.contains(&name.as_str())
         };
         let mut env: Vec<_> = std::env::vars_os().filter(|(n, _)| counts(n)).collect();
         env.sort();
@@ -85,16 +107,28 @@ fn compiler() -> &'static str {
     STARTED.get().map_or("", |s| &s.0)
 }
 
+/// Did the program change what this process's builds take from its surroundings?
+pub fn moved() -> bool {
+    (STARTED.get()).is_none_or(|(_, then)| *then != Surroundings::now())
+}
+
 /// Why this process hands no version of its program over, whatever the save; `None`: it does.
 pub fn refused() -> Option<&'static str> {
     if std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0") {
         return Some("it is off");
     }
-    match STARTED.get() {
-        Some((_, then)) if *then == Surroundings::now() => None,
-        Some(_) => Some("the program changed its directory or environment"),
-        None => Some("nothing is known of this process"),
+    moved().then_some("the program changed its directory or environment")
+}
+
+/// For tests: with this set, the versions the supervisor hands over are damaged.
+pub const DAMAGE_ENV: &str = "VELT_DEV_DAMAGE_HANDED";
+
+/// `program`, as the supervisor keeps it for the next process.
+pub fn kept(mut program: Vec<u8>) -> Arc<Vec<u8>> {
+    if let (Some(_), Some(last)) = (std::env::var_os(DAMAGE_ENV), program.last_mut()) {
+        *last ^= 1;
     }
+    Arc::new(program)
 }
 
 /// `program`, a version this process built, for the process that will run it.

@@ -211,7 +211,7 @@ impl Control {
             }
             Heard::Host(Report::Built(built)) => self.built(built),
             // (No program is handed over under `--control`.)
-            Heard::Host(Report::Changed(_)) => {}
+            Heard::Host(Report::Told(..)) => {}
             Heard::Reloaded(answer) => self.reloaded(answer),
             Heard::Linked(linked) => self.linked(linked),
         }

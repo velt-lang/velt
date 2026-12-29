@@ -7,6 +7,12 @@
 //! reload makes good itself (the layouts of async state, tables deep down, the places in texts; `Mode`).
 //! Here the code of each function that something reaches counts with all it uses, down to the last
 //! table, and its lines.
+//!
+//! Functions are all there is to compare: a program has no other list of what runs or is asked for. The
+//! initializers and the state of its modules are in a table that its entry's code names, what C calls is a
+//! function that is exported or that a static names (both count as reached), and a process static is a word
+//! that nobody but code reads. What nothing reaches of the rest (a layout, a static, a debugger's type)
+//! isn't read by anything.
 
 use std::hash::{Hash, Hasher};
 

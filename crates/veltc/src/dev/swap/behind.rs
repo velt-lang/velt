@@ -16,7 +16,7 @@ use velt_vir::vir::Program;
 
 use super::{cold_session, Carried, Report};
 use crate::dev::edits::{self, Snapshot};
-use crate::dev::handed::Handed;
+use crate::dev::handed::{self, Handed};
 use crate::dev::handover::ReadFile;
 use crate::driver::{self, BuildOptions, HookLibrary, Session};
 
@@ -32,6 +32,8 @@ pub struct Behind {
     c_inputs: Vec<String>,
     /// The program, until the check begins, which needs it by content only.
     program: Option<Program>,
+    /// The same by content, from then on.
+    running: Option<Whole>,
 }
 
 impl Behind {
@@ -58,15 +60,41 @@ impl Behind {
             c_libs,
             c_inputs,
             program: Some(program),
+            running: None,
         }
+    }
+
+    /// What was read of each file. One that is named twice counts as read where it once was.
+    fn known(&self) -> HashMap<&Path, Option<u64>> {
+        let mut known = HashMap::new();
+        for f in &self.files {
+            let read = known.entry(f.path.as_path()).or_insert(f.contents);
+            *read = read.or(f.contents);
+        }
+        known
+    }
+
+    /// Why another program in `sess` is no proof of a fault: a file it was built from is gone or holds
+    /// something else by now, or only one of the two builds has read it (of most of std none does), so that
+    /// whether it changed between them isn't known.
+    fn unsure(&self, sess: &Session) -> Option<String> {
+        if let Some(f) = self.files.iter().find(|f| !f.is_current()) {
+            return Some(format!("{} changed", f.path.display()));
+        }
+        let known = self.known();
+        let mut now = crate::dev::read_files(sess).into_iter();
+        let one = |f: &ReadFile| {
+            let was = known.get(f.path.as_path()).copied().flatten();
+            was.is_some() != f.contents.is_some()
+        };
+        let one = now.find(one)?;
+        Some(format!("{} may have changed", one.path.display()))
     }
 
     /// Why `sess` built other sources than this version was built from; `None`: what it read is what was read
     /// for that. A file that was saved after it was read is the next save's.
     fn superseded(&self, sess: &Session) -> Option<String> {
-        let known: HashMap<&Path, Option<u64>> = (self.files.iter())
-            .map(|f| (f.path.as_path(), f.contents))
-            .collect();
+        let known = self.known();
         for f in crate::dev::read_files(sess) {
             let path = f.path.display();
             match (known.get(f.path.as_path()), f.contents) {
@@ -99,6 +127,9 @@ pub(super) enum Ended {
     Superseded(String),
     /// A save that is to be built itself stopped it.
     Stopped,
+    /// The program changed its directory or environment, which are the compiler's here: what is built in
+    /// them now says nothing of it.
+    Elsewhere,
     /// The sources are those of the program that runs, and give another: a fault of the compiler's.
     Another(String),
 }
@@ -138,9 +169,7 @@ pub(super) fn check(
     behind: &mut Behind,
     (judge, waiting): (&Judge, &velt_sema::Waiting),
 ) -> Ended {
-    let Some(running) = behind.program.take().map(|p| Whole::of(&p)) else {
-        return Ended::Another("it was checked before".into());
-    };
+    behind.running = behind.program.take().map(|p| Whole::of(&p));
     let texts = |p: &PathBuf| Some((p.clone(), std::fs::read_to_string(p).ok()?));
     let texts: Vec<_> = behind.own.iter().filter_map(texts).collect();
     let was = Snapshot::of(texts.iter().map(|(p, t)| (Path::new(p), t.as_str())));
@@ -151,6 +180,12 @@ pub(super) fn check(
         *judge.lock().unwrap_or_else(|e| e.into_inner()) = None;
         velt_common::stop::ask(false);
         return Ended::Stopped;
+    }
+    // The program runs meanwhile: asked again once the sources are built.
+    if handed::moved() {
+        *judge.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        velt_common::stop::ask(false);
+        return Ended::Elsewhere;
     }
     let counted = carried.seed.clone().unwrap_or_default();
     let mut sess = cold_session(flags, &counted, &carried.closures);
@@ -165,37 +200,55 @@ pub(super) fn check(
     *judge.lock().unwrap_or_else(|e| e.into_inner()) = None;
     velt_common::stop::ask(false);
     let built = match built {
-        Ok(built) => built,
         Err(panic) if panic.is::<velt_common::stop::Stopped>() => return Ended::Stopped,
+        _ if handed::moved() => return Ended::Elsewhere,
+        Ok(built) => built,
         Err(_) => return Ended::Another("the compiler had an internal error".into()),
     };
     if let Some(why) = behind.superseded(&sess) {
         return Ended::Superseded(why);
     }
-    let program = match built {
-        Ok(program) => program,
-        Err(_) => return Ended::Another("its sources don't build".into()),
-    };
+    match same(session, opts, carried, behind, (&mut sess, built.ok())) {
+        Ok(()) => Ended::Same,
+        Err(why) => match behind.unsure(&sess) {
+            Some(changed) => Ended::Superseded(changed),
+            None => Ended::Another(why),
+        },
+    }
+}
+
+/// Is `program`, what `sess` built of the sources of the version `behind` tells of, that version? Then the next
+/// save goes on from it. `Err`: in what it is another.
+fn same(
+    session: &mut DevSession,
+    opts: &BuildOptions,
+    carried: &mut Carried,
+    behind: &mut Behind,
+    (sess, program): (&mut Session, Option<Program>),
+) -> Result<(), String> {
+    let program = program.ok_or("its sources don't build")?;
+    let running = behind.running.take().ok_or("it was checked before")?;
     if std::env::var_os(BEHIND_AFTER_ENV)
         .is_some_and(|f| std::fs::read(f).is_ok_and(|t| t == b"another"))
     {
-        return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
+        return Err(format!("asked for by {BEHIND_AFTER_ENV}"));
     }
+    let counted = carried.seed.clone().unwrap_or_default();
     let next = sess.counted_seed.take();
     let closures = sess.closures.take();
     if !next.as_ref().is_some_and(|next| next.counts_as(&counted)) {
-        return Ended::Another("other types are counted".into());
+        return Err("other types are counted".into());
     }
     // By number: how many each function has had before matters to the closures of a process, which this one
     // started without.
     let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
-        return Ended::Another("its closures have other numbers".into());
+        return Err("its closures have other numbers".into());
     };
     if driver::library_checked() != behind.library {
-        return Ended::Another("std's hooks are elsewhere".into());
+        return Err("std's hooks are elsewhere".into());
     }
     if sess.c_libs != behind.c_libs {
-        return Ended::Another("it names other C libraries".into());
+        return Err("it names other C libraries".into());
     }
     if let Err(unlike) = session.is_running(&program, &running) {
         let some = unlike[..unlike.len().min(5)].join(", ");
@@ -203,10 +256,10 @@ pub(super) fn check(
             0..=5 => String::new(),
             n => format!(" and {} more", n - 5),
         };
-        return Ended::Another(format!("other code in {some}{more}"));
+        return Err(format!("other code in {some}{more}"));
     }
-    let own = Snapshot::of_build(&sess, &opts.input);
-    carried.takes_cold(&mut sess, &own);
+    let own = Snapshot::of_build(sess, &opts.input);
+    carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
     carried.seed = next;
@@ -214,7 +267,7 @@ pub(super) fn check(
     if carried.kept_lowering.is_some() {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
     }
-    Ended::Same
+    Ok(())
 }
 
 /// For tests: the check of a version that was handed over is done once the file this names is there; where

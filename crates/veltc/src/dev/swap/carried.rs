@@ -8,11 +8,9 @@ use super::ahead::{Ahead, Changed};
 use super::behind::{Behind, Ended};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
+use crate::dev::told::Told;
 use crate::dev::{edits, handed};
 use crate::driver::{self, Session};
-
-/// What is said of a version that was handed over and isn't what its sources give, always.
-const UNLIKE_HANDED: &str = "is not the cold one of its sources";
 
 /// What a reload takes from the running version, and leaves for the next one.
 pub struct Carried {
@@ -64,6 +62,12 @@ pub struct Carried {
     pub unlike: bool,
     /// The version the last save restarts into, for the process that will run it.
     pub handed: Option<Vec<u8>>,
+}
+
+/// Tells the supervisor what the check found; is there one that heard it?
+fn tell(told: &Told) -> bool {
+    let socket = std::env::var_os(crate::dev::SOCKET_ENV);
+    socket.is_some_and(|s| crate::dev::handover::report_told(&s, told).is_ok())
 }
 
 impl Carried {
@@ -141,20 +145,25 @@ impl Carried {
             Ended::Stopped => say(format_args!(
                 "velt dev: the check of the version handed over stopped for a save"
             )),
+            Ended::Elsewhere => say(format_args!(
+                "velt dev: the version handed over can't be checked: the program changed its directory or environment"
+            )),
             Ended::Superseded(why) => {
                 say(format_args!(
                     "velt dev: since the version handed over, {why}"
                 ));
                 // The watcher may have seen that save before this process was there to be told.
-                if let (false, Some(socket)) = (waiting, std::env::var_os(crate::dev::SOCKET_ENV)) {
-                    let _ = crate::dev::handover::report_changed(&socket);
+                if !waiting {
+                    tell(&Told::Changed);
                 }
             }
             Ended::Another(why) => {
                 self.unlike = true;
-                crate::style::error(&format!(
-                    "velt dev: the version that runs {UNLIKE_HANDED}: {why}; the next save is built anew"
-                ));
+                // The supervisor starts it again from a build, and says so.
+                let line = format!("velt dev: {}", crate::dev::told::unlike(&why));
+                if !tell(&Told::Unlike(why)) {
+                    crate::style::error(&line);
+                }
             }
         }
     }

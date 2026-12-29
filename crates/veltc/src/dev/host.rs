@@ -193,7 +193,8 @@ fn run_handed(
     let start = Instant::now();
     let mut run = || {
         let version = handed::take(socket)?;
-        super::native::load_c_libraries(opts, &version.c_libs)?;
+        // Its constants are those of the headers as they were: the libraries are of the same ones.
+        super::native::load_c_libraries_if(opts, &version.c_libs, || version.holds())?;
         let taken = start.elapsed();
         let loaded = super::calls_out::load(session, &version.program, &mut vec![])?;
         if verbose {

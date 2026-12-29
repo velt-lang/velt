@@ -318,21 +318,32 @@ the time of the code alone, not of the front end.
   itself, and `-v` says why.
 - **No file.** The bytes go through the dev channel, and the supervisor gives them only to the process it
   started for them. It keeps them until the next save, so a version that ends in a panic starts again
-  from them too.
+  from them too. An answer that carries a version says so at the end of its line, in blanks: `velt` may be
+  replaced while `velt dev` runs, and one that knows of no such version reads and writes a plain restart.
 - **The check behind it** (`dev/swap/behind.rs`). The new host has nothing a reload builds on, so it builds the
   sources once more, cold, while the program runs. That keeps a check as every cold build does. Before
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
   its lines, the counted types, the closures' numbers and the
-  hook library. The *same*: the next save goes on from it. *Other sources* were read: a file was saved
-  meanwhile, and the host tells the supervisor, in case its watcher was not there yet. *Another program of
-  the same sources* is a fault of the compiler's: it is always said, the next save is built cold, and
-  nothing is handed over any more.
+  hook library. It ends in one of five ways:
+  - the *same*: the next save goes on from it;
+  - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
+    watcher was not there yet, which builds them once until the next save. A program that isn't the same
+    counts as this too where one of its files is gone or holds something else by then, or was read by only one of
+    the two builds (std's mostly are by none), so that nobody knows whether it changed;
+  - *stopped* by a save;
+  - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
+    ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
+    `-v` says so, and the next save is built;
+  - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
+    supervisor drops it, starts the program again from a build and says so, always; from then on this
+    `velt dev` hands nothing over.
 - **A save meanwhile.** One that changes only bodies waits for the check, once that has read the sources: the
   rest of it is never longer than another. Any other stops it (`velt_common::stop`, asked between two
   functions) and is built at once; nothing of a stopped check is kept.
 - **C code**: the names of the libraries go along, and the new host loads them itself before it takes over, as one
-  that builds does. The headers constants come from are among the sources.
+  that builds does. Once they are built and before any is loaded it asks whether the headers that the
+  program's constants come from, and what its generators read, are as they were: if not, it builds.
 - **Not handed over**: a program that changed its directory or the variables the compiler
   reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
 

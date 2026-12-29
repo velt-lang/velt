@@ -20,6 +20,7 @@
 //! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
 //!   has for this very process ([`program`], `dev/handed.rs`); 0: none.
 //! - **Changed** (JIT host): `changed\n`: the sources aren't those of the program it was handed any more.
+//! - **Unlike** (JIT host): `unlike <why>\n`: that program isn't what its sources give.
 //! - **Read** (JIT host under `velt dev --control`): `read\n`, once it has read every file of its build.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
 //!   sends `reload` there, with the files that changed, for every later version ([`reload`]). An answer
@@ -32,6 +33,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 #[cfg(test)]
 use std::net::TcpListener;
 use std::path::PathBuf;
+
+use super::told::Told;
 
 pub mod program;
 pub mod reload;
@@ -114,8 +117,8 @@ pub enum Request {
     Read,
     /// `program`: the version this process is to run ([`program::send`]).
     Program,
-    /// `changed`: a file isn't what the program this process was handed was built from.
-    Changed,
+    /// `changed` or `unlike <why>`: what the check of the program this process was handed found.
+    Told(Told),
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
 }
@@ -129,12 +132,15 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
     if let Some(addr) = first.strip_prefix("listen ") {
         return Ok(Request::Listen(addr.to_string()));
     }
+    if let Some(why) = first.strip_prefix("unlike ") {
+        return Ok(Request::Told(Told::Unlike(why.to_string())));
+    }
     let ok = match first {
         "built ok" => true,
         "built failed" => false,
         "read" => return Ok(Request::Read),
         "program" => return Ok(Request::Program),
-        "changed" => return Ok(Request::Changed),
+        "changed" => return Ok(Request::Told(Told::Changed)),
         "watch-stop" => return Ok(Request::WatchStop),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
@@ -200,9 +206,13 @@ pub fn report_read(socket: &OsStr) -> io::Result<()> {
     (&connect(socket)?).write_all(b"read\n")
 }
 
-/// Host side: the sources are other ones than those of the program this process was handed.
-pub fn report_changed(socket: &OsStr) -> io::Result<()> {
-    (&connect(socket)?).write_all(b"changed\n")
+/// Host side: what the check of the program this process was handed found.
+pub fn report_told(socket: &OsStr, told: &Told) -> io::Result<()> {
+    let line = match told {
+        Told::Changed => "changed\n".into(),
+        Told::Unlike(why) => format!("unlike {}\n", why.replace(['\n', '\r'], " ")),
+    };
+    (&connect(socket)?).write_all(line.as_bytes())
 }
 
 /// Host side: report a build to the supervisor at `socket`, one that `failed` with its diagnostics.

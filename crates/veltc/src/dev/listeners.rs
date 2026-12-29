@@ -11,6 +11,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use crate::dev::handover::{self, Request, Server, Stream};
+use crate::dev::told::Told;
 
 /// A JIT host's build report; after a good build, `stream` is where to send `go`.
 pub struct Built {
@@ -32,8 +33,8 @@ pub enum Report {
     Built(Built),
     /// The host with this process id has read every file of its build.
     Read(Option<u32>),
-    /// The sources are other ones than those of the program the host with this process id was handed.
-    Changed(Option<u32>),
+    /// What the host with this process id found of the program it was handed.
+    Told(Option<u32>, Told),
 }
 
 /// The version a host is to run, and its process id: nobody else is given it.
@@ -176,9 +177,9 @@ fn serve(stream: Stream, state: &State) {
             let program = offered.as_ref().map(|o| &o.program[..]);
             let _ = handover::program::send(&stream, program);
         }
-        Ok(Request::Changed) => {
+        Ok(Request::Told(told)) => {
             if let Ok(pid) = sender(&stream) {
-                (state.reports)(Report::Changed(pid));
+                (state.reports)(Report::Told(pid, told));
             }
         }
         Ok(Request::Read) => {

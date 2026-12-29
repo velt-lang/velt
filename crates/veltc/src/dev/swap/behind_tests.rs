@@ -46,9 +46,19 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
 
 /// Runs a version handed over (its `main` is not called) and checks it once `meanwhile` is done.
 fn checked(change: impl FnOnce(&mut Program), meanwhile: impl FnOnce(&Path)) -> (Ended, Carried) {
+    checked_with(change, |_| (), meanwhile)
+}
+
+/// [`checked`], after `told` changed what goes with the version.
+fn checked_with(
+    change: impl FnOnce(&mut Program),
+    told: impl FnOnce(&mut Handed),
+    meanwhile: impl FnOnce(&Path),
+) -> (Ended, Carried) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
-    let (opts, handed) = handed(dir.path(), change);
+    let (opts, mut handed) = handed(dir.path(), change);
+    told(&mut handed);
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&handed.program).expect("load");
     let mut behind = Behind::of(handed);
@@ -161,6 +171,37 @@ fn a_program_whose_lines_moved_is_not_the_one_that_runs() {
     let (_, moved) = handed(dir.path(), |_| ());
     let unlike = session.is_running(&moved.program, &whole).unwrap_err();
     assert!(unlike.iter().any(|f| f.contains("broken")), "{unlike:?}");
+}
+
+/// A file that the build before hadn't read: whether it is the same one isn't known, so nobody is told of a
+/// fault. A program that is the same is taken all the same.
+#[test]
+fn a_file_nobody_had_read_is_no_proof_of_a_fault() {
+    let unread = |h: &mut Handed| {
+        let main = h.files.iter_mut().find(|f| f.path.ends_with("main.velt"));
+        main.expect("it is read").contents = None;
+    };
+    let (ended, _) = checked_with(turned, unread, |_| ());
+    match &ended {
+        Ended::Superseded(why) => assert!(why.contains("main.velt"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let (ended, _) = checked_with(|_| (), unread, |_| ());
+    assert_eq!(ended, Ended::Same);
+}
+
+/// A file of the program that is gone, or was, by the time the check reads: its sources don't build, and that is
+/// nobody's fault but the save's.
+#[test]
+fn a_file_that_is_gone_is_a_save() {
+    let (ended, _) = checked(
+        |_| (),
+        |dir| std::fs::remove_file(dir.join("main.velt")).unwrap(),
+    );
+    match &ended {
+        Ended::Superseded(why) => assert!(why.contains("main.velt"), "{why}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

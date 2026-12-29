@@ -7,6 +7,8 @@ const RUNS: &str = "velt dev: runs the version handed over";
 const CHECKED: &str = "velt dev: the version handed over is checked";
 /// (Said for the tests alone.)
 const WAITS: &str = "velt dev: the check of the version handed over waits";
+const UNLIKE: &str =
+    "the running version did not match its sources (a fault in velt: please report it, with `";
 const RESTARTED: &str = "velt dev: restarted (";
 
 /// A program that says `text` as it starts, then what `part` gives, again and again.
@@ -63,10 +65,7 @@ impl Case {
     /// Nothing was found wrong with a version that was handed over.
     fn was_right(&self) {
         let said = self.dev.stderr_since(Mark::default());
-        assert!(
-            !said.iter().any(|l| l.contains("is not the cold one")),
-            "{said:?}"
-        );
+        assert!(!said.iter().any(|l| l.contains(UNLIKE)), "{said:?}");
     }
 }
 
@@ -255,10 +254,10 @@ fn a_version_that_panics_at_its_start_is_started_again_as_it_was() {
     case.was_right();
 }
 
-/// A version that isn't what its sources give, which no program should have: it is said once, also without
-/// `-v`; the next save is built cold, and the next restart is one that builds.
+/// A version that isn't what its sources give, which no program should have: it is said, also without `-v`, and
+/// the program starts again from a build at once. Nothing is handed over any more.
 #[test]
-fn a_version_that_is_another_program_is_said_and_not_built_on() {
+fn a_version_that_is_another_program_is_said_and_replaced() {
     let gate = TestDir::new();
     let gate = gate.path().join("go");
     std::fs::write(&gate, "another").unwrap();
@@ -267,25 +266,126 @@ fn a_version_that_is_another_program_is_said_and_not_built_on() {
     for args in [&[][..], &["-v"]] {
         let case = Case::start_with(&program("", "one", ""), args, &env);
         let mark = case.save("main.velt", &program("", "two", ""));
+        case.says(mark, UNLIKE);
+        case.says(mark, "); started again from a build in ");
+        let starts = |mark| {
+            let printed = case.dev.stdout_since(mark);
+            printed.iter().filter(|l| *l == "two").count()
+        };
+        assert_eq!(starts(mark), 2);
+        let own = program("", "two", "").replace("own1", "own2");
+        let next = case.save("main.velt", &own);
+        case.prints(next, "own2 part1");
+        assert_eq!(starts(next), 0, "it is swapped in");
+        let next = case.save("main.velt", &own.replace("two", "three"));
+        case.prints(next, "three");
+        case.prints(next, "own2 part1");
+        case.says(next, RESTARTED);
+        let said = case.dev.stderr_since(mark);
+        assert_eq!(case.said(mark, UNLIKE), 1, "{said:?}");
+        let runs = usize::from(!args.is_empty());
+        assert_eq!(case.said(mark, RUNS), runs, "{said:?}");
+    }
+}
+
+/// Such a version that ends in a panic, before the check is through or after: what starts then is built.
+#[test]
+fn a_version_that_is_another_program_and_panics_is_built() {
+    let dir = TestDir::new();
+    let (gate, ends) = (dir.path().join("go"), dir.path().join("ends"));
+    let env = [("VELT_DEV_BEHIND_AFTER", gate.to_str().unwrap())];
+    let case = Case::start(&program("", "one", ""), &env);
+    let panics = program(
+        "",
+        "two",
+        &format!(
+            "  while (!existsSync(\"{}\")) await sleep(5);\n  console.log(\"ends\");\n  process.exit(101);\n",
+            ends.display().to_string().replace('\\', "/")
+        ),
+    );
+    let panics = format!("import {{ existsSync }} from \"velt/fs\";\n{panics}");
+    let mark = case.save("main.velt", &panics);
+    case.says(mark, WAITS);
+    std::fs::write(&gate, "another").unwrap();
+    case.says(mark, UNLIKE);
+    std::fs::write(&ends, "").unwrap();
+    case.says(mark, "restarting in 2 s");
+    let said = case.dev.stderr_since(mark);
+    assert_eq!(case.said(mark, RUNS), 1, "{said:?}");
+    assert_eq!(case.said(mark, UNLIKE), 1, "{said:?}");
+}
+
+/// An edit of a generator alone starts nothing. The next restart runs what it writes now, not what the last
+/// process has of it.
+#[test]
+fn a_generator_that_changed_since_writes_again() {
+    let dir = TestDir::new();
+    let gen = |says: &str| {
+        format!("import {{ InstanceRequest, Output }} from \"velt/generate\";\nexport function made(req: InstanceRequest, out: Output): void {{ out.line(\"return \\\"{says}\\\";\"); }}\n")
+    };
+    save(&dir.path().join("gen.velt"), gen("first"));
+    let main = |text: &str| {
+        format!("declare generated(\"./gen\") function made<T>(): string;\nasync function main() {{\n  console.log(\"{text}\", made<number>());\n  await sleep(1000000000);\n}}\n")
+    };
+    save(&dir.path().join("main.velt"), main("one"));
+    let case = Case {
+        dev: Dev::start_with_env(dir.path(), &["-v"], &[]),
+        dir,
+    };
+    case.says(Mark::default(), "velt dev: started");
+    case.prints(Mark::default(), "one first");
+    let mark = case.save("main.velt", &main("two"));
+    case.prints(mark, "two first");
+    case.says(mark, CHECKED);
+    assert_eq!(case.said(mark, RUNS), 1);
+    save(&case.dir.path().join("gen.velt"), gen("second"));
+    let mark = case.save("main.velt", &main("three"));
+    case.prints(mark, "three second");
+    case.says(mark, RESTARTED);
+    case.was_right();
+}
+
+/// A program that changes the directory or the environment that the compiler in its process reads, while its
+/// version is checked: what is built there says nothing of it, so nobody is told of a fault.
+#[test]
+fn a_program_that_changes_its_surroundings_is_not_judged_by_them() {
+    for moves in ["setEnv(\"VELT_TOLD\", \"1\")", "chdir(\"data\")"] {
+        let dir = TestDir::new();
+        let (gate, now) = (dir.path().join("go"), dir.path().join("now"));
+        let env = [("VELT_DEV_BEHIND_AFTER", gate.to_str().unwrap())];
+        let case = Case::start(&program("", "one", ""), &env);
+        std::fs::create_dir(case.dir.path().join("data")).unwrap();
+        let waits = format!(
+            "  while (!existsSync(\"{}\")) await sleep(5);\n",
+            now.display().to_string().replace('\\', "/")
+        );
+        let moved = program(
+            "",
+            "two",
+            &format!("{waits}  {moves};\n  console.log(\"moved\");\n"),
+        );
+        let called = moves.split_once('(').unwrap().0;
+        let moved = format!(
+            "import {{ existsSync }} from \"velt/fs\";\nimport {{ {called} }} from \"velt/process\";\n{moved}"
+        );
+        let mark = case.save("main.velt", &moved);
+        case.says(mark, WAITS);
+        std::fs::write(&now, "").unwrap();
+        case.prints(mark, "moved");
+        // (What it finds then would be a fault.)
+        std::fs::write(&gate, "another").unwrap();
         case.says(
             mark,
-            "error: velt dev: the version that runs is not the cold one of its sources",
+            "velt dev: the version handed over can't be checked: the program changed its directory or environment",
         );
-        let own = program("", "two", "").replace("own1", "own2");
-        let mark = case.save("main.velt", &own);
-        case.prints(mark, "own2 part1");
-        let mark = case.save("main.velt", &own.replace("two", "three"));
-        case.prints(mark, "three");
-        case.prints(mark, "own2 part1");
-        case.says(mark, RESTARTED);
-        assert_eq!(case.said(mark, "not the cold one"), 0);
-        if !args.is_empty() {
-            assert_eq!(
-                case.said(mark, RUNS),
-                0,
-                "{:?}",
-                case.dev.stderr_since(mark)
-            );
+        assert_eq!(case.said(mark, UNLIKE), 0);
+        assert_eq!(case.said(mark, "error"), 0);
+        // (After another directory no save is built, with nothing handed over either: #7938.)
+        if called == "setEnv" {
+            let next = case.save("part.velt", &part("part2"));
+            case.prints(next, "own1 part2");
+            let printed = case.dev.stdout_since(next);
+            assert!(!printed.iter().any(|l| l == "two"), "it is swapped in");
         }
     }
 }
