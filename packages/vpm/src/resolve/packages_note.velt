@@ -1,0 +1,41 @@
+// vpm (internal): the packages of a repository, for the error of a git dependency that names none of them.
+
+import { escaped } from "registry-core";
+import { relative } from "../files/paths";
+import { GitSpec } from "../git/git_spec";
+import { manifestAt } from "../manifest/manifest_at";
+import { packageDirs, VELT_PACKAGE } from "../workspace/package_dirs";
+
+/** How many directories are looked through, and how many packages a message names. */
+const MAX_LISTED: i32 = 2000;
+const MAX_SHOWN: i64 = 20;
+
+/**
+ * What an error adds when the repository `spec`, checked out whole in `root`, has Velt packages in
+ * directories: the one called `name`, or where each is.
+ */
+export function packagesNote(spec: GitSpec, root: string, name: string): string {
+  if (spec.subdir != null) {
+    return "";
+  }
+  const shown: string[] = [];
+  const dirs = packageDirs(root, ["**"], VELT_PACKAGE, MAX_LISTED).dirs;
+  for (const dir of dirs) {
+    const path = escaped(relative(dir, root));
+    let own = "";
+    try {
+      own = manifestAt(dir).name;
+    } catch (e) {
+      // Named by its directory alone.
+    }
+    if (own == name) {
+      return `; \`${name}\` is in \`${path}\`: add \`path: "${path}"\``;
+    }
+    shown.push(own == "" ? path : `${path} (${own})`);
+  }
+  if (shown.length == 0) {
+    return "";
+  }
+  const more = shown.length > MAX_SHOWN ? `, and ${shown.length - MAX_SHOWN} more` : "";
+  return `; its packages are ${shown.slice(0, MAX_SHOWN).join(", ")}${more}: name one with \`path\``;
+}

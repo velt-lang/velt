@@ -156,6 +156,7 @@ async function finish(
   }
   const native = job.checkNative(dirs);
   const notes = [
+    ...resolution.notes,
     ...resolution.unused.map(
       (
         name: string,
