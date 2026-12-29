@@ -114,16 +114,15 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     if found.is_empty() {
         return out;
     }
-    let parents = super::super::cells::enclosing_fns(cx);
+    let mut makers = Makers::default();
     // A rest entry runs on its closure's environment, and is made nowhere itself: it follows its
     // closure (`sync_hidden_entries`).
-    found.retain(|(d, ..)| parents.contains_key(d));
-    let threaded = crate::moves::async_captured(cx);
+    found.retain(|(d, ..)| makers.of(cx, *d).is_some());
     for (d, l, t) in found {
         // Runs on several threads have their own copies of it, wherever on the way in it is
         // captured by them.
         let (mut at, mut outer, mut one) = (d, l, super::super::cells::boxable_local(cx, d, l));
-        while let Some(&p) = parents.get(&at) {
+        while let Some((p, threaded)) = makers.of(cx, at) {
             let Some(Def::Fn(f)) = &cx.defs[at.0 as usize] else {
                 break;
             };
@@ -131,7 +130,7 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
                 break;
             };
             (at, outer) = (p, c.outer);
-            one &= !threaded.contains(&(at, outer));
+            one &= !threaded.contains(&outer);
         }
         if one {
             let to = match is_class(cx, t) && !closure_reassigns(cx, d, l, 0) {
@@ -142,6 +141,37 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
         }
     }
     out
+}
+
+/// The functions that make closures, each read once, when one of its closures is asked about.
+#[derive(Default)]
+struct Makers(FxHashMap<DefId, Maker>);
+
+/// The closures a function makes, and which of its variables one that runs on another thread captures
+/// (`moves::async_captured_in`).
+struct Maker {
+    closures: FxHashSet<DefId>,
+    threaded: FxHashSet<LocalId>,
+}
+
+impl Makers {
+    /// The function whose body makes closure `d`, with its variables other threads have copies of.
+    fn of(&mut self, cx: &Ctx, d: DefId) -> Option<(DefId, &FxHashSet<LocalId>)> {
+        let p = *cx.kept_fns.parents.get(&d)?;
+        let maker = self.0.entry(p).or_insert_with(|| {
+            let mut closures = FxHashSet::default();
+            if let Some(Def::Fn(f)) = &cx.defs[p.0 as usize] {
+                visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                    if let E::Closure(c) = e.kind {
+                        closures.insert(c);
+                    }
+                });
+            }
+            let threaded = crate::moves::async_captured_in(cx, closures.iter().copied());
+            Maker { closures, threaded }
+        });
+        (maker.closures.contains(&d)).then_some((p, &maker.threaded))
+    }
 }
 
 /// Is a value of type `t` a class instance?

@@ -415,12 +415,22 @@ pub(crate) fn async_captured(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
                 closures.push(c);
             }
         });
-        for c in closures {
-            if let Some(Def::Fn(cf)) = &cx.defs[c.0 as usize] {
-                if cf.is_async && !cf.is_generator && !cf.shares_captures {
-                    let d = DefId(i as u32);
-                    out.extend(cf.captures.iter().map(|cap| (d, cap.outer)));
-                }
+        let captured = async_captured_in(cx, closures.into_iter());
+        out.extend(captured.into_iter().map(|l| (DefId(i as u32), l)));
+    }
+    out
+}
+
+/// Of the function that makes `closures`, the variables an async one of them captures.
+pub(crate) fn async_captured_in(
+    cx: &Ctx,
+    closures: impl Iterator<Item = DefId>,
+) -> FxHashSet<LocalId> {
+    let mut out = FxHashSet::default();
+    for c in closures {
+        if let Some(Def::Fn(cf)) = &cx.defs[c.0 as usize] {
+            if cf.is_async && !cf.is_generator && !cf.shares_captures {
+                out.extend(cf.captures.iter().map(|cap| cap.outer));
             }
         }
     }

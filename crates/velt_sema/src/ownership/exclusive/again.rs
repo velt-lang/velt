@@ -22,6 +22,7 @@ use super::stores::Stores;
 use super::{captures_two, check_fns, let_borrow, overlap, reentrant, runs_code, stores, Tables};
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef};
+use crate::kept_rules::checks;
 use crate::units::codec::content_of;
 
 /// What a table said of some functions: `None` where it had none.
@@ -116,9 +117,13 @@ impl Kept {
             .collect();
         cx.hooked_classes = self.hooked_classes.clone();
         let mut tables = self.tables.borrow_mut();
+        // A closure no body makes any more is other, above nothing, and still a definition: the whole
+        // check counts it with the program's.
         let gone: FxHashSet<DefId> = other.iter().chain(above).copied().collect();
+        let mut again: Vec<DefId> = gone.iter().copied().collect();
+        again.sort_unstable();
         let was = crate::timings::pass("kept: tables again", || {
-            solved(cx, &mut tables, above, &gone)
+            solved(cx, &mut tables, &again, &gone)
         });
         let mut done = match was {
             Ok((stores, value_params)) => {
@@ -162,9 +167,10 @@ impl Kept {
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         // A body it changed is put back only over the one it was made of: one that isn't in reach is no
         // other, so it is as it was when the kept check came here.
-        debug_assert!(
-            (self.changed.iter().filter(|(d, _)| !is_reached.contains(d)))
-                .all(|(d, (was, _))| content_of(&cx.defs[d.0 as usize]) == *was),
+        assert!(
+            !checks()
+                || (self.changed.iter().filter(|(d, _)| !is_reached.contains(d)))
+                    .all(|(d, (was, _))| content_of(&cx.defs[d.0 as usize]) == *was),
             "ICE: a body `check_exclusive` changes is other, and not in reach"
         );
         let again = crate::timings::pass("kept: captures again", || {
@@ -183,17 +189,19 @@ impl Kept {
         {
             return Err("other places that code not known where it runs may write");
         }
-        if cfg!(debug_assertions) {
+        if checks() {
             compare(cx, tables);
         }
         let two = self.two || captures_two(cx, reach);
-        check_fns(cx, reach, tables, two);
+        crate::timings::pass("kept: exclusive asked again", || {
+            check_fns(cx, reach, tables, two);
+        });
         Ok(())
     }
 }
 
-/// Makes `tables` those of the program as it is now: the answers of the functions `above`, `gone`
-/// with those that are no more, by those of all others. What they said of them before.
+/// Makes `tables` those of the program as it is now: the answers of the functions `above` (`gone` as a
+/// set), by those of all others. What they said of them before.
 /// `Err`, and `tables` as they were: they have to be made over the whole program, and why.
 #[allow(clippy::type_complexity)]
 fn solved(
@@ -232,16 +240,16 @@ fn solved(
 fn compare(cx: &Ctx, tables: &Tables) {
     let mut twin = cx.clone();
     let whole = Tables::found(&mut twin);
+    let differs = (tables.stores.differs(&whole.stores))
+        .or_else(|| tables.value_params.differs(&whole.value_params));
+    if let Some(what) = differs {
+        panic!("ICE: made again above an edit alone, {what}");
+    }
     let same = [
-        ("a function replaces", tables.stores.same(&whole.stores)),
         ("runs code", cx.runs_code == twin.runs_code),
         (
             "reaches one that writes",
             cx.reaches_writes == twin.reaches_writes,
-        ),
-        (
-            "a function value may be given",
-            tables.value_params.same_for_all(&whole.value_params),
         ),
         ("may be replaced", tables.replaced == whole.replaced),
         ("may be written", tables.written == whole.written),

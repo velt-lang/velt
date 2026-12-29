@@ -97,9 +97,9 @@ impl ValueParams {
     }
 }
 
-/// Is `name` a closure's, which no call asks for?
+/// Is `name` a closure's, or of one a reload took out (`crate::kept`), which no call asks for?
 fn is_closure(name: &str) -> bool {
-    name.contains("{closure#")
+    name.starts_with("{closure#") || name.starts_with("{taken out#")
 }
 
 /// What a call needs of the program, which the checker and lowering hold differently.
@@ -287,7 +287,7 @@ pub(crate) struct Taken {
 
 impl ValueParams {
     /// Makes these the answers of the program in which the functions `fns` are other or reach one that
-    /// is (`gone`: with those that are no more), and every other function is what it was and names none
+    /// is (`gone`: the same as a set, and any that is no more), and every other function is what it was and names none
     /// of `fns`; and what they were. `None`, and nothing of these another: where a function outside
     /// `fns` may be answered otherwise too.
     pub(crate) fn solve_again<'a>(
@@ -392,18 +392,34 @@ impl ValueParams {
         put_back(&mut self.parts, was.parts);
     }
 
-    /// The same answers as `whole`, but for constructors nobody calls any more, and by name for
-    /// methods alone.
-    pub(crate) fn same_for_all(&self, whole: &ValueParams) -> bool {
-        let methods = |v: &ValueParams| {
-            let all = v.methods.iter().filter(|(n, _)| !is_closure(n));
-            all.map(|(n, bits)| (n.clone(), *bits))
-                .collect::<FxHashMap<_, _>>()
-        };
-        self.bits == whole.bits
-            && self.params == whole.params
-            && methods(self) == methods(whole)
-            && (whole.ctors.iter()).all(|(class, ctor)| self.ctors.get(class) == Some(ctor))
+    /// Where these answers aren't those of `whole`, but for constructors nobody calls any more, and by
+    /// name for methods alone.
+    pub(crate) fn differs(&self, whole: &ValueParams) -> Option<String> {
+        fn other<
+            K: Clone + Eq + std::hash::Hash + std::fmt::Debug,
+            V: PartialEq + std::fmt::Debug,
+        >(
+            what: &str,
+            (is, whole): (&FxHashMap<K, V>, &FxHashMap<K, V>),
+            leave: impl Fn(&K) -> bool,
+        ) -> Option<String> {
+            let k =
+                (is.keys().chain(whole.keys())).find(|k| !leave(k) && is.get(k) != whole.get(k))?;
+            let (is, whole) = (is.get(k), whole.get(k));
+            Some(format!(
+                "{k:?} {what} {is:?}, by the whole program {whole:?}"
+            ))
+        }
+        let gone = |class: &DefId| !whole.ctors.contains_key(class);
+        other("gives a function value", (&self.bits, &whole.bits), |_| {
+            false
+        })
+        .or_else(|| other("has params", (&self.params, &whole.params), |_| false))
+        .or_else(|| {
+            let methods = (&self.methods, &whole.methods);
+            other("gives a function value", methods, |n| is_closure(n))
+        })
+        .or_else(|| other("is made by", (&self.ctors, &whole.ctors), gone))
     }
 }
 

@@ -259,18 +259,35 @@ impl Stores {
         }
     }
 
-    /// The same answers, in whatever order a function's paths are.
-    pub(super) fn same(&self, o: &Stores) -> bool {
-        let sorted = |s: &Stores| {
-            let mut all: Vec<(DefId, Vec<Path>)> =
-                (s.of.iter()).map(|(d, p)| (*d, p.clone())).collect();
-            all.iter_mut().for_each(|(_, p)| p.sort_unstable());
-            all.sort_unstable();
-            all
+    /// Where these answers aren't `o`'s; a function's paths may be in another order.
+    pub(super) fn differs(&self, o: &Stores) -> Option<String> {
+        let sorted = |s: &Stores, d: &DefId| {
+            s.of.get(d).map(|p| {
+                let mut p = p.clone();
+                p.sort_unstable();
+                p
+            })
         };
-        (&self.values, &self.passed, &self.generated, &self.virtuals)
-            == (&o.values, &o.passed, &o.generated, &o.virtuals)
-            && sorted(self) == sorted(o)
+        let of = (self.of.keys().chain(o.of.keys())).find(|d| sorted(self, d) != sorted(o, d));
+        if let Some(d) = of {
+            let (is, whole) = (sorted(self, d), sorted(o, d));
+            return Some(format!(
+                "{d:?} replaces {is:?}, by the whole program {whole:?}"
+            ));
+        }
+        let other = |of: &[DefId], whole: &[DefId]| {
+            let not_in = |x: &[DefId], y: &[DefId]| x.iter().find(|d| !y.contains(d)).copied();
+            not_in(of, whole).or(not_in(whole, of))
+        };
+        if let Some(d) = other(&self.values, &o.values) {
+            return Some(format!("{d:?} is a function value in one of them"));
+        }
+        let listed = |s: &Stores| s.passed.iter().copied().collect::<Vec<_>>();
+        if let Some(d) = other(&listed(self), &listed(o)) {
+            return Some(format!("{d:?} is only passed on in one of them"));
+        }
+        (self.generated != o.generated || self.virtuals != o.virtuals)
+            .then(|| "what a generated function or a method of a class runs".into())
     }
 }
 

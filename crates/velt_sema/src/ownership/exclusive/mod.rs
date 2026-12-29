@@ -134,7 +134,7 @@ fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<Def
         value_params,
         replaced,
         written,
-        again: _,
+        ..
     } = tables;
     let disposes = Disposes::default();
     let captured = match two {

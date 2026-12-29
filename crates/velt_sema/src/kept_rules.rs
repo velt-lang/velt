@@ -270,7 +270,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         Asked::ByToo(rules, _) => {
             let twin = checks().then(|| cx.clone());
             let other = match rules.checks.get() {
-                Some(checks) => checks.other(cx),
+                Some(checks) => crate::timings::pass("kept: what is other", || checks.other(cx)),
                 None => Err("none kept".into()),
             };
             let done = match (&other, rules.checks.get()) {
@@ -386,7 +386,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
 }
 
 /// Is every short way compared with the whole one (module docs)?
-fn checks() -> bool {
+pub(crate) fn checks() -> bool {
     cfg!(debug_assertions) || std::env::var_os("VELT_RELOAD_CHECK").is_some()
 }
 
