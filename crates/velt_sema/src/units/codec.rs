@@ -63,6 +63,8 @@ use velt_common::FileId;
 /// How deeply decoded values may nest (boxes and containers), whatever stack there is: far more
 /// than a checked program's. A chain of a thousand operands (`a + b + ...`) nests a thousand
 /// levels, so the stack is what stops a decode first ([`with_decode_stack`]).
+///
+/// A `Box` counts as a level: each `else if` of a chain and each loop in a loop takes two.
 const MAX_DEPTH: u32 = 1 << 14;
 
 /// The stack a decode may use when its thread has not said how much there is

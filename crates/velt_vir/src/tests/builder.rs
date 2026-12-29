@@ -724,7 +724,7 @@ pub(super) fn ex(kind: ExprKind, ty: TyId) -> Expr {
     Expr { kind, ty, span: SP }
 }
 pub(super) fn int(v: u128, ty: TyId) -> Expr {
-    ex(ExprKind::Lit(Lit::Int(v)), ty)
+    ex(ExprKind::Lit(Lit::Int(velt_common::U128::new(v))), ty)
 }
 pub(super) fn flt(v: f64, ty: TyId) -> Expr {
     ex(ExprKind::Lit(Lit::Float(v)), ty)
@@ -872,17 +872,17 @@ pub(super) fn ret(e: Option<Expr>) -> Stmt {
 }
 pub(super) fn if_(cond: Expr, then: Vec<Stmt>, els: Option<Vec<Stmt>>) -> Stmt {
     st(StmtKind::If {
-        cond,
+        cond: Box::new(cond),
         then: block(then),
-        els: els.map(block),
+        els: els.map(block).map(Box::new),
     })
 }
 pub(super) fn while_(label: Option<&str>, cond: Expr, body: Vec<Stmt>, step: Option<Expr>) -> Stmt {
     st(StmtKind::While {
         label: label.map(String::from),
-        cond,
-        body: block(body),
-        step,
+        cond: Box::new(cond),
+        body: Box::new(block(body)),
+        step: step.map(Box::new),
     })
 }
 pub(super) fn brk(label: Option<&str>) -> Stmt {

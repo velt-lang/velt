@@ -670,7 +670,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 ..
             }] = &mut args[..]
             {
-                *i = new_index[*i as usize];
+                *i = velt_common::U128::new(new_index[i.get() as usize]);
             }
         });
     }

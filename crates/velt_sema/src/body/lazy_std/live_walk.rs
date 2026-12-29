@@ -353,7 +353,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             args,
         } => {
             if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
-                w.exports.push(*index as usize);
+                w.exports.push(index.get() as usize);
             }
         }
         E::Call {

@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond,
+                cond: Box::new(cond),
                 then,
                 els: None,
             },
@@ -170,7 +170,11 @@ impl FnCx<'_, '_> {
         let (unit, int) = (self.cx.ty.unit, self.cx.ty.i32);
         let mut args = vec![self.mk(H::Local(l, UseMode::BorrowMut), ty, span)];
         for i in claimed {
-            args.push(self.mk(H::Lit(hir::Lit::Int(i.into())), int, span));
+            args.push(self.mk(
+                H::Lit(hir::Lit::Int(velt_common::U128::new(i.into()))),
+                int,
+                span,
+            ));
         }
         let set = self.intrinsic(Intrinsic::SpreadClaims, args, unit, span);
         hir::Stmt {
@@ -222,7 +226,7 @@ fn quiet(e: &hir::Expr) -> bool {
         H::Binary { lhs, rhs, .. } => quiet(lhs) && quiet(rhs),
         H::Match { scrutinee, arms } => {
             quiet(scrutinee)
-                && (arms.iter()).all(|a| quiet(&a.body) && a.guard.as_ref().is_none_or(quiet))
+                && (arms.iter()).all(|a| quiet(&a.body) && a.guard.as_deref().is_none_or(quiet))
         }
         H::If { cond, then, els } => quiet(cond) && quiet(then) && quiet(els),
         H::Logical { lhs, rhs, .. } => quiet(lhs) && quiet(rhs),

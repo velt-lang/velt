@@ -261,7 +261,7 @@ impl FnCx<'_, '_> {
         hs.extend(values);
         let kind = hir::ExprKind::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,

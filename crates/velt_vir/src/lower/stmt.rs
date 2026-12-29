@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
                 self.expr_stmt(e)
             }
             S::Return(e) => self.return_stmt(e.as_ref()),
-            S::If { cond, then, els } => self.if_stmt(cond, then, els.as_ref()),
+            S::If { cond, then, els } => self.if_stmt(cond, then, els.as_deref()),
             S::While {
                 label,
                 cond,
@@ -74,7 +74,7 @@ impl FnLower<'_, '_> {
             } => {
                 let cells = self.head_cells(s.span);
                 self.closing_loop(cond, |lw| {
-                    lw.while_stmt(label, cond, (body, step.as_ref()), cells)
+                    lw.while_stmt(label, cond, (body, step.as_deref()), cells)
                 })
             }
             S::ForOf {
@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
                 body,
                 catch,
                 finally,
-            } => self.try_stmt(body, catch.as_ref(), finally.as_ref()),
+            } => self.try_stmt(body, catch.as_ref(), finally.as_deref()),
             S::Break(label) => {
                 let (depth, brk, _) = self.find_loop(label);
                 self.jump_out(depth + 1, brk);

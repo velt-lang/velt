@@ -47,6 +47,8 @@ mod object_views;
 mod ops;
 mod pattern;
 pub mod set_flags;
+#[cfg(test)]
+mod size_tests;
 pub mod spread_lit;
 mod stmt;
 mod table;
@@ -54,7 +56,8 @@ mod ty_op;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-use velt_common::Span;
+use velt_common::{Span, U128};
+use velt_syntax::ast::Few;
 
 pub use adt::{AdtDef, AdtKind};
 pub use const_array::{ConstArray, ConstElem};
@@ -611,17 +614,17 @@ pub enum Callee {
         /// Type arguments of a generic interface method's own type params (empty for
         /// non-generic methods): the table holds one entry per instantiation lowering reaches
         /// (hir_encodings.md "Generic methods").
-        method_type_args: Vec<TyId>,
+        method_type_args: Few<TyId>,
     },
     /// Method call on a receiver of type `TyKind::Param(n)` bounded by `iface` (`<T extends I>`);
     /// resolved statically via `Program::impls` after monomorphization. M2.
     ParamMethod {
         iface: DefId,
-        iface_args: Vec<TyId>,
+        iface_args: Few<TyId>,
         slot: u32,
         /// Type arguments of a generic interface method's own type params; they follow the
         /// implementing method's owner type args (empty for non-generic methods).
-        method_type_args: Vec<TyId>,
+        method_type_args: Few<TyId>,
     },
     Intrinsic(Intrinsic),
 }
@@ -689,7 +692,7 @@ pub enum ExprKind {
     /// Struct/class/anon literal; `fields` in declaration order.
     AdtLit {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         fields: Vec<Expr>,
         /// Whether the literal converts an object to another object type by copying its
         /// fields (hir_encodings.md "Object conversions").
@@ -699,7 +702,7 @@ pub enum ExprKind {
     },
     Variant {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         variant: u32,
         args: Vec<Expr>,
     },
@@ -729,7 +732,7 @@ pub enum ExprKind {
     /// `new C<T>(args)` (see header); `args` exclude `this`.
     New {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         args: Vec<Expr>,
     },
     /// Subclass instance -> base class (no-op on the pointer); `Expr::ty` is the base type. Also

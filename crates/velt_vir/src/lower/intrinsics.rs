@@ -267,7 +267,7 @@ impl FnLower<'_, '_> {
                 let hir::ExprKind::Lit(hir::Lit::Int(index)) = a.kind else {
                     ice("`exportedAddress` without its export's index")
                 };
-                let f = self.cx.c_export_address(index as u32);
+                let f = self.cx.c_export_address(index.get() as u32);
                 self.rvalue_temp(Ty::U64, Rvalue::Cast(f, Ty::U64))
             }
             // A C pointer and its address are the same word (#3094).

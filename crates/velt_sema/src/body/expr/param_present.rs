@@ -44,7 +44,7 @@ impl FnCx<'_, '_> {
             let bind = self.pat(P::Binding(l, mode), core, span);
             added.push(hir::Arm {
                 pat: self.present_pat(bind, sty, span),
-                guard: Some(cond.clone()),
+                guard: Some(Box::new(cond.clone())),
                 body: self.mk(H::Local(l, mode), core, span),
             });
         }
@@ -52,7 +52,7 @@ impl FnCx<'_, '_> {
             Some(Nothing::Both) => {
                 added.push(hir::Arm {
                     pat: self.one_nothing_pat(Nothing::Null, sty, span),
-                    guard: Some(cond.clone()),
+                    guard: Some(Box::new(cond.clone())),
                     body: self.own_nothing(Nothing::Null, core, span),
                 });
                 Nothing::Undefined

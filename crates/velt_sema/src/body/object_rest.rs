@@ -168,7 +168,10 @@ impl FnCx<'_, '_> {
         let p = pat(P::Ident(ident(&rest.name, span)), span);
         let pat = self.pattern(&p, ty, ctx);
         out.push(hir::Stmt {
-            kind: S::LetPat { pat, init },
+            kind: S::LetPat {
+                pat: Box::new(pat),
+                init: Box::new(init),
+            },
             span,
         });
     }
