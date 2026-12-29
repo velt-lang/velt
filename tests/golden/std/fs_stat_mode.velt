@@ -34,7 +34,7 @@ async function main() {
   symlinkSync("file", `${dir}/link`);
   symlinkSync("nowhere", `${dir}/dangling`);
 
-  for (const mode of [0o644, 0o600, 0o755, 0o444, 0o640, 0o7751, 0]) {
+  for (const mode of [0o644, 0o600, 0o755, 0o444, 0o640, 0o4751, 0]) {
     setMode(file, mode);
     const s = statSync(file);
     console.log(s.mode.toString(8), (s.mode & 0o777).toString(8), s.isFile(), s.isDirectory());
