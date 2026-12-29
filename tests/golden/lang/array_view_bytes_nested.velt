@@ -1,0 +1,3 @@
+// A view compares a byte array's descriptor, but the original still prints as numbers.
+const a: any = [[104, 105]];
+console.log((a as u8[][])[0][0], a.toString());

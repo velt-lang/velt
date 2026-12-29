@@ -187,6 +187,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed
@@ -200,6 +201,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::NullAs
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
+        | I::AnyIsBuffer
         | I::AnyIsList
         | I::AnyRecordSymbols
         | I::AnySymbolField
@@ -213,6 +215,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

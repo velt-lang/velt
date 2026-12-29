@@ -1,6 +1,7 @@
 // velt/lang/hooks (internal): the stable sort of an array view (array_view.velt; velt_vir
 // lower/array_view_ops.rs `view_sort_branch`). Nothing here is called in a program without views.
 
+import { stableSort } from "velt/lang/sort/stable";
 import { ArrayView, arrayViewFlush, arrayViewSync } from "./array_view";
 
 /**
@@ -12,7 +13,8 @@ import { ArrayView, arrayViewFlush, arrayViewSync } from "./array_view";
 export function arrayViewSort<T, C>(v: ArrayView<T>, cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
   arrayViewSync(v);
   const copy = v.seen.slice();
-  copy.sort((a, b) => (neg(cmp(a, b)) ? -1 : 0));
+  // With the comparator as it is: what it throws is what this throws.
+  stableSort(copy, cmp, neg);
   v.seen = copy;
   arrayViewFlush(v);
 }

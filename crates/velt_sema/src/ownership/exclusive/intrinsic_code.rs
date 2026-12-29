@@ -179,6 +179,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed
@@ -194,6 +195,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength
@@ -328,6 +330,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AnyTruthy
         | I::AnyStrictEq
         | I::AnyIsPromise
+        | I::AnyIsBuffer
         | I::AnyIsList
         | I::AnyRecordSymbols
         | I::AnySymbolField

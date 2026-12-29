@@ -1,0 +1,85 @@
+// Hot methods over a class's own `bool[]`, `u32[]` and list of objects, in a program that sees arrays
+// of these types made as `any` once, at the start, and has a getter that may throw. The methods meet no
+// such array and should cost what they cost without that start.
+class Spot {
+  constructor(public x: number, public y: number) {}
+}
+
+class Late {
+  constructor(public left: number) {}
+  get value(): number {
+    if (this.left < 1) {
+      throw new RangeError("late");
+    }
+    return this.left;
+  }
+}
+
+class Field {
+  awake: bool[] = [];
+  marks: u32[] = [];
+  spots: Spot[] = [];
+  near: u32[][] = [];
+  add(spot: Spot, mark: u32): number {
+    const near: u32[] = [mark];
+    this.spots.push(spot);
+    this.awake.push(true);
+    this.marks.push(mark);
+    this.near.push(near);
+    return this.spots.length;
+  }
+  move(i: number, by: number): number {
+    const old = this.spots[i]!;
+    const spot = new Spot(old.x + by, old.y);
+    this.spots[i] = spot;
+    this.awake[i] = spot.x > 10;
+    this.marks[i] = this.marks[i]! + 1;
+    this.near[i]![0] = this.marks[i]!;
+    return this.awake[i] ? spot.x : spot.y;
+  }
+  clear(): void {
+    this.spots.length = 0;
+    this.awake.length = 0;
+    this.marks.length = 0;
+    this.near.length = 0;
+  }
+}
+
+function saved(): any {
+  return { awake: [true, false], marks: [3, 4], near: [[1], [2]], spots: [new Spot(1, 2)] };
+}
+
+function load(from: any): number {
+  const awake = from.awake as bool[];
+  const marks = from.marks as u32[];
+  const near = from.near as u32[][];
+  const spots = from.spots as Spot[];
+  return marks[1]! + near[1]![0]! + spots[0]!.y + (awake[0] ? 1 : 0);
+}
+
+function late(of: any): number {
+  try {
+    return of.value;
+  } catch {
+    return 7;
+  }
+}
+
+function main() {
+  let sum = load(saved()) + late(new Late(7));
+  const field = new Field();
+  for (let round = 0; round < 300; round++) {
+    for (let i = 0; i < 1000; i++) {
+      sum += field.add(new Spot(i % 20, 1), i as u32);
+    }
+    for (let n = 0; n < 4; n++) {
+      for (let i = 0; i < 1000; i++) {
+        sum += field.move(i, n);
+      }
+    }
+    field.clear();
+  }
+  console.log(sum);
+}
+
+main();

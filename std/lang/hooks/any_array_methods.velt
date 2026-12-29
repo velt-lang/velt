@@ -5,7 +5,10 @@
 import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
 import { anySort } from "./any_array_sort";
-import { anyToKept, hookCall } from "velt/lang/intrinsics";
+import { anyBytes, anyToKept, hookCall, isExactClass } from "velt/lang/intrinsics";
+import { ViewBytes } from "velt/lang/bytes/view_bytes";
+import { writeBuffer } from "./any_buffer_write";
+import { VIEW_RANGE, VIEW_UINT8 } from "./keys";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
 // `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
@@ -328,6 +331,50 @@ export function anyArr_toString<T>(a: T[], args: any[]): any {
   return anyJoin(v, ",", "");
 }
 
+/** Decode a Buffer held in an any with the same bounds and errors as a typed call. */
+export function anyBytes_toString(a: u8[], args: any[]): any {
+  const enc = anyArg(args, 0);
+  const start = anyArg(args, 1);
+  const end = anyArg(args, 2);
+  return a.toString(
+    enc === undefined ? undefined : anyString(enc, ""),
+    start === undefined ? undefined : +start,
+    end === undefined ? undefined : +end,
+  );
+}
+
+/** Write into the requested range in the caller's encoding. */
+export function anyBytes_write(a: u8[], args: any[]): any {
+  return writeBuffer(a, args);
+}
+
+/** Compare the bytes with another Buffer or the visible range of a Uint8Array. */
+export function anyBytes_equals(a: u8[], args: any[]): any {
+  const value = anyArg(args, 0);
+  const b = anyBytes(value);
+  if (b !== undefined) {
+    return equalBytes(a, b, 0, b.length);
+  }
+  // Don't pull in the typed array classes in a program that never names them.
+  if (value instanceof ViewBytes && value[VIEW_UINT8]()) {
+    const r = value[VIEW_RANGE]();
+    return equalBytes(a, r.bytes, r.start, r.end);
+  }
+  throw new TypeError('The "otherBuffer" argument must be an instance of Buffer or Uint8Array');
+}
+
+function equalBytes(a: u8[], b: u8[], start: usize, end: usize): bool {
+  if (a.length !== end - start) {
+    return false;
+  }
+  for (let i: usize = 0; i < a.length; i++) {
+    if (a[i] !== b[start + i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // `Map` and `Set` methods whose own signature glue cannot call (a callback with a `throws` type
 // parameter): `any<Class>_<name><type arguments>(value, args, whole)`, rows of the hook table
 // (velt_common std_hooks/any_methods.rs; velt_vir any_builtin.rs, `any_class_call`); those of
@@ -339,10 +386,21 @@ export function anyArr_toString<T>(a: T[], args: any[]): any {
  */
 export function anyMap_forEach<K, V>(m: Map<K, V>, args: any[], whole: any): any {
   const f = anyFnArg(args, 0);
-  m.forEach((v, k) => {
+  if (!isExactClass(m)) {
+    // A subclass may have a `forEach` of its own.
+    m.forEach((v, k) => {
+      const value: any = v;
+      const key: any = k;
+      f(value, key, whole);
+    });
+    return undefined;
+  }
+  // Not by `m.forEach`: a function of a `V` and a `K` that throws what `f` does would be a value of each
+  // type with two parameters, whose calls then all count as ones that may throw (velt_vir `can_throw`).
+  for (const [k, v] of m) {
     const value: any = v;
     const key: any = k;
     f(value, key, whole);
-  });
+  }
   return undefined;
 }

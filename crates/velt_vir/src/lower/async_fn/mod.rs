@@ -31,6 +31,7 @@ mod all_settle;
 pub(super) mod ask;
 pub(in crate::lower) use ask::Ask;
 pub(crate) mod await_order;
+mod awaited_value;
 mod client_gone;
 mod context;
 mod ctor;
@@ -61,7 +62,7 @@ mod widen;
 use super::record::{self, Say as _};
 use rustc_hash::FxHashMap;
 
-pub(super) use generator::GenLocal;
+pub(super) use generator::{embedded_call, GenLocal};
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::flags::FlagScan;
@@ -292,7 +293,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             false => self.cx.async_result(f),
         };
         self.ret_ty = Some(self.sub(result));
-        self.throws = self.cx.fn_throws(def, &targs);
+        self.set_throws(def, &targs);
+        let one = self.cx.hir.types().one_error.is_some();
+        let told = !f.is_generator || one;
+        if told && self.throws.is_some() && !self.cx.body_throws(def) {
+            // Its promise has room for an error, for others of its type: who awaits a call of it
+            // looks for none (`calm_call`), so one that leaves it was missed all the same. So is one
+            // of a generator's steps: who reads it looks for none.
+            self.never_throws = self.cx.type_throws(def, &targs);
+        }
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();

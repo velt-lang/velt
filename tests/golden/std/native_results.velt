@@ -11,13 +11,13 @@ function main() {
   console.log(unwrapIo(ok));
   try {
     unwrapIo<i64>({ code: 1, message: "no such file", value: 0 });
-  } catch (err) {
+  } catch (err: any) {
     console.log(err.code, err.message);
   }
   const s: IoStatus = { code: 6, message: "too slow" };
   try {
     checkIo(s);
-  } catch (err) {
+  } catch (err: any) {
     console.log(err.code, err.message);
   }
 }

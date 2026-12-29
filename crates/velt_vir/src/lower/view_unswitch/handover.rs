@@ -65,6 +65,9 @@ impl HandOver {
     }
 }
 
+/// A block as lowering has it.
+type Block = (Vec<vir::Stmt>, Option<Terminator>);
+
 /// Each renamed local's position in the numbering.
 type Numbers = FxHashMap<Local, usize>;
 
@@ -77,22 +80,25 @@ fn live_ins(
 ) -> Vec<Bits> {
     let mut live = vec![Bits::new(number.len()); region.len()];
     let mut l = Bits::new(number.len());
+    // Each block is read once, however many rounds follow.
+    let flows: Vec<Flow> = region
+        .iter()
+        .map(|b| flow(&blocks[b.0 as usize], number))
+        .collect();
+    let nexts: Vec<Vec<usize>> = nexts(blocks, region, index);
     let mut grew = true;
     while grew {
         grew = false;
-        for (i, &b) in region.iter().enumerate().rev() {
-            let (stmts, term) = &blocks[b.0 as usize];
+        for i in (0..region.len()).rev() {
             l.clear();
-            if let Some(t) = term {
-                for s in super::super::cfg::successors(t) {
-                    if let Some(&s) = index.get(&s) {
-                        l.union(&live[s]);
-                    }
-                }
-                term_flow(t, &mut l, number);
+            for &s in &nexts[i] {
+                l.union(&live[s]);
             }
-            for s in stmts.iter().rev() {
-                stmt_flow(s, &mut l, number);
+            for &(n, used) in &flows[i] {
+                match used {
+                    true => l.set(n),
+                    false => l.unset(n),
+                }
             }
             if l != live[i] {
                 grew = true;
@@ -113,15 +119,11 @@ fn assigned_outs(
     number: &Numbers,
 ) -> Vec<Bits> {
     let mut preds: Vec<Vec<usize>> = vec![vec![]; region.len()];
-    for (i, &b) in region.iter().enumerate() {
-        if let Some(t) = &blocks[b.0 as usize].1 {
-            for s in super::super::cfg::successors(t) {
-                if let Some(&s) = index.get(&s) {
-                    preds[s].push(i);
-                }
-            }
-        }
+    for (i, next) in nexts(blocks, region, index).into_iter().enumerate() {
+        next.into_iter().for_each(|s| preds[s].push(i));
     }
+    let sets = |b: &BlockId| assigned_in(&blocks[b.0 as usize], number);
+    let sets: Vec<Vec<usize>> = region.iter().map(sets).collect();
     let mut all = Bits::new(number.len());
     (0..number.len()).for_each(|i| all.set(i));
     let mut out = vec![all; region.len()];
@@ -137,18 +139,7 @@ fn assigned_outs(
                     rest.iter().for_each(|p| set.intersect(&out[*p]));
                 }
             }
-            let (stmts, term) = &blocks[b.0 as usize];
-            for s in stmts {
-                if let vir::Stmt::Assign(p, rv) = s {
-                    assigns(p, number, &mut set);
-                    if let Rvalue::AddrOf(a) = rv {
-                        assigns(a, number, &mut set);
-                    }
-                }
-            }
-            if let Some(Terminator::Call { dest: Some(p), .. }) = term {
-                assigns(p, number, &mut set);
-            }
+            sets[i].iter().for_each(|&n| set.set(n));
             if set != out[i] {
                 changed = true;
                 std::mem::swap(&mut set, &mut out[i]);
@@ -158,53 +149,72 @@ fn assigned_outs(
     out
 }
 
-/// A write to `p` assigns its local (when numbered) unless it goes through a pointer.
-fn assigns(p: &Place, number: &Numbers, set: &mut Bits) {
-    if !matches!(p.proj.first(), Some(Proj::Deref(_))) {
-        if let Some(&i) = number.get(&p.local) {
-            set.set(i);
-        }
-    }
+/// Per block of `region`: the blocks of it that it goes on to.
+fn nexts(
+    blocks: &Blocks,
+    region: &[BlockId],
+    index: &FxHashMap<BlockId, usize>,
+) -> Vec<Vec<usize>> {
+    let next = |b: &BlockId| {
+        let to = blocks[b.0 as usize]
+            .1
+            .as_ref()
+            .map(super::super::cfg::successors);
+        let to = to.into_iter().flatten();
+        to.filter_map(|s| index.get(&s).copied()).collect()
+    };
+    region.iter().map(next).collect()
 }
 
-/// Liveness through `s` (backwards) of the numbered locals: an assignment to a whole local
-/// defines it, any other mention uses it.
-fn stmt_flow(s: &vir::Stmt, l: &mut Bits, number: &Numbers) {
-    let mut s = s.clone();
-    let mut skip = false;
-    if let vir::Stmt::Assign(p, _) = &s {
-        if p.proj.is_empty() {
-            if let Some(&i) = number.get(&p.local) {
-                l.unset(i);
+/// The numbered locals the block assigns. A write to a place assigns its local unless it goes
+/// through a pointer.
+fn assigned_in((stmts, term): &Block, number: &Numbers) -> Vec<usize> {
+    let mut out = vec![];
+    let mut assigns = |p: &Place| {
+        if !matches!(p.proj.first(), Some(Proj::Deref(_))) {
+            out.extend(number.get(&p.local));
+        }
+    };
+    for s in stmts {
+        if let vir::Stmt::Assign(p, rv) = s {
+            assigns(p);
+            if let Rvalue::AddrOf(a) = rv {
+                assigns(a);
             }
-            skip = true;
         }
     }
-    // `stmt_locals` visits an assignment's destination first.
-    stmt_locals(&mut s, &mut |x: &mut Local| {
-        if !std::mem::take(&mut skip) {
-            if let Some(&i) = number.get(x) {
-                l.set(i);
-            }
-        }
-    });
+    if let Some(Terminator::Call { dest: Some(p), .. }) = term {
+        assigns(p);
+    }
+    out
 }
 
-/// Liveness through `t` (backwards), as [`stmt_flow`].
-fn term_flow(t: &Terminator, l: &mut Bits, number: &Numbers) {
-    let mut t = t.clone();
-    if let Terminator::Call { dest, .. } = &mut t {
-        if let Some(p) = dest.take_if(|p| p.proj.is_empty()) {
-            if let Some(&i) = number.get(&p.local) {
-                l.unset(i);
+/// The liveness of the numbered locals through a block, backwards: each is used (`true`) or
+/// defined, in this order.
+type Flow = Vec<(usize, bool)>;
+
+/// The block's [`Flow`]: an assignment to a whole local defines it, any other mention uses it.
+fn flow((stmts, term): &Block, number: &Numbers) -> Flow {
+    let mut out = vec![];
+    if let Some(mut t) = term.clone() {
+        if let Terminator::Call { dest, .. } = &mut t {
+            if let Some(p) = dest.take_if(|p| p.proj.is_empty()) {
+                out.extend(number.get(&p.local).map(|&i| (i, false)));
             }
         }
+        term_locals(&mut t, &mut |x: &mut Local| {
+            out.extend(number.get(x).map(|&i| (i, true)));
+        });
     }
-    term_locals(&mut t, &mut |x: &mut Local| {
-        if let Some(&i) = number.get(x) {
-            l.set(i);
-        }
-    });
+    for s in stmts.iter().rev() {
+        let mut skip = matches!(s, vir::Stmt::Assign(p, _) if p.proj.is_empty());
+        // `stmt_locals` visits an assignment's destination first.
+        stmt_locals(&mut s.clone(), &mut |x: &mut Local| {
+            let used = !std::mem::take(&mut skip);
+            out.extend(number.get(x).map(|&i| (i, used)));
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -213,8 +223,6 @@ mod tests {
     use super::*;
     use crate::vir::{Callee, FuncId, Operand, Ty};
     use rustc_hash::FxHashSet;
-
-    type Block = (Vec<vir::Stmt>, Option<Terminator>);
 
     fn place(l: u32) -> Place {
         Place::local(Local(l))

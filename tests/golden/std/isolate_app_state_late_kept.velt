@@ -1,0 +1,57 @@
+// E2 (#5224): a promise that rejects is kept in a variable, in a list or by a parameter before
+// `Promise.all` waits for it, which gives up on the others: what they still do changes module state
+// after the install.
+import { installOnWorkers } from "velt/task";
+
+let named = "a";
+let listed = "a";
+let given = "a";
+
+async function slow(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+async function names(): Promise<void> {
+  await slow();
+  named = "b";
+}
+
+async function lists(): Promise<void> {
+  await slow();
+  listed = "b";
+}
+
+async function gives(): Promise<void> {
+  await slow();
+  given = "b";
+}
+
+async function fails(): Promise<void> {
+  throw new Error("no");
+}
+
+async function both(p: Promise<void>): Promise<void> {
+  try {
+    await Promise.all([gives(), p]);
+  } catch (e) {}
+}
+
+async function main() {
+  const p = fails();
+  try {
+    await Promise.all([names(), p]);
+  } catch (e) {}
+  const ps: Promise<void>[] = [];
+  ps.push(fails());
+  try {
+    await Promise.all([lists(), ps[0]]);
+  } catch (e) {}
+  await both(fails());
+  const inst = installOnWorkers((k: string): string => `${named} ${listed} ${given} ${k}`);
+  await slow();
+  await slow();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

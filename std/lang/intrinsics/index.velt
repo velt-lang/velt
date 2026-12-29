@@ -24,6 +24,8 @@ export {
 } from "velt/lang/intrinsics/address";
 export {
   anyDelete,
+  anyBytes,
+  anyIsBuffer,
   anyIsList,
   anyAccessor,
   anyHasAccessor,
@@ -96,6 +98,7 @@ export {
   rawRealloc,
   slotForget,
   slotPut,
+  promiseRejectsOfFirst,
   slotSize,
   slotStore,
   slotTake,
@@ -186,6 +189,7 @@ export {
   dropMayDispose,
   fieldLeftUnset,
   fnCapturesNothing,
+  fnMayThrow,
   holdsNull,
   isExactClass,
   mayAlias,

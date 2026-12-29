@@ -1,0 +1,28 @@
+proxy text 0 a
+proxy text 1 threw RangeError: read of 1
+proxy number 0 2
+proxy number 1 threw RangeError: read of 1
+proxy sum threw RangeError: read of 1
+proxy generic text threw RangeError: read of 1
+proxy generic number threw RangeError: read of 1
+proxy write threw TypeError: write of 0
+proxy write of a text threw TypeError: write of 0
+proxy push 4
+proxy sort threw RangeError: read of 1
+proxy map threw RangeError: read of 1
+plain text 0 d
+plain text 1 e
+plain number 0 5
+plain number 1 6
+plain sum 15
+plain generic text e
+plain generic number 5
+plain write 3
+plain write of a text 3
+plain push 4
+plain sort 4
+plain map z! e! f!
+length threw RangeError: length asked
+long sum threw RangeError: length asked
+flags 2
+flags by a generic false

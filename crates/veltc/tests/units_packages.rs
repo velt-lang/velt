@@ -10,6 +10,33 @@ mod units_packages_ways;
 
 use units_packages_ways::*;
 
+/// Only the package puts bytes in an `any`. Its caller must still get the byte array's methods.
+#[test]
+fn a_buffer_boxed_only_in_a_package_has_its_own_text() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(
+        dir,
+        "a",
+        "n",
+        r#"import { boxed } from "lib";
+const b = boxed();
+console.log(String(b), b.toString("hex"), b.toString("base64"));
+"#,
+    );
+    std::fs::write(
+        dir.join("lib/src/lib.velt"),
+        r#"export function boxed(): any { return Buffer.from("hi"); }"#,
+    )
+    .unwrap();
+    let ran = same(dir, ALL);
+    assert!(ran.ok, "{}", ran.said);
+    assert_eq!(ran.out, "hi 6869 aGk=\n");
+    let again = run(dir, ALL);
+    assert!(again.ok && again.loaded > 0, "{}", again.said);
+    assert_eq!(again.out, ran.out);
+}
+
 #[test]
 fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
     let dir = test_dir::TestDir::new();
@@ -158,7 +185,8 @@ fn a_check_without_the_packages_unit_on_disk_goes_on_with_std_s() {
 /// package's code for something only the whole program knows, with why its packages are checked
 /// with it instead of in std's unit (`units::fit`). Those without a reason change nothing there.
 const PROGRAMS: &[(&str, Option<&str>)] = &[
-    ("anyf", Some("it makes an `any` of a function that throws")),
+    // (That a call through `any` may throw is a rule: the packages were checked with it.)
+    ("anyf", None),
     ("del", Some("it deletes a property")),
     ("ext", None),
     ("freeze", Some("it freezes a type")),

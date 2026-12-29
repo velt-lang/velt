@@ -1,0 +1,11 @@
+caught_error_as_class.velt:25:21: error: mismatched types
+  = note: expected A | B, found Error
+  = note: an `Error` can be of any class: test it first (`if (e instanceof A)`), or write `e as A | B`, which is checked when it runs
+
+caught_error_as_class.velt:26:23: error: mismatched types
+  = note: expected A | B, found Error
+  = note: an `Error` can be of any class: test it first (`if (e instanceof A)`), or write `e as A | B`, which is checked when it runs
+
+caught_error_as_class.velt:27:19: error: mismatched types
+  = note: expected A, found Error
+  = note: an `Error` can be of any class: test it first (`if (e instanceof A)`), or write `e as A`, which is checked when it runs

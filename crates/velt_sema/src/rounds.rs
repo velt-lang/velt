@@ -5,12 +5,15 @@
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.
 
 mod errors;
+mod late_facts;
 
 use std::cell::RefCell;
 
 use velt_common::Diagnostic;
 
 use crate::body::lazy_std::Assumed;
+use late_facts::{late_facts, Late};
+
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
@@ -73,15 +76,6 @@ pub(crate) fn run<'m>(
 ) -> Rounds<'m> {
     let run = run_from(new_cx, doubt, assumed, recovered, generator, None);
     run.expect("ICE: only a check with everything off ends early")
-}
-
-/// In a round that is followed by another once the sets are settled: the fills that stop
-/// (`Ctx::fills_stopped`) stop in that one, not in one more. They still would after it: more types
-/// that may be frozen make fewer views, and records' views are of no object types.
-fn stop_fills(cx: &Ctx, object_views: bool, assumed: &mut Assumed) {
-    if !object_views {
-        cx.fills_stopped(assumed);
-    }
 }
 
 /// The rounds of [`run`], or with `all_off` those of a check in which everything a check with
@@ -202,6 +196,12 @@ fn run_from<'m>(
                 _ => {}
             }
             if grown_views.is_some() || grown_seeds.is_some() {
+                let sets = grown_seeds.is_some();
+                if !sets {
+                    // Such a check ran to its end: what it learned too late goes into the same
+                    // round. (One whose sets grew ended before that.)
+                    note_late(&mut cx, &mut assumed.borrow_mut());
+                }
                 if let Some(g) = grown_views {
                     view_rounds += 1;
                     views = g;
@@ -211,8 +211,9 @@ fn run_from<'m>(
                     seeds = g;
                 }
                 let last = rounds == FN_SITE_ROUNDS;
+                let round = timings::grown_round(sets);
                 drop(cx);
-                (cx, entry) = new_cx("round: grown throws sets", held, &seeds, last, &views);
+                (cx, entry) = new_cx(round, held, &seeds, last, &views);
             } else if starts_over(&cx, &assumed.borrow())
                 && !(object_views && !lasting_errors(&cx, early.clone()).is_empty())
             {
@@ -227,93 +228,21 @@ fn run_from<'m>(
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
                 (cx, entry) = new_cx("round: sharing retry", false, &seeds, last, &views);
-            } else if crate::freezable::grown(&mut cx, &mut assumed.borrow_mut().frozen) {
-                // Types whose values may be frozen at run time, known once every body was
-                // checked (`crate::freezable`): their writes are checked against the mark.
-                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
-                // So is what only the passes after the bodies' check reached.
-                if error_count(&cx) == 0 {
-                    body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut());
-                }
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
-            } else if crate::object_copies::record_views::grown(
-                &mut cx,
-                &mut assumed.borrow_mut().record_views,
-            ) {
-                // Records passed as records of a wider value type, whose copy a write or an
-                // identity test may tell from them: views of them from the next round on.
-                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0
-                && left_out::grown(&mut cx, &mut assumed.borrow_mut().left_out)
-            {
-                // Object literals that lost a field of a spread, which the program could see.
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0 && cx.build_records(&mut assumed.borrow_mut()) {
-                // Copies of records, known once views and writes are.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
-            } else if object_views {
-                late_views_round(views_found);
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0
-                && cx.lost_record_writes(&mut assumed.borrow_mut().record_lost)
-            {
-                // Writes to a copy of a record, which stop from the next round on.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
-            } else if deleted || named {
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx(
-                    "round: deleted or added properties",
-                    held,
-                    &seeds,
-                    last,
-                    &views,
-                );
-            } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
-                // A conversion of an object with more fields, which can't be a view and would lose
-                // a write as a copy: it stops, without the member slots only it needed.
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
-            } else if statics {
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: static members", held, &seeds, last, &views);
-            } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
-                // An interface an `in` took as never made was made (`crate::never_made`).
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
-            } else if body::literal_unions::grown(&mut cx, &mut assumed.borrow_mut().literal_unions)
-            {
-                // A union a field was refused in is one a function was found to return later.
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0 && cx.record_views_late(&mut assumed.borrow_mut()) {
-                // A record may be a view of an object after all, whose refusals weren't counted.
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: record refusals", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0
-                && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
-            {
-                let last = rounds == FN_SITE_ROUNDS;
-                drop(cx);
-                (cx, entry) = new_cx("round: known too late", held, &seeds, last, &views);
             } else {
-                break;
+                let found = late_facts(
+                    &mut cx,
+                    (views_found, deleted || named, statics),
+                    &mut assumed.borrow_mut(),
+                );
+                // What takes no error away starts no round of a check that has errors and is
+                // started over for them (`give_up`), with what was found.
+                let again = |f: &Late| f.mends || !cx.starts_over_with_errors();
+                let Some(Late { why, .. }) = found.filter(again) else {
+                    break;
+                };
+                let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
+                (cx, entry) = new_cx(why, held, &seeds, last, &views);
             }
         }
         union_views::finish(&mut cx);
@@ -555,8 +484,6 @@ fn run_from<'m>(
         break generated;
     };
     let missed = missed.and_then(|m| cx.still_missed(m));
-    // Before the search below, which takes the `catch` clauses.
-    let missed = missed.or_else(|| cx.ending_warning());
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
         cx.for_reload.rounds_warned = true;
@@ -690,7 +617,8 @@ fn give_up(
     Some((settled.as_ref()).map_or(s.clone(), |sets| s.with_settled(sets)))
 }
 
-fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
+/// What a check starts from, the editor's as well (`crate::ide`).
+pub(crate) fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
         false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),

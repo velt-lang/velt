@@ -10,7 +10,7 @@ function digit(s: string): i64 {
   if (s == "1") {
     return 1;
   }
-  throw new ParseError(`bad digit: ${s}`);
+  throw new ParseError(`bad digit: ${s}`) as any;
 }
 
 function main(): void {

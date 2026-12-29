@@ -554,8 +554,8 @@ fn verify_rejects_misdeclared_wasm_externs() {
 
     let mut p = base_program();
     p.externs
-        .push(wasm("velt_wasm_memory_grow", Ty::U32, false));
-    expect_err(&p, "velt_wasm_memory_grow: not a WebAssembly instruction");
+        .push(wasm("velt_wasm_memory_copy", Ty::U32, false));
+    expect_err(&p, "velt_wasm_memory_copy: not a WebAssembly instruction");
 
     let mut p = base_program();
     p.externs

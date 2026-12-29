@@ -1,7 +1,6 @@
-// Function values where the function type returns `T | Promise<T, E>` (#667): a sync or async
+// Function values where the function type returns `T | Promise<T>` (#667): a sync or async
 // named function, a local function value, or an arrow of either kind. `await` on such a result
-// awaits a promise and passes any other value through, as in JS. An error type parameter that
-// nothing fixes is `never`.
+// awaits a promise and passes any other value through, as in JS.
 
 class Resp {
   v: number;
@@ -12,7 +11,7 @@ class Resp {
 
 class Denied extends Error {}
 
-async function call<E>(h: (x: number) => Resp | Promise<Resp, E>): Promise<number> {
+async function call(h: (x: number) => Resp | Promise<Resp>): Promise<number> {
   const r = await h(1);
   return r.v;
 }

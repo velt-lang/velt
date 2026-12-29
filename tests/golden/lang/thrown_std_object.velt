@@ -1,0 +1,27 @@
+// An object of a class of the standard library is thrown and caught as any other value: a
+// `Response`, whose text through `any` isn't known, doesn't end the program at the `throw`.
+function refuse(status: number): any {
+  return new Response("no", { status });
+}
+
+function main() {
+  try {
+    throw refuse(404);
+  } catch (e: unknown) {
+    if (e instanceof Response) {
+      console.log("response", e.status);
+    }
+  }
+  try {
+    throw { toString: () => ({}), valueOf: () => ({}) } as any;
+  } catch {
+    console.log("an object without a text");
+  }
+  try {
+    throw new Map([["a", 1]]) as any;
+  } catch (e) {
+    console.log(String(e));
+  }
+}
+
+main();

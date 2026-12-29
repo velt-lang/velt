@@ -28,12 +28,13 @@ use super::Env;
 
 /// Arrivals at a loop head before its entry state is widened.
 const WIDEN_AFTER: u32 = 2;
-/// Largest tracked-locals × blocks product analysed (bounds memory and time). A block keeps
-/// the facts of the locals live into it only, so the work grows with the function's length,
-/// not with this product: the bound is for the per-block bookkeeping. A `main` that inlines a
-/// few loops over typed arrays has about 700 × 900 (`bench/typed_array/loops.ts`): past the
-/// bound, none of its loop counters would be integers.
-const MAX_CELLS: usize = 1 << 21;
+/// Most facts kept, one for each tracked local live into a block: the work and the memory grow with
+/// these. Large functions have few: 18,000 in the step of a physics world with 3,600 blocks and 1,750
+/// tracked locals. Past the bound none of a function's loop counters would be integers, so it is far
+/// from any that is written.
+const MAX_LIVE: usize = 1 << 20;
+/// Most tracked locals times blocks: three bits each, while what is live is found (48 MB).
+const MAX_CELLS: usize = 1 << 27;
 /// Bounds a widened interval jumps to: 0, the int32/uint32 limits, 2^32 (one past a string's
 /// largest length: an index that steps past the end), ±2^53 and ±∞.
 const THRESHOLDS: [f64; 9] = [
@@ -112,6 +113,10 @@ impl Flow {
             .map(|l| func.locals[l.0 as usize].ty)
             .collect();
         let live_in = super::liveness::live_in(func, &slot, tracked.len());
+        let live = live_in.iter().map(Vec::len).sum::<usize>();
+        if live > MAX_LIVE {
+            return None;
+        }
         let tops = tys.iter().map(|t| Fact::top(*t)).collect();
         let mut flow = Flow {
             slot,

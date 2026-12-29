@@ -72,8 +72,14 @@ impl Alike<'_> {
                 if let TyKind::Param(n) = self.types.kind(*t) {
                     bind(binds, *n, *u);
                 }
-                // A rest parameter that is a tuple becomes parameters of their own.
-                (*a || *b || self.all(xs, ys, binds, depth)) && self.ty(*r, *s, binds, depth + 1)
+                // A rest parameter that is a tuple becomes parameters of their own. One that is an
+                // array is one parameter, and a function of that form is no value of another.
+                let apart = |rest: bool, ps: &[TyId]| {
+                    rest && !(ps.last())
+                        .is_some_and(|&t| matches!(self.types.kind(t), TyKind::Array(_)))
+                };
+                (apart(*a, xs) || apart(*b, ys) || a == b && self.all(xs, ys, binds, depth))
+                    && self.ty(*r, *s, binds, depth + 1)
             }
             _ => ka == kb,
         }
@@ -83,17 +89,8 @@ impl Alike<'_> {
         xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.ty(*x, *y, binds, depth + 1))
     }
 
-    /// May the type be any other once its parameters are known?
     fn open(&self, k: &TyKind) -> bool {
-        match k {
-            TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
-            // A union of parameters may be left with one member.
-            TyKind::Adt(d, args) => {
-                !args.is_empty() && matches!(self.p.def(*d), Def::Enum(e) if e.is_union)
-            }
-            TyKind::Option(e, _) => self.open(self.types.kind(*e)),
-            _ => false,
-        }
+        open(self.p, self.types, k)
     }
 
     /// Is class `d` the class `base` or one that extends it?
@@ -125,6 +122,24 @@ impl Alike<'_> {
     }
 }
 
+/// May a value of type `t` have the fields of the object type `view`? Of two definitions of object
+/// types, where they name the same fields.
+pub(super) fn viewable(p: &Program, types: &TyTable, t: TyId, view: TyId) -> bool {
+    let anon = |t: TyId| match types.kind(t) {
+        TyKind::Adt(d, _) => match p.def(*d) {
+            Def::Adt(a) if a.kind == AdtKind::Anon => Some((*d, &a.fields)),
+            _ => None,
+        },
+        _ => None,
+    };
+    match (anon(t), anon(view)) {
+        (Some((d, a)), Some((e, b))) if d != e => {
+            a.len() == b.len() && a.iter().all(|f| b.iter().any(|g| g.name == f.name))
+        }
+        _ => alike(p, types, t, view, &mut vec![]),
+    }
+}
+
 /// Parameter `n` is `t`: the first type it meets. Where it meets another one too, the two types
 /// aren't one, or differ in what isn't compared; what throws by the parameter is then asked for a
 /// type that may be wrong only where nothing of `made` is `asked`. A parameter that meets none
@@ -136,6 +151,17 @@ fn bind(binds: &mut Binds, n: u32, t: TyId) {
             binds.resize(n + 1, None);
         }
         binds[n].get_or_insert(t);
+    }
+}
+
+/// May a type of the kind `k` be any other once its parameters are known?
+pub(super) fn open(p: &Program, types: &TyTable, k: &TyKind) -> bool {
+    match k {
+        TyKind::Param(_) | TyKind::Op(..) | TyKind::Error => true,
+        // A union of parameters may be left with one member.
+        TyKind::Adt(d, args) => !args.is_empty() && matches!(p.def(*d), Def::Enum(e) if e.is_union),
+        TyKind::Option(e, _) => open(p, types, types.kind(*e)),
+        _ => false,
     }
 }
 

@@ -1,0 +1,25 @@
+// check: no leaks
+// A key that an object of a fixed shape can't get through `any` (#924) is a `TypeError` that the
+// `catch` around the write takes, and the program goes on; also from a function that has none.
+class Row { n: i32 = 0; }
+
+function put(r: any, v: any): void {
+  r.other = v;
+}
+
+const row = new Row();
+const r: any = row;
+try {
+  r.zz = "a text that is long enough for the heap";
+  console.log("no");
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message);
+}
+try {
+  put(r, { a: ["a text that is long enough for the heap"] });
+  console.log("no");
+} catch (e) {
+  console.log((e as Error).message);
+}
+r.n = 2;
+console.log(row.n);

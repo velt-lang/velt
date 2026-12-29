@@ -139,11 +139,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             &[Format],
         ),
         (
-            "a class thrown and not caught",
-            "class P { x = 1; }\nfunction main() { throw new P(); }",
-            &[Format],
-        ),
-        (
             "a class printed",
             "class P { x = 1; }\nfunction main() { console.log(new P()); }",
             &[Format],
@@ -170,31 +165,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             "function t<T extends { x: i64 }>(v: T[\"x\"]): string { return `${v}`; }\n\
              function main() { const s = t<{ x: i64 }>(1); if (s == \"\") { return; } }",
             &[TextInt, TextUint, Format],
-        ),
-        (
-            "a promise that may reject with an integer, with no `throws` written on a function",
-            "function f(p: Promise<string, i32>) { }\nfunction main() { }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught",
-            "function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught, in an async function",
-            "async function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "a function declared to throw an integer, whose body doesn't",
-            "function f(): void throws i32 {}\nfunction main() { f(); }",
-            &[Format],
-        ),
-        (
-            "main declared to throw an integer, whose body doesn't",
-            "function main(): void throws i32 {}",
-            &[Format],
         ),
     ] {
         let present = after_check(src, || BEFORE_HOOKS.get());
@@ -356,6 +326,49 @@ fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
     }
 }
 
+/// Calling toString on an ordinary array through any doesn't bring in Buffer's encoders.
+#[test]
+fn buffer_methods_wait_for_bytes_in_an_any() {
+    for (expr, bytes) in [
+        ("[104, 105]", false),
+        ("Buffer.from(\"hi\")", true),
+        ("[Buffer.from(\"hi\")]", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "const b: any = {expr};\nconsole.log(b.toString(\"hex\"));\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
+fn assert_bytes_methods(names: &[String], bytes: bool, src: &str) {
+    for name in [
+        velt_common::std_hook!(any_bytes_to_string),
+        velt_common::std_hook!(any_bytes_write),
+        velt_common::std_hook!(any_bytes_equals),
+    ] {
+        assert_eq!(names.iter().any(|n| n == name), bytes, "{name}: {src}");
+    }
+}
+
+#[test]
+fn an_array_compared_with_an_any_has_its_methods_too() {
+    for (expr, bytes) in [
+        ("(a as number[]).length", false),
+        ("(a as u8[]).length", true),
+        ("(a as u8[][]).length", true),
+        ("(a as string | u8[]) == null", true),
+        ("first<number>(a)", false),
+        ("first<u8>(a)", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "function first<T>(x: any): T {{ return (x as T[])[0]; }}\n\
+             const a: any = [104, 105];\nconsole.log({expr}, a.toString());\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
 /// The `any` operators call into any_bigint.velt only behind `stdUsed("anyBigint")`, which lowering
 /// notes: it is live with velt/math's `BigInt`, whatever way one gets into an `any`, and not
 /// without (#4233).
@@ -396,6 +409,20 @@ const o: any = box(BigInt(3));",
             assert!(live, "{name} is not live: {o}");
         }
     }
+}
+
+/// An error's `message`, read, is tested for a thrown value that is no `Error` only behind
+/// `stdUsed("thrownValue") && e instanceof ThrownValue`: the class is live, with what its methods
+/// call, in a program that may throw such a value.
+#[test]
+fn the_class_of_a_thrown_value_is_live_where_one_is_thrown_only() {
+    let read = "try { throw new Error(\"x\"); } catch (e) { console.log((e as Error).message); }\n";
+    let live = |src: &str| {
+        let (_, names) = checked(src);
+        names.iter().any(|n| n.ends_with("::ThrownValue.toString"))
+    };
+    assert!(!live(read));
+    assert!(live(&format!("{read}const v: any = 1;\nthrow v;\n")));
 }
 
 #[test]

@@ -347,6 +347,8 @@ pub(crate) fn add_stubs(
                 span: velt_common::Span::new(id, 0, 0),
                 jsx_import_source: None,
                 fn_names: Default::default(),
+                typescript: false,
+                value_catches: Default::default(),
             }),
             imports: Default::default(),
             jsx_runtime: None,
@@ -426,16 +428,16 @@ pub(crate) fn std_files_once(
     if let Some(known) = sess.std_file_list.as_ref().filter(|f| f.root == std) {
         return Ok(known.clone());
     }
-    let files = std::sync::Arc::new(list_std(std)?);
+    let files = std::sync::Arc::new(list_std(std, vpm::steady::known_stat)?);
     sess.std_file_list = Some(files.clone());
     Ok(files)
 }
 
-fn list_std(std: &Path) -> Result<StdFiles, BuildError> {
+fn list_std(std: &Path, known: fn(&Path) -> Stat) -> Result<StdFiles, BuildError> {
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     let mut print = Some(velt_build_cache::KeyHasher::new());
     let mut files = vec![];
-    let listed = crate::commands::test::discover::source_files_with_stats(std);
+    let listed = crate::commands::test::discover::source_files_with_stats(std, known);
     for (file, stat) in listed.map_err(BuildError::Failed)? {
         let name = file.file_name().unwrap_or_default().as_encoded_bytes();
         if !name.ends_with(b".velt") || name.ends_with(b".test.velt") {
@@ -465,12 +467,12 @@ fn list_std(std: &Path) -> Result<StdFiles, BuildError> {
 
 /// The print ([`StdFiles::print`]) of the standard library at `std` as it is now.
 pub(crate) fn std_print(std: &Path) -> Option<String> {
-    list_std(std).ok()?.print
+    list_std(std, |_| None).ok()?.print
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.
 pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
-    let files = list_std(std)?.files.into_iter();
+    let files = list_std(std, |_| None)?.files.into_iter();
     Ok(files.map(|(file, _)| file).collect())
 }
 
@@ -504,6 +506,22 @@ pub(crate) fn file_key(f: &Path) -> PathBuf {
 mod tests {
     use super::{rel_below, Asked};
     use std::path::Path;
+
+    #[test]
+    fn only_the_first_listing_reuses_a_loaded_files_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("a.velt");
+        std::fs::write(&path, "a").unwrap();
+        vpm::steady::while_files_stay(|| {
+            let first = vpm::steady::stat(&path).unwrap();
+            std::fs::write(&path, "ab").unwrap();
+            let listed = super::list_std(root, vpm::steady::known_stat).unwrap();
+            assert_eq!(listed.files, [(path.clone(), Some(first))]);
+            let fresh = super::list_std(root, |_| None).unwrap();
+            assert_eq!(fresh.files[0].1.unwrap().0, 2);
+        });
+    }
 
     #[test]
     fn velt_units_asks_for() {

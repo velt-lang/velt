@@ -1,0 +1,170 @@
+// An error of a write or a read of an array that is a view: of a proxy whose trap throws, of a frozen
+// array, of an `any`'s. It comes out of small private methods, through two calls, a callback, std's own
+// functions and a module's first statements, and the nearest handler has it.
+
+const log: string[] = [];
+let refuses = "";
+
+/** `xs` as an `any` whose reads and writes of the index `refuses` are errors. */
+function guarded(xs: any): any {
+  return new Proxy(xs, {
+    get(target: any, key: any): any {
+      if (refuses === `get ${String(key)}`) {
+        throw new RangeError(`no read of ${String(key)}`);
+      }
+      return target[key];
+    },
+    set(target: any, key: any, value: any): boolean {
+      if (refuses === `set ${String(key)}`) {
+        throw new RangeError(`no write of ${String(key)}`);
+      }
+      target[key] = value;
+      return true;
+    },
+  });
+}
+
+/** What `f` gives, or its error's text; `refuses` is `what` meanwhile. */
+function tried(name: string, what: string, f: () => unknown): void {
+  refuses = what;
+  try {
+    log.push(`${name}: ${String(f())}`);
+  } catch (e) {
+    log.push(`${name}: ${(e as Error).name}: ${(e as Error).message}`);
+  } finally {
+    refuses = "";
+  }
+}
+
+class World {
+  #place: number[];
+  #names: string[];
+  moved: number[] = [];
+
+  constructor(place: any, names: any) {
+    this.#place = place as number[];
+    this.#names = names as string[];
+  }
+
+  set(s: number, x: number): void {
+    this.#put(s, x);
+    this.#move(s);
+  }
+
+  /** The same, with a handler between. */
+  setOr(s: number, x: number): string {
+    try {
+      this.set(s, x);
+      return "set";
+    } catch (e) {
+      return `inside: ${(e as Error).message}`;
+    }
+  }
+
+  sum(): number {
+    let sum = 0;
+    for (const x of this.#place) {
+      sum += x;
+    }
+    return sum;
+  }
+
+  name(s: number): string {
+    return this.#nameOf(s).toUpperCase();
+  }
+
+  doubled(): number[] {
+    return this.#place.map((x) => x * 2);
+  }
+
+  sorted(): number[] {
+    return this.#place.sort((a, b) => b - a);
+  }
+
+  /** The second pair becomes what the element `from` is and `more`. */
+  copy(from: number, more: number): void {
+    [0, 1, 2, 3].forEach((i) => {
+      if (i === from) {
+        this.#put(1, this.#place[i] + more);
+      }
+    });
+  }
+
+  #put(s: number, x: number): void {
+    const p = this.#place;
+    p[s * 2] = x;
+    p[s * 2 + 1] = x + 0.5;
+  }
+
+  #move(s: number): void {
+    this.moved.push(s);
+  }
+
+  #nameOf(s: number): string {
+    return this.#names[s];
+  }
+}
+
+function through<T>(xs: T[], i: number): T {
+  return xs[i];
+}
+
+function twice<T>(xs: T[], i: number): T {
+  return through(xs, i);
+}
+
+const plain = new World([1, 2, 3, 4], ["a", "b"]);
+const held = new World(guarded([1, 2, 3, 4]), guarded(["c", "d"]));
+const frozen = new World(Object.freeze([1, 2, 3, 4]), Object.freeze(["e", "f"]));
+
+for (const [name, w] of [
+  ["plain", plain],
+  ["held", held],
+  ["frozen", frozen],
+] as [string, World][]) {
+  tried(`${name} set`, "", () => w.set(0, 7));
+  tried(`${name} set 2`, "set 2", () => w.set(1, 8));
+  tried(`${name} set 3`, "set 3", () => w.setOr(1, 9));
+  tried(`${name} sum`, "", () => w.sum());
+  tried(`${name} sum 1`, "get 1", () => w.sum());
+  tried(`${name} name`, "get 1", () => w.name(1));
+  tried(`${name} map`, "get 2", () => w.doubled());
+  tried(`${name} sort`, "get 3", () => w.sorted());
+  tried(`${name} copy`, "", () => {
+    w.copy(2, 1);
+    return w.sum();
+  });
+  tried(`${name} copy set`, "set 3", () => {
+    w.copy(1, 0);
+    return "all";
+  });
+  log.push(`${name} moved ${w.moved.join()}`);
+}
+
+// By generic functions, of a view and of an array that is none.
+const texts = guarded(["x", "y"]) as string[];
+tried("twice", "get 1", () => twice(texts, 1));
+tried("twice of numbers", "get 1", () => twice([5, 6], 1));
+
+// In a module's own statements.
+const top = guarded([10, 20]) as number[];
+refuses = "get 1";
+try {
+  const x = top[0] + top[1];
+  log.push(`top ${x}`);
+} catch (e) {
+  log.push(`top: ${(e as Error).message}`);
+}
+refuses = "set 0";
+try {
+  top[0] = 30;
+  log.push("written");
+} catch (e) {
+  log.push(`top: ${(e as Error).message}`);
+}
+refuses = "";
+log.push(`top ${top[0]},${top[1]}`);
+
+for (const line of log) {
+  console.log(line);
+}

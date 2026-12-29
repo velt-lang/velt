@@ -1,6 +1,6 @@
 // The ways a proxy made elsewhere of a plain object reaches a class (#7708). Node reads its traps in
-// each; Velt throws a `TypeError` that names the ways out, and never reads a wrong field. The ways
-// whose failed cast nothing catches yet end the program: proxy_class_elsewhere_*.velt.
+// each; Velt throws a `TypeError` that names the ways out, and never reads a wrong field. Uncaught, it
+// ends the program with Node's report: proxy_class_elsewhere_*.velt.
 class Table {
   p: number[] = [1, 2];
   name: string = "tbl";
@@ -73,7 +73,8 @@ try {
   throw given();
 } catch (thrown) {
   try {
-    console.log((thrown as Table).name);
+    // What is caught is an `Error`; what was thrown is no `Error`, so it is asked for as an `any`.
+    console.log((thrown as any as Table).name);
   } catch (e) {
     stop("caught:", e);
   }

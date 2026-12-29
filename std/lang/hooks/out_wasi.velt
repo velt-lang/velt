@@ -7,7 +7,7 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { addressLoad } from "velt/lang/intrinsics";
-import { writeAll } from "./out_write_all";
+import { outAfter } from "./out_write_all";
 
 export { registerAtExit } from "./out_atexit";
 export { wordWait, wordWake } from "./word_wait_none";
@@ -66,12 +66,16 @@ export function unwatchThreadExit(): void {}
 
 /** Writes the `n` bytes at `p` to file descriptor `fd` (1 or 2), every one (out_write_all.velt). */
 export function osWrite(fd: i32, p: usize, n: usize): void {
-  writeAll(fd, p, n, writeOs, lastErrno, EINTR);
+  let done: usize = 0;
+  while (done < n) {
+    const got = writeOs(fd, p + done, n - done);
+    done = outAfter(done, got, n, got < 0 ? lastErrno() : 0, EINTR);
+  }
 }
 
 /** wasi-libc's `write` of the `n` bytes at `p`. */
 function writeOs(fd: i32, p: usize, n: usize): isize {
-  // SAFETY: `writeAll`'s caller's bytes at `p`, of which `n` are not written yet.
+  // SAFETY: `osWrite`'s caller's bytes at `p`, of which `n` are not written yet.
   return unsafe { write$outw(fd, Ptr.orNull<u8>(p), n) };
 }
 
