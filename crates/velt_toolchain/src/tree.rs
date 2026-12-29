@@ -170,8 +170,13 @@ mod below {
     }
 }
 
-/// macOS keeps the parent a process was started by, also once that one is gone, by numbers it never
-/// gives out again. So there none has to be stopped to be sure of what is below it.
+/// macOS numbers its processes a second time, and never gives such a number out again: by them one is
+/// told from a later one with its process id. While its parent lives, a process says the number of that; once
+/// the parent is gone it says launchd's. What stays is the version the parent had when it started this
+/// one (a process has a new version with each program it runs), which is unique as well.
+///
+/// So all below are found and stopped while their parents live, and then killed. One that was being
+/// started meanwhile is known by its first parent's version.
 #[cfg(target_vendor = "apple")]
 mod below {
     use std::time::{Duration, Instant};
@@ -191,7 +196,9 @@ mod below {
         uuid: [u8; 16],
         id: u64,
         started_by: u64,
-        rest: [u64; 3],
+        version: i32,
+        first_parent_version: i32,
+        rest: [u64; 2],
     }
 
     const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
@@ -201,25 +208,48 @@ mod below {
     pub(super) struct One {
         pub(super) pid: pid_t,
         pub(super) id: u64,
+        /// All it was seen to have: it may have started others in each.
+        pub(super) versions: Vec<i32>,
         /// How often it was killed: a signal that comes while it starts its program may be lost.
         pub(super) killed: u32,
     }
 
     impl One {
-        fn end(&mut self) {
-            // SAFETY: a plain signal, to a child of ours or a process just seen to be started by one
-            // below it.
-            unsafe { libc::kill(self.pid, libc::SIGKILL) };
-            self.killed += 1;
+        fn new(pid: pid_t, p: &Unique) -> One {
+            One {
+                pid,
+                id: p.id,
+                versions: vec![p.version],
+                killed: 0,
+            }
         }
 
-        /// Kills it again if it is still there: whether it was.
-        fn end_again(&mut self) -> bool {
-            let there = is(self.pid, self.id);
-            if there {
-                self.end();
+        fn signal(&self, signal: c_int) {
+            // SAFETY: a plain signal, to a child of ours or a process just seen to be started by one
+            // below it.
+            unsafe { libc::kill(self.pid, signal) };
+        }
+
+        /// Kills it if it is still there: whether it was.
+        fn end(&mut self) -> bool {
+            let Some(p) = unique(self.pid).filter(|p| p.id == self.id) else {
+                return false;
+            };
+            self.saw(&p);
+            self.signal(libc::SIGKILL);
+            self.killed += 1;
+            true
+        }
+
+        fn saw(&mut self, p: &Unique) {
+            if !self.versions.contains(&p.version) {
+                self.versions.push(p.version);
             }
-            there
+        }
+
+        fn started(&self, p: &Unique) -> bool {
+            let version = p.first_parent_version;
+            p.started_by == self.id || version != 0 && self.versions.contains(&version)
         }
     }
 
@@ -232,56 +262,60 @@ mod below {
         let Some(first) = unique(top) else {
             return all;
         };
-        let mut found = vec![(top, first.id)];
-        let mut since = Instant::now();
-        let mut nothing: Option<Instant> = None;
-        let mut quiet = 0;
-        // Until two looks in a row find none, each once those before are gone: one that was in the
-        // kernel when it was killed may still start the one it was starting.
-        while quiet < 2 {
-            if !found.is_empty() {
-                since = Instant::now();
-                nothing = None;
-                quiet = 0;
-            }
-            for (pid, id) in found.drain(..) {
-                let mut one = One { pid, id, killed: 0 };
-                one.end();
-                all.push(one);
-            }
-            let mut again = || {
+        let first = One::new(top, &first);
+        first.signal(libc::SIGSTOP);
+        all.push(first);
+        find(&mut all, |all, new| {
+            all[new..].iter().for_each(|one| one.signal(libc::SIGSTOP));
+        });
+        find(&mut all, |all, _| {
+            let since = Instant::now();
+            let mut there = || {
                 all.iter_mut()
-                    .filter_map(|one| one.end_again().then_some(()))
+                    .filter_map(|one| one.end().then_some(()))
                     .count()
             };
-            while again() > 0 && since.elapsed() < GOES {
+            while there() > 0 && since.elapsed() < GOES {
                 std::thread::sleep(Duration::from_micros(500));
             }
-            let mut silent = false;
-            for pid in pids() {
-                match unique(pid) {
-                    Some(p) => {
-                        let has = |id: u64| all.iter().any(|one| one.id == id);
-                        if has(p.started_by) && !has(p.id) {
-                            found.push((pid, p.id));
-                        }
-                    }
-                    // SAFETY: no signal, only the question whether one could be sent.
-                    None => silent |= unsafe { libc::kill(pid, 0) } == 0,
-                }
-            }
-            if found.is_empty() {
-                let from = *nothing.get_or_insert_with(Instant::now);
-                let wait = silent && from.elapsed() < ANSWERS;
-                quiet += u32::from(!wait);
-                std::thread::sleep(Duration::from_millis(3));
-            }
-        }
+        });
         all
     }
 
-    fn is(pid: pid_t, id: u64) -> bool {
-        unique(pid).is_some_and(|p| p.id == id)
+    /// Adds to `all` what those in it started, until two looks in a row find none. Before each look, `then`
+    /// does what is to be done to them; those from the number it is given on are new.
+    fn find(all: &mut Vec<One>, then: impl Fn(&mut [One], usize)) {
+        let mut nothing: Option<Instant> = None;
+        let mut quiet = 0;
+        let mut new = all.len();
+        while quiet < 2 {
+            then(all, new);
+            new = all.len();
+            let mut silent = false;
+            for pid in pids() {
+                let Some(p) = unique(pid) else {
+                    // SAFETY: no signal, only the question whether one could be sent.
+                    silent |= unsafe { libc::kill(pid, 0) } == 0;
+                    continue;
+                };
+                if let Some(one) = all.iter_mut().find(|one| one.id == p.id) {
+                    one.saw(&p);
+                } else if all.iter().any(|one| one.started(&p)) {
+                    all.push(One::new(pid, &p));
+                }
+            }
+            if all.len() > new {
+                nothing = None;
+                quiet = 0;
+                continue;
+            }
+            // One that is starting its program gives no answer for a moment.
+            let from = *nothing.get_or_insert_with(Instant::now);
+            if !(silent && from.elapsed() < ANSWERS) {
+                quiet += 1;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
     }
 
     /// The numbers of `pid` and of the one that started it; `None` for one that is gone.
@@ -290,7 +324,9 @@ mod below {
             uuid: [0; 16],
             id: 0,
             started_by: 0,
-            rest: [0; 3],
+            version: 0,
+            first_parent_version: 0,
+            rest: [0; 2],
         };
         let size = std::mem::size_of::<Unique>() as c_int;
         // SAFETY: it writes no more than `size` bytes to `info`, a structure of numbers.
