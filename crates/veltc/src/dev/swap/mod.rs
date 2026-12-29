@@ -19,6 +19,8 @@ use super::native::{source_files, Fingerprint};
 use ahead::Changed;
 pub use behind::Behind;
 pub use carried::Carried;
+pub(super) use late::made;
+use late::{Late, Ready};
 
 use crate::cli::BuildArgs;
 use crate::commands::{failure_code, report};
@@ -36,9 +38,9 @@ pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 pub fn serve_reloads(
     channel: Stream,
     opts: BuildOptions,
-    mut session: DevSession,
+    session: DevSession,
     mut carried: Carried,
-    behind: Option<Behind>,
+    mut behind: Option<Behind>,
     (args, hands): (&BuildArgs, bool),
 ) {
     let flags = Report {
@@ -53,6 +55,8 @@ pub fn serve_reloads(
         .name("velt-dev-reload".into())
         .spawn(move || {
             let requests = Requests::of(Arc::new(channel));
+            let left = behind.as_mut().and_then(|b| b.left(&session));
+            let mut session = Late::of(session, left, flags.verbose);
             let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
             let mut ran = start(&carried);
             requests.next();
@@ -73,10 +77,10 @@ pub fn serve_reloads(
                 ran = start(&carried);
             }
             // Before the bodies are put away, which it reads.
-            let keep = |session: &mut DevSession, carried: &Carried| {
+            let keep = |session: &mut Late, carried: &Carried| {
                 let running = carried.dev_program.as_ref();
                 if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
+                    session.ready().keep_running(running);
                 }
             };
             keep(&mut session, &carried);
@@ -312,7 +316,7 @@ pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
 /// one differently restarts. `changed`: the files seen to change, if known. Sources that were still
 /// being written are built again (`settled`).
 fn reload(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -356,7 +360,7 @@ const ATTEMPTS: usize = 10;
 /// that would restart the program (`driver::decline_library`), and the running program was not
 /// touched; never with `last` (the files seen to change, and whether to take them as they are).
 fn attempt(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -600,6 +604,7 @@ fn attempt(
         std::process::abort();
     }
     let start = Instant::now();
+    let session = session.ready();
     let mut steps = vec![];
     // A comparison's cold builds take hundreds of megabytes, more or less of them freed when this is
     // read: the process's memory says nothing of replaced values then.
@@ -680,6 +685,7 @@ mod ahead;
 mod behind;
 mod carried;
 mod compare;
+mod late;
 mod settled;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,
