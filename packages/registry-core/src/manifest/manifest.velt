@@ -146,9 +146,12 @@ export class Manifest {
   nativeThreads: Map<string, i32> = new Map();
   tsCompat: string[] = [];
   lint: LintConfig | null = null;
-  /** `build` was given; `cpu` is its one field. */
+  /** `build` was given; its fields are `cpu` and `wasm`. */
   build: bool = false;
   cpu: string | null = null;
+  /** `build.wasm` was given, and its `threads`. */
+  wasm: bool = false;
+  wasmThreads: bool | null = null;
   workers: WorkersConfig | null = null;
 
   /** The JSON of `velt manifest --json`. */
@@ -257,7 +260,15 @@ export class Manifest {
     }
     if (this.build) {
       const cpu = this.cpu;
-      out.push(cpu != null ? `"build":{"cpu":${quote(cpu)}}` : `"build":{}`);
+      const fields: string[] = [];
+      if (cpu != null) {
+        fields.push(`"cpu":${quote(cpu)}`);
+      }
+      if (this.wasm) {
+        const threads = this.wasmThreads;
+        fields.push(threads != null ? `"wasm":{"threads":${threads}}` : `"wasm":{}`);
+      }
+      out.push(`"build":{${fields.join(",")}}`);
     }
     const workers = this.workers;
     if (workers != null) {

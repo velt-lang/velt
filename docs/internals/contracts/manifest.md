@@ -32,7 +32,7 @@ export const pkg: Package = {
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
-  build: { cpu: "x86-64-v3" },  // optional: how the root package's program is built
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
   allowNative: ["sqlite"],      // optional: packages whose native code the program allows
@@ -849,7 +849,7 @@ Contract: [native_abi.md](native_abi.md).
 
 ## Build settings
 ```ts ignore
-build: { cpu: "x86-64-v3" },
+build: { cpu: "x86-64-v3", wasm: { threads: true } },
 ```
 - `vpm::Manifest::build` (`Option<BuildConfig>`): `cpu`, the CPU the program is built for, as
   `velt build --cpu` (`baseline`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `native` or an LLVM CPU
@@ -858,6 +858,10 @@ build: { cpu: "x86-64-v3" },
 - The reader checks only the spelling (lowercase letters, digits, `.` and `-`): "build.cpu `<x>`
   is not a CPU name (such as `x86-64-v3`, `native` or `znver4`)"; the build checks the CPU
   against the target. An unknown key in `build` is an error.
+- `wasm` (`WasmConfig`): `threads: true` makes a browser build (`wasm32-unknown-unknown`) one for
+  several threads, as `velt build --threads` (docs/internals/design/wasm-threads.md). Only the root
+  package's makes a build so (`commands::wasm::thread_target`); a native, a WASI and a `--host`
+  build do not use it. A browser build without threads notes the dependencies that have it.
 - `to_velt` writes `build` last; `velt manifest --json` prints it when present.
 
 ## Toolchain requirement

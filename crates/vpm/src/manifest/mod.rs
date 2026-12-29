@@ -179,6 +179,27 @@ pub struct BuildConfig {
     /// `$VELT_CPU`, take precedence). Checked here for its spelling, by the build for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<String>,
+    /// `wasm`: how the program is built for WebAssembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<WasmConfig>,
+}
+
+/// The `build.wasm` object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WasmConfig {
+    /// `threads: true`: several threads in a browser, as `velt build --threads` (`None`: not
+    /// written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<bool>,
+}
+
+impl Manifest {
+    /// `build.wasm.threads`: the package's program runs on several threads in a browser.
+    pub fn wasm_threads(&self) -> bool {
+        let wasm = self.build.as_ref().and_then(|b| b.wasm.as_ref());
+        wasm.and_then(|w| w.threads).unwrap_or(false)
+    }
 }
 
 /// The `jsx` object (docs/internals/contracts/jsx.md "Choosing the provider").
