@@ -28,6 +28,11 @@ const threads = node?.("node:worker_threads");
 const URL_HERE = import.meta.url;
 /** How a message that starts a worker is told from any other. */
 const TAG = "velt-thread";
+/**
+ * The end of a thread's stack that the program's own functions stop above (velt_codegen_llvm
+ * `llc/stack_guard.rs`): for the code of the C library and of velt_support, which has no such check.
+ */
+const STACK_SPARE = 16384;
 /** The most workers a program is given. */
 const MOST_WORKERS = 256;
 
@@ -218,6 +223,8 @@ async function workerMain(message, post, begun) {
   };
   const threadsHost = {
     count: () => count,
+    // Where this thread's stack ends; the first one's at the memory's start, which 0 would not say.
+    stack: () => rt.exports.velt_stack_low.value || STACK_SPARE,
     begin: (start, arg, stack, size) => post({ begin: { start, arg, stack, size } }),
     idle(word) {
       wanted = word;
@@ -254,11 +261,16 @@ async function workerMain(message, post, begun) {
     behind,
     write,
     imports,
+    trapped() {
+      const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
+      // Below its end; the first thread's then wrapped below address 0.
+      return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
+    },
     ended: (code, error) =>
       post({ end: true, code, error, writes: message.sent && Atomics.load(message.sent, 0) }),
   });
-  const { velt_tls_base, velt_tls_start, velt_tls_first, __stack_pointer, __indirect_function_table } =
-    rt.exports;
+  const { velt_tls_base, velt_tls_start, velt_tls_first, velt_stack_low } = rt.exports;
+  const { __stack_pointer, __indirect_function_table } = rt.exports;
   // A thread's own values (velt_codegen_llvm `function/tls.rs`): their bytes at its start behind
   // their count, copied to the thread's block at `at`.
   const begins = (at, size) => {
@@ -279,6 +291,7 @@ async function workerMain(message, post, begun) {
   const at = (begin.stack + begin.size - size) & -16;
   begins(at, size);
   __stack_pointer.value = at;
+  velt_stack_low.value = begin.stack + STACK_SPARE;
   rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));
 }
 
