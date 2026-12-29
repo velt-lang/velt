@@ -33,6 +33,7 @@ import {
   statePoll,
   stdUsed,
 } from "velt/lang/intrinsics";
+import * as park from "#sched-park";
 import * as od from "./sched_all_order";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
@@ -146,14 +147,20 @@ export function schedWorkerCount(): u64 {
 
 /**
  * `currentWorker()`: this thread's worker index (0 off the workers); a spare worker reports one
- * of the configured ones, so the index stays below `workerCount()` (#2371).
+ * of the configured ones, so the index stays below `workerCount()` (#2371); never worker 0 where
+ * only its thread may call the host (`ZERO_ALONE`: a task that asked first would be told wrong).
  */
 export function schedCurrentWorker(): u64 {
   const w = t.here();
   if (w === 0) {
     return 0;
   }
-  return (m.ld(w + t.E_INDEX) % m.ld(m.ld(w + t.E_MAIN) + t.E_COUNT)) as u64;
+  const i = m.ld(w + t.E_INDEX);
+  const n = m.ld(m.ld(w + t.E_MAIN) + t.E_COUNT);
+  if (park.ZERO_ALONE && i >= n && n > 1) {
+    return (1 + ((i - n) % (n - 1))) as u64;
+  }
+  return (i % n) as u64;
 }
 
 /**

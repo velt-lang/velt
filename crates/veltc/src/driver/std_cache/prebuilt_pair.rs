@@ -6,43 +6,72 @@
 //! nothing never runs them. Which one a program links is known when it is lowered, after the
 //! check has called the object's functions, so the object found has both.
 //!
-//! The file: [`MAGIC`], the length of the first object (8 bytes, little endian), the object
-//! without pads, the one with them. The first can itself be a pair (see [`super::compact`]).
-//! Its key, its manifest and its hash are those of any object.
+//! The file holds [`MAGIC`], both lengths (8 bytes each, little endian), the object without
+//! pads and the one with them. The first can itself be a pair (see [`super::compact`]).
+//! Its key, manifest and hash are those of any object.
 
 use std::path::PathBuf;
 
 use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator, Ty};
 
 /// What a file with two objects starts with: no object format's first bytes.
-const MAGIC: &[u8; 8] = b"veltpair";
+const MAGIC: &[u8; 8] = b"veltpai2";
+pub(super) const HEADER: usize = MAGIC.len() + 16;
 
 /// The two objects as one file.
 pub(super) fn join(plain: &[u8], catching: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + plain.len() + catching.len());
+    let mut out = Vec::with_capacity(HEADER + plain.len() + catching.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(plain.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(catching.len() as u64).to_le_bytes());
     out.extend_from_slice(plain);
     out.extend_from_slice(catching);
     out
 }
 
-/// The two parts of a complete pair.
-pub(super) fn split(file: &[u8]) -> Option<(&[u8], &[u8])> {
-    let rest = file.strip_prefix(MAGIC)?;
-    let (len, rest) = rest.split_first_chunk::<8>()?;
-    let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
-    rest.split_at_checked(len)
+/// Position the file at the chosen object and give its length. A single object
+/// (`None`) can be linked as it is. Read just the header even for a large pair.
+fn select(file: &mut std::fs::File, catching: bool) -> std::io::Result<Option<u64>> {
+    use std::io::{ErrorKind, Read, Seek, SeekFrom};
+
+    let mut word = [0; 8];
+    match file.read_exact(&mut word) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+        // An older compiler's pair has no second length. Never link it as a single object.
+        Ok(()) if &word == b"veltpair" => return Err(ErrorKind::InvalidData.into()),
+        Ok(()) if &word != MAGIC => return Ok(None),
+        Ok(()) => {}
+    }
+    let mut header = [0; HEADER];
+    header[..8].copy_from_slice(&word);
+    file.read_exact(&mut header[8..])?;
+    let (plain, pads) = lengths(&header, file.metadata()?.len())?;
+    if catching {
+        file.seek(SeekFrom::Start(HEADER as u64 + plain))?;
+        Ok(Some(pads))
+    } else {
+        Ok(Some(plain))
+    }
 }
 
-/// Is the file at `path` a pair ([`join`])? Its first bytes say so.
-pub(super) fn is_pair(path: &std::path::Path) -> std::io::Result<bool> {
-    use std::io::Read;
-    let mut start = vec![];
-    std::fs::File::open(path)?
-        .take(MAGIC.len() as u64)
-        .read_to_end(&mut start)?;
-    Ok(start == MAGIC)
+/// Both lengths are checked against the enclosing member, including for nested pairs.
+pub(super) fn lengths(header: &[u8; HEADER], size: u64) -> std::io::Result<(u64, u64)> {
+    use std::io::ErrorKind;
+    if !header.starts_with(MAGIC) {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let first = u64::from_le_bytes(header[8..16].try_into().unwrap());
+    let second = u64::from_le_bytes(header[16..].try_into().unwrap());
+    let end = (HEADER as u64)
+        .checked_add(first)
+        .and_then(|n| n.checked_add(second))
+        .ok_or(ErrorKind::InvalidData)?;
+    match size.cmp(&end) {
+        std::cmp::Ordering::Less => Err(ErrorKind::UnexpectedEof.into()),
+        std::cmp::Ordering::Greater => Err(ErrorKind::InvalidData.into()),
+        std::cmp::Ordering::Equal => Ok((first, second)),
+    }
 }
 
 /// The object of `program`; with `plain` ([`without_pads`]), which the executor's has, the file
@@ -115,24 +144,33 @@ pub(super) fn put_one(
     pending: Option<&mut Option<super::compact::Pending>>,
 ) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", from.display());
-    if !is_pair(from).map_err(failed)? {
+    let mut file = std::fs::File::open(from).map_err(failed)?;
+    let Some(len) = select(&mut file, catches).map_err(failed)? else {
         return place.put_named(name, from);
+    };
+    if catches || !name.starts_with("hook") || len < HEADER as u64 {
+        return place.put_part(name, file, len);
     }
-    let file = std::fs::read(from).map_err(failed)?;
-    let short = || format!("{}: cut short", from.display());
-    let (plain, pads) = split(&file).ok_or_else(short)?;
-    if catches || !plain.starts_with(MAGIC) {
-        return place.put_bytes(name, if catches { pads } else { plain });
+    // Only the plain member of a shipped hook can itself be a pair. Keep the
+    // file open at the full object until the linker has the complete input list.
+    use std::io::{Read, Seek};
+    let mut header = [0; HEADER];
+    file.read_exact(&mut header).map_err(failed)?;
+    if !header.starts_with(MAGIC) {
+        file.seek_relative(-(HEADER as i64)).map_err(failed)?;
+        return place.put_part(name, file, len);
     }
-    let (full, _) = split(plain).ok_or_else(short)?;
+    let (full, extra) = lengths(&header, len).map_err(failed)?;
     if let Some(slot) = pending.filter(|s| s.is_none()) {
         *slot = Some(super::compact::Pending {
             name: name.into(),
             file,
+            full,
+            extra,
         });
         return Ok(place.dir.join(format!("{name}.{}", place.ext)));
     }
-    place.put_bytes(name, full)
+    place.put_part(name, file, full)
 }
 
 /// Does a call in `program` go on in a cleanup pad when the callee panics?
@@ -262,14 +300,52 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_pair_cannot_borrow_bytes_from_the_cleanup_pads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = super::super::Place {
+            dir: tmp.path().join("placed"),
+            ext: "o".into(),
+        };
+        let from = tmp.path().join("executor");
+        let mut inner = join(b"full", b"alternative");
+        inner.pop();
+        std::fs::write(&from, join(&inner, b"pads")).unwrap();
+        assert!(put_one(&place, "hook0", &from, false, None).is_err());
+        let pads = put_one(&place, "hook0", &from, true, None).unwrap();
+        assert_eq!(std::fs::read(pads).unwrap(), b"pads");
+    }
+
+    #[test]
     fn a_pair_gives_back_each_object() {
-        let file = join(b"\x7fELF plain", b"\x7fELF with pads");
-        assert_eq!(
-            split(&file),
-            Some((&b"\x7fELF plain"[..], &b"\x7fELF with pads"[..]))
-        );
-        assert_eq!(split(b"\x7fELF alone"), None);
-        // Cut short within the first object.
-        assert_eq!(split(&file[..20]), None);
+        use std::io::Seek;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pair");
+        let open = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::File::open(&path).unwrap()
+        };
+        let pair = join(b"\x7fELF plain", b"\x7fELF with pads");
+        for (catches, start, len) in [(false, 24, 10), (true, 34, 14)] {
+            let mut file = open(&pair);
+            assert_eq!(select(&mut file, catches).unwrap(), Some(len));
+            assert_eq!(file.stream_position().unwrap(), start);
+        }
+        assert_eq!(select(&mut open(b"\x7fELF alone"), true).unwrap(), None);
+        assert!(select(&mut open(b"veltpair"), false).is_err());
+        for len in MAGIC.len()..pair.len() {
+            for catches in [false, true] {
+                let error = select(&mut open(&pair[..len]), catches).unwrap_err();
+                assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{len}");
+            }
+        }
+        for start in [8, 16] {
+            let mut bad = pair.clone();
+            bad[start..start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            assert!(select(&mut open(&bad), true).is_err());
+        }
+        let mut bad = pair;
+        bad.push(0);
+        assert!(select(&mut open(&bad), true).is_err());
     }
 }

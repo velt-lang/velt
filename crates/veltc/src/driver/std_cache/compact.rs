@@ -14,7 +14,7 @@ use velt_common::std_hooks::{hook_index, prebuilt, HOOKS};
 use velt_vir::vir::{Linkage, Program};
 use velt_vir::ENTRY_PREFIX;
 
-use super::prebuilt_pair::{join, split};
+use super::prebuilt_pair::{join, lengths, HEADER};
 
 pub(super) fn enabled(target: &str) -> bool {
     target == "x86_64-unknown-linux-gnu"
@@ -165,29 +165,57 @@ fn other_exports(full: &[u8], small: &[u8]) -> Option<Vec<u8>> {
 /// all the inputs: a cached function can call entries the final VIR never mentions.
 pub(in crate::driver) struct Pending {
     pub(super) name: String,
-    pub(super) file: Vec<u8>,
+    pub(super) file: std::fs::File,
+    pub(super) full: u64,
+    pub(super) extra: u64,
 }
 
 impl Pending {
+    /// The open file is at the full object. Skip its body and read the alternative
+    /// once, including its index. Neither choice needs to read the cleanup pads.
+    fn alternative<'a>(&mut self, bytes: &'a mut Vec<u8>) -> Option<(&'a [u8], &'a [u8])> {
+        use std::io::{Read, Seek};
+        self.file
+            .seek_relative(i64::try_from(self.full).ok()?)
+            .ok()?;
+        let n = (&mut self.file).take(self.extra).read_to_end(bytes).ok()?;
+        if n as u64 != self.extra {
+            return None;
+        }
+        let (header, data) = bytes.split_first_chunk::<HEADER>()?;
+        let (index, _) = lengths(header, self.extra).ok()?;
+        data.split_at_checked(usize::try_from(index).ok()?)
+    }
+
     pub(in crate::driver) fn place(
-        self,
+        mut self,
         place: &super::Place,
         inputs: &mut Inputs<'_>,
         plain: bool,
     ) -> Result<(), String> {
-        let (full, alternative) = split(&self.file)
-            .and_then(|(choices, _)| split(choices))
-            .ok_or("incomplete executor object")?;
+        use std::io::{Seek, SeekFrom};
         let path = place.dir.join(format!("{}.{}", self.name, place.ext));
         let start = std::time::Instant::now();
-        let compact = split(alternative)
-            .filter(|(other, small)| plain && fits(other, small, inputs, &path).unwrap_or(false))
-            .map(|(_, small)| small);
+        let mut bytes = vec![];
+        let compact = if plain {
+            self.alternative(&mut bytes)
+                .filter(|(other, small)| fits(other, small, inputs, &path).unwrap_or(false))
+                .map(|(_, small)| small)
+        } else {
+            None
+        };
         if super::stats() {
             let which = if compact.is_some() { "compact" } else { "full" };
             eprintln!("velt: executor object: {which} ({:?})", start.elapsed());
         }
-        place.put_bytes(&self.name, compact.unwrap_or(full))?;
+        if let Some(small) = compact {
+            place.put_part(&self.name, small, small.len() as u64)?;
+        } else {
+            self.file
+                .seek(SeekFrom::Start(2 * HEADER as u64))
+                .map_err(|e| e.to_string())?;
+            place.put_part(&self.name, self.file, self.full)?;
+        }
         Ok(())
     }
 }

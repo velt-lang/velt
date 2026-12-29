@@ -26,10 +26,10 @@ SCHED = "lib/hooks/x86_64-unknown-linux-gnu/lang_hooks_sched.o"
 
 
 def pair(data):
-    assert data.startswith(b"veltpair")
-    at = 16 + int.from_bytes(data[8:16], "little")
-    assert 16 < at < len(data)
-    return data[16:at], data[at:]
+    assert data.startswith(b"veltpai2")
+    at = 24 + int.from_bytes(data[8:16], "little")
+    assert 24 < at < len(data) and at + int.from_bytes(data[16:24], "little") == len(data)
+    return data[24:at], data[at:]
 
 
 def definitions(path):
