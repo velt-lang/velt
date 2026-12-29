@@ -372,11 +372,11 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
 
 /// The closures `gone` of undone checks have names no closure has, unless they are made again: the
 /// definition of one that a try made or an edit took out stays, and its name may be another one's then
-/// (`closure_names.rs`).
+/// (`closure_names.rs`). It says whose they were, by which two checks are compared (`interface`).
 fn unname(cx: &mut Ctx, gone: &[DefId]) {
     for c in gone {
         if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-            f.name = format!("{{taken out#{}}}", c.0);
+            f.name = crate::interface::taken_out(&f.name, *c);
         }
     }
 }
