@@ -104,6 +104,10 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
+        // Most are std's.
+        if name.starts_with("std/") {
+            return None;
+        }
         let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;

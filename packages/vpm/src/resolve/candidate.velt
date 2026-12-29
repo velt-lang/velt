@@ -18,6 +18,7 @@ import { Locations } from "../registry/locations";
 import { archiveRoot, checkoutUrl, urlLinkWarnings } from "../url/url_checkout";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
+import { MemberManifests } from "../workspace/member_manifests";
 import { Source } from "./resolution";
 import { Named, sameArchive, Want, wantsOf } from "./want";
 
@@ -56,16 +57,20 @@ function innerPath(path: string, root: string, why: string): string | null throw
   return path == root ? null : relative(path, root);
 }
 
-/** The package `name` in the directory `dir`, whose manifest `known` is when it has been read. */
+/**
+ * The package `name` in the directory `dir`, whose manifest `known` is when it has been read; `manifests`
+ * reads it otherwise.
+ */
 export function pathCandidate(
   name: string,
   dir: string,
   known: Manifest | null,
+  manifests: MemberManifests,
   rootDir: string,
 ): Candidate throws VpmError {
   let manifest: Manifest;
   try {
-    manifest = known ?? manifestAt(dir);
+    manifest = known ?? manifests.at(dir, rootDir);
   } catch (e) {
     throw new VpmError(
       `path dependency \`${name}\` at \`${relative(dir, rootDir)}\`: ${e.message}`,

@@ -1,0 +1,173 @@
+// A function stored through an `any` in an object's field, where nothing stores one in that field by
+// its type, crosses with the list, set, map, tuple or object that holds the object, as it does with
+// the object itself; so does one read from an array first. One that changes what it captured is an
+// error. (Each here has a type of its own, which tells it from the others.)
+import { channel } from "velt/sync";
+
+// A field of a function type the program stores in by its type.
+class Other {
+  cb: ((s: string, k: number, more: boolean) => number) | null = null;
+}
+
+class PList {
+  list: (() => void) | null = null;
+}
+
+class PPushed {
+  pushed: ((a: string) => void) | null = null;
+}
+
+class PSet {
+  set: ((a: number) => void) | null = null;
+}
+
+class PMap {
+  map: ((a: boolean) => void) | null = null;
+}
+
+class PNested {
+  nested: ((a: string, b: string) => void) | null = null;
+}
+
+class PTuple {
+  tuple: ((a: string, b: number) => void) | null = null;
+}
+
+class PSpread {
+  spread: ((a: number, b: string) => void) | null = null;
+}
+
+class PObject {
+  object: ((a: number, b: number) => void) | null = null;
+}
+
+class PReturned {
+  returned: ((a: boolean, b: string) => void) | null = null;
+}
+
+function listedPReturned(p: PReturned): PReturned[] {
+  return [p];
+}
+
+class PField {
+  field: ((a: string, b: boolean) => void) | null = null;
+}
+
+class BoxPField {
+  items: PField[] = [];
+}
+
+class PMapped {
+  mapped: ((a: boolean, b: boolean) => void) | null = null;
+}
+
+class PLoose {
+  loose: ((a: number, b: boolean) => void) | null = null;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+
+  const list1 = new PList();
+  const listAny: any = list1;
+  listAny.list = () => {
+    n += 1;
+  };
+  const lists: PList[] = [list1];
+  channel<PList[]>(1).trySend(lists);
+
+  const pushed1 = new PPushed();
+  const pushedAny: any = pushed1;
+  pushedAny.pushed = (a: string) => {
+    n += 1;
+  };
+  const pusheds: PPushed[] = [];
+  pusheds.push(pushed1);
+  channel<PPushed[]>(1).trySend(pusheds);
+
+  const set1 = new PSet();
+  const setAny: any = set1;
+  setAny.set = (a: number) => {
+    n += 1;
+  };
+  const sets: Set<PSet> = new Set<PSet>([set1]);
+  channel<Set<PSet>>(1).trySend(sets);
+
+  const map1 = new PMap();
+  const mapAny: any = map1;
+  mapAny.map = (a: boolean) => {
+    n += 1;
+  };
+  const maps: Map<string, PMap> = new Map<string, PMap>([["k", map1]]);
+  channel<Map<string, PMap>>(1).trySend(maps);
+
+  const nested1 = new PNested();
+  const nestedAny: any = nested1;
+  nestedAny.nested = (a: string, b: string) => {
+    n += 1;
+  };
+  const nesteds: PNested[][] = [[nested1]];
+  channel<PNested[][]>(1).trySend(nesteds);
+
+  const tuple1 = new PTuple();
+  const tupleAny: any = tuple1;
+  tupleAny.tuple = (a: string, b: number) => {
+    n += 1;
+  };
+  const tuples: [number, PTuple] = [1, tuple1];
+  channel<[number, PTuple]>(1).trySend(tuples);
+
+  const spread1 = new PSpread();
+  const spreadAny: any = spread1;
+  spreadAny.spread = (a: number, b: string) => {
+    n += 1;
+  };
+  const spreads: PSpread[] = [...[spread1]];
+  channel<PSpread[]>(1).trySend(spreads);
+
+  const object1 = new PObject();
+  const objectAny: any = object1;
+  objectAny.object = (a: number, b: number) => {
+    n += 1;
+  };
+  const objects: { inner: PObject } = { inner: object1 };
+  channel<{ inner: PObject }>(1).trySend(objects);
+
+  const returned1 = new PReturned();
+  const returnedAny: any = returned1;
+  returnedAny.returned = (a: boolean, b: string) => {
+    n += 1;
+  };
+  const returneds: PReturned[] = listedPReturned(returned1);
+  channel<PReturned[]>(1).trySend(returneds);
+
+  const field1 = new PField();
+  const fieldAny: any = field1;
+  fieldAny.field = (a: string, b: boolean) => {
+    n += 1;
+  };
+  const fields: BoxPField = new BoxPField();
+  fields.items.push(field1);
+  channel<BoxPField>(1).trySend(fields);
+
+  const mapped1 = new PMapped();
+  const mappedAny: any = mapped1;
+  mappedAny.mapped = (a: boolean, b: boolean) => {
+    n += 1;
+  };
+  const mappeds: PMapped[] = [mapped1].map((x) => x);
+  channel<PMapped[]>(1).trySend(mappeds);
+
+  const loose1 = new PLoose();
+  const looseAny: any = loose1;
+  const fns = [
+    (a: number, b: boolean) => {
+      n += 1;
+    },
+  ];
+  looseAny.loose = fns[0];
+  channel<PLoose[]>(1).trySend([loose1]);
+  console.log(n);
+}
