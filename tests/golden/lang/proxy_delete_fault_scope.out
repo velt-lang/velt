@@ -1,1 +1,2 @@
 local Cannot delete property 'length' of [object Array] true
+caller Cannot delete property 'length' of [object String]

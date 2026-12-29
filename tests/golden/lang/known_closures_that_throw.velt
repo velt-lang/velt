@@ -1,0 +1,164 @@
+// A closure called by the name of the constant that holds it, which throws or doesn't, beside others
+// of its type that do: each error goes to the nearest handler, also out of a constant used before its
+// value is there, out of a captured one and out of two that call each other.
+
+let refuses = false;
+
+function check(what: string): void {
+  if (refuses) {
+    throw new RangeError(what);
+  }
+}
+
+const loud = (n: number): number => {
+  check("loud");
+  return n;
+};
+const quiet = (n: number): number => n * 2;
+const list: ((n: number) => number)[] = [quiet, loud];
+
+function local(n: number): number {
+  const add = (m: number): number => m + n;
+  const refuse = (m: number): number => {
+    check("local");
+    return add(m);
+  };
+  list.push(add);
+  return add(1) + refuse(2);
+}
+
+function captured(n: number): number {
+  const inner = (m: number): number => {
+    check("captured");
+    return m;
+  };
+  const outer = (m: number): number => quiet(m) + inner(m);
+  return outer(n);
+}
+
+function late(n: number, early: boolean): number {
+  const both = (m: number): number => one(m) + 1;
+  if (early) {
+    both(n);
+  }
+  const one = (m: number): number => {
+    check("late");
+    return m + n;
+  };
+  return both(n);
+}
+
+function each(n: number): number {
+  const even = (m: number): number => (m <= 0 ? 0 : odd(m - 1) + 1);
+  const odd = (m: number): number => {
+    if (m === 1) {
+      check("odd");
+    }
+    return m <= 0 ? 0 : even(m - 1) + 1;
+  };
+  return even(n);
+}
+
+function generic<T>(x: T, size: (x: T) => number): number {
+  const twice = (y: T): number => size(y) * 2;
+  return twice(x);
+}
+
+function changed(n: number): number {
+  let f = (m: number): number => m + 1;
+  if (n > 1) {
+    f = loud;
+  }
+  return f(n);
+}
+
+function shown<T>(x: T): string {
+  const text = (y: T): string => `${y}`;
+  return text(x);
+}
+
+async function awaited(n: number): Promise<number> {
+  const later = async (m: number): Promise<number> => {
+    check("awaited");
+    return m;
+  };
+  const plain = (m: number): number => {
+    check("plain");
+    return m;
+  };
+  return (await later(n)) + plain(n);
+}
+
+/** The arguments throw, the closure doesn't, though others of its type do. */
+const counts: ((xs: readonly number[], n: number) => number)[] = [];
+counts.push((xs, n) => {
+  check("count");
+  return xs.length + n;
+});
+
+function argument(n: number): number {
+  const size = (xs: readonly number[], m: number): number => xs.length + m;
+  counts.push(size);
+  const xs = [1, 2, 3];
+  return size(xs, loud(n));
+}
+
+function argumentHeld(n: number): number {
+  const by = n * 10;
+  const size = (xs: readonly number[], m: number): number => xs.length + m + by;
+  counts.push(size);
+  const xs = [1, 2, 3];
+  return size(xs, loud(n));
+}
+
+function argumentOnly(n: number): number {
+  const size = (xs: readonly number[], m: number): number => xs.length + m;
+  return size([1, 2, 3], loud(n));
+}
+
+/** Only ever called by its name, also by itself, with a result of its own. */
+function down(n: number): string {
+  const names = (m: number): string[] => (m <= 0 ? [] : [...names(m - 1), `n${m}`]);
+  const none = (): void => {
+    log.push("none");
+  };
+  none();
+  return names(n).join();
+}
+
+const log: string[] = [];
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("quiet", () => quiet(1));
+  tried("loud", () => loud(1));
+  tried("local", () => local(1));
+  tried("captured", () => captured(1));
+  tried("late", () => late(1, false));
+  tried("early", () => late(1, true));
+  tried("each", () => each(4));
+  tried("generic", () => generic("abc", (s) => s.length));
+  tried("generic loud", () => generic(3, loud));
+  tried("changed", () => changed(2));
+  tried("shown", () => shown(12));
+  tried("argument", () => argument(4));
+  tried("argument held", () => argumentHeld(4));
+  tried("argument only", () => argumentOnly(4));
+  tried("counts", () => counts.map((f) => f([1], 1)).join());
+  tried("down", () => `${down(3)} ${log.length}`);
+  tried("symbol", () => shown(Symbol("s")));
+  tried("list", () => list.map((f) => f(1)).join());
+  try {
+    console.log("awaited", await awaited(1));
+  } catch (e) {
+    console.log("awaited", (e as Error).message);
+  }
+}

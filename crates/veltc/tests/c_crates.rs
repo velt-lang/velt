@@ -502,6 +502,7 @@ pub extern "C" fn md_drop(done: Completion<i64>) {
 "#;
 
 const ASYNC_LIB: &str = r#"import { Completion, CString } from "velt/ffi";
+import { IoError } from "velt/io";
 
 declare c struct MdPoint {
   x: f64;
@@ -536,7 +537,7 @@ export async function run(): Promise<string> {
     // SAFETY: as above.
     await unsafe { md_fail() };
   } catch (e) {
-    out.push(`${e.code} ${e.message}`);
+    if (e instanceof IoError) out.push(`${e.code} ${e.message}`);
   }
   // SAFETY: as above.
   out.push(`${await unsafe { md_cancelled() }}`);
@@ -544,7 +545,7 @@ export async function run(): Promise<string> {
     // SAFETY: the crate drops the completion on a thread of its own, which fails the call.
     await unsafe { md_drop() };
   } catch (e) {
-    out.push(`${e.code}`);
+    if (e instanceof IoError) out.push(`${e.code}`);
   }
   return out.join("\n");
 }

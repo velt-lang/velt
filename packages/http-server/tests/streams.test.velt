@@ -14,11 +14,7 @@ class RenderError extends Error {}
 
 // The list, one chunk per item; each item's line is logged once it was sent (the next chunk is
 // asked for once the client took the previous one).
-async function* list(
-  count: i64,
-  broken: bool,
-  log: Shared<Mutex<string[]>>,
-): AsyncGenerator<u8[], RenderError> {
+async function* list(count: i64, broken: bool, log: Shared<Mutex<string[]>>): AsyncGenerator<u8[]> {
   yield utf8Encode("<ul>");
   for (let i: i64 = 1; i <= count; i++) {
     yield utf8Encode(`<li>${i}</li>`);

@@ -3,9 +3,11 @@
 
 use super::*;
 
-/// `velt dev -v`, which starts versions ahead whatever memory the machine has free.
+/// `velt dev -v`, which starts versions ahead whatever memory the machine has free, as nothing is handed
+/// over to them (`reload_handed`).
 fn ahead(dir: &Path) -> Dev {
-    Dev::start_with_env(dir, &["-v"], &[("VELT_DEV_AHEAD", "on")])
+    let env = [("VELT_DEV_AHEAD", "on"), ("VELT_DEV_HANDS", "off")];
+    Dev::start_with_env(dir, &["-v"], &env)
 }
 
 /// After a restart, the next reload starts a spare host beside the running one (Linux): a

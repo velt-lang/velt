@@ -1,0 +1,10 @@
+Error a   - Error Error: a false
+TypeError b   - TypeError TypeError: b true
+RangeError c   - RangeError RangeError: c false
+TypeError d   - Plain TypeError: d true
+Error e 7  d7 Named Error: e false
+Error f 7  d7 Quiet Error: f false
+Error g 7  L7 Loud Error: g false
+Error h  5 - Got Error: h false
+d9 changed code
+a.nothing is not a function

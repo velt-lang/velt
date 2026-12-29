@@ -100,11 +100,13 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     // Also with a warm cache: std's unit may be gone, or be another std's, which only the
     // warm-up itself looks at. It ends at once when nothing is missing.
     if background {
-        return start_in_background(all);
+        start_in_background(all)?;
+        // Said here: nobody reads what the one in the background says.
+        return warm_dir().map(drop).ok_or_else(no_programs);
     }
     make_std_known();
     let Some(dir) = warm_dir() else {
-        return Err("no warm-up programs: this velt has no share/velt/warm/".into());
+        return Err(no_programs());
     };
     let clang = has_clang();
     let all = all && clang;
@@ -726,6 +728,24 @@ fn warm_dir() -> Option<PathBuf> {
         return Some(Path::new(&share).join("warm")).filter(|d| d.is_dir());
     }
     warm_dir_of_std(&velt_loader::std_root()?)
+}
+
+/// The error of a warm-up without [`warm_dir`]: std's unit is there, which alone looks warm, and
+/// builds go on compiling what the cache should have.
+fn no_programs() -> String {
+    let set = std::env::var_os("VELT_SHARE").filter(|s| !s.is_empty());
+    let missing = match set {
+        Some(share) => format!(
+            "`{}` ($VELT_SHARE)",
+            Path::new(&share).join("warm").display()
+        ),
+        None => "`share/velt/warm` beside the `std` this velt uses".to_string(),
+    };
+    format!(
+        "the build cache is not warm: no warm-up programs, {missing} is missing. Builds will compile \
+         the functions of std it would have. Set VELT_SHARE to a \
+         `share/velt` that has `warm/`: a checkout's, or an installed velt's"
+    )
 }
 
 fn warm_dir_of_std(std: &Path) -> Option<PathBuf> {

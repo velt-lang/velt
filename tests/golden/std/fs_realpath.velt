@@ -31,12 +31,12 @@ async function main() {
   for (const missing of [`${dir}/root/dangling`, `${dir}/root/none.txt`]) {
     try {
       await realpath(missing);
-    } catch (e) {
+    } catch (e: any) {
       console.log(e.code);
     }
     try {
       realpathSync(missing);
-    } catch (e) {
+    } catch (e: any) {
       console.log("sync", e.code);
     }
   }

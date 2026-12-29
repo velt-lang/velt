@@ -38,7 +38,6 @@ fn an_error_in_a_helper_callback_is_reported_without_the_helpers_module() {
 fn check_helpers_eagerly(fn_value: &str) -> String {
     let l = common::programs::load_src(&format!(
         "import \"velt/lang/map/iterator_helpers\";\n\
-         import \"velt/lang/map/iterator_helpers_throwing\";\n\
          import \"velt/lang/map/iterator_slices\";\n\
          function main() {{\n  {fn_value}\n}}\n"
     ));

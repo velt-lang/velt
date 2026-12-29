@@ -40,14 +40,14 @@ pub(crate) fn of_hook(cx: &Ctx, f: DefId) -> Option<bool> {
     let hook = (HOOKS.iter()).find(|h| {
         h.prebuilt
             && h.module() == module.path
-            && matches!(cx.std_def(&h.qualified()), Some(Item::Def(d)) if d == f)
+            && matches!(cx.std_def(h.qualified()), Some(Item::Def(d)) if d == f)
     });
     hook.map(prebuilt::pure)
 }
 
 /// The canonical paths of the modules that define prebuilt hooks.
-fn prebuilt_modules() -> &'static FxHashSet<String> {
-    static MODULES: OnceLock<FxHashSet<String>> = OnceLock::new();
+fn prebuilt_modules() -> &'static FxHashSet<&'static str> {
+    static MODULES: OnceLock<FxHashSet<&'static str>> = OnceLock::new();
     MODULES.get_or_init(|| {
         (HOOKS.iter().filter(|h| h.prebuilt))
             .map(|h| h.module())

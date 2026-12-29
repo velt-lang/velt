@@ -27,11 +27,11 @@ const PLAIN: [(&str, TyKind); 5] = [
     ("s", TyKind::Str),
 ];
 
-fn plain_letter(kind: &TyKind) -> &'static str {
+pub(super) fn plain_letter(kind: &TyKind) -> &'static str {
     (PLAIN.iter()).find(|(_, k)| k == kind).map_or("", |p| p.0)
 }
 
-fn plain_of(letter: &str) -> Option<TyKind> {
+pub(super) fn plain_of(letter: &str) -> Option<TyKind> {
     (PLAIN.into_iter()).find_map(|(l, k)| (l == letter).then_some(k))
 }
 
@@ -86,6 +86,7 @@ impl CountedSeed {
             anywhere,
             roots,
             types,
+            shapes,
             traced,
             hooks,
         }) = proxies
@@ -93,6 +94,11 @@ impl CountedSeed {
             set('r', roots);
             set('x', types);
             set('y', traced);
+            let plain = |shape: &&Vec<String>| shape.iter().all(|name| one_line(name));
+            for shape in shapes.iter().filter(plain) {
+                let names = shape.iter().map(|name| format!("Q{name}\n"));
+                let _ = write!(out, "s\n{}", names.collect::<String>());
+            }
             let words = hooks.words().iter().map(|w| format!(" {w:x}"));
             let _ = writeln!(out, "h{}{}", *anywhere as u8, words.collect::<String>());
         }
@@ -157,6 +163,8 @@ impl CountedSeed {
         // The set names go into, and the name of the type that follows.
         let mut set: Option<&mut BTreeSet<String>> = None;
         let mut made: Option<String> = None;
+        // The object types that may hold a proxy, by the names of their fields.
+        let mut shapes: Vec<Vec<String>> = vec![];
         for line in text.lines() {
             let (kind, rest) = line.split_at_checked(1)?;
             match kind {
@@ -187,6 +195,8 @@ impl CountedSeed {
                 "r" => set = Some(&mut seed.proxies.get_or_insert_default().roots),
                 "x" => set = Some(&mut seed.proxies.get_or_insert_default().types),
                 "y" => set = Some(&mut seed.proxies.get_or_insert_default().traced),
+                "s" => shapes.push(vec![]),
+                "Q" => shapes.last_mut()?.push(rest.to_string()),
                 "h" => {
                     let (anywhere, words) = rest.split_at_checked(1)?;
                     let words = words.split_whitespace();
@@ -195,6 +205,7 @@ impl CountedSeed {
                     set = None;
                     let proxies = seed.proxies.get_or_insert_default();
                     (proxies.hooks, proxies.anywhere) = (hooks, anywhere == "1");
+                    proxies.shapes = shapes.drain(..).collect();
                 }
                 "m" => made = Some(rest.to_string()),
                 "C" | "D" | "A" | "N" | "U" | "B" | "T" | "M" | "P" | "R" | "S" | "O" | "F"

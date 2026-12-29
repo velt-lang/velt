@@ -65,7 +65,7 @@ impl Ctx<'_> {
     /// The promise types to replace, each with the one it is, which rejects with `any`.
     fn promises_to_unify(&mut self) -> Vec<(TyId, TyId)> {
         let mut out = vec![];
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return out;
         };
         if self.fn_sites.rejecting.is_empty() {

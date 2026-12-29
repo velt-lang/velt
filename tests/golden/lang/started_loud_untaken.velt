@@ -1,0 +1,14 @@
+// A promise nobody takes that rejects ends the program, beside one of its type that never does. As Node.
+async function bad(): Promise<void> {
+  await null;
+  throw new RangeError("nobody took me");
+}
+
+async function fine(): Promise<void> {
+  await null;
+  console.log("fine");
+}
+
+fine();
+const p = bad();
+setTimeout(() => console.log("not reached"), 50);

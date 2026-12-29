@@ -59,7 +59,7 @@ async function yields(n: i64): Promise<void> {
 
 // Spawns a grandchild into the same scope once it ran a while: by then the body has returned and
 // the scope waits.
-async function spawner(scope: TaskScope<Failed>, depth: i64): Promise<void> {
+async function spawner(scope: TaskScope, depth: i64): Promise<void> {
   await sleep(10);
   DONE.add(1);
   if (depth > 0) {
@@ -80,7 +80,7 @@ async function quietUntilAborted(signal: AbortSignal): Promise<i64> {
 }
 
 async function inner(fail: bool): Promise<i64> throws ScopeError {
-  return await taskScope(async (scope: TaskScope<ScopeError>): Promise<i64> throws ScopeError => {
+  return await taskScope(async (scope: TaskScope): Promise<i64> throws ScopeError => {
     const a = scope.spawn(after(5, 1));
     const b = scope.spawn(quietUntilAborted(scope.signal));
     if (fail) {
@@ -95,7 +95,7 @@ async function inner(fail: bool): Promise<i64> throws ScopeError {
 async function main() {
   // 1. Results in the order asked for; the children finish in the reverse order.
   DONE.store(0);
-  const order = await taskScope(async (scope: TaskScope<Failed>): Promise<string> throws Failed => {
+  const order = await taskScope(async (scope: TaskScope): Promise<string> throws Failed => {
     const handles: Promise<i64>[] = [];
     for (let i: i64 = 0; i < 8; i++) {
       handles.push(scope.spawn(after(5 * (8 - i), i)));
@@ -107,7 +107,7 @@ async function main() {
 
   // 2. Children nobody awaits: the scope settles after all of them.
   DONE.store(0);
-  const r2 = await taskScope(async (scope: TaskScope<Failed>): Promise<string> throws Failed => {
+  const r2 = await taskScope(async (scope: TaskScope): Promise<string> throws Failed => {
     for (let i: i64 = 0; i < 5; i++) {
       const h = scope.spawn(after(5 + 5 * i, i));
     }
@@ -117,7 +117,7 @@ async function main() {
 
   // 3. Children spawning children after the body returned.
   DONE.store(0);
-  await taskScope(async (scope: TaskScope<Failed>): Promise<void> throws Failed => {
+  await taskScope(async (scope: TaskScope): Promise<void> throws Failed => {
     const w1 = spawner(scope, 4);
     const h = scope.spawn(w1);
     const w2 = spawner(scope, 2);
@@ -126,12 +126,12 @@ async function main() {
   console.log("3:", DONE.load());
 
   // 4. No children at all.
-  const r4 = await taskScope(async (scope: TaskScope<Failed>): Promise<i64> throws Failed => 4);
+  const r4 = await taskScope(async (scope: TaskScope): Promise<i64> throws Failed => 4);
   console.log("4:", r4);
 
   // 5. Many children ending on any worker at about the same time.
   DONE.store(0);
-  await taskScope(async (scope: TaskScope<Failed>): Promise<void> throws Failed => {
+  await taskScope(async (scope: TaskScope): Promise<void> throws Failed => {
     for (let i: i64 = 0; i < 300; i++) {
       const h = scope.spawn(yields(i % 7));
     }
@@ -141,7 +141,7 @@ async function main() {
   // 6. The first failure in time wins over a later one and over the AbortErrors it causes.
   STOPPED.store(0);
   try {
-    await taskScope(async (scope: TaskScope<ScopeError>): Promise<i64> throws ScopeError => {
+    await taskScope(async (scope: TaskScope): Promise<i64> throws ScopeError => {
       const late = scope.spawn(failOnAbort(scope.signal));
       const early = scope.spawn(failAfter(10, "first"));
       const w = scope.spawn(untilAborted(scope.signal));
@@ -154,7 +154,7 @@ async function main() {
   // 7. The body fails while children run: they stop, and the scope still waits for them.
   STOPPED.store(0);
   try {
-    await taskScope(async (scope: TaskScope<ScopeError>): Promise<i64> throws ScopeError => {
+    await taskScope(async (scope: TaskScope): Promise<i64> throws ScopeError => {
       const a = scope.spawn(untilAborted(scope.signal));
       const b = scope.spawn(untilAborted(scope.signal));
       await sleep(10);
@@ -167,7 +167,7 @@ async function main() {
   // 8. Nested scopes: an inner scope's failure is its outer child's, which aborts the outer one.
   STOPPED.store(0);
   try {
-    await taskScope(async (scope: TaskScope<ScopeError>): Promise<i64> throws ScopeError => {
+    await taskScope(async (scope: TaskScope): Promise<i64> throws ScopeError => {
       const ok = scope.spawn(inner(false));
       const sibling = scope.spawn(untilAborted(scope.signal));
       const bad = scope.spawn(inner(true));
@@ -178,7 +178,7 @@ async function main() {
   }
   // An inner scope that only cancels its own signal ends normally inside its outer one.
   const r9 = await taskScope(async (
-    scope: TaskScope<ScopeError>,
+    scope: TaskScope,
   ): Promise<i64> throws ScopeError => {
     return await scope.spawn(inner(false));
   });

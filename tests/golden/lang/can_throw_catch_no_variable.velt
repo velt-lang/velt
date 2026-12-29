@@ -1,0 +1,10 @@
+// A `catch` without a variable, and one that throws again, take what an accessor or a `toString`
+// throws (#7066).
+class C { get bad(): number { throw new RangeError("bad"); } }
+const a: any = new C();
+function f(): string { try { return String(a.bad); } catch { return "none"; } }
+console.log(f());
+function g(): string { try { return String(a.bad); } catch (e) { throw e; } finally { console.log("fin"); } }
+try { g(); } catch (e) { console.log((e as Error).message); }
+class T { toString(): string { throw new Error("t"); } }
+try { `${new T()}`; } catch { console.log("quiet"); }
