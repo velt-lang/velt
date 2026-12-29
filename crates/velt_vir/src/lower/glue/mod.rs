@@ -590,6 +590,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build_glue(cx: &'c mut Cx<'h>, g: Glue, ty: TyId) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         lw.glue = true;
+        lw.rare_keys = matches!(g, Glue::AnyHas | Glue::AnyDelete | Glue::AnyMember);
         let (params, ret) = g.sig();
         let args: Vec<vir::Local> = params.iter().map(|&t| lw.new_local(t, None)).collect();
         let a = |i: usize| Operand::Copy(Place::local(args[i]));

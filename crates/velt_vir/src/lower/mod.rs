@@ -435,6 +435,8 @@ struct FnLower<'c, 'h> {
     targs: Vec<TyId>,
     /// Building a glue function: its comparisons are counted where it is called (fresh_fns.rs).
     glue: bool,
+    /// TRIAL (key_rows.rs `few_names`): glue whose keys are seldom tested in a hot loop.
+    rare_keys: bool,
     /// A `ConcatToString` operand: an object takes its `String(x)` entry, hint `"default"`.
     concat_hint: bool,
     /// Generating the many-threads check's strict walk, or its scoped one (glue/many.rs).

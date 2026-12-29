@@ -23,6 +23,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cx,
             targs,
             glue: false,
+            rare_keys: false,
             concat_hint: false,
             many_strict: false,
             many_scoped: false,

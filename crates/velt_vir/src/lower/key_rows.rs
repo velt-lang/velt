@@ -129,6 +129,19 @@ impl FnLower<'_, '_> {
         next
     }
 
+    /// TRIAL: the most names compared one by one here. `VELT_KEY_TABLES=<n>`: a release build has
+    /// tables too, in the glue of `in`, `delete` and a member's own-ness, from more than `n` names on.
+    fn few_names(&self) -> usize {
+        if self.cx.finds_keys_in_tables {
+            return FEW;
+        }
+        let asked = std::env::var("VELT_KEY_TABLES").ok().and_then(|v| v.parse().ok());
+        match asked {
+            Some(n) if self.rare_keys => n,
+            _ => usize::MAX,
+        }
+    }
+
     /// Writes the tests of the chains, when all else of the function is.
     pub(super) fn write_key_chains(&mut self) {
         if self.key_chains.is_empty() {
@@ -140,7 +153,7 @@ impl FnLower<'_, '_> {
             self.blocks[head].1 = None;
             self.loc = self.block_locs[head].1.take();
             self.switch_to(chain.head);
-            if chain.names.len() <= FEW || !self.cx.finds_keys_in_tables {
+            if chain.names.len() <= self.few_names() {
                 let last = chain.names.len().saturating_sub(1);
                 for (i, (name, yes)) in chain.names.iter().enumerate() {
                     let next = match i == last {
