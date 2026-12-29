@@ -15,9 +15,8 @@ use std::collections::BTreeSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, Expr, ExprKind as E, TyKind};
-use crate::visit;
+use crate::visit_ref;
 
-use super::infer::with_body;
 use super::mutation::Dispatch;
 use super::patch::call_reads;
 
@@ -137,22 +136,30 @@ impl Worklist {
 /// function value too, where it is told which closure it is: by its type, or as the module constant
 /// that holds it (`evidence::callback`, `indirect_args`).
 pub(super) fn reads_of(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
+    named_by(cx, d, false)
+}
+
+/// [`reads_of`]; with `constants`, the module's variables `d` names too, themselves.
+pub(super) fn named_by(cx: &mut Ctx, d: DefId, constants: bool) -> Vec<DefId> {
     let mut reads = vec![];
-    with_body(cx, d, |cx, f| {
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+    if let Some(f) = cx.defs.lend(d) {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+            // A local called may name its closure in its type alone. No program is known in which nothing
+            // else leads there: the function that makes it has the literal, and its closures count as it.
             if let TyKind::Closure(c) = cx.ty.kind(e.ty) {
                 reads.push(*c);
             }
             match &e.kind {
                 E::Closure(r) | E::FnRef(r, _) => reads.push(*r),
+                E::Global(g) if constants => reads.push(*g),
                 E::Global(g) if cx.frozen_reads => {
                     reads.extend(super::evidence::global_closure(cx, *g));
                 }
                 _ => call_reads(cx, e, &mut reads),
             }
         });
-        false
-    });
+        cx.defs.give(d, f);
+    }
     reads.sort_unstable();
     reads.dedup();
     reads
