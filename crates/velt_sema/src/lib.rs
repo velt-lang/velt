@@ -170,6 +170,7 @@ mod kept_consts;
 mod kept_copies;
 mod kept_facts;
 mod kept_literals;
+mod kept_owned;
 mod kept_probe;
 mod kept_reload;
 mod kept_rules;
