@@ -117,8 +117,16 @@ fn parts(ast: &ast::Module) -> impl std::fmt::Debug + '_ {
         span: _,
         jsx_import_source,
         fn_names,
+        typescript,
+        value_catches,
     } = ast;
-    (items, jsx_import_source, fn_names)
+    (
+        items,
+        jsx_import_source,
+        fn_names,
+        typescript,
+        value_catches,
+    )
 }
 
 /// `what` as text, with its places moved by `shift`.

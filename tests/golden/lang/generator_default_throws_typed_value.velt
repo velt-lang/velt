@@ -61,7 +61,7 @@ function once(f: (n: number) => Generator<number>, label: string): void {
 
 async function main(): Promise<void> {
   // The default's error is the call's: the `try` around the call catches it.
-  const t: (n: number, step?: number) => Generator<number, Bad> = gd;
+  const t: (n: number, step?: number) => Generator<number> = gd;
   try {
     console.log([...t(1)]);
   } catch (e) {

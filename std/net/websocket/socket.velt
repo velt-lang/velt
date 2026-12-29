@@ -105,7 +105,7 @@ function message(step: Step): WsMessage | null {
  * connection, so one task can wait in `receive` while another `send`s. Released by `close()`,
  * or when a `receive` finds that the connection broke.
  */
-export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
+export struct WebSocket implements AsyncIterable<WsMessage> {
   // The connection's stream (std/net).
   private handle: TcpStream;
   // The connection's send queue, which also holds its receiving side: one shared value, so a
@@ -238,7 +238,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
    * or it broke (`receive`).
    * Leaving the loop early leaves the connection open.
    */
-  async *[Symbol.asyncIterator](): AsyncIterator<WsMessage, IoError> {
+  async *[Symbol.asyncIterator](): AsyncIterator<WsMessage> {
     while (true) {
       const m = await this.receive();
       if (m == null) {

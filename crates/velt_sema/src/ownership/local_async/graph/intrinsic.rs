@@ -36,6 +36,11 @@ impl Walk<'_, '_> {
         if matches!(i, Intrinsic::AnySet) {
             return self.any_store(e, args, to);
         }
+        if let (Intrinsic::RecordViewSet, [_, _, v]) = (i, args) {
+            let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), v.ty);
+            self.value(v, To::Node(n, None));
+            self.g.view_stores.push(n);
+        }
         if let Some(fixed) = untyped::fixed_args(i) {
             return self.untyped_call(e, i, args, fixed, to);
         }

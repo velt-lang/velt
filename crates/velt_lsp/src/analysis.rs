@@ -343,6 +343,8 @@ pub(crate) fn parse(path: &Path, file: FileId, src: &str) -> (ast::Module, Diagn
             items: vec![],
             span: Span::new(file, 0, 0),
             jsx_import_source: None,
+            typescript: false,
+            value_catches: vec![],
             fn_names: vec![],
         };
         let d = Diagnostic::error("internal error in the parser", Span::new(file, 0, 0));

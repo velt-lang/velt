@@ -58,7 +58,7 @@ async function main() {
   // Several producers, then close: the consumer task ends once everything is received.
   const nums = channel<i64>(4);
   const sum = spawn(consume(nums));
-  const producers: Promise<void, ChannelClosed>[] = [];
+  const producers: Promise<void>[] = [];
   for (let p = 0; p < 3; p++) {
     producers.push(spawn(produce(nums, p * 100, 50)));
   }

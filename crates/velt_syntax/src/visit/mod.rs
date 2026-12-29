@@ -146,7 +146,8 @@ pub fn walk_pattern<'a>(p: &'a ast::Pattern, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
+/// Visit a class or struct declaration.
+pub fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     decorators(&t.decorators, v);
     walk_generics(&t.generics, v);
     opt_type(t.extends.as_ref(), v);
@@ -164,7 +165,8 @@ fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
+/// Visit an interface declaration.
+pub fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
     walk_generics(&i.generics, v);
     i.extends.iter().for_each(|e| walk_type(e, v));
     i.fields.iter().for_each(|f| walk_type(&f.ty, v));

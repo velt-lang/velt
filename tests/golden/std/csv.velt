@@ -5,7 +5,7 @@ import { parseCsv, parseCsvRecords, stringifyCsv, CsvError } from "velt/encoding
 function show(label: string, text: string) {
   try {
     console.log(label, JSON.stringify(parseCsv(text)));
-  } catch (e) {
+  } catch (e: any) {
     console.log(label, "error:", e.message, e.line);
   }
 }
@@ -37,12 +37,12 @@ function options() {
   console.log(JSON.stringify(parseCsv("a\n\nb\n\n", { skipEmptyLines: true })));
   try {
     parseCsv("a", { delimiter: "::" });
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.message, e.line);
   }
   try {
     stringifyCsv([["a"]], { delimiter: "\"" });
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.message, e.line);
   }
 }
@@ -92,7 +92,7 @@ function main() {
   writing();
   try {
     parseCsv("ok\n\"bad");
-  } catch (e) {
+  } catch (e: any) {
     console.log(e instanceof CsvError, e.line);
   }
 }

@@ -56,8 +56,14 @@ pub fn with_std_scheduler(mut conditions: Vec<String>) -> Vec<String> {
 /// that links a debug runtime has it, as that runtime counts and checks.
 pub const DEBUG_RUNTIME: &str = "debug-runtime";
 
+/// The condition of a WebAssembly build for several threads (`wasm32-unknown-unknown-threads`,
+/// docs/internals/design/wasm-threads.md): only the standard library's map names it, for the parts
+/// of the executor, the heap and the output that a program of one thread has simpler. A variant
+/// under it comes before the ones under `wasm` and `js`, which such a build has too.
+pub const THREADS: &str = "threads";
+
 /// The conditions only the standard library's map names.
-pub const STD_ONLY: &[&str] = &[STD_SCHEDULER, DEBUG_RUNTIME];
+pub const STD_ONLY: &[&str] = &[STD_SCHEDULER, DEBUG_RUNTIME, THREADS];
 
 /// `conditions`, with [`DEBUG_RUNTIME`] before [`DEFAULT`] when `on`.
 pub fn with_debug_runtime(mut conditions: Vec<String>, on: bool) -> Vec<String> {
@@ -94,6 +100,9 @@ pub fn conditions(triple: &str, host: Option<&str>) -> Vec<String> {
         out.extend(["wasm", "wasi"]);
     } else if triple.starts_with("wasm") {
         out.extend(["wasm", "js"]);
+        if triple.ends_with("-threads") {
+            out.push(THREADS);
+        }
     } else {
         out.push("native");
         if triple.contains("-darwin") || triple.contains("-apple-") {
@@ -342,6 +351,10 @@ mod tests {
         assert_eq!(
             conditions("wasm32-unknown-unknown", None),
             ["wasm", "js", "default"]
+        );
+        assert_eq!(
+            conditions("wasm32-unknown-unknown-threads", None),
+            ["wasm", "js", "threads", "default"]
         );
         // A host package's condition comes after the target's.
         assert_eq!(

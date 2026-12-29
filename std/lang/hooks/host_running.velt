@@ -1,0 +1,16 @@
+// velt/lang/hooks (internal): whether a WebAssembly program of several threads goes on in its
+// host's turns (sched_host.velt). `velt_main` returns to the host long before the program ends,
+// and flushes stdout as every end of it does: while the turns go on that flush must leave stdout
+// open to the other threads (out_hooked_threads.velt). A module of its own, which imports nothing.
+
+const RUNS = new Atomic<bool>(false);
+
+/** The turns go on from now (`on`), or the program ends. */
+export function hostRuns(on: bool): void {
+  RUNS.store(on, "release");
+}
+
+/** Does the program go on in its host's turns? */
+export function hostRunning(): bool {
+  return RUNS.load("acquire");
+}

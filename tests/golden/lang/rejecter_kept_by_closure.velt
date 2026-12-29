@@ -1,0 +1,15 @@
+// A closure in the function of a `new Promise` keeps the `reject` it captured, and an `any` that is a
+// function calls it: who catches it gets the value (rejecter_by_another_name.velt).
+let kept: any = null;
+const p = new Promise<number>((ok, reject) => {
+  const keep = () => {
+    kept = reject;
+  };
+  keep();
+});
+kept("x");
+try {
+  await p;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

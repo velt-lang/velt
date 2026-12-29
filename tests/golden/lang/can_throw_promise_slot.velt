@@ -1,0 +1,41 @@
+// What a method that isn't async throws before it has a promise leaves the call, also where the
+// method stands behind an interface or a base class whose other methods are async: with an
+// `await` at once, and without one (#7066).
+interface Load { load(n: number): Promise<number>; }
+class L implements Load {
+  constructor(readonly f: (n: number) => number) {}
+  load(n: number): Promise<number> { return Promise.resolve(this.f(n)); }
+}
+class A implements Load {
+  async load(n: number): Promise<number> { if (n > 1) { throw new RangeError("async " + n); } return n; }
+}
+class Base { async get(n: number): Promise<number> { return n; } }
+class Over extends Base {
+  constructor(readonly f: (n: number) => number) { super(); }
+  override get(n: number): Promise<number> { return Promise.resolve(this.f(n)); }
+}
+interface Has { readonly p: Promise<number>; name(): string; }
+class G implements Has { name(): string { return "g"; } get p(): Promise<number> { return Promise.resolve(bad(3)); } }
+function bad(n: number): number { throw new RangeError("sync " + n); }
+async function use(l: Load, n: number): Promise<void> {
+  try { console.log(await l.load(n)); } catch (e) { console.log("caught", (e as Error).message); }
+  let p: Promise<number> | null = null;
+  try { p = l.load(n); console.log("made"); } catch (e) { console.log("at the call", (e as Error).message); }
+  if (p != null) { console.log(await p.catch((e) => { console.log("rejected", (e as Error).message); return -1; })); }
+}
+async function base(b: Base): Promise<void> {
+  try { console.log(await b.get(7)); } catch (e) { console.log("caught", (e as Error).message); }
+  try { void b.get(8).catch(() => 0); console.log("made"); } catch (e) { console.log("at the call", (e as Error).message); }
+}
+async function has(h: Has): Promise<void> {
+  try { console.log(await h.p); } catch (e) { console.log("getter", (e as Error).message, (e as Error) instanceof RangeError); }
+}
+await use(new L((n) => n + 1), 1);
+await use(new L(bad), 2);
+await use(new A(), 1);
+await use(new A(), 2);
+await base(new Base());
+await base(new Over((n) => n * 2));
+await base(new Over(bad));
+await has(new G());
+console.log("end");

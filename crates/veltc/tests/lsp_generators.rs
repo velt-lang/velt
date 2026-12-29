@@ -287,7 +287,7 @@ fn the_generators_are_asked_once_for_what_is_right() {
         version += 1;
         let params = json!({
             "textDocument": { "uri": url(&file(name)), "version": version },
-            "contentChanges": [{ "text": format!("{text}// {version}\n") }],
+            "contentChanges": [{ "text": format!("{text}const letter{version} = {version};\n") }],
         });
         server.notify("textDocument/didChange", params);
     };

@@ -17,6 +17,7 @@ use velt_loader as loader;
 pub(crate) mod all_std;
 mod cpu_check;
 mod debug_runtime;
+mod error_arguments;
 mod executable;
 mod heap_hooks;
 mod host_modules;
@@ -58,9 +59,9 @@ pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, NOT_STORED,
-    PREBUILT_SAY,
+    decline_library, library_checked, library_file_changed, library_runs, pin_library,
+    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
+    prebuilt_ship, prebuilt_warm, HookLibrary, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
@@ -442,6 +443,7 @@ fn compile_to_vir_linking(
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
+    velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
@@ -779,9 +781,7 @@ pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Resul
         return Ok(());
     }
     let reaches = outside::generator_reaches(program);
-    // With the experiment's switch every function may throw, so the host's entry reaches the
-    // printer of uncaught values.
-    if reaches == "-" || std::env::var_os("VELT_COMMON_ERRORS").is_some_and(|v| !v.is_empty()) {
+    if reaches == "-" {
         return Ok(());
     }
     Err(BuildError::Failed(format!(

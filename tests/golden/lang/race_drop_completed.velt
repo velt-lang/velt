@@ -49,7 +49,7 @@ async function literalRace(tag: string): Promise<number> {
 }
 
 async function heldAny(tag: string, allFail: boolean): Promise<number> {
-  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", true), maybe(tag + ".b", allFail)];
+  const ps: Promise<Held>[] = [maybe(tag + ".a", true), maybe(tag + ".b", allFail)];
   try {
     const r = await Promise.any(ps);
     return r.name.length;

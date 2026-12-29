@@ -12,8 +12,13 @@ use crate::lower::record::Overview;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::operand::proj;
-use super::{ice, FnLower};
-use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
+use super::{cint, ice, FnLower};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// What `Glue::ObjToString` returns: nothing written, the text written, the error thrown.
+const TEXT_NONE: i128 = 0;
+const TEXT_WRITTEN: i128 = 1;
+const TEXT_THREW: i128 = 2;
 
 /// Which hook of a class.
 #[derive(Clone, Copy)]
@@ -99,7 +104,19 @@ impl FnLower<'_, '_> {
         let f = self.cx.func_for_direct(m, targs, self.mode);
         if let Some(e) = throws {
             // A `toJSON` that throws, called where its error is caught (any_reflect.rs).
+            // In code no one catches an error of (glue), it is uncaught.
+            let nowhere = self.throws.is_none() && self.never_throws.is_none() && !self.in_try();
+            if nowhere {
+                self.push_scope(super::ScopeKind::Uncaught);
+            }
             let v = self.finish_call(vir::Callee::Func(f), args, ret, Some(e));
+            if nowhere {
+                self.scopes.pop();
+            }
+            // The caller moves or drops the result, as one of a hook that throws nothing.
+            if let Operand::Copy(p) = &v {
+                self.take_temp(&p.clone());
+            }
             return (self.place_of(v, ret), ret);
         }
         let abi = self.cx.ret_abi(ret, None);
@@ -180,8 +197,16 @@ impl FnLower<'_, '_> {
         self.branch(has, called, other);
         self.switch_to(called);
         let h = Operand::Const(Const::Bool(hint), Ty::Bool);
-        let params = vec![Ty::Ptr, Ty::Ptr, Ty::Bool];
-        let wrote = self.call_entry(f, vec![buf.clone(), obj, h], params, Ty::Bool);
+        let params = vec![Ty::Ptr, Ty::Ptr, Ty::Bool, Ty::Ptr];
+        let (err, at) = self.text_error_slot(ty);
+        let code = self.call_entry(f, vec![buf.clone(), obj, h, at], params, Ty::U8);
+        let code = Operand::Copy(Place::local(self.copy_to_temp(code, Ty::U8)));
+        let is = |lw: &mut Self, n| {
+            let test = Rvalue::Binary(BinOp::Eq, code.clone(), cint(n, Ty::U8));
+            lw.rvalue_temp(Ty::Bool, test)
+        };
+        self.text_threw(ty, err, |lw| is(lw, TEXT_THREW));
+        let wrote = is(self, TEXT_WRITTEN);
         self.branch(wrote, own, other);
         self.switch_to(own);
         self.goto(done);
@@ -238,18 +263,25 @@ impl FnLower<'_, '_> {
     /// `Glue::ObjToString`: append `String(obj)` of the class object `obj` (of type `ty`) to the
     /// string builder at `buf`, with the hint `"default"` when `hint` is true: what its
     /// `valueOf()` returns when it has one, else its `toString()`'s; with `"string"`, its
-    /// `toString()`'s. Returns false, with nothing written, when it has no such hook (`"string"`
-    /// of a class with only a `valueOf()`).
+    /// `toString()`'s. Returns [`TEXT_NONE`], with nothing written, when it has no such hook
+    /// (`"string"` of a class with only a `valueOf()`), and [`TEXT_THREW`] with the error in `*err`
+    /// when that threw (text_errors.rs).
     pub(super) fn obj_to_string_body(
         &mut self,
         buf: Operand,
         obj: vir::Local,
-        hint: Operand,
+        (hint, err): (Operand, Operand),
         ty: TyId,
     ) {
+        self.text_catching(ty, (err, cint(TEXT_THREW, Ty::U8)), |lw| {
+            lw.obj_text(buf, obj, hint, ty);
+        });
+    }
+
+    fn obj_text(&mut self, buf: Operand, obj: vir::Local, hint: Operand, ty: TyId) {
         let place = Place::local(obj);
-        let yes = Operand::Const(Const::Bool(true), Ty::Bool);
-        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let yes = cint(TEXT_WRITTEN, Ty::U8);
+        let no = cint(TEXT_NONE, Ty::U8);
         let to_string_hook = self.hook(ty, Hook::ToString);
         let to_string = to_string_hook.is_some();
         if let Some(m) = self.value_of(ty) {
@@ -343,6 +375,8 @@ impl super::Cx<'_> {
     /// class (built once).
     fn value_of_fns(&mut self, o: Overview<'_>) -> &FxHashMap<DefId, DefId> {
         if self.lay.value_of_fns.is_none() {
+            // With one error type what one throws goes on from where the text is asked for.
+            let any = self.hir.types().one_error.is_some();
             let mut fns = FxHashMap::default();
             for i in 0..self.hir.all_defs(o).len() {
                 let m = DefId(i as u32);
@@ -357,8 +391,7 @@ impl super::Cx<'_> {
                     && f.params.len() == 1
                     && f.generics == class_generics
                     && !(f.is_async || f.is_generator)
-                    && f.throws
-                        .is_none_or(|t| matches!(self.kind(t), TyKind::Never))
+                    && (any || (f.throws).is_none_or(|t| matches!(self.kind(t), TyKind::Never)))
                 {
                     fns.insert(c, m);
                 }

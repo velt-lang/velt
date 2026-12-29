@@ -1,5 +1,5 @@
 //! A generator function written through `any` into a member returning a `Generator` of another
-//! error type calls std's `anyGenerator` (std/lang/hooks/any_generator_view.velt, velt_sema
+//! type calls std's `anyGenerator` (std/lang/hooks/any_generator_view.velt, velt_sema
 //! `body/expr/dynamic_generator.rs`), a module sema demands during the check. With std up front
 //! (`VELT_EAGER_STD=1`) the check could not demand it, the error of that was dropped with the try
 //! that converts the function, and the program stopped with a `TypeError` instead (#5593).
@@ -14,8 +14,8 @@ a.each = function* (): Generator<number> { yield 1; throw new Error(\"each\"); }
 try { for (const v of h.each()) { console.log(v); } } catch (e) { console.log(\"caught\"); }
 ";
 
-/// A cast of a generator from `any` (#5864), through the same module, and one of a generator that
-/// throws nothing to another element type, through any_generator_plain.velt.
+/// A cast of a generator from `any` (#5864), and one to another element type, through the same
+/// module.
 const CASTS: [(&str, &str); 2] = [
     (
         "function* g(): Generator<number> { yield 1; throw new Error(\"x\"); }

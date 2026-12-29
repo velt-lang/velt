@@ -156,6 +156,8 @@ pub(super) struct SpreadInto {
     pub at: Span,
     pub into: TyId,
     pub after: Vec<String>,
+    /// Only a field of the literal is read, where it is written (read_at_once.rs).
+    pub read_at_once: bool,
 }
 
 /// Does a spread of a `t` spread a `target` (also as the payload of `T | undefined` or a member
@@ -256,7 +258,7 @@ pub(super) fn derived_targets(
                         }
                         continue;
                     }
-                    if work.iter().any(|w| w.0 == s.into) {
+                    if s.read_at_once || work.iter().any(|w| w.0 == s.into) {
                         continue;
                     }
                     let at = first.unwrap_or(s.at);

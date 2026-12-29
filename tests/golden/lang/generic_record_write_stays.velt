@@ -1,0 +1,44 @@
+// A generic function writes a closure that changes what it captured to a record whose type says what it
+// holds, beside a view of another object as a record of unknown values: the closure stays on its task,
+// and an object with an `unknown` field, or an error with a cause, crosses without it.
+import { channel } from "velt/sync";
+
+type Undo = { run: () => number };
+
+class Tool {
+  n = 0;
+}
+
+class Held {
+  data: unknown = null;
+}
+
+function put<V>(r: Record<string, V>, k: string, v: V): void {
+  r[k] = v;
+}
+
+async function main() {
+  const tool = new Tool();
+  const all: Record<string, Undo> = {};
+  put<Undo>(all, "data", { run: () => (tool.n += 1) });
+  put<Undo>(all, "cause", { run: () => (tool.n += 10) });
+  const src: any = { a: 1 };
+  const seen = src as Record<string, unknown>;
+  seen["a"] = 2;
+
+  const e = new Held();
+  e.data = "text";
+  const held = channel<Held>(1);
+  const first = spawn(async () => `${(await held.receive())?.data as string}`);
+  await held.send(e);
+
+  const error = new Error("m");
+  error.cause = "why";
+  const errors = channel<Error>(1);
+  const second = spawn(async () => `${(await errors.receive())?.cause as string}`);
+  await errors.send(error);
+
+  console.log(await first, await second, seen["a"], all["data"].run(), all["cause"].run(), tool.n);
+}
+
+main();

@@ -1,4 +1,4 @@
-// A class's accessor that may throw refuses a view of the instance, as a literal's does.
+// What a class's accessor throws through a view of the instance arrives, as a literal's does (#7066).
 class T {
   private n = 1;
   get v(): number { if (this.n > 5) { throw new Error("big"); } return this.n; }

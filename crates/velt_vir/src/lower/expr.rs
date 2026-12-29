@@ -419,6 +419,15 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(res))
     }
 
+    /// `fnMayThrow(f)` of an `f` of the function type `t`.
+    pub(super) fn fn_may_throw(&mut self, t: TyId) -> bool {
+        let t = self.sub(t);
+        match self.cx.kind(t) {
+            hir::TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)).is_some(),
+            _ => true,
+        }
+    }
+
     /// The value of a condition known per instantiation without running it: built from
     /// `holdsNull` and from CPU checks this build answers (cpu_checks.rs) with `!`, `&&` and
     /// `||` (std/prelude/map.velt). Other constant conditions are left to velt_opt, so their
@@ -435,6 +444,14 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.holds_nothing(t))
             }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseRejects),
+                ..
+            } => Some(self.first_rejects()),
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::FnMayThrow),
+                args,
+            } => Some(self.fn_may_throw(args.first()?.ty)),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
                 args,

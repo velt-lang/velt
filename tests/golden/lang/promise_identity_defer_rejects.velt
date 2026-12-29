@@ -1,11 +1,11 @@
 // The shape of sigx's `Defer` collector with a load that rejects (#1682): the rejection is
 // handled by the awaiter and by the collector's `catch`, and reported by neither.
 interface DeferCollector {
-  add(p: Promise<unknown, Error>): void;
+  add(p: Promise<unknown>): void;
 }
 function makeDefer(log: string[]): { collector: DeferCollector; pending: () => number } {
   const state = { pending: 0 };
-  const tracked = new Set<Promise<unknown, Error>>();
+  const tracked = new Set<Promise<unknown>>();
   const collector: DeferCollector = {
     add(p) {
       if (tracked.has(p)) return;

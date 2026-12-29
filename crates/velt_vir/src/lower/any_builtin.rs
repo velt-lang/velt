@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
     /// (velt_common `std_hooks::any_methods`) whose module the program loads.
     fn builtin_methods(&self, r: Receiver) -> Vec<(&'static str, DefId)> {
         methods(r)
-            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(&h.qualified())?)))
+            .filter_map(|(name, h)| Some((name, self.cx.std_hook_if_loaded(h.qualified())?)))
             .collect()
     }
 
@@ -93,6 +93,8 @@ impl FnLower<'_, '_> {
         let outp = self.any_out(out);
         let targs = match self.cx.kind(ty) {
             TyKind::Array(e) => vec![e],
+            // (Std's code names no error type of a promise where all have one.)
+            TyKind::Promise(t, _) if self.cx.hir.types().one_error.is_some() => vec![t],
             TyKind::Promise(t, e) => vec![t, e],
             _ => vec![],
         };
@@ -302,7 +304,9 @@ impl FnLower<'_, '_> {
     /// `this` for the standard library's method `def` on the value of type `ty` that `data`
     /// holds: a share when the method keeps it (passes it on as an `any`), else borrowed.
     fn builtin_this(&mut self, data: vir::Local, ty: TyId, def: DefId) -> Operand {
-        if self.cx.fn_def(def).params[0].mode != PassMode::Owned {
+        // (`invoke_ready` shares the object itself where the parameter's type is a class.)
+        let this = &self.cx.fn_def(def).params[0];
+        if this.mode != PassMode::Owned || self.cx.is_class(this.ty) {
             return self.any_this(data, ty);
         }
         let vp = self.any_value_place(data, ty);

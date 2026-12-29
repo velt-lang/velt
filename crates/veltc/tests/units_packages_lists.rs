@@ -20,10 +20,6 @@ const KNOWN: &[(&str, &str)] = &[
         "a package with such a write is not taken (`units::fit`); the casts are for checking the body they are in",
     ),
     (
-        "any_kept_fns",
-        "for a warning where a call through `any` throws: a program or a package that makes an `any` of what throws is checked together (`units::fit`)",
-    ),
-    (
         "by_place",
         "of the body being checked: once it is, each of its lists goes into the one of the check, which is saved or named here (`Ctx::places_done`)",
     ),
@@ -138,10 +134,6 @@ const KNOWN: &[(&str, &str)] = &[
     (
         "open_unions",
         "aliases being declared",
-    ),
-    (
-        "overridden",
-        "read while the results of the unit's own methods are inferred; a program's subclass of a package's class is not taken",
     ),
     (
         "rec",

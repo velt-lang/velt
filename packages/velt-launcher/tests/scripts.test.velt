@@ -36,7 +36,7 @@ describe("install.sh", () => {
       put(at, "std/VERSION", version);
       return at;
     };
-    const install = async (at: string): Promise<void, Error> => {
+    const install = async (at: string): Promise<void> => {
       succeeded(await script("install.sh", dir, [at, root]));
     };
     const a = dist("0.1.1");

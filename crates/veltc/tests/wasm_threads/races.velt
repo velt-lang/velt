@@ -1,0 +1,79 @@
+import { workerCount } from "velt/task";
+import { channel, Channel } from "velt/sync";
+
+// Everything a program shares between threads at once, checked by exact totals: an `Atomic`, a
+// `Mutex`, counted values made on one worker and let go on another, and channels between workers.
+
+const ROUNDS: i64 = 2000;
+const line = new Atomic<i64>(0);
+const total = new Atomic<i64>(0);
+
+class Tally {
+  count: i64 = 0;
+  text: string = "";
+}
+
+class Parcel {
+  from: i64;
+  words: string[];
+  constructor(from: i64, words: string[]) {
+    this.from = from;
+    this.words = words;
+  }
+}
+
+async function send(to: Channel<Parcel>, id: i64, n: i64): Promise<void> {
+  line.add(1);
+  while (line.load() < n) {
+    Atomic.spinHint();
+  }
+  for (let i: i64 = 0; i < ROUNDS; i++) {
+    total.add(1);
+    await to.send(new Parcel(id, [`parcel ${i} of ${id}`, "x".repeat((i * 37) % 3000)]));
+  }
+  to.close();
+}
+
+async function receive(from: Channel<Parcel>, kept: shared<Mutex<Tally>>): Promise<i64> {
+  let bytes: i64 = 0;
+  for await (const p of from) {
+    bytes += p.words[1].length as i64;
+    total.add(1);
+    kept.with((t) => {
+      t.count = t.count + 1;
+      if (t.count % 1000 === 0) {
+        t.text = t.text + "k";
+      }
+    });
+  }
+  return bytes;
+}
+
+async function main() {
+  const n = workerCount();
+  const kept = shared(new Mutex(new Tally()));
+  const senders: Promise<void>[] = [];
+  const receivers: Promise<i64>[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = channel<Parcel>(16);
+    senders.push(spawn(send(c, i, n), { worker: i }));
+    receivers.push(spawn(receive(c, kept), { worker: (i + 1) % n }));
+  }
+  await Promise.all(senders);
+  let bytes: i64 = 0;
+  for (const b of await Promise.all(receivers)) {
+    bytes += b;
+  }
+  let each: i64 = 0;
+  for (let i: i64 = 0; i < ROUNDS; i++) {
+    each += (i * 37) % 3000;
+  }
+  kept.with((t) => {
+    console.log(
+      total.load() === 2 * n * ROUNDS,
+      t.count === n * ROUNDS,
+      (t.text.length as i64) === (n * ROUNDS) / 1000,
+      bytes === n * each,
+    );
+  });
+}

@@ -363,7 +363,7 @@ impl FnLower<'_, '_> {
         f: &hir::Expr,
         args: &[hir::Expr],
         ty: hir::TyId,
-        throws: Option<hir::TyId>,
+        throws: super::callee::Gives,
     ) -> Option<Operand> {
         let K::Local(l, _) = f.kind else {
             return None;
