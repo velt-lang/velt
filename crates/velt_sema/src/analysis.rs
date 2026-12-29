@@ -242,6 +242,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     if cx.rules.over() {
         return;
     }
+    // Its answer reads every function, so it is found before a pass has one out (`DefTable::lend`).
+    if !cx.makes_unit() {
+        names_cause::gives_cause(cx);
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() || cx.rules.over() {
         return;
