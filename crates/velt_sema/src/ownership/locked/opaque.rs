@@ -23,8 +23,8 @@ use super::candidates::{Candidates, Crossing, Offender};
 use super::values::Resolver;
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
-use crate::visit;
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::visit_ref;
 
 /// What an opaque callback's type says, before or after substituting type arguments.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -192,10 +192,10 @@ fn calls_of(cx: &mut Ctx, f: DefId) -> Vec<(DefId, velt_common::Span, Vec<TyId>)
     let fns: Vec<DefId> = cx.unit_fns();
     let mut out = vec![];
     for caller in fns {
-        let Some(Def::Fn(mut body)) = cx.defs[caller.0 as usize].take() else {
+        let Some(body) = cx.defs.lend(caller) else {
             continue;
         };
-        visit::exprs_mut(&mut body.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&body.body.block, &mut |e: &Expr| {
             if let E::Call {
                 callee: Callee::Def(g, targs),
                 ..
@@ -206,7 +206,7 @@ fn calls_of(cx: &mut Ctx, f: DefId) -> Vec<(DefId, velt_common::Span, Vec<TyId>)
                 }
             }
         });
-        cx.defs[caller.0 as usize] = Some(Def::Fn(body));
+        cx.defs.give(caller, body);
     }
     out
 }
