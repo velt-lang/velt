@@ -50,7 +50,7 @@ mod stmt;
 mod table;
 mod ty_op;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use velt_common::Span;
 

@@ -17,7 +17,7 @@ import { Received } from "./received";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { variant } from "velt/compiler";
-import { serveHttp, serveHttp1, serveHttp1Plain, serveHttpPlain } from "./serve";
+import { serveHttp, serveHttp1, serveHttp1Default, serveHttp1Plain, serveHttpPlain } from "./serve";
 import { HttpServeOptions } from "./serve_options";
 import { HttpServer } from "./server";
 import { ServeInfo } from "./serve_info";
@@ -39,6 +39,18 @@ import { closeFailedSocket } from "./websocket/failed";
  * that reads it later stops the program, so read what the body needs before returning. Its own
  * body stays readable until the response was written, so `new Response(req.body)` echoes it.
  */
+@variant(
+  "serve1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, lacks: "http2" },
+)
+@variant(
+  "serve1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, field: "http2", oneOf: [false] },
+)
 @variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, lacks: "http2" })
 @variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
 @variant("serve1", { arg: 0, field: "http2", oneOf: [false] })
@@ -89,6 +101,19 @@ async function serve1Plain(
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> throws IoError {
   return await serveHttp1Plain(opts, async (
+    hreq: HttpRequest,
+    out: HttpResponse,
+  ): Promise<void> => {
+    await serveOne(hreq, out, false, handler);
+  });
+}
+
+/** Plain HTTP/1 with no host option. The default is already numeric, so no DNS lookup is needed. */
+async function serve1Default(
+  opts: HttpServeOptions,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
+): Promise<HttpServer> {
+  return await serveHttp1Default(opts, async (
     hreq: HttpRequest,
     out: HttpResponse,
   ): Promise<void> => {

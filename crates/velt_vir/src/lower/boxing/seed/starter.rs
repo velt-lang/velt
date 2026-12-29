@@ -104,11 +104,7 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
-        // Most are std's: told by the start of the name, before the end of the module is looked for.
-        if name.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
-            return None;
-        }
-        let (module, _) = name.split_once("::")?;
+        let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;
         new.then(|| module.to_string())

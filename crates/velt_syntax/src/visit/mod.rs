@@ -14,9 +14,10 @@ mod types;
 use crate::ast;
 
 pub use expr::walk_expr;
+pub use types::walk_type;
 
 use expr::opt_expr;
-use types::{opt_type, walk_generics, walk_sig_types, walk_type};
+use types::{opt_type, walk_generics, walk_sig_types};
 
 /// Callbacks of [`walk_module`]; each defaults to doing nothing. Every callback runs before the
 /// node's children are visited.

@@ -9,6 +9,7 @@ import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
 import { SocketWatch } from "./websocket/watch";
 import { ConnectionLimit } from "./connection_limit";
+import { TlsLimit } from "./tls_limit";
 import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
 import { SpeaksH2 } from "./h2/serve";
 import { acceptEach, acceptOn, closeAll, OwnListeners } from "./accept";
@@ -38,6 +39,18 @@ const WEBSOCKET_IDLE_MS: number = 120000;
  * the background: an `async` handler answers each request through `res` (`res.send(...)`). A
  * handler that throws, or returns without sending, gets a 500 or an empty 200.
  */
+@variant(
+  "serveHttp1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, lacks: "http2" },
+)
+@variant(
+  "serveHttp1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, field: "http2", oneOf: [false] },
+)
 @variant("serveHttp1Plain", { arg: 0, lacks: "tls" }, { arg: 0, lacks: "http2" })
 @variant("serveHttp1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
 @variant("serveHttp1", { arg: 0, field: "http2", oneOf: [false] })
@@ -69,12 +82,20 @@ async function serveAny<H extends Http2>(
   const addr = addressOf(opts);
   const tls = opts.tls;
   if (tls == null) {
-    return await servePlain(opts, handler, addr, http2);
+    return await serveAt(
+      opts,
+      handler,
+      addr,
+      http2,
+      ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+    );
   }
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
   const listener = await listenTls(addr, { ...tls, alpn: alpn });
-  return await serveOn(opts, handler, listener, true, "", http2);
+  const max = opts.maxConnections;
+  const limit = max === undefined || Number.isNaN(max) ? null : new TlsLimit(max);
+  return await serveOn(opts, handler, listener, true, "", http2, limit);
 }
 
 /**
@@ -85,7 +106,13 @@ export async function serveHttpPlain(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<HttpServer> {
-  return await servePlain(opts, handler, addressOf(opts), new SpeaksH2());
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new SpeaksH2(),
+    ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+  );
 }
 
 /**
@@ -96,20 +123,40 @@ export async function serveHttp1Plain(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<HttpServer> {
-  return await servePlain(opts, handler, addressOf(opts), new NoHttp2());
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new NoHttp2(),
+    ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+  );
+}
+
+/** Plain HTTP/1 with no host option. The default is already numeric, so no DNS lookup is needed. */
+export async function serveHttp1Default(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new NoHttp2(),
+    ownListeners() ? DEFAULT_HOST : null,
+  );
 }
 
 /**
- * A plain server on `addr`: with a listener per worker where `ownListeners()`, the others bound
+ * A plain server on `addr`. With a numeric `host`, bind one listener per worker, the others
  * once the first connection came (`acceptEach`).
  */
-async function servePlain<H extends Http2>(
+async function serveAt<H extends Http2>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   addr: string,
   http2: H,
+  host: string | null,
 ): Promise<HttpServer> {
-  const host = ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null;
   if (host == null) {
     return await serveOn(opts, handler, await listen(addr), false, "", http2);
   }
@@ -121,8 +168,8 @@ async function servePlain<H extends Http2>(
 }
 
 /**
- * `host` as an address in digits, a name looked up once for all of a server's listeners: they are
- * all bound at the same address, and the later ones without a lookup (`OwnListeners`). Null for a
+ * The numeric address for a listener per worker, or null for a single listener. Look up a name once
+ * so every listener binds the same address without a later lookup (`OwnListeners`). Null for a
  * name that isn't found: `listen` says so.
  */
 async function inDigits(host: string): Promise<string | null> {
@@ -175,6 +222,7 @@ async function serveOn<H extends Http2>(
   secure: bool,
   later: string,
   http2: H,
+  tlsLimit: ConnectionLimit | null = null,
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -216,7 +264,9 @@ async function serveOn<H extends Http2>(
       connections:
         opts.maxConnections === undefined || Number.isNaN(opts.maxConnections)
           ? null
-          : shared(new Mutex(new ConnectionLimit(opts.maxConnections))),
+          : shared(
+            new Mutex<ConnectionLimit>(tlsLimit ?? new ConnectionLimit(opts.maxConnections)),
+          ),
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),

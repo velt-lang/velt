@@ -1,0 +1,61 @@
+import { channel, Channel } from "velt/sync";
+import { currentWorker } from "velt/task";
+
+// Tasks that may run anywhere, woken all at once on worker 0 while each waits for a host's promise
+// too: the workers with nothing to do take from such a queue. One that asked the host on worker 0
+// goes on there, where the promise is; one that began elsewhere asks the host for nothing.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+const TASKS: i64 = 32;
+
+const stayed = new Atomic<i64>(0);
+const away = new Atomic<i64>(0);
+const moved = new Atomic<i64>(0);
+
+/** A while of work without a wait, so that the queue behind it stays long. */
+function work(k: i64): f64 {
+  let x = k as f64;
+  for (let i = 0; i < 200000; i++) {
+    x = x * 1.0000001 + 0.5;
+  }
+  return x;
+}
+
+async function waits(k: i64, gate: Channel<i64>): Promise<f64> {
+  if (currentWorker() !== 0) {
+    away.add(1);
+    await gate.receive();
+    return 0.0;
+  }
+  const [got, _] = await Promise.all([later(k as f64), gate.receive()]);
+  if (currentWorker() === 0 && got === (k as f64) + 1.0) {
+    stayed.add(1);
+  } else {
+    moved.add(1);
+  }
+  return work(k);
+}
+
+/** Lets every task go in one step, once their promises are under way. */
+async function opens(gate: Channel<i64>): Promise<void> {
+  await later(0.0);
+  await later(0.0);
+  for (let k: i64 = 0; k < TASKS; k++) {
+    gate.trySend(k);
+  }
+}
+
+async function main() {
+  const gate = channel<i64>(64);
+  for (let round = 0; round < 10; round++) {
+    const tasks: Promise<f64>[] = [];
+    for (let k: i64 = 0; k < TASKS; k++) {
+      tasks.push(spawn(waits(k, gate)));
+    }
+    const open = spawn(opens(gate), { worker: 0 });
+    await Promise.all(tasks);
+    await open;
+  }
+  console.log(moved.load(), stayed.load() + away.load(), stayed.load() > 0);
+}

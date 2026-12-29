@@ -382,6 +382,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if f.state != BodyState::Unchecked {
         return;
     }
+    velt_common::stop::here();
     let Some(src) = f.source.get() else {
         cx.fn_info_mut(def).state = BodyState::Done;
         return;

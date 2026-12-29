@@ -1,0 +1,29 @@
+// One task pinned to each worker, all adding to one `Atomic` from a common start line, which none
+// passes before every worker runs one: a total that is short is an addition that wasn't atomic.
+import { workerCount, currentWorker } from "velt/task";
+
+const total = new Atomic<i64>(0);
+const seen = new Atomic<i64>(0);
+const line = new Atomic<i64>(0);
+
+async function add(n: i64): Promise<i64> {
+  line.add(1);
+  while (line.load() < n) {
+    Atomic.spinHint();
+  }
+  seen.or(1 << currentWorker());
+  for (let i = 0; i < 1000000; i++) {
+    total.add(1);
+  }
+  return currentWorker();
+}
+
+async function main() {
+  const n = workerCount();
+  const tasks: Promise<i64>[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    tasks.push(spawn(add(n), { worker: i }));
+  }
+  const on = await Promise.all(tasks);
+  console.log(`${n} workers, ran on ${on.join(",")}, total ${total.load() === n * 1000000}`);
+}

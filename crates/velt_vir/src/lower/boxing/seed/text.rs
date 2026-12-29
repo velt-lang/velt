@@ -27,11 +27,11 @@ const PLAIN: [(&str, TyKind); 5] = [
     ("s", TyKind::Str),
 ];
 
-fn plain_letter(kind: &TyKind) -> &'static str {
+pub(super) fn plain_letter(kind: &TyKind) -> &'static str {
     (PLAIN.iter()).find(|(_, k)| k == kind).map_or("", |p| p.0)
 }
 
-fn plain_of(letter: &str) -> Option<TyKind> {
+pub(super) fn plain_of(letter: &str) -> Option<TyKind> {
     (PLAIN.into_iter()).find_map(|(l, k)| (l == letter).then_some(k))
 }
 

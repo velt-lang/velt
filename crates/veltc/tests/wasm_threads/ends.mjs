@@ -1,0 +1,38 @@
+// What ends a run besides the program itself: a start that fails, an error of the page's `write`,
+// a wrong number of workers. Each rejects, and no worker is left to keep this process alive.
+import { readFileSync } from "node:fs";
+import { runVelt } from "./velt_threads.mjs";
+
+const module = readFileSync(process.argv[2]);
+const workers = Number(process.env.VELT_THREADS);
+const say = async (what, source, options) => {
+  try {
+    console.log(what, await runVelt(source, options));
+  } catch (error) {
+    // The engine's own sentences differ by its version.
+    console.log(what, error.name, /^(velt:|the page)/.test(error.message) ? error.message : "");
+  }
+};
+
+/** A module of host functions with `text` for its factory's body. */
+const host = (text) => `data:text/javascript,export default () => { ${encodeURIComponent(text)} }`;
+await say("no reason:", module, { workers, host: host("return Promise.reject()") });
+await say("a reason:", module, { workers, host: host("throw new RangeError('the page')") });
+await say("not to be sent:", module, { workers, host: host("throw () => 1") });
+await say("no text:", module, { workers, host: host("throw { f() {}, toString: null }") });
+await say("exit 1:", module, { workers, host: host("process.exit(1)") });
+await say("exit 0:", module, { workers, host: host("process.exit(0)") });
+const twice = new ArrayBuffer(16);
+await say("transfer:", module, { workers, data: { twice }, transfer: [twice, twice] });
+await say("module:", new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), { workers });
+let lines = 0;
+await say("write:", module, {
+  workers,
+  write: () => {
+    lines++;
+    throw new RangeError("the page's own");
+  },
+});
+console.log("writes heard:", lines);
+for (const wrong of [0, -1, 1.5, NaN, Infinity, 1e9]) await say(`workers ${wrong}:`, module, { workers: wrong });
+await say("whole:", module, { workers, write: () => {} });

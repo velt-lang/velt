@@ -52,6 +52,7 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
+mod bytes;
 mod change;
 
 use std::collections::BTreeSet;

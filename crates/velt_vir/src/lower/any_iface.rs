@@ -199,6 +199,7 @@ impl Cx<'_> {
                 built = true;
             }
             while let Some((fid, work)) = self.queue.pop_front() {
+                velt_common::stop::here();
                 self.build_now(fid, &work);
             }
         }
