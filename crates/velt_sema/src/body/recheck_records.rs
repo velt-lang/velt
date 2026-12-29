@@ -183,6 +183,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             })
             .collect()
     };
+velt_common::mark("fa: records, walked");
     // An adapter is made for whichever body needs it first and used by all: its functions stay.
     // What the bodies made is made again as it was (`made_again.rs`).
     let adapters: Vec<DefId> = (cx.iface_adapters.values())
@@ -197,6 +198,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         .map(|i| DefId(i as u32))
         .collect();
     cx.offer_again(defs_made.into_iter());
+velt_common::mark("fa: adapters, offered");
     cx.rec.again.ends = records.iter().map(|(d, r)| (*d, r.defs.1)).collect();
     cx.rec.again.views_before = records.iter().map(|(d, r)| (*d, r.views)).collect();
     let mut made = Made::default();
@@ -208,6 +210,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         places: vec![],
     };
     each_list(cx, &mut lists);
+velt_common::mark("fa: each list");
     drop_own(&mut cx.diags, &own(&|l| l.diags as usize), |_| true);
     // The functions of interface implementations stay (`super::keep_impl_fns`), and closures of
     // theirs.
@@ -217,6 +220,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         of.contains(d) && !cx.object_impls.keeps(*d) && !cx.collected(*d)
     });
     cx.fn_defs = fns;
+velt_common::mark("fa: own fns");
     let mut closures = std::mem::take(&mut cx.closure_defs);
     let kept: Vec<DefId> = (closures.iter().copied())
         .filter(|c| cx.object_impls.keeps(*c))
@@ -228,6 +232,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     for &c in &own_closures {
         forget_closure(cx, c);
     }
+velt_common::mark("fa: closures");
     // A generator's value wrapper (`gen_value.rs`) made by a forgotten check is made again by the
     // new one, with what its check adds (the copies of its coercions went with the old one's).
     (cx.generator_values).retain(|_, (c, _)| !own_closures.contains(c));
@@ -237,14 +242,17 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     let values = lists.found(&mut cx.objects.class_values, |(_, g)| {
         made.values.contains(g)
     });
+velt_common::mark("fa: consts, values");
     cx.rec.places = lists.places;
     cx.drop_class_values(values);
     for d in own_fns.iter().filter(|d| !own_closures.contains(d)) {
         drop_orphan(cx, *d);
     }
     // The closures are created again, in order, under the names they had.
+velt_common::mark("fa: orphans");
     unname(cx, &own_closures);
     renumber(cx, &own_closures, &kept);
+velt_common::mark("fa: renumbered");
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
     let place = |d: DefId| match cx.global(d) {
@@ -273,8 +281,10 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
     };
     let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
+velt_common::mark("fa: places");
     cx.offer_converts(inside);
     cx.offer_views(inside);
+velt_common::mark("fa: converts, views");
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
@@ -284,6 +294,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.generic_defaults.retain(|s, _| !inside(s));
     cx.delegate_closes.retain(|s, _| !inside(s));
     cx.super_calls.retain(|s| !inside(s));
+velt_common::mark("fa: retains 1");
     cx.tested_reads.retain(|s| !inside(s));
     cx.throwing_ops.retain(|s| !inside(s));
     cx.hidden_throws.retain(|s| !inside(s));
@@ -291,12 +302,14 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.method_facts.forget(inside);
     cx.iface_writes.array_reads.forget(inside);
     // (Of these an entry left behind would refuse more than the program has, never less.)
+velt_common::mark("fa: retains 2");
     cx.adapter_uses.retain(|(_, s)| !inside(s));
     cx.c_thunks.retain(|(_, s)| !inside(s));
     cx.any_thread_callbacks.retain(|(_, s)| !inside(s));
     cx.native_callbacks.retain(|s| !inside(s));
     cx.catch_spans.retain(|s| !inside(s));
     cx.any_off_catches.retain(|s| !inside(s));
+velt_common::mark("fa: retains 3");
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);

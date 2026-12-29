@@ -528,6 +528,7 @@ impl KeptCheck {
             let mut edited_modules: Vec<usize> = found.iter().map(|&(_, m, _)| m).collect();
             edited_modules.sort_unstable();
             edited_modules.dedup();
+velt_common::mark("kept: copied, found");
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
@@ -558,6 +559,7 @@ impl KeptCheck {
                     return Err(format!("the edit moves other definitions in `{path}`"));
                 }
             }
+velt_common::mark("kept: probe, others stay");
             let decided = assumed.places();
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
@@ -612,6 +614,7 @@ impl KeptCheck {
                     return Err("the edit changes which array literals hold any value".into());
                 }
             }
+velt_common::mark("kept: before bodies");
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
             let from = check_again(&mut cx, &ids, |cx, def| {
@@ -630,6 +633,7 @@ impl KeptCheck {
                 Ok(())
             })?;
             crate::timings::record("kept: bodies again", again.elapsed());
+velt_common::mark("kept: after bodies");
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
@@ -644,7 +648,9 @@ impl KeptCheck {
                     match edit {
                         Ok(edit) => {
                             crate::timings::finish();
+velt_common::mark("kept: versions compared");
                             copies.drop_later(cx);
+velt_common::mark("kept: dropped later");
                             let next = Version::of(next.clone(), said);
                             return Ok((
                                 Reloaded::Literals(edit, said.clone()),
@@ -726,6 +732,7 @@ fn check_again(
         Some(g) => g.name.clone(),
         None => cx.fn_info(d).name.clone(),
     };
+velt_common::mark("ca: begins");
     let mut order: Vec<(usize, DefId)> = vec![];
     for &d in defs {
         let at = crate::body::recheck::recorded_at(cx, d);
@@ -737,6 +744,7 @@ fn check_again(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
+velt_common::mark("ca: signatures, pure");
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }
@@ -744,16 +752,20 @@ fn check_again(
     for &(_, d) in &order {
         swap(cx, d)?;
     }
+velt_common::mark("ca: forgotten, swapped");
     for &(_, d) in &order {
         match cx.global(d).is_some() {
             true => crate::body::ensure_global(cx, d),
             false => crate::body::ensure_body(cx, d),
         }
     }
+velt_common::mark("ca: BODY CHECKED");
     crate::body::recheck::put_back(cx);
+velt_common::mark("ca: put back");
     if let Some(why) = crate::body::recheck::made_otherwise(cx) {
         return Err(why);
     }
+velt_common::mark("ca: made otherwise");
     for (d, sig) in before {
         if !same_signature(cx, d, &sig) {
             return Err(format!(
@@ -762,8 +774,11 @@ fn check_again(
             ));
         }
     }
+velt_common::mark("ca: same signature");
     crate::body::pure_init::as_asked(cx, &pure)?;
+velt_common::mark("ca: pure");
     let reached = crate::body::lazy_std::reach_again(cx, defs);
+velt_common::mark("ca: reached");
     if let Some(why) = cx.recheck_refused() {
         return Err(why);
     }

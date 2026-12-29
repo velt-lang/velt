@@ -47,8 +47,10 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         )
     };
     let before = state(cx);
+velt_common::mark("ra: state");
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
+velt_common::mark("ra: walked");
     let changed = state(cx) != before || cx.std_missed;
     #[cfg(debug_assertions)]
     if !changed {
