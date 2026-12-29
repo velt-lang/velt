@@ -648,7 +648,7 @@ fn generated_module(
 }
 
 fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
-    sm.get(file).path.display().to_string()
+    velt_common::shown::shown(&sm.get(file).path).to_string()
 }
 
 /// Note the globals (velt_loader `globals`) not loaded that the code `text`, generated for module
@@ -753,7 +753,7 @@ fn blame_generators(
                 return d;
             }
             let (line, col) = sm.line_col(span.file, span.lo);
-            let path = sm.get(span.file).path.display().to_string();
+            let path = velt_common::shown::shown(&sm.get(span.file).path).to_string();
             let line_text = sm
                 .get(span.file)
                 .text()
