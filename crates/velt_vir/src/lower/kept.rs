@@ -100,9 +100,11 @@ impl Delta {
         // Every other function's symbol is one of its own already.
         let mut renamed = false;
         let mut changed = Vec::with_capacity(self.funcs.len());
-        for (i, f) in self.funcs {
+        for (i, mut f) in self.funcs {
             let was = &mut program.funcs[i as usize];
             renamed |= was.symbol != f.symbol;
+            // (`start_up::mark_baseline_changed`.)
+            f.baseline = was.baseline;
             *was = f;
             changed.push(i as usize);
         }

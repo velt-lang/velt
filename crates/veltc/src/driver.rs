@@ -588,7 +588,12 @@ fn lower_checked(
 
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
-    velt_vir::start_up::mark_baseline(&mut program);
+    match &dev_opt {
+        Some(warm::DevOpt::Done(changes)) => {
+            velt_vir::start_up::mark_baseline_changed(&mut program, changes)
+        }
+        _ => velt_vir::start_up::mark_baseline(&mut program),
+    }
     // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
     // end (`prebuilt_object::build`); every other object calls the program's.
     if dest == VirFor::Link {
@@ -605,6 +610,7 @@ fn lower_checked(
         true => std_cache::wanted(opts),
         false => std_cache::Use::Off,
     };
+    sess.dev_changed = None;
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
             velt_opt::debug_delta_heap_calls(&mut program, &changed.funcs);
@@ -623,7 +629,10 @@ fn lower_checked(
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
     // a warm reload's, whose kept functions call the hooks already, is.
     if dest == VirFor::Jit {
-        velt_vir::start_up::mark_baseline(&mut program);
+        match &sess.dev_changed {
+            Some(changes) => velt_vir::start_up::mark_baseline_changed(&mut program, changes),
+            None => velt_vir::start_up::mark_baseline(&mut program),
+        }
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;

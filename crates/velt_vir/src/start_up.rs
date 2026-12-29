@@ -16,7 +16,7 @@
 //! not what the world's own `cpuStart` reaches, which every other module's world has too.
 
 use crate::notes::Noted;
-use crate::vir::{FuncId, Program};
+use crate::vir::{Changes, FuncId, Program};
 use velt_common::std_hooks::prebuilt;
 
 /// The start-up check's entry, by its demangled name (`crate::mangle::demangle`).
@@ -34,17 +34,32 @@ pub fn mark_baseline(program: &mut Program) {
 /// [`mark_baseline`], with `reached` called for each function the check reaches before it is asked
 /// what it reaches itself: a caller that hasn't optimized the program yet does it there.
 pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Program, FuncId)) {
-    // (Every reload of `velt dev` asks every symbol: the name is looked for before it is demangled.)
-    let entry =
-        |symbol: &str| symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY;
-    mark_from(program, &entry, reached);
+    let all = named(program, &is_entry);
+    mark_from(program, all, reached);
+}
+
+/// (The name is looked for before it is demangled: a program has tens of thousands.)
+fn is_entry(symbol: &str) -> bool {
+    symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY
+}
+
+/// [`mark_baseline`] of a program that was marked before `changes`: a function made again has the mark
+/// it had (`Delta::apply`), and only such a one reaches another now.
+pub fn mark_baseline_changed(program: &mut Program, changes: &Changes) {
+    let mut from = changes.funcs.clone();
+    from.retain(|&i| {
+        let f = &program.funcs[i];
+        f.baseline || is_entry(&f.symbol)
+    });
+    mark_from(program, from, &mut |_, _| ());
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
 /// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
 /// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
 pub fn mark_prebuilt_baseline(program: &mut Program) {
-    mark_from(program, &is_work, &mut |_, _| ());
+    let work = named(program, &is_work);
+    mark_from(program, work, &mut |_, _| ());
 }
 
 /// Is `program` the world whose functions [`mark_prebuilt_baseline`] marks?
@@ -57,15 +72,20 @@ fn is_work(symbol: &str) -> bool {
     (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
 }
 
-/// Mark every function reached from those whose symbol `root` accepts as `baseline`.
+/// The functions whose symbol `accepts` does.
+fn named(program: &Program, accepts: &dyn Fn(&str) -> bool) -> Vec<usize> {
+    let all = program.funcs.iter().enumerate();
+    all.filter(|(_, f)| accepts(&f.symbol))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Mark `todo` and every function reached from them as `baseline`.
 fn mark_from(
     program: &mut Program,
-    root: &dyn Fn(&str) -> bool,
+    mut todo: Vec<usize>,
     visit: &mut dyn FnMut(&mut Program, FuncId),
 ) {
-    let mut todo: Vec<usize> = (0..program.funcs.len())
-        .filter(|&i| root(&program.funcs[i].symbol))
-        .collect();
     let mut seen = vec![false; program.funcs.len()];
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut seen[i], true) {
