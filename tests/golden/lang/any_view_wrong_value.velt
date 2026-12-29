@@ -1,6 +1,6 @@
 // An object with a field that holds anything, given where its type says what that is: a value which is
-// none of it is a TypeError there, for the `catch` around it, and a right one is the object itself.
-// (JavaScript has no error: it would be one of the program's, at the read.)
+// none of it is a TypeError there, for the `catch` around it, and a right one is the object itself. (No
+// error in JavaScript: it would be one of the program's, at the read.)
 type Row = { name: string; n: number };
 type Deep = { row: Row | null; list: Row[]; me: Deep | null; note?: string };
 class Holder {
@@ -37,7 +37,6 @@ round.row = text;
 const again: any = { row: null, list: [], me: round };
 write("round, wrong", again);
 
-// By a cast.
 for (const v of [text, part]) {
   const o: any = { row: v, list: [], me: null };
   try {
@@ -59,7 +58,7 @@ for (const i of [0, 1]) {
   }
 }
 
-// The program writes another type to a `row` of its own: a value of that type passes, no other does.
+// The program writes a string to a `row` of its own: one passes, and stops at the read, no other does.
 type AsRow = { row: number | string };
 function widen(): void {
   const box: any = { row: 1 };
@@ -73,3 +72,4 @@ write("typed", typed);
 const later: any = { row: { name: "x", n: 1 }, list: [], me: null };
 later.row = text;
 write("later", later);
+write("kind", { row: "text", list: [], me: null });
