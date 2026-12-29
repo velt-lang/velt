@@ -1,0 +1,35 @@
+// A loop over arrays that are views asks a trap at each element: the sum, the count and what the callers
+// hold are as they were after it.
+function dot(a: f32[], b: f32[]): f32 {
+  let sum: f32 = 0.0;
+  for (let i: usize = 0; i < a.length; i += 1) {
+    sum += a[i] * b[i];
+  }
+  return sum;
+}
+
+const plain: f32[] = [1, 2, 3, 4];
+let asked = 0;
+const counts: any = new Proxy([1, 2, 3, 4], {
+  get(t: any, k: string | symbol): any {
+    asked += 1;
+    const [a, b, c, d] = [asked * 1.5, asked * 2.5, asked * 3.5, asked * 4.5];
+    return a + b + c + d > 0 ? Reflect.get(t, k) : 0;
+  },
+});
+
+function tried(a: any, x: number, y: number, z: number): string {
+  const [p, q, r] = [x * 1.5, y * 2.5, z * 3.5];
+  let got = "";
+  let all = 0;
+  for (let i = 0; i < 3; i += 1) {
+    got = `${dot(plain, a as f32[])} ${dot(a as f32[], plain)} ${dot(plain, plain)}`;
+    all += p + q + r;
+  }
+  return `${got} ${p} ${q} ${r} ${all}`;
+}
+
+console.log(tried(counts, 1, 2, 3));
+console.log(tried([2, 2, 2, 2], 1, 2, 3));
+console.log(tried(new Proxy([1, 1, 1, 1], {}), 4, 5, 6));
+console.log(asked > 0);

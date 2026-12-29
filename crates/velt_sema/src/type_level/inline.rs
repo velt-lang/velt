@@ -104,6 +104,37 @@ impl Ctx<'_> {
         )
     }
 
+    /// A digest of deferred form `o` as it is written and where: the number of an alias or a form
+    /// depends on what the program loaded before it. `None` for an operator that has none.
+    pub(crate) fn op_written(&self, o: TyOp) -> Option<u128> {
+        let text = match o {
+            // One declared in two modules is one form where its body says all of it
+            // ([`Self::canonical_alias`]): it has no module and no letters of its own.
+            TyOp::Alias(a) => match self.closed_shape(a) {
+                Some((n, body)) => format!("closed {n} {body}"),
+                None => {
+                    let info = &self.aliases[a as usize];
+                    let own: Vec<&str> = (info.decl.generics.iter())
+                        .map(|g| g.name.name.as_str())
+                        .collect();
+                    let module = self.qualify(info.module, "");
+                    let body = shape_key(&info.decl.ty);
+                    format!("{module:?} {:?} {own:?} {body}", info.outer)
+                }
+            },
+            TyOp::Inline(i) => {
+                let f = &self.type_level.inline.forms[i as usize];
+                let this = f.this_ty.map(|t| self.canon_digest(t));
+                let module = self.qualify(f.module, "");
+                let body = shape_key(&f.ty);
+                let (params, read, write) = (&f.params, f.read, f.write);
+                format!("in {module:?} {params:?} {this:?} {read} {write} {body}")
+            }
+            _ => return None,
+        };
+        Some(crate::canon_key::fnv128(&text))
+    }
+
     /// The alias a deferred application of alias `a` is known by: two aliases with as many
     /// parameters and one body, by position, naming only those and built-in types are one type
     /// while deferred (a helper type declared in two modules), as TypeScript relates generic
@@ -112,33 +143,38 @@ impl Ctx<'_> {
         if let Some(&c) = self.type_level.alias_canon.get(&a) {
             return c;
         }
-        let info = &self.aliases[a as usize];
-        let decl = info.decl;
-        let mut bound: Vec<&str> = decl.generics.iter().map(|g| g.name.name.as_str()).collect();
-        let c = match info.outer.is_empty() && closed(&decl.ty, &mut bound) {
-            true => {
-                // By position: `type A<T>` and `type B<U>` with one body are one.
-                let named: Vec<(String, ast::TypeExpr)> = (decl.generics.iter().enumerate())
-                    .map(|(i, g)| {
-                        let kind = ast::TypeExprKind::Named {
-                            path: vec![ast::Ident {
-                                name: format!("#{i}"),
-                                span: g.name.span,
-                            }],
-                            args: vec![],
-                        };
-                        let span = g.name.span;
-                        (g.name.name.clone(), ast::TypeExpr { kind, span })
-                    })
-                    .collect();
-                let body = crate::generic_arrows::subst_names(&decl.ty, &named);
-                let key = (decl.generics.len(), shape_key(&body));
-                *self.type_level.alias_shapes.entry(key).or_insert(a)
-            }
-            false => a,
+        let c = match self.closed_shape(a) {
+            Some(key) => *self.type_level.alias_shapes.entry(key).or_insert(a),
+            None => a,
         };
         self.type_level.alias_canon.insert(a, c);
         c
+    }
+
+    /// How many parameters alias `a` has, and its body with them by position, where it names only
+    /// those and built-in types: `type A<T>` and `type B<U>` with one body are one.
+    fn closed_shape(&self, a: u32) -> Option<(usize, String)> {
+        let info = &self.aliases[a as usize];
+        let decl = info.decl;
+        let mut bound: Vec<&str> = decl.generics.iter().map(|g| g.name.name.as_str()).collect();
+        if !info.outer.is_empty() || !closed(&decl.ty, &mut bound) {
+            return None;
+        }
+        let named: Vec<(String, ast::TypeExpr)> = (decl.generics.iter().enumerate())
+            .map(|(i, g)| {
+                let kind = ast::TypeExprKind::Named {
+                    path: vec![ast::Ident {
+                        name: format!("#{i}"),
+                        span: g.name.span,
+                    }],
+                    args: vec![],
+                };
+                let span = g.name.span;
+                (g.name.name.clone(), ast::TypeExpr { kind, span })
+            })
+            .collect();
+        let body = crate::generic_arrows::subst_names(&decl.ty, &named);
+        Some((decl.generics.len(), shape_key(&body)))
     }
 
     /// Does `t` hold a deferred type (`TyKind::Op`)?

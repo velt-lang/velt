@@ -1,0 +1,173 @@
+// check: no leaks
+// The part that is replaced is held by one of two or three classes that hold each other, and each
+// of them is given beside the object holding it: which is asked first makes no difference. Output
+// checked against Node.
+function heap(a: string): string {
+  return a + "-".repeat(40);
+}
+
+function junk(): number {
+  return heap("xxxxxxxxxxxxxxxxxxxxxxxxx").length + heap("yyyyyyyyyyyyyyyyyy").length;
+}
+
+class I2 {
+  s: string = heap("a");
+}
+
+function S<T>(q: T): number {
+  const s = `${q}`;
+  junk();
+  return s.length;
+}
+
+class H1 {
+  c: I2 = new I2();
+  toString(): string {
+    this.c = new I2();
+    junk();
+    return "h";
+  }
+}
+
+class A1 {
+  bs: B1[] = [];
+  h: H1 = new H1();
+}
+
+class B1 {
+  xs: A1[] = [];
+}
+
+class R1 {
+  a: A1 = new A1();
+  b: B1 = new B1();
+}
+
+function a1(w: A1, q: R1): number {
+  const x = w.h.c;
+  S(q.a.h);
+  junk();
+  return x.s.length;
+}
+
+function b1(w: B1, q: R1): number {
+  const x = w.xs[0].h.c;
+  S(q.b.xs[0].h);
+  junk();
+  return x.s.length;
+}
+
+function t1(): void {
+  const r = new R1();
+  r.b.xs.push(new A1());
+  console.log(a1(r.a, r));
+  console.log(b1(r.b, r));
+}
+
+class H2 {
+  c: I2 = new I2();
+  toString(): string {
+    this.c = new I2();
+    junk();
+    return "h";
+  }
+}
+
+class A2 {
+  bs: B2[] = [];
+  h: H2 = new H2();
+}
+
+class B2 {
+  xs: A2[] = [];
+}
+
+class R2 {
+  a: A2 = new A2();
+  b: B2 = new B2();
+}
+
+function a2(w: A2, q: R2): number {
+  const x = w.h.c;
+  S(q.a.h);
+  junk();
+  return x.s.length;
+}
+
+function b2(w: B2, q: R2): number {
+  const x = w.xs[0].h.c;
+  S(q.b.xs[0].h);
+  junk();
+  return x.s.length;
+}
+
+function t2(): void {
+  const r = new R2();
+  r.b.xs.push(new A2());
+  console.log(b2(r.b, r));
+  console.log(a2(r.a, r));
+}
+
+class H3 {
+  c: I2 = new I2();
+  toString(): string {
+    this.c = new I2();
+    junk();
+    return "h";
+  }
+}
+
+class A3 {
+  bs: B3[] = [];
+  h: H3 = new H3();
+}
+
+class B3 {
+  cs: C3[] = [];
+}
+
+class C3 {
+  xs: A3[] = [];
+}
+
+class R3 {
+  a: A3 = new A3();
+  b: B3 = new B3();
+  c: C3 = new C3();
+}
+
+function a3(w: A3, q: R3): number {
+  const x = w.h.c;
+  S(q.a.h);
+  junk();
+  return x.s.length;
+}
+
+function b3(w: B3, q: R3): number {
+  const x = w.cs[0].xs[0].h.c;
+  S(q.b.cs[0].xs[0].h);
+  junk();
+  return x.s.length;
+}
+
+function c3(w: C3, q: R3): number {
+  const x = w.xs[0].h.c;
+  S(q.c.xs[0].h);
+  junk();
+  return x.s.length;
+}
+
+function t3(): void {
+  const r = new R3();
+  r.c.xs.push(new A3());
+  const c = new C3();
+  c.xs.push(new A3());
+  r.b.cs.push(c);
+  console.log(a3(r.a, r));
+  console.log(b3(r.b, r));
+  console.log(c3(r.c, r));
+}
+
+t1();
+t2();
+t3();

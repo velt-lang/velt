@@ -113,6 +113,16 @@ pub fn program_links(
     c_sources::links(graph, c_libs, release, target)
 }
 
+/// Does the program declare a function or a variable of C outside std, whose own (`std_files`) are of the
+/// platform's C library alone? Its build asks a C compiler, and its start loads what it names.
+pub fn has_c(
+    program: &hir::Program,
+    std_files: &std::collections::HashSet<velt_common::FileId>,
+) -> bool {
+    let mut spans = program.defs.iter().filter_map(c_decls::c_library_of);
+    spans.any(|(_, span)| !std_files.contains(&span.file))
+}
+
 mod c_decls;
 mod c_sources;
 mod headers;
