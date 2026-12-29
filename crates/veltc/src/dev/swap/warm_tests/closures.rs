@@ -159,14 +159,14 @@ function main() { console.log(run(1)); }
 }
 
 /// The `<toString>` of a class whose own takes a parameter is made by the passes after the bodies' check,
-/// so its number is another's once a closure is added. Lowered code that calls it is not kept.
+/// so its number is another's once a closure is added, which lowered code calls it by: it has it back.
 #[test]
-fn a_closure_that_takes_the_number_of_a_lowered_function_lowers_whole() {
+fn a_function_whose_number_a_closure_takes_has_it_back() {
     let main = "class P { toString(radix?: number): string { return `p${radix ?? 0}`; } }
 function text(p: P): string { const l: P[] = [p]; return `${l}` + l.join(); }
 function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(text(new P()), run([1])); }
@@ -178,11 +178,7 @@ function main() { console.log(text(new P()), run([1])); }
     );
     let out = d.reload(&[("main.velt", &added)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let whole = d.whole.clone().unwrap_or_default();
-    assert!(
-        whole.contains("a function made after the bodies"),
-        "{whole}"
-    );
+    assert_eq!(d.whole, None);
 }
 
 /// Two classes of one name, in two functions or two files, of which the second alone is lowered: the
@@ -198,7 +194,7 @@ fn classes_of_one_name_are_told_apart_when_their_numbers_move() {
     let second = "const l: P[] = [new P()]; return `${l}` + l.join();";
     let rest = "function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(first(), second(), run([1])); }
@@ -222,10 +218,6 @@ function main() { console.log(first(), second(), run([1])); }
         );
         let out = d.reload(&[("main.velt", &added)]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
-        let whole = d.whole.clone().unwrap_or_default();
-        assert!(
-            whole.contains("a function made after the bodies"),
-            "{whole}"
-        );
+        assert_eq!(d.whole, None);
     }
 }
