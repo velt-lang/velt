@@ -43,6 +43,7 @@ const STACK_SIZE: &str = "stack-size=8388608";
 const BROWSER_EXPORTS: &[&str] = &[
     "--export=velt_start",
     "--export-if-defined=velt_turn",
+    "--export-if-defined=velt_flush",
     "--export-if-defined=velt_settle",
     // The shadow stack pointer, so a host can check that the turns leave it where it was.
     "--export=__stack_pointer",

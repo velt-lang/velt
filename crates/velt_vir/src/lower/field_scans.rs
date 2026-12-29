@@ -23,6 +23,9 @@ fn has_code(d: &hir::Def) -> bool {
     }
 }
 
+/// The writes of constructors late in their work are others.
+pub(super) struct LateOnes;
+
 impl Cx<'_> {
     /// The writes to fields of the whole program: of every body, also what no code of it needs.
     pub(super) fn scan_field_writes(&mut self, o: Overview<'_>) -> FieldWrites {
@@ -38,13 +41,13 @@ impl Cx<'_> {
     }
 
     /// `was`, of the program before, made that of the program at hand, in which only the
-    /// definitions `again` may do something else: is it the same? If not, `was` is not to be used.
+    /// definitions `again` may do something else. What it was, where it is another.
     pub(super) fn field_writes_again(
         &mut self,
         was: &mut FieldWrites,
         again: &[DefId],
         o: Overview<'_>,
-    ) -> bool {
+    ) -> Result<Option<FieldWrites>, LateOnes> {
         self.asking(|cx| cx.scan_field_writes_again(was, again, o))
     }
 
@@ -53,7 +56,7 @@ impl Cx<'_> {
         was: &mut FieldWrites,
         again: &[DefId],
         o: Overview<'_>,
-    ) -> bool {
+    ) -> Result<Option<FieldWrites>, LateOnes> {
         let defs = self.hir.all_defs(o);
         let (mut other, mut ctors) = (false, false);
         for &d in again {
@@ -69,7 +72,7 @@ impl Cx<'_> {
         // What a constructor writes late depends on those of its base classes, and on the
         // initializers of its class that use `this`, which are methods it calls.
         if ctors && self.scan_all_late_writes(o) != was.late {
-            return false;
+            return Err(LateOnes);
         }
         if other {
             // The late writes are the ones there were (above): they stay in `was`, as the comparison
@@ -77,10 +80,10 @@ impl Cx<'_> {
             let scans = std::mem::take(&mut was.scans);
             let now = self.field_writes_of(scans, was.late.clone(), o);
             let same = now == *was;
-            *was = now;
-            return same;
+            let was = std::mem::replace(was, now);
+            return Ok((!same).then_some(was));
         }
-        true
+        Ok(None)
     }
 
     /// What the code of definition `d` does itself; `None` for one that has none.

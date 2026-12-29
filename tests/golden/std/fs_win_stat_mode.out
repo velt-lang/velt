@@ -1,0 +1,17 @@
+-R file 100666 true false
+true true
+-R sub 40666 false true
+true true
+openedStats 100666
++R file 100444 true false
+true true
++R sub 40444 false true
+true true
+openedStats 100444
+-R file 100666 true false
+true true
+-R sub 40666 false true
+true true
+openedStats 100666
+link 120666 false true
+its folder 40666

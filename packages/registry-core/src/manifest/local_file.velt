@@ -1,0 +1,131 @@
+// registry-core (internal): `package.local.velt`, a file beside or above a `package.velt` whose fields go
+// before that one's on this machine (docs/internals/contracts/manifest.md "`package.local.velt`").
+//
+//   import type { LocalPackage } from "velt/package";
+//
+//   export const local: LocalPackage = { dependencies: { ui: { path: "../../lib/ui" } } };
+
+import { checkPart } from "./decode";
+import { Data, DataKind } from "./data";
+import { ManifestError } from "./manifest_error";
+import { parseData } from "./parser";
+import { localShape } from "./shape";
+
+/** File name of the local file. */
+export const LOCAL_FILE = "package.local.velt";
+
+/** The fields that say what the package is, which no local file changes. */
+const FIXED: string[] = ["name", "version", "velt", "registry", "registries"];
+
+/** The one field only a local file has. */
+const FROM_SOURCE = "nativeFromSource";
+
+/** Which packages' C and Rust sources are built here: all, or those of these names. */
+export type FromSource = { all: bool; names: string[] };
+
+/** What a local file says: `fields` is of a `package.velt`, some of it. */
+export type LocalFile = { fields: Data; fromSource: FromSource };
+
+/** The lists of dependencies a manifest has. */
+const LISTS: string[] = ["dependencies", "devDependencies"];
+
+/** Fields whose entries are each one thing, and not put together from two files. */
+const WHOLE_ENTRIES: string[] = [...LISTS, "imports"];
+
+function fromSource(v: Data, problems: string[]): FromSource {
+  const wrong = `\`${FROM_SOURCE}\` must be \`true\` or a list of packages' names`;
+  if (v.kind == DataKind.Bool && v.bool) {
+    return { all: true, names: [] };
+  }
+  if (v.kind != DataKind.Array || v.items.some((e: Data): bool => e.kind != DataKind.Str)) {
+    problems.push(wrong);
+    return { all: false, names: [] };
+  }
+  return { all: false, names: v.items.map((e: Data): string => e.str) };
+}
+
+/**
+ * The local file `src`; `above` when it is in a folder above the package. Throws `ManifestError` with
+ * every problem.
+ */
+export function readLocalFile(src: string, above: bool): LocalFile {
+  const data = parseData(src, localShape());
+  if (data.kind != DataKind.Object) {
+    throw new ManifestError(`\`local\` must be an object, not ${data.describe()}`);
+  }
+  const problems: string[] = [];
+  const keys: string[] = [];
+  const items: Data[] = [];
+  let sources: FromSource = { all: false, names: [] };
+  for (let i = 0; i < data.keys.length; i++) {
+    const key = data.keys[i];
+    if (FIXED.includes(key)) {
+      problems.push(`\`${key}\` is package.velt's to say: a ${LOCAL_FILE} can't change it`);
+    } else if (above && key != "dependencies") {
+      problems.push(
+        `\`${key}\` in a ${LOCAL_FILE} above a package: there it may have \`dependencies\` alone; put \`${key}\` into one beside package.velt`,
+      );
+    } else if (key == FROM_SOURCE) {
+      sources = fromSource(data.items[i], problems);
+    } else {
+      keys.push(key);
+      items.push(data.items[i]);
+    }
+  }
+  const fields = new Data(DataKind.Object, "", false, items, keys);
+  problems.push(...checkPart(fields));
+  if (problems.length > 0) {
+    throw new ManifestError(problems.join("\n"));
+  }
+  return { fields, fromSource: sources };
+}
+
+/** `base` with the entries of `over` in place of its own, objects in objects too unless `whole`. */
+function merged(base: Data, over: Data, whole: bool): Data {
+  if (base.kind != DataKind.Object || over.kind != DataKind.Object) {
+    return over;
+  }
+  const keys = [...base.keys];
+  const items = [...base.items];
+  for (let i = 0; i < over.keys.length; i++) {
+    const key = over.keys[i];
+    const at = keys.indexOf(key);
+    if (at < 0) {
+      keys.push(key);
+      items.push(over.items[i]);
+    } else {
+      items[at] =
+        whole ? over.items[i] : merged(items[at], over.items[i], WHOLE_ENTRIES.includes(key));
+    }
+  }
+  return new Data(DataKind.Object, "", false, items, keys);
+}
+
+/** The object `data` with `value` as its entry `key`. */
+export function withEntry(data: Data, key: string, value: Data): Data {
+  return merged(data, new Data(DataKind.Object, "", false, [value], [key]), true);
+}
+
+/**
+ * `pkg`, a manifest's data, with what the local file's `fields` say. A dependency the manifest has in one
+ * of its lists stays in that one, whichever the local file has it in.
+ */
+export function withLocal(pkg: Data, fields: Data): Data {
+  let out = pkg;
+  for (let i = 0; i < fields.keys.length; i++) {
+    const key = fields.keys[i];
+    const value = fields.items[i];
+    if (!LISTS.includes(key) || value.kind != DataKind.Object) {
+      const one = new Data(DataKind.Object, "", false, [value], [key]);
+      out = merged(out, one, false);
+      continue;
+    }
+    for (let e = 0; e < value.keys.length; e++) {
+      const name = value.keys[e];
+      const list = LISTS.find((l: string): bool => out.get(l)?.get(name) != null) ?? key;
+      const entries = out.get(list) ?? new Data(DataKind.Object, "", false, [], []);
+      out = withEntry(out, list, withEntry(entries, name, value.items[e]));
+    }
+  }
+  return out;
+}

@@ -38,6 +38,7 @@ const SCHED_EXPORTS: &str = "std_sched_";
 /// that links a debug runtime, report a fault or put the previous handler back.
 const UNHELD_EXPORTS: &[&str] = &[
     "std_stdout_flush_at_exit",
+    "velt_flush",
     "std_heap_check_fault",
     "std_heap_check_exception",
 ];
@@ -58,6 +59,7 @@ const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop
 /// `velt_host_str_ptr` and the others, rt_abi.md "Host values"): module exports of a JS host's
 /// program whose std defines them (velt_link exports each if defined), and nowhere else.
 const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_flush",
     "velt_turn",
     "velt_settle",
     "velt_host_str_ptr",
@@ -131,7 +133,8 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
                 for i in 0..self.hir.c_exports().all(o).len() {
-                    if js_host_export(&self.hir.c_exports().all(o)[i].name) {
+                    let name = &self.hir.c_exports().all(o)[i].name;
+                    if js_host_export(name) && name != "velt_flush" {
                         self.func(Work::CExport(i as u32));
                     }
                 }
@@ -174,6 +177,29 @@ impl Cx<'_> {
             {
                 self.func(Work::CExport(i as u32));
             }
+        }
+    }
+
+    /// Each way of writing stdout marks the thread (process.velt, stdoutWritten).
+    /// Ask after lowering all callers. The writer itself is no evidence: even a
+    /// silent program builds its entries for code in a prebuilt object.
+    pub(super) fn seed_trap_flush(&mut self) {
+        if !super::host::js_host(&self.target) {
+            return;
+        }
+        let Some(mark) = self.std_hook_if_loaded(velt_common::std_hook!(stdout_written)) else {
+            return;
+        };
+        if !self
+            .work_map
+            .keys()
+            .any(|w| super::work_defs::work_def(w) == Some(mark))
+        {
+            return;
+        }
+        let exports = self.hir.c_exports().all(super::record::between());
+        if let Some(i) = exports.iter().position(|e| e.name == "velt_flush") {
+            self.func(Work::CExport(i as u32));
         }
     }
 

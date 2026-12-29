@@ -1,0 +1,72 @@
+// requires: unix
+// `Stats.mode` as Node has it: what kind of file it is and its permissions in one number, from every
+// function that gives a `Stats`, after `chmod` to several values. What Windows and WASI have
+// of it: fs_win_stat_mode.velt, fs_stat_mode_portable.velt. The expected output is Node's (fs_stat_mode.mjs).
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstat,
+  lstatSync,
+  mkdirSync,
+  openRead,
+  openSync,
+  removeSync,
+  stat,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "velt/fs";
+import { execSync } from "velt/process/child";
+
+function setMode(path: string, mode: number) {
+  execSync("chmod", [mode.toString(8), path]);
+}
+
+async function main() {
+  const dir = "velt_fs_stat_mode_tmp";
+  if (existsSync(dir)) {
+    removeSync(dir, { recursive: true }); // left by an interrupted run
+  }
+  mkdirSync(dir);
+  const file = `${dir}/file`;
+  writeFileSync(file, "abc");
+  symlinkSync("file", `${dir}/link`);
+  symlinkSync("nowhere", `${dir}/dangling`);
+
+  for (const mode of [0o644, 0o600, 0o755, 0o444, 0o640, 0o4751, 0]) {
+    setMode(file, mode);
+    const s = statSync(file);
+    console.log(s.mode.toString(8), (s.mode & 0o777).toString(8), s.isFile(), s.isDirectory());
+    console.log((await stat(file)).mode == s.mode, lstatSync(file).mode == s.mode);
+    console.log(statSync(`${dir}/link`).mode == s.mode);
+  }
+
+  setMode(file, 0o640);
+  const fd = openSync(file, "r");
+  console.log("fstatSync", fstatSync(fd).mode.toString(8));
+  closeSync(fd);
+  const reader = await openRead(file);
+  console.log("openedStats", reader.openedStats().mode.toString(8));
+  reader.close();
+
+  for (const mode of [0o755, 0o700, 0o1777]) {
+    setMode(dir, mode);
+    const s = await stat(dir);
+    console.log("folder", s.mode.toString(8), s.isFile(), s.isDirectory(), s.isSymbolicLink());
+  }
+
+  // A link's permissions are the system's: 777 on Linux, by the umask on macOS.
+  for (const name of ["link", "dangling"]) {
+    const s = await lstat(`${dir}/${name}`);
+    console.log(name, (s.mode & 0o170000).toString(8), s.isFile(), s.isSymbolicLink());
+  }
+  const device = statSync("/dev/null");
+  console.log("device", device.mode.toString(8), device.isFile(), device.isDirectory());
+
+  const mode: number = statSync(file).mode;
+  console.log(mode / 1000, typeof mode);
+  removeSync(dir, { recursive: true });
+}
+
+main();
