@@ -141,9 +141,23 @@ impl Cx<'_> {
     /// more is no news where it changes neither answer about the values of its function type that is made of what they
     /// may own: whether giving one up can run the program's code (glue/drop_code.rs), and whether one refers to
     /// counted objects (refs.rs). (The counted types, which are compared apart, list the closures looked into.)
-    pub(in crate::lower) fn told_since(&mut self, mut before: Facts) -> Option<&'static str> {
+    /// `before` comes with how many functions there were: of its own tuples and params a function says nothing to
+    /// those there were before it, but by the counted types.
+    pub(in crate::lower) fn told_since(
+        &mut self,
+        (mut before, functions): (Facts, usize),
+    ) -> Option<&'static str> {
+        let new = |f: &crate::vir::FuncId| f.0 as usize >= functions;
+        let tuples = (self.facts.fn_tuple_writes).same_but(&before.fn_tuple_writes, new)
+            && (self.facts.fn_read_params).same_but(&before.fn_read_params, new);
         let now = std::mem::take(&mut self.facts.closure_envs);
         let was = std::mem::take(&mut before.closure_envs);
+        if tuples {
+            before
+                .fn_tuple_writes
+                .clone_from(&self.facts.fn_tuple_writes);
+            before.fn_read_params.clone_from(&self.facts.fn_read_params);
+        }
         let other = self.facts.other_in(&before);
         self.facts.closure_envs = now;
         if other.is_some() || self.facts.closure_envs == was {

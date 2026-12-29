@@ -315,7 +315,9 @@ fn lower_warm(
         }
         _ => {
             number_closures(sess, &mut checked);
-            align_numbers(sess, kept, &mut checked, &files);
+            if edited.is_some() {
+                align_numbers(sess, kept, &mut checked, &files);
+            }
         }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {

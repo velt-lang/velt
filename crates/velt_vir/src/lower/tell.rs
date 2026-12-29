@@ -136,6 +136,15 @@ impl<K: Eq + Hash + Say, V: Say> Table<K, V> {
     }
 }
 
+impl<K: Eq + Hash, V: PartialEq> Table<K, V> {
+    /// Are the facts those of `other`, but for the keys `new`?
+    pub(super) fn same_but(&self, other: &Self, new: impl Fn(&K) -> bool) -> bool {
+        let old = |t: &Self| t.0.keys().filter(|k| !new(k)).count();
+        let mut mine = self.0.iter().filter(|(k, _)| !new(k));
+        old(self) == old(other) && mine.all(|(k, v)| other.0.get(k) == Some(v))
+    }
+}
+
 impl<K: Eq + Hash, V> Table<K, V> {
     /// As [`Notes::take`].
     pub(super) fn take(&mut self, to: &mut Self, pick: &dyn Fn(&V) -> bool)

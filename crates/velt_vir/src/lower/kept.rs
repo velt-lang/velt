@@ -490,7 +490,7 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         self.forget_gone();
-        let facts = self.facts.clone();
+        let facts = (self.facts.clone(), self.funcs.len());
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
