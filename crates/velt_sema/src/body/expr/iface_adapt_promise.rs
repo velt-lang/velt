@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
         let src = self.declare_local(&src_name, h.ty, LocalKind::Const);
         let arrow = synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
+                type_params: vec![].into(),
                 params: vec![ast::ArrowParam {
                     name: v_name.clone(),
                     pattern: None,
@@ -88,7 +88,8 @@ impl FnCx<'_, '_> {
                     default: None,
                     optional: false,
                     rest: false,
-                }],
+                }]
+                .into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(var(&v_name))),

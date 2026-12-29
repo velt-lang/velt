@@ -299,8 +299,8 @@ impl FnCx<'_, '_> {
             rest: false,
         };
         let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![param],
+            type_params: vec![].into(),
+            params: vec![param].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(synth(call(a.clone(), vec![], typed), span))),
@@ -328,7 +328,7 @@ impl FnCx<'_, '_> {
                 let before = self.cx.diags.len();
                 let ty = self.resolve(written);
                 self.cx.diags.truncate(before);
-                (vec![written.clone()], ty)
+                (vec![(**written).clone()], ty)
             }
             _ if super::callback::is_name(a) => {
                 let t = self.type_of_name(a)?;
@@ -680,7 +680,7 @@ fn named(name: &str, span: Span) -> ast::TypeExpr {
 pub(super) fn as_any(e: &ast::Expr) -> ast::Expr {
     let cast = ast::ExprKind::Cast {
         expr: Box::new(e.clone()),
-        ty: named("any", e.span),
+        ty: Box::new(named("any", e.span)),
     };
     super::setters::synth(cast, e.span)
 }

@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) {
         let params = params.iter().zip(tys);
-        self.never_prologue(params.map(|(p, t)| (&p.name, p.ty.as_ref(), *t)), out);
+        self.never_prologue(params.map(|(p, t)| (&p.name, p.ty.as_deref(), *t)), out);
     }
 
     /// Is local `l` (of this frame, or the variable it captures) a parameter declared `never`?

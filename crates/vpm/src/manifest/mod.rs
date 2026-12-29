@@ -610,7 +610,7 @@ pub fn define_literal(text: &str) -> Result<velt_syntax::ast::Lit, String> {
     if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
         if let Ok(value) = t.parse::<u128>() {
             return Ok(Lit::Int {
-                value,
+                value: velt_common::U128::new(value),
                 suffix: None,
             });
         }

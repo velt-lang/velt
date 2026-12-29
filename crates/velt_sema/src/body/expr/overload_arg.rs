@@ -47,7 +47,7 @@ impl FnCx<'_, '_> {
                 id: ast::NodeId(u32::MAX),
                 kind: ast::ExprKind::Cast {
                     expr: Box::new(v.clone()),
-                    ty: t.clone(),
+                    ty: Box::new(t.clone()),
                 },
                 span,
             };

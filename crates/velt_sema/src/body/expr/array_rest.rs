@@ -55,7 +55,7 @@ impl FnCx<'_, '_> {
         };
         let parts = self.cx.ty.array_rest_of(t)?;
         // A literal past `usize` is past the fixed elements too: no truncation to a small one.
-        let k = usize::try_from(*value).unwrap_or(usize::MAX);
+        let k = usize::try_from(value.get()).unwrap_or(usize::MAX);
         Some((Ctx::array_rest_at(parts, k), k < parts.0.len()))
     }
 

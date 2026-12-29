@@ -415,14 +415,14 @@ impl FnCx<'_, '_> {
         };
         let arrow = synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![param],
+                type_params: vec![].into(),
+                params: vec![param].into(),
                 ret: None,
                 throws: None,
-                body: ast::ArrowBody::Block(ast::Block {
+                body: ast::ArrowBody::Block(Box::new(ast::Block {
                     stmts: vec![thrown],
                     span,
-                }),
+                })),
                 is_async: true,
             },
             span,
