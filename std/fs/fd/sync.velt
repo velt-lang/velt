@@ -48,10 +48,10 @@ export function fstatSync(fd: number): Stats {
  * Node's `mtimeMs`), `st_mode` and the owners. */
 export function statsOf(st: Stat): Stats {
   return {
+    mode: st.st_mode,
+    uid: st.st_uid,
+    gid: st.st_gid,
     size: st.st_size as u64,
     mtimeMs: (st.st_mtime as number) * 1000 + (st.st_mtime_nsec as number) / 1e6,
-    bits: st.st_mode,
-    user: st.st_uid,
-    group: st.st_gid,
   };
 }

@@ -197,11 +197,11 @@ export function statsOfInfo(info: u32[], link: bool): Stats {
   const sec = whole as number;
   const nsec = ((ticks - whole * 10000000) * 100) as number;
   return {
+    mode: kind | permissions,
+    uid: 0,
+    gid: 0,
     size: ((info[8] as u64) << 32) | (info[9] as u64),
     mtimeMs: sec * 1000 + nsec / 1e6,
-    bits: kind | permissions,
-    user: 0,
-    group: 0,
   };
 }
 
