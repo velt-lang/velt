@@ -231,11 +231,13 @@ pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
     }
 }
 
-/// The name of a round for grown throws sets (`sets`), or for views of unions alone.
-pub(crate) fn grown_round(sets: bool) -> &'static str {
-    match sets {
-        true => "round: grown throws sets",
-        false => "round: grown union views",
+/// The name of a round for grown throws sets (`sets`), or for views of unions alone. One of a unit's own check
+/// (`unit`) is no program's.
+pub(crate) fn grown_round(sets: bool, unit: bool) -> &'static str {
+    match (sets, unit) {
+        (true, true) => "round: throws sets of the unit",
+        (true, false) => "round: grown throws sets",
+        (false, _) => "round: grown union views",
     }
 }
 

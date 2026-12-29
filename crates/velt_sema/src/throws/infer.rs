@@ -59,6 +59,7 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         let saved = super::any_calls::Before::save(cx);
         let groups = settle(cx, fns, None);
         cx.std_types_grown(&groups);
+        cx.open_catches_grown();
         super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {

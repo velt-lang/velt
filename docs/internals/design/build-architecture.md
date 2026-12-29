@@ -292,7 +292,12 @@ std's bodies takes them in (`Ctx::of_unit`):
 - a dispatch over the program's classes (`String(x)` of an `any`, `x.constructor`, `speciesNew`)
   and a call through `any` std makes for the program (`glue_bodies`);
 - a function with a `catch` whose `try` calls what the program makes throw more
-  (`throws/std_callers.rs`, found by inference, checked again in the next round);
+  (`throws/std_callers.rs`, found by inference, checked again in the next round). That round is a check of
+  all of the program, so a unit's own check looks for such functions once it knows what each throws, and is
+  made once more in which their `catch` takes the one error type (`throws/open_catches.rs`): those around a
+  call of glue, of a method a program may override or of one of an interface, through any number of
+  functions between. It is the same for a package in the unit. `VELT_UNITS_SAY=1` names a function that
+  still costs a program a round, and the call;
 - one that asked whether the program has `Proxy` (`Summaries::proxy_bodies`), for a program that
   doesn't: std's unit holds `Proxy`, so std's stage is told yes.
 
@@ -402,7 +407,7 @@ where it is right for every program:
 | changes nothing, so that the call could go | never asked: every call counts as one that changes memory (`effects.rs`), and calls are inlined or dropped in the program's own code, after its overrides have their slots |
 | leaves a field as a test before the call found it | never asked: after any call a use of a field tested for null or by its tag is checked again (`body/checked_copies.rs`) |
 | has the body it has here | not where it asked something of the whole program (`units/asked.rs`, `units/glue.rs`): it is checked again for a program that answers otherwise, and its callers aren't. Such a body counts as one that may run and replace anything (`by_program::may_be_another`) |
-| throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again |
+| throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again, but for a `catch` around what a program can make throw, which has the one error type in the unit (`throws::open_catches`) |
 | suspends or not | its signature says: an override of an `async` method gives a promise, one of any other can't |
 | runs under a lock, or with module state | summarized with the unit and settled with the program (`locked/of_unit.rs`, `Summaries::state_facts`) |
 | stays on its task | the graph of what crosses to another thread is the program's (`ownership/local_async`), over the bodies of std it has; a closure of std it keeps on its task is marked beside the unit (`Ctx::raise_shares`). Three of std's own closures are marked in the unit, as their bodies need it (`websocket/keep_alive.velt`, `test/plan.velt`), and std hands them to nothing of a program's |

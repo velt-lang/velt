@@ -36,6 +36,7 @@ mod kept_errors;
 mod method_sites;
 mod object_sites;
 mod one_promise;
+mod open_catches;
 pub(crate) mod own_clauses;
 mod own_errors;
 mod package_vars;

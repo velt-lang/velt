@@ -80,6 +80,8 @@ pub(crate) struct FnTypeSeeds {
     /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
     /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,
+    /// In a unit's check, its functions whose `catch` takes the one error type (`throws::open_catches`).
+    pub(crate) open_catches: FxHashSet<DefId>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
     /// The program is checked as one that converts no throwing function to `any`, whatever it
@@ -250,6 +252,8 @@ pub(crate) struct FnSites {
     /// ([`Ctx::flush_structural`]).
     pub(super) structural: Vec<(TyId, Vec<Span>, Vec<Portable>)>,
     pub(super) grew: bool,
+    /// The functions of the unit being checked that this check found for [`FnTypeSeeds::open_catches`].
+    pub(super) open: FxHashSet<DefId>,
     /// A site's set grew (not only a hint for the next check).
     pub(super) sites_grew: bool,
     /// What a call through a function type may throw beyond its type, for the current `found`.

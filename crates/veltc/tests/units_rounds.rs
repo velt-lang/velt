@@ -63,6 +63,8 @@ fn rounds_by(by: &[&str], program: &str, of: &str, dir: &Path, disk: Option<&Pat
         .arg("main.velt")
         .current_dir(dir)
         .env("VELT_BUILD_CACHE", "off")
+        // Each build checks, an unchanged program's too.
+        .env("VELT_BUILD_STAMP", "off")
         .env("VELT_SEMA_TIMINGS", "1")
         .env("VELT_UNITS", if disk.is_some() { "2" } else { "off" });
     if let Some(disk) = disk {
@@ -111,6 +113,34 @@ write({});
 
 /// The round that counts the writes a record that is a view of an object refuses.
 const REFUSALS: &str = "record refusals";
+
+/// A program's proxies make the text of a thrown value throw (std/lang/hooks/thrown.velt `thrownText`, whose
+/// `catch` took nothing in std's unit): every program with a `Proxy` was checked twice by units.
+#[test]
+fn a_proxy_costs_a_check_by_units_no_round_more() {
+    let program = r#"const p: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any): any {
+    if (k === "b") throw new RangeError("no b");
+    return t[k];
+  },
+});
+console.log(p.a);
+try {
+  throw p;
+} catch (e) {
+  console.log(e.message);
+}
+"#;
+    assert_eq!(both(program, ""), (1, 1));
+    // A build checks more of std's functions (std/lang/hooks/any_record.velt `recordViewDeleteOneOrThrow`).
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    for unit in ["made", "from disk"] {
+        let n = rounds_by(&["build"], program, "", dir.path(), Some(&disk));
+        // The check that makes the unit takes rounds of its own.
+        assert!(unit == "made" || n == 1, "{n} rounds");
+    }
+}
 
 /// Whether a record may be a view of an object is asked of what the program gives its type
 /// parameters, and of the classes that extend the ones it puts into an `any`: by units its walk
