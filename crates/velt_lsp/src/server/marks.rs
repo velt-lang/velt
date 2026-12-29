@@ -21,21 +21,29 @@ pub(super) struct Shown {
     grammar: bool,
 }
 
+impl Shown {
+    /// Has the text a grammar error?
+    pub(super) fn is_broken(&self) -> bool {
+        self.grammar
+    }
+}
+
 impl Server<'_> {
-    /// The open document `uri` has a new text.
-    pub(super) fn say_at_once(&mut self, uri: &Url) {
+    /// The open document `uri` has a new text: does it parse?
+    pub(super) fn say_at_once(&mut self, uri: &Url) -> bool {
         let Some(doc) = self.docs.get(uri) else {
-            return;
+            return true;
         };
         let version = Some(doc.version);
         self.slow.text_changed(uri, &doc.text);
         let parsed = analysis::parsed(&doc.path, &doc.text);
         if parsed.diagnostics.iter().any(|d| d.is_error()) {
             let marks = diagnostics::for_document(&parsed, &[], &|p| self.uri_of(p));
-            return self.publish_of(uri.clone(), marks, version, true);
+            self.publish_of(uri.clone(), marks, version, true);
+            return false;
         }
         let Some(shown) = self.shown.get_mut(uri) else {
-            return;
+            return true;
         };
         let left = match shown.grammar {
             true => vec![],
@@ -51,10 +59,12 @@ impl Server<'_> {
             }
         };
         if left != shown.marks {
-            return self.publish(uri.clone(), left, version);
+            self.publish(uri.clone(), left, version);
+            return true;
         }
         // Nothing was said of this text yet.
         (shown.text, shown.marks, shown.version) = (doc.text.clone(), left, None);
+        true
     }
 
     /// `marks` are to be shown for `uri` now, those of a text that doesn't parse if `grammar`: are they
