@@ -163,6 +163,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             npm: state.npm,
             clashes: state.clashes,
             shadowed: state.shadowed,
+            dev_imports: Vec::new(),
             ambient: ambient::Ambients::new(opts.packages),
             global_vars: vec![],
             wanted: state.wanted,

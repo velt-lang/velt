@@ -140,6 +140,16 @@ pub const PACKAGE: &[Field] = &[
               `{ version?, path? }`.",
     },
     Field {
+        key: "devDependencies",
+        kind: Kind::Map(Entry::Dependency),
+        ty: "Record<string, Dependency>",
+        required: false,
+        doc: "Dependencies of the package's own tests, benches and tools, written as in \
+              `dependencies`. Whoever depends on the package doesn't get them, and what the \
+              package exports (its modules under `src/` and its `entry`) can't import them. \
+              `velt add --dev` adds one.",
+    },
+    Field {
         key: "paths",
         kind: Kind::Map(Entry::Str),
         ty: "Record<string, string>",
@@ -740,7 +750,7 @@ pub fn object_at(path: &[String]) -> Option<&'static [Field]> {
                 return Some(inner);
             }
             Kind::Map(Entry::Dependency) => {
-                // `dependencies.<name>` is a dependency object.
+                // `dependencies.<name>` (and `devDependencies.<name>`) is a dependency object.
                 let (_, tail) = tail.split_first()?;
                 if !tail.is_empty() {
                     return None;

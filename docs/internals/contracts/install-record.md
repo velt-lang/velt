@@ -39,7 +39,8 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 
 Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info` (JSON:
 `version`, `releaseTag`, `host` and `std`, its standard library's directory),
-`doctor`, `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
+`doctor`, `publishable` (whether what the package exports imports only its `dependencies`; the errors on stderr),
+`target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
 glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
 manifest), `native headers`, `native build` and `clean --cache`.
 
@@ -60,7 +61,7 @@ packages of the last install, so that a build opens them without resolving anyth
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
 | `inputs` | every manifest, the lockfile, the workspace file and those of other workspaces whose members are path dependencies, each with its SHA-256 (`""` for one that wasn't there) |
 | `warnings` | what each command tells the user (a yanked version) |
-| `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
+| `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory; the root's and a member's own have its `devDependencies` too), `devNpm` (the names of `npm` that only those provide), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
 | `trees` | every fetched tree: `kind`, `dir`, `checksum`, `fetchedAt` |
 
 Paths have `/` on every system.

@@ -37,12 +37,15 @@ pub(super) fn to_velt(m: &Manifest) -> String {
             (m.registries.iter()).map(|(root, url)| format!("{}: {}", key(root), string_lit(url)));
         fields.push(format!("registries: {}", inline_object(roots)));
     }
-    if !m.dependencies.is_empty() {
-        let deps = m
-            .dependencies
-            .iter()
-            .map(|(name, dep)| format!("{}: {}", key(name), dependency_lit(dep)));
-        fields.push(format!("dependencies: {}", multiline_object(deps)));
+    for (field, deps) in [
+        ("dependencies", &m.dependencies),
+        ("devDependencies", &m.dev_dependencies),
+    ] {
+        if !deps.is_empty() {
+            let deps =
+                (deps.iter()).map(|(name, dep)| format!("{}: {}", key(name), dependency_lit(dep)));
+            fields.push(format!("{field}: {}", multiline_object(deps)));
+        }
     }
     if !m.paths.is_empty() {
         let paths = m
@@ -209,40 +212,13 @@ pub(super) fn to_json(m: &Manifest) -> Value {
     if !m.registries.is_empty() {
         out.insert("registries".into(), json!(m.registries));
     }
-    let deps: Map<String, Value> = m
-        .dependencies
-        .iter()
-        .map(|(name, dep)| {
-            let value = match dep {
-                Dependency::Version(req) => json!(req),
-                Dependency::Detailed(d) => {
-                    let mut o = Map::new();
-                    if let Some(v) = &d.version {
-                        o.insert("version".into(), json!(v));
-                    }
-                    for (key, value) in [
-                        ("path", &d.path),
-                        ("git", &d.git),
-                        ("branch", &d.branch),
-                        ("tag", &d.tag),
-                        ("rev", &d.rev),
-                        ("url", &d.url),
-                        ("sha256", &d.sha256),
-                    ] {
-                        if let Some(v) = value {
-                            o.insert(key.into(), json!(v));
-                        }
-                    }
-                    if let Some(n) = d.strip {
-                        o.insert("strip".into(), json!(n));
-                    }
-                    Value::Object(o)
-                }
-            };
-            (name.clone(), value)
-        })
-        .collect();
-    out.insert("dependencies".into(), Value::Object(deps));
+    out.insert("dependencies".into(), dependencies_json(&m.dependencies));
+    if !m.dev_dependencies.is_empty() {
+        out.insert(
+            "devDependencies".into(),
+            dependencies_json(&m.dev_dependencies),
+        );
+    }
     out.insert("paths".into(), json!(m.paths));
     if !m.imports.is_empty() {
         // An object's keys keep their order in `serde_json` only with `preserve_order`: the
@@ -528,4 +504,40 @@ fn lint_velt(lint: &super::LintConfig) -> String {
         parts.push(format!("rules: {}", inline_object(rules)));
     }
     inline_object(parts.into_iter())
+}
+
+/// `dependencies` or `devDependencies` as `velt manifest --json` prints them.
+fn dependencies_json(deps: &std::collections::BTreeMap<String, Dependency>) -> Value {
+    let entries: Map<String, Value> = (deps.iter())
+        .map(|(name, dep)| {
+            let value = match dep {
+                Dependency::Version(req) => json!(req),
+                Dependency::Detailed(d) => {
+                    let mut o = Map::new();
+                    if let Some(v) = &d.version {
+                        o.insert("version".into(), json!(v));
+                    }
+                    for (key, value) in [
+                        ("path", &d.path),
+                        ("git", &d.git),
+                        ("branch", &d.branch),
+                        ("tag", &d.tag),
+                        ("rev", &d.rev),
+                        ("url", &d.url),
+                        ("sha256", &d.sha256),
+                    ] {
+                        if let Some(v) = value {
+                            o.insert(key.into(), json!(v));
+                        }
+                    }
+                    if let Some(n) = d.strip {
+                        o.insert("strip".into(), json!(n));
+                    }
+                    Value::Object(o)
+                }
+            };
+            (name.clone(), value)
+        })
+        .collect();
+    Value::Object(entries)
 }

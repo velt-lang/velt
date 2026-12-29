@@ -77,6 +77,7 @@ export { download } from "./url/download";
 export { UrlSpec } from "./url/url_spec";
 export { Dependency } from "registry-core";
 export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
+export { DependencyField } from "./manifest/edit";
 export { DATABASES, OlderPackage, ReleaseTags, withReleaseTags } from "./manifest/own_packages";
 export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_at";
 export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";

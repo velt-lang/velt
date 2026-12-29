@@ -62,6 +62,8 @@ export type ResolvedPackage = {
   source: Source;
   /** The names of its direct dependencies, each also resolved. */
   dependencies: string[];
+  /** Those only its own tests and tools have: of a workspace's members alone, empty for the others. */
+  devDependencies: string[];
 };
 
 /** A requirement of another package that the root's own entry replaced with its source. */

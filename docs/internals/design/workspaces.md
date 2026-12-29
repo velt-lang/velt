@@ -93,6 +93,9 @@ is an error. It is not a semver requirement, so it cannot be mistaken for one. A
 with a version or a `path` is an error with the fix `core: "workspace"`: there is one way to say
 it. A member keeps its own requirements for anything else; they join the one resolution. Members
 that depend on each other in a cycle are an error, since they are built in dependency order.
+`devDependencies` take `"workspace"` the same way. A cycle through one is allowed (`core`'s tests
+use `testkit`, which is built on `core`), so they have no part in the order; `--affected` follows
+them, as a change to `testkit` can break `core`'s tests.
 `"workspace"` in a package that no workspace lists is an error that says so.
 
 ### One resolution, one lock
