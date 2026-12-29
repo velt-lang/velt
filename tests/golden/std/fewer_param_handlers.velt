@@ -6,16 +6,16 @@ class Info {
   constructor(public address: string) {}
 }
 
-type Handler = (req: Request, info: Info) => Response | Promise<Response, Error>;
+type Handler = (req: Request, info: Info) => Response | Promise<Response>;
 
-async function handle(path: string, h: Handler): Promise<string, Error> {
+async function handle(path: string, h: Handler): Promise<string> {
   const r = await h(new Request(`http://localhost${path}`), new Info("::1"));
   return await r.text();
 }
 
 // Generic over what the handler throws, as a server's `serve` is.
-async function tried<E, F>(
-  h: (req: Request, info: Info) => Response | Promise<Response, E> throws F,
+async function tried<F>(
+  h: (req: Request, info: Info) => Response | Promise<Response> throws F,
 ): Promise<string> {
   try {
     const r = await h(new Request("http://localhost/tried"), new Info("::1"));

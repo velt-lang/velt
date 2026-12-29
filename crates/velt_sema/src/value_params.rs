@@ -208,8 +208,19 @@ pub fn compute<'a>(
 
 impl ValueParams {
     /// Of the finished program `hir`, in which only the definitions `again` may do something else
-    /// than in the one these are of: does every function that was there have the same?
-    pub fn read_again(&mut self, hir: &Program, again: &[DefId]) -> bool {
+    /// than in the one these are of: does every function that was there have the same? `moved`: the
+    /// numbers that are other functions' now, whose old ones no lowered code calls.
+    pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) -> bool {
+        if !moved.is_empty() {
+            // Their callers may be anywhere, so every body is read.
+            for d in moved {
+                self.params.remove(d);
+            }
+            let now = of_program(hir);
+            let same = self.same_in(&now);
+            *self = now;
+            return same;
+        }
         let edited: Vec<(DefId, &FnDef)> = (again.iter())
             .filter_map(|&d| match hir.def(d) {
                 Def::Fn(f) => Some((d, f)),
@@ -239,12 +250,17 @@ impl ValueParams {
         }
         let fns: Vec<(DefId, &FnDef)> = fns_of(hir).collect();
         let now = of_parts(&fns, std::mem::take(&mut self.parts));
-        let same = (self.params.iter())
-            .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
-            && now.methods == self.methods
-            && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c));
+        let same = self.same_in(&now);
         *self = now;
         same
+    }
+
+    /// Has every function of these the same answers in `now`?
+    fn same_in(&self, now: &ValueParams) -> bool {
+        (self.params.iter())
+            .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
+            && now.methods == self.methods
+            && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c))
     }
 }
 

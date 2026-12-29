@@ -119,8 +119,8 @@ pub(super) fn demand(cx: &mut Ctx) -> bool {
     if crate::std_known::unneeded(cx, h) {
         return false;
     }
-    cx.demand_std(&h.module());
-    match cx.std_def(&h.qualified()) {
+    cx.demand_std(h.module());
+    match cx.std_def(h.qualified()) {
         Some(crate::ctx::Item::Def(d)) => super::live::mark(cx, d),
         _ => false,
     }

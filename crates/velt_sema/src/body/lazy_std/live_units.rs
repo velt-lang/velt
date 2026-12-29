@@ -186,6 +186,7 @@ fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
         let noted = cx.lazy.subclasses.entry(*base).or_default();
         noted.extend(of_new);
     }
+    late.retain(|&s| super::std_uses::lives_with_its_base(cx, s));
     late.sort();
     late
 }
@@ -750,7 +751,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         let is = |h: &str| cx.prelude_fn(h) == Some(*d);
         let mut float = velt_common::std_hooks::on_demand(velt_common::std_hooks::ON_DEMAND_FLOAT);
         cx.lazy.record_hooks && super::super::RECORD_HOOKS.iter().any(|h| is(h))
-            || cx.lazy.float_text && float.any(|h| is(&h))
+            || cx.lazy.float_text && float.any(is)
     };
     let waiting: Vec<DefId> = (cx.lazy.live.waiting.iter())
         .filter(|d| !needed(cx, d))

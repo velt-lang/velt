@@ -1,0 +1,74 @@
+// Tests of a caught value that no `Error` passes, or that ask which keys it has, take the way they
+// take in Node, also for a thrown value that is no `Error`: a warning, not an error.
+class Coded extends Error {
+  code: number = 7;
+}
+
+function thrown(v: any) {
+  throw v;
+}
+
+/** The caught error, or an object where nothing is thrown. */
+function load(x: any) {
+  try {
+    if (x === 1) {
+      throw new Coded("coded");
+    }
+    if (x === 2) {
+      thrown(null);
+    }
+    x.y.z = 1;
+  } catch (e) {
+    return e;
+  }
+  return { data: 1, error: null };
+}
+
+function kind(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    switch (typeof e) {
+      case "string":
+        return `text ${e.trim()}`;
+      case "number":
+        return `number ${e + 1}`;
+      case "object":
+        return e instanceof Error
+          ? `error ${e.message}`
+          : e === null ? "null" : `keys ${Object.keys(e).join()}`;
+    }
+    return "other";
+  }
+  return "nothing";
+}
+
+function isNull(v: any): boolean {
+  try {
+    thrown(v);
+  } catch (e) {
+    return e === null;
+  }
+  return false;
+}
+
+function main() {
+  for (const x of [{ y: { z: 0 } }, 1, null, 2]) {
+    const loaded = load(x);
+    if (typeof loaded === "object" && loaded !== null) {
+      console.log(
+        Object.keys(loaded).join(),
+        "error" in loaded,
+        "message" in loaded,
+        "code" in loaded,
+      );
+    } else {
+      console.log("none");
+    }
+  }
+  for (const v of [" a ", 1, null, new Error("e"), { k: 1 }, true, undefined]) {
+    console.log(kind(v), isNull(v));
+  }
+}
+
+main();

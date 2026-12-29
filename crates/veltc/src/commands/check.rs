@@ -402,6 +402,7 @@ fn std_scope(
 /// `--target`'s triple is one velt builds for: x86_64 or aarch64 on Windows, macOS or Linux, or
 /// one of the WebAssembly targets (a typo would otherwise check for the conditions of `native`).
 fn check_target(target: &str) -> Result<(), BuildError> {
+    super::wasm::refuse_wasi_threads(target).map_err(BuildError::Failed)?;
     let rest = target
         .strip_prefix("x86_64-")
         .or_else(|| target.strip_prefix("aarch64-"));

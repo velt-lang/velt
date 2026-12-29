@@ -3,7 +3,7 @@
 // without a value (TypeScript refuses that `return r`; Velt compiles it). Each stays given up while the other is
 // tried, so the check ends (#6953).
 function before(data: any): number {
-  let r: number;
+  let r = 0;
   try {
     r = data.items.length;
   } catch (e) {
@@ -43,7 +43,7 @@ try {
 }
 
 function unset(data: any): number {
-  let r: number;
+  let r = 0;
   try {
     r = data.items.length;
   } catch (e) {

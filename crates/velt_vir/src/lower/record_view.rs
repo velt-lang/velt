@@ -233,6 +233,7 @@ impl FnLower<'_, '_> {
                         let got = Place::local(self.temp(at));
                         // The source's own read first (`AnyGet`: a field, a getter), else std's.
                         let join = self.new_block();
+                        self.view_get_proxy((&r, rty), &kp, &got, join);
                         let slow = self.view_get_own(&srcop, &kp, &got, join);
                         self.switch_to(slow);
                         let key = ty::Str::arg(self.addr(kp));
@@ -559,9 +560,15 @@ impl FnLower<'_, '_> {
         let key = self.addr(kp.clone());
         let out = self.addr(got.clone());
         let st = self.any_slot(desc, SLOT_GET, vec![data, key, out], vec![Ty::Ptr; 3]);
-        let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
+        let ok = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8));
         let ok = self.rvalue_temp(Ty::Bool, ok);
         self.branch(ok, done, slow);
+        if self.cx.hir.types().one_error.is_some() {
+            // A getter that threw isn't run again.
+            self.switch_to(slow);
+            self.any_threw_check(&st, got, true);
+            return self.cur;
+        }
         slow
     }
 
@@ -718,9 +725,11 @@ impl FnLower<'_, '_> {
         };
         let word = Operand::Copy(self.field_place(view, ty, VIEW_FIELD));
         let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
-        let msg = hooks::record_view_check(self, [vt], ty::RecordViewSource::arg(src))
-            .emit(self)
-            .place();
+        let msg = self.held_while(view.clone(), ty, |lw| {
+            hooks::record_view_check(lw, [vt], ty::RecordViewSource::arg(src))
+                .emit(lw)
+                .place()
+        });
         let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
         let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
         let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));

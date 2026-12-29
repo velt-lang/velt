@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod chunks;
 pub mod cpu_features;
 mod deferred;
 pub mod give_up;
@@ -16,8 +17,11 @@ pub mod own_collections;
 pub mod pure_std;
 mod room;
 pub mod shown;
-pub mod std_hooks;
+// Before `std_hooks`, whose table takes its paths from this one's macro.
+#[macro_use]
 pub mod std_modules;
+pub mod std_hooks;
+pub mod stop;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]

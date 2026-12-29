@@ -1,0 +1,14 @@
+// A list made on the spot is no view of a proxy: making an object that starts with one runs no trap.
+class Bag { items: string[] = []; count: number = 0; }
+class Named { items: string[]; constructor() { this.items = []; } }
+class Plain { count: number = 0; }
+function makeBag(depth: number): Bag { return depth > 0 ? makeBag(depth - 1) : new Bag(); }
+function makeNamed(depth: number): Named { return depth > 0 ? makeNamed(depth - 1) : new Named(); }
+function makePlain(depth: number): Plain { return depth > 0 ? makePlain(depth - 1) : new Plain(); }
+function makeList(depth: number): string[] { return depth > 0 ? makeList(depth - 1) : []; }
+function makeShape(depth: number): { items: string[]; n: number } { return depth > 0 ? makeShape(depth - 1) : { items: ["a"], n: 1 }; }
+function first(list: string[], depth: number): string { return depth > 0 ? first(list, depth - 1) : list[0]; }
+const list: any = new Proxy(["x", "y"], { get(t: any, k: string | symbol): any { if (k === "1") { throw new TypeError("trap"); } return t[k]; } });
+const names = list as string[];
+console.log(makeBag(2).items.length, makeNamed(2).items.length, makePlain(2).count, makeList(2).length, makeShape(2).items.length, first(names, 2));
+try { console.log(names[1]); } catch (e) { console.log((e as TypeError).message); }

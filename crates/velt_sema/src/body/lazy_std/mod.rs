@@ -68,7 +68,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 
 pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
-    all_noted, mark_hooks, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
+    all_noted, enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts,
+    note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
@@ -82,10 +83,10 @@ pub(crate) use live::Walk;
 pub(crate) use live::{
     ask_hook, assume, bodies_taken, demanded as hooks_demanded, finish as finish_live,
     first_loaded, forget_walk, has_keyed_types, hold_bodies, leave_out_code, live_defs,
-    live_keepers, mark_live, methods_by_owner, note_replaced, own_keepers, prepare_walk,
-    program_walk, put_bodies_back, reach_again, std_then_program, takes_dynamic, too_late,
-    types_erased, units_live_set, walk_base, walk_bodies_again, walk_check, walk_throws, walks,
-    Assumed, UnitsWalk,
+    live_keepers, mark_live, methods_by_owner, no_any_live, note_replaced, own_keepers,
+    prepare_walk, program_walk, put_bodies_back, reach_again, std_then_program, takes_dynamic,
+    too_late, types_erased, units_live_set, walk_base, walk_bodies_again, walk_check, walk_throws,
+    walks, Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -252,6 +253,9 @@ pub(crate) struct Lazy {
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
     modules: Vec<Mode>,
+    /// The std function whose `if (stdUsed(name) …)` block is being checked, where nothing noted
+    /// that name yet ([`live::enter_unnoted`]).
+    unnoted: Option<DefId>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
     /// The checked std functions that read a member of an `any` and aren't live (yet).
@@ -348,6 +352,7 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            unnoted: None,
             asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             member_readers: FxHashSet::default(),
@@ -747,7 +752,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
+        on, check_all, jit, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

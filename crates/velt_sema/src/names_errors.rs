@@ -1,7 +1,11 @@
-//! What may the `errors` of the program's `AggregateError`s hold? The field is an `any[]`, so in a
-//! program that has the class (one that calls `Promise.any`) every `Error` could hold any value.
-//! Where the program makes no such error itself and writes no `errors`, what is in them is what the
-//! promises given to `Promise.any` were rejected with, and the types of those are known.
+//! What may the dynamic fields of std's errors hold: the `errors` of an `AggregateError`, and the value
+//! in a `ThrownValue`, which carries a thrown value that is no `Error` (`throws::common`)? The latter
+//! holds one of the values the program throws, or gives std to throw.
+//!
+//! The field `errors` is an `any[]`, so in a program that has the class (one that calls `Promise.any`)
+//! every `Error` could hold any value. Where the program makes no such error itself and writes no
+//! `errors`, what is in them is what the promises given to `Promise.any` were rejected with, and the
+//! types of those are known.
 //!
 //! A program that reads or writes a member by a key known only at run time, of an `any` or of a
 //! record (which may view an error), may get at the array: then the field may hold anything.
@@ -15,6 +19,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FieldInfo};
 use crate::hir::{self, Callee, Def, DefId, TyId};
+use crate::values_thrown::{carried, carries_values, values_thrown};
 
 const CLASS: &str = "AggregateError";
 const FIELD: &str = "#errors";
@@ -30,12 +35,17 @@ const NAMES: &[&str] = &[
 ];
 
 /// The types of what the fields `of` hold: as declared, but for the `errors` of an
-/// `AggregateError`, whose are the reasons it can have (module docs).
+/// `AggregateError`, whose are the reasons it can have, and for a thrown value in a `ThrownValue` or a
+/// `SuppressedError`, which is one of those the program throws (or an `Error`; module docs).
 pub(crate) fn field_types(cx: &Ctx, of: &[FieldInfo]) -> Vec<TyId> {
     let mut out = vec![];
     for f in of {
         match errors_field(cx, f) {
             Some(known) => out.extend(known),
+            None if carried(cx, f) => match values_thrown(cx) {
+                Some(known) => out.extend(known),
+                None => out.push(f.ty),
+            },
             None => out.push(f.ty),
         }
     }
@@ -73,49 +83,56 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         let Callee::Def(d, targs) = callee else {
             return;
         };
-        if !is_any(cx, *d) {
+        if !is_std_fn(cx, *d, "promiseAny") {
             return;
         }
         match targs.as_slice() {
             [_, e] if !cx.has_type_params(*e) => out.push(*e),
+            // With one error type: an `Error`, whose class says what it holds.
+            [_] if !carries_values(cx) => out.extend(cx.ty.table.one_error),
             _ => known = false,
         }
     };
+    each_expr(cx, &mut |_, e| look(e));
+    known.then_some(out)
+}
+
+/// Every expression of the program's own code, with the function whose body it is in.
+pub(crate) fn each_expr(cx: &Ctx, look: &mut dyn FnMut(Option<&hir::FnDef>, &hir::Expr)) {
     // None of std's unit: reading a definition of it decodes it.
-    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
-        if std_def(cx, DefId(i as u32)) {
-            continue;
+    for d in cx.defs_past_std_unit(Question::Pass) {
+        if !std_def(cx, d) {
+            exprs_of(cx, d, look);
         }
-        match cx.defs.get(i).and_then(|d| d.as_ref()) {
-            Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut look),
-            Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
-            Some(Def::Adt(a)) => {
-                let defaults = a.fields.iter().filter_map(|f| f.default.as_ref());
-                let inits = a.inherited_inits.iter().map(|i| &i.init);
-                for e in defaults.chain(inits) {
-                    crate::visit_ref::exprs_in(e, &mut look);
-                }
+    }
+}
+
+/// Every expression of definition `d`.
+pub(crate) fn exprs_of(cx: &Ctx, d: DefId, look: &mut dyn FnMut(Option<&hir::FnDef>, &hir::Expr)) {
+    let i = d.0 as usize;
+    match cx.defs.get(i).and_then(|d| d.as_ref()) {
+        Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut |e| look(Some(f), e)),
+        Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut |e| look(None, e)),
+        Some(Def::Adt(a)) => {
+            let defaults = a.fields.iter().filter_map(|f| f.default.as_ref());
+            let inits = a.inherited_inits.iter().map(|i| &i.init);
+            for e in defaults.chain(inits) {
+                crate::visit_ref::exprs_in(e, &mut |e| look(None, e));
             }
-            _ => {}
         }
+        _ => {}
     }
     // Initializers as they were checked, which are no definition's body.
-    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
-        if std_def(cx, DefId(i as u32)) {
-            continue;
-        }
-        let exprs: Vec<&hir::Expr> = match &cx.info[i] {
-            DefInfo::Global(g) => g.init.iter().collect(),
-            DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
-                .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
-                .collect(),
-            _ => vec![],
-        };
-        for e in exprs {
-            crate::visit_ref::exprs_in(e, &mut look);
-        }
+    let exprs: Vec<&hir::Expr> = match &cx.info[i] {
+        DefInfo::Global(g) => g.init.iter().collect(),
+        DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
+            .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
+            .collect(),
+        _ => vec![],
+    };
+    for e in exprs {
+        crate::visit_ref::exprs_in(e, &mut |e| look(None, e));
     }
-    known.then_some(out)
 }
 
 /// Does a call of `callee` read or write the member its second argument names: of an `any`, of a
@@ -145,10 +162,10 @@ fn other_name(key: &hir::Expr) -> bool {
     }
 }
 
-/// Is `d` std's `promiseAny`?
-fn is_any(cx: &Ctx, d: DefId) -> bool {
-    let name = |f: &crate::defs::FnInfo| f.name.rsplit("::").next() == Some("promiseAny");
-    cx.try_fn(d).is_some_and(name) && std_def(cx, d)
+/// Is `d` std's function `name`?
+fn is_std_fn(cx: &Ctx, d: DefId, name: &str) -> bool {
+    let named = |f: &crate::defs::FnInfo| f.name.rsplit("::").next() == Some(name);
+    cx.try_fn(d).is_some_and(named) && std_def(cx, d)
 }
 
 /// Does module `m` name something of [`NAMES`] in code, other than in a type, or extend the class?

@@ -1,0 +1,23 @@
+// An accessor read or written through a view of its object throws to who asked (#7066).
+let n = 1;
+const o = {
+  get value(): number { if (n > 5) { throw new Error("get"); } return n; },
+  set value(v: number) { if (v < 0) { throw new RangeError("set " + v); } n = v; },
+};
+const w = o as unknown as { value: number };
+w.value = 4;
+console.log(w.value, o.value);
+try { w.value = -1; } catch (e) { console.log("top", (e as Error).message); }
+function set(v: number): void { w.value = v; }
+try { set(-2); } catch (e) { console.log("fn", (e as Error).message); }
+set(7);
+try { console.log(w.value); } catch (e) { console.log("top", (e as Error).message); }
+function get(): number { return w.value; }
+try { get(); } catch (e) { console.log("fn", (e as Error).message); }
+const f = () => w.value + 1;
+try { f(); } catch (e) { console.log("arrow", (e as Error).message); }
+class C { get value(): number { throw new TypeError("class"); } set value(v: number) { throw new TypeError("class set"); } }
+const c = new C() as unknown as { value: number };
+try { get2(c); } catch (e) { console.log((e as Error).message); }
+try { c.value = 1; } catch (e) { console.log((e as Error).message); }
+function get2(x: { value: number }): number { return x.value; }

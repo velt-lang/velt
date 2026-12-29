@@ -1,0 +1,4 @@
+// velt/lang/hooks (internal): `#word-wait` in a WebAssembly program of several threads: its sleeps on
+// a word (thread_wait.velt).
+
+export { wordClock, wordWait, wordWake } from "./thread_wait";

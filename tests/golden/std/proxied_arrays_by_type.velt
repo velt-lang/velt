@@ -1,0 +1,193 @@
+// An array that is a view of a proxy, reached under each type it can have: the error of a trap is caught
+// where the operation is, and an array of another type beside it has nothing to do with it.
+const given = (k: any): void => {
+  if (String(k) === "1") {
+    throw new RangeError("trap " + String(k));
+  }
+};
+const guarded = (xs: any[]): any => new Proxy(xs, {
+  get(t: any[], k: any): any {
+    given(k);
+    return (t as any)[k];
+  },
+});
+
+class Base {
+  constructor(public n: number) {}
+  twice(): number {
+    return this.n * 2;
+  }
+}
+
+class Sub extends Base {
+  m = 1;
+}
+
+class Other {
+  constructor(public t: string) {}
+}
+
+interface Counted {
+  twice(): number;
+}
+
+type P = { x: number; y: string };
+type Row = Base[];
+type K = "a" | "b";
+
+enum E {
+  A,
+  B,
+}
+
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+function at<T>(xs: T[], i: number): T {
+  return xs[i]!;
+}
+
+function sum<T extends Base>(xs: T[]): number {
+  let s = 0;
+  for (const x of xs) {
+    s += x.n;
+  }
+  return s;
+}
+
+function tell(what: string, f: () => unknown): void {
+  try {
+    console.log(what, String(f()));
+  } catch (e) {
+    console.log(what, "caught", String(e));
+  }
+}
+
+{
+  const v = guarded([new Base(1), new Base(2)]) as Base[];
+  const mine = [new Other("a")];
+  mine.push(new Other("b"));
+  tell("class", () => v[1]!.twice());
+  console.log(mine.length);
+}
+{
+  const v = guarded([new Sub(1), new Sub(2)]) as Sub[];
+  const b: readonly Base[] = v;
+  tell("as its base", () => b[1]!.twice());
+  tell("own", () => v[1]!.m);
+}
+{
+  const v = guarded([new Base(1), new Base(2)]) as Counted[];
+  tell("interface", () => v[1]!.twice());
+}
+{
+  const v = guarded([new Base(1), new Base(2)]) as Base[];
+  const u: unknown = v;
+  const w = (u as any) as Sub[];
+  tell("cast back", () => w[1]!.n);
+  tell("first", () => w.length);
+}
+{
+  const v = guarded([new Base(1), new Base(2)]) as Base[];
+  tell("generic", () => at(v, 1).n);
+  tell("bound", () => sum(v));
+  tell("plain", () => at([new Other("a")], 0).t);
+}
+{
+  const v = guarded([new Base(1), new Base(2)]) as Base[];
+  const f = (xs: Base[]) => xs.map((b) => b.n);
+  const g: (xs: Base[]) => number = (xs) => xs[1]!.n;
+  tell("closure", () => f(v));
+  tell("held", () => g(v));
+}
+{
+  const v = guarded([new Base(1), null]) as (Base | null)[];
+  tell("nullable", () => v[1] === null);
+  const u = guarded([new Base(1), undefined]) as (Base | undefined)[];
+  tell("undefined", () => u[1] === undefined);
+}
+{
+  const v = guarded([[new Base(1)], [new Base(2)]]) as Base[][];
+  tell("nested", () => v[1]!.length);
+  const w = [guarded([new Base(1), new Base(2)]) as Base[]];
+  tell("inner", () => w[0]![1]!.n);
+}
+{
+  const v = guarded([[1], [2]]) as number[][];
+  tell("numbers", () => v[1]![0]);
+  const r = v as readonly (readonly number[])[];
+  tell("readonly", () => r[1]!.length);
+}
+{
+  const v = guarded([new Base(1), new Base(2)]) as Row;
+  const w: Array<Base> = v;
+  const ro: ReadonlyArray<Base> = v;
+  tell("alias", () => w[1]!.n);
+  tell("readonly", () => ro[1]!.n);
+}
+{
+  const v = guarded([new Base(1), "b"]) as (Base | string)[];
+  tell("union", () => typeof v[1]);
+  const w: (string | Base)[] = v;
+  tell("another order", () => typeof w[1]);
+}
+{
+  const v = guarded(["a", "b"]) as K[];
+  tell("as texts", () => {
+    const s: readonly string[] = v;
+    return s[1];
+  });
+}
+{
+  const v = guarded([() => 1, () => 2]) as (() => number)[];
+  tell("functions", () => v[1]!());
+}
+{
+  const v =
+    guarded([
+      [1, "a"],
+      [2, "b"],
+    ]) as [number, string][];
+  tell("tuples", () => v[1]![1]);
+}
+{
+  const v = guarded([new Map([[1, 2]]), new Map([[3, 4]])]) as Map<number, number>[];
+  tell("maps", () => v[1]!.get(3));
+}
+{
+  const v = guarded([new Box(1), new Box(2)]) as Box<number>[];
+  const t = [new Box("a")];
+  t.push(new Box("b"));
+  tell("generic class", () => v[1]!.v);
+  console.log(t.length);
+}
+{
+  const v = guarded([E.A, E.B]) as E[];
+  tell("enum", () => v[1]);
+}
+{
+  const v =
+    guarded([
+      { x: 1, y: "a" },
+      { x: 2, y: "b" },
+    ]) as P[];
+  const z: { x: number; y: string }[] = v;
+  tell("object types", () => z[1]!.x);
+}
+
+// A generic union that is left with one member.
+function pick<T>(xs: (T | string)[][], i: number): number {
+  return xs[i]!.length;
+}
+
+function same<T>(b: Box<T | string>[], i: number): boolean {
+  return b[i]!.v === b[0]!.v;
+}
+
+{
+  const v = guarded([["a"], ["b"]]) as string[][];
+  tell("one of a union", () => pick<string>(v, 1));
+  const w = guarded([new Box("a"), new Box("b")]) as Box<string>[];
+  tell("in a class", () => same<string>(w, 1));
+}

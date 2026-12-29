@@ -1,0 +1,4 @@
+// `throws never` of an interface's method binds its implementations.
+interface N { go(): void throws never; }
+class L implements N { go(): void { throw new RangeError("l"); } }
+new L().go();

@@ -54,7 +54,7 @@ export function arrayOne<X, U>(_x: X, a: U): U {
 }
 
 /** `Array.from({ length: n }, (_, i) => f(i))`: `f(i)` for each index, throwing what `f` throws. */
-export function arrayFromLength<U, E>(n: i64, f: (i: i64) => U throws E): U[] throws E {
+export function arrayFromLength<U>(n: i64, f: (i: i64) => U): U[] {
   const out: U[] = arrayWithCapacity(n > 0 ? n as usize : 0);
   for (let i = 0; i < n; i++) {
     out.push(f(i));

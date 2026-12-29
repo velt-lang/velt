@@ -1,0 +1,16 @@
+// A program with a `get` trap that may throw compares bigints and gives strings to C: no proxy stands
+// in for either, so nothing there may throw.
+import { BigInt } from "velt/math";
+function reactive<T extends object>(t: T): T {
+  return new Proxy(t, { get(o: any, k: string | symbol, r: any): any { return Reflect.get(o, k, r); } });
+}
+const p = reactive({ count: BigInt(1), m: new Map<BigInt, string>([[BigInt(2), "two"]]) });
+const x: any = p.count;
+const b = x as BigInt;
+function same<T>(a: T, b: T): boolean { return a === b; }
+console.log(same(b, BigInt(1)), p.m.get(BigInt(2)), b ? "yes" : "no", `${b}`, x === x);
+try {
+  await fetch("http://127.0.0.1:1/");
+} catch (e) {
+  console.log("refused");
+}

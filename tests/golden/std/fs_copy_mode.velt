@@ -21,7 +21,7 @@ function show(label: string, f: () => void) {
   try {
     f();
     console.log(label, "ok");
-  } catch (e) {
+  } catch (e: any) {
     // A path-free message only: Node on Windows names the paths absolute, with `\`.
     console.log(label, e.name, e.code, e.message.includes("copyfile") ? "" : e.message);
   }
@@ -60,7 +60,7 @@ async function main() {
   try {
     copyFileSync(a, d, constants.COPYFILE_EXCL);
     console.log("excl, directory destination ok");
-  } catch (e) {
+  } catch (e: any) {
     const want = platform() == "win32" ? "EPERM" : "EEXIST";
     console.log("excl, directory destination as Node:", e.code == want);
   }
@@ -78,7 +78,7 @@ async function main() {
   try {
     await copyFile(a, b, constants.COPYFILE_EXCL);
     console.log("async excl onto existing ok");
-  } catch (e) {
+  } catch (e: any) {
     console.log("async excl onto existing", e.code);
   }
   console.log("  b:", content(b));
@@ -99,7 +99,7 @@ async function main() {
   try {
     copyFileSync(a, b, constants.COPYFILE_FICLONE_FORCE);
     asNode = platform() == "linux" && content(b) == '"alpha"';
-  } catch (e) {
+  } catch (e: any) {
     const os = platform();
     if (os == "win32" || os == "wasi") {
       asNode = e.code == "ENOSYS" && content(b) == '"old"';

@@ -1,11 +1,12 @@
 // velt/task (internal): task scopes (`taskScope`, `TaskScope`): structured concurrency, the
 // tasks spawned in a scope end with it.
 
+import { Thrown } from "velt/lang/hooks/thrown";
 import { DEFAULT_REASON } from "velt/task/errors";
 import { TaskGroup } from "velt/task/group";
 import { signalAbort, signalEnd, signalFree, signalNew, signalRetain } from "./signal_sched";
 import { ABORT_ERROR, AbortSignal, signalCell } from "velt/task/signal";
-import { spawnHandled } from "velt/lang/intrinsics";
+import { spawnHandled, transfer } from "velt/lang/intrinsics";
 
 /**
  * `taskScope`'s options. `cancelOnError`: abort `scope.signal` when the body or a child fails
@@ -47,36 +48,35 @@ class GroupObj {
 }
 
 // The first error of a scope (its body's or a child's) in time; children add theirs from other
-// tasks, so it lives in a `shared` cell and holds copies.
-type FirstError<E> = shared<Mutex<E[]>>;
+// tasks, so it lives in a `shared` cell and holds the error as a `spawn` argument is handed over.
+type FirstError = shared<Mutex<Thrown[]>>;
 
-function recordFirst<E>(errors: FirstError<E>, e: E) {
+function recordFirst(errors: FirstError, e: Thrown) {
   errors.with((es) => {
     if (es.length == 0) {
-      es.push(e.clone());
+      es.push(transfer(e));
     }
   });
 }
 
 /**
- * A running `taskScope`: spawns its child tasks and carries the signal that cancels them. `E`
- * is the error type of the scope, its body and its children.
+ * A running `taskScope`: spawns its child tasks and carries the signal that cancels them.
  */
-export class TaskScope<E> {
+export class TaskScope {
   // Releases the signal at its last reference; `g` is the group, shared with the children.
   #group: shared<Mutex<GroupObj>>;
   #g: shared<TaskGroup>;
   #sig: AbortSignal;
   // The scope's underlying signal (alive as long as `group`); each child retains its own.
   #sigH: u64;
-  #errors: FirstError<E>;
+  #errors: FirstError;
   #cancelOnError: bool;
 
   /** Made by `taskScope` (`GroupObj` is internal). */
   constructor(
     group: shared<Mutex<GroupObj>>,
     sig: AbortSignal,
-    errors: FirstError<E>,
+    errors: FirstError,
     g: shared<TaskGroup>,
     cancelOnError: bool,
   ) {
@@ -99,10 +99,9 @@ export class TaskScope<E> {
 
   /**
    * Adds `p` as a child task of the scope (`spawn(p)`; a call starts on this task, as any
-   * promise value); the scope waits for it. A promise that cannot fail (`Promise<T>`) is
-   * accepted too.
+   * promise value); the scope waits for it.
    */
-  spawn<T>(p: Promise<T, E>): Promise<T, E> {
+  spawn<T>(p: Promise<T>): Promise<T> {
     if (!this.#g.enter()) {
       panic("scope.spawn after its taskScope ended");
     }
@@ -110,7 +109,7 @@ export class TaskScope<E> {
     // `scope.spawn(work(scope.signal))` doesn't hand the task anything reachable from `scope`.
     const sig = signalRetain(this.#sigH);
     // The scope fails with the child's error, so a handle nobody awaits drops it quietly.
-    return spawnHandled(scopeChild<T, E>(this.#g, sig, this.#errors, this.#cancelOnError, p));
+    return spawnHandled(scopeChild<T>(this.#g, sig, this.#errors, this.#cancelOnError, p));
   }
 
   /** Aborts the scope's signal. */
@@ -138,18 +137,18 @@ class ChildGuard {
 }
 
 // A scope's child: `signal` is the child's own reference to the scope's signal.
-async function scopeChild<T, E>(
+async function scopeChild<T>(
   group: shared<TaskGroup>,
   signal: u64,
-  errors: FirstError<E>,
+  errors: FirstError,
   cancelOnError: bool,
-  p: Promise<T, E>,
-): Promise<T> throws E {
+  p: Promise<T>,
+): Promise<T> {
   using guard = new ChildGuard(group, signal);
   try {
     return await p;
   } catch (e) {
-    recordFirst<E>(errors, e);
+    recordFirst(errors, e);
     if (cancelOnError) {
       signalAbort(signal, "\u0000a task in the scope failed");
     }
@@ -165,22 +164,22 @@ async function scopeChild<T, E>(
  * `cancelOnError` (the default), that first error aborts `scope.signal`, so the other children
  * can stop; their `AbortError`s come later and don't replace it.
  */
-export async function taskScope<T, E>(
-  body: (scope: TaskScope<E>) => Promise<T> throws E,
+export async function taskScope<T>(
+  body: (scope: TaskScope) => Promise<T>,
   options: ScopeOptions = {},
-): Promise<T> throws E {
+): Promise<T> {
   const cancelOnError = options.cancelOnError ?? true;
   const cell = signalCell(signalNew());
   const h = cell.with((s) => s.raw());
   const g = shared(new TaskGroup());
   const group = shared(new Mutex<GroupObj>(new GroupObj(g, signalRetain(h))));
-  const errors: FirstError<E> = shared(new Mutex<E[]>([]));
-  const scope = new TaskScope<E>(group, new AbortSignal(cell), errors, g, cancelOnError);
+  const errors: FirstError = shared(new Mutex<Thrown[]>([]));
+  const scope = new TaskScope(group, new AbortSignal(cell), errors, g, cancelOnError);
   const result: T[] = [];
   try {
     result.push(await body(scope));
   } catch (e) {
-    recordFirst<E>(errors, e);
+    recordFirst(errors, e);
     if (cancelOnError) {
       signalAbort(h, "\u0000the task scope failed");
     }

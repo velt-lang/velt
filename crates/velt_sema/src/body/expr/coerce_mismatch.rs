@@ -29,16 +29,12 @@ impl FnCx<'_, '_> {
         // value's errors were added to the site it is stored into (`fn_throws_differ`): the next
         // check takes them there, and a `catch` around a call through the site takes the
         // `ReferenceError`, as in JavaScript.
-        // A typed sort's comparator whose type throws `any`, or such a `ReferenceError`: checked
-        // again, sorting as an `any[]`'s (`in_place_chain.rs`), which drops this report; the
-        // reads keep throwing, to a `catch` around the sort (#4505).
-        if self.any_sort_mismatch(found) {
-            return;
-        }
         // Nor when something was added just now: the next check says whether that was the cause.
         let seeded =
             self.cx.fn_sites.fn_value_seeded == Some(found.ty) || self.cx.fn_sites.added != before;
-        if self.cx.holds_fn(found.ty) && !seeded {
+        // (With one error type for all, no value fails to convert for what it throws.)
+        let types = crate::throws::common::common().types;
+        if self.cx.holds_fn(found.ty) && !seeded && !types {
             let decls = match self.tdz_thrown.is_empty() {
                 false => self.tdz_thrown.clone(),
                 true => self.cx.fn_sites.tdz_thrown.clone(),
@@ -137,7 +133,11 @@ impl FnCx<'_, '_> {
         if self.throws_where_none_may(expected, found, &e, &f) {
             return;
         }
-        if let Some(note) = self.field_throws_note(expected, found.ty) {
+        let note = match self.field_throws_note(expected, found.ty) {
+            Some(n) => Some(n),
+            None => self.error_class_note(expected, found.ty),
+        };
+        if let Some(note) = note {
             self.cx.error(
                 Diagnostic::error("mismatched types", found.span)
                     .with_note(format!("expected {e}, found {f}"))

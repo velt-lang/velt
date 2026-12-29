@@ -36,9 +36,15 @@
 //   the comparator captures: its arguments are borrows into the array being sorted, and an
 //   element can itself hold the array (`[string, Holder]` with the holder owning it), so a
 //   push through it would reallocate the buffer under them.
+//
+// A comparator may throw: the array is then as it was, as in Node (with what the comparator added
+// at its end), and the buffers are cut to length 0 first, as after a whole sort.
 
 import {
   insertionTail,
+  insertionUndone,
+  isqrt,
+  log2,
   reverseRange,
   moveRange,
   mergeRuns,
@@ -49,8 +55,10 @@ import {
   arraySetLen,
   arrayWithCapacity,
   fnCapturesNothing,
+  fnMayThrow,
   needsDrop,
 } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 // Ranges at most this long are insertion sorted.
 const SMALL_SORT: usize = 20;
@@ -69,20 +77,49 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   // In place only for elements without drop and a comparator that captures nothing: such a
   // comparator reaches no array, through its environment or its arguments.
   if (n <= SMALL_SORT && plain && fnCapturesNothing(cmp)) {
-    insertionTail(xs, 0, 1, n, cmp, neg);
+    // (Asked here again: only one of the two is built.)
+    if (fnMayThrow(cmp) || fnMayThrow(neg)) {
+      insertionUndone(xs, n, cmp, neg);
+    } else {
+      insertionTail(xs, 0, 1, n, cmp, neg);
+    }
     return;
   }
   if (n < 2) {
     return;
   }
   // One path for the rest, so that `xs` itself is never passed to a call the optimizer keeps.
-  const work: T[] = arrayWithCapacity(n);
-  arraySetLen(work, n);
+  // Behind elements that need a drop are their bits in the order they came in, for `putBack`.
+  // Only what may throw needs that order.
+  let from: usize = 0;
+  if (fnMayThrow(cmp) || fnMayThrow(neg)) {
+    from = plain ? 0 : n;
+  }
+  const work: T[] = arrayWithCapacity(n + from);
+  arraySetLen(work, n + from);
   arrayMove(work, 0, xs, 0, n);
   if (!plain) {
+    if (fnMayThrow(cmp) || fnMayThrow(neg)) {
+      arrayMove(work, n, xs, 0, n);
+      arraySetLen(work, n);
+    }
     arraySetLen(xs, 0);
   }
-  driftsort(work, cmp, neg);
+  // (Asked here again: only one of the two is built.)
+  if (fnMayThrow(cmp) || fnMayThrow(neg)) {
+    // (`finally`, as in `insertionUndone`.)
+    let sorted = false;
+    try {
+      driftsort(work, cmp, neg);
+      sorted = true;
+    } finally {
+      if (!sorted && from > 0) {
+        putBack(xs, work, n);
+      }
+    }
+  } else {
+    driftsort(work, cmp, neg);
+  }
   if (plain) {
     // Written back over the first n slots (the array grows back to n if the comparator
     // shortened it; what it pushed stays after them).
@@ -102,6 +139,17 @@ export function stableSort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) =>
   const total = work.length;
   arraySetLen(xs, total);
   arrayMove(xs, 0, work, 0, total);
+  arraySetLen(work, 0);
+}
+
+// Back to `xs` go its elements in the order they came in, work[n..2 * n), then what was added to it.
+@cold
+function putBack<T>(xs: T[], work: T[], n: usize) {
+  const added = xs.length;
+  arraySetLen(work, 2 * n + added);
+  arrayMove(work, 2 * n, xs, 0, added);
+  arraySetLen(xs, n + added);
+  arrayMove(xs, 0, work, n, n + added);
   arraySetLen(work, 0);
 }
 
@@ -149,17 +197,20 @@ function driftsort<T, C>(xs: T[], cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
   const depth = 2 * log2(n) + 1;
   const pivots: T[] = arrayWithCapacity(depth);
   arraySetLen(pivots, depth);
-  for (let k: usize = 0; k < unsorted.length; k++) {
-    if (unsorted[k]) {
-      const a = bounds[k];
-      const b = bounds[k + 1];
-      quicksort(xs, scratch, pivots, a, b, -1, 2 * log2(b - a), cmp, neg);
+  try {
+    for (let k: usize = 0; k < unsorted.length; k++) {
+      if (unsorted[k]) {
+        const a = bounds[k];
+        const b = bounds[k + 1];
+        quicksort(xs, scratch, pivots, a, b, -1, 2 * log2(b - a), cmp, neg);
+      }
     }
+    mergeRuns(xs, scratch, bounds, cmp, neg);
+  } finally {
+    // Every slot of the buffers is a stale copy now: cut them off without dropping.
+    arraySetLen(pivots, 0);
+    arraySetLen(scratch, 0);
   }
-  mergeRuns(xs, scratch, bounds, cmp, neg);
-  // Every slot of the buffers is a stale copy now: cut them off without dropping.
-  arraySetLen(pivots, 0);
-  arraySetLen(scratch, 0);
 }
 
 // Length of the natural run at xs[lo..n): ascending (non-descending), or strictly descending,
@@ -349,27 +400,4 @@ function median3<T, C>(
   }
   const z = neg(cmp(xs[c], xs[b]));
   return z != x ? c : b;
-}
-
-// floor(log2(n)) for n >= 1.
-function log2(n: usize): usize {
-  let r: usize = 0;
-  let m = n;
-  while (m > 1) {
-    m = m >> 1;
-    r++;
-  }
-  return r;
-}
-
-// floor(sqrt(n)).
-function isqrt(n: usize): usize {
-  let r = Math.sqrt(n as f64) as usize;
-  while (r * r > n) {
-    r--;
-  }
-  while ((r + 1) * (r + 1) <= n) {
-    r++;
-  }
-  return r;
 }

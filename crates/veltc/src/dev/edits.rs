@@ -145,7 +145,6 @@ impl Snapshot {
     }
 
     /// The definitions of the given files (path, source), parsed on their own.
-    #[cfg(test)]
     pub fn of<'a>(files: impl IntoIterator<Item = (&'a Path, &'a str)>) -> Snapshot {
         Snapshot {
             files: (files.into_iter())
@@ -153,6 +152,18 @@ impl Snapshot {
                 .collect(),
             others: vec![],
         }
+    }
+
+    /// Takes `src` for the text of the own file `path`; `None` where that is none of these.
+    pub fn replace(&mut self, path: &Path, src: &str) -> Option<()> {
+        let file = self.files.get_mut(path)?;
+        *file = Arc::new(File::of(src));
+        Some(())
+    }
+
+    /// The program's own files.
+    pub fn own(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.keys()
     }
 
     /// Has this snapshot this very `file` at `path`, so that nothing of it can differ?

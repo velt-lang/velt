@@ -1,0 +1,79 @@
+// http-server (internal): keeping a connection counted until its TLS end has gone out.
+
+import { TcpStream } from "velt/net";
+import { ConnectionLimit, LOOK_AT, STAYS } from "./connection_limit";
+
+// A state at or above this value gives the index in endings.
+const ENDING: i32 = 4;
+
+/** Only a TLS server has to track the queued end. */
+export class TlsLimit extends ConnectionLimit {
+  /** Only connections sending their TLS end, in no particular order. */
+  private endings: TcpStream[] = [];
+  private cursor: i64 = 0;
+
+  constructor(max: number) {
+    super(max);
+  }
+
+  /**
+   * Queue close_notify and mark the stream under the same lock as admission. It counts until
+   * those bytes are out, even if the client stopped reading after the last answer.
+   */
+  override end(conn: TcpStream) {
+    try {
+      conn.shutdown();
+    } catch (e) {
+      // Already gone.
+    }
+    const at = this.placeOf(conn.id());
+    if (this.states[at] == STAYS) {
+      this.states[at] = ENDING + (this.endings.length as i32);
+      this.endings.push(conn);
+    }
+  }
+
+  /** An empty write adds no bytes and reports how many are still queued, including close_notify. */
+  private drained(conn: TcpStream): bool {
+    try {
+      return conn.writeLater("") == 0;
+    } catch (e) {
+      // Closed or failed: there is nothing more to send.
+      return true;
+    }
+  }
+
+  override makeRoom(): bool {
+    // The client may have read the end before the task waiting for it runs again. Look only at
+    // TLS ends, in turn, so even many stalled clients cost a refusal at most LOOK_AT probes.
+    const checks = this.endings.length as i64;
+    for (let i: i64 = 0; i < LOOK_AT && i < checks; i++) {
+      if (this.cursor >= (this.endings.length as i64)) {
+        this.cursor = 0;
+      }
+      const conn = this.endings[this.cursor];
+      if (this.drained(conn)) {
+        this.remove(this.placeOf(conn.id()));
+        if (!this.full()) {
+          return true;
+        }
+      } else {
+        this.cursor++;
+      }
+    }
+    return super.makeRoom();
+  }
+
+  override remove(at: i64) {
+    if (this.states[at] >= ENDING) {
+      // Keep the list dense. Move the last connection into the gap and fix its index.
+      const index = (this.states[at] - ENDING) as i64;
+      const last = this.endings.pop();
+      if (last != null && index < (this.endings.length as i64)) {
+        this.endings[index] = last;
+        this.states[this.placeOf(last.id())] = this.states[at];
+      }
+    }
+    super.remove(at);
+  }
+}

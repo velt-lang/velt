@@ -1,0 +1,5 @@
+// In a TypeScript file an `any` that becomes an `Error` may hold any value, but `null` and `undefined`
+// are no error: `if (err)` tests for them.
+import { missing } from "./_missing_as_error";
+
+missing();

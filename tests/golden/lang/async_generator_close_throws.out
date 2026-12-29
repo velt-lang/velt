@@ -1,0 +1,62 @@
+1
+direct g Error: d
+1
+direct h Error: sh
+1
+direct d Error: d
+1
+direct d2 Error: sh
+1
+direct late RangeError: late
+direct throw Error: mine1
+g 1
+break Error: d
+g 1
+held Error: d
+return Error: d
+throw Error: body1
+ret Error: d
+1
+2
+end Error: d
+h 1
+break Error: sh
+h 1
+held Error: sh
+return Error: sh
+throw Error: body1
+ret Error: sh
+1
+2
+end Error: sh
+d 1
+break Error: d
+d 1
+held Error: d
+return Error: d
+throw Error: body1
+ret Error: d
+1
+2
+end Error: d
+d2 1
+break Error: sh
+d2 1
+held Error: sh
+return Error: sh
+throw Error: body1
+ret Error: sh
+1
+2
+end Error: sh
+late 1
+break RangeError: late
+late 1
+held RangeError: late
+return RangeError: late
+throw Error: body1
+ret RangeError: late
+1
+2
+end RangeError: late
+end

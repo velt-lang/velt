@@ -14,9 +14,10 @@ mod types;
 use crate::ast;
 
 pub use expr::walk_expr;
+pub use types::walk_type;
 
 use expr::opt_expr;
-use types::{opt_type, walk_generics, walk_sig_types, walk_type};
+use types::{opt_type, walk_generics, walk_sig_types};
 
 /// Callbacks of [`walk_module`]; each defaults to doing nothing. Every callback runs before the
 /// node's children are visited.
@@ -145,7 +146,8 @@ pub fn walk_pattern<'a>(p: &'a ast::Pattern, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
+/// Visit a class or struct declaration.
+pub fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     decorators(&t.decorators, v);
     walk_generics(&t.generics, v);
     opt_type(t.extends.as_ref(), v);
@@ -163,7 +165,8 @@ fn walk_type_decl<'a>(t: &'a ast::TypeDecl, v: &mut dyn Visit<'a>) {
     }
 }
 
-fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
+/// Visit an interface declaration.
+pub fn walk_interface<'a>(i: &'a ast::InterfaceDecl, v: &mut dyn Visit<'a>) {
     walk_generics(&i.generics, v);
     i.extends.iter().for_each(|e| walk_type(e, v));
     i.fields.iter().for_each(|f| walk_type(&f.ty, v));
