@@ -22,9 +22,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxHashSet;
-use velt_vir::vir::{Const, Function, Operand, Program, Terminator};
+use velt_vir::vir::{Const, Function, Operand, Program, StaticId, Terminator};
 
-use super::facts::StateHooks;
+use super::facts::ModuleState;
 use super::{DevSession, State};
 
 /// How much the process may grow while initializers run again, whose old values are kept (std's
@@ -57,7 +57,7 @@ impl DevSession {
         &mut self,
         (program, inits): (&Program, Inits),
         changed: &[String],
-        users: &[String],
+        block: Option<&ModuleState>,
         keys: &mut Vec<String>,
     ) -> Result<State, String> {
         let was_out = std::mem::replace(&mut self.inits, inits).nothing;
@@ -78,7 +78,7 @@ impl DevSession {
         if again.is_empty() {
             return Ok(State::Kept);
         }
-        let names = names(program, &again);
+        let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
         }
@@ -97,13 +97,9 @@ impl DevSession {
                 return Err("reclaiming the memory of replaced module-level values".into());
             }
         }
-        keys.extend(
-            users
-                .iter()
-                .filter(|u| !keys.contains(u))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
+        let mut users = block.map_or(vec![], |b| b.users.clone());
+        users.retain(|u| !keys.contains(u));
+        keys.extend(users);
         keys.sort();
         // For the user, one that was never made isn't made again.
         let made = |slot: &u32| !was_out.contains(slot);
@@ -287,11 +283,9 @@ impl Record {
     }
 }
 
-/// The names of `slots`. One that holds no value but stands for a module's top-level statements,
-/// which may have done anything when they ran, is in angle brackets.
-pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
-    let hooks = StateHooks::new();
-    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, &f.whole()));
+/// The names of `slots` of the block whose descriptor is `desc`. One that holds no value but stands for a
+/// module's top-level statements, which may have done anything when they ran, is in angle brackets.
+fn names(program: &Program, desc: Option<StaticId>, slots: &[u32]) -> Vec<String> {
     // The descriptor's names, NUL-terminated, in slot order.
     let names = desc
         .and_then(|d| program.statics.get(d.0 as usize))

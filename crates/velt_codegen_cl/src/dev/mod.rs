@@ -369,10 +369,14 @@ impl DevSession {
             Decision::Restart(reason) => return Some(Ok(Reload::Restart(reason))),
             Decision::Swap(keys) => keys,
         };
-        let users = (running.module_state.as_ref()).map_or(vec![], |m| m.users.clone());
         let edits = change.functions(running);
         let inits = self.inits.but_for(program, &change.at());
-        let state = match self.state_over((program, inits), &edits, &users, &mut keys) {
+        // (The program's descriptor is the running one's: `Kept::change`.)
+        let running = self.running.take()?;
+        let block = running.module_state.as_ref();
+        let state = self.state_over((program, inits), &edits, block, &mut keys);
+        self.running = Some(running);
+        let state = match state {
             Ok(state) => state,
             Err(reason) => return Some(Ok(Reload::Restart(reason))),
         };
@@ -477,13 +481,12 @@ impl DevSession {
         match classify::classify(running, &facts) {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
-                let users = (facts.module_state.as_ref()).map_or(vec![], |m| m.users.clone());
                 let state = match share {
                     false => State::New,
                     true => match self.state_over(
                         (program, refresh::Inits::of(program)),
                         &edits,
-                        &users,
+                        facts.module_state.as_ref(),
                         &mut keys,
                     ) {
                         Ok(state) => state,
