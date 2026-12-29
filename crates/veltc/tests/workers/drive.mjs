@@ -249,6 +249,8 @@ const scenarios = {
     const twice = send("twice");
     await send("nothing");
     await twice;
+    // One long turn, which goes on after the answer: nothing is left for `waitUntil` to wait for.
+    await send("busy");
   },
   // served/: packages/http-server's `serve`. `main` awaits a gate first, then returns after
   // `serve`; Workers give the client's IP in `cf-connecting-ip`.

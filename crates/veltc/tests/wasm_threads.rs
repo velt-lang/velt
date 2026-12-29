@@ -188,6 +188,18 @@ fn a_hosts_promise_keeps_its_task_on_worker_0() {
     });
 }
 
+/// Worker 0 goes back to its host while tasks of its own are always ready.
+#[test]
+fn a_loop_of_yields_lets_the_hosts_promises_settle() {
+    check_by("drive.mjs", "host_spin", &[1, 2, 4], 3, 0, |_| {
+        "1050 true true\n".into()
+    });
+    // One task, which its worker takes on again with nothing else queued.
+    check_by("drive.mjs", "host_alone", &[1, 2, 4], 3, 0, |_| {
+        "5 true\n".into()
+    });
+}
+
 /// A thread the stall monitor adds never says it is worker 0: a task that asked before it called the
 /// host was told so, and stopped the program (one run of six on a busy machine).
 #[test]
