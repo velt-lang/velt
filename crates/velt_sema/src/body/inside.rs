@@ -390,14 +390,11 @@ impl FnCx<'_, '_> {
         let Some(f) = self.body_def.map(|d| self.cx.fn_info(d)) else {
             return visit::walk_module(&self.cx.modules[self.module].ast, v);
         };
-        let body = match f.source.get() {
-            Some(FnSource::Decl(d)) => {
-                params(v, &d.sig);
-                super::driver::decl_body(self.cx.modules[f.module], d)
-            }
-            Some(FnSource::Default(_, b)) => b,
-            None => return,
-        };
-        visit::walk_block(body, v);
+        if let Some(FnSource::Decl(d)) = f.source.get() {
+            params(v, &d.sig);
+        }
+        if let Some(body) = self.own_body() {
+            visit::walk_block(body, v);
+        }
     }
 }

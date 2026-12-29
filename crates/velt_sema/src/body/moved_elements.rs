@@ -348,17 +348,9 @@ impl FnCx<'_, '_> {
     }
 
     /// Walks the function being checked, with the closures in it; false when it has no source.
-    pub(super) fn walk_body<'v>(&self, v: &mut dyn visit::Visit<'v>) -> bool
-    where
-        Self: 'v,
-    {
-        let f = self.body_def.map(|d| self.cx.fn_info(d));
-        let Some((f, source)) = f.and_then(|f| Some((f, f.source.get()?))) else {
+    pub(super) fn walk_body<'v>(&'v self, v: &mut dyn visit::Visit<'v>) -> bool {
+        let Some(body) = self.own_body() else {
             return false;
-        };
-        let body = match source {
-            FnSource::Decl(d) => super::driver::decl_body(self.cx.modules[f.module], d),
-            FnSource::Default(_, b) => b,
         };
         visit::walk_block(body, v);
         true
