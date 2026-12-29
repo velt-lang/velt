@@ -337,6 +337,7 @@ fn lower_passes<'h>(
         while cx.build_iface_glues() {
             cx.drain(true);
         }
+        cx.seed_trap_flush();
         cx.traces.last = true;
         cx.drain(true);
         while cx.build_iface_glues() || cx.traces_again() {

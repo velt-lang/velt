@@ -182,7 +182,11 @@ and a task that waits for a host's promise, stay on worker 0.
 - **A panic**, `process.exit` or an uncaught error on any thread prints its message, then the
   glue tells the page, which stops every worker and settles `runVelt` with the exit code.
 - **A trap** (a stack overflow, an `unreachable`) or a worker that fails to load ends the program
-  in the same way, so no page waits for ever.
+  in the same way, so no page waits for ever. Before reporting a trap, the glue resets that
+  thread's stack pointer and asks std to write the shared buffer and the thread's own output,
+  including a partial line. The wait for the writer is bounded. A second fault leaves the trap
+  visible. Bytes another thread still holds privately can be lost. If the trapping thread already
+  holds the writer's lock or the wait expires, bytes still in the shared buffer can be lost too.
 - **An error of the page**: one its `write` throws, or a start that fails (an object that can't be
   transferred, a host module that throws or rejects, with a reason or without), rejects `runVelt`
   and stops every worker too. So does a worker that ends before the program, in node; a browser

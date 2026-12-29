@@ -303,6 +303,7 @@ async function workerMain(message, post, begun) {
   // The values at the top of the thread's memory, its stack below them.
   const at = (begin.stack + begin.size - size) & -16;
   begins(at, size);
+  rt.stackTop = at;
   __stack_pointer.value = at;
   velt_stack_low.value = begin.stack + STACK_SPARE;
   rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));

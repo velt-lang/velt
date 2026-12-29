@@ -133,8 +133,21 @@ export async function loadVelt(source, host = {}) {
         f();
       } catch (e) {
         if (e instanceof VeltExit) return rt.end(e.code);
-        if (e instanceof WebAssembly.RuntimeError) {
-          write(2, new TextEncoder().encode(`wasm trap: ${host.trapped?.() ?? e.message}\n`));
+        const trap = e instanceof WebAssembly.RuntimeError;
+        const message = trap ? host.trapped?.() ?? e.message : undefined;
+        // An engine can run out of stack before the program does and throw a JS error
+        // instead of a trap. In either case the calls unwound but their shadow stack
+        // may even have wrapped below zero. Only reset it on the outermost way out.
+        if (rt.depth === 1 && rt.exports.velt_flush) {
+          try {
+            rt.exports.__stack_pointer.value = rt.stackTop;
+            rt.exports.velt_flush();
+          } catch {
+            // A second fault in the writer must leave the original failure visible.
+          }
+        }
+        if (trap) {
+          write(2, new TextEncoder().encode(`wasm trap: ${message}\n`));
           return rt.end(134);
         }
         rt.end(0, e);
@@ -225,6 +238,7 @@ export async function loadVelt(source, host = {}) {
       if (!rt.hosted) rt.end(code);
     },
   };
+  rt.stackTop = instance.exports.__stack_pointer?.value;
   rt.memory = host.memory ?? instance.exports.memory;
   return rt;
 }
