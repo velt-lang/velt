@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::known::Pairs;
 use super::Fit;
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{AdtKind, TyId, TyKind};
 
 type Pair = (TyId, TyId);
 
@@ -31,6 +31,7 @@ pub(super) struct Walked {
     pub(super) asked: FxHashSet<Pair>,
     /// The accepted pairs that are views without them, and the others with their fields.
     plain: FxHashSet<Pair>,
+    new: FxHashSet<Pair>,
     found: Vec<(TyId, TyId, String)>,
 }
 
@@ -77,6 +78,7 @@ impl Walked {
                 self.plain.insert(*pair);
                 continue;
             }
+            self.new.insert(*pair);
             let own = self.unsure.remove(pair).unwrap_or_default();
             self.found
                 .extend(own.into_iter().map(|name| (pair.0, pair.1, name)));
@@ -92,6 +94,10 @@ impl Walked {
     /// The fields to convert, once every pair is looked at.
     pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
         let plain = std::mem::take(&mut self.plain);
+        crate::timings::say(|| {
+            let new = self.new.difference(&plain).count();
+            format!("views: {new} pairs only by a new rule")
+        });
         self.found.retain(|(s, t, _)| !plain.contains(&(*s, *t)));
         self.found.sort_unstable();
         self.found.dedup();
@@ -116,6 +122,15 @@ impl Ctx<'_> {
             walked.holds(pair, name, (self.view_core(h), self.view_core(w)));
         }
         let lacks = matches!(fit, Fit::Missing { required: true, .. });
+        // (Not one that is only given room for what a view writes, `crate::deleted_props`: its value fits.)
+        let views = &self.object_impls.views;
+        let room = views.widened.iter().any(|n| n == name)
+            && !views.own_anys.iter().any(|n| n == name)
+            && self.dynamic(self.view_core(have)).is_some()
+            && self.is_literal_shape(pair.0);
+        if room {
+            return;
+        }
         let anything = !matches!(fit, Fit::Same) && self.dynamic(self.view_core(have)).is_some();
         if lacks || anything || matches!(fit, Fit::Wide(_)) {
             let names = walked.unsure.entry(pair).or_default();
@@ -123,14 +138,30 @@ impl Ctx<'_> {
         }
     }
 
+    /// Is `t` the type of an object literal, by its fields alone?
+    fn is_literal_shape(&self, t: TyId) -> bool {
+        match self.ty.kind(t) {
+            TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| a.kind == AdtKind::Anon),
+            _ => false,
+        }
+    }
+
     /// Is `t` a `T | null | undefined`, of which one of the rules takes off both ([`Ctx::present`])?
     pub(super) fn both_nothings(&self, t: TyId) -> bool {
-        self.present(t) != self.ty.opt_payload(t).unwrap_or(t)
+        self.present(t) != self.one_nothing_off(t)
+    }
+
+    /// `t` as what asks of views saw it before that rule: one of its nothings taken off.
+    fn one_nothing_off(&self, t: TyId) -> TyId {
+        match self.ty.opt_payload(t) {
+            Some(inner) => inner,
+            None => t,
+        }
     }
 
     /// Notes object type `core`, that a value of type `t` is converted to, where only a rule says so.
     pub(crate) fn note_new_target(&mut self, t: TyId, core: TyId) {
-        let before = self.ty.opt_payload(t).unwrap_or(t) == core;
+        let before = self.one_nothing_off(t) == core;
         let views = &mut self.object_impls.views;
         if before {
             views.newly.retain(|n| *n != (None, core));

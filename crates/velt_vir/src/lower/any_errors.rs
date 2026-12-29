@@ -20,8 +20,7 @@ pub(super) struct CastFail {
     /// In such a slot, `Glue::AnyUnboxTryWritten` or `AnyUnboxTryLazy`: a view the conversion makes converts its
     /// values when they are read, as without a `catch` (#5849), not all of them now.
     pub written: bool,
-    /// The glue about to be called, and the one being built, make a view that looks through its
-    /// object (any_view/walk.rs).
+    /// The glue about to be called, or built, makes a view that looks through it (any_view/walk.rs).
     pub walk_call: bool,
     pub walks: bool,
     /// While a call slot converts its arguments: what it owes where one doesn't convert.

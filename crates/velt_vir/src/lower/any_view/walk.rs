@@ -101,7 +101,9 @@ impl Cx<'_> {
         record::answer("walked_fields", ty, |o| {
             let ty = self.canon(ty);
             let mut out: Vec<(TyId, String)> = (walked.all(o).iter())
-                .filter_map(|w| (self.canon(w.1) == ty).then(|| (self.canon(w.0), w.2.clone())))
+                .map(|(s, t, name)| (self.canon(*s), self.canon(*t), name))
+                .filter(|w| w.1 == ty)
+                .map(|w| (w.0, w.2.clone()))
                 .collect();
             out.sort_unstable();
             out.dedup();

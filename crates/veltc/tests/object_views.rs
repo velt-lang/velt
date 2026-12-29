@@ -225,7 +225,8 @@ main();
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
 /// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
 /// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
-/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them. And std's code for
+/// views may throw at a read of a member, so each such read has a way out for that.
 ///
 /// Where the program writes to an `R` that came out of an array or a record, each is the object there
 /// (#7852): the same glue makes views (`object_view_sites`, whose writes were lost in a copy before).
@@ -234,6 +235,7 @@ fn other_conversions_are_those_of_a_program_without_views() {
     let ordered = |f: &str| {
         f.contains("arrayViewSync")
             || f.starts_with("_Gdrop_12string_5b_5d")
+            || f.starts_with("_Guncaught_")
             || f.ends_with("strEquals")
     };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
