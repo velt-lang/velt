@@ -1,31 +1,107 @@
 // vpm: the `package.velt` that goes into a published package. It says what whoever installs the package
-// needs, so the package's own `devDependencies` are left out.
+// needs and has: the registry, and nothing of the workspace it is written in. So a member's
+// `"workspace"` is a requirement there, the workspace's `velt`, `registry` and `registries` are its own,
+// and `devDependencies` are left out.
 
-import { ArchiveEntry, MANIFEST_FILE } from "registry-core";
+import { ArchiveEntry, Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
 import { utf8Encode } from "velt/encoding";
 import { readFileSync } from "velt/fs";
 import { join } from "velt/path";
-import { withoutField } from "../manifest/edit";
+import { isWorkspace, requirementOf } from "../manifest/dependencies";
+import { apply, Change, objectKey, stringLiteral, withField, withoutField } from "../manifest/edit";
+import { ownManifestAt, readAs } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+import { Member } from "../workspace/member";
+import { Workspace } from "../workspace/workspace";
 
-/** The text of the `package.velt` that the package at `root` is published with. */
-export function publishedText(root: string): string throws VpmError {
+/** What a package is published with: the text of its `package.velt`, and what it says. */
+export type PublishedManifest = { text: string; manifest: Manifest };
+
+/** What the package at `root` is published with; for a workspace's member, `publishedMember`. */
+export function publishedManifest(
+  root: string,
+  before: Map<string, string> = new Map(),
+): PublishedManifest throws VpmError {
+  const workspaceRoot = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
+  const workspace = workspaceRoot == null ? null : Workspace.load(workspaceRoot);
+  const member = workspace?.memberAt(root) ?? null;
+  if (workspace != null && member != null) {
+    return publishedMember(workspace, member, before);
+  }
   const path = join(root, MANIFEST_FILE);
+  const manifest = ownManifestAt(root);
   let text = "";
   try {
     text = readFileSync(path);
   } catch (e) {
     throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
   }
-  return withoutField(text, "devDependencies");
+  manifest.devDependencies = new Map();
+  return { text: withoutField(text, "devDependencies"), manifest };
 }
 
-/** `files` of the package at `root` with the manifest it is published with. */
-export function withPublishedManifest(
-  root: string,
-  files: ArchiveEntry[],
-): ArchiveEntry[] throws VpmError {
-  const bytes = utf8Encode(publishedText(root));
+/**
+ * What `member` of `workspace` is published with. `"workspace"` becomes the version of the member of that
+ * name, which accepts compatible ones, or the version the workspace requires; or what `before` has, the
+ * requirements it was published with.
+ */
+export function publishedMember(
+  workspace: Workspace,
+  member: Member,
+  before: Map<string, string> = new Map(),
+): PublishedManifest throws VpmError {
+  const changes: Change[] = [];
+  const dependencies = member.data.get("dependencies");
+  for (const [name, dep] of member.manifest.dependencies) {
+    const written = dependencies?.get(name) ?? null;
+    if (written != null && isWorkspace(dep)) {
+      const text = stringLiteral(before.get(name) ?? requirementIn(workspace, member, name));
+      changes.push({ lo: written.span.lo, hi: written.span.hi, text });
+    }
+  }
+  let text = withoutField(apply(member.text, changes), "devDependencies");
+  const { toolchain, registry, registries } = workspace.file;
+  if (toolchain != null) {
+    text = withField(text, "velt", stringLiteral(toolchain));
+  }
+  if (registry != null) {
+    text = withField(text, "registry", stringLiteral(registry));
+  }
+  if (registries.size > 0) {
+    const entries = [...registries].map(
+      ([root, url]): string => `${objectKey(root)}: ${stringLiteral(url)}`,
+    );
+    text = withField(text, "registries", `{ ${entries.join(", ")} }`);
+  }
+  return { text, manifest: readAs(text, join(member.dir, MANIFEST_FILE)) };
+}
+
+/** The version of `name` that `member`'s `"workspace"` asks a registry for. */
+function requirementIn(workspace: Workspace, member: Member, name: string): string throws VpmError {
+  const cannot = `cannot publish \`${member.name}\`: its dependency \`${name}\``;
+  const target = workspace.member(name);
+  if (target != null) {
+    if (target.manifest.isPrivate) {
+      throw new VpmError(
+        `${cannot} is \`private: true\` in ${workspace.shown(target.dir)}/${MANIFEST_FILE}, so nobody who installs \`${member.name}\` can get it`,
+      );
+    }
+    return target.manifest.version;
+  }
+  const dep = workspace.file.dependencies.get(name);
+  const requirement = dep == null ? null : requirementOf(dep);
+  if (requirement == null) {
+    throw new VpmError(
+      `${cannot} has no \`version\` in ${WORKSPACE_FILE}; add one (a registry package is built from the registry alone)`,
+    );
+  }
+  return requirement;
+}
+
+/** `files` with the manifest `text`. */
+export function withManifest(files: ArchiveEntry[], text: string): ArchiveEntry[] {
+  const bytes = utf8Encode(text);
   return files.map(
     (file: ArchiveEntry): ArchiveEntry =>
       file.path == MANIFEST_FILE ? { path: file.path, bytes } : file,

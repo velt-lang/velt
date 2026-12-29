@@ -121,7 +121,19 @@ export {
   tokenFor,
 } from "./registry/credentials";
 export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
-export { addNative, Bundles, checkPublic, publish } from "./registry/publish";
+export {
+  addNative,
+  Bundles,
+  checkPublic,
+  publish,
+  publishedRequirements,
+  publishedVersion,
+} from "./registry/publish";
+export {
+  PublishedManifest,
+  publishedManifest,
+  publishedMember,
+} from "./registry/published_manifest";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles, unpublishedLicenses } from "./cache/contents";
 export { placeFiles } from "./files/place";
@@ -135,6 +147,7 @@ export {
   nameDirectories,
   packageNames,
 } from "./registry/registry_dir";
+export { isAsPublished } from "./registry/as_published";
 export { promisedTargets } from "./registry/publish";
 export { lockRegistry, REGISTRY_LOCK } from "./registry/registry_lock";
 export { isOpenable } from "./login/sign_in";

@@ -143,6 +143,39 @@ One process per member, rather than one process for all, keeps every command's o
 working directory its own; the processes already share what matters, the build cache and the
 build stamps on disk.
 
+### Publishing members
+
+`velt publish --workspace` and `velt publish -p <glob>` publish members in dependency order
+(`packages/velt-cli/src/package/publish_members.velt`), to the workspace's registry. In a member's
+directory `velt publish` publishes that member; at the root, outside every member, it asks which.
+
+What goes out is a package that builds on its own (`publishedMember` in
+`packages/vpm/src/registry/published_manifest.velt`). In its `package.velt`, whose other text stays:
+
+| In the member | Published |
+|---|---|
+| `core: "workspace"`, a member | `core: "0.4.0"`, that member's version, which accepts compatible ones |
+| `json: "workspace"`, the workspace's | the `version` the workspace requires; none is an error |
+| no `velt`, `registry`, `registries` | the workspace's |
+| `devDependencies` | left out |
+
+- Every member is checked before the first one goes out, since a published version stays: its
+  dependencies all have a version, its exports import no dev dependency, and each member it is built
+  from, also through another, goes before it or is in the registry in that version with the sources and
+  settings it has here. One that changed without a new `version` is an error that names both: what was
+  tried here would not be what is installed. So is a `private: true` one, as nobody could install it.
+- `private: true` members are left out, with a note.
+- A version the registry has already is skipped with a note, and so the command can be run again after a
+  failure: it stops at the first member that fails, says which are published and which are left, and
+  goes on there the next time. A package whose libraries didn't all arrive gets the missing ones. When a
+  skipped member has changed since it was published, the note says so. A change is one of `src/`,
+  `native/` or what the manifest says of the build (`isAsPublished`), not of a license or a description,
+  of what the workspace writes in, or of a neighbour's version.
+- A member's prebuilt libraries (`native.targets`) are built for every target as for a single package,
+  and those of `native.prebuilt` are read from the member's release, which several machines can fill
+  (its `url` has the version in it). `--native-artifacts` and `--native-only` are for one member:
+  `velt publish -p <member> --native-artifacts <dir>`.
+
 ### Kept test results
 
 A test file's program that did not change since its tests passed, and that reaches nothing
@@ -218,13 +251,6 @@ packages/core/velt.lock.json: a member of a workspace has no lockfile of its own
 
 ## Not yet implemented
 
-- **Publishing members.** `velt publish -p <glob>` / `--workspace` publishes members in
-  dependency order. The archive's `package.velt` gets `"workspace"` replaced by a requirement:
-  the member's version (`"0.4.0"`, which accepts compatible versions) or the workspace's
-  requirement, and the workspace's `velt` and `registry` written in, so the published package
-  builds on its own. A member whose version is already published is skipped with a note, so
-  `velt publish --workspace` can be rerun after a partial failure. Publishing a package with a
-  `"workspace"` dependency is an error until then.
 - **Adding dependencies to members.** `velt add -p <member>` adds to a member's manifest, and
   `velt add --workspace` to the workspace's `dependencies`.
 - **Editor support for the workspace file.** The language server treats `velt.workspace.velt`

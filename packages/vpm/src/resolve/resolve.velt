@@ -26,6 +26,32 @@ import { acceptsVersion, Asked, devWantsOf, Named, sameSource, wantsOf } from ".
 /** What is selected so far, and what is still to be looked at. */
 type State = { selected: Map<string, Selected>; pending: Asked[] };
 
+/**
+ * What the last package of `chain` asks for in its lists: `dependencies`, and `dev`, which messages tell
+ * apart. `root` as in `Asked`.
+ */
+function askedBy(
+  dependencies: Named[],
+  dev: Named[],
+  chain: string[],
+  by: string,
+  root: bool,
+): Asked[] {
+  const last = (chain.length as i64) - 1;
+  const devChain = [...chain.slice(0, last), `${chain[last as usize]} (devDependencies)`];
+  const ask = (d: Named, chain: string[]): Asked => ({
+    name: d.name,
+    want: d.want,
+    chain,
+    by,
+    root,
+  });
+  return [
+    ...dependencies.map((d: Named): Asked => ask(d, chain)),
+    ...dev.map((d: Named): Asked => ask(d, devChain)),
+  ];
+}
+
 /** `state` with `candidate` selected for `asked`, and its dependencies to look at. */
 function select(
   state: State,
@@ -36,15 +62,7 @@ function select(
   const chain = [...asked.chain, `${asked.name} ${candidate.version.toString()}`];
   const dependencies = std.without(candidate.dependencies, asked.name);
   const devDependencies = std.without(candidate.devDependencies, asked.name);
-  const asks = [...dependencies, ...devDependencies].map(
-    (d: Named): Asked => ({
-      name: d.name,
-      want: d.want,
-      chain,
-      by: asked.name,
-      root: candidate.root,
-    }),
-  );
+  const asks = askedBy(dependencies, devDependencies, chain, asked.name, candidate.root);
   const selected = new Map(state.selected);
   selected.set(asked.name, {
     pkg: {
@@ -230,11 +248,17 @@ export async function resolve(
     target,
     new StdModules(std, [manifest.name]),
   );
-  const asked = provider.std
-    .without([...wantsOf(manifest, rootDir, true), ...devWantsOf(manifest, rootDir)], manifest.name)
-    .map(
-      (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
-    );
+  const without = (all: Named[]): Named[] throws VpmError => provider.std.without(
+    all,
+    manifest.name,
+  );
+  const asked = askedBy(
+    without(wantsOf(manifest, rootDir, true)),
+    without(devWantsOf(manifest, rootDir)),
+    chain,
+    manifest.name,
+    true,
+  );
   const found = await resolution(asked, provider);
   refuseRootName(rootDir, manifest.name, found);
   return found;

@@ -102,11 +102,11 @@ fn refusal(name: &str, span: Span, through: Option<&str>) -> Diagnostic {
     };
     Diagnostic::error(message, span)
         .with_note(format!(
-            "move `{name}` from `devDependencies` to `dependencies` in package.velt"
+            "if only the package's own tests and tools need `{name}`, import it in test files or outside `src/`"
         ))
-        .with_note(
-            "or import it only where the package's own tests and tools do: in test files, or outside `src/`",
-        )
+        .with_note(format!(
+            "if this needs it, move `{name}` from `devDependencies` to `dependencies` in package.velt"
+        ))
 }
 
 fn shown(file: &Path, root: &Path) -> String {
