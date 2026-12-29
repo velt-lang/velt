@@ -206,6 +206,7 @@ pub struct Session {
     pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
+    pub(crate) next_load: units_lowering::NextLoad, // What the load before leaves it.
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
     /// `velt dev`: the closures of the version before this one, whose numbers this one's keep

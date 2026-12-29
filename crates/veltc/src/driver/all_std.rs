@@ -242,9 +242,22 @@ pub(crate) fn load(
     // `velt dev`: a check kept for the next save leaves room for its edits; a warm reload that
     // loads the program again fits its files into the room the kept check has.
     load.edit_room = (sess.edit_room.clone()).or_else(|| sess.keep_check.then(Default::default));
+    let next = std::mem::take(&mut sess.next_load);
+    load.parsed = next.parsed.into();
+    load.stop_above = next.stop_above;
+    load.counts = Some(super::units_pay::counts);
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
+    if next.again {
+        velt_sema::units_say(format_args!(
+            "loaded again, {} files of the program parsed again",
+            loaded.state.parses_again
+        ));
+    }
+    if loaded.stopped {
+        return Ok(loaded);
+    }
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
     velt_sema::set_program_load(None);
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
@@ -266,14 +279,15 @@ pub(crate) fn load(
         })
         .collect();
     velt_sema::set_program_load(Some(program_load));
+    let later = std::mem::take(&mut loaded.later);
+    sess.load_again(&mut loaded, before.1);
     sess.diagnostics.truncate(before.0);
-    sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
-    let load = super::load_options(sess.generator_build, opts, &all);
+    let mut load = super::load_options(sess.generator_build, opts, &all);
+    load.parsed = std::mem::take(&mut sess.next_load).parsed.into();
     let all = velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
         .map_err(BuildError::Failed)?;
     // What the program's own load left out, its generated code doesn't see here either.
-    let later = loaded.later;
     Ok(velt_loader::Loaded { later, ..all })
 }
 

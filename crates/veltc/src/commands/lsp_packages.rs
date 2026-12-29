@@ -52,6 +52,9 @@ pub(crate) fn load_options<'a>(
         // Hovers, references and the rest read std's function bodies.
         full_std_bodies: true,
         edit_room: None,
+        parsed: Default::default(),
+        stop_above: None,
+        counts: None,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),
         root_source: None,
