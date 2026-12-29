@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
 use super::notes::NoteCode;
-use crate::module::{build_module, DevFunction, Naming};
+use crate::module::{build_module_cached, DevFunction, How, Naming};
 
 /// Address space reserved for one version's code, data and unwind records (committed up front
 /// on Windows, see `jit_memory`): the first version gets the most; later ones only hold the
@@ -55,10 +55,11 @@ pub(crate) struct Inputs<'a> {
     pub notes: &'a NoteCode,
 }
 
-/// Compile `program` as described by `inputs`, appending the time of each step to `timings`.
+/// Compile `program` as described by `inputs` (`used`: the externs it uses, if they are known), appending the time of each step to `timings`.
 pub(crate) fn compile(
     program: &vir::Program,
     inputs: &Inputs,
+    used: Option<Vec<bool>>,
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Result<Version, String> {
     let Inputs {
@@ -90,11 +91,18 @@ pub(crate) fn compile(
     }
     builder.memory_provider(crate::jit_memory::arena(arena_size(program, names, first))?);
     let mut module = JITModule::new(builder);
-    let built = build_module(
+    let built = build_module_cached(
         &mut module,
         &*isa,
-        program,
+        crate::bodies::Program::Borrowed(program),
         &Naming::Dev(names, shared_statics, notes),
+        How {
+            cache: None,
+            kept: None,
+            ready: None,
+            used,
+            jobs: velt_vir::parallel::jobs(),
+        },
     )?;
     #[cfg(all(windows, target_arch = "x86_64"))]
     let unwind = crate::unwind::jit_windows::JitUnwind::stage(&mut module, &built.unwind)?;

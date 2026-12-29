@@ -313,16 +313,21 @@ impl DevSession {
         program: &vir::Program,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<JitProgram, String> {
-        verify(program)?;
+        // Its functions are checked with their facts: a body is out once for both.
+        velt_vir::verify_changed(program, &[]).map_err(invalid)?;
         let main_index = program
             .funcs
             .iter()
             .position(|f| f.symbol == "velt_main")
             .ok_or("codegen: the program has no `velt_main`")?;
         let all: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
-        let facts = Facts::of(program);
+        let check = |i: usize, f: &vir::Function| {
+            velt_vir::verify_function(program, vir::FuncId(i as u32), f)
+        };
+        let (facts, read) = Facts::read(program, check).map_err(invalid)?;
         let statics = Statics::of(&facts, Some);
-        let code = self.install(program, &all, true, &statics, State::New, timings)?;
+        let read = Some(read);
+        let code = self.install(program, (&all, read), &statics, State::New, timings)?;
         self.running = Some(facts);
         self.left_out = refresh::left_out(program);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
@@ -430,7 +435,7 @@ impl DevSession {
             };
             timings.push(("part", start.elapsed()));
             let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-            let done = self.install(&part.program, &define, false, &statics, state, timings);
+            let done = self.install(&part.program, (&define, None), &statics, state, timings);
             if let Err(e) = done {
                 self.adrift = true;
                 return Some(Err(e));
@@ -505,7 +510,7 @@ impl DevSession {
                     let own = |i: usize| part.statics.get(&i).copied();
                     let statics = Statics::of(&facts, own);
                     timings.push(("part", start.elapsed()));
-                    self.install(&part.program, &define, false, &statics, state, timings)?;
+                    self.install(&part.program, (&define, None), &statics, state, timings)?;
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
@@ -520,16 +525,18 @@ impl DevSession {
 
     /// Compile the functions of `program` (the whole one, or the part of it they name:
     /// [`part::of`]) in `define` as a new version and switch to them; `state`: its
-    /// module state. Returns the code address of each defined function.
+    /// module state. Returns the code address of each defined function. The first version comes with what
+    /// was read of it ([`Facts::read`]).
     fn install(
         &mut self,
         program: &vir::Program,
-        define: &FxHashSet<&str>,
-        first: bool,
+        (define, read): (&FxHashSet<&str>, Option<facts::Read>),
         statics: &Statics,
         state: State,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Vec<Option<usize>>, String> {
+        let first = read.is_some();
+        let (used, positions) = read.map(|r| (r.used, r.positions)).unzip();
         let (names, new_slots) = self.names(program, define);
         let mut imports = self.imports(program, &names)?;
         imports.extend(self.tls_key_slots(program));
@@ -553,11 +560,18 @@ impl DevSession {
                 _ => own_tables.push((print, i)),
             }
         }
-        let named = crate::bodies::each(&program.funcs, |f| {
-            let defined = define.contains(f.symbol.as_str());
-            defined.then(|| (f.symbol.as_str(), positions::named(program, &f.whole())))
+        let positions = positions.unwrap_or_else(|| {
+            crate::bodies::each(&program.funcs, |f| {
+                match define.contains(f.symbol.as_str()) {
+                    true => positions::named(program, &f.whole()),
+                    false => vec![],
+                }
+            })
         });
-        let named: Vec<(&str, Vec<usize>)> = named.into_iter().flatten().collect();
+        let named: Vec<(&str, Vec<usize>)> = (program.funcs.iter().zip(positions))
+            .map(|(f, positions)| (f.symbol.as_str(), positions))
+            .filter(|(symbol, _)| define.contains(symbol))
+            .collect();
         let wanted: Vec<usize> = own_desc
             .into_iter()
             .chain(own_tables.iter().map(|t| t.1))
@@ -578,7 +592,7 @@ impl DevSession {
             wanted_statics: &wanted,
             notes: &notes,
         };
-        let version = version::compile(program, &inputs, timings)?;
+        let version = version::compile(program, &inputs, used, timings)?;
         if !first {
             self.old_code.add(version.bytes);
         }
@@ -756,5 +770,9 @@ impl JitProgram {
 }
 
 fn verify(program: &vir::Program) -> Result<(), String> {
-    velt_vir::verify(program).map_err(|errs| format!("invalid VIR:\n  {}", errs.join("\n  ")))
+    velt_vir::verify(program).map_err(invalid)
+}
+
+fn invalid(errs: Vec<String>) -> String {
+    format!("invalid VIR:\n  {}", errs.join("\n  "))
 }

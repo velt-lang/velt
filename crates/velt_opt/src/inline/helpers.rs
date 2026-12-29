@@ -125,9 +125,8 @@ pub(crate) fn help(program: &mut Program) -> Helped {
         &mut funcs,
         || (),
         |(), (f, named)| {
-            f.unpack();
-            if !*named && !may_forward(f) {
-                f.pack();
+            if *named || may_forward(&f.whole()) {
+                f.unpack();
             }
         },
     );
@@ -150,11 +149,10 @@ pub(crate) fn help(program: &mut Program) -> Helped {
         &mut funcs,
         || (),
         |(), (i, (f, calls))| {
-            f.with_body(|f| {
-                if !helpers[*i] && !bodies.is_empty() {
-                    inline_into(aggs, f, resume, &bodies);
-                }
+            f.with_body_read(|f| {
+                let inlined = !helpers[*i] && inline_into(aggs, f, resume, &bodies);
                 **calls = numrep::params::calls_of(f);
+                inlined
             });
         },
     );
@@ -165,13 +163,14 @@ pub(crate) fn help(program: &mut Program) -> Helped {
     }
 }
 
-/// Inlines the direct calls of the functions `bodies` has into `func`.
+/// Inlines the direct calls of the functions `bodies` has into `func`. Whether there were any.
 fn inline_into(
     aggs: &[AggLayout],
     func: &mut Function,
     resume: Option<ExternId>,
     bodies: &rustc_hash::FxHashMap<usize, Function>,
-) {
+) -> bool {
+    let mut any = false;
     for bi in 0..func.blocks.len() {
         let Terminator::Call {
             callee: Callee::Func(callee),
@@ -185,8 +184,10 @@ fn inline_into(
         if let Some(body) = body.filter(|b| !b.blocks.is_empty() && splice::arity_matches(args, b))
         {
             splice::inline_call(aggs, func, bi, body, resume);
+            any = true;
         }
     }
+    any
 }
 
 /// Is function `i` of `funcs` one [`std_forwarders`] adds to `helpers`? It looks at the function and

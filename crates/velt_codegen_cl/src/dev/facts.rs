@@ -11,6 +11,10 @@ use velt_vir::vir::{
 };
 
 use super::roles;
+mod read;
+
+pub(crate) use read::Read;
+
 use velt_vir::fingerprint::{
     fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
 };
@@ -92,47 +96,10 @@ pub(crate) struct ModuleState {
 impl Facts {
     /// Gather the facts of `program`.
     pub(crate) fn of(program: &Program) -> Facts {
-        let canon = Canon::new(program, Mode::HotReload);
-        let (tables, repeated) = tables(program, &canon);
-        let mut facts = Facts {
-            funcs: FxHashMap::default(),
-            layouts: FxHashMap::default(),
-            address_taken: FxHashSet::default(),
-            unused: unused(program),
-            main: FxHashSet::default(),
-            main_code: FxHashMap::default(),
-            module_state: None,
-            tables,
-            repeated,
-            type_tables: FxHashMap::default(),
-        };
-        facts.layouts = layouts(program, &canon);
-        for data in &program.statics {
-            for (_, target) in &data.relocs {
-                if let Const::Func(f) = target {
-                    facts.address_taken.insert(symbol(program, f.0));
-                }
-            }
+        match Facts::read(program, |_, _| Ok(())) {
+            Ok((facts, _)) => facts,
+            Err(errs) => unreachable!("ICE: no check, but {errs:?}"),
         }
-        let pinned = PinnedStatics::of_all(program);
-        for (at, some) in (0..)
-            .step_by(AT_A_TIME)
-            .zip(program.funcs.chunks(AT_A_TIME))
-        {
-            for (i, func) in (at..).zip(crate::bodies::each(some, |f| f.whole())) {
-                let (fn_facts, main) = function_facts(program, &canon, &pinned, i, &func);
-                facts.main.extend(main);
-                facts.funcs.insert(func.symbol.clone(), fn_facts);
-            }
-        }
-        facts
-            .address_taken
-            .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
-        facts.main_code = main_code(program, &canon, &facts);
-        facts.module_state = module_state(program, &canon);
-        let desc = facts.module_state.as_ref().map(|m| m.desc);
-        facts.type_tables = type_tables(program, &canon, desc);
-        facts
     }
 
     /// The facts of `program`, a version whose functions other than `changed` are those of the
@@ -184,7 +151,9 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.main_code = main_code(program, &canon, &facts);
-        facts.module_state = module_state(program, &canon);
+        let hooks = StateHooks::new();
+        let passed = crate::bodies::each(&program.funcs, |f| hooks.passed(program, &f.whole()));
+        facts.module_state = module_state(program, &canon, passed);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
         facts
@@ -424,11 +393,14 @@ fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
 /// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
 /// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
 /// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
-fn module_state(program: &Program, canon: &Canon) -> Option<ModuleState> {
-    let hooks = StateHooks::new();
+/// `passed`: the descriptor each function passes ([`StateHooks::passed`]).
+fn module_state(
+    program: &Program,
+    canon: &Canon,
+    passed: Vec<Option<StaticId>>,
+) -> Option<ModuleState> {
     let mut desc = None;
     let mut users = vec![];
-    let passed = crate::bodies::each(&program.funcs, |f| hooks.passed(program, &f.whole()));
     for (func, passed) in program.funcs.iter().zip(passed) {
         if let Some(s) = passed {
             desc = Some(s);

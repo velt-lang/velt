@@ -92,6 +92,14 @@ pub(crate) fn each<'p, R: Send>(
     funcs: &'p [vir::Function],
     of: impl Fn(&'p vir::Function) -> R + Sync,
 ) -> Vec<R> {
+    each_at(funcs, |_, f| of(f))
+}
+
+/// [`each`], told which of `funcs` it is.
+pub(crate) fn each_at<'p, R: Send>(
+    funcs: &'p [vir::Function],
+    of: impl Fn(usize, &'p vir::Function) -> R + Sync,
+) -> Vec<R> {
     let few = match funcs.iter().any(vir::Function::is_packed) {
         true => 64,
         false => usize::MAX,
@@ -99,7 +107,7 @@ pub(crate) fn each<'p, R: Send>(
     let jobs = velt_vir::parallel::jobs();
     let parts = velt_vir::parallel::map_chunks(funcs, 32, few, jobs, |at, some| {
         (at..at + some.len())
-            .map(|i| of(&funcs[i]))
+            .map(|i| of(i, &funcs[i]))
             .collect::<Vec<R>>()
     });
     parts.into_iter().flatten().collect()

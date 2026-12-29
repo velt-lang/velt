@@ -399,6 +399,29 @@ fn a_body_put_away_comes_back() {
     assert!(matches!(away.whole(), std::borrow::Cow::Borrowed(_)));
 }
 
+/// Whoever only reads a body leaves it as it was put away; a change of it is put away with it.
+#[test]
+fn a_body_put_away_is_read_and_changed() {
+    let mut p = program();
+    let f = (p.funcs.iter_mut())
+        .find(|f| !f.blocks.is_empty())
+        .expect("a body");
+    let whole = f.clone();
+    f.pack();
+    let packed = f.packed.clone();
+    assert!(!f.with_body_read(|f| {
+        assert_eq!(format!("{:?}", f.blocks), format!("{:?}", whole.blocks));
+        false
+    }));
+    assert!(f.packed == packed && f.blocks.is_empty() && f.locals.len() == f.params.len());
+    assert!(f.with_body_read(|f| {
+        f.blocks.push(f.blocks[0].clone());
+        true
+    }));
+    assert!(f.is_packed() && f.packed != packed);
+    assert_eq!(f.whole().blocks.len(), whole.blocks.len() + 1);
+}
+
 /// A `NaN` keeps its bits, which printing doesn't show.
 #[test]
 fn a_nan_keeps_its_bits() {

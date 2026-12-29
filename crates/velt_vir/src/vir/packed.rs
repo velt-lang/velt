@@ -67,6 +67,30 @@ impl Function {
         out
     }
 
+    /// [`Self::with_body`] of a `work` that says whether it changed the function: a body it only read
+    /// isn't written down again.
+    pub fn with_body_read(&mut self, work: impl FnOnce(&mut Function) -> bool) -> bool {
+        if !self.is_packed() {
+            return work(self);
+        }
+        let packed = std::mem::take(&mut self.packed);
+        (self.locals, self.blocks, self.locs) =
+            codec::decode_body(&packed).expect("ICE: a packed function that can't be read");
+        let changed = work(self);
+        if changed {
+            self.pack();
+        } else {
+            debug_assert!(
+                codec::encode_body(self) == packed,
+                "ICE: `{}` was changed after all",
+                self.symbol
+            );
+            (self.locals, self.blocks, self.locs) = (self.param_locals(), vec![], vec![]);
+            self.packed = packed;
+        }
+        changed
+    }
+
     /// Whether the program defines it: one without blocks is declared, unless they are put away.
     pub fn has_body(&self) -> bool {
         !self.blocks.is_empty() || self.is_packed()

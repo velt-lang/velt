@@ -183,7 +183,8 @@ fn may_throw(program: &Program, slot: &u32) -> bool {
     let word = Some(velt_vir::tls::stable_id(velt_vir::REFRESH));
     let init = (program.funcs.iter()).find(|f| slot_of(&f.symbol) == Some(*slot));
     init.is_some_and(|f| {
-        let statics = velt_vir::fingerprint::operands(&f.whole()).into_iter();
+        let f = f.whole();
+        let statics = velt_vir::fingerprint::operands(&f).into_iter();
         let mut statics = statics.filter_map(|o| match o {
             Operand::Const(Const::Static(s), _) => program.statics.get(s.0 as usize),
             _ => None,
