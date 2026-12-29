@@ -27,6 +27,22 @@ impl super::Cx<'_> {
     pub(super) fn module_drop_func(&mut self) -> crate::vir::FuncId {
         self.func(Work::ModuleDrop)
     }
+
+    /// The type of the values of slot `i` of the module state.
+    fn slot_ty(&mut self, i: u32) -> TyId {
+        let state = self.module_state_ty();
+        match state.map(|t| self.kind(t)) {
+            Some(hir::TyKind::Tuple(ts)) => ts[i as usize],
+            _ => super::ice("module state is not a tuple"),
+        }
+    }
+
+    /// Has slot `i` something to drop, whatever value it holds?
+    fn slot_drops(&mut self, i: u32) -> bool {
+        let d = (self.hir.module_state()).and_then(|m| m.slots.get(i as usize).copied());
+        let t = self.slot_ty(i);
+        d.is_some_and(|d| self.weak_global(d).is_some()) || self.needs_drop(t)
+    }
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
@@ -59,16 +75,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
         for i in (0..slots).rev() {
-            match lw.cx.jit {
-                // A function each, as the initializers are (module_slot.rs): this one stays as it is
-                // when a reload needs a slot that was left out.
-                true => {
-                    let f = lw.cx.func(super::Work::ModuleSlotDrop(i));
-                    let args = vec![crate::vir::Operand::Copy(Place::local(state))];
-                    lw.call(crate::vir::Callee::Func(f), args, None, false);
+            if !lw.cx.jit {
+                if !lw.cx.left_out(i) {
+                    lw.drop_slot(i, state);
                 }
-                false if lw.cx.left_out(i) => {}
-                false => lw.drop_slot(i, state),
+                continue;
+            }
+            // A function each, as the initializers are (module_slot.rs): this one stays as it is
+            // when a reload needs a slot that was left out. Its type says whether it has one.
+            if lw.cx.slot_drops(i) {
+                let f = lw.cx.func(super::Work::ModuleSlotDrop(i));
+                let args = vec![crate::vir::Operand::Copy(Place::local(state))];
+                lw.call(crate::vir::Callee::Func(f), args, None, false);
             }
         }
         lw.terminate(Terminator::Return(super::unit()));
@@ -83,10 +101,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .unwrap_or_else(|| super::ice("the drop of no module state slot"));
         let vt = self.cx.ty(ty);
         let base = super::operand::proj(&Place::local(state), crate::vir::Proj::Deref(vt));
-        let t = match self.cx.kind(ty) {
-            hir::TyKind::Tuple(ts) => ts[i as usize],
-            _ => super::ice("module state is not a tuple"),
-        };
+        let t = self.cx.slot_ty(i);
         // Also a class of std's: a native handle's runs the release it was given.
         if !self.cx.drop_runs_no_code(t) {
             self.slots_ready(state, i128::from(i));
