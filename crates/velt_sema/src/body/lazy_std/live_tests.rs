@@ -356,6 +356,49 @@ fn the_date_test_of_any_primitive_is_live_with_a_date_only() {
     }
 }
 
+/// Calling toString on an ordinary array through any doesn't bring in Buffer's encoders.
+#[test]
+fn buffer_methods_wait_for_bytes_in_an_any() {
+    for (expr, bytes) in [
+        ("[104, 105]", false),
+        ("Buffer.from(\"hi\")", true),
+        ("[Buffer.from(\"hi\")]", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "const b: any = {expr};\nconsole.log(b.toString(\"hex\"));\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
+fn assert_bytes_methods(names: &[String], bytes: bool, src: &str) {
+    for name in [
+        velt_common::std_hook!(any_bytes_to_string),
+        velt_common::std_hook!(any_bytes_write),
+        velt_common::std_hook!(any_bytes_equals),
+    ] {
+        assert_eq!(names.iter().any(|n| n == name), bytes, "{name}: {src}");
+    }
+}
+
+#[test]
+fn an_array_compared_with_an_any_has_its_methods_too() {
+    for (expr, bytes) in [
+        ("(a as number[]).length", false),
+        ("(a as u8[]).length", true),
+        ("(a as u8[][]).length", true),
+        ("(a as string | u8[]) == null", true),
+        ("first<number>(a)", false),
+        ("first<u8>(a)", true),
+    ] {
+        let (_, names) = checked(&format!(
+            "function first<T>(x: any): T {{ return (x as T[])[0]; }}\n\
+             const a: any = [104, 105];\nconsole.log({expr}, a.toString());\n"
+        ));
+        assert_bytes_methods(&names, bytes, expr);
+    }
+}
+
 /// The `any` operators call into any_bigint.velt only behind `stdUsed("anyBigint")`, which lowering
 /// notes: it is live with velt/math's `BigInt`, whatever way one gets into an `any`, and not
 /// without (#4233).

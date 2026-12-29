@@ -1,0 +1,7 @@
+// A view compares a byte array's descriptor, but the original still prints as numbers.
+function first<T>(a: any): T {
+  return (a as T[])[0];
+}
+
+const a: any = [104, 105];
+console.log(first<u8>(a), a.toString());

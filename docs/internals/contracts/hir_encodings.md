@@ -1960,6 +1960,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   costs no call through `any`.
   With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
   the test of a struct member of a union an `any` converts to, beside another member without one.
+  Std's `anyBytes(x)` uses the same test for `u8[]`. It gives `Buffer.equals` the bytes only
+  for that exact array type. A `Uint8Array` supplies its visible range through its view methods.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
@@ -2052,7 +2054,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
   comparing only the names the program calls through `any` (`Boxing::any_call_keys`); another
-  JavaScript built-in of that kind gives 1, any other name 2. A typed proxy's field read or write
+  JavaScript built-in of that kind gives 1, any other name 2. For `u8[]` the
+  `anyBytes_<name>(a, args)` hooks in std/lang/hooks/any_array_methods.velt take precedence
+  over `anyArr_<name>` for `toString`, `write` and `equals`. A typed proxy's field read or write
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
@@ -2088,6 +2092,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   generic class and `typeof x === "function"` (on an `object`; an `unknown` narrows to
   `Function`, below) narrow a dynamic local with `Fact::Class(l, any)` (an `unknown` reads as
   `AnyTo(Share(x))` to `any`; an `any` stays as it is).
+- Std's `Intrinsic::AnyIsBuffer(x)` reads bit 4 of the tag word in the program's `any` table.
+  A `u8[]` has both the array bit (3) and this bit. Symbol field names start at bit 5 and
+  share bit 63 once the word fills. Text conversions use the Buffer's `toString()` slot,
+  including for a Buffer in a list. Calling `join` on the Buffer itself joins its bytes.
 - `Intrinsic::AnyHas(x, key)` is `key in x` on an `any` `x` (key `string`, or `any`: a number
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
