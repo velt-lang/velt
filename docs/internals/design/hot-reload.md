@@ -108,11 +108,12 @@ session; after 200 swaps, once they keep 128 MB between them, the host restarts 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
 their names and types, in order, its base and its table's slots; an enum's members and their values;
-a function's parameter, result and error types, and what a closure captures; the type of a
+a function's parameter, result and error types, who keeps each argument, and what a closure captures; the type of a
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
-its elements, so new code would read a `Count` as a `Text`. An edit of a function's body, a new
-method, class or function, and another default value change no type. When in doubt it restarts: that
+its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
+restarts the program, even when only a function body changed. A new method, class or function and
+another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
 
 **One table per type.** What an `any` or an interface value holds is told by the address of its

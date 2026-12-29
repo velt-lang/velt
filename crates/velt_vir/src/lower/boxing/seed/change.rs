@@ -2,9 +2,43 @@
 
 use std::sync::Arc;
 
-use super::{CountedSeed, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
+use rustc_hash::FxHashSet;
+use velt_sema::hir::Def;
+
+use super::{record, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
+    /// Only closures in the edited files can change their interface in a splice.
+    /// Keep a record for new ones too, for the save after this one.
+    pub(in crate::lower) fn refresh_closures(&mut self, cx: &Cx<'_>, names: &FxHashSet<String>) {
+        let mut changed = super::Shapes::default();
+        for def in cx.hir.all_defs(record::between()).iter() {
+            if matches!(def, Def::Fn(f) if names.contains(&f.name)) {
+                for (key, shape) in cx.shapes_of(def) {
+                    changed.0.entry(key).or_default().push(shape);
+                }
+            }
+        }
+        for name in names {
+            let function = format!("fn {name}");
+            for key in [function, format!("captures {name}")] {
+                let new = changed.0.remove(&key);
+                if self.shapes.0.get(&key) == new.as_ref() {
+                    continue;
+                }
+                if let Some(shapes) = new {
+                    if key.starts_with("fn ") {
+                        self.known.insert(key.clone());
+                    }
+                    self.shapes.0.insert(key, shapes);
+                } else {
+                    self.known.remove(&key);
+                    self.shapes.0.remove(&key);
+                }
+            }
+        }
+    }
+
     /// Are the values of a program lowered as `self` those of one lowered as `other`, a build of the same
     /// sources? All that [`CountedSeed::representation_change`] looks at is the same, by name.
     pub fn counts_as(&self, other: &CountedSeed) -> bool {
@@ -75,6 +109,16 @@ impl CountedSeed {
             .find(|((a, b), _)| a != b)
             .map(|(_, what)| format!("{what} changed"))
             .or_else(|| self.shapes.change(&next.shapes))
+            .or_else(|| {
+                // Every function both versions know should have both records.
+                // If either list is incomplete, refuse the swap.
+                self.known
+                    .intersection(&next.known)
+                    .filter(|k| k.starts_with("fn "))
+                    .filter(|k| !self.shapes.0.contains_key(*k) || !next.shapes.0.contains_key(*k))
+                    .min()
+                    .map(|k| format!("the signature of {} is unknown", &k[3..]))
+            })
     }
 }
 
