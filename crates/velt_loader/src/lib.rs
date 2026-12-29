@@ -90,6 +90,7 @@ use velt_syntax::ast;
 pub use dev_imports::unpublishable;
 pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
+pub use jsx::first_jsx;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
