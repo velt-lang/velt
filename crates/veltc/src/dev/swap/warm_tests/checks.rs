@@ -478,3 +478,37 @@ function main() {
     }
     assert!(warm.is_empty(), "{warm:?}");
 }
+
+/// And by way of std's generic code, which calls a method of the program's with the types it is called with.
+/// (The edit brings a definition too, for which the whole check is asked before the lock checks are.)
+#[test]
+fn a_generic_conversion_is_asked_about_by_way_of_std() {
+    let src = "let calls = 0;
+class Handle { [Symbol.dispose](): void { calls += 1; } }
+type Point = { x: number; y: number };
+type Range = { from: number };
+class Waiting { all: Point[] = []; put(e: Point): number { this.all.push(e); return this.all.length; } }
+class Like<T> implements ReadonlySetLike<T> {
+  xs: T[] = [];
+  get size(): usize { return this.xs.length as usize; }
+  has(value: T): boolean { const x: any = value; return typeof (x as T) == \"object\"; }
+  keys(): Iterator<T> { return this.xs[Symbol.iterator](); }
+}
+function far(a: Set<Range>, b: Set<Point>, c: ReadonlySetLike<Range>, d: ReadonlySetLike<Point>): void {
+  console.log(a.intersection(c).size);
+}
+function main() {
+  const q = shared(new Mutex<Waiting>(new Waiting()));
+  const a = new Set<Range>();
+  const b = new Set<Point>();
+  far(a, b, new Like<Range>(), b);
+  console.log(q.with((s) => s.put({ x: 1, y: 2 })), typeof new Handle(), calls);
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let from = "a.intersection(c).size";
+    let edited = src.replacen(from, "a.intersection(c).size, b.intersection(d).size", 1);
+    let told = d.reload(&[("main.velt", &edited)]);
+    let by_the_lock = matches!(&told, Reload::Refused(why) if why.contains("may use module state"));
+    assert!(by_the_lock, "{told:?}");
+}

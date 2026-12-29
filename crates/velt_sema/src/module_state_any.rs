@@ -298,6 +298,7 @@ fn views(cx: &mut Ctx, uses: &[(DefId, AnyUses)]) -> FxHashMap<TyId, (usize, Spa
             }
         }
     }
+    cx.rules.note_generic_conversions(!generic.is_empty());
     // A walk over the program: once, and only where there is one.
     let made = crate::any_iface_sites::instantiated_types(cx, generic);
     todo.extend(made.into_iter().map(|(i, t)| (t, at[i])));

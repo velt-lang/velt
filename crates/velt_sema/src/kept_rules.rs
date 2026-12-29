@@ -12,7 +12,7 @@
 //! everything there is.
 
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -90,6 +90,13 @@ impl Asked<'_> {
             rules.below_locks.replace(below);
         }
     }
+
+    /// Notes whether the program converts an `any` to a type parameter somewhere.
+    pub(crate) fn note_generic_conversions(&self, has: bool) {
+        if let Asked::On(rules, ..) = self {
+            rules.generic_conversions.set(has);
+        }
+    }
 }
 
 /// The answers of a kept check's passes.
@@ -103,6 +110,8 @@ pub(crate) struct Rules<'m> {
     locks: OnceCell<Locks>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
     below_locks: RefCell<FxHashSet<DefId>>,
+    /// It may convert an `any` to a type parameter: so until a check looked.
+    generic_conversions: Cell<bool>,
     callbacks: RefCell<Callbacks>,
     draft: RefCell<Option<LockDraft>>,
 }
@@ -185,6 +194,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
+                        generic_conversions: Cell::new(true),
                         callbacks: RefCell::default(),
                         draft: RefCell::default(),
                     };
@@ -335,6 +345,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
                 if let Some(locks) = draft.done(
                     cx,
                     (rules.callbacks.take(), rules.below_locks.take()),
+                    rules.generic_conversions.get(),
                     refused,
                 ) {
                     _ = rules.locks.set(locks);

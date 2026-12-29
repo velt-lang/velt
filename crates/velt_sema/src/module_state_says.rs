@@ -66,7 +66,9 @@ pub(crate) fn says_of_locks(cx: &mut Ctx, d: DefId) -> Box<[u64]> {
     let within = |t: TyId| cx.ty.mentions_param(t).then_some(d);
     v.uses
         .each_view(&mut |t| say(3, &|h| (within(t), t).hash(h)));
-    instances.iter().for_each(|i| say(3, &|h| i.hash(h)));
+    for (of_std, i) in &instances {
+        say(if *of_std { OF_STD } else { 3 }, &|h| i.hash(h));
+    }
     v.proxies.each(&mut |a, b| say(4, &|h| (a, b).hash(h)));
     assigned.iter().for_each(|t| say(5, &|h| t.hash(h)));
     said.sort_unstable();
@@ -75,14 +77,19 @@ pub(crate) fn says_of_locks(cx: &mut Ctx, d: DefId) -> Box<[u64]> {
 }
 
 /// What [`says_of_locks`] tells of a function.
-pub(crate) const OF_LOCKS: [&str; 6] = [
+pub(crate) const OF_LOCKS: [&str; 7] = [
     "where it takes a lock",
     "the functions it makes or gives to others",
     "the functions it stores in fields",
     "the types it converts an `any` to",
     "what it converts to `any` or another type",
     "the object types whose fields it writes",
+    "the types it calls std's generic code with",
 ];
+
+/// The last of [`OF_LOCKS`], which the lock checks go by only in a program with a conversion of its own to a
+/// type parameter.
+pub(crate) const OF_STD: u64 = 6;
 
 /// Everything below the callbacks of the program's locks and the functions C calls: the bodies `facts`
 /// lead to from them, by name or not.

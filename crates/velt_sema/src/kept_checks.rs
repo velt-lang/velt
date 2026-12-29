@@ -18,7 +18,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Def, DefId, TyId};
 use crate::kept_rules::{differing, written, Written};
-use crate::module_state::{says_of_locks, OF_LOCKS};
+use crate::module_state::{says_of_locks, OF_LOCKS, OF_STD};
 use crate::ownership::exclusive::again as exclusive;
 use crate::ownership::reach::{below, outer, Reach};
 use crate::ownership::WeakCrossings;
@@ -158,6 +158,8 @@ fn unnamed(cx: &Ctx) -> FxHashSet<DefId> {
 pub(crate) struct Locks {
     callbacks: Callbacks,
     below: FxHashSet<DefId>,
+    /// The program converts an `any` to a type parameter somewhere.
+    generic: bool,
     said: FxHashMap<DefId, Box<[u64]>>,
     /// By what is said: how many functions say it.
     by: FxHashMap<u64, u32>,
@@ -231,11 +233,12 @@ impl LockDraft {
     }
 
     /// `check_locked_access` ran too. `callbacks`: those `check_locked` found; `below`: what that one
-    /// found below its own; `refused`: so many variables were refused before.
+    /// found below its own; `generic`: the program converts an `any` to a type parameter; `refused`: so many variables were refused before.
     pub(crate) fn done(
         self,
         cx: &Ctx,
         (callbacks, below): (Callbacks, FxHashSet<DefId>),
+        generic: bool,
         refused: usize,
     ) -> Option<Locks> {
         let mut by: FxHashMap<u64, u32> = FxHashMap::default();
@@ -245,6 +248,7 @@ impl LockDraft {
         self.clean.then(|| Locks {
             callbacks,
             below,
+            generic,
             by,
             said: self.said,
             weak: self.weak,
@@ -295,7 +299,7 @@ impl Locks {
         }
         let changed = more.iter().find(|(s, more)| {
             let was = self.by.get(s).map_or(0, |n| i64::from(*n));
-            (was == 0) != (was + **more == 0)
+            (self.generic || **s >> 61 != OF_STD) && (was == 0) != (was + **more == 0)
         });
         changed.map(|(s, _)| OF_LOCKS[(s >> 61) as usize])
     }

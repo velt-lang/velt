@@ -37,7 +37,7 @@ use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
-pub(crate) use says::{says_of_locks, OF_LOCKS};
+pub(crate) use says::{says_of_locks, OF_LOCKS, OF_STD};
 
 /// The reach graph's node for any generator body (`Facts::any_generator`): no definition has
 /// this id.
