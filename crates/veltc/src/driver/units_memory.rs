@@ -21,6 +21,99 @@ pub(super) fn enough() -> Result<(), String> {
     enough_of(memory())
 }
 
+/// Are `bytes` more there to take without swapping? Else why not: also where the system doesn't say.
+pub(crate) fn leaves(bytes: u64) -> Result<(), String> {
+    leaves_of(available()?, bytes)
+}
+
+fn leaves_of(available: u64, bytes: u64) -> Result<(), String> {
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    match available >= bytes {
+        true => Ok(()),
+        false => Err(format!(
+            "{:.1} GB of memory are available, and it may take {:.1}",
+            gb(available),
+            gb(bytes)
+        )),
+    }
+}
+
+/// The bytes programs can take without swapping; else why that isn't known.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn available() -> Result<u64, String> {
+    match memory() {
+        Memory::Available(n) => Ok(n),
+        Memory::Total(_) | Memory::Unknown => Err(UNSAID.into()),
+    }
+}
+
+/// The bytes programs can take without swapping, by the kernel's count of its pages ([`free_of`]).
+#[cfg(target_os = "macos")]
+pub(crate) fn available() -> Result<u64, String> {
+    let (mut pressure, mut size) = (0i32, std::mem::size_of::<i32>());
+    // SAFETY: the name is a C string, and `pressure` and `size` are the value it has (an int) and its
+    // size.
+    let failed = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut pressure).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let pressure = (failed == 0).then_some(pressure);
+    // SAFETY: a structure of numbers, for which zeros are values.
+    let mut pages: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let (mut count, mut size) = (libc::HOST_VM_INFO64_COUNT, 0);
+    // SAFETY: `pages` is what `HOST_VM_INFO64` fills, `count` its size in `integer_t`s, and `size` the
+    // kernel's size of a page (the process's own, `vm_page_size`, is another under Rosetta). The right
+    // to `host` is this call's own, given back once.
+    #[allow(deprecated)] // The crate it points to is a dependency for these calls alone.
+    let known = unsafe {
+        let host = libc::mach_host_self();
+        let info = (&raw mut pages).cast();
+        let counted = libc::host_statistics64(host, libc::HOST_VM_INFO64, info, &raw mut count);
+        let sized = host_page_size(host, &raw mut size);
+        mach_port_deallocate(libc::mach_task_self(), host);
+        counted == libc::KERN_SUCCESS && sized == libc::KERN_SUCCESS
+    };
+    let pages = known.then_some([pages.free_count, pages.inactive_count]);
+    free_of(pressure, pages, size as u64)
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    /// The size of the pages the kernel counts.
+    fn host_page_size(host: libc::mach_port_t, size: *mut libc::vm_size_t) -> libc::kern_return_t;
+    /// Gives back a right of `task` to the port `name`.
+    fn mach_port_deallocate(
+        task: libc::mach_port_t,
+        name: libc::mach_port_t,
+    ) -> libc::kern_return_t;
+}
+
+/// What macOS has free: its free and its inactive `pages`, of `size` bytes each, while its memory
+/// `pressure` is normal (1; 2 warns, 4 is critical). `None`: the call for it failed.
+///
+/// The free ones count the speculative ones already, and purgeable ones are among the active and the
+/// inactive: adding either would count pages twice.
+#[cfg(any(target_os = "macos", test))]
+fn free_of(pressure: Option<i32>, pages: Option<[u32; 2]>, size: u64) -> Result<u64, String> {
+    match (pressure, pages) {
+        (Some(1), Some([free, inactive])) => {
+            Ok((u64::from(free) + u64::from(inactive)).saturating_mul(size))
+        }
+        (Some(level), Some(_)) => Err(format!(
+            "the system is short of memory (pressure level {level})"
+        )),
+        _ => Err(UNSAID.into()),
+    }
+}
+
+/// Why nothing is known of the memory.
+const UNSAID: &str = "the system does not say how much memory is available";
+
 fn enough_of(memory: Memory) -> Result<(), String> {
     let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
     match memory {
@@ -158,6 +251,33 @@ fn memory() -> Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_compiler_needs_room() {
+        let gb = 1u64 << 30;
+        assert_eq!(leaves_of(2 * gb, 2 * gb), Ok(()));
+        let little = "2.0 GB of memory are available, and it may take 3.0";
+        assert_eq!(leaves_of(2 * gb, 3 * gb), Err(little.into()));
+    }
+
+    #[test]
+    fn what_macos_has_free_is_counted_in_pages() {
+        let pages = Some([100_000, 31_072]);
+        assert_eq!(free_of(Some(1), pages, 16384), Ok(2 << 30));
+        // More pages than 32 bits count.
+        let most = Some([u32::MAX, u32::MAX]);
+        assert_eq!(
+            free_of(Some(1), most, 4096),
+            Ok((u64::from(u32::MAX) * 2) * 4096)
+        );
+        for level in [0, 2, 4] {
+            let short = format!("the system is short of memory (pressure level {level})");
+            assert_eq!(free_of(Some(level), pages, 16384), Err(short));
+        }
+        for (pressure, pages) in [(None, pages), (Some(1), None), (Some(4), None)] {
+            assert_eq!(free_of(pressure, pages, 16384), Err(UNSAID.into()));
+        }
+    }
 
     #[test]
     fn a_small_machine_makes_no_unit() {

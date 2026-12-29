@@ -24,7 +24,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind};
+use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind, TyOp};
 
 /// The longest spelling of a part written in full, in bytes.
 const LONG: usize = 200;
@@ -44,6 +44,14 @@ struct Around {
     /// The parts met so far. One spelled before counts as many as it has, so the spelling
     /// doesn't depend on what was spelled first.
     parts: u32,
+    /// For a name ([`Ctx::canon_iface_digest`]): interfaces named by their text are spelled by their
+    /// members, deferred forms as they are written, and what a function type of a site throws is
+    /// left out. Nothing of it is remembered.
+    names: bool,
+    /// The interfaces being spelled so, so one that reaches itself is its place in them.
+    ifaces: Vec<DefId>,
+    /// The deferred forms written so far (`Ctx::op_written`).
+    ops: FxHashMap<TyOp, Option<u128>>,
     /// The parts of several parts met so far, by the order they came in, when one met again is
     /// written as its number.
     met: Option<FxHashMap<TyId, usize>>,
@@ -86,16 +94,31 @@ impl Ctx<'_> {
     /// type but where the spelling can't tell them apart (module docs). Nothing is remembered of
     /// `t` itself, which may hold a union that has no members yet.
     pub(crate) fn canon_digest(&self, t: TyId) -> u64 {
+        self.digest(false, |out, around| self.canon_into(t, out, around))
+    }
+
+    /// A digest of all that makes interface `d`, which is named by its text, the one it is: its
+    /// members over its own type parameters, with what those of a generic method extend. The same in
+    /// every program (`crate::iface_names`).
+    pub(crate) fn canon_iface_digest(&self, d: DefId) -> u64 {
+        self.digest(true, |out, around| self.canon_members(d, out, around))
+    }
+
+    fn digest(&self, names: bool, write: impl Fn(&mut String, &mut Around)) -> u64 {
         let mut out = String::new();
-        let mut around = Around::default();
-        self.canon_into(t, &mut out, &mut around);
+        let mut around = Around {
+            names,
+            ..Around::default()
+        };
+        write(&mut out, &mut around);
         if around.too_long() {
             out.clear();
             let mut around = Around {
+                names,
                 met: Some(FxHashMap::default()),
                 ..Around::default()
             };
-            self.canon_into(t, &mut out, &mut around);
+            write(&mut out, &mut around);
         }
         fnv128(&out) as u64
     }
@@ -128,6 +151,9 @@ impl Ctx<'_> {
                 Entry::Occupied(n) => return out.push_str(&format!("~{}", n.get())),
                 Entry::Vacant(v) => v.insert(next),
             };
+            return self.canon_whole(t, out, around);
+        }
+        if around.names {
             return self.canon_whole(t, out, around);
         }
         if let Some((k, parts)) = self.canon_parts.borrow().get(&t) {
@@ -244,15 +270,82 @@ impl Ctx<'_> {
             }
             TyKind::Dyn(d, args) => {
                 out.push_str("dyn ");
-                out.push_str(&self.canon_def_name(*d));
+                match around.names && crate::iface_names::is_text(&self.canon_def_name(*d)) {
+                    true => self.canon_members(*d, out, around),
+                    false => out.push_str(&self.canon_def_name(*d)),
+                }
                 list(self, args, out, around);
             }
             TyKind::Op(op, args) => {
-                out.push_str(&format!("op {op:?}"));
+                match op {
+                    // What it throws is no part of the type (`throws::vars`).
+                    TyOp::ErrSite(_) if around.names => return out.push_str("!01"),
+                    _ => match around.names.then(|| self.op_named(*op, around)).flatten() {
+                        Some(written) => out.push_str(&format!("op {written:032x}")),
+                        None => out.push_str(&format!("op {op:?}")),
+                    },
+                }
                 list(self, args, out, around);
             }
             TyKind::Adt(d, args) => self.canon_adt(*d, args, out, around),
         }
+    }
+
+    fn op_named(&self, op: TyOp, around: &mut Around) -> Option<u128> {
+        *around.ops.entry(op).or_insert_with(|| self.op_written(op))
+    }
+
+    /// The members of interface `d`: see [`Self::canon_iface_digest`].
+    fn canon_members(&self, d: DefId, out: &mut String, around: &mut Around) {
+        if let Some(at) = around.ifaces.iter().position(|&i| i == d) {
+            return out.push_str(&format!("^{at}"));
+        }
+        let Some(i) = self.iface(d) else {
+            return;
+        };
+        around.ifaces.push(d);
+        out.push_str(&format!("iface {}{{", i.generics.len()));
+        for f in &i.fields {
+            out.push_str(&format!("{:?}{}:", f.name, u8::from(f.optional)));
+            self.canon_into(f.ty, out, around);
+            out.push(';');
+        }
+        for m in &i.methods {
+            let flags = [m.is_getter, m.mut_this, m.rest].map(u8::from);
+            out.push_str(&format!("{:?}{flags:?}(", m.name));
+            for p in &m.params {
+                self.canon_into(p.ty, out, around);
+                out.push(',');
+            }
+            out.push(')');
+            self.canon_into(m.ret, out, around);
+            for (k, bounds) in m.generics.bounds.iter().enumerate() {
+                out.push_str(" own");
+                for b in bounds {
+                    out.push(':');
+                    let t = self.canon_def_name(b.iface);
+                    match crate::iface_names::is_text(&t) {
+                        true => self.canon_members(b.iface, out, around),
+                        false => out.push_str(&t),
+                    }
+                    for a in &b.args {
+                        out.push(',');
+                        self.canon_into(*a, out, around);
+                    }
+                }
+                if let Some(t) = m.generics.constraints.get(k).copied().flatten() {
+                    out.push_str(" extends ");
+                    self.canon_into(t, out, around);
+                }
+            }
+            out.push(';');
+        }
+        if let Some(t) = self.generic_fn_rest_form(d) {
+            out.push_str("rest ");
+            self.canon_into(t, out, around);
+        }
+        out.push('}');
+        around.ifaces.pop();
     }
 
     fn canon_adt(&self, d: DefId, args: &[TyId], out: &mut String, around: &mut Around) {
@@ -347,7 +440,7 @@ fn float_rank(f: FloatTy) -> u32 {
 }
 
 /// The 128-bit FNV-1a hash of `s`: the same on every machine.
-fn fnv128(s: &str) -> u128 {
+pub(crate) fn fnv128(s: &str) -> u128 {
     s.bytes()
         .fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d, |h, b| {
             (h ^ u128::from(b)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
