@@ -87,6 +87,14 @@ impl LoadState {
         self.snapshot.as_ref().and_then(|s| s.unchanged_hash(path))
     }
 
+    /// The key of std's unit just read this file. `hash` is of those bytes, `stat` its
+    /// settled size and time checked before and after the read. A memo hit doesn't count.
+    pub fn std_file_hashed(&self, path: &Path, stat: (u64, u128), hash: &str) {
+        if let Some(snapshot) = &self.snapshot {
+            snapshot.hashed(path, stat, hash);
+        }
+    }
+
     /// The text of std file `path` for a stub of its module, which the check takes from std's
     /// unit on disk (veltc's check by units, `velt_sema::CheckOptions::std_stubs`): the
     /// snapshot's when it holds the file as it is on disk, its parse not decoded (then
@@ -114,7 +122,9 @@ impl LoadState {
         path: &Path,
         listed: Option<(u64, u128)>,
     ) -> Option<velt_common::DeferredRead> {
-        self.snapshot.as_ref()?.deferred_unparsed(path, listed)
+        self.snapshot
+            .as_ref()?
+            .deferred_unparsed(path, listed, &self.keys)
     }
 }
 
@@ -153,6 +163,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             npm: state.npm,
             clashes: state.clashes,
             shadowed: state.shadowed,
+            dev_imports: Vec::new(),
             ambient: ambient::Ambients::new(opts.packages),
             global_vars: vec![],
             wanted: state.wanted,

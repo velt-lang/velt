@@ -1,0 +1,69 @@
+import { workerCount } from "velt/task";
+
+// Worker 0 draws while every other worker computes, and while tasks of its own are always ready.
+
+declare host("page") function draw(): void;
+declare host("page") function drawn(): f64;
+declare host("page") function longest(): f64;
+declare host("page") async function picture(): Promise<f64>;
+
+const stop = new Atomic<bool>(false);
+
+function primes(below: i64): i64 {
+  let count: i64 = 0;
+  for (let n: i64 = 2; n < below; n++) {
+    let prime = true;
+    for (let d: i64 = 2; d * d <= n; d++) {
+      if (n % d === 0) {
+        prime = false;
+        break;
+      }
+    }
+    if (prime) {
+      count++;
+    }
+  }
+  return count;
+}
+
+async function computes(): Promise<bool> {
+  const until = performance.now() + 500.0;
+  let right = true;
+  while (performance.now() < until) {
+    right = right && primes(20000) === 2262;
+  }
+  return right;
+}
+
+async function spins(): Promise<void> {
+  while (!stop.load()) {
+    await yieldNow();
+  }
+}
+
+async function main() {
+  draw();
+  await picture();
+  const before = drawn();
+  const others: Promise<bool>[] = [];
+  for (let i: i64 = 1; i < workerCount(); i++) {
+    others.push(spawn(computes(), { worker: i }));
+  }
+  let right = true;
+  for (const r of await Promise.all(others)) {
+    right = right && r;
+  }
+  const pictures = drawn() - before;
+  console.error(`note: ${workerCount()} workers: ${pictures} pictures in 500 ms, the longest wait ${longest()} ms`);
+  console.log("computed", right, "drawn", pictures > 0.0);
+
+  // The loop ends only if pictures are drawn in it.
+  const loop = spawn(spins(), { worker: 0 });
+  let sum = 0.0;
+  for (let i = 0; i < 5; i++) {
+    sum += await picture();
+  }
+  stop.store(true);
+  await loop;
+  console.log("in a loop of yields", sum);
+}

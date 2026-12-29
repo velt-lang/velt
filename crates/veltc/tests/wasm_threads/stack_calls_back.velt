@@ -1,0 +1,51 @@
+// Reads a variable at every level of a recursion until the stack of worker 1 is out. The glue
+// answers with a string, for which it calls back into the program: on the same stack, near its end.
+
+const read = new Atomic<i64>(0);
+
+struct Row {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+  e: f64;
+  f: f64;
+  g: f64;
+  h: f64;
+}
+
+struct Page {
+  a: Row;
+  b: Row;
+  c: Row;
+  d: Row;
+}
+
+function row(x: f64): Row {
+  return { a: x, b: x, c: x, d: x, e: x, f: x, g: x, h: x };
+}
+
+function page(x: f64): Page {
+  return { a: row(x), b: row(x), c: row(x), d: row(x) };
+}
+
+/** Large frames: the engine's own limit on calls comes later than the end of the stack. */
+function down(n: i64, w: Page): Page {
+  const value = process.env.VELT_LEVEL ?? "";
+  read.add(1);
+  if (n === 0) {
+    return w;
+  }
+  const r = down(n - 1, page(w.a.b + (value.length as f64)));
+  return { a: r.b, b: w.a, c: r.d, d: w.c };
+}
+
+async function run(n: i64): Promise<bool> {
+  return down(n, page(1.0)).a.a > 0.0;
+}
+
+async function main() {
+  // To stderr, which is written at once: what stdout still holds at a trap is lost (#8015).
+  console.error(await spawn(run(50), { worker: 1 }), read.load());
+  console.log(await spawn(run(10000000), { worker: 1 }));
+}

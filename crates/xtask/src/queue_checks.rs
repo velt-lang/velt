@@ -36,27 +36,27 @@ const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
 /// 23.5 minutes on macOS, then 25 to 31 per shard, when Linux and Windows were done after 35 and
 /// 40 (2026-12-23). Then Windows' was the longest: 27 minutes, 14 of them for the test binaries
 /// after the libraries and programs, where macOS took 5.6 without the unit tests.
-pub const UNIT_APART: &[&str] = &["windows-latest", "macos-latest"];
+///
+/// With how many such jobs, each of which builds them all and runs every n-th. Windows has 2: its
+/// one job took 36.6 and 59.5 minutes in the trains of 2026-12-29 and was stopped at the job's 60 in
+/// the next, about 30 of them for the build on a slow runner, with 1,000 of its 4,118 tests to run
+/// and none red. macOS' takes 41 to 49.
+pub const UNIT_APART: &[(&str, usize)] = &[("windows-latest", 2), ("macos-latest", 1)];
 
-/// The `queue_test_shards` and `queue_unit_apart` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
+/// The `queue_test_shards` and `queue_unit_shards` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
 /// `{"<os>":["1/n",…,"n/n"]}`. An OS without an entry in the table gets none, which fails the queue
-/// (never a silent skip of its tests). `queue_unit_apart` is the list of
-/// those of `oses` in [`UNIT_APART`].
+/// (never a silent skip of its tests). `queue_unit_shards` has those of [`UNIT_APART`] alike: the test
+/// shards of an OS without an entry there run its unit tests.
 pub fn github_line(oses: &[&str], subset: bool) -> String {
     let table = if subset {
         SUBSET_TEST_SHARDS
     } else {
         TEST_SHARDS
     };
-    let apart: Vec<String> = UNIT_APART
-        .iter()
-        .filter(|os| oses.contains(os))
-        .map(|os| format!("\"{os}\""))
-        .collect();
     format!(
-        "queue_test_shards={}\nqueue_unit_apart=[{}]\n",
+        "queue_test_shards={}\nqueue_unit_shards={}\n",
         crate::os::shards_json(table, oses),
-        apart.join(",")
+        crate::os::shards_json(UNIT_APART, oses)
     )
 }
 
@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn only_the_oses_checked_get_shards() {
-        let none = "queue_test_shards={}\nqueue_unit_apart=[]\n";
+        let none = "queue_test_shards={}\nqueue_unit_shards={}\n";
         assert_eq!(github_line(&[], false), none);
         let linux = github_line(&["ubuntu-latest"], true);
         assert!(!linux.contains("windows") && linux.contains(r#""7/7""#));
@@ -89,14 +89,60 @@ mod tests {
         assert_eq!(github_line(&["other"], false), none);
         let mac = github_line(&["ubuntu-latest", "macos-latest"], false);
         assert!(
-            mac.ends_with("\nqueue_unit_apart=[\"macos-latest\"]\n"),
+            mac.ends_with("\nqueue_unit_shards={\"macos-latest\":[\"1/1\"]}\n"),
             "{mac}"
         );
         let all = github_line(QUEUE_OSES, false);
         assert!(
-            all.ends_with("\nqueue_unit_apart=[\"windows-latest\",\"macos-latest\"]\n"),
+            all.ends_with(
+                "\nqueue_unit_shards={\"windows-latest\":[\"1/2\",\"2/2\"],\"macos-latest\":[\"1/1\"]}\n"
+            ),
             "{all}"
         );
+    }
+
+    /// The script of the build job's first step says which lists of shards it takes: every one of 1/n
+    /// to n/n in order, and for the unit tests also none (`null`), where the test shards run them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_list_that_leaves_a_share_out_fails_the_queue() {
+        // (The step runs in CI, whose machines have jq.)
+        let jq = std::process::Command::new("jq").arg("--version").output();
+        if jq.is_err() && std::env::var_os("CI").is_none() {
+            return;
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join(".github/workflows/queue-tests.yml")).unwrap();
+        let step = text.split("name: the shards cover every test").nth(1);
+        let script = step.and_then(|s| s.split("run: |\n").nth(1)).unwrap();
+        let script = script.split("      - uses:").next().unwrap();
+        let script = script.replace("${{ inputs.os }}", "windows-latest");
+        let passes = |shards: &str, unit: &str| {
+            let mut sh = std::process::Command::new("bash");
+            sh.args(["-e", "-c", &script]);
+            sh.env("SHARDS", shards).env("UNIT_SHARDS", unit);
+            sh.output().unwrap().status.success()
+        };
+        let (one, two) = (r#"["1/1"]"#, "[\n  \"1/2\",\n  \"2/2\"\n]");
+        for (shards, unit) in [(one, "null"), (one, one), (two, two), (two, one)] {
+            assert!(passes(shards, unit), "{shards} {unit}");
+        }
+        let short = [
+            "",
+            "[]",
+            "{}",
+            r#"["1/2"]"#,
+            r#"["2/2"]"#,
+            r#"["1/2","1/2"]"#,
+            r#"["1/2","2/2","2/2"]"#,
+            r#"["1/3","2/3"]"#,
+            r#"["none"]"#,
+        ];
+        for list in short {
+            assert!(!passes(one, list), "unit tests: {list}");
+            assert!(!passes(list, one), "tests: {list}");
+        }
+        assert!(!passes("null", one));
     }
 
     /// The workflow's jobs fail closed, and the queue's result waits for them.
@@ -108,8 +154,8 @@ mod tests {
         for want in [
             "queue_test_shards: ${{ steps.plan.outputs.queue_test_shards || '{}' }}",
             "shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_test_shards)[matrix.os]) }}",
-            "queue_unit_apart: ${{ steps.plan.outputs.queue_unit_apart || '[]' }}",
-            "unit_apart: ${{ contains(fromJSON(needs.queue-plan.outputs.queue_unit_apart), matrix.os) }}",
+            "queue_unit_shards: ${{ steps.plan.outputs.queue_unit_shards || '{}' }}",
+            "unit_shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_unit_shards)[matrix.os]) }}",
             "queue-plan, queue, queue-tests, queue-golden,",
             "[ \"${{ needs.queue-tests.result }}\" = success ]",
         ] {
@@ -121,10 +167,12 @@ mod tests {
             "shard: ${{ fromJSON(inputs.shards) }}",
             "needs: [build, shard, unit]\n    if: always()",
             "[ \"$BUILD\" = success ] && [ \"$SHARDS\" = success ]",
-            // The build and the shards leave the unit tests out exactly when their job runs.
-            "if: ${{ inputs.unit_apart }}",
-            "PART: ${{ inputs.unit_apart && 'integration' || 'nextest' }}",
-            "UNIT_WANTED: ${{ inputs.unit_apart && 'success' || 'skipped' }}",
+            // The build and the shards leave the unit tests out exactly when their jobs run.
+            "if: ${{ inputs.unit_shards != 'null' }}",
+            "PART: ${{ inputs.unit_shards != 'null' && 'integration' || 'nextest' }}",
+            "UNIT_WANTED: ${{ inputs.unit_shards != 'null' && 'success' || 'skipped' }}",
+            "shard: ${{ fromJSON(inputs.unit_shards != 'null' && inputs.unit_shards || '[\"none\"]') }}",
+            "VELT_TEST_SHARD: ${{ matrix.shard }}\n        run: cargo xtask check $SELECT --part unit\n",
             "[ \"$UNIT\" = \"$UNIT_WANTED\" ]",
             "--part \"$PART\" --pack tests.tar.zst",
             "--part \"$PART\" --archive tests.tar.zst",

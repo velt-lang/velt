@@ -270,7 +270,9 @@ fn compile_and_load(
     read: impl FnOnce(),
 ) -> Result<JitProgram, BuildError> {
     let program = driver::compile_for_jit(sess, opts)?;
+    let start = Instant::now();
     super::native::load_c_libraries(opts, &sess.c_libs).map_err(BuildError::Failed)?;
+    driver::c_sources::record(sess, start);
     read();
     let start = Instant::now();
     let mut steps = vec![];

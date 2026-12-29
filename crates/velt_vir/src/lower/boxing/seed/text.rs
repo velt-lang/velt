@@ -10,6 +10,7 @@ use std::sync::Arc;
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{Nothing, TyKind};
 
+use super::tables::TableName;
 use super::traced::{KeyName, TracedSeed};
 use super::{Counted, CountedSeed, Made, ProxySeed, FLAG_COUNT};
 
@@ -134,9 +135,12 @@ impl CountedSeed {
                 let _ = writeln!(out, "p{p}");
             });
         }
-        for (iface, index, ty) in iface_tables {
-            if one_line(iface) && one_line(ty) {
-                let _ = writeln!(out, "i{index}\nI{iface}\nJ{ty}");
+        for TableName { iface, args, ty } in iface_tables {
+            if [iface, ty].into_iter().chain(args).all(|n| one_line(n)) {
+                let _ = writeln!(out, "I{iface}\nJ{ty}");
+                args.iter().for_each(|a| {
+                    let _ = writeln!(out, "i{a}");
+                });
             }
         }
         if let Some(traced) = traced {
@@ -165,6 +169,7 @@ impl CountedSeed {
         let mut made: Option<String> = None;
         // The object types that may hold a proxy, by the names of their fields.
         let mut shapes: Vec<Vec<String>> = vec![];
+        let mut tables: Vec<TableName> = vec![];
         for line in text.lines() {
             let (kind, rest) = line.split_at_checked(1)?;
             match kind {
@@ -229,9 +234,12 @@ impl CountedSeed {
                     seed.made.push((made.take()?, what, vec![]));
                 }
                 "p" => seed.made.last_mut()?.2.push(rest.to_string()),
-                "i" => (seed.iface_tables).push((String::new(), rest.parse().ok()?, String::new())),
-                "I" => seed.iface_tables.last_mut()?.0 = rest.to_string(),
-                "J" => seed.iface_tables.last_mut()?.2 = rest.to_string(),
+                "I" => tables.push(TableName {
+                    iface: rest.to_string(),
+                    ..Default::default()
+                }),
+                "J" => tables.last_mut()?.ty = rest.to_string(),
+                "i" => tables.last_mut()?.args.push(rest.to_string()),
                 "E" | "G" | "a" | "b" | "l" | "n" | "q" | "g" | "j" | "z" => {
                     traced_line(seed.traced.get_or_insert_default(), kind, rest)?;
                 }
@@ -246,6 +254,7 @@ impl CountedSeed {
                     seed.collections_run_code = bits.pop()?;
                     seed.any_walked = bits.pop()?;
                     seed.flags = bits;
+                    seed.iface_tables = tables.into_iter().collect();
                     seed.for_build = true;
                     return Some(CountedSeed(Arc::new(seed)));
                 }

@@ -10,6 +10,7 @@ use velt_common::std_hooks::HookSet;
 use velt_sema::hir::Nothing;
 
 use super::super::shapes::Shapes;
+use super::tables::TableName;
 use super::text::{plain_letter, plain_of};
 use super::traced::{KeyName, TracedSeed};
 use super::{Counted, CountedSeed, Made, ProxySeed};
@@ -48,10 +49,6 @@ fn read_flag(c: &mut Chunks) -> Option<bool> {
 
 fn read_set(c: &mut Chunks) -> Option<BTreeSet<String>> {
     Some(c.list(Chunks::text)?.into_iter().collect())
-}
-
-fn small(c: &mut Chunks) -> Option<u32> {
-    u32::try_from(c.number()?).ok()
 }
 
 /// What a made type is, as a letter and what goes with it.
@@ -234,10 +231,10 @@ impl CountedSeed {
             made(out, what);
             texts(out, parts.iter());
         });
-        chunks::list(out, iface_tables.iter(), |out, (iface, index, ty)| {
-            text(out, iface);
-            chunks::number(out, u64::from(*index));
-            text(out, ty);
+        chunks::list(out, iface_tables.iter(), |out, t| {
+            text(out, &t.iface);
+            texts(out, t.args.iter());
+            text(out, &t.ty);
         });
         chunks::list(out, proxied.iter(), proxies);
         chunks::list(out, all_traced.iter(), traced);
@@ -287,7 +284,14 @@ impl CountedSeed {
             started: read_flag(c)?,
             borrowed: read_flag(c)?,
             made: c.list(|c| Some((c.text()?, read_made(c)?, c.list(Chunks::text)?)))?,
-            iface_tables: c.list(|c| Some((c.text()?, small(c)?, c.text()?)))?,
+            iface_tables: {
+                let tables = c.list(|c| {
+                    let (iface, args) = (c.text()?, c.list(Chunks::text)?);
+                    let ty = c.text()?;
+                    Some(TableName { iface, args, ty })
+                });
+                tables?.into_iter().collect()
+            },
             proxies: c.list(read_proxies)?.pop(),
             traced: c.list(read_traced)?.pop(),
             known: c.list(Chunks::text)?.into_iter().collect(),

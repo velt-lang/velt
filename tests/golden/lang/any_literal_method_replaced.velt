@@ -1,0 +1,14 @@
+// A method of an object literal that uses `this`, replaced through an `any`: JavaScript calls the new
+// function. Here the property holds functions that take the object first, and no other becomes one yet:
+// it stops with a `TypeError`. (A method that doesn't use `this` is replaced.)
+type P = { n: number };
+function pass(x: P): any {
+  return x;
+}
+const plain = pass({ n: 1, add(k: number): number { return k; } } as any);
+plain.add = (k: number) => k + 100;
+console.log(plain.add(1));
+const own = pass({ n: 1, add(k: number): number { return this.n + k; } } as any);
+console.log(own.add(1));
+own.add = (k: number) => k + 100;
+console.log("not reached");

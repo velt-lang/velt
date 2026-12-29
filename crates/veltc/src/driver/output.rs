@@ -180,17 +180,20 @@ pub(super) fn link_stage(
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let packages = opts.packages.as_ref();
-    let native = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    let libraries = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    super::c_sources::record(sess, t);
+    let libraries = libraries.map_err(BuildError::Failed)?;
+    let t = Instant::now();
     let linked = crate::link::link_executable(
         target,
         objects,
         &paths.executable,
         // Release settings strip debug info (and PDB generation on Windows).
         opts.release && !opts.debug_info,
-        &native.map_err(BuildError::Failed)?,
-        &crate::native::c_link_args(&sess.c_libs, target),
+        &libraries.native,
+        &crate::native::c_link_args(&libraries.c_libs, target),
     )
-    .map_err(|e| crate::native::explain_missing_libraries(e, packages, &sess.c_libs, target))
+    .map_err(|e| crate::native::explain_missing_libraries(e, packages, &libraries.c_libs, target))
     .map_err(BuildError::Failed)?;
     sess.record("link", t);
     if linked == crate::link::Linked::UpToDate {

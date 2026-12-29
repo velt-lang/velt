@@ -24,7 +24,11 @@ impl Cx<'_> {
     /// built without the real prelude, as in unit tests) the first type named `JsonError`. A
     /// user's own class of that name is never it.
     pub(super) fn json_error_def(&self) -> Option<hir::DefId> {
-        crate::lower::record::answer("json_error", (), |o| self.find_json_error_def(o))
+        crate::lower::record::answer("json_error", (), |o| {
+            // Once: every place an error is reported asks.
+            let known = &self.std_defs(o).json_error;
+            *known.get_or_init(|| self.find_json_error_def(o))
+        })
     }
 
     fn find_json_error_def(&self, o: Overview<'_>) -> Option<hir::DefId> {

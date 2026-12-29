@@ -276,6 +276,7 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         .map(|&o| crate::object_copies::laid_out(cx, o))
         .collect();
     let mut asked: FxHashSet<TyId> = FxHashSet::default();
+    let mut answers = crate::object_copies::Answers::default();
     let mut taken = vec![false; objects.len()];
     for &f in types {
         // Many frozen types have the same peers.
@@ -294,7 +295,10 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         for i in near {
             let (o, at) = (objects[i], laid[i]);
             crate::check_work::add_frozen_pair();
-            if o != f && !taken[i] && crate::object_copies::related_as(cx, (o, at), (f, of)) {
+            if o != f
+                && !taken[i]
+                && crate::object_copies::related_as(cx, (o, at), (f, of), &mut answers)
+            {
                 taken[i] = true;
                 out.push(o);
             }

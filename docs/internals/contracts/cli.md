@@ -5,8 +5,8 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
@@ -24,12 +24,13 @@ velt cache std-snapshot --out <dir>                # packaging: a toolchain's li
 velt cache std-unit --out <dir>                    # packaging: a toolchain's lib/std-unit
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
-velt add   <pkg>[@<req>] [--path <dir>]
-velt add   <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
+velt add   [--dev] <pkg>[@<req>] [--path <dir>]   # --dev: to `devDependencies`
+velt add   [--dev] <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
 velt remove <pkg>                      # takes it out of package.velt and installs
 velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
+velt publish --workspace | -p <glob>...   # members of a workspace, dependencies first
 velt manifest [--json]
 velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
@@ -190,6 +191,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
+- **Threads in a browser**: `--threads` (`velt build`, `run`), else the root package's
+  `build.wasm.threads`, makes a build for `wasm32-unknown-unknown` one for several threads
+  (`commands::wasm::thread_target`; inside the compiler it is the target
+  `wasm32-unknown-unknown-threads`). `--threads` with any other target, without one, or with
+  `--host` is an error; the setting is not used by those builds. A browser build without threads
+  names, in one note, the dependencies whose package.velt has the setting.
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
   `CodegenOptions::cpu` (`commands::cpu::resolve_cpu`). Names: `baseline` (alias `x86-64`),

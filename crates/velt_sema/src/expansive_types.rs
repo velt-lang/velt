@@ -201,26 +201,39 @@ fn params_in(ty: &TyTable, t: TyId) -> Vec<u32> {
 /// code of it mentions such a type, or [`check`] had refused it: only the declarations do, and
 /// what sema interned for them. A walk over all types of the table has to leave these out.
 pub fn unused_endless(p: &Program) -> FxHashSet<DefId> {
-    let members: Vec<(DefId, Vec<TyId>)> = (p.defs.iter().enumerate())
-        .filter_map(|(i, d)| {
-            let tys = match d {
-                Def::Adt(a) => (a.fields.iter().map(|f| f.ty)).chain(a.base).collect(),
-                Def::Enum(e) => (e.variants.iter())
-                    .flat_map(|v| v.payload.iter().copied())
-                    .collect(),
-                Def::Interface(i) => i.fields.iter().map(|f| f.ty).collect(),
-                _ => return None,
-            };
-            Some((DefId(i as u32), tys))
-        })
-        .collect();
-    let ends: FxHashMap<DefId, DefId> = (cycle_defs(&p.types, &members).into_iter())
+    // Only a type with a type parameter grows (`cycle_defs`): few of all the program's.
+    let grows = |t: TyId| p.types.may_mention(t, Mentions::PARAM);
+    let ends: FxHashMap<DefId, DefId> = (cycle_defs(&p.types, &members_of(p, grows)).into_iter())
         .map(|(d, _)| (d, d))
         .collect();
     if ends.is_empty() {
         return FxHashSet::default();
     }
-    reaching(&p.types, &members, ends).into_keys().collect()
+    let all = members_of(p, |_| true);
+    reaching(&p.types, &all, ends).into_keys().collect()
+}
+
+/// The member types of `p`'s definitions that `of` takes, of those that have one.
+fn members_of(p: &Program, of: impl Fn(TyId) -> bool) -> Vec<(DefId, Vec<TyId>)> {
+    let mut out = vec![];
+    for (i, d) in p.defs.iter().enumerate() {
+        let tys: Vec<TyId> = match d {
+            Def::Adt(a) => (a.fields.iter().map(|f| f.ty))
+                .chain(a.base)
+                .filter(|&t| of(t))
+                .collect(),
+            Def::Enum(e) => (e.variants.iter())
+                .flat_map(|v| v.payload.iter().copied())
+                .filter(|&t| of(t))
+                .collect(),
+            Def::Interface(i) => i.fields.iter().map(|f| f.ty).filter(|&t| of(t)).collect(),
+            _ => continue,
+        };
+        if !tys.is_empty() {
+            out.push((DefId(i as u32), tys));
+        }
+    }
+    out
 }
 
 /// Does `t` mention one of `defs`?
