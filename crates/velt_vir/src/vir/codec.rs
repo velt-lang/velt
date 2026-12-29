@@ -44,6 +44,31 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
     (!r.failed && r.bytes.is_empty()).then_some(program)
 }
 
+/// `f`'s locals, blocks and places ([`Function::pack`]).
+pub(super) fn encode_body(f: &Function) -> Packed {
+    let mut w = Writer {
+        out: Vec::with_capacity(FUNCTION),
+        last: None,
+    };
+    f.locals.enc(&mut w);
+    f.blocks.enc(&mut w);
+    f.locs.enc(&mut w);
+    Packed::of(&w.out)
+}
+
+/// What [`encode_body`] wrote.
+pub(super) fn decode_body(packed: &Packed) -> Option<Body> {
+    let mut r = Reader {
+        bytes: packed.bytes(),
+        last: None,
+        failed: false,
+    };
+    let body = (Codec::dec(&mut r), Codec::dec(&mut r), Codec::dec(&mut r));
+    (!r.failed && r.bytes.is_empty()).then_some(body)
+}
+
+type Body = (Vec<LocalDecl>, Vec<BasicBlock>, Vec<Vec<Option<SrcLoc>>>);
+
 struct Writer {
     out: Vec<u8>,
     last: Option<SrcLoc>,
@@ -454,10 +479,28 @@ structs! {
     DebugTy { key, name, kind }
     DebugField { name, index, ty }
     DebugVariant { name, view, fields }
-    Function {
-        symbol, params, ret, locals, blocks, linkage, locs, param_attrs, is_poll, target, baseline,
-        cold, rare, keeps_registers, inline, inline_calls, stops_unwind, called_by_name, c_abi
-    }
+}
+
+/// (One whose body is put away is written as the one it is.)
+macro_rules! function {
+    ($($f:ident),*) => {
+        impl Codec for Function {
+            fn enc(&self, w: &mut Writer) {
+                let whole = self.whole();
+                let Function { $($f,)* packed: _ } = &*whole;
+                $($f.enc(w);)*
+            }
+            fn dec(r: &mut Reader) -> Self {
+                $(let $f = Codec::dec(r);)*
+                Function { $($f,)* packed: Packed::default() }
+            }
+        }
+    };
+}
+
+function! {
+    symbol, params, ret, locals, blocks, linkage, locs, param_attrs, is_poll, target, baseline,
+    cold, rare, keeps_registers, inline, inline_calls, stops_unwind, called_by_name, c_abi
 }
 
 impl Codec for StaticData {
