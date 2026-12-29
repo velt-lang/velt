@@ -16,6 +16,7 @@ use velt_loader as loader;
 
 pub(crate) mod all_std;
 pub(crate) mod c_sources;
+mod checks;
 mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
@@ -69,6 +70,7 @@ pub(crate) use std_cache::{
 };
 mod timings;
 
+pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
@@ -151,7 +153,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
+    pub std_file_list: all_std::StdList,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -673,77 +675,6 @@ pub fn compile_for_jit_noted(
         program
     });
     (program, seen)
-}
-
-/// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end
-/// reports, no lowering, codegen or link. The root need not define `main` (a library module).
-pub fn check(sess: &mut Session, opts: &BuildOptions) -> Result<(), BuildError> {
-    check_with(sess, opts, &CheckScope::default())
-}
-
-/// [`check`] of `opts.input` and `scope`'s extra roots in one front-end run (`velt check` in a
-/// package), with `main` required of the root when `scope` says so.
-pub fn check_with(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(), BuildError> {
-    let _at_work = crate::build_cache::at_work();
-    on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
-}
-
-/// [`check_with`], with what the check looked at, as a stamped build notes it, and separately the
-/// project files (manifests, lockfile, workspace) it noted: for `velt check`, which keeps its answer
-/// until something of that changes, but not when a project file changed near the run's start
-/// (`commands/check_kept.rs`).
-pub fn check_noted(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> (Result<(), BuildError>, vpm::probe::Seen, vpm::probe::Seen) {
-    let mut seen = vpm::probe::Seen::default();
-    let mut project = vpm::probe::Seen::default();
-    let checked = on_pipeline_thread(sess, |sess| {
-        let (checked, noted) = vpm::probe::record(|| {
-            // The project files on their own, then folded back in so the stamp still has them.
-            let (_, noted) = vpm::probe::record(|| stamp::note_project(opts));
-            vpm::probe::merge(noted.clone());
-            project = noted;
-            recover::check_recovering(sess, opts, scope)
-        });
-        seen = noted;
-        checked
-    });
-    (checked, seen, project)
-}
-
-/// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
-/// --perf`, `--fix`): the same diagnostics as [`check_with`]; `Err` when loading failed.
-pub fn check_with_modules(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    let mut scope = scope.whole.as_deref().unwrap_or(scope).clone();
-    scope.modules_read = true;
-    on_pipeline_thread(sess, |sess| {
-        recover::check_recovering_loaded(sess, opts, &scope)
-    })
-}
-
-/// [`check_with`] for a lint of the checked modules (`velt check --ts-compat`): the loaded
-/// modules once the type checker ran, with its outcome (whose errors are in the session).
-/// `Err` when loading or parsing failed, so nothing was type-checked.
-pub fn check_for_lint(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(sess, |sess| {
-        let mut loaded = load_stage(sess, opts, scope)?;
-        let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
-        Ok((loaded, checked))
-    })
 }
 
 /// In a source generator host ([`Session::generator_build`]): an error when the generators reach
