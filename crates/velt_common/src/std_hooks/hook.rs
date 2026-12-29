@@ -119,7 +119,11 @@ macro_rules! hooks {
         }
 
         /// Every hook, in table order.
-        pub const HOOKS: &[Hook] = &[$(Hook {
+        pub const HOOKS: &[Hook] = &HOOK_TABLE;
+
+        // A promoted array can be emitted once per crate, each copy with thousands
+        // of pointers to relocate at startup. Give the slice one backing array.
+        static HOOK_TABLE: [Hook; Index::Count as usize] = [$(Hook {
             name: stringify!($name),
             module_entry: stringify!($module),
             item: $item,
@@ -163,7 +167,7 @@ macro_rules! hooks {
         };
 
         #[allow(non_camel_case_types, dead_code)]
-        enum Index { $($name),* }
+        enum Index { $($name,)* Count }
 
         /// Each hook's index in [`HOOKS`] (a [`HookSet`]'s bit): `hook_index::int_push`.
         #[allow(non_upper_case_globals)]

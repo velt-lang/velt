@@ -257,6 +257,8 @@ pub(crate) struct Gen<'m> {
     /// a std module the check loads on demand, which this context has not loaded so far
     /// (`crate::generating::add_waiting`).
     pub waiting: Vec<(&'m crate::SourceModule, String)>,
+    /// In a check for an editor, which generates nothing: what is demanded.
+    pub asked: Vec<Asked>,
 }
 
 /// What binding the instances to their generated definitions found ([`phase::run`]).
@@ -279,6 +281,17 @@ pub(crate) struct Binding {
     /// The generated modules collected in this context, by path: a check by units' app rounds
     /// start from std's unit, whose generated modules are collected already (`crate::units`).
     pub collected: rustc_hash::FxHashSet<String>,
+}
+
+/// An instance of a generated function a program asks for ([`crate::ide::Analysis::asked_generators`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Asked {
+    /// Its key ([`Request::fingerprint`]): the function's signature and generator, and what the generator
+    /// sees of its types.
+    pub key: String,
+    /// The files that declare the function and the types its generator sees. The code it writes uses
+    /// them, and more of them than the generator saw (a factory's parameters), as it is checked.
+    pub files: Vec<FileId>,
 }
 
 /// A request for the body of one instance of a generated function.

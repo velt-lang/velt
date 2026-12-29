@@ -242,6 +242,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     if cx.rules.over() {
         return;
     }
+    // Its answer reads every function, so it is found before a pass has one out (`DefTable::lend`).
+    if !cx.makes_unit() {
+        names_cause::gives_cause(cx);
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() || cx.rules.over() {
         return;
@@ -266,7 +270,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
-        crate::body::lazy_std::program_walk(cx, module_state::check_locked_access)
+        kept_rules::check_locked_access(cx)
     });
 }
 
@@ -341,8 +345,11 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         }
     });
     timings::pass("ownership::check_exclusive", || {
-        ownership::check_exclusive(cx)
+        kept_rules::check_exclusive(cx)
     });
+    if cx.rules.over() {
+        return None;
+    }
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
@@ -352,7 +359,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::check_changes_after_handover", || {
         ownership::check_changes_after_handover(cx)
     });
-    let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
+    let weak = timings::pass("ownership::check_locked", || kept_rules::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
     });
