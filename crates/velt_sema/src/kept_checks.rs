@@ -22,7 +22,7 @@ use crate::module_state::{called_by_c, says_of_locks, OF_LOCKS, OF_STD};
 use crate::ownership::exclusive::again as exclusive;
 use crate::ownership::reach::{below, outer, Reach};
 use crate::ownership::WeakCrossings;
-use crate::units::codec::content_of;
+use crate::units::codec::{content_of, shape_of};
 
 /// What the kept check answered.
 pub(crate) struct Kept {
@@ -35,6 +35,15 @@ pub(crate) struct Kept {
     /// The functions that run without being named: hooks, generators.
     unnamed: FxHashSet<DefId>,
     exclusive: exclusive::Kept,
+    /// The module's variables, each as numbers for what it holds but for places ([`shape`]).
+    variables: FxHashMap<DefId, (u64, u64)>,
+}
+
+/// Variable `d` but for places: the closures its value makes are functions of their own, whose
+/// length moves what follows them in it.
+fn shape(cx: &Ctx, d: DefId) -> (u64, u64) {
+    let i = d.0 as usize;
+    (shape_of(&cx.defs[i]), shape_of(&cx.info[i]))
 }
 
 /// What the checks read of the program beside its definitions: its types from `types` on, the
@@ -64,6 +73,11 @@ impl Kept {
         let surroundings = surroundings(cx, types);
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
+        let variables = (0..cx.info.len() as u32)
+            .map(DefId)
+            .filter(|d| d.0 >= cx.unit_base && matches!(cx.info[d.0 as usize], DefInfo::Global(_)))
+            .map(|d| (d, shape(cx, d)))
+            .collect();
         let exclusive = exclusive::Kept::of(cx)?;
         Some(Kept {
             before,
@@ -72,6 +86,7 @@ impl Kept {
             reach,
             unnamed,
             exclusive,
+            variables,
         })
     }
 
@@ -83,6 +98,12 @@ impl Kept {
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
         other.sort_unstable();
         other.dedup();
+        // One is what it was where only functions its value makes are other: those are here themselves.
+        other.retain(|d| {
+            self.variables
+                .get(d)
+                .is_none_or(|was| shape(cx, *d) != *was)
+        });
         let is_fn = |d: &DefId| {
             let i = d.0 as usize;
             matches!(

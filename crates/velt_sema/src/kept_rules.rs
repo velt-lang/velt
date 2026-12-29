@@ -37,6 +37,16 @@ pub(crate) fn left() -> Option<String> {
         .map(Cow::into_owned)
 }
 
+/// Before the reason where the modes went by their answers and a check after them didn't.
+pub(crate) const CHECKS: &str = "checks: ";
+
+/// A check after the modes goes over the whole program, though they didn't.
+fn checks_left(why: &str) {
+    LEFT.with_borrow_mut(|left| {
+        left.get_or_insert_with(|| format!("{CHECKS}{why}").into());
+    });
+}
+
 /// What the check at hand is to do with the answers of its passes.
 #[derive(Clone, Default)]
 pub(crate) enum Asked<'m> {
@@ -271,6 +281,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             cx.rules = Asked::ByToo(rules, other.ok());
             if let Err(why) = done {
                 crate::timings::say(|| format!("check_exclusive over the whole program: {why}"));
+                checks_left(&why);
                 return crate::ownership::check_exclusive(cx);
             }
             if let Some(mut twin) = twin {
@@ -312,6 +323,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             // Neither check goes by them.
             if let Asked::ByToo(..) = cx.rules {
                 crate::timings::say(|| format!("the lock checks over the whole program: {why}"));
+                checks_left(why);
                 cx.rules = Asked::Nothing;
             }
             return crate::ownership::check_locked(cx);
@@ -382,7 +394,7 @@ fn checks() -> bool {
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 26] = [
+const UNREAD: [&str; 27] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -395,6 +407,7 @@ const UNREAD: [&str; 26] = [
     "fn_sites",
     "fn_values",
     "generic_fns",
+    "held_borrows_used",
     "hidden_throws",
     "iface_writes",
     "key_orders",

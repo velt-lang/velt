@@ -408,8 +408,28 @@ impl<'m> Kept<'m> {
                     out.insert(self.outer(d));
                 }
             }
+            out.extend(self.unmade(cx, d));
         }
         out
+    }
+
+    /// The closures of the function or variable `d` that no body makes: a wrapper around a callback that
+    /// the check made for one type and then didn't need stays behind, with the places it has.
+    fn unmade(&self, cx: &Ctx, d: DefId) -> Vec<DefId> {
+        let within = match &cx.info[d.0 as usize] {
+            DefInfo::Fn(f) => format!("{}::{{closure#", f.name),
+            DefInfo::Global(g) => format!("{}::{{closure#", g.qual_name),
+            _ => return vec![],
+        };
+        let first = cx.unit_base.min(cx.info.len() as u32);
+        (first..cx.info.len() as u32)
+            .map(DefId)
+            .filter(|c| !self.kept_fns.parents.contains_key(c))
+            .filter(|c| match &cx.info[c.0 as usize] {
+                DefInfo::Fn(f) => f.name.starts_with(&within),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Is `d`, or what it is a closure of, among `of`?
@@ -580,11 +600,14 @@ impl<'m> Again<'_, 'm> {
             if global_closure(cx, d) != held {
                 return Err("a constant holds another function");
             }
+            out.extend(self.kept.unmade(cx, d));
             out.sort_unstable();
             out.dedup();
             return Ok(out);
         }
-        Ok(vec![self.kept.outer(d)])
+        let mut out = vec![self.kept.outer(d)];
+        out.extend(self.kept.unmade(cx, d));
+        Ok(out)
     }
 
     /// `d` is to be visited.
