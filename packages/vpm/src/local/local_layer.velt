@@ -1,0 +1,232 @@
+// vpm (internal): the `package.local.velt` files that hold for a package: the one beside it, the one of
+// its workspace, and those in the folders above.
+
+import {
+  Data,
+  DataKind,
+  FromSource,
+  LOCAL_FILE,
+  LocalFile,
+  MANIFEST_FILE,
+  readLocalFile,
+  withEntry,
+  WORKSPACE_FILE,
+} from "registry-core";
+import { utf8Decode } from "velt/encoding";
+import { readFileBytesSync } from "velt/fs";
+import { platform } from "velt/os";
+import { dirname, join } from "velt/path";
+import { execSync } from "velt/process/child";
+import { isFile } from "../files/kind";
+import { below, parentOf } from "../files/paths";
+import { ManifestRefused } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+
+/**
+ * Which local files an install uses: those it finds, none, the one at this path, or of those it finds
+ * the `held` ones, with which `velt dev` started.
+ */
+export type LocalChoice =
+  | { kind: "auto" }
+  | { kind: "none" }
+  | { kind: "file"; file: string }
+  | { kind: "held"; files: string[] };
+
+export const AUTO_LOCAL: LocalChoice = { kind: "auto" };
+export const NO_LOCAL: LocalChoice = { kind: "none" };
+
+const HELD = "held:";
+
+/** `choice` as the environment and the record have it. */
+export function localChoiceText(choice: LocalChoice): string {
+  switch (choice.kind) {
+    case "file":
+      return choice.file;
+    case "held":
+      return `${HELD}${choice.files.join("\n")}`;
+    default:
+      return choice.kind;
+  }
+}
+
+/** The choice that `localChoiceText` gives `text` for. */
+export function parseLocalChoice(text: string): LocalChoice {
+  if (text == "" || text == "auto") {
+    return AUTO_LOCAL;
+  }
+  if (text == "none") {
+    return NO_LOCAL;
+  }
+  return text.startsWith(HELD)
+    ? {
+      kind: "held",
+      files: text
+        .slice(HELD.length as i64)
+        .split("\n")
+        .filter((f: string): bool => f != ""),
+    }
+    : { kind: "file", file: text };
+}
+
+/** One local file, read. The paths of its `dependencies` are absolute. */
+export type LocalLayer = {
+  path: string;
+  fields: Data;
+  fromSource: FromSource;
+  /** Whether it is the package's own and may say everything, not `dependencies` alone. */
+  own: bool;
+};
+
+/** The local files of a package, the nearest first, and every place where one is looked for. */
+export type LocalLayers = {
+  layers: LocalLayer[];
+  places: string[];
+  /** Those above that are there and not used, in or above a folder every user may write to. */
+  untrusted: { path: string; open: string }[];
+};
+
+function textValue(text: string): Data {
+  return new Data(DataKind.Str, text, false, [], []);
+}
+
+/** The dependencies `list` with the paths to directories, which are relative to `dir`, made absolute. */
+function withAbsolutePaths(list: Data, dir: string): Data {
+  let out = list;
+  for (let i = 0; i < list.keys.length; i++) {
+    const dep = list.items[i];
+    const path = dep.get("path");
+    // Beside `git` or `url` it is a directory in those.
+    if (path != null && dep.get("git") == null && dep.get("url") == null) {
+      const absolute = withEntry(dep, "path", textValue(below(dir, path.str)));
+      out = withEntry(out, list.keys[i], absolute);
+    }
+  }
+  return out;
+}
+
+/**
+ * The first folder from the one above `root` up to `dir` that every user of this machine may write to, as
+ * `/tmp` is, or that can't be looked at; null when there is none: the search for local files ends there. On
+ * Windows a folder's rights aren't looked at.
+ */
+function openFolder(root: string, dir: string): string | null {
+  if (platform() == "win32") {
+    return null;
+  }
+  const folders: string[] = [];
+  for (let at = root; at != dir;) {
+    at = parentOf(at) ?? dir;
+    folders.push(at);
+  }
+  // `ls` has the rights: `drwxrwxrwt`, the last but one of the letters for others.
+  return folders.find((folder: string): bool => {
+    try {
+      const ran = execSync("ls", ["-ldL", "--", folder]);
+      return !ran.ok || ran.stdout.slice(8, 9) != "-";
+    } catch (e) {
+      return true;
+    }
+  }) ??
+    null;
+}
+
+/** Whether git tracks the file `path`. Without git, or outside a repository, it doesn't. */
+function isTracked(path: string): bool {
+  try {
+    const dir = dirname(path);
+    return execSync("git", ["-C", dir, "ls-files", "--error-unmatch", "--", LOCAL_FILE]).ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function layerAt(path: string, own: bool): LocalLayer throws VpmError {
+  let text = "";
+  try {
+    text = utf8Decode(readFileBytesSync(path));
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  let file: LocalFile;
+  try {
+    file = readLocalFile(text, !own);
+  } catch (e) {
+    throw new ManifestRefused(path, (e as Error).message);
+  }
+  let fields = file.fields;
+  for (const list of ["dependencies", "devDependencies"]) {
+    const entries = fields.get(list);
+    if (entries != null) {
+      fields = withEntry(fields, list, withAbsolutePaths(entries, dirname(path)));
+    }
+  }
+  return { path, fields, fromSource: file.fromSource, own };
+}
+
+/** Where a local file for the package in `root` can be: beside it, and in each folder above. */
+export function localPlaces(root: string): string[] {
+  const places: string[] = [];
+  let dir: string | null = root;
+  while (dir != null) {
+    places.push(join(dir, LOCAL_FILE));
+    dir = parentOf(dir);
+  }
+  return places;
+}
+
+/**
+ * The local files of the package in `root` as `choice` says, or of the whole workspace in
+ * `workspaceRoot` when that is `root`. A member's own can't change dependencies, as the members have one
+ * resolution: the workspace's does.
+ */
+export function localLayers(
+  root: string,
+  workspaceRoot: string | null,
+  choice: LocalChoice,
+): LocalLayers throws VpmError {
+  const places = localPlaces(root);
+  if (choice.kind == "none") {
+    return { layers: [], places, untrusted: [] };
+  }
+  if (choice.kind == "file") {
+    if (!isFile(choice.file)) {
+      throw new VpmError(`there is no local file \`${choice.file}\``);
+    }
+    return {
+      layers: [layerAt(choice.file, true)],
+      places: [...places, choice.file],
+      untrusted: [],
+    };
+  }
+  const layers: LocalLayer[] = [];
+  const untrusted: { path: string; open: string }[] = [];
+  for (const path of places) {
+    const dir = dirname(path);
+    const held = choice.kind != "held" || choice.files.includes(path);
+    if (held && isFile(path)) {
+      const open = openFolder(root, dir);
+      if (open != null) {
+        untrusted.push({ path, open });
+        continue;
+      }
+      if (isTracked(path)) {
+        throw new VpmError(
+          `\`${path}\` is tracked by git, and it is for this machine alone: run \`git rm --cached ${LOCAL_FILE}\` there and put the name into .gitignore (what everyone needs is for ${MANIFEST_FILE})`,
+        );
+      }
+      const own = dir == root && isFile(join(dir, MANIFEST_FILE));
+      const layer = layerAt(path, own);
+      const lists = ["dependencies", "devDependencies"].filter(
+        (list: string): bool => layer.fields.get(list) != null,
+      );
+      if (own && workspaceRoot != null && workspaceRoot != root && lists.length > 0) {
+        throw new ManifestRefused(
+          path,
+          `\`${lists[0]}\` of a workspace's member: the members have one resolution, so put it into a ${LOCAL_FILE} beside ${WORKSPACE_FILE}`,
+        );
+      }
+      layers.push(layer);
+    }
+  }
+  return { layers, places, untrusted };
+}

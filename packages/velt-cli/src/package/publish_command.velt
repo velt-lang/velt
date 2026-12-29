@@ -13,6 +13,7 @@ import { join } from "velt/path";
 import {
   addNative,
   below,
+  changedBy,
   Bundles,
   checkPublic,
   findPackageRoot,
@@ -129,6 +130,12 @@ async function checkImports(root: string): Promise<void> throws VpmError {
 
 /** Publishes the package at `root`. */
 async function publishOne(root: string, args: PublishArgs): Promise<void> throws VpmError {
+  const local = changedBy(root);
+  if (local != null) {
+    throw new VpmError(
+      `\`${local}\` is in force here, and what is published must be what was built and tested without it: move it away, build and test, then publish`,
+    );
+  }
   const { nativeOnly } = args;
   const manifest = ownManifestAt(root);
   // Before anything is built for it.

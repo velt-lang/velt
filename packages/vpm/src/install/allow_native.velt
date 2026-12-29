@@ -152,12 +152,13 @@ function chain(direct: string[], packages: ResolvedPackage[], target: string): s
 /**
  * The names of the `packages` (in `dirs`) with native code, each of which the manifest of `root` allows
  * from where it comes. The error names every one it doesn't allow, with the packages that bring it in
- * and the line to add. A package in the root's directory is the root; one only named like it isn't.
+ * and the line to add. `led` are those a local file takes from elsewhere. A package in the root's directory is the root; one only named like it isn't.
  */
 export function checkNative(
   root: RootPackage,
   packages: ResolvedPackage[],
   dirs: Map<string, string>,
+  led: Set<string> = new Set(),
 ): string[] throws VpmError {
   const native: string[] = [];
   const refused: string[] = [];
@@ -205,7 +206,8 @@ export function checkNative(
       missing.push(wanted);
       continue;
     }
-    let allowed = false;
+    // Allowed from a repository, it is from the directory a local file of this machine has in its place.
+    let allowed = led.has(pkg.name);
     for (const entry of entries) {
       try {
         allowed = allows(entry, pkg.source) || allowed;

@@ -1,0 +1,315 @@
+// `package.local.velt`: files beside and above a package whose fields go before its `package.velt`'s on this
+// machine.
+
+import { LOCAL_FILE, WORKSPACE_FILE } from "registry-core";
+import { existsSync, readFileSync, rmSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { removeEnv } from "velt/process";
+import { execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
+import { LINUX } from "../native/_bundles";
+import { NO_LOCAL } from "../../src/local/local_layer";
+import { fails, makePackage, manifest, put } from "../registry/_packages";
+import { Upstream } from "../git/_upstream";
+import { LOCKED, packageOf, PLAIN, World } from "./_world";
+
+/** The app, and beside it the workspace `lib`, whose `ui` 1.1.0 uses its neighbour `low` 1.1.0. */
+class Desk extends World {
+  readonly lib: string;
+
+  constructor() {
+    super();
+    this.lib = join(this.root, "lib");
+    put(
+      this.lib,
+      WORKSPACE_FILE,
+      `export const workspace: Workspace = { members: ["ui", "low"] };\n`,
+    );
+    makePackage("ui", "1.1.0", `dependencies: { low: "workspace" }`, join(this.lib, "ui"));
+    makePackage("low", "1.1.0", "", join(this.lib, "low"));
+  }
+
+  /** The registry has `ui`, `low` 1.0.0 and `kit`, which uses `low`; the app uses `ui`. */
+  static async make(): Promise<Desk> {
+    const d = new Desk();
+    await d.publish("low", "1.0.0");
+    await d.publish("ui", "1.0.0", `dependencies: { low: "1" }`);
+    await d.publish("kit", "1.0.0", `dependencies: { low: "1" }`);
+    d.depends(`ui: "1"`);
+    return d;
+  }
+
+  /** A local file in `dir`, below the root. */
+  file(dir: string, fields: string = ""): string {
+    put(join(this.root, dir), LOCAL_FILE, `export const local: LocalPackage = { ${fields} };\n`);
+    return join(join(this.root, dir), LOCAL_FILE);
+  }
+}
+
+const UI = `dependencies: { ui: { path: "../lib/ui" } }`;
+const NONE: InstallOptions = { ...PLAIN, local: NO_LOCAL };
+
+function rootOf(installed: Installed, name: string): string {
+  return packageOf(installed, name).root;
+}
+
+function names(installed: Installed): string[] {
+  return installed.packages.map((p: GraphPackage): string => p.name);
+}
+
+describe("a package.local.velt beside package.velt", () => {
+  it("takes a package from a folder, with its neighbours, and leaves the lock", async () => {
+    const d = await Desk.make();
+    await d.install();
+    const lock = readFileSync(join(d.app, "velt.lock.json"));
+    const at = d.file("app", `${UI}, build: { cpu: "native" }`);
+    const installed = await d.install();
+    expect(rootOf(installed, "ui")).toBe(join(d.lib, "ui"));
+    expect(rootOf(installed, "low")).toBe(join(d.lib, "low"));
+    expect(installed.lockChanged).toBe(false);
+    expect(readFileSync(join(d.app, "velt.lock.json"))).toBe(lock);
+    expect(installed.local?.files).toEqual([at]);
+    expect(installed.localLine).toBe(
+      "package.local.velt: dependencies.ui, dependencies.low, build.cpu",
+    );
+    expect(installed.local?.manifest ?? "").toContain(`build: { cpu: "native" }`);
+    // What makes the result out of date: the file, the places where one could be, and the other workspace.
+    expect(installed.localPlaces).toContain(at);
+    expect(installed.localPlaces).toContain(join(d.root, LOCAL_FILE));
+    expect(installed.manifests).toContain(join(d.lib, WORKSPACE_FILE));
+
+    // What is committed is as it was.
+    for (const options of [LOCKED, NONE]) {
+      const plain = await d.install(options);
+      expect(rootOf(plain, "ui")).not.toBe(join(d.lib, "ui"));
+      expect(plain.local).toBe(null);
+    }
+    expect((await d.install(LOCKED)).localLine).toBe(
+      "package.local.velt left out: --locked builds what is committed",
+    );
+    expect((await d.install(NONE)).localLine).toBe(null);
+  });
+
+  it("writes no lock where there is none, and may add a package", async () => {
+    const d = await Desk.make();
+    d.depends("");
+    d.file("app", `dependencies: { kit: "1", ui: { path: "../lib/ui" } }`);
+    const installed = await d.install();
+    expect(names(installed)).toEqual(["app", "kit", "low", "ui"]);
+    // One `low`, for the package from the registry too.
+    expect(rootOf(installed, "low")).toBe(join(d.lib, "low"));
+    expect(existsSync(join(d.app, "velt.lock.json"))).toBe(false);
+  });
+
+  it("holds the versions of the lock", async () => {
+    const d = await Desk.make();
+    d.depends(`kit: "1"`);
+    await d.install();
+    await d.publish("low", "1.2.0");
+    await d.publish("more", "1.0.0", `dependencies: { low: "1.2" }`);
+    d.file("app", `dependencies: { more: "1" }`);
+    expect(await d.error()).toContain("`low` would be 1.2.0, and velt.lock.json has 1.0.0");
+    d.file("app", `dependencies: { ui: "1" }`);
+    expect(names(await d.install())).toEqual(["app", "kit", "low", "ui"]);
+  });
+
+  it("is an error when the folder has a version nobody asks for", async () => {
+    const d = await Desk.make();
+    makePackage("low", "2.0.0", "", join(d.lib, "low"));
+    d.file("app", UI);
+    d.depends(`kit: "1", ui: "1"`);
+    const error = await d.error();
+    expect(error).toContain("2.0.0");
+    expect(error).toContain("^1");
+  });
+
+  it("goes before `\"workspace\"`, also outside every workspace", async () => {
+    const d = await Desk.make();
+    d.depends(`ui: "workspace", low: "workspace"`);
+    expect(await d.error()).toContain("is not a member of a workspace");
+    d.file("app", UI);
+    expect(names(await d.install())).toEqual(["app", "low", "ui"]);
+  });
+
+  it("can't say what the package is", async () => {
+    const d = await Desk.make();
+    d.file("app", `name: "x", velt: "1", native: 3`);
+    const error = await d.error();
+    expect(error).toContain(join(d.app, LOCAL_FILE));
+    expect(error).toContain("`name` is package.velt's to say");
+    expect(error).toContain("`velt` is package.velt's to say");
+    expect(error).toContain("`native` must be an object");
+  });
+
+  it("counts for the package that is built alone", async () => {
+    const d = await Desk.make();
+    d.depends(`lib2: { path: "../lib2" }`);
+    makePackage("lib2", "0.1.0", `dependencies: { ui: "1" }`, join(d.root, "lib2"));
+    d.file("lib2", UI);
+    const installed = await d.install();
+    expect(rootOf(installed, "ui")).not.toBe(join(d.lib, "ui"));
+    expect(installed.lockChanged).toBe(true);
+  });
+});
+
+describe("a package.local.velt in a folder above", () => {
+  it("changes what the app or its packages name, and nothing else", async () => {
+    const d = await Desk.make();
+    const at = d.file("", `dependencies: { ui: { path: "lib/ui" }, extra: { path: "extra" } }`);
+    // An app that names only what uses `low`.
+    d.depends(`kit: "1"`);
+    const installed = await d.install();
+    expect(names(installed)).toEqual(["app", "kit", "low"]);
+    expect(rootOf(installed, "low")).toBe(join(d.lib, "low"));
+    expect(installed.localLine).toBe(`${at}: dependencies.low`);
+    // One that names nothing of it is installed as ever.
+    await d.publish("own", "1.0.0");
+    d.depends(`own: "1"`);
+    const other = await d.install();
+    expect(other.local).toBe(null);
+    expect(other.localLine).toBe(null);
+    expect(other.lockChanged).toBe(true);
+  });
+
+  it("isn't used in or above a folder that everybody may write to", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const d = await Desk.make();
+    const at = d.file("", `dependencies: { ui: { path: "lib/ui" } }`);
+    const app = join(d.root, "open/in/app");
+    put(app, "package.velt", manifest("app", "0.1.0", `dependencies: { ui: "1" }`));
+    expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+    const open = join(d.root, "open");
+    execSync("chmod", ["1777", open]);
+    const installed = await install(app, d.loc, PLAIN);
+    expect(rootOf(installed, "ui")).not.toBe(join(d.lib, "ui"));
+    expect(installed.lockChanged).toBe(true);
+    expect(installed.localLine).toBe(
+      `${at} is not used: ${open} is a folder that every user of this machine may write to`,
+    );
+    // The package's own folder counts whatever its rights are.
+    execSync("chmod", ["777", app]);
+    d.file("open/in/app", `dependencies: { ui: { path: "../../../lib/ui" } }`);
+    expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+  });
+
+  it("yields to a nearer one, and has dependencies alone", async () => {
+    const d = await Desk.make();
+    makePackage("ui", "1.5.0", "", join(d.root, "other"));
+    d.file("", `dependencies: { ui: { path: "lib/ui" } }`);
+    d.file("app", `dependencies: { ui: { path: "../other" } }`);
+    expect(rootOf(await d.install(), "ui")).toBe(join(d.root, "other"));
+    d.file("", `allowNative: ["low"], build: { cpu: "native" }`);
+    const error = await d.error();
+    expect(error).toContain("`allowNative` in a package.local.velt above a package");
+    expect(error).toContain("`build` in a package.local.velt above a package");
+  });
+});
+
+describe("an app beside a workspace that has what it takes from the registry", () => {
+  it("is told so by an install, until a local file takes it from there", async () => {
+    const d = await Desk.make();
+    const app = join(d.lib, "apps/x");
+    put(app, "package.velt", manifest("x", "0.1.0", `dependencies: { kit: "1", ui: "1" }`));
+    const hint =
+      "`ui` comes from the registry; this repository has it in ui (a package.local.velt can";
+    const said = (await install(app, d.loc, PLAIN)).notes.filter(
+      (n: string): bool => n.includes("comes from the registry"),
+    );
+    expect(said.length).toBe(2);
+    expect(said.some((n: string): bool => n.startsWith(hint))).toBe(true);
+    d.file("lib/apps", `dependencies: { ui: { path: "../ui" } }`);
+    const led = await install(app, d.loc, PLAIN);
+    expect(rootOf(led, "ui")).toBe(join(d.lib, "ui"));
+    expect(led.notes.some((n: string): bool => n.includes("comes from the registry"))).toBe(false);
+  });
+});
+
+describe("a package.local.velt in a workspace", () => {
+  it("is beside the workspace's file for dependencies, beside a member for the rest", async () => {
+    const d = await Desk.make();
+    const repo = join(d.root, "repo");
+    put(
+      repo,
+      WORKSPACE_FILE,
+      `export const workspace: Workspace = { members: ["a", "b"], dependencies: { ui: "1" } };\n`,
+    );
+    const a = makePackage("a", "0.1.0", `dependencies: { ui: "workspace" }`, join(repo, "a"));
+    makePackage("b", "0.1.0", `dependencies: { ui: "workspace" }`, join(repo, "b"));
+    const at = d.file("repo", UI);
+    d.file("repo/a", `define: { DEV: "true" }`);
+    const installed = await install(a, d.loc, PLAIN);
+    expect(rootOf(installed, "ui")).toBe(join(d.lib, "ui"));
+    expect(installed.localLine).toBe(
+      `package.local.velt: define.DEV; ${at}: dependencies.ui, dependencies.low`,
+    );
+    expect(existsSync(join(repo, "velt.lock.json"))).toBe(false);
+    d.file("repo/a", UI);
+    expect(await fails(() => install(a, d.loc, PLAIN))).toContain(
+      "put it into a package.local.velt beside velt.workspace.velt",
+    );
+  });
+});
+
+describe("native code by the word of a package.local.velt", () => {
+  it("keeps the permission package.velt gives a repository's package", async () => {
+    const d = await Desk.make();
+    const native = `native: { c: { x: { sources: ["native/x.c"], unchecked: true } } }`;
+    const up = new Upstream();
+    up.write("package.velt", manifest("low", "1.0.0", native));
+    up.write("native/x.c", "int x(void) { return 1; }\n");
+    up.commit("one");
+    d.depends(`low: { git: "${up.url}" }`, `allowNative: [{ name: "low", git: "${up.url}" }]`);
+    await d.install();
+    makePackage("low", "1.1.0", native, join(d.lib, "low"));
+    put(join(d.lib, "low"), "native/x.c", "int x(void) { return 1; }\n");
+    d.file("app", `dependencies: { low: { path: "../lib/low" } }`);
+    expect(rootOf(await d.install(), "low")).toBe(join(d.lib, "low"));
+    // Not one that package.velt doesn't name.
+    d.depends(`low: { git: "${up.url}" }`);
+    expect(await d.error()).toContain("package `low` has native code");
+    d.file("app", `dependencies: { low: { path: "../lib/low" } }, allowNative: ["low"]`);
+    await d.install();
+    rmSync(join(d.app, LOCAL_FILE));
+    expect(await d.error()).toContain("package `low` has native code");
+  });
+});
+
+describe("nativeFromSource", () => {
+  it("allows the sources of the packages it names, or all, to be built here", async () => {
+    const d = await Desk.make();
+    removeEnv("VELT_NATIVE_FROM_SOURCE");
+    const up = new Upstream();
+    const native = `native: { c: { x: { sources: ["native/x.c"], unchecked: true } } }`;
+    up.write("package.velt", manifest("low", "1.0.0", native));
+    up.write("native/x.c", "int x(void) { return 1; }\n");
+    up.commit("one");
+    d.depends(`low: { git: "${up.url}" }`, `allowNative: [{ name: "low", git: "${up.url}" }]`);
+    const options: InstallOptions = { ...PLAIN, target: LINUX };
+    d.file("app", `nativeFromSource: ["other"]`);
+    expect(await d.error(options)).toContain("set VELT_NATIVE_FROM_SOURCE=1 to allow it");
+    for (const from of [`["low"]`, "true"]) {
+      d.file("app", `nativeFromSource: ${from}`);
+      const installed = await d.install(options);
+      expect(packageOf(installed, "low").fromSource).not.toBe(null);
+      expect(installed.localLine).toBe("package.local.velt: nativeFromSource");
+    }
+  });
+});
+
+describe("a package.local.velt that git tracks", () => {
+  it("is refused", async () => {
+    const d = await Desk.make();
+    const up = new Upstream();
+    put(up.dir, "package.velt", manifest("app", "0.1.0", `dependencies: { ui: "1" }`));
+    put(up.dir, LOCAL_FILE, `export const local: LocalPackage = { build: { cpu: "native" } };\n`);
+    await install(up.dir, d.loc, PLAIN);
+    up.commit("one");
+    expect(await fails(() => install(up.dir, d.loc, PLAIN))).toContain("is tracked by git");
+    expect((await install(up.dir, d.loc, NONE)).local).toBe(null);
+  });
+});

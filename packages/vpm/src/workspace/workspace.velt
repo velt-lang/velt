@@ -118,19 +118,21 @@ export class Workspace {
   /**
    * `member`'s manifest as resolution and builds use it: each `"workspace"` is the member's directory
    * or what the workspace requires (paths made absolute), and `velt`, `registry` and `registries`
-   * are the workspace's.
+   * are the workspace's. `manifest` is what a local file made of it, or else the member's own.
    */
-  effectiveManifest(member: Member): Manifest throws VpmError {
-    const manifest = member.copyManifest();
+  effectiveManifest(
+    member: Member,
+    manifest: Manifest = member.copyManifest(),
+  ): Manifest throws VpmError {
     manifest.toolchain = this.file.toolchain;
     manifest.registry = this.file.registry;
     manifest.registries = this.file.registries;
-    for (const [name, dep] of member.manifest.dependencies) {
+    for (const [name, dep] of [...manifest.dependencies]) {
       if (isWorkspace(dep)) {
         manifest.dependencies.set(name, this.#required(name));
       }
     }
-    for (const [name, dep] of member.manifest.devDependencies) {
+    for (const [name, dep] of [...manifest.devDependencies]) {
       if (isWorkspace(dep)) {
         manifest.devDependencies.set(name, this.#required(name));
       }

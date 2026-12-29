@@ -59,6 +59,9 @@ pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
+/// File name of a file beside or above a manifest whose fields go before its own on this machine. The
+/// package manager reads and merges it (`packages/vpm/src/local/`).
+pub const LOCAL_FILE: &str = "package.local.velt";
 /// The manifest's former name: still found, to report how to migrate it ([`legacy`]).
 pub const LEGACY_MANIFEST_FILE: &str = "velt.toml";
 /// The manifest's name before sources moved to `.velt` (#2419): renaming it is all a package needs.
