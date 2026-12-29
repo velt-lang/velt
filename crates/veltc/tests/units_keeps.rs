@@ -10,7 +10,7 @@
 mod no_window;
 mod test_dir;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -32,6 +32,35 @@ const ALWAYS: [&str; 9] = [
 /// many of its variables and loops hold nothing (`VELT_STD_KEEPS`), for each function of the name in
 /// order.
 type Keeps = HashMap<String, Vec<(usize, usize, usize)>>;
+
+/// The functions of std whose `catch` takes any error in the unit (velt_sema `throws::open_catches`), as
+/// making it says. Whole it may be a union of the errors found, and reading a field of that takes a share in
+/// each member's branch, where one of an `Error` that lives on is only borrowed: these may keep fewer. That
+/// they keep enough is seen in a run (`units_open_catches`).
+fn any_error(dir: &Path, disk: &Path) -> HashSet<String> {
+    std::fs::write(dir.join("hi.velt"), "console.log(1);\n").unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--emit", "vir", "hi.velt"])
+        .current_dir(dir)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_SAY", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let name = |l: &str| {
+        Some(
+            l.split_once("a catch of any error: `")?
+                .1
+                .trim_end_matches('`')
+                .into(),
+        )
+    };
+    said.lines().filter_map(name).collect()
+}
 
 /// Builds `file` with `VELT_UNITS=<units>`: its [`Keeps`], or what the build reported.
 fn keeps(file: &Path, units: &str, dir: &Path, disk: &Path) -> Result<Keeps, String> {
@@ -66,7 +95,8 @@ fn keeps(file: &Path, units: &str, dir: &Path, disk: &Path) -> Result<Keeps, Str
 
 /// The functions of `unit` that lend more than in `whole`, or keep a value less and don't take it over
 /// instead: a parameter the unit's method owns and an overridden one only borrows is kept by the caller.
-fn lent(whole: &Keeps, unit: &Keeps) -> Vec<String> {
+/// Those `fewer` may keep less.
+fn lent(whole: &Keeps, unit: &Keeps, fewer: &HashSet<String>) -> Vec<String> {
     let mut out = vec![];
     for (name, all) in whole {
         let with = unit.get(name).into_iter().flatten();
@@ -74,7 +104,7 @@ fn lent(whole: &Keeps, unit: &Keeps) -> Vec<String> {
             if more > lent {
                 out.push(format!("{name} lends {more} by the unit, {lent} whole"));
             }
-            if by_unit < kept && over <= taken {
+            if by_unit < kept && over <= taken && !fewer.contains(name) {
                 out.push(format!("{name} keeps {by_unit} by the unit, {kept} whole"));
             }
         }
@@ -87,13 +117,15 @@ fn lent(whole: &Keeps, unit: &Keeps) -> Vec<String> {
 fn compare(files: &[PathBuf], built: usize) {
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("unit");
+    let fewer = any_error(dir.path(), &disk);
+    assert!(!fewer.is_empty(), "the unit was made with none");
     let (next, both, wrong) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(vec![]));
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
     std::thread::scope(|s| {
         for t in 0..threads.min(files.len()) {
             let work = dir.path().join(format!("work{t}"));
             std::fs::create_dir_all(&work).unwrap();
-            let (next, both, wrong, disk) = (&next, &both, &wrong, &disk);
+            let (next, both, wrong, disk, fewer) = (&next, &both, &wrong, &disk, &fewer);
             s.spawn(move || loop {
                 let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) else {
                     return;
@@ -105,7 +137,7 @@ fn compare(files: &[PathBuf], built: usize) {
                 let found = match (whole, unit) {
                     (Ok(whole), Ok(unit)) => {
                         both.fetch_add(1, Ordering::Relaxed);
-                        lent(&whole, &unit)
+                        lent(&whole, &unit, fewer)
                     }
                     (Err(_), Err(_)) => vec![],
                     (Ok(_), Err(e)) => vec![format!("refused by the unit only: {e}")],
@@ -146,11 +178,16 @@ fn std_s_unit_lends_nothing_a_whole_build_keeps() {
 #[test]
 fn a_value_kept_less_is_found() {
     let of = |n| Keeps::from([("std/a::f".to_string(), vec![n])]);
-    assert_eq!(lent(&of((2, 0, 0)), &of((1, 0, 0))).len(), 1);
-    assert_eq!(lent(&of((1, 0, 0)), &of((1, 0, 1))).len(), 1);
-    assert!(lent(&of((1, 0, 1)), &of((2, 0, 0))).is_empty());
+    let none = HashSet::new();
+    assert_eq!(lent(&of((2, 0, 0)), &of((1, 0, 0)), &none).len(), 1);
+    assert_eq!(lent(&of((1, 0, 0)), &of((1, 0, 1)), &none).len(), 1);
+    assert!(lent(&of((1, 0, 1)), &of((2, 0, 0)), &none).is_empty());
     // Taken over from the caller, which keeps it.
-    assert!(lent(&of((1, 0, 0)), &of((0, 1, 0))).is_empty());
+    assert!(lent(&of((1, 0, 0)), &of((0, 1, 0)), &none).is_empty());
+    // One whose `catch` takes any error in the unit: it may keep less, and lends no more all the same.
+    let any = HashSet::from(["std/a::f".to_string()]);
+    assert!(lent(&of((2, 0, 0)), &of((1, 0, 0)), &any).is_empty());
+    assert_eq!(lent(&of((1, 0, 0)), &of((1, 0, 1)), &any).len(), 1);
 }
 
 fn all(dir: &Path, out: &mut Vec<PathBuf>) {
