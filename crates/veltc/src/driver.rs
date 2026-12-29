@@ -56,7 +56,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -229,6 +229,8 @@ pub struct Session {
     pub dev_program: Option<vir::Program>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
+    /// What a call in an earlier version of this process may still pass.
+    pub dev_params: velt_opt::DevParams,
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
     pub dev_changed: Option<Vec<usize>>,
@@ -401,19 +403,6 @@ pub(crate) fn wasm32(opts: &BuildOptions) -> bool {
 /// Front half of the pipeline: source file → verified VIR. Stops after the first stage with errors.
 pub fn compile_to_vir(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, BuildError> {
     compile_to_vir_linking(sess, opts, VirFor::Other)
-}
-
-/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DevStart {
-    /// It isn't one: nothing.
-    #[default]
-    Not,
-    /// The first version of a start: it begins with those the last one left, and leaves its own.
-    First,
-    /// A version of the running program, which begins with those of the version before: it leaves its
-    /// own, as a restart is a start too.
-    Next,
 }
 
 /// Where the VIR [`compile_to_vir_linking`] makes goes.
@@ -636,6 +625,9 @@ fn lower_checked(
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
+        None if sess.dev_start != DevStart::Not && dest == VirFor::Jit => {
+            warm::optimize_kept(sess, &mut program)?
+        }
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
     if let Some(kept) = &mut sess.kept_lowering {
