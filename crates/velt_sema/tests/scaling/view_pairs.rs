@@ -2,7 +2,7 @@
 //! at for a view (`velt_sema` `view_refusal.rs`, #7611): each type meets the objects with the fields it
 //! requires, not every object of the program. With 800 types nine tenths of a check went to the others.
 
-use super::common::programs::load_src;
+use super::common::programs::{load_src, ok_src};
 use super::{assert_linear_counted, check_work};
 
 /// `n` types, each with a class and a literal of its shape held as `any` that become one by `to`.
@@ -57,4 +57,34 @@ fn a_type_that_requires_no_field_of_its_own_meets_those_that_share_one() {
         })
     };
     linear(program);
+}
+
+/// Casts of objects that got a field the type requires at another cast: whether the program may see such
+/// an object again asks what its generic code casts to, a walk over the whole program. It is made a few
+/// times for the check, not once for each type (it was most of a reload in a large app).
+#[test]
+fn casts_that_add_a_field_ask_once_what_generic_code_casts_to() {
+    let _guard = super::serial();
+    let walks = |n: usize| {
+        let mut src = String::from(
+            "function cast<T>(x: unknown): T { return x as T; }\n\
+             type One = { one: number };\n\
+             const o: any = { one: 1, two: 2 };\n\
+             console.log(cast<One>(o).one);\n",
+        );
+        for i in 0..n {
+            src += &format!(
+                "type W{i} = {{ a{i}: string; n: number }};\n\
+                 function add{i}(x: unknown): void {{ (x as {{ a{i}?: string }}).a{i} = 's'; }}\n\
+                 function use{i}(x: unknown): void {{ const w = x as W{i}; w.n = 2; console.log(w.a{i}); }}\n\
+                 const l{i} = {{ n: {i}, z{i}: 1 }}; add{i}(l{i}); use{i}(l{i}); console.log(l{i}.n);\n"
+            );
+        }
+        let before = check_work().generic_cast_walks;
+        ok_src(&src);
+        check_work().generic_cast_walks - before
+    };
+    let (few, many) = (walks(5), walks(40));
+    assert!(few > 0, "nothing asked");
+    assert!(many <= few + 2, "{few} walks for 5 types, {many} for 40");
 }

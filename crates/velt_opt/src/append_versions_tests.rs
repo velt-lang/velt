@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::interp::{Arg, Interp, RecordingHost};
+use crate::invariant_reads::natural_loops;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::vir::{BinOp, FuncId, Local, Operand, Program, Rvalue, Ty};
@@ -617,4 +618,48 @@ fn an_append_after_a_carried_value_is_set_goes_on_from_the_append() {
     for (args, before) in RUNS.iter().zip(before) {
         assert_eq!(run_main(&p, *args), before, "{args:?}");
     }
+}
+
+/// `main` returns by way of a loop with two ways in, left at once.
+fn with_two_entries(p: &mut Program) {
+    use velt_vir::vir::{BasicBlock, BlockId, Const};
+    let f = p.funcs.last_mut().expect("main");
+    let n = f.blocks.len() as u32;
+    let yes = || Operand::Const(Const::Bool(true), Ty::Bool);
+    let branch = |then, els| Terminator::Branch {
+        cond: yes(),
+        then: BlockId(then),
+        els: BlockId(els),
+    };
+    let ret = (f.blocks.iter_mut())
+        .find(|b| matches!(b.term, Terminator::Return(_)))
+        .expect("main returns");
+    let ret = std::mem::replace(&mut ret.term, branch(n, n + 1));
+    for term in [Terminator::Goto(BlockId(n + 1)), branch(n + 2, n), ret] {
+        f.blocks.push(BasicBlock {
+            stmts: vec![],
+            term,
+        });
+        if !f.locs.is_empty() {
+            f.locs.push(vec![None]);
+        }
+    }
+}
+
+#[test]
+fn a_loop_with_two_ways_in_elsewhere_changes_nothing_for_the_others() {
+    let (mut p, head) = program(false);
+    with_two_entries(&mut p);
+    let before: Vec<_> = RUNS.iter().map(|&r| run_main(&p, r)).collect();
+    assert!(optimize(&mut p), "the loop around the append is copied");
+    let f = p.funcs.last().expect("main");
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let (loops, all) = clean_loops(f, &preds, &doms);
+    assert!(!all, "the other loop has two ways in");
+    let lp = (loops.iter().find(|l| l.head == head)).expect("the loop is still one");
+    let calls = |b: usize| matches!(f.blocks[b].term, Terminator::Call { .. });
+    assert!(!(0..f.blocks.len()).any(|b| lp.body[b] && calls(b)));
+    let after: Vec<_> = RUNS.iter().map(|&r| run_main(&p, r)).collect();
+    assert_eq!(before, after);
 }

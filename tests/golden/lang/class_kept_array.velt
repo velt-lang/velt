@@ -1,0 +1,14 @@
+// The class of a value in an array: what is read back has the static members.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+const list: any[] = [o.constructor];
+console.log(list[0].made, list[0].twice([1, 2]));
