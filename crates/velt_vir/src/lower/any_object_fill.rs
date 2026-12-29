@@ -304,7 +304,7 @@ impl FnLower<'_, '_> {
             let vt = lw.cx.ty(pt);
             let val = Place::local(lw.temp(vt));
             let made = lw.new_block();
-            match lw.fills_by_tag(p, pt).filter(|_| wide) {
+            match wide.then(|| lw.fills_by_tag(p, pt)).flatten() {
                 Some(is) => {
                     let (fill, no) = (lw.new_block(), lw.new_block());
                     lw.branch(is, fill, no);

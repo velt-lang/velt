@@ -283,10 +283,10 @@ impl Ctx<'_> {
     }
 
     /// The writes `tests` throw (`Views::tests`), which their bodies were checked without: a function that
-    /// has one may throw, as lowering finds.
+    /// has one may throw, as lowering finds. Sorted.
     pub(super) fn take_tests(&mut self, tests: Vec<String>) {
         for (key, at) in &self.object_impls.views.untested {
-            if tests.contains(key) {
+            if tests.binary_search(key).is_ok() {
                 self.throwing_ops.insert(*at);
                 self.hidden_throws.insert(*at);
             }
