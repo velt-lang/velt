@@ -22,7 +22,7 @@ use crate::ownership::validate::place_text;
 
 /// One step from a place to a part of it. `Index` stands for any element, `Elem` for the
 /// element at a known position (one an array pattern binds: `const [a, b] = xs`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Proj {
     Field(u32),
     Index,

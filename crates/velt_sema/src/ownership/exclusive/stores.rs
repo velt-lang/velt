@@ -2,10 +2,9 @@
 //! `q.c.s`, nothing above it): a part of another param read before a call of one stays valid
 //! when the call replaces nothing on the way to it, so it needs no share (`let_borrow.rs`).
 
-use std::hash::BuildHasher;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::again::{put_back, taken, Were};
 use super::uses::Proj;
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
@@ -38,8 +37,8 @@ pub(super) struct Stores {
     pub passed: FxHashSet<DefId>,
     /// The bodies of each generated function (`runs_code::generated_bodies`), whose own is empty.
     pub generated: FxHashMap<DefId, Vec<DefId>>,
-    /// What each body says by itself, all the above is made of, as one number (`super::again`).
-    pub said: FxHashMap<DefId, u64>,
+    /// The functions of std's unit that are the program's ([`std_walked`]).
+    pub std_walked: Vec<usize>,
     /// A question went to all function values of the program, or all its hooks, and not to those a body
     /// names (`super::again`).
     pub looked_around: std::cell::Cell<bool>,
@@ -113,102 +112,174 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         values: cx.fn_values.iter().map(|v| v.0).collect(),
         passed: FxHashSet::default(),
         generated: super::runs_code::generated_bodies(cx),
-        said: FxHashMap::default(),
+        std_walked: vec![],
         looked_around: Default::default(),
     };
-    let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
-    // What each body tells `runs_code.rs`, found by the same walk.
-    let mut runs: Vec<(DefId, Runs)> = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`): no other std
     // function is called, and one not here may replace anything.
     crate::body::lazy_std::prepare_walk(cx);
-    for i in 0..cx.defs.len() {
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
-            continue;
-        }
-        let Some(f) = cx.defs.lend(DefId(i as u32)) else {
-            continue;
-        };
-        let scanned = says(cx, &stores, (DefId(i as u32), &f));
-        cx.defs.give(DefId(i as u32), f);
-        stores
-            .said
-            .insert(DefId(i as u32), said(cx, DefId(i as u32), &scanned));
-        let (found, r, closures) = scanned;
-        runs.push((DefId(i as u32), r));
-        (stores.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
-        if cx.fn_info(DefId(i as u32)).kind == FnKind::Closure {
-            stores.values.push(DefId(i as u32));
-        }
-        if let Some((own, cs)) = found {
-            stores.of.insert(DefId(i as u32), own);
-            calls.insert(DefId(i as u32), cs);
-        }
-    }
-    // What a function replaces through a call: what the callee replaces below each argument.
-    // A function calling one that may replace anything may too. A function is looked at again
-    // only when one it calls changed, so a chain of 150,000 calls takes one pass, not one per
-    // link.
-    let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for (d, cs) in &calls {
-        for c in cs {
-            for callee in &c.callees {
-                callers.entry(*callee).or_default().push(*d);
+    stores.std_walked = std_walked(cx);
+    let all: Vec<DefId> = (0..cx.defs.len() as u32)
+        .map(DefId)
+        .filter(|d| crate::body::lazy_std::walks(cx, *d))
+        .collect();
+    (cx.runs_code, cx.reaches_writes) = Default::default();
+    stores.solve(cx, &all);
+    stores
+}
+
+/// The functions of std's unit that are the program's, once `lazy_std::prepare_walk` has found them.
+pub(super) fn std_walked(cx: &Ctx) -> Vec<usize> {
+    crate::body::lazy_std::walked(cx, cx.unit_base as usize)
+}
+
+impl Stores {
+    /// The answers of the functions `of`, of which none is here, by those of all others, which are and
+    /// call none of `of`: all of the program's, or those that reach an edit (`super::again`).
+    pub(super) fn solve(&mut self, cx: &mut Ctx, of: &[DefId]) {
+        let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
+        // What each body tells `runs_code.rs`, found by the same walk.
+        let mut runs: Vec<(DefId, Runs)> = vec![];
+        for &d in of {
+            let Some(f) = cx.defs.lend(d) else {
+                continue;
+            };
+            let (found, r, closures) = says(cx, self, (d, &f));
+            cx.defs.give(d, f);
+            runs.push((d, r));
+            (self.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
+            if cx.fn_info(d).kind == FnKind::Closure {
+                self.values.push(d);
+            }
+            if let Some((own, cs)) = found {
+                self.of.insert(d, own);
+                calls.insert(d, cs);
             }
         }
+        self.solve_paths(&calls);
+        let is_of: FxHashSet<DefId> = of.iter().copied().collect();
+        let generated: Vec<(DefId, &Vec<DefId>)> = (self.generated.iter())
+            .filter(|(g, _)| is_of.contains(g))
+            .map(|(g, bodies)| (*g, bodies))
+            .collect();
+        super::runs_code::runs_code(cx, &runs, &generated);
+        self.runs.extend(runs);
+        self.values.sort_unstable();
+        self.values.dedup();
+        for (g, bodies) in generated {
+            let (runs, callees) = (false, bodies.clone());
+            self.runs.insert(g, Runs { runs, callees });
+        }
     }
-    let mut work: Vec<DefId> = calls.keys().copied().collect();
-    // In one order, however the map came to be: where paths are cut short (`add`), it could show.
-    work.sort_unstable();
-    let mut queued: FxHashSet<DefId> = work.iter().copied().collect();
-    while let Some(d) = work.pop() {
-        queued.remove(&d);
-        let Some(mut paths) = stores.of.get(&d).cloned() else {
-            continue;
-        };
-        let mut known = true;
-        let mut changed = false;
-        'calls: for c in &calls[&d] {
-            for callee in &c.callees {
-                let Some(below) = stores.of.get(callee) else {
-                    known = false;
-                    break 'calls;
-                };
-                for at in &c.at {
-                    for p in below {
-                        let mut whole = at.clone().unwrap_or_default();
-                        if at.is_some() {
-                            whole.extend(p);
-                        }
-                        changed |= add(&mut paths, whole);
-                    }
+
+    /// What a function replaces through a call: what the callee replaces below each argument.
+    /// A function calling one that may replace anything may too. A function is looked at again
+    /// only when one it calls changed, so a chain of 150,000 calls takes one pass, not one per
+    /// link.
+    fn solve_paths(&mut self, calls: &FxHashMap<DefId, Vec<Call>>) {
+        let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+        for (d, cs) in calls {
+            for c in cs {
+                for callee in &c.callees {
+                    callers.entry(*callee).or_default().push(*d);
                 }
             }
         }
-        match known {
-            true if !changed => continue,
-            true => {
-                stores.of.insert(d, paths);
+        let mut work: Vec<DefId> = calls.keys().copied().collect();
+        // In one order, however the map came to be: where paths are cut short (`add`), it could show.
+        work.sort_unstable();
+        let mut queued: FxHashSet<DefId> = work.iter().copied().collect();
+        while let Some(d) = work.pop() {
+            queued.remove(&d);
+            let Some(mut paths) = self.of.get(&d).cloned() else {
+                continue;
+            };
+            let mut known = true;
+            let mut changed = false;
+            'calls: for c in &calls[&d] {
+                for callee in &c.callees {
+                    let Some(below) = self.of.get(callee) else {
+                        known = false;
+                        break 'calls;
+                    };
+                    for at in &c.at {
+                        for p in below {
+                            let mut whole = at.clone().unwrap_or_default();
+                            if at.is_some() {
+                                whole.extend(p);
+                            }
+                            changed |= add(&mut paths, whole);
+                        }
+                    }
+                }
             }
-            false => {
-                stores.of.remove(&d);
+            match known {
+                true if !changed => continue,
+                true => {
+                    self.of.insert(d, paths);
+                }
+                false => {
+                    self.of.remove(&d);
+                }
             }
-        }
-        for u in callers.get(&d).into_iter().flatten() {
-            if queued.insert(*u) {
-                work.push(*u);
+            for u in callers.get(&d).into_iter().flatten() {
+                if queued.insert(*u) {
+                    work.push(*u);
+                }
             }
         }
     }
-    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, &runs, &stores.generated);
-    stores.runs = runs.into_iter().collect();
-    stores.values.sort_unstable();
-    stores.values.dedup();
-    for (g, bodies) in &stores.generated {
-        let (runs, callees) = (false, bodies.clone());
-        stores.runs.insert(*g, Runs { runs, callees });
+
+    /// Takes out what is here of the functions `of`, but for which are used as values by name.
+    pub(super) fn take(&mut self, cx: &Ctx, of: &FxHashSet<DefId>) -> Taken {
+        let passed = |d: &DefId| (*d, self.passed.contains(d));
+        let taken = Taken {
+            passed: of.iter().map(passed).collect(),
+            of: taken(&mut self.of, of),
+            runs: taken(&mut self.runs, of),
+            values: self.values.clone(),
+        };
+        self.passed.retain(|d| !of.contains(d));
+        self.values.retain(|d| !of.contains(d));
+        let named = cx.fn_values.iter().map(|v| v.0);
+        self.values.extend(named.filter(|d| of.contains(d)));
+        taken
     }
-    stores
+
+    /// Puts `was` back, for what is here now of the functions it is of.
+    pub(super) fn put_back(&mut self, was: Taken) {
+        put_back(&mut self.of, was.of);
+        put_back(&mut self.runs, was.runs);
+        self.values = was.values;
+        for (d, passed) in was.passed {
+            match passed {
+                true => self.passed.insert(d),
+                false => self.passed.remove(&d),
+            };
+        }
+    }
+
+    /// The same answers, in whatever order a function's paths are.
+    pub(super) fn same(&self, o: &Stores) -> bool {
+        let sorted = |s: &Stores| {
+            let mut all: Vec<(DefId, Vec<Path>)> =
+                (s.of.iter()).map(|(d, p)| (*d, p.clone())).collect();
+            all.iter_mut().for_each(|(_, p)| p.sort_unstable());
+            all.sort_unstable();
+            all
+        };
+        (&self.values, &self.passed, &self.generated, &self.virtuals)
+            == (&o.values, &o.passed, &o.generated, &o.virtuals)
+            && sorted(self) == sorted(o)
+    }
+}
+
+/// Of [`Stores`], what it said of some functions.
+pub(super) struct Taken {
+    of: Were<Vec<Path>>,
+    runs: Were<Runs>,
+    values: Vec<DefId>,
+    passed: Vec<(DefId, bool)>,
 }
 
 /// What the body of `d` says by itself: what it replaces and its calls, what it runs, the closures it
@@ -222,31 +293,9 @@ fn says(cx: &mut Ctx, stores: &Stores, (d, f): (DefId, &FnDef)) -> (Own, Runs, V
     (found, runs, closures)
 }
 
-/// That, with what else of `d` the answers for the program are made of, as one number.
-fn said(cx: &Ctx, d: DefId, (own, runs, closures): &(Own, Runs, Vec<DefId>)) -> u64 {
-    let passed = closures.iter().map(|c| (*c, cx.fn_info(*c).escaping));
-    let closure = cx.fn_info(d).kind == FnKind::Closure;
-    let writes = super::runs_code::writes_borrowed(cx, d);
-    let all = (own, runs, passed.collect::<Vec<_>>(), closure, writes);
-    rustc_hash::FxBuildHasher.hash_one(&all)
-}
-
-/// Does the body of each of `of` say what it said when `stores` was made?
-pub(super) fn say_the_same(cx: &mut Ctx, stores: &Stores, of: &[DefId]) -> bool {
-    of.iter().all(|&d| {
-        let Some(f) = cx.defs.lend(d) else {
-            return !stores.said.contains_key(&d);
-        };
-        let scanned = says(cx, stores, (d, &f));
-        cx.defs.give(d, f);
-        stores.said.get(&d) == Some(&said(cx, d, &scanned))
-    })
-}
-
 /// What a body says about running code not known where it is called (`runs_code.rs`): it does
 /// itself (`runs`), or through one of `callees` (the functions it calls, constructs, or makes a
 /// value of, which what it gives them to may call).
-#[derive(Hash)]
 pub(super) struct Runs {
     pub runs: bool,
     pub callees: Vec<DefId>,
@@ -254,7 +303,6 @@ pub(super) struct Runs {
 
 /// A call in a body: the functions it may run, and where its arguments (and a called closure's
 /// captures) are below the caller's params (`None`: somewhere unknown).
-#[derive(Hash)]
 struct Call {
     callees: Vec<DefId>,
     at: Vec<Option<Path>>,

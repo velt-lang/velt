@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::stores::{primitive, Runs, Stores};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Def, DefId, PassMode, TyId, TyKind};
+use crate::hir::{Def, DefId, FnDef, PassMode, TyId, TyKind};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
 /// method of the program on it: a class, one of its base classes or one of its subclasses with
@@ -71,11 +71,6 @@ pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
     let has = |d: DefId| crate::body::lazy_std::walks(cx, d);
     let (types, ifaces) = all_borrowed_writes(cx, has);
     written_from(cx, has, types, ifaces)
-}
-
-/// Does function `d` change what it only borrows ([`borrowed_writes`])?
-pub(super) fn writes_borrowed(cx: &Ctx, d: DefId) -> bool {
-    !borrowed_writes(cx, d).is_empty()
 }
 
 /// The part of [`code_written`] that no mode shows: what functions change while they only borrow
@@ -387,20 +382,8 @@ fn fn_value_writes(
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
             None => continue,
         };
-        // Written: marked `mutable` when its function was demoted for being a value, or still
-        // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
-        let locals = &f.body.locals;
-        let modes = &cx.fn_info(d).params;
-        let first = f.params.len().saturating_sub(modes.len());
-        let written: Vec<TyId> = (f.params.iter().enumerate())
-            .filter(|(k, p)| {
-                locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
-                    || (k.checked_sub(first).and_then(|k| modes.get(k)))
-                        .is_some_and(|m| m.mode == PassMode::BorrowMut)
-            })
-            .map(|(_, p)| p.ty)
-            .chain(f.self_ty.filter(|_| writes_this(d)))
-            .collect();
+        let mut written = params_written(cx, d, f);
+        written.extend(f.self_ty.filter(|_| writes_this(d)));
         if written.is_empty() || !keep(d) {
             continue;
         }
@@ -410,6 +393,23 @@ fn fn_value_writes(
         }
     }
     (out, ifaces)
+}
+
+/// The types of the params the function value `d` writes: marked `mutable` when its function was
+/// demoted for being a value, or still `BorrowMut` (a generic function's value goes through a
+/// wrapper, which keeps it).
+pub(super) fn params_written(cx: &Ctx, d: DefId, f: &FnDef) -> Vec<TyId> {
+    let locals = &f.body.locals;
+    let modes = &cx.fn_info(d).params;
+    let first = f.params.len().saturating_sub(modes.len());
+    (f.params.iter().enumerate())
+        .filter(|(k, p)| {
+            locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
+                || (k.checked_sub(first).and_then(|k| modes.get(k)))
+                    .is_some_and(|m| m.mode == PassMode::BorrowMut)
+        })
+        .map(|(_, p)| p.ty)
+        .collect()
 }
 
 /// The types function values write, each with its instance's type arguments, and the interfaces
@@ -517,29 +517,24 @@ pub(super) fn generated_bodies(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
     out
 }
 
-/// Every function that may run code not known where it is called, from what each walked body
-/// says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies); and every
-/// one that may run that or a function that changes what it only borrows ([`borrowed_writes`]),
-/// for lowering (`Ctx::reaches_writes`).
-pub(super) fn runs_code(
-    cx: &Ctx,
-    found: &[(DefId, Runs)],
-    generated: &FxHashMap<DefId, Vec<DefId>>,
-) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
-    let mut runs: FxHashSet<DefId> = FxHashSet::default();
+/// Adds to `Ctx::runs_code` every function that may run code not known where it is called, from what
+/// each walked body says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies);
+/// and to `Ctx::reaches_writes`, for lowering, every one that may run that or a function that changes
+/// what it only borrows ([`borrowed_writes`]). What the two hold of functions that are not among
+/// `found` stands: they call none of those.
+pub(super) fn runs_code(cx: &mut Ctx, found: &[(DefId, Runs)], generated: &[(DefId, &Vec<DefId>)]) {
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    let mut writers: Vec<DefId> = vec![];
+    let (mut run, mut reach): (Vec<DefId>, Vec<DefId>) = (vec![], vec![]);
     // In a check by units, a function of std's past `lazy_std::walks` may run anything, as one
     // not known (`Stores::runs_code_fn`).
-    let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
+    let runs = |c: &DefId| cx.runs_code.contains(c) || !crate::body::lazy_std::walks(cx, *c);
     for (d, r) in found {
-        if !borrowed_writes(cx, *d).is_empty() {
-            writers.push(*d);
+        let reaches = |c: &DefId| cx.reaches_writes.contains(c);
+        if r.callees.iter().any(reaches) || !borrowed_writes(cx, *d).is_empty() {
+            reach.push(*d);
         }
-        match r.runs || r.callees.iter().any(unknown) {
-            true => {
-                runs.insert(*d);
-            }
+        match r.runs || r.callees.iter().any(runs) {
+            true => run.push(*d),
             false => {
                 for &c in &r.callees {
                     callers.entry(c).or_default().push(*d);
@@ -551,27 +546,44 @@ pub(super) fn runs_code(
     let spread = |callers: &FxHashMap<DefId, Vec<DefId>>,
                   set: &mut FxHashSet<DefId>,
                   mut work: Vec<DefId>| {
+        let mut added = work.clone();
+        set.extend(work.iter().copied());
         while let Some(d) = work.pop() {
             for u in callers.get(&d).into_iter().flatten() {
                 if set.insert(*u) {
                     work.push(*u);
+                    added.push(*u);
                 }
             }
         }
+        added
     };
-    let found = runs.iter().copied().collect();
-    spread(&callers, &mut runs, found);
+    reach.extend(spread(&callers, &mut cx.runs_code, run));
     // A generated function (`JSON.stringify`'s writer) runs the body generated for each of its
     // instances, which calls a `toJSON` of the program (#5472). For lowering only: the checks see
     // such a call as they did.
     for (g, bodies) in generated {
-        for b in bodies {
+        if bodies.iter().any(|b| cx.reaches_writes.contains(b)) {
+            reach.push(*g);
+        }
+        for b in *bodies {
             callers.entry(*b).or_default().push(*g);
         }
     }
-    let mut reaches = runs.clone();
-    writers.extend(runs.iter().copied());
-    reaches.extend(writers.iter().copied());
-    spread(&callers, &mut reaches, writers);
-    (runs, reaches)
+    spread(&callers, &mut cx.reaches_writes, reach);
 }
+
+/// What function `d` adds to [`borrowed_code_written`], where it does.
+pub(super) fn adds_written(cx: &Ctx, d: DefId) -> Option<Added> {
+    let written = borrowed_writes(cx, d);
+    if written.is_empty() || !cx.reaches_writes.contains(&d) {
+        return None;
+    }
+    let (mut types, mut ifaces) = (vec![], vec![]);
+    param_bounds(cx, d, &written, &[], &mut types, &mut ifaces);
+    types.extend(written.into_iter().map(|t| (t, vec![])));
+    Some((types, ifaces))
+}
+
+/// The types that a function writes, with their arguments, and the interfaces bounding them.
+pub(super) type Added = FnValueWrites;

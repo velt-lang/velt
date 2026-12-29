@@ -65,6 +65,7 @@ mod overlap;
 mod pattern_borrow;
 mod reads;
 mod reentrant;
+mod run_again;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
