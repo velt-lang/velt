@@ -13,7 +13,7 @@ export const pkg: Package = {
   jsx: { importSource: "sigx" },
   native: { targets: ["x86_64-unknown-linux-gnu"], c: { x: { sources: ["native/x.c"], unchecked: true, threads: 2 } } },
   nativeThreads: { x: 3 },
-  build: { cpu: "x86-64-v3" },
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },
 };
 "#;
 
@@ -55,6 +55,43 @@ fn build_cpu_must_be_a_cpu_name() {
     let err = parse("{ cpu: \"Zen 4\" }").unwrap_err();
     assert!(err.contains("is not a CPU name"), "{err}");
     assert!(parse("{ arch: \"x\" }").is_err());
+}
+
+#[test]
+fn build_wasm_threads_is_a_boolean() {
+    let text = |build: &str| {
+        format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", build: {build} }};"
+        )
+    };
+    for (build, on) in [
+        ("{ wasm: { threads: true } }", true),
+        ("{ cpu: \"znver4\", wasm: { threads: false } }", false),
+        ("{ wasm: {} }", false),
+        ("{}", false),
+    ] {
+        let m = Manifest::parse(&text(build)).unwrap();
+        assert_eq!(m.wasm_threads(), on, "{build}");
+        assert_eq!(Manifest::parse(&m.to_velt()).unwrap(), m, "{build}");
+    }
+    for (build, says) in [
+        (
+            "{ wasm: { threads: 4 } }",
+            "`build.wasm.threads` must be a boolean, not a number",
+        ),
+        (
+            "{ wasm: { threads: \"true\" } }",
+            "`build.wasm.threads` must be a boolean, not a string",
+        ),
+        (
+            "{ wasm: true }",
+            "`build.wasm` must be an object, not a boolean",
+        ),
+        ("{ wasm: { thread: true } }", "`thread`"),
+    ] {
+        let e = Manifest::parse(&text(build)).unwrap_err();
+        assert!(e.contains(says), "{build}: {e}");
+    }
 }
 
 #[test]
@@ -288,6 +325,7 @@ fn std_package_types_match_the_schema() {
         ("CLibrary", schema::C_LIBRARY),
         ("CPlatform", schema::C_PLATFORM),
         ("Build", schema::BUILD),
+        ("Wasm", schema::WASM),
         ("Lint", schema::LINT),
         ("Workspace", schema::WORKSPACE),
     ] {
