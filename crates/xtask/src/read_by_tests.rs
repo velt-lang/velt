@@ -18,6 +18,8 @@ pub(crate) const READ_BY_TESTS: &[(&str, &[&str], &[&str])] = &[
     ("tests/tscompat-oracle/", &["velt_tscompat"], &["ts_compat"]),
     // The pinned Miniflare and workerd that `workerd` runs its Workers under.
     ("tests/workerd/", &[], &["workerd"]),
+    // The pinned Playwright, whose browsers only the nightly has (`wasm-browsers`).
+    ("tests/browsers/", &[], &[]),
     // The standard library's `velt test` suites (`std_tests`; std and the compiler run it too:
     // they select every `veltc` test).
     ("tests/std/", &[], &["std_tests"]),

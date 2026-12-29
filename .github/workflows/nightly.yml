@@ -6,7 +6,8 @@
 # (bench/compile/stress.sh, stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
-# WebAssembly goldens on Windows and macOS, every golden built from std's unit on disk
+# WebAssembly goldens on Windows and macOS, its programs of several threads in Firefox and WebKit
+# (`wasm-browsers`), every golden built from std's unit on disk
 # (`golden-units-every`, #2943, in shards; on macOS and Windows on Saturdays), and in `golden-units`
 # the goldens of overrides and classes with `VELT_UNITS=1` and every
 # golden twice as an installed velt builds it, on a warm build cache; one issue per
@@ -33,7 +34,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, asked, ct, db]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, browsers, flake, cache, headers, units, asked, ct, db]
         default: all
       stress_minutes:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
@@ -477,6 +478,47 @@ jobs:
       goldens: false
       wasm_shards: ${{ toJSON(fromJSON(needs.wasm-plan.outputs.wasm_shards)[matrix.os]) }}
       fail-fast: false
+
+  # The programs of several threads in Firefox and in WebKit, Safari's engine, as Playwright builds
+  # them (pinned in tests/browsers); Chrome runs them in the queue's first WebAssembly shard. A
+  # browser that can't be downloaded is tried again, then named in a warning and left out: that says
+  # nothing about Velt. What runs and fails is red.
+  wasm-browsers:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'browsers')
+    name: wasm-browsers (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: firefox, os: ubuntu-latest }
+          - { browser: webkit, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # node, and LLVM's opt/llc and the WebAssembly target with the toolchain.
+      - uses: ./.github/actions/setup
+      - name: the pinned browser
+        id: browser
+        working-directory: tests/browsers
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          for try in 1 2 3; do
+            if npm ci --ignore-scripts --no-audit --no-fund &&
+              npx playwright install --with-deps "$BROWSER"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "note: attempt $try at $BROWSER failed" >&2
+            sleep 30
+          done
+          echo "::warning title=wasm-browsers::$BROWSER could not be downloaded: its programs of several threads did not run"
+      - name: programs of several threads in the browser
+        if: steps.browser.outputs.ready == 'true'
+        env:
+          VELT_BROWSER: ${{ matrix.browser }}
+        run: cargo test -p veltc --test wasm_goldens threads_in_a_browser -- --nocapture
 
   # The lint's claims against a pinned TypeScript (crates/velt_tscompat/tests/oracle.rs): the
   # rule fixtures compile with `tsc` where the lint passes them, and each rule's sample is
