@@ -1,0 +1,26 @@
+#!/bin/bash
+# Vary only the ELF image type on the last rustc invocation.
+set -euo pipefail
+args=()
+output=
+pie=0
+while (( $# )); do
+    case "$1" in
+        -o) output=$2; shift 2 ;;
+        -pie) pie=1; shift ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+test -n "$output" && test "$pie" = 1 || { echo "expected a PIE link with -o"; exit 1; }
+case "$output" in */velt-*) ;; *) echo "not linking velt"; exit 1;; esac
+cc "${args[@]}" -pie -o "$output"
+cc "${args[@]}" -no-pie -o "$ELF_RUN/fixed"
+cp "$output" "$ELF_RUN/pie"
+for x in pie fixed; do
+    readelf -hW "$ELF_RUN/$x" > "$ELF_RUN/$x.header"
+    readelf -rW "$ELF_RUN/$x" > "$ELF_RUN/$x.rels"
+    readelf -dW "$ELF_RUN/$x" > "$ELF_RUN/$x.dynamic"
+done
+grep -q 'Type: *DYN' "$ELF_RUN/pie.header"
+grep -q 'Type: *EXEC' "$ELF_RUN/fixed.header"
+if grep -q 'TEXTREL' "$ELF_RUN/fixed.dynamic"; then echo 'text relocations'; exit 1; fi
