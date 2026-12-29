@@ -332,7 +332,7 @@ pub fn parsed(path: &Path, src: &str) -> Analysis {
 }
 
 /// The file at `path` parsed as a program's load does it.
-fn parse(path: &Path, file: FileId, src: &str) -> (ast::Module, Diagnostics) {
+pub(crate) fn parse(path: &Path, file: FileId, src: &str) -> (ast::Module, Diagnostics) {
     let opts = vpm::sources::parse_options(path);
     let parsed = catch_unwind(|| {
         let parsed = velt_syntax::parse_with(file, src, &opts);

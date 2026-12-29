@@ -97,10 +97,17 @@ pub(super) struct Change<'a> {
 impl<'a> Change<'a> {
     pub(super) fn new(old: &'a str, new: &'a str) -> Change<'a> {
         let (a, b) = (old.bytes(), new.bytes());
-        let begins = a.zip(b).take_while(|(x, y)| x == y).count();
+        let mut begins = a.zip(b).take_while(|(x, y)| x == y).count();
+        // Whole characters: two may begin, or end, with the same bytes.
+        while !old.is_char_boundary(begins) || !new.is_char_boundary(begins) {
+            begins -= 1;
+        }
         let room = old.len().min(new.len()) - begins;
         let (a, b) = (old.bytes().rev(), new.bytes().rev());
-        let same = a.zip(b).take(room).take_while(|(x, y)| x == y).count();
+        let mut same = a.zip(b).take(room).take_while(|(x, y)| x == y).count();
+        while !old.is_char_boundary(old.len() - same) || !new.is_char_boundary(new.len() - same) {
+            same -= 1;
+        }
         let ends = old.len() - same;
         Change {
             old,
@@ -108,6 +115,11 @@ impl<'a> Change<'a> {
             begins,
             ends,
         }
+    }
+
+    /// Where it was in the old text.
+    pub(super) fn of_old(&self) -> (usize, usize) {
+        (self.begins, self.ends)
     }
 
     /// Is the text before `at` untouched?
@@ -189,6 +201,25 @@ mod tests {
             .iter()
             .map(text)
             .collect()
+    }
+
+    /// Both letters of a pair begin with the same byte, or end with it.
+    #[test]
+    fn a_change_is_of_whole_characters() {
+        for (old, new) in [
+            ("aéb", "aèb"),
+            ("aéb", "aĩb"),
+            ("é", "éé"),
+            ("éé", "é"),
+            ("é", ""),
+        ] {
+            let change = Change::new(old, new);
+            let (begins, ends) = change.of_old();
+            let ends_new = new.len() - (old.len() - ends);
+            assert_eq!(old.get(..begins).unwrap(), new.get(..begins).unwrap());
+            assert_eq!(old.get(ends..).unwrap(), new.get(ends_new..).unwrap());
+            assert!(begins <= ends && begins <= ends_new);
+        }
     }
 
     #[test]
