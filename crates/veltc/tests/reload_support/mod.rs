@@ -55,11 +55,16 @@ impl Dev {
 
     /// [`Dev::start`] with extra environment variables.
     pub fn start_with_env(dir: &Path, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Dev::start_of(dir, "main.velt", mode, env)
+    }
+
+    /// `velt dev` with `mode` of `input` in `dir`.
+    pub fn start_of(dir: &Path, input: &str, mode: &[&str], env: &[(&str, &str)]) -> Dev {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.envs(env.iter().copied());
         cmd.arg("dev")
             .args(mode)
-            .arg("main.velt")
+            .arg(input)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
