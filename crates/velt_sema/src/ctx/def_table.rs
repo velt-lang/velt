@@ -108,6 +108,24 @@ unsafe fn clone_to<T: Clone>(from: *const (), to: *mut ()) {
     unsafe { to.cast::<T>().write((*from.cast::<T>()).clone()) };
 }
 
+impl DefTable<crate::defs::DefInfo<'_>> {
+    /// The head of entry `i`, a type's, without decoding the rest of its record or keeping it.
+    pub(crate) fn adt_head(&self, i: usize) -> Option<crate::units::codec::AdtHead> {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
+            let crate::defs::DefInfo::Adt(a) = x else {
+                return None;
+            };
+            return Some(crate::units::codec::AdtHead {
+                qual_name: a.qual_name.clone(),
+                kind: a.kind,
+                generics: a.generics.names.len(),
+            });
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::adt_head(&mut lazy.src.reader(lazy.range(i)))
+    }
+}
+
 impl<T> DefTable<Option<T>> {
     /// Put `x` in entry `i`, frozen or not, without decoding what was there: by units, the stub
     /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a

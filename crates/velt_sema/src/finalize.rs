@@ -91,6 +91,10 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             finish_fn(cx, i);
             continue;
         }
+        if let Some(a) = (i < std_defs).then(|| type_not_loaded(cx, i)).flatten() {
+            cx.defs[i] = Some(Def::Adt(a));
+            continue;
+        }
         let def = match &cx.info[i] {
             DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
             DefInfo::Adt(_) => {
@@ -151,6 +155,53 @@ fn without_values(a: &mut AdtDef) {
     a.vtable.clear();
     (a.ctor, a.dispose) = (None, None);
     (a.to_string, a.to_json, a.inspect) = (None, None, None);
+}
+
+/// The classes lowering makes values of by itself, also where the program doesn't load their module
+/// (velt_vir `class_named`): built with their fields.
+const MADE_BY_LOWERING: [&str; 4] = [
+    velt_common::std_item!(prelude_iter, "Generator"),
+    velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
+    concat!(velt_common::std_module!(lang_proxy), "/array::ArrayMethod"),
+    velt_common::std_hook!(array_method),
+];
+
+/// What stands for definition `i` of std's unit where that is a class of a module the program doesn't
+/// load: [`without_values`], and without its fields, which nothing asks of a type no value has. Its
+/// name, by which it is found, is all that is read of its record: the program names a few of the
+/// hundreds there are, and to build each from its whole record cost more than those it has.
+fn type_not_loaded(cx: &Ctx, i: usize) -> Option<AdtDef> {
+    let of = cx.unit_sums.places.get(i)?;
+    if of.0 != crate::units::kind::ADT || crate::body::lazy_std::exists(cx, DefId(i as u32)) {
+        return None;
+    }
+    let head = cx.info.adt_head(i)?;
+    if head.kind != AdtKind::Class || MADE_BY_LOWERING.contains(&head.qual_name.as_str()) {
+        return None;
+    }
+    Some(AdtDef {
+        name: head.qual_name,
+        kind: head.kind,
+        generics: head.generics as u32,
+        fields: vec![],
+        is_copy: false,
+        declared_struct: false,
+        c_struct: false,
+        c_type: false,
+        absent: true,
+        private_fields: false,
+        opaque: false,
+        base: None,
+        inherited_inits: vec![],
+        ctor: None,
+        dispose: None,
+        to_string: None,
+        to_json: None,
+        inspect: None,
+        accessors: vec![],
+        vtable: vec![],
+        span: velt_common::Span::DUMMY,
+    })
 }
 
 /// The definition of declared function or constant `i` that has no body (`None` for one without
