@@ -136,6 +136,7 @@ mod borrowed_copies;
 mod bounds;
 mod box_parts;
 mod callgraph;
+mod cast_tail;
 mod char_cursor;
 mod check_spans;
 mod cold_calls;
@@ -629,6 +630,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            cast_tail::run(program);
             t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
