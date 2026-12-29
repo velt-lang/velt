@@ -1,0 +1,30 @@
+template <[object Object]>
+template done
+plus [object Object]
+plus done
+nested a,b,[object Object],c,d
+nested done
+join [object Object]-[object Object]
+join done
+string [object Object]
+string done
+template caught RangeError no text 1
+template done
+plus caught RangeError no text 1
+plus done
+nested caught RangeError no text 1
+nested done
+join caught RangeError no text 1
+join done
+string caught RangeError no text 1
+string done
+template <[object Object]>
+template done
+plus caught TypeError no value
+plus done
+nested a,b,[object Object],c,d
+nested done
+join [object Object]-[object Object]
+join done
+string [object Object]
+string done

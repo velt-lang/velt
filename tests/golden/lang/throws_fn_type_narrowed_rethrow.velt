@@ -31,7 +31,7 @@ function src(): number {
 function onlyA(tag: string, g: (k: string) => number): number {
   try {
     return g(tag);
-  } catch (e) {
+  } catch (e: any) {
     const a: A = e;
     console.log(tag, "caught", a.message);
     return 1;
@@ -41,7 +41,7 @@ function onlyA(tag: string, g: (k: string) => number): number {
 function onlyB(tag: string, g: (k: string) => number): number {
   try {
     return g(tag);
-  } catch (e) {
+  } catch (e: any) {
     const b: B = e;
     console.log(tag, "caught", b.message);
     return 1;

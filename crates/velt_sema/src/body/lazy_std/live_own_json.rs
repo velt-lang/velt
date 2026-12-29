@@ -5,6 +5,7 @@
 //! then, which lowering takes from here ([`program_notes`]), so that other programs carry none of
 //! that code. [`FN_METHODS`], which only the program's own code notes too, goes the same way.
 
+use super::std_uses::{THROWN_CALLED, THROWN_MADE};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::TyId;
@@ -53,15 +54,33 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
     }
 }
 
-/// [`OWN_TO_JSON`], [`FN_METHODS`] and `STRING_TAG` where they were noted, as lowering keeps the `stdUsed` names
+/// [`OWN_TO_JSON`], [`FN_METHODS`] `STRING_TAG` and that a thrown value may be no `Error` where they were noted, as lowering keeps the `stdUsed` names
 /// among those called through `any` (`Program::any_call_names`). By units it is the walk of the
 /// program's code that notes them (`units_live_set`), whose state is its own.
-pub(crate) fn program_notes(noted: &[String]) -> Vec<String> {
-    [OWN_TO_JSON, FN_METHODS, super::roots::STRING_TAG]
-        .into_iter()
-        .filter(|n| noted.iter().any(|m| m == n))
-        .map(|n| format!("\u{1}{n}"))
-        .collect()
+pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
+    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
+    let lives: Vec<_> = walked.into_iter().chain([&cx.lazy.live]).collect();
+    // A check of every body walks none for what is live.
+    let every = cx.lazy.modules.is_empty() && !lives.iter().any(|l| l.units);
+    let noted = |n: &str| match n {
+        THROWN_MADE if every => crate::values_thrown::carries_values(cx),
+        THROWN_CALLED => {
+            let hook = crate::throws::common::thrown_error(cx);
+            every || hook.is_some_and(|h| lives.iter().any(|l| l.live.contains(&h)))
+        }
+        _ => lives.iter().any(|l| l.std_noted.contains(n)),
+    };
+    [
+        OWN_TO_JSON,
+        FN_METHODS,
+        THROWN_MADE,
+        THROWN_CALLED,
+        super::roots::STRING_TAG,
+    ]
+    .into_iter()
+    .filter(|n| noted(n))
+    .map(|n| format!("\u{1}{n}"))
+    .collect()
 }
 
 /// The names live code notes (`Program::std_noted`), sorted.

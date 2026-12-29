@@ -1,0 +1,60 @@
+// A constant's closure called in a `finally`, which every way out of the `try` has a copy of: what it
+// gives, and what it throws, is the closure's own on each.
+let log: string[] = [];
+let refuses = false;
+
+function t(s: string): string {
+  if (refuses) {
+    throw new Error(s);
+  }
+  return s;
+}
+
+const nested = (k: number): string => {
+  const f = (): string => t("i1");
+  const quiet = (n: number): number => n + 1;
+  try {
+    if (k === 2) {
+      return "early";
+    }
+    return "a" + k;
+  } finally {
+    log.push(`${quiet(k)}`);
+    log.push(f());
+  }
+};
+
+const plain = (k: number): number => {
+  const quiet = (n: number): number => n * 2;
+  let last = 0;
+  for (let i = 0; i < 3; i++) {
+    try {
+      if (i === k) {
+        continue;
+      }
+    } finally {
+      last += quiet(i);
+    }
+  }
+  return last;
+};
+
+const loud: ((n: number) => number)[] = [(n) => {
+  if (refuses) {
+    throw new RangeError("loud");
+  }
+  return n;
+}];
+
+for (const now of [false, true]) {
+  refuses = now;
+  for (const k of [1, 2]) {
+    try {
+      console.log(nested(k), log.join());
+    } catch (e) {
+      console.log((e as Error).message, log.join());
+    }
+    log = [];
+  }
+  console.log(plain(1), loud.length);
+}

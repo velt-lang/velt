@@ -21,29 +21,50 @@
 //! gives every such result a temporary of its own (velt_vir `finish_call`), so the slot is never a
 //! variable that has a value. A call with an unwind edge is left as it is: a frame that catches
 //! may look at what the callee had written by then.
+//!
+//! A call that may throw gives its result as a tag and a payload: `results`. One that can't, in a function
+//! that may, gives the value of the function's result, which has a place in the slot (`value_place`):
+//!
+//! ```text
+//! r = &tmp; call g(x, r) -> b                 (*ret).0 = 0; r = &(*ret as Ok).1; call g(x, r) -> b
+//! b: (*ret).0 = 0; (*ret as Ok).1 = tmp; return     =>     b: return
+//! ```
 
 #[cfg(test)]
 #[path = "return_slots_tests.rs"]
 mod tests;
 
+mod results;
+
 use velt_vir::vir::{
-    BlockId, Callee, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggLayout, BlockId, Callee, Function, Local, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 use crate::locals::Usage;
-use crate::srclocs::retain_stmts;
-use crate::visit::{stmt_places, term_places, PlaceUse};
+use crate::srclocs::{push_stmt, retain_stmts};
+use crate::visit::{stmt_places, successors, term_places, PlaceUse};
+
+pub(crate) use results::join_returns;
 
 /// Hand the return slot of `func` to the calls whose result it only returns; returns whether any
 /// call took it.
-pub(crate) fn run(func: &mut Function) -> bool {
+pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     let Some(ret) = return_slot(func) else {
         return false;
     };
-    let usage = Usage::of(func);
+    let mut usage = Usage::of(func);
     let mut changed = false;
     for b in 0..func.blocks.len() {
-        let Some((next, addr)) = forwards(func, &usage, ret, b) else {
+        let Some((addr, tmp)) = result_of(func, &usage, b) else {
+            continue;
+        };
+        let Some(next) = forwards(func, &usage, ret, b, tmp) else {
+            if results::hand_on(aggs, func, &usage, ret, (b, addr, tmp))
+                || into_value(func, &usage, ret, b, (addr, tmp))
+            {
+                usage = Usage::of(func);
+                changed = true;
+            }
             continue;
         };
         if let Terminator::Call { args, .. } = &mut func.blocks[b].term {
@@ -90,15 +111,15 @@ fn return_slot(func: &Function) -> Option<Local> {
     writes_only.then_some(ret)
 }
 
-/// Where block `b` calls a function whose result the next block first copies to `*ret` and that
-/// is all of it: the next block, and the local with the temporary's address.
-fn forwards(func: &Function, usage: &Usage, ret: Local, b: usize) -> Option<(BlockId, Local)> {
+/// Where block `b` ends in a call of a function that writes its result to a temporary of its own: the
+/// local with the temporary's address, and the temporary.
+fn result_of(func: &Function, usage: &Usage, b: usize) -> Option<(Local, Local)> {
     let block = &func.blocks[b];
     let Terminator::Call {
         callee: Callee::Func(_),
         args,
         dest: None,
-        next,
+        next: _,
         unwind: None,
     } = &block.term
     else {
@@ -122,9 +143,17 @@ fn forwards(func: &Function, usage: &Usage, ret: Local, b: usize) -> Option<(Blo
         }
         _ => None,
     })?;
-    // Its one read is the copy; its address is taken once (`addr` is the call's alone).
+    // Its address is taken once (`addr` is the call's alone).
+    (addresses(func, tmp) == 1).then_some((addr, tmp))
+}
+
+/// The block after the call that ends `b`, if it first copies the call's result in `tmp` to `*ret` and
+/// that is all of it.
+fn forwards(func: &Function, usage: &Usage, ret: Local, b: usize, tmp: Local) -> Option<BlockId> {
+    let next = successors(&func.blocks[b].term).first().copied()?;
+    // Its one read is the copy.
     let t = usage.get(tmp);
-    if (t.defs, t.partial_defs, t.reads) != (0, 0, 1) || addresses(func, tmp) != 1 {
+    if (t.defs, t.partial_defs, t.reads) != (0, 0, 1) {
         return None;
     }
     let Some(Stmt::Assign(d, Rvalue::Use(Operand::Copy(s)))) =
@@ -139,7 +168,65 @@ fn forwards(func: &Function, usage: &Usage, ret: Local, b: usize) -> Option<(Blo
         && d.proj == [Proj::Deref(Ty::Agg(id))]
         && s.local == tmp
         && s.proj.is_empty();
-    whole.then_some((*next, addr))
+    whole.then_some(next)
+}
+
+/// Has the call that ends `b` write its result, in `tmp` through `addr`, to the part of `*ret` it is
+/// copied to first in the next block, beside a constant for the tag; returns whether it is.
+fn into_value(
+    func: &mut Function,
+    usage: &Usage,
+    ret: Local,
+    b: usize,
+    (addr, tmp): (Local, Local),
+) -> bool {
+    let t = usage.get(tmp);
+    let Some(&BlockId(next)) = successors(&func.blocks[b].term).first() else {
+        return false;
+    };
+    let next = next as usize;
+    if (t.defs, t.partial_defs, t.reads) != (0, 0, 1) || next == b {
+        return false;
+    }
+    let is_tag =
+        |p: &Place| p.local == ret && matches!(p.proj[..], [Proj::Deref(_), Proj::Field(0)]);
+    // A field of a variant, after its tag: the two share no byte.
+    let is_value = |p: &Place| {
+        let part = p.proj.get(..3);
+        p.local == ret
+            && matches!(part, Some([Proj::Deref(_), Proj::Cast(_), Proj::Field(i)]) if *i > 0)
+    };
+    let (mut tag, mut place) = (None, None);
+    for s in func.blocks[next].stmts.iter().take(2) {
+        match s {
+            Stmt::Assign(d, Rvalue::Use(Operand::Const(..))) if is_tag(d) => {
+                tag = Some(s.clone());
+            }
+            Stmt::Assign(d, Rvalue::Use(Operand::Copy(s)))
+                if is_value(d) && s.local == tmp && s.proj.is_empty() =>
+            {
+                place = Some(d.clone());
+            }
+            _ => return false,
+        }
+    }
+    let (Some(tag), Some(place)) = (tag, place) else {
+        return false;
+    };
+    let mut first = 0;
+    retain_stmts(func, next, |_| {
+        first += 1;
+        first > 2
+    });
+    for s in &mut func.blocks[b].stmts {
+        if let Stmt::Assign(d, Rvalue::AddrOf(p)) = s {
+            if d.local == addr && d.proj.is_empty() {
+                *p = place.clone();
+            }
+        }
+    }
+    push_stmt(func, b, tag, None);
+    true
 }
 
 /// How often the address of `l`, or of a part of it, is taken.

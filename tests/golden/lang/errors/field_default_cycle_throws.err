@@ -1,2 +1,2 @@
-field_default_cycle_throws.velt:33:23: error: mismatched types
-  = note: expected string, found Oops
+field_default_cycle_throws.velt:31:23: error: mismatched types
+  = note: expected string, found Error

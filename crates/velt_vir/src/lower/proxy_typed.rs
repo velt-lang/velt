@@ -24,7 +24,7 @@
 //! The receiver the traps see is the proxy itself, as an `any`.
 
 mod private;
-pub(super) use private::own_slots;
+pub(super) use private::{own_slots, private_name};
 
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -113,10 +113,13 @@ impl Cx<'_> {
     /// creates a proxy, the object types an `any` is converted to may hold one). Conversions
     /// in the standard library are not counted.
     pub(super) fn note_proxy_target(&mut self, t: TyId) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        // (But that of a thrown `any`, which is the program's.)
         let std = self.cur_def.is_some_and(|d| match self.hir.def(d) {
-            hir::Def::Fn(f) => f
-                .name
-                .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
+            hir::Def::Fn(f) => {
+                (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+                    && f.name != HOOKS[hook_index::thrown_error].qualified()
+            }
             _ => false,
         });
         if !std {
@@ -196,6 +199,9 @@ impl FnLower<'_, '_> {
         cold: impl FnOnce(&mut Self, Operand),
         hot: impl FnOnce(&mut Self),
     ) {
+        if matches!(p, Operand::Copy(p) if self.is_new_this(p)) {
+            return hot(self);
+        }
         let t = self.proxy_tagged(p.clone());
         let (c, h, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(t, c, h);
@@ -303,7 +309,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(base);
         let bp = self.place_of(v, bty);
         let hop = self.retained_hop(&bp, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        let ptr = self.object_ptr(Operand::Copy(hop));
         let place = self.proxy_read_at(&ptr, bty, index);
         let (_, fty) = self.proxy_field(bty, index);
         if mode == hir::UseMode::Move {
@@ -328,7 +334,7 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let bp = self.place_of(v, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp)));
+        let ptr = self.object_ptr(Operand::Copy(bp));
         self.proxy_unit_read_at(&ptr, &name);
         super::unit()
     }
@@ -372,7 +378,9 @@ impl FnLower<'_, '_> {
                     return lw.proxy_private(&name);
                 }
                 let read = lw.view_length_read(&u, bty, (&name, fty), &Place::local(val));
-                lw.view_member_error(&u, &name, false);
+                if !lw.proxy_get_tried() {
+                    lw.view_member_error(&u, &name, false);
+                }
                 // The trap's error routed as a call's (proxy_routed.rs), or ending the process.
                 let dest = Place::local(slot.unwrap_or(val));
                 let entry = lw.view_record_read(&u, (bty, fty), &name, &dest);
@@ -432,7 +440,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(base);
         let bp = self.place_of(v, bty);
         let hop = self.retained_hop(&bp, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        let ptr = self.object_ptr(Operand::Copy(hop));
         let out = self.temp(Ty::Bool);
         let slot = self.cx.presence_slot(bty, index);
         self.proxy_split(
@@ -605,9 +613,9 @@ impl FnLower<'_, '_> {
                 let Some(m) = m else {
                     super::ice("the `Proxy` class without `[PROXY_HAS_GET]`")
                 };
-                let fid = lw.cx.func_for(m.def, vec![]);
-                let b = lw.cx.intern(TyKind::Bool);
-                let has = lw.finish_call(Callee::Func(fid), vec![u], b, None);
+                let has = Place::local(lw.temp(Ty::Bool));
+                lw.call_plain(m.def, vec![], vec![u], Some(has.clone()));
+                let has = Operand::Copy(has);
                 let (bad, ok) = (lw.new_block(), lw.new_block());
                 lw.branch(has, bad, ok);
                 lw.switch_to(bad);
@@ -675,7 +683,7 @@ impl FnLower<'_, '_> {
 
     /// Where `base` holds a tagged pointer, `stop` ends the program.
     pub(super) fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
-        if self.dead() || self.is_spread_place(base) {
+        if self.dead() || self.is_spread_place(base) || self.is_new_this(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));

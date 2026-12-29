@@ -1,0 +1,16 @@
+// What an accessor throws that is run through an `any`, a record, a pattern, a spread, a callback
+// or `Reflect.get` arrives (#7066).
+let runs = 0;
+class C { get bad(): number { runs++; throw new RangeError("bad"); } ok = 1; }
+const a: any = new C();
+function read(x: any, k: string): any { return x[k]; }
+for (const k of ["ok", "bad"]) { try { console.log(read(a, k)); } catch (e) { console.log(k, (e as Error).message, runs); } }
+const r = a as Record<string, any>;
+try { console.log(r.ok, r["bad"]); } catch (e) { console.log("record", (e as Error).message, runs); }
+try { const { bad } = a; console.log(bad); } catch (e) { console.log("pattern", (e as Error).message, runs); }
+try { console.log({ ...a, x: a.bad }); } catch (e) { console.log("literal", (e as Error).message, runs); }
+try { console.log([1, 2].map(() => a.bad)); } catch (e) { console.log("map", (e as Error).message, runs); }
+async function later() { await null; return a.bad; }
+try { console.log(await later()); } catch (e) { console.log("async", (e as Error).message, runs); }
+try { console.log(JSON.stringify({ get v() { throw new Error("json"); } } as any)); } catch (e) { console.log((e as Error).message); }
+try { console.log(Reflect.get(a, "bad")); } catch (e) { console.log("reflect", (e as Error).message, runs); }

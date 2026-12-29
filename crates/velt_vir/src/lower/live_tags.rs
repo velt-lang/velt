@@ -6,8 +6,8 @@
 //! through another name (`s.st = "off"` of an `s: any`), as a reducer does. In Node the value read
 //! again is that object, so it is the other member then (#7010).
 //!
-//! So a `match` on such a union asks the object: where the value is a view, the member whose literals
-//! its fields have now, among those an object can be viewed at. An object with none of them (`st =
+//! So a `match` on such a union asks the object: where the value is a view, or a proxy the program made
+//! (its `get`, once for each tag), the member whose literals its fields have now, among those an object can be viewed at. An object with none of them (`st =
 //! "x"`, or `kind = "a"` of one that lacks what that member needs) is no member: `u.st === "on"` is
 //! false, a `switch` takes its `default`, and what needs a member (`u.st` as a value) is a
 //! `TypeError`, as the read of any other field of a view that isn't what its type says. A program that
@@ -65,7 +65,12 @@ impl FnLower<'_, '_> {
         let n = self.cx.enum_def(d).variants.len() as u32;
         let mut members = self.union_literal_members(union, n)?;
         members.retain(|(_, t, _)| self.cx.proxiable(*t) && self.cx.ty(*t) == Ty::Ptr);
-        let names = self.written_tags(members.iter().map(|m| m.1).collect());
+        let mut names = self.written_tags(members.iter().map(|m| m.1).collect());
+        // (Asked in the order the type names them, whatever wrote them.)
+        names.sort_by_key(|n| {
+            let mut fields = members.iter().flat_map(|(_, _, fs)| fs);
+            fields.position(|(f, _)| f == n)
+        });
         let (first, name) = (members.first()?.0, names.first()?.clone());
         let tag = self.temp(Ty::U32);
         let out = Place::local(tag);
@@ -94,12 +99,7 @@ impl FnLower<'_, '_> {
         let (payload, _) = self.variant_part(&at, union, first, 0);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(payload)));
         let ask = |lw: &mut Self, u: Operand| {
-            let (pd, pty) = lw.proxy_def();
-            let view = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#view"));
-            lw.when(Operand::Copy(view), done);
-            let target = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#target"));
-            let data = Operand::Copy(proj(&target, Proj::Field(0)));
-            let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+            let (data, desc) = lw.tag_asked_of(u);
             let any = lw.cx.any_ty();
             let avt = lw.cx.ty(any);
             let mut is: Vec<Operand> =
@@ -140,10 +140,32 @@ impl FnLower<'_, '_> {
         Some(LiveTag {
             place: at,
             tag,
-            none: format!(
-                "TypeError: the object is no `{text}` any more: its `{name}` was written"
-            ),
+            none: format!("the object is no `{text}` any more: its `{name}` was written"),
         })
+    }
+
+    /// The `(data, table)` of the `any` that the untagged `Proxy` object `u` stands for (borrowed):
+    /// the object a view is of, or a proxy the program made, whose `get` is asked.
+    fn tag_asked_of(&mut self, u: Operand) -> (Operand, Operand) {
+        let (d, t) = (self.temp(Ty::Ptr), self.temp(Ty::Ptr));
+        let table = self.proxy_table();
+        self.assign(Place::local(d), Rvalue::Use(u.clone()));
+        self.assign(Place::local(t), Rvalue::Use(table));
+        let join = self.new_block();
+        let (pd, pty) = self.proxy_def();
+        let view = self.proxy_hot_place(&u, pty, self.proxy_field_index(pd, "#view"));
+        self.when(Operand::Copy(view), join);
+        let target = self.proxy_hot_place(&u, pty, self.proxy_field_index(pd, "#target"));
+        for (i, to) in [d, t].into_iter().enumerate() {
+            let part = Operand::Copy(proj(&target, Proj::Field(i as u32)));
+            self.assign(Place::local(to), Rvalue::Use(part));
+        }
+        self.goto(join);
+        self.switch_to(join);
+        (
+            Operand::Copy(Place::local(d)),
+            Operand::Copy(Place::local(t)),
+        )
     }
 
     /// Ends the block that a `match` for `live` reaches when no arm takes the value. An object without
@@ -152,8 +174,10 @@ impl FnLower<'_, '_> {
     pub(super) fn no_live_member(&mut self, live: &LiveTag, skip: Option<BlockId>) {
         match skip {
             Some(join) => self.goto(join),
+            // (Counted: can_throw/ `asks_tag`.)
+            None if self.throw_type_error(&live.none) => {}
             None => {
-                self.panic_msg(&live.none);
+                self.panic_msg(&format!("TypeError: {}", live.none));
                 self.terminate(Terminator::Unreachable);
             }
         }

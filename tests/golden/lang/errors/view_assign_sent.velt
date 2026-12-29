@@ -1,0 +1,31 @@
+// An object copied into a record that is a view of another object gives that one its fields
+// (view_write_sent.velt).
+import { Channel, channel } from "velt/sync";
+
+class Holder {
+  data: unknown = null;
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function written(line: Channel<Holder>): Promise<number> {
+  let a = 0;
+  const h = new Holder();
+  const view = h as any as Record<string, unknown>;
+  const held = async () => {
+    await tick();
+    a++;
+  };
+  Object.assign(view, { data: held });
+  await line.send(h);
+  return a;
+}
+
+async function main() {
+  const line = channel<Holder>(1);
+  console.log(await written(line));
+}
+
+main();

@@ -6,10 +6,12 @@
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::arg_moves::PartOp;
+use super::callee::Gives;
 pub(super) use super::copied_args::transferred;
 use super::operand::proj;
 use super::spawn_args::GivenArgs;
 use super::stabilize::ArgReach;
+pub(super) use super::stabilize::Stabilize;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -711,8 +713,9 @@ impl FnLower<'_, '_> {
         callee: vir::Callee,
         mut argv: Vec<Operand>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: impl Into<Gives>,
     ) -> Operand {
+        let Gives { throws, ok } = throws.into();
         let never = self.cx.is_never(ret) && throws.is_none();
         let abi = match callee {
             vir::Callee::Extern(_) => self.cx.extern_ret_abi(ret),
@@ -727,8 +730,11 @@ impl FnLower<'_, '_> {
         if let Some(out) = abi.out {
             let tmp = self.temp(out);
             argv.push(self.addr(Place::local(tmp)));
+            self.tag_neither(tmp, throws);
             self.call(callee, argv, None, never);
+            self.tag_written(tmp, throws);
             return match throws {
+                Some(e) if ok && !self.cx.is_never(ret) => self.ok_result(tmp, ret, e),
                 Some(e) => self.check_result(tmp, ret, e),
                 None => self.owned_result(Some(tmp), ret),
             };
@@ -774,27 +780,20 @@ impl FnLower<'_, '_> {
             self.terminate(vir::Terminator::Unreachable);
             return unit();
         }
+        self.ok_result(res, ret, err)
+    }
+
+    /// The value of the `Result<ret, err>` in `res`, which has no error.
+    pub(super) fn ok_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         if self.cx.is_unit(ret) {
             return unit();
         }
+        let rty = self.cx.intern(TyKind::Result(ret, err));
         let ov = self.cx.view(rty, 0);
-        let v = Operand::Copy(proj(&proj(&rp, Proj::Cast(ov)), Proj::Field(1)));
+        let v = Operand::Copy(proj(
+            &proj(&Place::local(res), Proj::Cast(ov)),
+            Proj::Field(1),
+        ));
         self.own_value(v, ret)
     }
-}
-
-/// How a direct call's borrowed arguments are kept alive (stabilize.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stabilize {
-    /// A function value or a method chosen at run time, which may run any user code: borrows
-    /// through counted objects are shared or retained.
-    Share,
-    /// A direct call of a function: `Share`, with what the function can write known
-    /// (replaceable.rs).
-    Direct(super::replaceable::CalleeId),
-    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
-    Facts,
-    IfView, // Quiet where the array it is given is no view: a view alone is shared.
-    /// A runtime extern: plain borrows.
-    No,
 }

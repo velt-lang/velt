@@ -89,6 +89,15 @@ pub(crate) struct MethodFacts {
 }
 
 impl MethodFacts {
+    /// What stands `inside` a body that is checked again: its new check notes its own.
+    pub(crate) fn forget(&mut self, inside: impl Fn(&Span) -> bool) {
+        self.reads.retain(|s| !inside(s));
+        self.forwards.retain(|s| !inside(s));
+        self.traps.retain(|s| !inside(s));
+    }
+}
+
+impl MethodFacts {
     /// Does the program read a member through a computed key (`o[k]`, `o[k]()`)?
     pub(crate) fn computed_calls(&self) -> bool {
         !self.reads.is_empty()

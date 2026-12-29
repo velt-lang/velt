@@ -107,7 +107,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::SelfData | ThunkKind::SelfThrows(_) | ThunkKind::Unbound => 1,
             // The closure's code takes its env (when it captures anything), then the declared
             // params.
-            ThunkKind::BoxedClosure => {
+            ThunkKind::BoxedClosure(_) => {
                 if !f.captures.is_empty() {
                     let agg = lw.cx.closure_agg();
                     args.push(Operand::Copy(Place {
@@ -190,7 +190,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             let adapt = if let Some(reg) = reg {
                 Incoming::Reg(reg)
-            } else if p.mode == PassMode::Owned && lw.cx.tracked(pty) {
+            } else if p.mode == PassMode::Owned
+                && lw.cx.tracked(pty)
+                // A closure with an environment takes its own references.
+                && !matches!(kind, ThunkKind::Closure(_))
+            {
                 Incoming::Owned
             } else {
                 Incoming::Pass
@@ -199,13 +203,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let (ret, throws) = lw.cx.call_sig(def, targs);
         let own = match kind {
-            ThunkKind::Env(Some(e)) | ThunkKind::Closure(e) | ThunkKind::SelfThrows(e) => {
-                lw.cx.error_ty(Some(e))
-            }
+            ThunkKind::Env(Some(e))
+            | ThunkKind::Closure(e)
+            | ThunkKind::SelfThrows(e)
+            | ThunkKind::BoxedClosure(Some(e)) => lw.cx.error_ty(Some(e)),
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
-        let out = abi.out.map(|_| {
+        let out = abi.out.map(|out| {
+            lw.cx.note_out(out);
             params.push(Ty::Ptr);
             lw.new_local(Ty::Ptr, Some("ret.out".into()))
         });
@@ -258,7 +264,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
                 )
             }
-            ThunkKind::BoxedClosure => "boxfn".into(),
+            ThunkKind::BoxedClosure(None) => "boxfn".into(),
+            ThunkKind::BoxedClosure(Some(e)) => {
+                format!(
+                    "boxfn_E{}",
+                    lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
+                )
+            }
             ThunkKind::Unbound => crate::lower::ice("a method read as a value has code of its own"),
         };
         let sym = format!("_Gthunk_{tag}_{}", lw.cx.instance_symbol(&f.name, targs));

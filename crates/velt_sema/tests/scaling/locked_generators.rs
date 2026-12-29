@@ -68,3 +68,24 @@ fn locked_access_work_grows_linearly() {
         super::assert_linear_counted(&[100, 800], load, ["locked_access"], counters, 1.5);
     }
 }
+
+/// A program that holds no lock has no callback to follow: no body of it is read for one, though it has
+/// module state and errors, which are thrown as an `any`.
+#[test]
+fn a_program_without_a_lock_is_not_read_for_one() {
+    let _serial = super::serial();
+    let program = |locked: &str| {
+        format!(
+            "let count = 0;\nfunction f(x: number): number {{\n  if (x > 3) throw new Error(\"big\");\n  \
+             count = x;\n  return count;\n}}\nfunction main() {{\n  try {{\n    f(4);\n  }} catch (e) {{\n    \
+             count = 1;\n  }}\n{locked}}}\n"
+        )
+    };
+    let work = |src: &str| {
+        let [n] = super::counted_work(&super::load_src(src), &|| [velt_sema::locked_access_work()]);
+        n
+    };
+    let lock = "  const m = new Mutex<number>(0);\n  m.with((v) => {\n    v = v + 1;\n  });\n";
+    assert_eq!(work(&program("")), 0);
+    assert_ne!(work(&program(lock)), 0);
+}

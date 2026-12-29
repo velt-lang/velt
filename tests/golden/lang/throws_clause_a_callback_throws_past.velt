@@ -1,0 +1,11 @@
+// A callback may throw an error the clause of the function calling it doesn't name: `e` is an `Error`, and no
+// test of its class is decided by the clause (#7066).
+function read(f: (s: string) => number): number throws RangeError { return f("1"); }
+function main() {
+  try {
+    read((s) => { throw new SyntaxError("syntax"); });
+  } catch (e) {
+    if (e instanceof RangeError) { console.log("range"); } else { console.log("else", e instanceof SyntaxError, e.message); }
+  }
+  try { read((s) => { throw new RangeError("r"); }); } catch (e) { console.log(e instanceof RangeError); }
+}

@@ -249,6 +249,39 @@ describe("serverKey", () => {
       "invalid key PEM: encrypted private keys are not supported",
     );
   });
+
+  it("says what is wrong with a SEC 1 and a PKCS#1 key by class, code and text", () => {
+    const said = (kind: string, der: u8[]): string => {
+      const pem = `-----BEGIN ${kind}-----\n${base64Encode(der)}\n-----END ${kind}-----\n`;
+      try {
+        return serverKey(v.P384_CERT, pem, true) == null ? "none" : "ok";
+      } catch (e) {
+        return e instanceof IoError ? `IoError ${e.code}: ${e.message}` : `${e}`;
+      }
+    };
+    const EC = "EC PRIVATE KEY";
+    const RSA = "RSA PRIVATE KEY";
+    const bad = "IoError EINVAL: invalid key PEM: ";
+    // Not DER at all, an element that runs past its end, and an empty one.
+    for (const der of [
+      [1, 2, 3],
+      [0x30, 9, 2, 1, 1],
+      [0x30, 0],
+    ] as u8[][]) {
+      expect(said(EC, der)).toBe(`${bad}a malformed EC key`);
+      expect(said(RSA, der)).toBe(`${bad}a malformed RSA key`);
+    }
+    expect(said(EC, [0x30, 3, 2, 1, 2])).toBe(`${bad}the EC private key is not version 1`);
+    expect(said(EC, [0x30, 6, 2, 1, 1, 4, 1, 7])).toBe(`${bad}the EC key does not name its curve`);
+    expect(said(RSA, [0x30, 3, 2, 1, 1])).toBe(`${bad}an RSA key with more than two primes`);
+    // Eight numbers that are no key: e = 65537, all others 1.
+    const small: u8[] = [0x30, 0, 2, 1, 0, 2, 1, 1, 2, 3, 1, 0, 1];
+    for (let i = 0; i < 6; i++) {
+      small.push(2, 1, 1);
+    }
+    small[1] = (small.length - 2) as u8;
+    expect(said(RSA, small)).toBe(`${bad}not an RSA key of 2048 to 8192 bits`);
+  });
 });
 
 describe("the scheme a server signs with", () => {

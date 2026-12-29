@@ -15,7 +15,7 @@ class Box {
 class Odd {
   pick(s: string): string {
     if (s === "x") {
-      throw "a string";
+      throw "a string" as any;
     }
     return s + s;
   }
