@@ -88,6 +88,7 @@
 //!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
 //!     then can't find a count of 1, and the two cancel out.
 
+pub mod codec;
 mod debug;
 mod display;
 mod externs;
