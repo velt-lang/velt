@@ -577,15 +577,21 @@ impl Cx<'_> {
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
-    /// in an earlier pass around one of its shape placeholders are left out: no value has them.
+    /// in an earlier pass around one of its shape placeholders are left out: no value has them. So are those
+    /// left over from the version before (`hir::LeftOver`): what that one counted of them is kept by itself
+    /// (`CountedSeed::representation_change`), for the day they return.
     fn known_names(&self) -> FxHashSet<String> {
         let (stale, o) = (self.stale_ph_types(), record::between());
         let mut known: FxHashSet<String> = (0..self.types.len())
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
+            .filter(|&i| !self.types.left.has_type(TyId(i as u32)))
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
         known.extend(
-            (0..self.hir.all_defs(o).len()).filter_map(|i| self.plain_def_name(DefId(i as u32))),
+            (0..self.hir.all_defs(o).len())
+                .map(|i| DefId(i as u32))
+                .filter(|&d| !self.types.left.has_def(d))
+                .filter_map(|d| self.plain_def_name(d)),
         );
         known
     }

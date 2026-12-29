@@ -40,6 +40,12 @@ impl LeftOver {
         self.defs.contains(&d)
     }
 
+    /// Keeps what is left over in `next`, a later version of the program, too.
+    pub fn stays_in(&mut self, next: &LeftOver) {
+        self.types.retain(|t| next.has_type(*t));
+        self.defs.retain(|d| next.has_def(*d));
+    }
+
     /// What of `types` types and `defs` definitions `to` gives no number.
     fn of(to: &super::NewNumbers, (defs, types): (usize, usize)) -> LeftOver {
         let mut left = LeftOver {
@@ -97,6 +103,10 @@ impl TyTable {
             }
         }
         if let Some(&id) = self.map.get(&kind) {
+            // (Lowering makes one again that the program itself names no more.)
+            if !self.left.types.is_empty() {
+                self.left.types.remove(&id);
+            }
             return id;
         }
         let mentions = self.mentions_of(&kind);
@@ -261,9 +271,9 @@ impl TyTable {
         matches!(self.kind(t), TyKind::Array(e) if matches!(self.kind(*e), TyKind::Int(super::IntTy::U8)))
     }
 
-    /// Lookup without inserting.
+    /// Lookup without inserting: none where it is left over alone.
     pub fn get(&self, kind: &TyKind) -> Option<TyId> {
-        self.map.get(kind).copied()
+        (self.map.get(kind).copied()).filter(|t| !self.left.has_type(*t))
     }
 
     pub fn len(&self) -> usize {
