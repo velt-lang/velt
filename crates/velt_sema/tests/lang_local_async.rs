@@ -352,6 +352,47 @@ fn a_crossing_resolve_is_one_of_its_promises_type() {
     }
 }
 
+/// Past either limit of the search for instantiations, the resolver of a promise of text
+/// still cannot be the call that takes a job. A resolver of a job must still count.
+#[test]
+fn a_resolver_with_many_callers_only_takes_what_it_can_settle() {
+    for deep in [true, false] {
+        let mut calls = String::new();
+        for i in 0..if deep { 17 } else { 66 } {
+            let make = if deep && i > 0 {
+                format!("make{}<T>()", i - 1)
+            } else {
+                "Promise.withResolvers<T>()".into()
+            };
+            calls.push_str(&format!("function make{i}<T>() {{ return {make}; }}\n"));
+            if !deep || i == 16 {
+                calls.push_str(&format!("make{i}<string>();\n"));
+            }
+        }
+        let program = |ty: &str| {
+            format!(
+                r#"import {{ channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                type Sink = {{ put: (job: Work) => void }};
+                function sink(): Sink {{ return {{ put: (job) => {{ const jobs: Work[] = [job]; }} }}; }}
+                {calls}
+                async function test() {{
+                    const tx = channel<(v: {ty}) => void>(1);
+                    const pair = Promise.withResolvers<{ty}>();
+                    await tx.send(pair.resolve);
+                    let n = 0;
+                    sink().put(async (): Promise<void> => {{ n++; }});
+                    console.log(n);
+                }}
+                await test();"#
+            )
+        };
+        ok_src(&program("string"));
+        let e = err_src(&program("Work"));
+        assert!(e.contains("modifies captured `n`"), "{e}");
+    }
+}
+
 /// The table std shares for open files holds the functions that wake its readers, each a
 /// `() => void`. It says nothing of a package's closures of that shape, nor of the program's: they
 /// cross where the package itself hands std the value that holds them.
