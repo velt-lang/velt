@@ -135,7 +135,13 @@ impl Cx<'_> {
             };
             let none = closures.is_empty();
             let closures = closures.iter();
+            // One of this name may have other type parameters in this version.
+            let takes = |d: DefId, n: usize| match self.hir.def(d) {
+                Def::Fn(f) => f.generics as usize == n,
+                _ => false,
+            };
             let closures = closures.filter_map(|(d, ts)| Some((fns.get(d).copied()??, all(ts)?)));
+            let closures = closures.filter(|(d, ts)| takes(*d, ts.len()));
             let mut closures: Vec<(DefId, Vec<TyId>)> = closures.collect();
             // As `closures_by_key` has them.
             closures.sort_by_key(|(d, ts)| (d.0, ts.iter().map(|t| t.0).collect::<Vec<_>>()));

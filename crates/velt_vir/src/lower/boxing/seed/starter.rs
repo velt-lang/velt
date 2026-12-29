@@ -104,6 +104,10 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
+        // Most are std's.
+        if name.starts_with("std/") {
+            return None;
+        }
         let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;
@@ -201,11 +205,8 @@ impl CountedSeed {
         }
         let flags =
             (0..first.flags.len()).map(|i| using.iter().all(|s| s.flags.get(i) == Some(&true)));
-        let tables = first.iface_tables.iter().filter(|(iface, _, ty)| {
-            let has =
-                |s: &&CountedSeed| s.iface_tables.iter().any(|(i, _, t)| i == iface && t == ty);
-            using.iter().all(has)
-        });
+        let tables = (first.iface_tables.iter())
+            .filter(|t| using.iter().all(|s| s.iface_tables.contains(*t)));
         let names = in_all(&using, |s| Some(&s.any_call_keys)).into_iter();
         let names = names.filter(|n| !is_lowerings(n));
         CountedSeed(Arc::new(Counted {
