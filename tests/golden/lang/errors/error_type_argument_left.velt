@@ -1,0 +1,33 @@
+// std's types and functions that took the type of the errors as their last type argument take none any
+// more. One is left out with a warning (lang/error_argument_warned, lang/error_argument_no_error). What
+// never was one is refused: a type for what a generator returns, one more than there ever were, and one
+// too many in a call of a function that never took errors, the program's own among them.
+
+class Failed extends Error {}
+
+async function read(n: number): Promise<number, Failed, Failed> {
+  return n;
+}
+
+function* texts(): Generator<number, string> {
+  yield 1;
+}
+
+function* some(): Generator<number, Failed | string> {
+  yield 1;
+}
+
+function same<T>(x: T): T {
+  return x;
+}
+
+async function main() {
+  const made = new Promise<number, Missing>((resolve) => resolve(1));
+  console.log(
+    structuredClone<number, Failed>(1),
+    same<number, Failed>(1),
+    [1].map<number, Failed, Failed>((x) => x),
+  );
+}
+
+main();

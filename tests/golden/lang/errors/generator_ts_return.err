@@ -1,16 +1,14 @@
-generator_ts_return.velt:24:38: error: the second type argument of `Iterator` is the error type it throws, and `User[]` is not an error type
-TypeScript allows this (`Iterator<T, TReturn>`, which takes the return type second); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `Iterator<T, E>` takes the error type `E` second; write `Iterator<f64>`, or `Iterator<f64, E>` with the error class `E` it throws
-generator_ts_return.velt:12:34: error: the second type argument of `Generator` is the error type it throws, and `string` is not an error type
-TypeScript allows this (`Generator<T, TReturn>`, which takes the return type second); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `Generator<T, E>` takes the error type `E` second; write `Generator<f64>`, or `Generator<f64, E>` with the error class `E` it throws
-generator_ts_return.velt:16:34: error: `Generator` takes no return type: `string` is TypeScript's `TReturn`
-TypeScript allows this (`Generator<T, TReturn, TNext>`); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `Generator<T, E>` takes the error type `E` second; write `Generator<f64>`, or `Generator<f64, E>` with the error class `E` it throws
-generator_ts_return.velt:20:33: error: the second type argument of `Iterator` is the error type it throws, and `User` is not an error type
-TypeScript allows this (`Iterator<T, TReturn>`, which takes the return type second); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `Iterator<T, E>` takes the error type `E` second; write `Iterator<f64>`, or `Iterator<f64, E>` with the error class `E` it throws
-generator_ts_return.velt:30:45: error: the second type argument of `AsyncGenerator` is the error type it throws, and `Boom | User` is not an error type
-TypeScript allows this (`AsyncGenerator<T, TReturn>`, which takes the return type second); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `AsyncGenerator<T, E>` takes the error type `E` second; write `AsyncGenerator<f64>`, or `AsyncGenerator<f64, E>` with the error class `E` it throws
+generator_ts_return.velt:24:38: error: the type of a generator's return value isn't kept yet
+write `Iterator<number>`, and deliver a final value some other way
+generator_ts_return.velt:12:34: error: the type of a generator's return value isn't kept yet
+write `Generator<number>`, and deliver a final value some other way
+generator_ts_return.velt:16:34: error: the type of a generator's return value isn't kept yet
+write `Generator<number, void, unknown>`, and deliver a final value some other way
+generator_ts_return.velt:20:33: error: the type of a generator's return value isn't kept yet
+write `Iterator<number>`, and deliver a final value some other way
+generator_ts_return.velt:30:45: error: an error isn't named in a generator's or an iterator's type
+write `AsyncGenerator<number>`
 generator_ts_return.velt:43:27: error: `void` is not an error type
-leave the error type out: `throws` and `Promise<T>` without one mean nothing is thrown
-generator_ts_return.velt:45:28: error: `void` is not an error type
 leave the error type out: `throws` and `Promise<T>` without one mean nothing is thrown
 generator_ts_return.velt:40:3: error: method `return` has a different signature than required by `Iterator`
 `return()` returns a finished result, as in TypeScript: declare it `return(): IteratorResult<i64>` and end it with `return { done: true };`

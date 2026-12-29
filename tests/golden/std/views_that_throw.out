@@ -1,0 +1,38 @@
+plain set: undefined
+plain set 2: undefined
+plain set 3: set
+plain sum: 33
+plain sum 1: 33
+plain name: B
+plain map: 14,15,18,19
+plain sort: 9.5,9,7.5,7
+plain copy: 36
+plain copy set: all
+plain moved 0,1,1
+held set: undefined
+held set 2: RangeError: no write of 2
+held set 3: inside: no write of 3
+held sum: 27.5
+held sum 1: RangeError: no read of 1
+held name: RangeError: no read of 1
+held map: RangeError: no read of 2
+held sort: RangeError: no read of 3
+held copy: 35
+held copy set: RangeError: no write of 3
+held moved 0
+frozen set: TypeError: Cannot assign to read only property '0' of object '[object Array]'
+frozen set 2: TypeError: Cannot assign to read only property '2' of object '[object Array]'
+frozen set 3: inside: Cannot assign to read only property '2' of object '[object Array]'
+frozen sum: 10
+frozen sum 1: 10
+frozen name: F
+frozen map: 2,4,6,8
+frozen sort: TypeError: Cannot assign to read only property '0' of object '[object Array]'
+frozen copy: TypeError: Cannot assign to read only property '2' of object '[object Array]'
+frozen copy set: TypeError: Cannot assign to read only property '2' of object '[object Array]'
+frozen moved 
+twice: RangeError: no read of 1
+twice of numbers: 6
+top: no read of 1
+top: no write of 0
+top 10,20

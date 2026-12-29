@@ -382,6 +382,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if f.state != BodyState::Unchecked {
         return;
     }
+    velt_common::stop::here();
     let Some(src) = f.source.get() else {
         cx.fn_info_mut(def).state = BodyState::Done;
         return;
@@ -528,6 +529,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let mut env = TyEnv::new(f.module, &f.generics.names);
     env.this_ty = f.this_type();
+    if let FnSource::Decl(d) = src {
+        cx.error_params(&d.sig, &mut env, None);
+    }
     // An async body returns the promise's payload, which is also the HIR `ret` (the signature,
     // `FnInfo::ret`, and the type of a call stay `Promise<T>`); `None` while it is inferred.
     let body_ret = declared.map(|r| if f.is_async { cx.ty.async_result(r) } else { r });

@@ -55,9 +55,9 @@ import { closeFailedSocket } from "./websocket/failed";
 @variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
 @variant("serve1", { arg: 0, field: "http2", oneOf: [false] })
 @variant("servePlain", { arg: 0, lacks: "tls" })
-export async function serve<E, F>(
+export async function serve(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> throws IoError {
   const secure = opts.tls != null;
   return await serveHttp(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
@@ -69,9 +69,9 @@ export async function serve<E, F>(
  * `serve` with options written without `tls`, but with `http2` (`@variant` makes such a call this one): a program
  * that serves only so neither loads nor builds the TLS server.
  */
-async function servePlain<E, F>(
+async function servePlain(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> throws IoError {
   return await serveHttpPlain(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
     await serveOne(hreq, out, false, handler);
@@ -82,9 +82,9 @@ async function servePlain<E, F>(
  * `serve` with `http2: false` written in its options (`@variant` makes such a call this one): a
  * program that serves only so neither checks nor builds the HTTP/2 server.
  */
-async function serve1<E, F>(
+async function serve1(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> throws IoError {
   const secure = opts.tls != null;
   return await serveHttp1(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
@@ -96,9 +96,9 @@ async function serve1<E, F>(
  * `serve` with options written without `tls`, and without `http2` or with `http2: false`: a program
  * that serves only so builds neither.
  */
-async function serve1Plain<E, F>(
+async function serve1Plain(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> throws IoError {
   return await serveHttp1Plain(opts, async (
     hreq: HttpRequest,
@@ -109,10 +109,10 @@ async function serve1Plain<E, F>(
 }
 
 /** Plain HTTP/1 with no host option. The default is already numeric, so no DNS lookup is needed. */
-async function serve1Default<E, F>(
+async function serve1Default(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
-): Promise<HttpServer> throws IoError {
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
+): Promise<HttpServer> {
   return await serveHttp1Default(opts, async (
     hreq: HttpRequest,
     out: HttpResponse,
@@ -122,11 +122,11 @@ async function serve1Default<E, F>(
 }
 
 /** Serves one request with the web-standard `handler` (`secure`: received over TLS). */
-async function serveOne<E, F>(
+async function serveOne(
   hreq: HttpRequest,
   out: HttpResponse,
   secure: bool,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ) {
   const received = new Received(hreq, out, secure);
   let res: Response | null = null;

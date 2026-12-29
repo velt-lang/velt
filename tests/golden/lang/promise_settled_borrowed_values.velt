@@ -12,7 +12,7 @@ class Holder {
   byName: Map<string, Error> = new Map([["k", new Failed("in map")]]);
   list: Error[] = [new Failed("in array")];
 
-  narrowed(): Promise<number, Error> {
+  narrowed(): Promise<number> {
     const s = this.stored;
     if (s != null) {
       return Promise.reject(s);
@@ -20,11 +20,11 @@ class Holder {
     return Promise.resolve(1);
   }
 
-  direct(): Promise<number, Error> {
+  direct(): Promise<number> {
     return Promise.reject(this.plain);
   }
 
-  member(): Promise<number, Error> {
+  member(): Promise<number> {
     const s = this.either;
     if (s instanceof Error) {
       return Promise.reject(s);
@@ -32,12 +32,12 @@ class Holder {
     return Promise.resolve(2);
   }
 
-  inObject(): Promise<number, Error> {
+  inObject(): Promise<number> {
     const p = this.pair;
     return Promise.reject(p.err);
   }
 
-  fromMap(): Promise<number, Error> {
+  fromMap(): Promise<number> {
     const e = this.byName.get("k");
     if (e != null) {
       return Promise.reject(e);
@@ -45,7 +45,7 @@ class Holder {
     return Promise.resolve(3);
   }
 
-  fromArray(): Promise<number, Error> {
+  fromArray(): Promise<number> {
     const e = this.list[0];
     return Promise.reject(e);
   }
@@ -66,7 +66,7 @@ class Holder {
     return 4;
   }
 
-  async thrownAsync(): Promise<number, Error> {
+  async thrownAsync(): Promise<number> {
     const s = this.stored;
     if (s != null) {
       throw s;
@@ -74,7 +74,7 @@ class Holder {
     return 5;
   }
 
-  async returned(): Promise<number, Error> {
+  async returned(): Promise<number> {
     const s = this.stored;
     if (s != null) {
       return await Promise.reject<number>(s);
@@ -82,9 +82,9 @@ class Holder {
     return 6;
   }
 
-  rejectedNew(): Promise<number, Error> {
+  rejectedNew(): Promise<number> {
     const s = this.stored;
-    return new Promise<number, Error>((resolve, reject) => {
+    return new Promise<number>((resolve, reject) => {
       if (s != null) {
         reject(s);
       } else {
@@ -105,7 +105,7 @@ class Holder {
   }
 }
 
-async function twice(name: string, f: () => Promise<number, Error>) {
+async function twice(name: string, f: () => Promise<number>) {
   for (let i = 1; i <= 2; i++) {
     try {
       console.log(name, i, await f());

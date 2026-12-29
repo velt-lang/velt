@@ -1,0 +1,3 @@
+error_argument_no_error.velt:11:37: warning: no type names its errors any more: the type of the errors written as a type argument here is left out, and in 16 other places of this file
+write `Promise<number>`: every error is an `Error`
+what is thrown is an `Error` from now on

@@ -1,0 +1,31 @@
+// An early read in a closure throws where a `catch` takes it, whatever else the program has (#7494).
+const log: string[] = [];
+
+function now(f: () => number): number {
+  try {
+    return f();
+  } catch (e) {
+    log.push((e as Error).name);
+    return -1;
+  }
+}
+
+function g(): string {
+  const a = { x: 1, y: now(() => a.x) };
+  return `${a.y}`;
+}
+
+function nested(): string {
+  const o = {
+    mk: (): () => number => {
+      const inner = () => o.n;
+      return inner;
+    },
+    n: 1,
+  };
+  const i = o.mk();
+  o.n++;
+  return `${i()} ${o.mk()()}`;
+}
+
+console.log(g(), nested(), log.join());

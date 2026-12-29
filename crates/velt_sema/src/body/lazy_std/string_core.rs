@@ -46,6 +46,6 @@ pub(super) fn string_core(cx: &mut Ctx, found: &mut Vec<DefId>) {
     }
     cx.demand_std(velt_common::std_module!(lang_hooks_str_core));
     for h in hooks {
-        found.extend(demanded::hook(cx, &h.qualified()));
+        found.extend(demanded::hook(cx, h.qualified()));
     }
 }

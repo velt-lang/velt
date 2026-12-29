@@ -303,20 +303,21 @@ pub(super) fn maybe_written(f: &Function, accs: &Accesses, s: &Susp, u: &Univers
         bs.iter().for_each(|&b| comp_of[b] = c);
     }
     for (c, bs) in comps.iter().enumerate().rev() {
-        let mut acc = Bits::new(u.len());
+        // Most components are one block, whose own set grows; it is cloned only for the others.
+        let Some((&last, rest)) = bs.split_last() else {
+            continue;
+        };
+        let mut acc = std::mem::take(&mut out[last]);
+        rest.iter().for_each(|&b| _ = acc.union(&out[b]));
         for &b in bs {
-            acc.union(&out[b]);
             for &p in preds[b].iter().filter(|&&p| comp_of[p] != c) {
                 acc.union(&out[p]);
             }
         }
-        // Most components are one block: the set moves there, cloned only for the others.
-        if let Some((&last, rest)) = bs.split_last() {
-            for &b in rest {
-                out[b] = acc.clone();
-            }
-            out[last] = acc;
+        for &b in rest {
+            out[b].assign(&acc);
         }
+        out[last] = acc;
     }
     out
 }

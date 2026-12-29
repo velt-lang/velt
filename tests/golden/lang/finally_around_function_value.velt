@@ -1,0 +1,208 @@
+// What a function value throws leaves a `try` that has only a `finally`, by every way out, and
+// arrives at the `catch` outside; the same function given one that throws nothing goes on.
+const log: string[] = [];
+
+function mark(s: string): void {
+  log.push(s);
+}
+
+function big(n: number): number {
+  if (n > 3) {
+    throw new RangeError(`big ${n}`);
+  }
+  return n;
+}
+
+function value<R>(f: () => R): R {
+  try {
+    return f();
+  } finally {
+    mark("value");
+  }
+}
+
+function nothing(f: (n: number) => void, n: number): void {
+  try {
+    f(n);
+  } finally {
+    mark("nothing");
+  }
+}
+
+function assigned(f: () => number): number {
+  let r = 0;
+  try {
+    r = f();
+  } finally {
+    r += 10;
+  }
+  return r;
+}
+
+function looped(f: (n: number) => number, upTo: number): number {
+  let sum = 0;
+  for (let i = 0; i < upTo; i++) {
+    try {
+      if (i == 1) {
+        continue;
+      }
+      if (i == 5) {
+        break;
+      }
+      sum += f(i);
+    } finally {
+      mark(`turn ${i}`);
+    }
+  }
+  return sum;
+}
+
+function endThrows(f: () => number): number {
+  try {
+    return f();
+  } finally {
+    if (log.length < 9) {
+      throw new TypeError("the finally's own");
+    }
+  }
+}
+
+function endReturns(f: () => number): number {
+  try {
+    return f();
+  } finally {
+    return -1;
+  }
+}
+
+function endCalls(f: () => number, end: () => void): number {
+  try {
+    return f();
+  } finally {
+    end();
+  }
+}
+
+function nested(f: () => number): number {
+  try {
+    try {
+      return f();
+    } finally {
+      mark("inner");
+    }
+  } finally {
+    mark("outer");
+  }
+}
+
+function inCatch(f: () => number): number {
+  try {
+    return big(9);
+  } catch (e) {
+    try {
+      return f();
+    } finally {
+      mark("in the catch");
+    }
+  }
+}
+
+async function awaited(f: () => number): Promise<number> {
+  try {
+    await null;
+    return f();
+  } finally {
+    await null;
+    mark("awaited");
+  }
+}
+
+async function awaitsIt(f: () => Promise<number>): Promise<number> {
+  try {
+    return await f();
+  } finally {
+    mark("awaits it");
+  }
+}
+
+function* steps(f: (n: number) => number, n: number): Generator<number> {
+  try {
+    yield 0;
+    yield f(n);
+  } finally {
+    mark("steps");
+  }
+}
+
+interface Runs {
+  run(f: () => number): number;
+}
+
+class Plain implements Runs {
+  run(f: () => number): number {
+    try {
+      return f();
+    } finally {
+      mark("plain");
+    }
+  }
+}
+
+class Twice implements Runs {
+  held: () => number = () => 1;
+  run(f: () => number): number {
+    this.held = f;
+    try {
+      return this.held() * 2;
+    } finally {
+      mark("twice");
+    }
+  }
+}
+
+function said(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "threw", `${e}`);
+  }
+  console.log("  ", log.join(", "));
+  log.length = 0;
+}
+
+async function saidLater(name: string, f: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, "threw", `${e}`);
+  }
+  console.log("  ", log.join(", "));
+  log.length = 0;
+}
+
+async function main() {
+  for (const n of [2, 7]) {
+    const f = () => big(n);
+    said("value", () => value(f));
+    said("text", () => value(() => `n${big(n)}`));
+    said("quiet", () => value(() => "quiet"));
+    said("nothing", () => nothing(big, n));
+    said("assigned", () => assigned(f));
+    said("looped", () => looped(big, n));
+    said("the end throws", () => endThrows(f));
+    said("both throw", () => value(() => endThrows(f)));
+    said("the end returns", () => endReturns(f));
+    said("the end calls", () => endCalls(() => 1, () => mark(`${big(n)}`)));
+    said("nested", () => nested(f));
+    said("in a catch", () => inCatch(f));
+    said("steps", () => [...steps(big, n)].join(" "));
+    const runs: Runs[] = [new Plain(), new Twice()];
+    for (const r of runs) {
+      said("method", () => r.run(f));
+    }
+    await saidLater("awaited", () => awaited(f));
+    await saidLater("awaits it", () => awaitsIt(async () => big(n)));
+  }
+}
+
+main();

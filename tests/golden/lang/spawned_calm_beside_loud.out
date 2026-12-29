@@ -1,0 +1,7 @@
+41 40 5
+RangeError: loud 1
+closure
+50
+TypeError: from closure
+Error: deep
+2

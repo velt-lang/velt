@@ -1,0 +1,73 @@
+// check: no leaks
+// `e as MyError` in a `catch` of an error that is none: a `TypeError` that a `try` around it takes, with
+// the error as its `cause`. (JavaScript doesn't check it.)
+class A extends Error {
+  code = 1;
+}
+
+class B extends Error {
+  text = "b";
+}
+
+function thrower(k: number): void {
+  if (k === 0) {
+    throw new A("a");
+  }
+  if (k === 1) {
+    throw new B("b");
+  }
+  throw new RangeError("other");
+}
+
+function handled(k: number): string {
+  try {
+    thrower(k);
+    return "none";
+  } catch (e) {
+    return `code ${(e as A).code}`;
+  }
+}
+
+function either(k: number): string {
+  try {
+    thrower(k);
+    return "none";
+  } catch (e) {
+    const x = e as (A | B);
+    return x instanceof A ? "A" : "B " + x.text;
+  }
+}
+
+for (const f of [handled, either]) {
+  for (const k of [0, 1, 2]) {
+    try {
+      console.log(k, f(k));
+    } catch (e) {
+      const t = e as Error;
+      console.log(
+        k,
+        "caught",
+        t.name,
+        "|",
+        t.message,
+        "| cause",
+        (t.cause as (Error | undefined))?.message,
+      );
+    }
+  }
+}
+
+function same(k: number): void {
+  try {
+    try {
+      thrower(k);
+    } catch (e) {
+      console.log("code", (e as A).code);
+    }
+  } catch (e) {
+    console.log("outer", (e as Error).name, (e as Error).message);
+  }
+}
+
+same(0);
+same(2);

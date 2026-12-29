@@ -17,7 +17,7 @@ function each(all: Counter[], f: (c: Counter) => void): void {
   }
 }
 
-async function use(p: Promise<number, any>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   try {
     await p;
   } catch (e) {

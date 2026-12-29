@@ -8,7 +8,7 @@
 // tuples part by part. `add` takes ownership of the element; `values()` and the algebra results
 // hold the stored elements (objects shared, as in JS); `forEach` borrows.
 
-import { share } from "velt/lang/intrinsics";
+import { isExactClass, share } from "velt/lang/intrinsics";
 import { adaptMismatch } from "velt/lang/hooks/adapt";
 import { anyFnArg } from "velt/lang/hooks/any_methods";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_ENTRY_AT, MAP_KEY_AT, SET_WALK } from "velt/lang/hooks/keys";
@@ -22,6 +22,7 @@ import {
   setSymmetricDifference,
   setUnion,
 } from "./set_algebra";
+import { visitElements } from "velt/lang/map/visit";
 import { keyWalk } from "velt/lang/map/walk";
 import { SetPairWalk } from "./set_pair_walk";
 
@@ -141,10 +142,8 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
   }
 
   /** Visits the elements in insertion order, borrowing them. */
-  forEach<E>(f: (value: T) => void throws E) throws E {
-    this.items.forEach((_present, key) => {
-      f(key);
-    });
+  forEach(f: (value: T) => void) {
+    visitElements(this.items, f);
   }
 
   // The set algebra follows ES2025 (std/collections/set_algebra.velt): it reads this set's own
@@ -227,10 +226,18 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
  */
 function anySet_forEach<T>(s: Set<T>, args: any[], whole: any): any {
   const f = anyFnArg(args, 0);
-  s.forEach((x) => {
+  // As `anyMap_forEach` (std/lang/hooks/any_array_methods.velt).
+  if (!isExactClass(s)) {
+    s.forEach((x) => {
+      const value: any = x;
+      f(value, value, whole);
+    });
+    return undefined;
+  }
+  for (const x of s) {
     const value: any = x;
     f(value, value, whole);
-  });
+  }
   return undefined;
 }
 

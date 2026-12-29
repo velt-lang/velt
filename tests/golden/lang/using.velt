@@ -47,7 +47,7 @@ function early(n: i64): string {
 
 function fails() {
   using r = open("thrower");
-  throw new Boom("boom");
+  throw new Boom("boom") as any;
 }
 
 function main() {
