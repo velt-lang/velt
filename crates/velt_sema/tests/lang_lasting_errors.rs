@@ -45,12 +45,12 @@ fn an_error_that_lasts_starts_the_check_over_once() {
     assert_eq!(errors, ["mismatched types"]);
     assert_eq!(rounds, 3, "more when each is turned off by itself");
 
-    // One that is the same in every round (`settled_errors`) needs no check with everything off.
+    // One that is the same in every round (`settled_errors`) is told by the first.
     let before = velt_sema::check_rounds();
     let settled = "const wrong: number = \"text\";\n";
     let (_, diags) = load_src(&format!("{PROGRAM}{settled}")).check();
     assert_eq!(diags.iter().filter(|d| d.is_error()).count(), 1);
-    assert_eq!(velt_sema::check_rounds() - before, 2);
+    assert_eq!(velt_sema::check_rounds() - before, 1);
 
     // Without the error, and with one that only the first round reports (a class no error set
     // holds before the rounds find what the trap throws): no check with everything off.

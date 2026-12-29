@@ -38,8 +38,8 @@ pub(crate) trait MutWalk {
 
     fn func(&mut self, f: &mut ast::FnDecl) {
         for p in &mut f.sig.params {
-            self.opt_expr(p.default.as_mut());
-            self.pattern(p.pattern.as_mut());
+            self.opt_expr(p.default.as_deref_mut());
+            self.pattern(p.pattern.as_deref_mut());
         }
         self.block(&mut f.body);
     }
@@ -83,8 +83,8 @@ pub(crate) trait MutWalk {
                 if let Some(i) = init {
                     self.stmt(i);
                 }
-                self.opt_expr(cond.as_mut());
-                self.opt_expr(update.as_mut());
+                self.opt_expr(cond.as_deref_mut());
+                self.opt_expr(update.as_deref_mut());
                 self.block(body);
             }
             S::ForOf { iter, body, .. } => {
@@ -147,8 +147,8 @@ pub(crate) trait MutWalk {
             ast::ArrowBody::Expr(x) => self.expr(x),
         }
         for p in params {
-            self.opt_expr(p.default.as_mut());
-            self.pattern(p.pattern.as_mut());
+            self.opt_expr(p.default.as_deref_mut());
+            self.pattern(p.pattern.as_deref_mut());
         }
     }
 }

@@ -353,6 +353,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let ids = identity::Looks {
         any_impl: cx.any.and_then(|a| a.imp),
         proxy: cx.prelude_adt("Proxy"),
+        json_value: cx.prelude_adt("JsonValue"),
         tys: &cx.ty,
         copies: &copies,
         f: DefId(0),

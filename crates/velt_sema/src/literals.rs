@@ -99,12 +99,14 @@ impl Ctx<'_> {
             ast::Lit::Int {
                 value,
                 suffix: None,
-            } if *value >= 1 << 53 => Some(float_value(FloatTy::F64, *value as f64, l.negative)),
+            } if value.get() >= 1 << 53 => {
+                Some(float_value(FloatTy::F64, value.get() as f64, l.negative))
+            }
             ast::Lit::Int { value, suffix } => {
                 let t = suffix_ty(self, suffix).unwrap_or(self.ty.i64);
                 match self.ty.kind(t).clone() {
-                    TyKind::Int(it) => self.int_lit_value(it, *value, l.negative, span),
-                    TyKind::Float(ft) => Some(float_value(ft, *value as f64, l.negative)),
+                    TyKind::Int(it) => self.int_lit_value(it, value.get(), l.negative, span),
+                    TyKind::Float(ft) => Some(float_value(ft, value.get() as f64, l.negative)),
                     _ => {
                         self.err("invalid suffix for a number literal type", span);
                         None
@@ -161,13 +163,15 @@ pub(crate) fn lit_matches(v: &LitValue, l: &ast::SignedLit) -> bool {
         (LitValue::Str(a), ast::Lit::Str(b)) => !l.negative && a == b,
         (LitValue::Bool(a), ast::Lit::Bool(b)) => !l.negative && a == b,
         (LitValue::Int(it, n), ast::Lit::Int { value, suffix }) => {
-            suffix_ok(suffix, int_name(*it)) && *value <= i128::MAX as u128 && signed(*value) == *n
+            suffix_ok(suffix, int_name(*it))
+                && value.get() <= i128::MAX as u128
+                && signed(value.get()) == *n
         }
         (LitValue::Float(ft, bits), ast::Lit::Float { value, suffix }) => {
             suffix_ok(suffix, float_name(ft)) && float(*value) == f64::from_bits(*bits)
         }
         (LitValue::Float(ft, bits), ast::Lit::Int { value, suffix }) => {
-            suffix_ok(suffix, float_name(ft)) && float(*value as f64) == f64::from_bits(*bits)
+            suffix_ok(suffix, float_name(ft)) && float(value.get() as f64) == f64::from_bits(*bits)
         }
         _ => false,
     }

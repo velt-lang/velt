@@ -1,6 +1,6 @@
 //! The counted types' fields by name, for what a function asked (record.rs).
 
-use super::Boxing;
+use super::{Boxing, CycleKey};
 use crate::lower::ask::Field;
 use crate::lower::record::Said;
 
@@ -102,4 +102,25 @@ fields! {
     lock_builds
     gens_ask
     read_indirect
+}
+
+impl Boxing {
+    /// Is it `before` but for the closures that trace glue looks into?
+    pub(in crate::lower) fn looks_into_others(&self, before: &Boxing) -> bool {
+        self.env_traced != before.env_traced && {
+            let mut as_before = self.clone();
+            as_before.env_traced.clone_from(&before.env_traced);
+            as_before == *before
+        }
+    }
+
+    /// The closures that trace glue looks into are those of `next`: the function types of which they are others.
+    pub(in crate::lower) fn look_into(&mut self, next: &Boxing) -> Vec<CycleKey> {
+        let o = crate::lower::record::between();
+        let (was, is) = (self.env_traced.whole(o), next.env_traced.whole(o));
+        let keys = is.keys().chain(was.keys().filter(|k| !is.contains_key(k)));
+        let others = keys.filter(|k| was.get(k) != is.get(k)).cloned().collect();
+        self.env_traced.clone_from(&next.env_traced);
+        others
+    }
 }

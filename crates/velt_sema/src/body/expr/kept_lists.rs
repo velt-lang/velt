@@ -126,7 +126,13 @@ fn as_pairs(list: ast::Expr, span: Span) -> ast::Expr {
             span: at,
         };
         let expr = Box::new(e);
-        synth(ast::ExprKind::Cast { expr, ty }, at)
+        synth(
+            ast::ExprKind::Cast {
+                expr,
+                ty: Box::new(ty),
+            },
+            at,
+        )
     };
     let entry = synth(ast::ExprKind::Ident(ident(ENTRY)), at);
     let arrow = super::object_values::arrow(ENTRY, cast(cast(entry, "any"), PAIR), at);
@@ -236,7 +242,7 @@ impl FnCx<'_, '_> {
         };
         let cast = ast::ExprKind::Cast {
             expr: Box::new(synth(ast::ExprKind::Ident(ident(OBJECT)), span)),
-            ty: any,
+            ty: Box::new(any),
         };
         let o = synth(cast, span);
         if let (true, TyKind::Array(pair)) = (list.entries, self.cx.ty.kind(list.out)) {

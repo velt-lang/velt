@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
             }
         };
         let shadow = self.declare_local_mut(&p.name, own, LocalKind::Let, true);
-        self.note_readonly_array(shadow, p.ty.as_ref());
+        self.note_readonly_array(shadow, p.ty.as_deref());
         let stmt = hir::Stmt {
             kind: hir::StmtKind::Let {
                 local: shadow,
@@ -542,8 +542,8 @@ impl FnCx<'_, '_> {
         let thunk = ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![],
+                type_params: vec![].into(),
+                params: vec![].into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(arg.clone())),

@@ -245,8 +245,8 @@ fn undefined_getter(span: Span) -> velt_syntax::ast::Expr {
     velt_syntax::ast::Expr {
         id: velt_syntax::ast::NodeId(u32::MAX),
         kind: velt_syntax::ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body: velt_syntax::ast::ArrowBody::Expr(Box::new(value)),

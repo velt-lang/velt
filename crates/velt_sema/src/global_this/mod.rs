@@ -252,7 +252,7 @@ fn slot_item(key: &str, ty: ast::TypeExpr, span: Span) -> ast::Item {
             }),
             span,
         },
-        ty: Some(ty),
+        ty: Some(Box::new(ty)),
         init: Some(ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Lit(ast::Lit::Undefined),

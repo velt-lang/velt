@@ -255,8 +255,8 @@ impl FnCx<'_, '_> {
         let body = call_ident("Number", vec![ident_expr("#a0", span)], span);
         let arrow = synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: ps,
+                type_params: vec![].into(),
+                params: ps.into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(body)),

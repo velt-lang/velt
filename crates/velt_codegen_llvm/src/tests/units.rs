@@ -359,6 +359,28 @@ fn unit_modules_link_across_units() {
     assert!(!ir.contains("hidden") && !ir.contains("declare i64"));
 }
 
+/// Functions put away once the units are planned (`emit_objects_packing`): every unit's text is what it
+/// is of the whole program, and the program stays put away.
+#[test]
+fn units_of_a_packed_program_are_the_same() {
+    let mut p = program();
+    let plan = plan_placed(&p, &SPLIT);
+    let caps = crate::inlining::Caps::of_units(&p, &plan.shared.funcs);
+    let target = normalize("x86_64-unknown-linux-gnu").unwrap();
+    let texts = |p: &Program| -> Vec<String> {
+        let of = |u| crate::module::emit_unit_capped(p, &target, true, u, &plan.shared, &caps);
+        plan.units.iter().map(|u| of(u).unwrap()).collect()
+    };
+    let whole = texts(&p);
+    let told = std::cell::Cell::new(0);
+    let give_back = || told.set(told.get() + 1);
+    let packed = crate::Program::Packing(&mut p, &give_back).pack();
+    assert_eq!(told.get(), 1);
+    assert!(packed.funcs.iter().all(Function::is_packed));
+    assert_eq!(texts(packed), whole);
+    assert!(packed.funcs.iter().all(Function::is_packed));
+}
+
 /// An exported function used from another unit is declared `dso_local` (a direct call, no GOT)
 /// but not `hidden`: the entry object calls `velt_main` by name.
 #[test]

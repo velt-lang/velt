@@ -66,7 +66,7 @@ pub enum JsxAttrValue {
     /// `{expr}`; `span` includes the braces.
     Expr { expr: Expr, span: Span },
     /// `<el />` (an element or fragment directly as the value).
-    Element(JsxElement),
+    Element(Box<JsxElement>),
 }
 
 /// One child of an element or fragment.
@@ -89,7 +89,7 @@ pub enum JsxChild {
         expr: Expr,
         span: Span,
     },
-    Element(JsxElement),
+    Element(Box<JsxElement>),
 }
 
 impl JsxElement {

@@ -9,9 +9,14 @@ edition.workspace = true
 [dependencies]
 semver = "1.0.28"
 
+[target.'cfg(unix)'.dependencies]
+# The processes below one that is ended (tree.rs).
+libc = "0.2.189"
+
 [target.'cfg(windows)'.dependencies]
-# Which processor the machine has, whatever this process was built for (zig.rs).
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+# Which processor the machine has, whatever this process was built for (zig.rs), and the job of a
+# `velt` that is asked something (tree.rs).
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

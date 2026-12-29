@@ -292,8 +292,8 @@ impl FnCx<'_, '_> {
         let lit = match (&l.lit, t.kind(ty)) {
             (ast::Lit::Int { value, .. }, TyKind::Int(it)) => {
                 let it = *it;
-                if *value > int_max(it, l.negative)
-                    || (l.negative && !it.is_signed() && *value != 0)
+                if value.get() > int_max(it, l.negative)
+                    || (l.negative && !it.is_signed() && value.get() != 0)
                 {
                     self.cx
                         .err(format!("literal out of range for `{}`", int_name(it)), span);
@@ -306,17 +306,17 @@ impl FnCx<'_, '_> {
                     (1u128 << bits) - 1
                 };
                 let v = if l.negative {
-                    value.wrapping_neg() & mask
+                    value.get().wrapping_neg() & mask
                 } else {
-                    *value
+                    value.get()
                 };
                 hir::Lit::Int(v)
             }
             (ast::Lit::Float { value, .. }, TyKind::Float(_)) => {
                 hir::Lit::Float(if l.negative { -value } else { *value })
             }
-            (ast::Lit::Int { value, .. }, TyKind::Float(_)) if !l.negative || *value > 0 => {
-                let v = *value as f64;
+            (ast::Lit::Int { value, .. }, TyKind::Float(_)) if !l.negative || value.get() > 0 => {
+                let v = value.get() as f64;
                 hir::Lit::Float(if l.negative { -v } else { v })
             }
             (ast::Lit::Str(s), TyKind::Str) if !l.negative => hir::Lit::Str(s.clone()),

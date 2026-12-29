@@ -256,21 +256,19 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
-    /// `(code) -> bool`: does the function with that code take another value than the function type
-    /// says (never_seen.rs)?
+    /// `(code) -> bool`: does the function take an extra value (never_seen.rs)?
     FnTakesValue,
-    /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
-    /// (any_number.rs).
+    /// `(data, desc, out) -> bool`: convert a number in an `any` (any_number.rs).
     AnyNumeric,
-    /// `(data, desc, out)`: as `AnyNumeric`, stopping with the `TypeError` on a value that is
-    /// not a number (any_number.rs).
+    /// As `AnyNumeric`, stopping with a `TypeError` on a non-number (any_number.rs).
     AnyNumericOrError,
-    /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
-    /// `AnyNumericOrError` (any_number.rs).
+    /// `(desc)`: stop with the `TypeError` of `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
     /// `(err: ptr)`, never returning: report the owned error and exit with 1.
     /// A pointer error is passed by value, any other error by address.
     Uncaught,
+    /// Report and release the error of `main`, then return for the program's cleanup.
+    ReportMain,
     /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
     /// takes no error (attempt.rs `catch_unwind`).
     CallPlain,
@@ -453,6 +451,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::ReportMain => "reportmain",
             Glue::CallPlain => "callplain",
             Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
@@ -592,7 +591,9 @@ impl Glue {
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
-            Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught | Glue::ReportMain | Glue::CallPlain => {
+                (vec![Ptr], Unit)
+            }
             Glue::JsText => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool, Ptr], U8),
         }
@@ -724,6 +725,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::ReportMain => lw.report_main_body(args[0], ty),
             Glue::CallPlain => lw.call_plain_body(args[0], ty),
             Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
@@ -760,10 +762,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAnyTry { .. } => lw.glue_from_any_try_body(&args, (ty, g)),
         }
         let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
-        // A tracked class's object drop that reaches its own class through its fields' types is
-        // out of line too: the drop glue of the array of its children then inlines into the
-        // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)
-        // stays inlinable, so an object that never escapes needs no allocation at all
+        // Keep recursive drops out of line so the children's array drop can inline
+        // (bench/showcase/tsx/render.velt). Other drops may inline to elide allocations
         // (bench/proxy/proxy_forward_receiver.velt).
         let out_of_line = matches!(g, Glue::AnyArrayLoop)
             || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
@@ -788,6 +788,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
+                | Glue::ReportMain
                 | Glue::View(_)
         ) {
             f.inline = vir::Inline::Never;
