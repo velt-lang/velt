@@ -9,8 +9,8 @@ use rustc_hash::FxHashSet;
 use super::values::Resolver;
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
-use crate::visit;
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
+use crate::visit_ref;
 
 #[derive(Default)]
 pub(super) struct Found {
@@ -32,6 +32,20 @@ pub(super) struct Found {
     /// The closures written as (or resolved from) the argument of an `RwLock`'s `read`, and
     /// the function each `read` call is in.
     pub(super) reads: Vec<(DefId, DefId)>,
+}
+
+impl Found {
+    /// Notes the callbacks for a reload that keeps the lock checks (`crate::kept_checks`).
+    pub(super) fn keep(&self, cx: &mut Ctx, res: &Resolver) {
+        if !cx.rules.keeps_checks() {
+            return;
+        }
+        let named = self.named.iter().map(|n| n.0);
+        let run = self.callbacks.iter().map(|c| c.0).chain(named).collect();
+        let unknown = !self.opaque.is_empty();
+        let noted = crate::kept_checks::Callbacks::of(cx, run, &res.looked, unknown);
+        cx.rules.note_callbacks(noted);
+    }
 }
 
 /// Every callback of the program's `with` calls.
@@ -143,11 +157,11 @@ fn calls_in(
     pick: impl Fn(&Callee, usize) -> bool,
     mut called: Option<&mut FxHashSet<DefId>>,
 ) -> Calls {
-    let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+    let Some(f) = cx.defs.lend(d) else {
         return vec![];
     };
     let mut args_found: Vec<(Vec<Expr>, bool)> = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+    visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
         if let E::Call { callee, args } = &e.kind {
             if let (Callee::Def(g, _), Some(called)) = (callee, called.as_deref_mut()) {
                 called.insert(*g);
@@ -169,7 +183,7 @@ fn calls_in(
         }
     });
     let params: Vec<LocalId> = f.params.iter().map(|p| p.local).collect();
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give(d, f);
     args_found
         .into_iter()
         .map(|(a, read)| (a, params.clone(), read))
