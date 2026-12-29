@@ -197,6 +197,12 @@ impl Summary {
             .collect();
         // Loaded in one version only: reached, even where lazy std checked all of it.
         let fact = Change::Fact("reached std");
+        if std::env::var_os("VELT_DIAG").is_some() {
+            let show = |what: &str, v: Vec<&String>| if !v.is_empty() { eprintln!("DIAG {what} {}: {:?}", v.len(), v.iter().take(12).collect::<Vec<_>>()) };
+            show("reached now", self.unchecked.difference(&newer.unchecked).collect());
+            show("no longer reached", newer.unchecked.difference(&self.unchecked).collect());
+            show("in one version", only_one.iter().copied().filter(|n| loaded(n)).collect());
+        }
         if only_one.iter().any(|n| loaded(n)) && !out.contains(&fact) {
             let at = self.facts.iter().position(|f| f.0 == "reached std");
             let before = |c: &Change| match c {

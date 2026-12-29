@@ -29,6 +29,7 @@ mod numbers;
 mod plain_tuples;
 mod proxies;
 mod quiet;
+mod reach_std;
 mod readers;
 mod same_types;
 mod std_methods;

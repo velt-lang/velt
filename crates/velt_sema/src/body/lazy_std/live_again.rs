@@ -50,6 +50,9 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
     let changed = state(cx) != before || cx.std_missed;
+    if changed && std::env::var_os("VELT_DIAG").is_some() {
+        eprintln!("DIAG reached: missed {} before {before:?} now {:?}", cx.std_missed, state(cx));
+    }
     #[cfg(debug_assertions)]
     if !changed {
         let live = cx.lazy.live.live.clone();

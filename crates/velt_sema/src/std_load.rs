@@ -370,6 +370,7 @@ impl<'m> Ctx<'m> {
                 let served = of.served.filter(|_| of.past_bodies);
                 let known = served.and_then(|s| Some((s, s.known(path)?)));
                 let Some((served, batch)) = known else {
+                    if std::env::var_os("VELT_DIAG").is_some() { eprintln!("DIAG module not loaded: {path}"); }
                     self.std_missed = true;
                     return;
                 };
