@@ -10,7 +10,7 @@ use crate::manifest::{AllowedFrom, Dependency, Manifest};
 use crate::record::configure;
 use crate::relpath;
 use crate::with_std;
-use crate::workspace::Workspace;
+use crate::workspace::{self, Workspace};
 
 /// The graph of the package rooted at `root` (absolute) for `target`, the root package first.
 pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> {
@@ -21,8 +21,10 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     // By where links lead, each directory as it was first named: a linked package is one package.
     let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
+    let mut entries: Vec<String> = vec![];
+    let mut refused: Vec<(String, String)> = vec![];
     while let Some(dir) = todo.pop_front() {
-        let manifest = manifest_of(&dir)?;
+        let manifest = manifest_of(&dir, &root)?;
         let name = manifest.package.name.clone();
         match names.get(&name) {
             Some(known) if *known == dir => continue,
@@ -37,13 +39,16 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
         };
         let base = manifest_base(&dir, &root);
         let mut dependencies = BTreeMap::new();
-        for (dependency, spec) in &manifest.dependencies {
+        // The root's tests and tools are built here; nobody else's are.
+        let dev = (manifest.dev_dependencies.iter()).filter(|_| dir == root);
+        for (dependency, spec) in manifest.dependencies.iter().chain(dev) {
             let at = directory_of(&name, dependency, spec, &base)?;
             let at = named.entry(real(&at)).or_insert(at).clone();
             todo.push_back(at.clone());
             dependencies.insert(dependency.clone(), at);
         }
         if dir == root {
+            entries = (manifest.allow_native.iter().map(|a| a.to_source())).collect();
             allowed = (manifest.allow_native.iter())
                 .filter(|a| a.from == AllowedFrom::Root)
                 .map(|a| a.name.clone())
@@ -52,27 +57,48 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
         } else if manifest.has_native_code() && !allowed.contains(&name) {
             // The compiler refuses `declare c` in such a package, but a C library's code can run
             // without being called. `velt install` refuses it with more words.
-            return Err(format!(
-                "package `{name}` has native code, which runs with no safety net{}; allow it with `allowNative: [\"{name}\"]` in package.velt",
-                unchecked_note(&manifest)
-            ));
+            refused.push((name.clone(), unchecked_note(&manifest)));
         }
         let added = graph.add(&name, &dir, dependencies);
         configure(added, &manifest);
         added.with_std = with_std::tested(&name, &manifest.package.version, None, "");
         added.c_bundle = built_into(&dir, &manifest, target).map(CBundle::FromSource);
     }
-    Ok(graph)
+    if refused.is_empty() {
+        return Ok(graph);
+    }
+    let lines: Vec<String> = (refused.iter())
+        .map(|(name, note)| {
+            format!("package `{name}` has native code, which runs with no safety net{note}")
+        })
+        .collect();
+    // With what is allowed already: whoever copies the line keeps it.
+    entries.extend(refused.iter().map(|(name, _)| format!("\"{name}\"")));
+    Err(format!(
+        "{}; allow it with `allowNative: [{}]` in package.velt",
+        lines.join("\n"),
+        entries.join(", ")
+    ))
 }
 
-/// The manifest of the package in `dir`, a workspace's member with what the workspace says.
-fn manifest_of(dir: &Path) -> Result<Manifest, String> {
-    if let Some(ws) = Workspace::find(dir)? {
-        if let Some(member) = ws.member_at(dir) {
-            return Ok(ws.effective_manifest(member));
-        }
+/// The manifest of the package in `dir` for a build of `root`, a workspace's member with what the
+/// workspace says. The package manager reads them by the same rule
+/// (packages/vpm/src/workspace/member_manifests.velt): the workspace of another package than the root
+/// is read only when the manifest has a `"workspace"`, and only when it lists the package.
+fn manifest_of(dir: &Path, root: &Path) -> Result<Manifest, String> {
+    let manifest = Manifest::from_dir(dir)?;
+    if dir != root && !manifest.dependencies.values().any(Dependency::is_workspace) {
+        return Ok(manifest);
     }
-    Manifest::from_dir(dir)
+    // A link (npm's `node_modules/x`) is no member; what it leads to may be.
+    let own = manifest_base(dir, root);
+    if workspace::listing(&own)?.is_none() {
+        return Ok(manifest);
+    }
+    let workspace = Workspace::find(&own)?;
+    let member =
+        (workspace.as_ref()).and_then(|ws| Some(ws.effective_manifest(ws.member_at(&own)?)));
+    Ok(member.unwrap_or(manifest))
 }
 
 /// The C libraries of `manifest` that aren't checked against headers, for the refusal.
@@ -226,6 +252,64 @@ mod tests {
     }
 
     #[test]
+    fn a_member_of_another_workspace_finds_its_neighbors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = package(tmp.path(), "app", "app", "ui: { path: \"../ws/ui\" }");
+        package(tmp.path(), "ws/ui", "ui", "low: \"workspace\"");
+        let low = package(tmp.path(), "ws/low", "low", "");
+        let members = |list: &str| {
+            let text = format!("export const workspace: Workspace = {{ members: [{list}] }};");
+            std::fs::write(tmp.path().join("ws").join(workspace::WORKSPACE_FILE), text).unwrap();
+        };
+        members("\"ui\", \"low\"");
+        assert_eq!(
+            graph(&app, None).unwrap().packages()[1].dependencies["low"],
+            low
+        );
+        // A workspace that doesn't list the package says nothing about it.
+        members("\"low\", \"gone\"");
+        let err = graph(&app, None).unwrap_err();
+        assert!(err.contains("`low` of `ui`"), "{err}");
+        // One that does has to be in order, but only for a package that needs it.
+        members("\"ui\", \"low\", \"gone\"");
+        let err = graph(&app, None).unwrap_err();
+        assert!(err.contains("`gone` matches no package"), "{err}");
+        package(tmp.path(), "ws/ui", "ui", "low: { path: \"../low\" }");
+        graph(&app, None).unwrap();
+    }
+
+    #[test]
+    fn only_the_roots_dev_dependencies_are_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The closing braces are `package`'s.
+        let app = package(
+            tmp.path(),
+            "app",
+            "app",
+            "lib: { path: \"../lib\" } }, devDependencies: { kit: { path: \"../kit\" }",
+        );
+        let dev = " }, devDependencies: { gone: { path: \"../gone\" }";
+        package(tmp.path(), "lib", "lib", dev);
+        package(
+            tmp.path(),
+            "kit",
+            "kit",
+            &format!("app: {{ path: \"../app\" }}{dev}"),
+        );
+        let graph = graph(&app, None).unwrap();
+        let names: Vec<&str> = graph.packages().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["app", "lib", "kit"]);
+        assert!(graph.packages()[0].dependencies.contains_key("kit"));
+        assert!(graph.packages()[0].dev_dependencies.contains("kit"));
+        let lib = tmp.path().join("lib/src/lib.velt");
+        let why = graph.dependency_root(&lib, "gone").unwrap_err();
+        assert!(
+            why.starts_with("`gone` is a dev dependency of `lib`"),
+            "{why}"
+        );
+    }
+
+    #[test]
     fn a_dependency_from_elsewhere_needs_velt() {
         let tmp = tempfile::tempdir().unwrap();
         let app = package(tmp.path(), "app", "app", "json: \"1.2\"");
@@ -251,8 +335,29 @@ mod tests {
         let err = graph(&app(""), None).unwrap_err();
         assert!(err.contains("package `n` has native code"), "{err}");
         assert!(err.contains("C library `x` is not checked"), "{err}");
-        // Allowed from a repository is not allowed from a directory.
+        // Both are named at once, with one line that allows them.
+        package(tmp.path(), "m", "m", "");
+        std::fs::write(
+            tmp.path().join("m/package.velt"),
+            text.replace("\"n\"", "\"m\""),
+        )
+        .unwrap();
+        let both = package(
+            tmp.path(),
+            "both",
+            "both",
+            "n: { path: \"../n\" }, m: { path: \"../m\" }",
+        );
+        let err = graph(&both, None).unwrap_err();
+        assert!(err.contains("package `n` has native code"), "{err}");
+        assert!(err.contains("allowNative: [\"m\", \"n\"]"), "{err}");
         let git = "{ name: \"n\", git: \"https://example.com/n\" }";
+        let err = graph(&app(git), None).unwrap_err();
+        assert!(
+            err.contains(&format!("allowNative: [{git}, \"n\"]")),
+            "{err}"
+        );
+        // Allowed from a repository is not allowed from a directory.
         assert!(graph(&app(git), None).is_err());
         graph(&app("\"n\""), None).unwrap();
     }

@@ -1,0 +1,280 @@
+// `velt publish --workspace` and `-p`: the members of a workspace, in the order they depend on each other,
+// to a registry server and to one in a directory; what is left after a failure; and an app elsewhere
+// that uses what was published.
+
+import { rmSync } from "velt/fs";
+import { describe, expect, it } from "velt/test";
+import { hostTriple } from "vpm";
+import { Env, Sandbox } from "./support/sandbox";
+import { Server } from "./support/server";
+
+const TYPES = `import type { VNode } from "./jsx-runtime";
+
+declare global {
+  namespace JSX {
+    type Element = VNode;
+    interface IntrinsicElements {
+      box: { label?: string; children?: any };
+    }
+    interface ElementChildrenAttribute {
+      children: {};
+    }
+  }
+}
+`;
+
+const RUNTIME = `import "./types";
+
+export type VNode = { type: string | Function; props: Record<string, any> };
+
+export function jsx(
+  type: string | Function,
+  props: { [key: string]: any } | null,
+  key?: string,
+): VNode {
+  return { type, props: props ?? {} };
+}
+`;
+
+function manifest(name: string, version: string, fields: string = ""): string {
+  return `export const pkg: Package = {\n  name: "${name}",\n  version: "${version}",\n${fields}};\n`;
+}
+
+function workspace(s: Sandbox, fields: string = ""): void {
+  s.write(
+    "repo/velt.workspace.velt",
+    `export const workspace: Workspace = { members: ["*"], ${fields} };\n`,
+  );
+}
+
+/**
+ * The workspace `repo`: `ui`, a JSX runtime; `core`, whose tests use the private `testkit`, which is
+ * built on it; and `card`, which uses both.
+ */
+async function repo(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  workspace(s);
+  s.write("repo/ui/package.velt", manifest("ui", "0.3.0"));
+  s.write("repo/ui/src/types.velt", TYPES);
+  s.write("repo/ui/src/jsx-runtime.velt", RUNTIME);
+  s.write(
+    "repo/core/package.velt",
+    manifest("core", "0.4.1", `  devDependencies: { testkit: "workspace" },\n`),
+  );
+  s.write("repo/core/src/lib.velt", `export function answer(): number {\n  return 42;\n}\n`);
+  s.write(
+    "repo/testkit/package.velt",
+    manifest("testkit", "0.0.1", `  private: true,\n  dependencies: { core: "workspace" },\n`),
+  );
+  s.write(
+    "repo/card/package.velt",
+    manifest(
+      "card",
+      "0.1.0",
+      `  dependencies: { core: "workspace", ui: "workspace" },\n  jsx: { importSource: "ui" },\n`,
+    ),
+  );
+  s.write(
+    "repo/card/src/lib.velt",
+    `import { answer } from "core";\n\nexport function Card() {\n  return <box label={\`\${answer()}\`}>hello</box>;\n}\n`,
+  );
+  return s;
+}
+
+/** The members a run published, in order. */
+function published(err: string): string[] {
+  return [...err.matchAll(/Published `([^`]+)`/g)].map((m): string => m[1]);
+}
+
+const REGISTRY = "home/registry";
+
+describe("velt publish of a workspace's members", () => {
+  it("goes to a server, and an app elsewhere is built from it", async () => {
+    const s = await repo();
+    const added = await s.out("", ["registry", "user", "add", "alice", "--dir", "served"]);
+    const server = await Server.start(s, ["registry", "serve", "--port", "0", "--dir", "served"]);
+    try {
+      const lines = added.trim().split("\n");
+      await s.ok("", ["login", server.url, "--token-stdin"], {}, `${lines[lines.length - 1]}\n`);
+      workspace(s, `registry: "${server.url}"`);
+      const said = await s.ok("repo", ["publish", "--workspace"], { VELT_REGISTRY: "" });
+      expect(published(said)).toEqual(["core", "ui", "card"]);
+      expect(said).toContain("Skipping testkit (`private: true`)");
+      expect(said).toContain("on 3 members: 3 published");
+
+      const there: Env = { VELT_HOME: s.path("elsewhere"), VELT_REGISTRY: server.url };
+      s.write("app/package.velt", manifest("app", "0.1.0", `  jsx: { importSource: "ui" },\n`));
+      s.write(
+        "app/src/main.velt",
+        `import { Card } from "card";\n\nconst page = <box><Card /></box>;\nconsole.log(page.type, JSON.stringify(Card().props));\n`,
+      );
+      await s.ok("app", ["add", "card"], there);
+      await s.ok("app", ["add", "ui"], there);
+      expect((await s.run("app", ["run"], there)).out).toBe(
+        `box {"label":"42","children":"hello"}\n`,
+      );
+      expect(s.read("app/velt.lock.json")).not.toContain("testkit");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("goes on where it stopped", async () => {
+    const s = await repo();
+    // Nothing goes out while a member can't.
+    s.edit(
+      "repo/card/package.velt",
+      `core: "workspace"`,
+      `core: "workspace", far: { path: "../far" }`,
+    );
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(
+      "dependency `far` has only a `path`",
+    );
+    s.edit("repo/card/package.velt", `, far: { path: "../far" }`, "");
+    s.write("repo/core/src/more.velt", `import "testkit";\n`);
+    expect((await s.fails("repo", ["publish", "--workspace"])).replaceAll("\\", "/")).toContain(
+      "src/more.velt:1:8: error: `testkit` is a dev dependency",
+    );
+    rmSync(s.path("repo/core/src/more.velt"));
+    expect(s.has(`${REGISTRY}/core/index.json`)).toBe(false);
+    // A name nobody may unpack is found when the files are read, by which `core` is out.
+    s.write("repo/ui/src/caf\u00e9.velt", "");
+    const cut = await s.fails("repo", ["publish", "--workspace"]);
+    expect(cut).toContain("published: `core` 0.4.1; left: `ui` 0.3.0, `card` 0.1.0");
+    expect(s.has(`${REGISTRY}/card/index.json`)).toBe(false);
+    rmSync(s.path("repo/ui/src/caf\u00e9.velt"));
+    const again = await s.ok("repo", ["publish", "--workspace"]);
+    expect(published(again)).toEqual(["ui", "card"]);
+    expect(again).toContain("Skipping `core` 0.4.1 (it is published already)");
+
+    // A new version of `core` is no change of `card`; new contents under an old version are said.
+    s.edit("repo/core/package.velt", "0.4.1", "0.4.2");
+    s.write("repo/ui/src/more.velt", "export const more: number = 1;\n");
+    const third = await s.ok("repo", ["publish", "--workspace"]);
+    expect(published(third)).toEqual(["core"]);
+    expect(third).toContain("Skipping `card` 0.1.0 (it is published already)");
+    expect(third).toContain("Skipping `ui` 0.3.0 (it is published already, and has changed since");
+  });
+
+  it("writes what the registry knows in place of the workspace", async () => {
+    const s = await repo();
+    workspace(s, `velt: ">=0.1", dependencies: { json: { version: "1.2", path: "json" } }`);
+    s.edit("repo/card/package.velt", `core: "workspace"`, `core: "workspace", json: "workspace"`);
+    await s.ok("repo", ["publish", "-p", "core", "-p", "ui"]);
+    // From the member's own directory too.
+    await s.ok("repo/card", ["publish"]);
+    expect(s.read(`${REGISTRY}/card/0.1.0/package.velt`)).toBe(
+      manifest(
+        "card",
+        "0.1.0",
+        `  dependencies: { core: "0.4.1", json: "1.2", ui: "0.3.0" },\n  jsx: { importSource: "ui" },\n  velt: ">=0.1",\n`,
+      ),
+    );
+    expect(s.read(`${REGISTRY}/core/0.4.1/package.velt`)).toBe(
+      manifest("core", "0.4.1", `  velt: ">=0.1",\n`),
+    );
+  });
+
+  it("refuses what nobody could install", async () => {
+    const s = await repo();
+    expect(await s.fails("repo/card", ["publish"])).toContain(
+      "it is built from the member `core`, whose version 0.4.1 is not in the registry",
+    );
+    s.edit("repo/core/package.velt", `  devDependencies: { testkit: "workspace" },\n`, "");
+    s.edit("repo/testkit/package.velt", `  dependencies: { core: "workspace" },\n`, "");
+    s.edit("repo/card/package.velt", `core: "workspace"`, `testkit: "workspace"`);
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(
+      "cannot publish `card`: its dependency `testkit` is `private: true` in testkit/package.velt",
+    );
+    workspace(s, `dependencies: { json: { path: "json" } }`);
+    s.edit("repo/card/package.velt", `testkit: "workspace"`, `json: "workspace"`);
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(
+      "its dependency `json` has no `version` in velt.workspace.velt",
+    );
+    expect(s.has(`${REGISTRY}/core/index.json`)).toBe(false);
+  });
+
+  it("doesn't publish a member that is built from what the registry doesn't have", async () => {
+    const s = await repo();
+    // `ui` hands on what `core` has, so `card` can use it without naming `core`.
+    s.edit(
+      "repo/ui/package.velt",
+      `"0.3.0",\n`,
+      `"0.3.0",\n  dependencies: { core: "workspace" },\n`,
+    );
+    s.write("repo/ui/src/lib.velt", `export * from "core";\n`);
+    s.edit("repo/card/package.velt", `core: "workspace", `, "");
+    s.write(
+      "repo/card/src/lib.velt",
+      `import { answer } from "ui";\n\nexport const x: number = answer();\n`,
+    );
+    await s.ok("repo", ["publish", "--workspace"]);
+    s.write("repo/core/src/more.velt", "export const more: number = 1;\n");
+    s.edit("repo/card/package.velt", "0.1.0", "0.2.0");
+    const changed =
+      "cannot publish `card`: it is built from the member `core`, which has changed since its version 0.4.1 was published; raise the `version` of `core` in core/package.velt";
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(changed);
+    expect(await s.fails("repo/card", ["publish"])).toContain(changed);
+    expect(s.has(`${REGISTRY}/card/0.2.0`)).toBe(false);
+    s.edit("repo/core/package.velt", "0.4.1", "0.4.2");
+    // Published in the version it has here, or before `card`.
+    expect(await s.fails("repo/card", ["publish"])).toContain("whose version 0.4.2 is not in");
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual(["core", "card"]);
+
+    // A license, a comment in the manifest or the workspace's `velt` is no such change.
+    s.write("repo/core/LICENSE", "MIT\n");
+    s.edit("repo/core/package.velt", `  name:`, `  // the core\n  name:`);
+    workspace(s, `velt: ">=0.1"`);
+    s.edit("repo/card/package.velt", "0.2.0", "0.3.0");
+    const last = await s.ok("repo", ["publish", "--workspace"]);
+    expect(published(last)).toEqual(["card"]);
+    expect(last).not.toContain("has changed since");
+  });
+
+  it("says which members it needs, and what isn't for several", async () => {
+    const s = await repo();
+    expect(await s.fails("repo", ["publish"])).toContain("`--workspace` for all of them, or `-p");
+    expect(await s.fails("repo", ["publish", "-p", "testkit"])).toContain(
+      "nothing to publish: `testkit` is `private: true`",
+    );
+    expect(await s.fails("repo", ["publish", "--workspace", "--native-only"])).toContain(
+      "`--native-only` is for the libraries of one package, and 3 members are selected",
+    );
+    expect(await s.fails("repo", ["publish", "--affected"])).toContain("has no `--affected`");
+    expect(await s.fails("", ["publish", "--workspace"])).toContain(
+      "there is no velt.workspace.velt",
+    );
+  });
+
+  it("adds the libraries a cut kept from a member with C", async () => {
+    if ((process.env.VELT_ZIG ?? "") == "") {
+      console.log("skipped: VELT_ZIG names no zig to compile C with");
+      return;
+    }
+    const s = await repo();
+    const host = hostTriple();
+    s.write(
+      "repo/core/package.velt",
+      manifest(
+        "core",
+        "0.4.1",
+        `  native: { c: { fast: { sources: ["native/fast.c"], headers: ["native/fast.h"] } }, targets: ["${host}"] },\n`,
+      ),
+    );
+    s.write("repo/core/native/fast.h", "int fast_answer(void);\n");
+    s.write("repo/core/native/fast.c", "int fast_answer(void) { return 42; }\n");
+    const allow = `allowNative: ["core"], `;
+    s.edit("repo/card/package.velt", "  jsx:", `  ${allow}jsx:`);
+    s.edit("repo/testkit/package.velt", "  private:", `  ${allow}private:`);
+    await s.ok("repo", ["publish", "--workspace"]);
+    // As a cut right after the package itself leaves it.
+    const index = s.read(`${REGISTRY}/core/index.json`);
+    const native = index.indexOf(`,\n      "native"`);
+    s.write(`${REGISTRY}/core/index.json`, `${index.slice(0, native)}\n    }\n  ]\n}\n`);
+    rmSync(s.path(`${REGISTRY}/core/0.4.1.native`), { recursive: true });
+    rmSync(s.path("repo/core/target"), { recursive: true });
+    const again = await s.ok("repo", ["publish", "--workspace"]);
+    expect(again).toContain(`prebuilt library for ${host}`);
+    expect(s.read(`${REGISTRY}/core/index.json`)).toBe(index);
+  });
+});

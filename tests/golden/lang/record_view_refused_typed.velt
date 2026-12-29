@@ -1,7 +1,8 @@
 // check: no leaks
 // The `TypeError` of a write the viewed object can't take (record_view_refused_caught.velt),
 // through records whose values are no `any`: a caller's `catch` takes it wherever the program
-// makes the view, also after the function that writes, by a generic function or in a field.
+// makes the view, also after the function that writes, by a generic function or in a field. A new
+// key is the object's in this program, as in Node; the delete and the key in `tags` are refused.
 class Named extends Error {
   code: number;
   constructor(code: number, message: string) {

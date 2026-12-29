@@ -1,0 +1,44 @@
+cast {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+cast {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+given {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+given {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+field {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+field {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+array {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+array {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+tuple {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+tuple {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+record {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+record {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+result {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+result {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+type {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+type {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+class {"size":2,"color":"red","inner":{"n":3}} {"size":2,"color":"red","inner":{"n":3}} red 2 3
+class {"color":"red","inner":{"n":4}} {"color":"red","inner":{"n":4}} 4 undefined
+cast {"kind":"dot","n":2} {"kind":"dot","n":2}
+cast {"kind":"dot","n":3} {"kind":"dot","n":3}
+array {"kind":"dot","n":2} {"kind":"dot","n":2}
+array {"kind":"dot","n":3} {"kind":"dot","n":3}
+record {"kind":"dot","n":2} {"kind":"dot","n":2}
+record {"kind":"dot","n":3} {"kind":"dot","n":3}
+type {"kind":"dot","n":2} {"kind":"dot","n":2}
+type {"kind":"dot","n":3} {"kind":"dot","n":3}
+cast {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+cast {"u":"x","o":{"n":2}} 2
+cast {"u":3,"o":"y"} {"u":3,"o":"y"}
+array {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+array {"u":"x","o":{"n":2}} 2
+array {"u":3,"o":"y"} {"u":3,"o":"y"}
+tuple {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+tuple {"u":"x","o":{"n":2}} 2
+tuple {"u":3,"o":"y"} {"u":3,"o":"y"}
+record {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+record {"u":"x","o":{"n":2}} 2
+record {"u":3,"o":"y"} {"u":3,"o":"y"}
+type {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+type {"u":"x","o":{"n":2}} 2
+type {"u":3,"o":"y"} {"u":3,"o":"y"}
+unknown {"u":"x","o":{"n":1}} {"u":"x","o":{"n":1}}
+unknown {"u":"x","o":{"n":2}} 2
+unknown {"u":3,"o":"y"} {"u":3,"o":"y"}

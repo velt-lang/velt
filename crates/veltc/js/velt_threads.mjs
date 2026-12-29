@@ -19,7 +19,8 @@
 //
 // Sharing memory needs a page that is cross-origin isolated (the headers
 // `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). On
-// any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there.
+// any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there, and
+// the console says why. So it is in a browser without `Atomics.waitAsync`.
 
 import { VeltExit, clockHost, envHost, loadVelt } from "./velt_web.mjs";
 
@@ -28,6 +29,11 @@ const threads = node?.("node:worker_threads");
 const URL_HERE = import.meta.url;
 /** How a message that starts a worker is told from any other. */
 const TAG = "velt-thread";
+/**
+ * The end of a thread's stack that the program's own functions stop above (velt_codegen_llvm
+ * `llc/stack_guard.rs`): for the code of the C library and of velt_support, which has no such check.
+ */
+const STACK_SPARE = 16384;
 /** The most workers a program is given. */
 const MOST_WORKERS = 256;
 
@@ -45,7 +51,9 @@ export async function runVelt(source, options = {}) {
     throw new RangeError(`velt: workers is ${wanted}, not a whole number from 1 to ${MOST_WORKERS}`);
   }
   const module = await compile(await source);
-  const shares = threads !== undefined || globalThis.crossOriginIsolated === true;
+  const missing = wanted > 1 ? lacks() : undefined;
+  if (missing) console.warn(`velt: the program runs on one thread: ${missing}`);
+  const shares = lacks() === undefined;
   const count = shares ? wanted : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
@@ -117,6 +125,15 @@ export async function runVelt(source, options = {}) {
       prints,
     });
   });
+}
+
+/** What several threads need that is not here, if anything. */
+function lacks() {
+  if (threads === undefined && globalThis.crossOriginIsolated !== true) {
+    return "the page is not cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp)";
+  }
+  // Worker 0 sleeps with it, in its event loop.
+  if (typeof Atomics.waitAsync !== "function") return "this browser has no Atomics.waitAsync";
 }
 
 function cores() {
@@ -204,7 +221,8 @@ async function workerMain(message, post, begun) {
   channel.port1.onmessage = turn;
   channel.port1.unref?.();
   const arm = () => {
-    if (wanted === 0 || armed || rt.ended) return;
+    // The only thread is woken by its timers and its promises alone.
+    if (wanted === 0 || armed || rt.ended || count === 1) return;
     armed = true;
     seen(wanted + 4);
     const wait = Atomics.waitAsync(new Int32Array(memory.buffer), wanted >> 2, 0);
@@ -218,6 +236,8 @@ async function workerMain(message, post, begun) {
   };
   const threadsHost = {
     count: () => count,
+    // Where this thread's stack ends; the first one's at the memory's start, which 0 would not say.
+    stack: () => rt.exports.velt_stack_low.value || STACK_SPARE,
     begin: (start, arg, stack, size) => post({ begin: { start, arg, stack, size } }),
     idle(word) {
       wanted = word;
@@ -254,11 +274,16 @@ async function workerMain(message, post, begun) {
     behind,
     write,
     imports,
+    trapped() {
+      const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
+      // Below its end; the first thread's then wrapped below address 0.
+      return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
+    },
     ended: (code, error) =>
       post({ end: true, code, error, writes: message.sent && Atomics.load(message.sent, 0) }),
   });
-  const { velt_tls_base, velt_tls_start, velt_tls_first, __stack_pointer, __indirect_function_table } =
-    rt.exports;
+  const { velt_tls_base, velt_tls_start, velt_tls_first, velt_stack_low } = rt.exports;
+  const { __stack_pointer, __indirect_function_table } = rt.exports;
   // A thread's own values (velt_codegen_llvm `function/tls.rs`): their bytes at its start behind
   // their count, copied to the thread's block at `at`.
   const begins = (at, size) => {
@@ -279,6 +304,7 @@ async function workerMain(message, post, begun) {
   const at = (begin.stack + begin.size - size) & -16;
   begins(at, size);
   __stack_pointer.value = at;
+  velt_stack_low.value = begin.stack + STACK_SPARE;
   rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));
 }
 

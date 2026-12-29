@@ -21,6 +21,9 @@ export const pkg: Package = {
     http: { version: "0.3" },   // object form
     util: { path: "../util" },  // local package (version optional)
   },
+  devDependencies: {            // optional: what only its own tests and tools import
+    testkit: "0.4",
+  },
   paths: {                      // optional import aliases
     "@app/*": "src/*",          // "@app/util" → src/util.velt or src/util/index.velt
     "@config": "src/config",    // exact alias
@@ -32,7 +35,7 @@ export const pkg: Package = {
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
-  build: { cpu: "x86-64-v3" },  // optional: how the root package's program is built
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
   allowNative: ["sqlite"],      // optional: packages whose native code the program allows
@@ -132,7 +135,7 @@ For a specifier that isn't relative or a `#name`, in every source file type, aft
 (which never apply to `velt/…`):
 
 1. **std**, when it is `velt/…` and std has that module.
-2. **The importing package's own `dependencies`**: the longest name that is the whole specifier or its
+2. **The importing package's own `dependencies`** (and `devDependencies`, below): the longest name that is the whole specifier or its
    first segments. The rest of the specifier is a module below that package's `src/`; no rest is
    `src/lib`. A transitive dependency is never found this way. The longest match is final: when that
    package has no such module, that is the error, and neither a shorter name nor npm is tried.
@@ -256,6 +259,34 @@ names have the paths they always had.
   reader's, so a private package called `core` stays valid.
 - A registry with accounts records owners by the account's id, and shows names.
 
+## `devDependencies`
+Entries as in `dependencies`, in every form. They are what the package's own tests, benches and tools
+import.
+
+- **Who has them.** The package that is built, and each member of the workspace at hand for its own
+  builds. They are never followed for a package that somebody depends on, wherever it is from:
+  `ResolvedPackage.devDependencies` (`packages/vpm`) is filled for members alone, and `vpm::local`
+  follows the root's.
+- **Who may import them.** Nothing that reaches a user of the package: no module it **exports**, not its
+  `entry`, and no file of the package that one of those imports, directly or not. Everything else in
+  the package may: `tests/`, `bench/`, `tools/`, any file outside `src/` that nothing exported needs.
+- **What is exported.** A package exports by path: `acme/auth/token` is `src/token` of `acme/auth`. So
+  every source file below `src/` is exported, except test files (`*.test.velt`, `*.test.ts`,
+  `*.test.tsx`), which no other package can import. A tool that needs a dev dependency lives outside
+  `src/`. A package without a `src/`, with all its files in its root, exports nothing by path: only
+  its `entry` and what that reaches count.
+- **Where it is an error.** At the import, in every check and build, for the modules that program loads
+  (`velt_loader`'s `dev_imports`; the editor shows it too). `velt publish` looks at all that is
+  exported, whether a program loads it or not (`veltc publishable`), before it sends anything.
+- A name is in one of the two lists, and never the package's own name; both are manifest errors.
+- `velt publish` leaves `devDependencies` out of the published `package.velt` (`published_manifest.velt`),
+  and the index doesn't have them. The published files are `src/` and no `tests/`; a test file under
+  `src/` goes along, and one that needs a dev dependency doesn't run there, which its error says.
+- The lock has them among the packages of the root, or of a member (`dependencies` of its entry).
+  `allowNative` is asked for them as for any.
+- `velt add --dev <pkg>` adds one. A name that is in the other list moves, for `velt add` without
+  `--dev` as well. `velt remove` takes a name out of whichever has it.
+
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
@@ -325,7 +356,7 @@ takes the nearest workspace file at or above a directory; `Workspace::load` list
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
 checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member
 is `"workspace"`; every `"workspace"` names a member or a workspace dependency; no cycle of
-`"workspace"` dependencies between members. Each error is located (`file:line:col: error: …`, via
+`"workspace"` `dependencies` between members (one through `devDependencies` is none). Each error is located (`file:line:col: error: …`, via
 `manifest::ide::locate` and the globs' spans, `WorkspaceFile::member_spans`). Membership of a
 package below a workspace file is decided by its globs alone (`velt_toolchain::members::lists`, also
 the launcher's): a package they don't list installs on its own (`Installed::notes` says so) and
@@ -766,7 +797,11 @@ jsx: { importSource: "sigx" },  // or "velt/jsx" (the default), an "@alias" from
 - The JSX runtime of the package's modules ([jsx.md](jsx.md) "Choosing the provider"): a module
   containing JSX imports `<importSource>/jsx-runtime`. A `/** @jsxImportSource x */` comment in a
   file (or `// @jsxImportSource x`, which `tsc` ignores) wins; without either the source is
-  `velt/jsx`.
+  `velt/jsx`. When a program has errors, contains JSX of a package that names no source, and that
+  package depends on one with a `jsx-runtime` (a Velt package, or an npm package it imports or a git
+  dependency provides), it is checked once more with that runtime. If errors go away, the first error
+  says which dependency has the runtime and what to write, and those that went are left out
+  (`veltc`'s `driver/jsx_runtime.rs`). A package that means `velt/jsx` can say so.
 - The value is a module specifier: a dependency (`"sigx"`), `"velt/x"`, a `paths` alias, or a
   path starting with `./` / `../`, which is relative to the package root (not to the importing
   file, unlike a pragma). Each package's `jsx` applies to its own modules only
@@ -849,7 +884,7 @@ Contract: [native_abi.md](native_abi.md).
 
 ## Build settings
 ```ts ignore
-build: { cpu: "x86-64-v3" },
+build: { cpu: "x86-64-v3", wasm: { threads: true } },
 ```
 - `vpm::Manifest::build` (`Option<BuildConfig>`): `cpu`, the CPU the program is built for, as
   `velt build --cpu` (`baseline`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `native` or an LLVM CPU
@@ -858,6 +893,10 @@ build: { cpu: "x86-64-v3" },
 - The reader checks only the spelling (lowercase letters, digits, `.` and `-`): "build.cpu `<x>`
   is not a CPU name (such as `x86-64-v3`, `native` or `znver4`)"; the build checks the CPU
   against the target. An unknown key in `build` is an error.
+- `wasm` (`WasmConfig`): `threads: true` makes a browser build (`wasm32-unknown-unknown`) one for
+  several threads, as `velt build --threads` (docs/internals/design/wasm-threads.md). Only the root
+  package's makes a build so (`commands::wasm::thread_target`); a native, a WASI and a `--host`
+  build do not use it. A browser build without threads notes the dependencies that have it.
 - `to_velt` writes `build` last; `velt manifest --json` prints it when present.
 
 ## Toolchain requirement

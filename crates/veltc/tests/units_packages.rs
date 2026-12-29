@@ -193,7 +193,9 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("genthrow", None),
     ("getset", Some("it has a literal with accessors as data")),
     ("overrides", EXTENDS),
-    ("proxies", PROXIES),
+    // (Its trap writes any key, so the object it makes the package's `Conf` of is seen as one.)
+    ("proxies", VIEWS),
+    ("proxies_any", PROXIES),
     ("shape", None),
     ("sink", IMPLEMENTS),
     ("stores_async", STORES),
