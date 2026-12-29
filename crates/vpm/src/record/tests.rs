@@ -259,3 +259,29 @@ fn a_record_without_a_local_file_is_not_of_one_named_by_its_path() {
         assert_eq!(record.is_of_choice(now), same, "{found} {now}");
     }
 }
+
+/// The path in the environment is as a user writes it, and the record's as the package manager does.
+#[test]
+fn a_named_file_is_absolute_with_slashes() {
+    let here = std::env::current_dir().unwrap();
+    let up = here.parent().unwrap().join("x/mine.velt");
+    let shown = |p: &Path| match cfg!(windows) {
+        true => p.to_string_lossy().replace('\\', "/"),
+        false => p.to_string_lossy().into_owned(),
+    };
+    assert_eq!(settled(Path::new("../x/./mine.velt")), shown(&up));
+    assert_eq!(settled(&up), shown(&up));
+    let written: &[(&str, &str)] = match cfg!(windows) {
+        true => &[
+            (r"C:\desk\mine.velt", "C:/desk/mine.velt"),
+            (r"C:\desk/sub\..\mine.velt", "C:/desk/mine.velt"),
+            (r"\\?\C:\desk\mine.velt", "C:/desk/mine.velt"),
+            ("C:/desk/mine.velt", "C:/desk/mine.velt"),
+        ],
+        // There `\` is a character of a name.
+        false => &[("/desk//a\\b.velt", "/desk/a\\b.velt")],
+    };
+    for (written, is) in written {
+        assert_eq!(settled(Path::new(written)), *is);
+    }
+}

@@ -283,6 +283,26 @@ pub fn named_file(choice: &str) -> Option<&Path> {
     (!searches).then(|| Path::new(choice))
 }
 
+/// Makes the path that [`LOCAL_VAR`] names, if it names one, absolute from the current folder, with `/` on
+/// every system, for this process and those it starts: an install works in another folder, and the record has
+/// the path so. Called before there are other threads.
+pub fn settle_named_file() {
+    let choice = std::env::var(LOCAL_VAR).unwrap_or_default();
+    if let Some(file) = named_file(&choice) {
+        std::env::set_var(LOCAL_VAR, settled(file));
+    }
+}
+
+/// `file` as the package manager writes it (`below` in packages/vpm/src/files/paths.velt).
+fn settled(file: &Path) -> String {
+    let file = crate::relpath::absolute(&crate::relpath::plain(file));
+    let text = file.to_string_lossy();
+    match cfg!(windows) {
+        true => text.replace('\\', "/"),
+        false => text.into_owned(),
+    }
+}
+
 /// Which local files this command asks for.
 fn local_choice(locked: bool) -> String {
     if locked {
