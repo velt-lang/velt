@@ -205,11 +205,8 @@ impl CountedSeed {
         }
         let flags =
             (0..first.flags.len()).map(|i| using.iter().all(|s| s.flags.get(i) == Some(&true)));
-        let tables = first.iface_tables.iter().filter(|(iface, _, ty)| {
-            let has =
-                |s: &&CountedSeed| s.iface_tables.iter().any(|(i, _, t)| i == iface && t == ty);
-            using.iter().all(has)
-        });
+        let tables = (first.iface_tables.iter())
+            .filter(|t| using.iter().all(|s| s.iface_tables.contains(*t)));
         let names = in_all(&using, |s| Some(&s.any_call_keys)).into_iter();
         let names = names.filter(|n| !is_lowerings(n));
         CountedSeed(Arc::new(Counted {
