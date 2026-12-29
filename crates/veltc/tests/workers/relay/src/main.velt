@@ -1,6 +1,7 @@
 // `fetch-start` fetches and waits at a gate; meanwhile `fetch-read` reads that response's body,
 // which the glue must read in `fetch-start`'s context (drive.mjs reports a read elsewhere).
-// `nap` sleeps while `upload`'s body waits for its client; `twice` answers twice.
+// `nap` sleeps while `upload`'s body waits for its client; `twice` answers twice; `busy` computes for
+// longer than a page's turn may go on, answers, and has more to do before it ends.
 
 import { HostRef } from "velt/host";
 import { utf8Encode } from "velt/encoding";
@@ -33,6 +34,13 @@ async function handle(req: HostRef): Promise<void> {
   } else if (path == "twice") {
     text(req, "first");
     text(req, "second");
+  } else if (path == "busy") {
+    const until = performance.now() + 12;
+    while (performance.now() < until) {}
+    text(req, "computed");
+    for (let i = 0; i < 3; i++) {
+      await yieldNow();
+    }
   } else if (path == "fetch-start") {
     held.push(await fetch("https://upstream.test/data"));
     await waitFor("fetch");

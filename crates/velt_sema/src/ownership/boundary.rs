@@ -27,7 +27,7 @@ use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, PassMode, TyId, TyKind,
 };
-use crate::visit;
+use crate::visit_ref;
 
 use super::validate::place_text;
 
@@ -71,13 +71,13 @@ pub(crate) fn check_boundaries(cx: &mut Ctx) {
     let installers = worker_installers(cx, &fns);
     let mut installed: Vec<(Span, TyId)> = vec![];
     for d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let locals = f.body.locals.clone();
         let mut found: Vec<(Span, TyId, Copied, Site)> = vec![];
         let mut kept: Vec<(Span, String, bool, TyId)> = vec![];
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             let (i, args) = match &e.kind {
                 E::Call {
                     callee: Callee::Intrinsic(i),
@@ -113,7 +113,7 @@ pub(crate) fn check_boundaries(cx: &mut Ctx) {
                 _ => {}
             }
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
         // A sender call that is itself the operand of `spawn` (`spawn(producer(ch, x))`) is
         // reported once, for the `spawn`.
         let spawned: Vec<Span> = found
@@ -206,7 +206,7 @@ fn handed_from(
     // (function, callee, argument index, parameter index): the parameter is passed on as is.
     let mut passes: Vec<(DefId, DefId, usize, usize)> = vec![];
     for &d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let n = f.params.len();
@@ -217,7 +217,7 @@ fn handed_from(
         let mut sent: Vec<usize> = vec![];
         let mut assigned: Vec<usize> = vec![];
         let from = passes.len();
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                 assigned.extend(param(Some(place)));
             }
@@ -245,7 +245,7 @@ fn handed_from(
             }
             _ => {}
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
         sent.retain(|p| !assigned.contains(p));
         let kept: Vec<_> = passes
             .drain(from..)

@@ -44,7 +44,7 @@ mod message;
 
 use bodies::Bodies;
 use held::{homes, root};
-use message::{call_site, declaration, report};
+use message::{call_site, declaration, report, stored_in_any};
 
 /// Report the sync closures that what crosses to another thread reaches, which assign a
 /// variable they captured (module docs); returns the closures reported. `flags` are the
@@ -232,7 +232,8 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         }
         reported.insert(c);
         let init = declaration(cx, g, c, cap);
-        report(cx, &name, cap_ty, at, call, init, w);
+        let in_any = stored_in_any(g, flags, c);
+        report(cx, &name, cap_ty, at, call, init, (w, in_any));
     }
     reported
 }
