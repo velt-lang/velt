@@ -1,0 +1,14 @@
+// A getter of the object an `any` holds that throws in a conversion, uncaught.
+interface R { x?: number; q: number }
+class Source {
+  q: number = 2;
+  get x(): number {
+    throw new RangeError("no x yet");
+  }
+}
+function take(v: unknown): number {
+  const r = v as R;
+  return (r.x ?? 0) + r.q;
+}
+console.log(take({ x: 1, q: 2 }));
+console.log(take(new Source()));

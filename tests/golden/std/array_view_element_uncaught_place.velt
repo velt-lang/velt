@@ -1,0 +1,6 @@
+// An element that isn't of the view's type, uncaught: the error says where the element is read.
+interface R { x?: number; q: number }
+const list: any = [{ x: 1, q: 2 }, { x: "one", q: 2 }];
+const rs = list as R[];
+console.log(rs[0].x);
+console.log(rs[1].x);

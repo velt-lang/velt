@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a number (it is a string) at
+array_view_element_uncaught_place.velt:6:13
