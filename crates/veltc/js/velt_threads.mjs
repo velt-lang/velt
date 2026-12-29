@@ -19,7 +19,8 @@
 //
 // Sharing memory needs a page that is cross-origin isolated (the headers
 // `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`). On
-// any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there.
+// any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there, and
+// the console says why. So it is in a browser without `Atomics.waitAsync`.
 
 import { VeltExit, clockHost, envHost, loadVelt } from "./velt_web.mjs";
 
@@ -50,7 +51,9 @@ export async function runVelt(source, options = {}) {
     throw new RangeError(`velt: workers is ${wanted}, not a whole number from 1 to ${MOST_WORKERS}`);
   }
   const module = await compile(await source);
-  const shares = threads !== undefined || globalThis.crossOriginIsolated === true;
+  const missing = wanted > 1 ? lacks() : undefined;
+  if (missing) console.warn(`velt: the program runs on one thread: ${missing}`);
+  const shares = lacks() === undefined;
   const count = shares ? wanted : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
@@ -122,6 +125,15 @@ export async function runVelt(source, options = {}) {
       prints,
     });
   });
+}
+
+/** What several threads need that is not here, if anything. */
+function lacks() {
+  if (threads === undefined && globalThis.crossOriginIsolated !== true) {
+    return "the page is not cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp)";
+  }
+  // Worker 0 sleeps with it, in its event loop.
+  if (typeof Atomics.waitAsync !== "function") return "this browser has no Atomics.waitAsync";
 }
 
 function cores() {
@@ -209,7 +221,8 @@ async function workerMain(message, post, begun) {
   channel.port1.onmessage = turn;
   channel.port1.unref?.();
   const arm = () => {
-    if (wanted === 0 || armed || rt.ended) return;
+    // The only thread is woken by its timers and its promises alone.
+    if (wanted === 0 || armed || rt.ended || count === 1) return;
     armed = true;
     seen(wanted + 4);
     const wait = Atomics.waitAsync(new Int32Array(memory.buffer), wanted >> 2, 0);

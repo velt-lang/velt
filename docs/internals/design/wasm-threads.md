@@ -287,6 +287,19 @@ threads are a build's choice.
 - A loop that runs for seconds in one call stays in V8's first, slower code, which it does not swap
   while a function runs. Work that calls a function or awaits in each round gets the fast code.
 - WebAssembly has no way to run host functions of one thread's JavaScript values on another.
+- An engine has a limit of its own on nested calls, which may come before the end of the thread's
+  stack: the run rejects with its error, and the program can't catch it. In Chrome 159 a debug
+  build's `JSON.stringify` with a replacer ends so between 300 and 700 levels; node allows more than
+  3,000.
+
+## Tests
+
+`crates/veltc/tests/wasm_threads.rs` runs the programs of `tests/wasm_threads/` under node, whose
+worker threads stand in for Web Workers. What node can't show, a real browser does
+(`tests/wasm_goldens/threads_in_a_browser.rs`): the headers, the one thread of a page without them or
+of a browser without `Atomics.waitAsync`, pictures drawn while the other workers compute and in a
+loop of yields. Chrome, pinned by `scripts/fetch-chrome.sh`, runs them in the first WebAssembly shard
+on Linux; Firefox and WebKit, pinned by `tests/browsers`, in the nightly's `wasm-browsers`.
 
 ## Not yet implemented
 
