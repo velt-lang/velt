@@ -8,8 +8,8 @@ const WIDTH: f64 = 100;
 /** What a new package's manifest says. */
 export type NewPackage = {
   name: string;
-  /** The `velt` field: the version that builds it. */
-  pin: string;
+  /** The `velt` field: the version that builds it. Null in a workspace, whose file has it. */
+  pin: string | null;
   description: string | null;
   /**
    * `http-server` as a dependency, at the toolchain's release, so that the server is the one it was
@@ -21,11 +21,10 @@ export type NewPackage = {
 /** The manifest's text. */
 export function newManifest(pkg: NewPackage): string {
   const start = 'import type { Package } from "velt/package";\n\n';
-  const fields = [
-    `name: ${JSON.stringify(pkg.name)}`,
-    'version: "0.1.0"',
-    `velt: ${JSON.stringify(pkg.pin)}`,
-  ];
+  const fields = [`name: ${JSON.stringify(pkg.name)}`, 'version: "0.1.0"'];
+  if (pkg.pin != null) {
+    fields.push(`velt: ${JSON.stringify(pkg.pin)}`);
+  }
   if (pkg.description != null) {
     fields.push(`description: ${JSON.stringify(pkg.description)}`);
   }
