@@ -1,0 +1,9 @@
+import { stdout } from "velt/process";
+
+declare host("page") function stop(): void;
+
+function main(): void {
+  const bytes: u8[] = [104, 105];
+  stdout.write(bytes);
+  stop();
+}

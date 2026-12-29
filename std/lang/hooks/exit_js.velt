@@ -5,7 +5,8 @@
 // panic inside the writer's own code asks that, and on a JS host the writer has no panic site
 // (velt_vir `tests/js_writer.rs`), so the flush never finds its state half updated.
 
-import { flushForExit } from "./stdout";
+import { export as cExport } from "velt/ffi/export";
+import { flushBounded, flushForExit } from "./stdout";
 
 declare host("velt:out") function exit(code: i32): void;
 
@@ -14,4 +15,10 @@ export function exitProcess(code: i32): never {
   flushForExit();
   exit(code);
   while (true) {}
+}
+
+/** The JS host calls this after a trap, which skips the program's usual exit. */
+@cExport("velt_flush")
+export function velt_flush(): void {
+  flushBounded();
 }

@@ -123,6 +123,10 @@ fn programs_of_several_threads_run_in_a_browser() {
     runs.add("pictures", others, 1, (0, "exit 0"), |_| {
         "computed true drawn true\nin a loop of yields 5\n".into()
     });
+    // No write callback: the page's console shows the last line even without a newline.
+    runs.add("worker_tail", ("shared", &[4]), 1, (0, "exit 0"), |_| {
+        "last\n".into()
+    });
     // A stack that is out, of worker 0 and of another: the program ends there (page.mjs).
     for worker in [100, 103] {
         let end = "the stack ran out";
