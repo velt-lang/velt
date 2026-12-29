@@ -717,3 +717,37 @@ mod limits;
 mod native_c;
 mod native_c_platforms;
 mod workers;
+
+#[test]
+fn dev_dependencies_are_nobody_elses() {
+    let m = read(&with(
+        r#"dependencies: { json: "1" }, devDependencies: { kit: "workspace", x: { path: "../x" } }"#,
+    ));
+    let own: Vec<&str> = m.own_dependencies().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(own, ["json", "kit", "x"]);
+    assert_eq!(m.dependencies.len(), 1);
+    assert_eq!(read(&m.to_velt()), m);
+    assert_eq!(m.to_json()["devDependencies"]["x"]["path"], "../x");
+    assert!(read(&with("")).to_json().get("devDependencies").is_none());
+    // In either order.
+    for fields in [
+        r#"dependencies: { json: "1" }, devDependencies: { json: "1" }"#,
+        r#"devDependencies: { json: "1" }, dependencies: { json: "1" }"#,
+    ] {
+        let (message, at) = error(&with(fields));
+        assert!(
+            message.contains("is in `dependencies` and in `devDependencies`"),
+            "{message}"
+        );
+        assert_eq!(at, "json");
+    }
+    let (message, _) = error(&with(r#"devDependencies: { app: "1" }"#));
+    assert_eq!(message, "`app` is this package: it can't depend on itself");
+    let (message, _) = error(&with(r#"devDependencies: ["a"]"#));
+    assert_eq!(message, "`devDependencies` must be an object, not an array");
+    let (message, _) = error(&with(r#"devDependencies: { b: { version: "zz" } }"#));
+    assert!(
+        message.starts_with("dependency `b`: invalid version"),
+        "{message}"
+    );
+}

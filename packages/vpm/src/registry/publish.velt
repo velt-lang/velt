@@ -30,6 +30,7 @@ import { releaseLibraries } from "../native/release";
 import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
+import { withPublishedManifest } from "./published_manifest";
 import { checkRegistryName } from "./registry_name";
 import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
 import { lockRegistry } from "./registry_lock";
@@ -124,7 +125,8 @@ function sourceOf(dependency: Dependency): string {
 }
 
 /**
- * The requirement of each dependency, which the index lists and an install checks the package against.
+ * The requirement of each dependency, which the index lists and an install checks the package against;
+ * its dev dependencies are nobody else's.
  * A dependency without one isn't published: whoever installs the package has only the registry.
  */
 export function publishedRequirements(manifest: Manifest): Map<string, string> throws VpmError {
@@ -208,9 +210,9 @@ async function publishUnlocked(
     );
   }
   // Read once, so what is hashed is what is published. The checksums are this publish's own.
-  const files = readFiles(
+  const files = withPublishedManifest(
     root,
-    listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE),
+    readFiles(root, listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE)),
   );
   const release = manifest.native?.prebuilt ?? null;
   if (release != null) {

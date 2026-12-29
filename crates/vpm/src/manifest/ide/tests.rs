@@ -31,6 +31,7 @@ fn top_level_keys_not_yet_written() {
             "registry",
             "registries",
             "dependencies",
+            "devDependencies",
             "paths",
             "imports",
             "hostModules",

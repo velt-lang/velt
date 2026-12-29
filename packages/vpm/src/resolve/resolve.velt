@@ -21,7 +21,7 @@ import { Provider } from "./provider";
 import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
 import { Override, Resolution, ResolvedPackage, Source, Yanked } from "./resolution";
 import { StdModules } from "./std_modules";
-import { acceptsVersion, Asked, Named, sameSource, wantsOf } from "./want";
+import { acceptsVersion, Asked, devWantsOf, Named, sameSource, wantsOf } from "./want";
 
 /** What is selected so far, and what is still to be looked at. */
 type State = { selected: Map<string, Selected>; pending: Asked[] };
@@ -35,7 +35,8 @@ function select(
 ): State throws VpmError {
   const chain = [...asked.chain, `${asked.name} ${candidate.version.toString()}`];
   const dependencies = std.without(candidate.dependencies, asked.name);
-  const asks = dependencies.map(
+  const devDependencies = std.without(candidate.devDependencies, asked.name);
+  const asks = [...dependencies, ...devDependencies].map(
     (d: Named): Asked => ({
       name: d.name,
       want: d.want,
@@ -51,6 +52,7 @@ function select(
       version: candidate.version,
       source: candidate.source,
       dependencies: dependencies.map((d: Named): string => d.name),
+      devDependencies: devDependencies.map((d: Named): string => d.name),
     },
     by: [asked],
   });
@@ -229,7 +231,7 @@ export async function resolve(
     new StdModules(std, [manifest.name]),
   );
   const asked = provider.std
-    .without(wantsOf(manifest, rootDir, true), manifest.name)
+    .without([...wantsOf(manifest, rootDir, true), ...devWantsOf(manifest, rootDir)], manifest.name)
     .map(
       (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
     );

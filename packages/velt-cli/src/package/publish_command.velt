@@ -58,6 +58,9 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   // Before anything is built for it.
   checkPublic(manifest);
   if (!nativeOnly) {
+    if (manifest.devDependencies.size > 0) {
+      await compilerDoes(["publishable"], root);
+    }
     sayLicenses(root);
   }
   if (manifest.native != null && !nativeOnly) {

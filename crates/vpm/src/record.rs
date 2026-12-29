@@ -57,6 +57,9 @@ struct Package {
     root: String,
     dependencies: BTreeMap<String, String>,
     npm: BTreeMap<String, String>,
+    /// Those of `npm` that only its `devDependencies` provide.
+    #[serde(default)]
+    dev_npm: Vec<String>,
     fetched: bool,
     checkout: bool,
     prebuilt: Option<String>,
@@ -272,6 +275,7 @@ impl Package {
         let added = graph.add(&self.name, &path(&self.root), paths(&self.dependencies));
         configure(added, manifest);
         added.npm = paths(&self.npm);
+        added.dev_dependencies.extend(self.dev_npm.iter().cloned());
         added.fetched = self.fetched;
         added.checkout = self.checkout;
         added.c_bundle = match (&self.prebuilt, &self.from_source) {
@@ -289,6 +293,8 @@ impl Package {
 /// The per-package compile settings of `manifest`: `paths`, `imports`, `hostModules`, `host`,
 /// `jsx`, `define`, `nativeThreads` and `native.c`.
 pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
+    package.dev_dependencies = manifest.dev_dependencies.keys().cloned().collect();
+    package.entry = manifest.package.entry.clone();
     package.paths = manifest.paths.clone();
     package.imports = manifest.imports.clone();
     package.host_modules = manifest.host_modules.clone();
