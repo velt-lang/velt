@@ -249,6 +249,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
     let carried = super::Carried {
+        c: false,
         seed: sess.counted_seed.take(),
         own: None,
         interfaces: None,

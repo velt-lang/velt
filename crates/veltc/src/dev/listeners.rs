@@ -110,6 +110,16 @@ impl Handover {
     }
 }
 
+/// The process that sent a report: a report of a host given up on must not pass for that of the one waited
+/// for. An error where the system tells who sends and didn't: such a report is not taken, and the connection
+/// ends, which its host sees.
+fn sender(stream: &Stream) -> std::io::Result<Option<u32>> {
+    match handover::peer_pid(stream) {
+        Err(e) if handover::TELLS_WHO => Err(e),
+        pid => Ok(pid.ok()),
+    }
+}
+
 /// Handle one request.
 fn serve(stream: Stream, state: &State) {
     match handover::read_request(&stream) {
@@ -119,7 +129,7 @@ fn serve(stream: Stream, state: &State) {
             files,
             diagnostics,
         }) => {
-            let pid = handover::peer_pid(&stream).ok();
+            let Ok(pid) = sender(&stream) else { return };
             (state.reports)(Report::Built(Built {
                 ok,
                 files,
@@ -128,7 +138,11 @@ fn serve(stream: Stream, state: &State) {
                 pid,
             }));
         }
-        Ok(Request::Read) => (state.reports)(Report::Read(handover::peer_pid(&stream).ok())),
+        Ok(Request::Read) => {
+            if let Ok(pid) = sender(&stream) {
+                (state.reports)(Report::Read(pid));
+            }
+        }
         Ok(Request::WatchStop) => keep_stop_channel(stream, &state.stop_channels),
         Err(e) => {
             let _ = handover::reply_err(&stream, &e.to_string());

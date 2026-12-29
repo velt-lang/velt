@@ -20,11 +20,14 @@ pub const TEST_SHARDS: &[(&str, usize)] = &[
 ];
 
 /// The counts where Windows and macOS check only the OS-sensitive subset
-/// (`crates/xtask/src/os_subset.rs`), whose tests are fewer.
+/// (`crates/xtask/src/os_subset.rs`), whose tests are fewer. macOS has 4 because of its 2 one took 56
+/// minutes and the other was stopped at the job's 60, with 959 of its 1,115 tests done and none red (the
+/// train of 2026-12-28 19:20). Windows has 4 because its 3 took 44, 45 and 52 there, when the longest on
+/// Linux took 44: a slow runner would have stopped it too.
 const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 7),
-    ("windows-latest", 3),
-    ("macos-latest", 2),
+    ("windows-latest", 4),
+    ("macos-latest", 4),
 ];
 
 /// The OSes whose unit tests run in a job of their own, which builds only them, beside the shards of

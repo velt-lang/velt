@@ -34,6 +34,8 @@ export const VIEW_EMPTY_TEXT = Symbol("viewEmptyText");
 export const VIEW_BYTES = Symbol("viewBytes");
 /** Buffer views: the memory one is of, and its range in it. */
 export const VIEW_RANGE = Symbol("viewRange");
+/** Whether a view is a Uint8Array, including a subclass of it. */
+export const VIEW_UINT8 = Symbol("viewUint8");
 
 /** `JsonValue`: appends what `console.log` prints for the value to a string builder. */
 export const JSON_INSPECT = Symbol("jsonInspect");

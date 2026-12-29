@@ -55,7 +55,7 @@
 
 use velt_vir::vir::{BlockId, Callee, Function, Local, Operand, Place, Rvalue, Stmt, Terminator};
 
-use crate::invariant_reads::{natural_loops, Loop};
+use crate::invariant_reads::{clean_loops, Loop};
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::visit::{stmt_places, successors, successors_mut, term_places};
 
@@ -175,29 +175,46 @@ pub(crate) fn fresh_addresses(appends: &[bool], func: &mut Function) {
     }
 }
 
-/// Whether the append that block `b` calls appends to an array held in a local of `func`: its
-/// address argument is a local assigned once, `&x` with `x` a local (in the block, or where copy
-/// propagation moved it), and set by no call.
-pub(crate) fn of_local(func: &Function, b: usize) -> bool {
-    let Terminator::Call { args, .. } = &func.blocks[b].term else {
-        return false;
-    };
-    let Some(Operand::Copy(a)) = args.first() else {
-        return false;
-    };
-    if !a.proj.is_empty() {
-        return false;
+/// The locals of a function that hold the address of a local all through it, one bit each: no
+/// parameter, set by no call, assigned once, `a = &x` with `x` a local, wherever that is (copy
+/// propagation may have moved it to the entry). Inlining a call changes none of them.
+pub(crate) struct LocalAddresses(Vec<bool>);
+
+impl LocalAddresses {
+    pub(crate) fn of(func: &Function) -> Self {
+        let mut assigned = vec![false; func.locals.len()];
+        let mut address = vec![false; func.locals.len()];
+        assigned[..func.params.len()].fill(true);
+        let mut assign = |d: &Place, is: bool| {
+            let l = d.local.0 as usize;
+            address[l] = is && !assigned[l];
+            assigned[l] = true;
+        };
+        for b in &func.blocks {
+            for st in &b.stmts {
+                if let Stmt::Assign(d, rv) = st {
+                    let addr = matches!(rv, Rvalue::AddrOf(x) if x.proj.is_empty());
+                    assign(d, addr && d.proj.is_empty());
+                }
+            }
+            if let Terminator::Call { dest: Some(d), .. } = &b.term {
+                assign(d, false);
+            }
+        }
+        LocalAddresses(address)
     }
-    // Its address local's one assignment, wherever it is (copy propagation may have moved it
-    // to the entry): `a = &x`, `x` a local.
-    let mut defs = (func.blocks.iter().flat_map(|b| &b.stmts)).filter_map(|st| match st {
-        Stmt::Assign(d, rv) if d.local == a.local => Some((d, rv)),
-        _ => None,
-    });
-    let addr = matches!(defs.next(), Some((d, Rvalue::AddrOf(x))) if d.proj.is_empty() && x.proj.is_empty());
-    let calls_set = (func.blocks.iter())
-        .any(|b| matches!(&b.term, Terminator::Call { dest: Some(d), .. } if d.local == a.local));
-    addr && defs.next().is_none() && !calls_set && (a.local.0 as usize) >= func.params.len()
+
+    /// Whether the append that block `b` calls appends to an array held in a local of `func`:
+    /// its address argument is one of these locals.
+    pub(crate) fn appended(&self, func: &Function, b: usize) -> bool {
+        let Terminator::Call { args, .. } = &func.blocks[b].term else {
+            return false;
+        };
+        let Some(Operand::Copy(a)) = args.first() else {
+            return false;
+        };
+        a.proj.is_empty() && self.0.get(a.local.0 as usize) == Some(&true)
+    }
 }
 
 /// The block's terminator calls an append.
@@ -226,9 +243,7 @@ pub(crate) fn run(
     }
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
-    let Some(loops) = natural_loops(func, &preds, &doms) else {
-        return false;
-    };
+    let (loops, all) = clean_loops(func, &preds, &doms);
     // The loops that keep their appends as a detour (module doc): `invariant_reads` takes
     // their reads out with the appends in, they are larger than a copy loop, and no float
     // of an inner loop is live across an append.
@@ -286,7 +301,7 @@ pub(crate) fn run(
     // The appends outside every loop: what follows the first of them runs in a copy too, once
     // one of them appended (module doc).
     let outside: Vec<usize> = (sites.iter().copied())
-        .filter(|&s| doms.dominates(s, s) && !loops.iter().any(|l| l.body[s]))
+        .filter(|&s| all && doms.dominates(s, s) && !loops.iter().any(|l| l.body[s]))
         .collect();
     let tail = after_appends(func, &loops, &outside)
         .filter(|tail| outside.len() >= MIN_OUTSIDE && weight(tail) <= budget.min(MAX_TAIL));

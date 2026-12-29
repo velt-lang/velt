@@ -412,7 +412,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 let bodies = append_versions::bodies(&appends, &program.funcs);
                 for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
                     append_versions::fresh_addresses(&appends, &mut program.funcs[fi]);
-                    let local = append_versions::of_local;
+                    let held = append_versions::LocalAddresses::of(&program.funcs[fi]);
+                    let local = |f: &vir::Function, b| held.appended(f, b);
                     inline::run_helpers_where(program, fi, &appends, &bodies, local);
                 }
                 let aggs = &program.aggs;
