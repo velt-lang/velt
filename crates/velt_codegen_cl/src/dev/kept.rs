@@ -139,7 +139,9 @@ impl Kept {
                 (relocs.iter()).any(|(_, t)| matches!(t, Const::Func(f) if f.0 as usize == i))
             })
         };
+        velt_common::mark("  change: tables");
         let canon = Canon::resume(program, Mode::HotReload, std::mem::take(&mut self.names));
+        velt_common::mark("  change: canon");
         let mut funcs = vec![];
         for &i in &at {
             let func = &program.funcs[i];
@@ -157,6 +159,7 @@ impl Kept {
             }
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
         }
+        velt_common::mark("  change: facts of each");
         // Another reference, a new function or a new table: what is reached may be another.
         let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
         let others = program.funcs.len() > known
@@ -180,6 +183,7 @@ impl Kept {
             (_, false) => Some(self.reached_too(facts, program, &at, refs_now)),
             (_, true) => Some(facts::unused_by(program, refs_now)),
         };
+        velt_common::mark("  change: unused");
         let mut change = Change {
             refs: now,
             unused,
@@ -188,6 +192,7 @@ impl Kept {
             funcs,
         };
         change.decision = self.decide(facts, &change);
+        velt_common::mark("  change: decided");
         Some(change)
     }
 

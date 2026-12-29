@@ -448,6 +448,7 @@ fn lower_checked(
 ) -> Result<vir::Program, BuildError> {
     warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
+    velt_common::mark("lc: numbered, summary");
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();
@@ -502,6 +503,7 @@ fn lower_checked(
         asked: std_cache::asked::wanted().then_some(&asked),
         packs_after: None,
     };
+    velt_common::mark("lc: last counted, options");
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
         let sites_of = match (sess.want_cycle_sites, hir.as_deref()) {
@@ -552,6 +554,7 @@ fn lower_checked(
     if sess.counted_seed.is_none() {
         sess.counted_seed = seed_in;
     }
+    velt_common::mark("lc: lowered");
     let mut program = match lowered {
         Ok(p) => p,
         Err(diags) => {
@@ -582,8 +585,9 @@ fn lower_checked(
         program.clear_places();
     }
     sess.record("lower", t);
-
+    velt_common::mark("lc: hir let go");
     verify_stage::run(sess, &program, dev_opt.as_ref())?;
+    velt_common::mark("lc: verified");
     // What each function asked while it was lowered, with its code (`VELT_ASKED`).
     std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
@@ -611,6 +615,7 @@ fn lower_checked(
         true => std_cache::wanted(opts),
         false => std_cache::Use::Off,
     };
+    velt_common::mark("lc: baseline");
     sess.dev_changed = None;
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
@@ -623,9 +628,11 @@ fn lower_checked(
         }
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
+    velt_common::mark("lc: heap calls");
     if let Some(kept) = &mut sess.kept_lowering {
         kept.leave_numbers(&program);
     }
+    velt_common::mark("lc: numbers left");
     // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
     // a warm reload's, whose kept functions call the hooks already, is.

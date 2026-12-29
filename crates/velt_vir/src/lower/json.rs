@@ -76,6 +76,7 @@ impl Cx<'_> {
     fn find_json_std_fn(&self, full: &str, o: Overview<'_>) -> DefId {
         let hir = self.hir;
         let fns = self.std_fns.get_or_init(|| {
+velt_common::mark("  ..");
             let mut fns = FxHashMap::default();
             for (i, d) in hir.all_defs(o).iter().enumerate() {
                 if let hir::Def::Fn(f) = d {
@@ -86,6 +87,7 @@ impl Cx<'_> {
                     }
                 }
             }
+velt_common::mark("  index std_fns");
             fns
         });
         fns.get(full)

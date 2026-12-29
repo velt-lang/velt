@@ -567,12 +567,18 @@ velt_common::mark("read again");
         self.need_loud_slots();
         velt_common::mark("relower: read again, forget answers");
         for (id, work) in &redo {
+            velt_common::mark("  loop");
             self.build_now(*id, work);
+            let s = self.funcs[id.0 as usize].as_ref().map_or(String::new(), |f| f.symbol.clone());
+            velt_common::mark(&format!("  built {s}"));
         }
         self.drain_splice();
         self.build_iface_glues();
+        velt_common::mark("  drained");
         for (id, work) in &after {
             self.build_now(*id, work);
+            let s = self.funcs[id.0 as usize].as_ref().map_or(String::new(), |f| f.symbol.clone());
+            velt_common::mark(&format!("  after: built {s}"));
         }
         self.drain_splice();
         self.build_iface_glues();

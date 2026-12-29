@@ -38,6 +38,7 @@ impl Cx<'_> {
     ) -> Option<DefId> {
         let hir = self.hir;
         let externs = self.hook_externs.get_or_init(|| {
+velt_common::mark("  ..");
             let mut externs = rustc_hash::FxHashMap::default();
             for (i, d) in hir.all_defs(o).iter().enumerate() {
                 if let hir::Def::ExternFn(x) = d {
@@ -45,6 +46,7 @@ impl Cx<'_> {
                     externs.entry(x.name.as_str()).or_insert(DefId(i as u32));
                 }
             }
+velt_common::mark("  index hook_externs");
             externs
         });
         externs

@@ -28,6 +28,7 @@ impl Cx<'_> {
     }
 
     fn find_numbered_names(&self) -> Names {
+velt_common::mark("  ..");
         let mut numbers: FxHashMap<DefId, u32> = FxHashMap::default();
         // Of each name, the first definition and how many there are.
         let mut named: FxHashMap<&str, (DefId, u32)> = FxHashMap::default();
@@ -68,6 +69,7 @@ impl Cx<'_> {
             }
             *n += 1;
         }
+velt_common::mark("  index name_numbers");
         Names(numbers.into())
     }
 

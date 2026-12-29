@@ -117,6 +117,7 @@ impl<'h> Cx<'h> {
     pub(super) fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
         let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
+velt_common::mark("  ..");
             let mut defs = StdDefs::default();
             // The module of the definition before: a module's definitions follow each other.
             let mut last = "";
@@ -153,6 +154,7 @@ impl<'h> Cx<'h> {
             if !hir.gives_cause() {
                 defs.no_cause = cause_holders(hir, &defs);
             }
+velt_common::mark("  index prelude_defs");
             defs
         })
     }
