@@ -383,6 +383,7 @@ fn std_knows_the_end_of_each_workers_stack() {
         let out = run(&module, "velt_threads.mjs", 4);
         let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
         assert_eq!(said, "true true true true\n", "{flags:?}");
+        assert!(out.status.success(), "{flags:?}: {:?}", out.status);
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
     let _ = std::fs::remove_dir_all(std);
