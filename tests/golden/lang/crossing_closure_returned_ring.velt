@@ -7,6 +7,7 @@ import { catchPanic } from "velt/task";
 
 class Row {
   onPress: ((n: number) => void) | null = null;
+  below: Row[] = [];
   constructor(public label: string) {}
 }
 
@@ -53,6 +54,57 @@ async function madeAndKept(): Promise<Row[]> {
   return all;
 }
 
+// More than the report looks at hangs on the object that is kept.
+async function madeWithMany(): Promise<Row[]> {
+  const all = rows();
+  for (let i = 0; i < 100_005; i++) {
+    all[1].below.push(new Row("n"));
+  }
+  kept.push(all[1]);
+  return all;
+}
+
+// The closure crosses by itself too, after its object or before it. No other one has `count`, so it is
+// the closure that is reported.
+class Both {
+  constructor(public row: Row, public press: (n: number) => void) {}
+}
+
+class Turned {
+  constructor(public press: (n: number) => void, public row: Row) {}
+}
+
+function counted(): Both {
+  let count = 0;
+  const row = new Row("counted");
+  const press = (n: number) => {
+    count += n;
+    console.log(row.label, count);
+  };
+  row.onPress = press;
+  kept.push(row);
+  return new Both(row, press);
+}
+
+async function both(): Promise<Both> {
+  return counted();
+}
+
+async function turned(): Promise<Turned> {
+  const b = counted();
+  return new Turned(b.press, b.row);
+}
+
+async function told(run: () => Promise<void>): Promise<void> {
+  try {
+    await catchPanic(run);
+    console.log("not told");
+  } catch (p) {
+    const [what, still] = (p as Error).message.split(" is still held")[0].split(", and ");
+    console.log(what.replace(/ \(at [^)]*\)/, ""), "|", still);
+  }
+}
+
 async function main(): Promise<void> {
   for (const make of [rows, pair]) {
     const all = await spawn(made(make));
@@ -61,14 +113,20 @@ async function main(): Promise<void> {
     all[0].onPress?.(4);
     all[1].onPress?.(5);
   }
-  try {
-    await catchPanic(async () => {
-      const all = await spawn(madeAndKept());
-      all[1].onPress?.(3);
-    });
-  } catch (p) {
-    console.log((p as Error).message.split(":")[0].replace(/ \(at .*/, ""));
-  }
+  await told(async () => {
+    const all = await spawn(madeAndKept());
+    all[1].onPress?.(3);
+  });
+  await told(async () => {
+    const all = await spawn(madeWithMany());
+    all[1].onPress?.(3);
+  });
+  await told(async () => {
+    (await spawn(both())).press(1);
+  });
+  await told(async () => {
+    (await spawn(turned())).press(1);
+  });
 }
 
 await main();

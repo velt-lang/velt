@@ -601,7 +601,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// In the clone entry of closure `def`, for a copy that goes to another task: what the maker
     /// `env` still changes is reported as where it crosses by itself (closure_left.rs). The
     /// copy's own transfer entry finds variables of its own. Of a closure that may lead back to
-    /// itself (`ring`) only the variables' cells are asked about: the object it captured and the
+    /// itself (`ring`) only the variables' cells are reported: the object it captured and the
     /// environment hold each other, so they always look held.
     pub(in crate::lower) fn watch_copied(
         &mut self,
