@@ -3,7 +3,7 @@
 // call's (`ANY_CALL_MODULES`), and the array is as it was, as in Node.
 //
 // The comparator is called straight from here, not by a function value that keeps the first error
-// for later, as `sortDynamic` does (std/prelude/sort.velt): one that writes an array it captured
+// for later: one that writes an array it captured
 // would cost every array parameter of a program that holds an array as `any` its read-only mark
 // (velt_vir `param_attrs.rs`), as these methods are in all of them.
 

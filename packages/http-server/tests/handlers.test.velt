@@ -195,8 +195,8 @@ function prefixed(prefix: string): (req: Request) => Response {
 }
 
 // A wrapper of `serve` with `serve`'s own handler type passes the handler on.
-async function startWith<E, F>(
-  h: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+async function startWith(
+  h: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer> {
   return await serve({ port: 0 }, h);
 }
@@ -545,7 +545,7 @@ describe("module state", () => {
     let ok = 0;
     try {
       const base = `http://127.0.0.1:${server.port}`;
-      const clients: Promise<number, AbortError | IoError>[] = [];
+      const clients: Promise<number>[] = [];
       for (let c = 0; c < 8; c++) {
         clients.push(spawn(burst(base, c)));
       }

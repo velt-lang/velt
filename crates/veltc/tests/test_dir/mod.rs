@@ -57,7 +57,7 @@ fn remove(dir: &Path) -> std::io::Result<()> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             result => {
-                if retries > 0 {
+                if retries > 0 && result.is_ok() {
                     eprintln!(
                         "note: {} could be removed after {retries} retries",
                         dir.display()

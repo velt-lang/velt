@@ -81,7 +81,7 @@ pub(crate) struct StdLoad<'a> {
 }
 
 impl<'a> StdLoad<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         (state, base): (&'a mut loader::LoadState, &'a [velt_sema::SourceModule]),
         generator_build: bool,
         (opts, scope): (&'a BuildOptions, &'a CheckScope),

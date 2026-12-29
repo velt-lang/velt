@@ -42,11 +42,11 @@ macro_rules! with_outside_hooks {
             /// `s.replace(re, replacement)`.
             replace_reg_exp => text_regex_string_methods, "replaceRegExp", sig((&string, &RegExp, &string) -> string);
             /// `s.replace(re, (match, …) => …)`, the function adapted by sema.
-            replace_reg_exp_calling => text_regex_string_methods, "replaceRegExpCalling", sig(<A>(&mut string, &mut RegExp, &Fn((RegExpMatch, string) -> string throws A)) -> string throws A);
+            replace_reg_exp_calling => text_regex_string_methods, "replaceRegExpCalling", sig((&mut string, &mut RegExp, &Fn((RegExpMatch, string) -> string throws any)) -> string throws any);
             /// `s.replaceAll(re, replacement)`.
             replace_all_reg_exp => text_regex_string_methods, "replaceAllRegExp", sig((&string, &RegExp, &string) -> string);
             /// `s.replaceAll(re, (match, …) => …)`.
-            replace_all_reg_exp_calling => text_regex_string_methods, "replaceAllRegExpCalling", sig(<A>(&mut string, &mut RegExp, &Fn((RegExpMatch, string) -> string throws A)) -> string throws A);
+            replace_all_reg_exp_calling => text_regex_string_methods, "replaceAllRegExpCalling", sig((&mut string, &mut RegExp, &Fn((RegExpMatch, string) -> string throws any)) -> string throws any);
             /// `s.match(re)`.
             match_reg_exp => text_regex_string_methods, "matchRegExp", sig((&string, &RegExp) -> or_null([string]));
             /// `s.matchAll(re)`.

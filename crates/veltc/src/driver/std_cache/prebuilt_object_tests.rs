@@ -530,6 +530,29 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
     assert!(funcs.iter().all(|(_, baseline)| !*baseline), "{funcs:?}");
 }
 
+/// Every object a debug build of this machine links has a world that checks and lowers, each hook as
+/// its table says. One that doesn't is made by no fill, and nothing but a build's time says so.
+#[test]
+fn every_object_is_made() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = velt_codegen_llvm::host_triple();
+    let mut objects: Vec<&str> = (HOOKS.iter())
+        .filter(|h| h.prebuilt)
+        .map(|h| prebuilt::object_of(h.module_entry, false))
+        .filter(|o| prebuilt::for_target(o, false, false))
+        .collect();
+    objects.sort_unstable();
+    objects.dedup();
+    assert!(objects.contains(&prebuilt::TLS) && objects.contains(&prebuilt::EXECUTOR));
+    let failed: Vec<String> = (objects.iter())
+        .filter_map(|o| {
+            let made = world(o, &std_root, &target, None, ObjectHeap::Checks);
+            made.err().map(|why| format!("{o}: {why}"))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The functions whose address the object's code takes, in a body or a static's relocations,
 /// once each, sorted; a function only called is none of them.
 #[test]

@@ -10,7 +10,7 @@ import { Sandbox } from "./sandbox";
 
 const RUNTIME = platform() == "win32" ? "velt_support.lib" : "libvelt_support.a";
 
-function copyTree(from: string, to: string): void {
+export function copyTree(from: string, to: string): void {
   mkdirSync(to, { recursive: true });
   for (const name of readDirSync(from)) {
     const path = join(from, name);

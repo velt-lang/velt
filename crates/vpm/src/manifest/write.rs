@@ -3,7 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{Dependency, Manifest, DEFAULT_ENTRY};
+use super::{Dependency, Manifest, WorkersConfig, DEFAULT_ENTRY};
 
 /// The first line of every generated manifest.
 pub(crate) const TYPES_IMPORT: &str = "import type { Package } from \"velt/package\";";
@@ -166,7 +166,18 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     }
     if let Some(build) = &m.build {
         let cpu = build.cpu.iter().map(|c| format!("cpu: {}", string_lit(c)));
-        fields.push(format!("build: {}", inline_object(cpu)));
+        let wasm = build.wasm.iter().map(|w| {
+            let threads = w.threads.iter().map(|on| format!("threads: {on}"));
+            format!("wasm: {}", inline_object(threads))
+        });
+        fields.push(format!("build: {}", inline_object(cpu.chain(wasm))));
+    }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(key, items)| {
+            let items: Vec<String> = items.iter().map(|i| string_lit(i)).collect();
+            format!("{key}: [{}]", items.join(", "))
+        });
+        fields.push(format!("workers: {}", inline_object(lists)));
     }
     let text = format!(
         "{TYPES_IMPORT}\n\nexport const pkg: Package = {};\n",
@@ -357,9 +368,31 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         if let Some(cpu) = &build.cpu {
             o.insert("cpu".into(), json!(cpu));
         }
+        if let Some(wasm) = &build.wasm {
+            let mut w = Map::new();
+            if let Some(threads) = wasm.threads {
+                w.insert("threads".into(), json!(threads));
+            }
+            o.insert("wasm".into(), Value::Object(w));
+        }
         out.insert("build".into(), Value::Object(o));
     }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(key, items)| (key.to_string(), json!(items)));
+        out.insert("workers".into(), Value::Object(lists.collect()));
+    }
     Value::Object(out)
+}
+
+/// The lists of `workers` that name something, by their keys.
+fn worker_lists(w: &WorkersConfig) -> impl Iterator<Item = (&'static str, &Vec<String>)> {
+    [
+        ("process", &w.process),
+        ("perWorker", &w.per_worker),
+        ("checked", &w.checked),
+    ]
+    .into_iter()
+    .filter(|(_, items)| !items.is_empty())
 }
 
 /// `{ … }` with one property per line (`velt fmt` joins it when it fits on one line).

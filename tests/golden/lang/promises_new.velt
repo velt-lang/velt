@@ -4,7 +4,7 @@
 // arguments or from the expected type.
 class Failed extends Error {}
 
-function settled(fail: bool): Promise<string, Failed> {
+function settled(fail: bool): Promise<string> {
   return new Promise((resolve, reject) => {
     if (fail) {
       reject(new Failed("rejected by the executor"));
@@ -31,7 +31,7 @@ async function main() {
   }
 
   try {
-    await new Promise<i64, Failed>((resolve, reject) => {
+    await new Promise<i64>((resolve, reject) => {
       throw new Failed("the executor threw");
     });
   } catch (e) {
@@ -39,7 +39,7 @@ async function main() {
   }
 
   try {
-    await new Promise<string, Failed>((resolve, reject) => {
+    await new Promise<string>((resolve, reject) => {
       reject(new Failed("the first settlement wins"));
       resolve("ignored");
     });

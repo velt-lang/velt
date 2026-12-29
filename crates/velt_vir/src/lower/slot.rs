@@ -44,6 +44,14 @@ impl FnLower<'_, '_> {
         cint(size as i128, rt)
     }
 
+    /// `promiseRejectsOfFirst()`: may a promise of the instance's first type argument reject?
+    pub(super) fn first_rejects(&mut self) -> bool {
+        let Some(&t) = self.targs.first() else {
+            ice("promiseRejectsOfFirst outside a generic std function")
+        };
+        self.cx.promise_rejects(t)
+    }
+
     /// `slotPut(at, value)`: `value` consumed, transferred, and written at `at`.
     pub(super) fn slot_put(&mut self, at: &hir::Expr, v: &hir::Expr) -> Operand {
         let addr = self.expr(at);

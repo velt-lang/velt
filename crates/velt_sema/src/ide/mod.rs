@@ -10,6 +10,7 @@ mod display;
 mod effects;
 mod members;
 pub(crate) mod record;
+mod shift;
 mod snapshot;
 mod types;
 
@@ -24,6 +25,7 @@ use crate::SourceModule;
 pub use defref::{DefKind, DefRef};
 pub(crate) use display::named_param;
 pub use effects::Mutation;
+pub use shift::Shift;
 pub use types::{FieldView, LiteralKind, NamedKind, NamedType, TypeRef, TypeView};
 
 /// The intrinsic tags of a JSX runtime: `(tag, field definition, attribute type)`, shared by the
@@ -65,6 +67,8 @@ pub struct Analysis {
     ref_index: OnceLock<FxHashMap<Span, usize>>,
     /// The std modules the check refused after serving them ([`Analysis::late_refused`]).
     late_refused: Vec<String>,
+    /// [`Analysis::asked_generators`].
+    asked: Vec<crate::generated::Asked>,
 }
 
 /// Check `modules` for an editor: like [`crate::check`], but errors never stop other items from
@@ -149,8 +153,10 @@ fn analyze(
     // The types of the class fields without one (`crate::field_inference`).
     let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
     let begun = crate::timings::Rounds::default();
+    // Why the round that comes is made (`VELT_SEMA_TIMINGS`).
+    let why = std::cell::Cell::new("round: editor: first");
     let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
-        begun.start("round: editor");
+        begun.start(why.get());
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
         cx.stack_budget = stack_budget;
@@ -181,15 +187,19 @@ fn analyze(
         let mut cx = one_cx(held_borrows, seeds, last);
         // It stopped once collected, and starts over with the types it found.
         match crate::field_inference::next(&mut cx) {
-            Some(found) => *fields.borrow_mut() = found,
+            Some(found) => {
+                why.set("round: editor: field types");
+                *fields.borrow_mut() = found;
+            }
             None => break cx,
         }
     };
     // As in `crate::check_with`: the error types of function types written without `throws`.
-    let mut seeds = crate::throws::FnTypeSeeds::default();
+    let mut seeds = crate::rounds::first_seeds(false);
     let mut cx = new_cx(true, &seeds, false);
     if let Some(s) = cx.checked_again(!cx.diags.is_empty() && !cx.only_settled_errors()) {
         seeds = s;
+        why.set("round: editor: doubted errors");
         cx = new_cx(true, &seeds, false);
     }
     // As in `crate::check_with`: borrowing in held closures never rejects a program.
@@ -201,22 +211,27 @@ fn analyze(
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
             seeds = grown;
+            why.set("round: editor: thrown by function types");
             cx = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
+            why.set("round: editor: captures shared");
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
         } else if before_kept.is_none() && cx.only_settled_errors() {
             break;
         } else if crate::kept_consts::retry(&cx, &mut no_keeps) {
             no_fn_keeps.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            why.set("round: editor: no kept constants");
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            why.set("round: editor: strict catches");
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
+            why.set("round: editor: without any calls or proxy fields");
             cx = new_cx(true, &seeds, false);
         } else {
             if crate::error_count(&cx) == 0 {
@@ -233,6 +248,7 @@ fn analyze(
                 break;
             };
             *kept.borrow_mut() = k;
+            why.set("round: editor: kept literals");
             let c = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
             before_kept = Some((std::mem::replace(&mut cx, c), retried));
         }
@@ -245,7 +261,15 @@ fn analyze(
     if rewritten.merged.is_some() {
         snapshot::name_later_parts(&mut cx, rewritten.before_merge(input));
     }
-    (snapshot::build(cx), retried, refused)
+    // What the last passes demand too, which `velt check` asks for only without an error.
+    let errors = cx.diags.iter().any(|d| d.is_error());
+    if !errors {
+        crate::generated::phase::note_asked(&mut cx);
+    }
+    let asked = std::mem::take(&mut cx.gen.asked);
+    let mut analysis = snapshot::build(cx);
+    analysis.asked = asked;
+    (analysis, retried, refused)
 }
 
 /// A span contains an offset when the offset is inside it or right after its end (a cursor
@@ -273,6 +297,12 @@ impl Analysis {
     /// Every diagnostic of the program (all modules), warnings included.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// What the program asks its source generators for (`JSON.parse<T>`), sorted: where it asks for
+    /// something, `velt check` may find more than this check, which runs none.
+    pub fn asked_generators(&self) -> &[crate::generated::Asked] {
+        &self.asked
     }
 
     /// The std modules the check refused after they were served (velt_sema

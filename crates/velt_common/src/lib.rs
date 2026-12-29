@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod chunks;
 pub mod cpu_features;
 mod deferred;
 pub mod give_up;
@@ -15,8 +16,12 @@ pub mod ice;
 pub mod own_collections;
 pub mod pure_std;
 mod room;
-pub mod std_hooks;
+pub mod shown;
+// Before `std_hooks`, whose table takes its paths from this one's macro.
+#[macro_use]
 pub mod std_modules;
+pub mod std_hooks;
+pub mod stop;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -343,7 +348,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 format!(
                     "{}:{}:{}: {}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     sev,
@@ -357,7 +362,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 out.push_str(&format!(
                     "\n  --> {}:{}:{}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     l.message

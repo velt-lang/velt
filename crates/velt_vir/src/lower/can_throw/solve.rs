@@ -3,22 +3,36 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 use super::super::any_proxy::PRELUDE_PROXY;
+use super::super::array_view_ops::STABLE_SORT;
+use super::array_views::ArrayTraps;
+use super::promises::Walked;
+use super::settlers::{reject_param, Makers};
+use super::traps::Makes;
 use super::types::{alike, fill, Binds};
-use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
+pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
+use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
+use super::{may_throw, scan, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
 
 /// What an answer is of.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Node {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Node {
     Fn(DefId),
     Slot(DefId, u32),
     /// The body of an async function, for all its instances.
     Body(DefId),
+    /// The accessors and traps of the program an operation on an `any` can run.
+    Getter,
+    /// The functions an `any` can hold, and the members of what one holds (held.rs).
+    Held,
+    /// The methods that write an object's text.
+    Text,
     Inits(DefId),
     /// The body of a generator function: what its steps throw.
     Steps(DefId),
@@ -27,47 +41,113 @@ enum Node {
 }
 
 pub(super) struct Solver<'p, 't> {
-    p: &'p Program,
-    types: &'t mut TyTable,
-    out: CanThrow,
+    pub(super) p: &'p Program,
+    pub(super) types: &'t mut TyTable,
+    pub(super) out: CanThrow,
+    /// What each body calls and makes for promises.rs, and the functions in tables.
+    pub(super) walked: Vec<(Node, Walked)>,
+    pub(super) tabled: FxHashSet<DefId>,
+    /// Those an earlier pass found to throw where nothing was found in them.
+    pub(super) missed: BTreeSet<DefId>,
+    /// The bodies that `await` a promise, with the type of its value.
+    awaits: Vec<(TyId, Node)>,
     /// What throws in each function that may, and in the first values of each class's fields.
-    sources: Vec<(Node, Vec<Source>)>,
+    pub(super) sources: Vec<(Node, Vec<Source>)>,
     /// The functions whose answer is for any type arguments: members of a slot, async functions.
-    fixed: FxHashSet<DefId>,
+    pub(super) fixed: FxHashSet<DefId>,
     /// The function types a generic function or class throws by, in its own parameters.
-    by: FxHashMap<Node, Vec<TyId>>,
+    pub(super) by: FxHashMap<Node, Vec<TyId>>,
     /// The functions made values, those named with their type arguments.
-    made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
+    pub(super) made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
     /// The generator functions, with the type of what each gives.
-    generated: Vec<(TyId, DefId)>,
-    /// The class of generators.
-    generators: Option<DefId>,
+    pub(super) generated: Vec<(TyId, DefId)>,
+    /// The generated functions, of which each instance has its own answer (generated.rs).
+    instances: FxHashSet<DefId>,
+    /// The classes of generators: of sync and of async ones.
+    generators: [Option<DefId>; 2],
+    /// The types of views of objects with accessors, and what those throw.
+    pub(super) views: scan::Views,
+    /// The types no proxy stands in for (standing.rs).
+    pub(super) never_proxies: FxHashSet<DefId>,
+    /// std's `anyLooseEq` (`Scan::loose_eq`).
+    pub(super) loose_eq: Option<DefId>,
+    /// The closure a callee is known to hold (known_calls.rs).
+    pub(super) known: Option<Closures<'t>>,
+    /// May an operation on a proxy throw?
+    pub(super) traps: bool,
+    /// The array types whose values may be views (`Scan::arrays`).
+    pub(super) viewed: Viewed,
+    /// The record types whose values may be views (record_views.rs).
+    pub(super) records: Viewed,
+    /// Do instances of one shape share a body in this build (shape/mod.rs)?
+    pub(super) shapes: bool,
+    /// The definitions of which nothing has to be read (calm.rs), by number; empty: none are known.
+    pub(super) calm: Vec<bool>,
     /// Does the program have std's `Proxy`?
-    proxies: bool,
+    pub(super) proxies: bool,
+    /// And a handler that may have a trap (`has_trap`)?
+    pub(super) trapped: bool,
+    /// The proxies the program makes itself. (A module whose bodies aren't read here has to say so for
+    /// them.)
+    pub(super) makes: Makes,
+    /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
+    pub(super) asks_accessors: bool,
+    pub(super) makers: Makers,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
     values: FxHashSet<TyId>,
-    yes: FxHashSet<Node>,
+    pub(super) yes: FxHashSet<Node>,
     work: Vec<Node>,
 }
 
 impl<'p, 't> Solver<'p, 't> {
-    pub(super) fn new(p: &'p Program, types: &'t mut TyTable) -> Self {
+    pub(super) fn new(
+        p: &'p Program,
+        types: &'t mut TyTable,
+        standing: &Standing,
+        known: Option<Closures<'t>>,
+    ) -> Self {
+        let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
             p,
             types,
             out: CanThrow::default(),
+            walked: vec![],
+            tabled: FxHashSet::default(),
+            missed: BTreeSet::new(),
+            awaits: vec![],
             sources: vec![],
             fixed: FxHashSet::default(),
             by: FxHashMap::default(),
             made: vec![],
             generated: vec![],
-            generators: (0..p.defs.len() as u32)
-                .map(DefId)
-                .find(|&d| super::is_generator(p, d)),
+            instances: FxHashSet::default(),
+            generators: [false, true].map(|is_async| {
+                let mut all = (0..p.defs.len() as u32).map(DefId);
+                all.find(|&d| super::generators(p, d, is_async))
+            }),
+            views: scan::views(p),
+            never_proxies: super::standing::never_proxies(p, standing),
+            known,
+            loose_eq: (p.types.one_error)
+                .and_then(|_| {
+                    p.defs
+                        .iter()
+                        .position(|d| matches!(d, Def::Fn(f) if f.name == loose_eq))
+                })
+                .map(|i| DefId(i as u32)),
+            traps: false,
+            viewed: standing.arrays.clone(),
+            records: standing.records.clone(),
+            shapes: false,
+            calm: vec![],
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
+            trapped: false,
+            makes: Makes::default(),
+            asks_accessors: false,
+            makers: Makers::of(p),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
@@ -77,23 +157,94 @@ impl<'p, 't> Solver<'p, 't> {
 
     pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
         self.read(missed);
+        self.missed.clone_from(missed);
+        self.accessors_made();
         self.find_by();
         self.find_made();
         self.edges();
         self.spread();
+        // A body that awaits a promise of some type throws where those reject, which another body
+        // that throws may be the first to do.
+        loop {
+            self.find_promises();
+            let mut again = false;
+            for (v, n) in std::mem::take(&mut self.awaits) {
+                match self.out.promise(self.p, self.types, v) {
+                    true => {
+                        again |= !self.yes.contains(&n);
+                        self.yes(n);
+                    }
+                    false => self.awaits.push((v, n)),
+                }
+            }
+            if !again {
+                break;
+            }
+            self.spread();
+        }
         self.finish()
     }
 
     /// What each body has.
     fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
-        for (i, def) in p.defs.iter().enumerate() {
-            let d = DefId(i as u32);
-            match def {
+        self.trap_flags();
+        self.read_bodies((0..p.defs.len() as u32).map(DefId), missed);
+        self.read_tables();
+    }
+
+    pub(super) fn trap_flags(&mut self) {
+        let p = self.p;
+        self.traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        self.out.runs_traps = self.traps || !self.views.is_empty();
+    }
+
+    /// What the bodies of the definitions `of` have.
+    pub(super) fn read_bodies(
+        &mut self,
+        of: impl Iterator<Item = DefId>,
+        missed: &BTreeSet<DefId>,
+    ) {
+        let (p, traps) = (self.p, self.traps);
+        for d in of {
+            match p.def(d) {
                 Def::Fn(f) => {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    let mut found = self.body(|w| w.block(&f.body.block));
+                    if self.is_calm(d) {
+                        continue;
+                    }
+                    // (An entry of std's prebuilt object is one function in every program.)
+                    if p.types.one_error.is_some()
+                        && (BARE_CALLS.contains(&f.name.as_str())
+                            || velt_sema::entries::is_entry(p, d))
+                    {
+                        self.out.plain.insert(d);
+                    }
+                    let ctor = super::standing::constructs(p, d, f);
+                    // (A module of entries may be compiled into an object of its own.)
+                    let shared = (p.types.one_error.is_some())
+                        .then(|| f.name.split("::").next())
+                        .flatten()
+                        .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
+                    let sure = is_std(&f.name) && !self.says_throws(f) && !missed.contains(&d);
+                    let mut raw = vec![];
+                    let mut found = self.body(Node::Fn(d), |w| {
+                        w.traps = traps;
+                        w.ctor = ctor;
+                        w.sure = sure;
+                        w.locals = &f.body.locals;
+                        if let Some(k) = &mut w.walked {
+                            k.reject = reject_param(p, f);
+                        }
+                        w.block(&f.body.block);
+                        raw = std::mem::take(&mut w.raw);
+                    });
+                    for t in raw.into_iter().filter(|_| shared) {
+                        if !self.out.raw.contains(&t) {
+                            self.out.raw.push(t);
+                        }
+                    }
                     #[cfg(test)]
                     if super::missing::ignored(&f.name) {
                         found.clear();
@@ -107,27 +258,80 @@ impl<'p, 't> Solver<'p, 't> {
                         self.yes(Node::Fn(d));
                         if !f.is_generator {
                             self.sources.push((Node::Body(d), found));
-                        } else if !f.is_async {
+                        } else if !f.is_async || p.types.one_error.is_some() {
                             self.sources.push((Node::Steps(d), found));
                             self.steps(d, f);
                         }
                     } else if self.type_throws(f) {
+                        let mut found = found;
+                        if f.name == STABLE_SORT {
+                            found.push(self.view_sort());
+                        }
+                        // (It asks for the text of a `K` where that is a string alone.)
+                        if f.name == IS_GONE {
+                            found.clear();
+                        }
+                        // (It casts to what `Array.isArray` has just told.)
+                        if f.name == FLAT_MAP {
+                            found.retain(|s| !matches!(s, Source::Always));
+                        }
+                        // velt_sema says of some of std's functions that what they do with an
+                        // `any` throws nothing: it throws what code of the program throws that
+                        // it runs. (Not of one an earlier pass found to throw.)
+                        if sure {
+                            for s in &mut found {
+                                if matches!(s, Source::Always) {
+                                    *s = Source::Getter;
+                                }
+                            }
+                        }
+                        if let Some(xs) = self.viewed_by(f) {
+                            for s in &mut found {
+                                if self.of_original(s) {
+                                    *s = Source::Viewed(xs);
+                                }
+                            }
+                        }
+                        // (One body is every instance's of a shape: shape/mod.rs.)
+                        if self.shapes && super::super::shape::shares(&f.name) {
+                            let any = self.types.intern(TyKind::Error);
+                            let all = self.types.intern(TyKind::Array(any));
+                            for s in &mut found {
+                                match s {
+                                    Source::Viewed(_) => *s = Source::Viewed(all),
+                                    Source::Refused(_) => *s = Source::Always,
+                                    _ => {}
+                                }
+                            }
+                        }
                         self.sources.push((Node::Fn(d), found));
                     }
                 }
                 Def::Adt(a) => {
-                    let firsts = a.fields.iter().filter_map(|f| f.default.as_ref());
-                    let firsts = firsts.chain(a.inherited_inits.iter().map(|i| &i.init));
-                    let found = self.body(|w| firsts.for_each(|e| w.value(e)));
-                    if !found.is_empty() {
-                        self.sources.push((Node::Inits(d), found));
+                    if !self.is_calm(d) {
+                        let found = self.body(Node::Inits(d), |w| {
+                            firsts(a).for_each(|e| {
+                                w.stored(e);
+                                w.value(e);
+                            });
+                        });
+                        if !found.is_empty() {
+                            self.sources.push((Node::Inits(d), found));
+                        }
                     }
-                    self.table(a);
+                    self.table(d, a);
                 }
-                Def::Global(g) => _ = self.body(|w| w.value(&g.init)),
+                Def::Global(g) if !self.is_calm(d) => {
+                    _ = self.body(Node::Inits(d), |w| w.value(&g.init))
+                }
                 _ => {}
             }
         }
+    }
+
+    /// What the tables of methods hold, and the generated functions.
+    fn read_tables(&mut self) {
+        let p = self.p;
         // A constructor gives the fields their first values itself.
         let ctors: FxHashMap<DefId, DefId> = (p.defs.iter().enumerate())
             .filter_map(|(i, def)| match def {
@@ -150,17 +354,24 @@ impl<'p, 't> Solver<'p, 't> {
                 continue;
             };
             for (s, &m) in imp.methods.iter().enumerate() {
+                if self.is_calm(m) {
+                    continue;
+                }
                 self.fixed.insert(m);
-                // A generator's errors are its own, and a promise slot's the promise's.
-                let own = matches!(p.def(m), Def::Fn(f) if f.is_generator || f.is_async);
-                if !own && i.methods.get(s).is_some_and(|m| !m.promise) {
+                self.tabled.insert(m);
+                // With an error type of its own for each function, one that isn't async throws
+                // nothing in a promise's slot: velt_sema refuses it.
+                let one = p.types.one_error.is_some();
+                if !quiet_call(p, m) && i.methods.get(s).is_some_and(|m| one || !m.promise) {
                     self.same(Node::Slot(imp.iface, s as u32), Node::Fn(m));
                 }
             }
         }
         for (&(d, _), &made) in &p.generated {
-            self.same(Node::Fn(d), Node::Fn(made));
+            // (Of one that is made a value or fills a slot: any of its instances.)
+            self.edge(Node::Fn(made), Node::Fn(d));
             self.fixed.extend([d, made]);
+            self.instances.insert(d);
         }
     }
 
@@ -170,26 +381,53 @@ impl<'p, 't> Solver<'p, 't> {
             TyKind::Adt(_, args) | TyKind::Dyn(_, args) => args.clone(),
             _ => return,
         };
-        if let Some(class) = self.generators {
+        if let Some(class) = self.generators[usize::from(f.is_async)] {
             let ty = self.types.intern(TyKind::Adt(class, args));
             self.generated.push((ty, d));
         }
     }
 
     fn type_throws(&self, f: &hir::FnDef) -> bool {
+        // (Lowering's `type_throws` says the same.)
+        self.p.types.one_error.is_some() || self.says_throws(f)
+    }
+
+    fn says_throws(&self, f: &hir::FnDef) -> bool {
         (f.throws).is_some_and(|t| !matches!(self.p.types.kind(t), TyKind::Never))
     }
 
     /// Reads a body or a value: its sources, and the functions it makes values.
-    fn body(&mut self, read: impl FnOnce(&mut scan::Scan<'_>)) -> Vec<Source> {
+    fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'p, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
+        w.views = Some(&self.views);
+        w.never_proxies = Some(&self.never_proxies);
+        w.loose_eq = self.loose_eq;
+        w.known = self.known.filter(|_| self.p.types.one_error.is_some());
+        w.arrays = self.traps.then_some(&self.viewed);
+        w.records = Some(&self.records);
+        w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
+            makers: self.makers,
+            ..Walked::default()
+        });
         read(&mut w);
-        for (d, targs, t) in w.made {
+        self.asks_accessors |= w.asks_accessors;
+        // (std's own are views of objects, or run what a caller gives.)
+        if !matches!(of, Node::Fn(d) if matches!(self.p.def(d), Def::Fn(f) if is_std(&f.name))) {
+            self.makes = self.makes.with(w.makes);
+        }
+        let (made, closures, found) = (w.made, w.closures, w.found);
+        self.out.plain.extend(w.addresses);
+        self.walked.extend(w.walked.map(|w| (of, w)));
+        for (d, targs, t) in made {
             self.made.push((t, d, Some(targs)));
         }
-        for (d, t) in w.closures {
-            self.made.push((t, d, None));
+        for (d, t) in closures {
             let Def::Fn(f) = self.p.def(d) else { continue };
+            if self.only_called(d, f, t) {
+                self.out.by_name.insert(d);
+                continue;
+            }
+            self.made.push((t, d, None));
             if f.is_async || f.is_generator {
                 // What it throws is its promise's, not its type's.
                 continue;
@@ -204,7 +442,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let t = match own == params {
                         true => t,
                         false => {
-                            let throws = match f.throws {
+                            let throws = match self.p.types.one_error.or(f.throws) {
                                 Some(t) => t,
                                 None => self.types.intern(TyKind::Never),
                             };
@@ -223,49 +461,7 @@ impl<'p, 't> Solver<'p, 't> {
             }
             self.rest_entry(d);
         }
-        w.found
-    }
-
-    /// The rest entry closure `d`'s environment holds (`hir::FnWrapped`), which is called as a
-    /// value of its own type, `(...args: unknown[]) => R`, though the program makes none.
-    fn rest_entry(&mut self, d: DefId) {
-        use hir::FnWrapped as W;
-        let Some(W::Hidden(e) | W::HiddenLocal(_, e) | W::HiddenFn(_, _, e)) =
-            self.p.fn_wrappers.get(&d)
-        else {
-            return;
-        };
-        // Each function type with its own error type: the entry throws as the closure does.
-        let (Some(throws), Def::Fn(f)) = (self.p.types.one_error, self.p.def(*e)) else {
-            return;
-        };
-        let t = self.types.intern(TyKind::FnPtr {
-            params: (f.params.iter().skip(f.captures.len()))
-                .map(|p| p.ty)
-                .collect(),
-            ret: f.ret,
-            throws,
-            rest: true,
-        });
-        self.made.push((t, *e, None));
-        self.out.closures.entry(*e).or_insert(t);
-    }
-
-    /// The methods of a class's table and those they override.
-    fn table(&mut self, a: &hir::AdtDef) {
-        let base = match a.base.map(|b| self.p.types.kind(b)) {
-            Some(TyKind::Adt(b, _)) => match self.p.def(*b) {
-                Def::Adt(b) => b.vtable.as_slice(),
-                _ => &[],
-            },
-            _ => &[],
-        };
-        for (s, &m) in a.vtable.iter().enumerate() {
-            self.fixed.insert(m);
-            if let Some(&b) = base.get(s).filter(|&&b| b != m) {
-                self.same(Node::Fn(b), Node::Fn(m));
-            }
-        }
+        found
     }
 
     /// Is `d` a method, in a program that has proxies?
@@ -286,16 +482,29 @@ impl<'p, 't> Solver<'p, 't> {
     /// the terms of the body it is in.
     fn values_of(&mut self, s: &Source) -> Vec<TyId> {
         let (n, targs) = match s {
-            Source::Value(t) => return vec![*t],
+            Source::Value(t) | Source::Viewed(t) => return vec![*t],
+            // Asked for as a pointer to it, which is no value that throws.
+            Source::TextOf(t) => return vec![self.types.intern(TyKind::Ptr(*t))],
+            Source::Refused(t) => return vec![self.types.intern(TyKind::Shared(*t))],
             Source::Fn(d, targs) => match self.out.closures.get(d) {
                 Some(&t) => return vec![self.filled(t, *d, targs)],
+                None if self.instances.contains(d) => {
+                    return vec![self.types.intern(TyKind::Dyn(*d, targs.clone()))]
+                }
                 None => (Node::Fn(*d), targs),
             },
+            Source::Known(d) => return self.by.get(&Node::Fn(*d)).cloned().unwrap_or_default(),
+            Source::Steps(d, targs) => (Node::Steps(*d), targs),
             Source::Inits(d, None) => {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Body(_) | Source::Slot(..) => return vec![],
+            Source::Always
+            | Source::Body(_)
+            | Source::Promise(_)
+            | Source::Getter
+            | Source::Text
+            | Source::Slot(..) => return vec![],
         };
         let by = self.by.get(&n).cloned().unwrap_or_default();
         let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
@@ -320,8 +529,11 @@ impl<'p, 't> Solver<'p, 't> {
         for (i, (_, found)) in sources.iter().enumerate() {
             for s in found {
                 match s {
-                    Source::Fn(d, _) => callers.entry(Node::Fn(*d)).or_default().push(i),
+                    Source::Fn(d, _) | Source::Known(d) => {
+                        callers.entry(Node::Fn(*d)).or_default().push(i);
+                    }
                     Source::Inits(d, _) => callers.entry(Node::Inits(*d)).or_default().push(i),
+                    Source::Steps(d, _) => callers.entry(Node::Steps(*d)).or_default().push(i),
                     _ => {}
                 }
             }
@@ -392,9 +604,11 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        self.run_by_std();
+        self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
             if super::ask::explains() {
-                if let Node::Fn(d) = n {
+                if let Node::Fn(d) | Node::Body(d) = n {
                     if let Def::Fn(f) = self.p.def(d) {
                         let of: Vec<_> = found.iter().map(|s| (s, self.values_of(s))).collect();
                         let of: Vec<_> = of
@@ -406,7 +620,7 @@ impl<'p, 't> Solver<'p, 't> {
                                 )
                             })
                             .collect();
-                        eprintln!("can_throw: {} has {of:?}", f.name);
+                        eprintln!("can_throw: {} ({d:?}) has {of:?}", f.name);
                     }
                 }
             }
@@ -414,13 +628,21 @@ impl<'p, 't> Solver<'p, 't> {
                 match s {
                     Source::Always => self.yes(n),
                     Source::Fn(d, _) if self.out.closures.contains_key(d) => {}
-                    Source::Fn(d, _) => self.edge(Node::Fn(*d), n),
+                    Source::Fn(d, _) if self.instances.contains(d) => {}
+                    Source::Fn(d, _) | Source::Known(d) => self.edge(Node::Fn(*d), n),
                     // A method called on a proxy may give another promise than its own.
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
                     Source::Body(d) => self.edge(Node::Body(*d), n),
+                    Source::Promise(v) => self.awaits.push((*v, n)),
+                    Source::Getter => self.edge(Node::Getter, n),
+                    Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
-                    Source::Value(_) => {}
+                    Source::Steps(d, _) => self.edge(Node::Steps(*d), n),
+                    Source::Value(_)
+                    | Source::Viewed(_)
+                    | Source::TextOf(_)
+                    | Source::Refused(_) => {}
                 }
                 for t in self.values_of(s) {
                     // What it throws by its type parameters is asked per instance.
@@ -437,13 +659,16 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Finds what makes a value of the function type `t` throw.
-    fn value(&mut self, t: TyId, chain: u32) {
+    pub(super) fn value(&mut self, t: TyId, chain: u32) {
         if !self.values.insert(t) {
+            return;
+        }
+        if self.question(t) {
             return;
         }
         // What `throw(e)` of a generator gives it comes back out of it.
         let given = self.p.generator_throw && matches!(self.types.kind(t), TyKind::Adt(..));
-        if chain > CHAIN || given {
+        if chain > CHAIN || given || self.out.crosses(self.p, self.types, t) {
             return self.yes(Node::Value(t));
         }
         for i in 0..self.out.made.len() {
@@ -468,16 +693,16 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    fn same(&mut self, a: Node, b: Node) {
+    pub(super) fn same(&mut self, a: Node, b: Node) {
         self.edge(a, b);
         self.edge(b, a);
     }
 
-    fn edge(&mut self, from: Node, to: Node) {
+    pub(super) fn edge(&mut self, from: Node, to: Node) {
         self.then.entry(from).or_default().push(to);
     }
 
-    fn yes(&mut self, n: Node) {
+    pub(super) fn yes(&mut self, n: Node) {
         if self.yes.insert(n) {
             self.work.push(n);
         }
@@ -492,19 +717,44 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn finish(mut self) -> CanThrow {
-        self.out.fns = (0..self.p.defs.len() as u32)
-            .map(|i| self.yes.contains(&Node::Fn(DefId(i))))
-            .collect();
+        self.out.views = (self.views.iter().flat_map(|(_, s)| s)).any(|s| match s {
+            Source::Fn(d, _) => self.yes.contains(&Node::Fn(*d)),
+            Source::Slot(d, k) => self.yes.contains(&Node::Slot(*d, *k)),
+            _ => false,
+        });
+        if super::ask::explains() {
+            eprintln!(
+                "can_throw: accessors read through a view: {} of {:?}",
+                self.out.views, self.views
+            );
+        }
+        self.finish_traps();
+        if self.yes.contains(&Node::Getter) {
+            self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
+        self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
+        self.out.texts = self.yes.contains(&Node::Text);
+        // One that throws nothing isn't asked about.
+        let mut plain = std::mem::take(&mut self.out.plain);
+        plain.retain(|&d| {
+            let by = |by: &Vec<TyId>| !by.is_empty();
+            self.yes.remove(&Node::Fn(d)) || self.by.get(&Node::Fn(d)).is_some_and(by)
+        });
+        self.out.plain = plain;
+        self.out.fns = vec![false; self.p.defs.len()];
         for n in &self.yes {
             match n {
+                Node::Fn(d) => self.out.fns[d.0 as usize] = true,
                 Node::Slot(d, s) => _ = self.out.slots.insert((*d, *s)),
-                Node::Body(d) => _ = self.out.bodies.insert(*d),
+                Node::Body(d) | Node::Steps(d) => _ = self.out.bodies.insert(*d),
                 _ => {}
             }
         }
-        for (n, by) in self.by {
-            if let Node::Fn(d) = n {
-                self.out.by.insert(d, by);
+        for (n, by) in std::mem::take(&mut self.by) {
+            match n {
+                Node::Fn(d) => _ = self.out.by.insert(d, by),
+                Node::Steps(d) if !by.is_empty() => _ = self.out.bodies.insert(d),
+                _ => {}
             }
         }
         let known = self
@@ -522,6 +772,8 @@ impl<'p, 't> Solver<'p, 't> {
         }
         made.retain(|m| m.throws || !m.by.is_empty());
         self.out.made = made;
+        self.out.held = self.yes.contains(&Node::Held);
+        self.out.calm = self.calm;
         self.out
     }
 }

@@ -15,7 +15,8 @@
 use super::notes::{Checked, Lens, Lists, Made, Node, Noted, Of};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
-use crate::hir::{Def, DefId};
+use crate::hir::{Def, DefId, TyId, TyKind};
+use rustc_hash::FxHashSet;
 use velt_common::Diagnostic;
 
 #[path = "once_done.rs"]
@@ -219,11 +220,22 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
     match &n.of {
         Of::Body(g, c) => {
             cx.defs[g.0 as usize] = None;
-            let error = cx.ty.has_error(cx.fn_info(*g).ret);
+            let ret = cx.fn_info(*g).ret;
+            // A result with an object literal of the body's in it, whose type is an interface of that
+            // check's own, is no type the next check's literal has.
+            let again = cx.ty.has_error(ret) || c.inferred && holds_own_literal(cx, ret);
+            // As one not inferred yet is declared (`collect::sigs`).
+            let unknown = match *cx.ty.kind(ret) {
+                TyKind::Promise(_, e) => cx.ty.intern(TyKind::Promise(cx.ty.error, e)),
+                _ => cx.ty.error,
+            };
             let f = cx.fn_info_mut(*g);
             f.state = BodyState::Unchecked;
-            if c.inferred && error {
+            if c.inferred && again {
                 f.ret_source = RetSource::Body;
+                if !f.is_generator {
+                    f.ret = unknown;
+                }
             }
         }
         Of::Global(g, _) => {
@@ -234,6 +246,22 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
         }
         Of::Once => {}
     }
+}
+
+/// Is `t`, or a part of it, the interface of its own that an object literal with accessors has?
+fn holds_own_literal(cx: &mut Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if matches!(cx.ty.kind(t), TyKind::Dyn(d, _) if cx.literal_ifaces.contains(d)) {
+            return true;
+        }
+        todo.extend(crate::types::contents(cx.ty.kind(t)));
+        todo.extend(cx.union_members(t).into_iter().flatten());
+    }
+    false
 }
 
 /// Drops what the check noted since `at`, and what `dropped`, checked meanwhile, did; `kept` was
@@ -344,11 +372,11 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
 
 /// The closures `gone` of undone checks have names no closure has, unless they are made again: the
 /// definition of one that a try made or an edit took out stays, and its name may be another one's then
-/// (`closure_names.rs`).
+/// (`closure_names.rs`). It says whose they were, by which two checks are compared (`interface`).
 fn unname(cx: &mut Ctx, gone: &[DefId]) {
     for c in gone {
         if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-            f.name = format!("{{taken out#{}}}", c.0);
+            f.name = crate::interface::taken_out(&f.name, *c);
         }
     }
 }

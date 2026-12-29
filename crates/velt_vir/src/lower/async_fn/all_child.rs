@@ -1,7 +1,7 @@
 //! A child of an inline `Promise.all` (`all.rs`): the `cx` its polls get, its poll at the join
 //! (call-site hinted for inlining, #4304), where its result lives, and its cancellation.
 
-use velt_sema::hir::{self, TyId};
+use velt_sema::hir::{self, DefId, TyId};
 
 use super::all::Child;
 use super::all_early::OnErr;
@@ -186,14 +186,23 @@ impl FnLower<'_, '_> {
         else {
             return false;
         };
-        if self.cx.rejecting.is_empty()
-            || !self.cx.is_async_fn(*d)
-            || self.proxiable_receiver(*d, args)
-        {
+        self.calm_callee(*d, targs, args)
+    }
+
+    /// [`Self::calm_call`] of `d` with `args`.
+    pub(super) fn calm_callee(&mut self, d: DefId, targs: &[TyId], args: &[hir::Expr]) -> bool {
+        if !self.cx.is_async_fn(d) || self.proxiable_receiver(d, args) {
             return false;
         }
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-        self.cx.own_throws(*d, &targs).is_none() || !self.cx.body_throws(*d)
+        self.calm_fn(d, &targs)
+    }
+
+    /// Does the async function `d` throw nothing, where its promise's type has an error?
+    pub(super) fn calm_fn(&mut self, d: DefId, targs: &[TyId]) -> bool {
+        !self.cx.rejecting.is_empty()
+            && self.cx.is_async_fn(d)
+            && (self.cx.own_throws(d, targs).is_none() || !self.cx.body_throws(d))
     }
 
     /// The finished child `c` of a join of [`calm_call`](Self::calm_call)s: one that threw all the

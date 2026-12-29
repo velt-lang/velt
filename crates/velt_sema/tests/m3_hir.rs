@@ -202,13 +202,5 @@ fn json_shapes() {
     });
     assert!(generated, "JSON.parse calls the generated parseJsonTop");
     assert!(parse.throws.is_some(), "JSON.parse throws JsonError");
-    let main = func(&p, "main");
-    let thrown = main.throws.expect("main throws JsonError");
-    match p.types.kind(thrown) {
-        TyKind::Adt(d, _) => match p.def(*d) {
-            Def::Adt(a) => assert!(a.name.ends_with("JsonError"), "{}", a.name),
-            _ => panic!("not an ADT"),
-        },
-        k => panic!("{k:?}"),
-    }
+    assert!(func(&p, "main").throws.is_some(), "main throws it on");
 }

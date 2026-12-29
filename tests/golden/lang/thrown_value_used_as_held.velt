@@ -1,0 +1,50 @@
+// A thrown value that is no `Error` is itself again where it is caught as `unknown`, with all that
+// its type can do: it is compared, iterated, sorted by, printed and read by key, though no other
+// code of the program does that with its type (#7066).
+function fail(value: any): void {
+  throw value;
+}
+
+function caught(value: any): unknown {
+  try {
+    fail(value);
+  } catch (e: unknown) {
+    return e;
+  }
+  return undefined;
+}
+
+const list = caught([3, 1, 2]);
+if (Array.isArray(list)) {
+  let sum = 0;
+  for (const x of list) {
+    sum += x as number;
+  }
+  console.log(sum, list.length, [...list].reverse().join());
+}
+
+const map = caught(new Map([["a", 1], ["b", 2]]));
+if (map instanceof Map) {
+  for (const [k, v] of map) {
+    console.log(k, v);
+  }
+}
+
+const text = caught("b,a");
+if (typeof text === "string") {
+  console.log(text > "a", text.split(",").sort(), [...text].length);
+}
+
+const yes = caught(true);
+console.log(typeof yes, yes === true, `${caught(-0.5)}`, String(caught(null)));
+
+const made: any = caught({ n: 1, get twice() { return this.n * 2; }, toString() { return "made"; } });
+console.log(made.twice, `${made}`, Object.keys(made), JSON.stringify(made));
+
+const gen: any = caught((function* () { yield 1; yield 2; })());
+console.log([...gen]);
+
+// Beside an arrow that throws nothing and an error that is one.
+const add = (a: number, b: number): number => a + b;
+const e: any = caught(new RangeError("far"));
+console.log(add(1, 2), e instanceof RangeError, e.message, `${e}`);

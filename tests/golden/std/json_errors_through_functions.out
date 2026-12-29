@@ -1,0 +1,22 @@
+numbers [1,2]
+points {"list":[{"x":1,"name":"a"},null],"at":"1970-01-01T00:00:00.000Z","by":{"a":[{"x":1,"name":"a"},true]}}
+tree {"kids":[]}
+ring TypeError Converting circular structure to JSON
+ring here TypeError Converting circular structure to JSON
+ring lined TypeError Converting circular structure to JSON
+ring listed TypeError Converting circular structure to JSON
+bigint TypeError Do not know how to serialize a BigInt
+bigint inside TypeError Do not know how to serialize a BigInt
+array TypeError Converting circular structure to JSON
+refuses RangeError refused
+refuses or null RangeError refused
+plain {"a":1}
+subclass SyntaxError late
+subclasses SyntaxError late
+date RangeError moment
+getter TypeError read late
+lined {
+ "x": 1,
+ "name": "a"
+}
+plain again {"x":1,"name":"a"}

@@ -133,7 +133,7 @@ async function* chunks(
   length: u64,
   size: u64,
   mtimeMs: f64,
-): AsyncGenerator<u8[], IoError> {
+): AsyncGenerator<u8[]> {
   const r = await openRead(path, part != null ? { start: part.start, end: part.end } : {});
   try {
     const opened = r.openedStats();

@@ -1,0 +1,21 @@
+// As generator_dropped_finally_throws, of an async generator: what its `finally` throws when it is
+// only dropped is uncaught. (Node runs nothing of a dropped generator.)
+async function* g(): AsyncGenerator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("finally");
+    throw new RangeError("dropped");
+  }
+}
+async function start(): Promise<number> {
+  const it = g();
+  const r = await it.next();
+  return r.value ?? 0;
+}
+try {
+  console.log(await start());
+} catch (e) {
+  console.log("not here");
+}
+console.log("not reached");

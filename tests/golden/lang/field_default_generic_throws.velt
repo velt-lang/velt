@@ -39,14 +39,14 @@ function main() {
     const a = new One<E1>();
     const b = new One<E2>();
     console.log(a.n + b.n);
-  } catch (e) {
+  } catch (e: any) {
     const both: E1 | E2 = e;
     console.log("caught", both.message);
   }
   try {
     const p = new Pair<E1, E2>();
     console.log(p.a.n + p.b.n);
-  } catch (e) {
+  } catch (e: any) {
     const both: E1 | E2 = e;
     console.log("caught", both.message);
   }
@@ -54,7 +54,7 @@ function main() {
     const x = new Node<E1>();
     const y = new Node<E2>();
     console.log(x.n + y.n, x.next === null);
-  } catch (e) {
+  } catch (e: any) {
     const both: E1 | E2 = e;
     console.log("caught", both.message);
   }

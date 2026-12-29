@@ -1,0 +1,7 @@
+// What a plain catch sees in Velt: an Error.
+function raise(v: any): void { throw v; }
+try { raise("text"); } catch (e) { console.log(e.message, e.name, e instanceof Error, String(e)); }
+try { raise(new TypeError("t")); } catch (e) { console.log(e.message, e.name, e instanceof TypeError); }
+const list: Error[] = []; try { raise("in a list"); } catch (e) { list.push(e); }
+const views: unknown = list; console.log((views as any)[0] === "in a list");
+const boxed: any = { e: list[0] }; console.log(boxed.e === "in a list");

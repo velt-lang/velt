@@ -1,0 +1,62 @@
+// check: no leaks
+// One function as a value of types whose other functions throw and of ones where none does is one
+// function: for `===`, as a key and held as `any` (#7066).
+function quiet(n: number): number {
+  return n + 1;
+}
+
+function loud(n: number): number {
+  if (n > 1) {
+    throw new RangeError("loud " + n);
+  }
+  return n;
+}
+
+function text(n: number): string {
+  return "t" + n;
+}
+
+type Step = (n: number) => number;
+type Read = (n: number) => number | string;
+
+const steps: Step[] = [quiet, loud];
+const reads: Read[] = [quiet, text];
+const one: Step = quiet;
+const two: Read = quiet;
+const held: any = quiet;
+
+class Emitter {
+  on: Step[] = [];
+  off(f: Step): boolean {
+    const i = this.on.indexOf(f);
+    if (i >= 0) {
+      this.on.splice(i, 1);
+    }
+    return i >= 0;
+  }
+}
+
+const e = new Emitter();
+e.on.push(quiet);
+e.on.push(loud);
+console.log(e.off(quiet), e.off(quiet), e.on.length);
+
+console.log(steps[0] === one, reads[0] === held, (one as any) === held, (two as any) === held);
+console.log(steps.indexOf(quiet), steps.includes(loud), steps[0] === steps[1]);
+const seen = new Set<any>([steps[0], reads[0], one, two, held]);
+console.log(seen.size, seen.has(quiet), seen.has(loud));
+const names = new Map<Step, string>([[quiet, "quiet"], [loud, "loud"]]);
+console.log(names.get(one), names.get(steps[1]));
+
+for (const f of steps) {
+  for (const n of [1, 2]) {
+    try {
+      console.log(f(n));
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+}
+const kept: (Step | Read)[] = [...steps, reads[0]];
+steps.length = 0;
+console.log(kept.length, kept[0](4), String(kept[2](4)));

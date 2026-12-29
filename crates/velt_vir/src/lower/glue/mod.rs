@@ -21,7 +21,7 @@
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
-//! | ObjToString | `(buf: ptr, obj: ptr, default: bool) -> bool` | append `String(obj)` through the class's `valueOf()` (hint `"default"`) or `toString()`; false: nothing written (hooks.rs) |
+//! | ObjToString | `(buf: ptr, obj: ptr, default: bool, err: ptr) -> u8` | append `String(obj)` through the class's `valueOf()` (hint `"default"`) or `toString()`; 0: nothing written, 2: threw, the error in `*err` (hooks.rs) |
 //! | DynDrop/DynClone/DynFormat | as Obj*, on the data pointer of an interface value |
 //! | DynShare  | `(data: ptr) -> ptr`               | data of another reference (share.rs)     |
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
@@ -40,7 +40,7 @@
 //! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | SpreadTaken | `(e: ptr, at: ptr, fields: ptr)` | the keys of the object at `at`, spread next, to those kept in `e` (extra_spread.rs) |
-//! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
+//! | JsText    | `(p: ptr, buf: ptr, err: ptr) -> bool` | append `String(*p)` of an array that may hold itself; true: threw, the error in `*err` (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
 //! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
@@ -268,9 +268,8 @@ pub(crate) enum Glue {
     /// `(desc)`, never returning: the `TypeError` of a value that is not a number, for
     /// `AnyNumericOrError` (any_number.rs).
     AnyNumberError,
-    /// `(err: ptr)`, never returning: Node's uncaught report of the owned error of type `ty` at
-    /// `err`, then the process's end with 1: one copy per error type for the frozen writes
-    /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
+    /// `(err: ptr)`, never returning: report the owned error and exit with 1.
+    /// A pointer error is passed by value, any other error by address.
     Uncaught,
     /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
     /// takes no error (attempt.rs `catch_unwind`).
@@ -302,6 +301,8 @@ pub(crate) enum Glue {
     /// `AnyUnboxTryKept` in a slot of a write or a call through `any` (any_errors.rs
     /// `CastFail::written`): an array's or a record's view converts its values when they are read.
     AnyUnboxTryWritten,
+    /// `AnyUnboxTry` where the error leaves the caller: a view is as in `AnyUnboxTryWritten`.
+    AnyUnboxTryLazy,
     /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
     /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
     AnyElements,
@@ -454,6 +455,7 @@ impl Glue {
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
+            Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
             Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
@@ -570,15 +572,16 @@ impl Glue {
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox | Glue::AnyUnboxKept => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
-                (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
-            }
+            Glue::AnyUnboxTry
+            | Glue::AnyUnboxTryKept
+            | Glue::AnyUnboxTryWritten
+            | Glue::AnyUnboxTryLazy => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
-            Glue::JsText => (vec![Ptr, Ptr], Unit),
-            Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
+            Glue::JsText => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::ObjToString => (vec![Ptr, Ptr, Bool, Ptr], U8),
         }
     }
 }
@@ -617,7 +620,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::SpreadTaken => lw.spread_taken_glue([args[0], args[1], args[2]], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
-            Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
+            Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], (a(2), a(3)), ty),
             Glue::DynDrop => lw.dyn_drop_body(args[0], ty),
             Glue::DynClone => lw.dyn_clone_body(args[0], ty),
             Glue::DynFormat => lw.dyn_format_body(a(0), args[1], a(2), ty),
@@ -714,16 +717,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.keeps_members = g == Glue::AnyUnboxKept;
                 lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty)
             }
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
-                lw.keeps_members = g != Glue::AnyUnboxTry;
-                lw.cast_fail.written = g == Glue::AnyUnboxTryWritten;
+            Glue::AnyUnboxTry
+            | Glue::AnyUnboxTryKept
+            | Glue::AnyUnboxTryWritten
+            | Glue::AnyUnboxTryLazy => {
+                lw.keeps_members = matches!(g, Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten);
+                lw.cast_fail.written =
+                    matches!(g, Glue::AnyUnboxTryWritten | Glue::AnyUnboxTryLazy);
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
-            Glue::JsText => lw.js_text_body(args[0], a(1), ty),
+            Glue::JsText => lw.js_text_body(args[0], (a(1), a(2)), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::CellRelease => {
                 // As drop glue: `p` is a slot holding the cell (std's deferred releases).
@@ -764,6 +771,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnboxTry,
             Glue::AnyUnboxTryKept,
             Glue::AnyUnboxTryWritten,
+            Glue::AnyUnboxTryLazy,
             Glue::AnyElements,
         ];
         if tries.contains(&g) {
@@ -772,6 +780,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
         // with kept keys alone (#5360), for a key named as an inherited member (#6516), and for an array
         // that is a view, beside the loops over plain ones.
+        // So is the report of an error nothing catches: every place one may arrive calls it.
         if matches!(
             g,
             Glue::SpreadCopy
@@ -779,6 +788,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::ExtrasDrop
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
+                | Glue::Uncaught
                 | Glue::View(_)
         ) {
             f.inline = vir::Inline::Never;

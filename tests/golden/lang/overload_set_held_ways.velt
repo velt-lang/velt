@@ -75,7 +75,7 @@ const hh: H = new A();
 const ah: any = hh;
 console.log(ah.get()("z"));
 try {
-  throw f;
+  throw f as any;
 } catch (e) {
   console.log((e as any)(3));
 }

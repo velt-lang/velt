@@ -31,7 +31,8 @@ impl Ctx<'_> {
     /// from its calls through `any`, ends the program there, as such a method's does
     /// (`throws::conventions`); one that throws another error can't be such a method.
     pub(crate) fn slot_rejects(&mut self, f: TyId, m: &IfaceMethod, full: &[TyId]) -> bool {
-        if self.ty.promise_payload(m.ret).is_none() {
+        // (With one error type for all the slot itself says whether it throws, velt_vir can_throw/.)
+        if self.ty.promise_payload(m.ret).is_none() || self.ty.table.one_error.is_some() {
             return true;
         }
         let TyKind::FnPtr { ret, throws, .. } = *self.ty.kind(f) else {
@@ -39,7 +40,7 @@ impl Ctx<'_> {
         };
         let never = self.ty.never;
         // An error-set variable is what it holds in the next check (`seed_site_with`).
-        let known = throws != never && !self.mentions_err_var(throws);
+        let known = !self.no_errors(throws) && !self.mentions_err_var(throws);
         if known && Some(throws) != self.any_type() {
             return false;
         }
@@ -55,7 +56,7 @@ impl Ctx<'_> {
             taken &= site.is_some_and(|s| self.seed_site_with(s, e));
         }
         // Not taken: a promise that rejects converts through `any` below, one more error can't.
-        taken || throws == never
+        taken || self.no_errors(throws)
     }
 
     /// Does a promise of type `from`, a method's result, convert through `any` to the promise

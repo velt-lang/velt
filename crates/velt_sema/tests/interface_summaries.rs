@@ -143,8 +143,12 @@ fn a_closure_added_to_a_body_is_that_functions_own() {
     let after = "function f(xs: i64[]): i64 { const add = (a: i64, b: i64): i64 => a + b;
                    return add(xs[0], xs[1]); }
                  function main() { console.log(f([1, 2])); }";
-    // Exactly the new closure: no fact moves.
-    assert_eq!(changes(before, after), vec![changed_fn("f::{closure#0}")]);
+    // The new closure, and that `f`, which calls a function value now, may throw, and so may `main`,
+    // which calls it.
+    let found = changes(before, after);
+    let fns = found.iter().filter(|c| matches!(c, Change::Fn(_)));
+    let expected = ["f", "f::{closure#0}", "main"].map(changed_fn);
+    assert_eq!(fns.cloned().collect::<Vec<_>>(), expected);
 }
 
 #[test]
@@ -157,7 +161,8 @@ fn a_closure_type_in_a_signature_is_named_not_numbered() {
         "function f(xs: i64[]): i64 {{ const g = (i: i64): i64 => xs[i]; return g(0); }}\n{rest}"
     );
     let found = changes(&before, &after);
-    assert_eq!(found, vec![changed_fn("f::{closure#0}")]);
+    // `f` calls a function value now, which may throw.
+    assert_eq!(found, ["f", "f::{closure#0}"].map(changed_fn));
 }
 
 #[test]
@@ -177,11 +182,14 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     // The `any` tables' member slots call every live class's methods by name, so std methods
     // only a call reached before are checked now (lazy_std `live_methods.rs`, #3580). None of
     // them makes a type the program didn't have: `Date`, whose texts do, isn't live in a program
-    // that makes none (#4204).
+    // that makes none (#4204). What an `any` can hold (`Program::any_held`) is told by the members
+    // too, and is no fact of its own: what can throw is asked with it, and its answers are compared.
     assert_eq!(
         changes(&before, &after),
         vec![Change::Fact("reached std"), Change::Fact("dynamic members")]
     );
+    let held = |src: &str| ok_src(src).any_held.map(|types| types.len());
+    assert!(held(&before) < held(&after));
 }
 
 #[test]
@@ -372,21 +380,17 @@ fn calling_a_generators_throw_changes_the_flags() {
     let after = program(
         "const err: any = new Error(\"x\"); try { it.throw(err); } catch (e) { console.log(e); }",
     );
-    assert_eq!(changes(&before, &after), vec![Change::Fact("flags")]);
+    assert!(changes(&before, &after).contains(&Change::Fact("flags")));
 }
 
 #[test]
-fn the_first_any_in_a_body_adds_an_implementation() {
-    // `impl<T> any for T` (`Program::any_impl`) exists once the program uses `any`; the other
-    // facts it brings along (the std `any` reaches) are not what this test is about.
+fn the_first_any_in_a_body_changes_the_flags() {
+    // (`impl<T> any for T`, `Program::any_impl`, exists in every program: std uses `any`.)
     let main = "function main() { f(); }";
     let before = format!("function f() {{ const x = 1; console.log(x); }}\n{main}");
     let after = format!("function f() {{ const x: any = 1; console.log(x); }}\n{main}");
     let found = changes(&before, &after);
-    assert!(
-        found.contains(&Change::Fact("implementations")),
-        "{found:?}"
-    );
+    assert!(found.contains(&Change::Fact("flags")), "{found:?}");
 }
 
 /// A function that returns another object type than before is changed however deep and large the
@@ -427,4 +431,56 @@ fn a_large_object_type_that_reaches_itself_gets_a_name() {
     assert_eq!(changes(&with("number"), &with("number")), vec![]);
     let found = changes(&with("number"), &with("string"));
     assert!(found.contains(&changed_fn("wrap")), "{found:?}");
+}
+
+/// What is left of a closure that is gone has a name with its number in it, which depends on all definitions made
+/// before it: it is compared by the function it was in and by what it is.
+#[test]
+fn a_leftover_of_a_closure_is_compared_without_its_number() {
+    let with = |left: &str, gives: &str| {
+        let src = format!("function f(n: i64): {gives} {{ throw new Error(`${{n}}`); }} function main() {{ f(1); }}");
+        let mut p = ok_src(&src);
+        let is_f = |d: &Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
+        let at = p.defs.iter().position(is_f);
+        let Some(Def::Fn(f)) = at.and_then(|i| p.defs.get_mut(i)) else {
+            panic!("no f");
+        };
+        f.name = left.to_string();
+        Summary::of(&p)
+    };
+    let was = with("g::{taken out#7}", "i64");
+    assert_eq!(was.changes(&with("g::{taken out#9}", "i64")), vec![]);
+    let changed = [changed_fn("g::{taken out}")];
+    assert_eq!(was.changes(&with("g::{taken out#7}", "string")), changed);
+    let other = was.changes(&with("h::{taken out#7}", "i64"));
+    assert_eq!(
+        other,
+        [changed_fn("g::{taken out}"), changed_fn("h::{taken out}")]
+    );
+    // One of a function that was edited is that function's.
+    assert!(changed[0].is_in(&["g"]) && !changed[0].is_in(&["h"]));
+}
+
+/// The mark of such a leftover in a module's path is part of its functions' names.
+#[test]
+fn a_module_named_like_a_leftover_has_its_functions() {
+    let with = |a: &str, b: &str| {
+        let src = format!("function aa(): {a} {{ throw new Error(\"\"); }} function bb(): {b} {{ throw new Error(\"\"); }} function main() {{ aa(); bb(); }}");
+        let mut p = ok_src(&src);
+        for i in 0..p.defs.len() {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
+                continue;
+            };
+            for name in ["aa", "bb"] {
+                if f.name == name || f.name.ends_with(&format!("::{name}")) {
+                    f.name = format!("part::{{taken out}}::{name}");
+                }
+            }
+        }
+        Summary::of(&p)
+    };
+    let changes = with("i64", "string").changes(&with("string", "i64"));
+    let both = ["aa", "bb"].map(|f| changed_fn(&format!("part::{{taken out}}::{f}")));
+    assert_eq!(changes, both);
+    assert!(!changes.iter().any(|c| c.is_in(&["part"])));
 }

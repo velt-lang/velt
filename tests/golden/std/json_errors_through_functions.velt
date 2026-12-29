@@ -1,0 +1,65 @@
+// What `JSON.stringify` throws arrives where it is caught, from the call itself and through functions,
+// beside texts of plain data, which throw nothing.
+interface Point {
+  x: number;
+  name?: string;
+}
+class Tree {
+  kids: Tree[] = [];
+}
+class Refuses {
+  toJSON(): string {
+    throw new RangeError("refused");
+  }
+}
+class Plain {
+  a = 1;
+}
+class Late extends Plain {
+  toJSON(): string {
+    throw new SyntaxError("late");
+  }
+}
+class Moment extends Date {
+  toJSON(): string {
+    throw new RangeError("moment");
+  }
+}
+const text = <T>(v: T): string => JSON.stringify(v);
+const lined = <T>(v: T): string => JSON.stringify(v, null, 1);
+function said(what: string, run: () => string) {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message.split("\n")[0]);
+  }
+}
+const p: Point = { x: 1, name: "a" };
+const ring = new Tree();
+ring.kids.push(ring);
+const big: any = { n: BigInt(1) };
+const own: any[] = [];
+own.push(own);
+said("numbers", () => text([1, 2]));
+said("points", () => text({ list: [p, null], at: new Date(0), by: { a: [p, true] } }));
+said("tree", () => text(new Tree()));
+said("ring", () => text(ring));
+said("ring here", () => JSON.stringify(ring));
+said("ring lined", () => lined(ring));
+said("ring listed", () => JSON.stringify(ring, ["kids"]));
+said("bigint", () => text(big));
+said("bigint inside", () => text({ v: big }));
+said("array", () => text(own));
+said("refuses", () => text({ r: new Refuses() }));
+said("refuses or null", () => text<(Refuses | null)[]>([null, new Refuses()]));
+said("plain", () => text(new Plain()));
+said("subclass", () => text<Plain>(new Late()));
+said("subclasses", () => text<Plain[]>([new Plain(), new Late()]));
+said("date", () => text<Date>(new Moment(0)));
+said("getter", () => text({
+  get late(): number {
+    throw new TypeError("read late");
+  },
+}));
+said("lined", () => lined(p));
+said("plain again", () => text(p));

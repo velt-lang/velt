@@ -49,7 +49,7 @@ export function shiftIn(slots: u64[], s: usize, w: u64) {
  * `f(value)` for a live entry's value. The caller stores the result into the array element
  * (assigning a parameter is local to the callee).
  */
-export function applyTo<V, E>(slot: V | null, f: (value: V) => V throws E): V | null throws E {
+export function applyTo<V>(slot: V | null, f: (value: V) => V): V | null {
   if (slot != null) {
     return f(slot);
   }
@@ -59,7 +59,7 @@ export function applyTo<V, E>(slot: V | null, f: (value: V) => V throws E): V | 
   return null;
 }
 
-export function mutateWith<V, E>(slot: V | null, f: (value: V) => void throws E) throws E {
+export function mutateWith<V>(slot: V | null, f: (value: V) => void) {
   if (slot != null) {
     f(slot);
   } else if (holdsNull(nullAs<V>())) {
@@ -96,11 +96,7 @@ export function pushNullEntry<K, V>(out: [K, V][], key: K) {
   out.push(pair);
 }
 
-export function visit<K, V, E>(
-  slot: V | null,
-  key: K,
-  f: (value: V, key: K) => void throws E,
-) throws E {
+export function visit<K, V>(slot: V | null, key: K, f: (value: V, key: K) => void) {
   if (slot != null) {
     f(slot, key);
   } else if (holdsNull(nullAs<V>())) {

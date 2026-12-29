@@ -23,7 +23,7 @@ export class ByteSource {
    * The chunks as bytes, read as the body is: a `ReadableStream`'s, each of which must be a
    * `Uint8Array` as Node requires (an `IoError` "EINVAL" otherwise).
    */
-  [BYTE_CHUNKS](): AsyncIterator<u8[], IoError | AbortError> {
+  [BYTE_CHUNKS](): AsyncIterator<u8[]> {
     return none();
   }
 
@@ -38,4 +38,4 @@ export class ByteSource {
   }
 }
 
-async function* none(): AsyncGenerator<u8[], IoError | AbortError> {}
+async function* none(): AsyncGenerator<u8[]> {}

@@ -55,11 +55,16 @@ impl Dev {
 
     /// [`Dev::start`] with extra environment variables.
     pub fn start_with_env(dir: &Path, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Dev::start_of(dir, "main.velt", mode, env)
+    }
+
+    /// `velt dev` with `mode` of `input` in `dir`.
+    pub fn start_of(dir: &Path, input: &str, mode: &[&str], env: &[(&str, &str)]) -> Dev {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.envs(env.iter().copied());
         cmd.arg("dev")
             .args(mode)
-            .arg("main.velt")
+            .arg(input)
             .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -85,6 +90,13 @@ impl Dev {
     pub fn kill_hard(&mut self) {
         self.child.kill().expect("killed");
         self.child.wait().expect("waited for");
+    }
+
+    /// End the supervisor alone, as its user does ([`stop`]).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn stop_only(&mut self) {
+        stop(&mut self.child);
     }
 
     /// The supervisor's process id.
@@ -239,6 +251,15 @@ impl Dev {
         let log = self.log.lock().unwrap();
         log.stderr[mark.stderr..]
             .iter()
+            .map(|(_, l)| l.clone())
+            .collect()
+    }
+
+    /// The lines on standard output since `mark`.
+    #[allow(dead_code)]
+    pub fn stdout_since(&self, mark: Mark) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        (log.stdout[mark.stdout..].iter())
             .map(|(_, l)| l.clone())
             .collect()
     }

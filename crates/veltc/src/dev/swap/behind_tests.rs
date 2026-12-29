@@ -1,0 +1,226 @@
+use velt_vir::vir::{Const, Operand, Program, Rvalue, Stmt};
+
+use super::*;
+use crate::dev::handed;
+
+const SOURCE: &str = "class Point { x = 1; }
+function told(p: Point): number { return p.x * 4711; }
+function broken(): number { throw new Error(\"here\"); }
+async function main() {
+  const p = new Point();
+  const say = () => console.log(told(p));
+  say();
+  if (p.x > 2) broken();
+}
+";
+
+const FLAGS: Report = Report {
+    verbose: false,
+    details: false,
+    hands: true,
+};
+
+/// The version of `dir`'s program as another process hands it over, after `change` of it; the bytes are
+/// whole again.
+fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Handed) {
+    handed::starts();
+    let opts = BuildOptions {
+        input: dir.join("main.velt"),
+        ..BuildOptions::default()
+    };
+    let mut sess = cold_session(FLAGS, &Default::default(), &Default::default());
+    let mut program = driver::compile_for_jit(&mut sess, &opts).expect("it builds");
+    change(&mut program);
+    let own = Snapshot::of_build(&sess, &opts.input);
+    let bytes = handed::written(
+        &program,
+        &sess.counted_seed.clone().expect("the counted types"),
+        &sess.closures.clone().expect("the closures' numbers"),
+        driver::library_checked().as_ref(),
+        &crate::dev::read_files(&sess),
+        own.own().cloned().collect(),
+        [&sess.generator_inputs, &sess.c_libs, &[]],
+    );
+    (opts, handed::read(&bytes).expect("whole"))
+}
+
+/// Runs a version handed over (its `main` is not called) and checks it once `meanwhile` is done.
+fn checked(change: impl FnOnce(&mut Program), meanwhile: impl FnOnce(&Path)) -> (Ended, Carried) {
+    checked_with(change, |_| (), meanwhile)
+}
+
+/// [`checked`], after `told` changed what goes with the version.
+fn checked_with(
+    change: impl FnOnce(&mut Program),
+    told: impl FnOnce(&mut Handed),
+    meanwhile: impl FnOnce(&Path),
+) -> (Ended, Carried) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
+    let (opts, mut handed) = handed(dir.path(), change);
+    told(&mut handed);
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+    session.load(&handed.program).expect("load");
+    let mut behind = Behind::of(handed);
+    let mut carried = Carried::of_start(Some(&behind), None);
+    meanwhile(dir.path());
+    let (judge, waiting) = Default::default();
+    let how = (&judge, &waiting);
+    let ended = check(&mut session, &opts, FLAGS, &mut carried, &mut behind, how);
+    (ended, carried)
+}
+
+/// Turns the constant 4711 of `told` into another.
+fn turned(p: &mut Program) {
+    let mut found = 0;
+    let stmts = p.funcs.iter_mut().flat_map(|f| &mut f.blocks);
+    for stmt in stmts.flat_map(|b| &mut b.stmts) {
+        let Stmt::Assign(_, Rvalue::Binary(_, _, Operand::Const(c, _))) = stmt else {
+            continue;
+        };
+        let other = match c {
+            Const::Int(n) if *n == 4711 => Const::int(4712),
+            Const::Float(x) if *x == 4711.0 => Const::Float(4712.0),
+            _ => continue,
+        };
+        *c = other;
+        found += 1;
+    }
+    assert!(found > 0, "no such constant");
+}
+
+/// Puts the code of `told` a line further down.
+fn moved(p: &mut Program) {
+    let told = p.funcs.iter_mut().filter(|f| f.symbol.contains("told"));
+    let places = told.flat_map(|f| f.locs.iter_mut().flatten().flatten());
+    assert!(places.map(|at| at.line += 1).count() > 0, "no places");
+}
+
+#[test]
+fn the_check_behind_finds_the_version_or_says_what_differs() {
+    let (ended, carried) = checked(|_| (), |_| ());
+    assert_eq!(ended, Ended::Same);
+    assert!(carried.kept.is_some() && carried.own.is_some() && carried.dev_program.is_some());
+
+    let (ended, carried) = checked(turned, |_| ());
+    match &ended {
+        Ended::Another(why) => assert!(why.contains("told"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(carried.kept.is_none() && carried.own.is_none());
+
+    // The same code and texts, and a line further down in what a debugger is told alone. (With Microsoft's
+    // linker a program has no such lines, in either build.)
+    if BuildOptions::default().has_line_info() {
+        let (ended, _) = checked(moved, |_| ());
+        match &ended {
+            Ended::Another(why) => assert!(why.contains("told"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // The same code, another line in the message: the sources changed.
+    let (ended, carried) = checked(
+        |_| (),
+        |dir| std::fs::write(dir.join("main.velt"), format!("\n\n{SOURCE}")).unwrap(),
+    );
+    assert!(matches!(ended, Ended::Superseded(_)), "{ended:?}");
+    assert!(carried.kept.is_none() && carried.own.is_none());
+}
+
+/// Versions one after another, each handed over to a process of its own: what goes along of their closures is
+/// this version's alone, however many functions with closures came and went.
+#[test]
+fn closures_that_are_gone_are_not_handed_on() {
+    let opts = |source: &str| BuildOptions {
+        input: PathBuf::from("main.velt"),
+        root_source: Some(source.to_string()),
+        ..BuildOptions::default()
+    };
+    let program = |f: &str, body: &str| {
+        format!("function {f}(n: number): () => number {{ {body} }}\nfunction main() {{ console.log({f}(1)()); }}\n")
+    };
+    let nested = "const a = () => { const b = () => n + 1; return b(); }; return a;";
+    let mut names = Arc::new(velt_sema::ClosureNames::default());
+    let mut next = |source: &str| {
+        let mut sess = cold_session(FLAGS, &Default::default(), &names);
+        driver::compile_for_jit(&mut sess, &opts(source)).expect("it builds");
+        let bytes = sess.closures.expect("the closures' numbers").written();
+        names = Arc::new(velt_sema::ClosureNames::read(&bytes).expect("whole"));
+        bytes.len()
+    };
+    let first = next(&program("f0", nested));
+    for n in 1..8 {
+        assert_eq!(next(&program(&format!("f{n}"), nested)), first, "{n}");
+    }
+    // The last closure of a function goes, and comes back.
+    let none = next("function main() { console.log(1); }\n");
+    assert!(none < first);
+    assert_eq!(next(&program("f0", nested)), first);
+}
+
+/// The same code at other lines is another program: its messages say where it is.
+#[test]
+fn a_program_whose_lines_moved_is_not_the_one_that_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.velt");
+    std::fs::write(&file, SOURCE).unwrap();
+    let (_, first) = handed(dir.path(), |_| ());
+    let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+    session.load(&first.program).expect("load");
+    let whole = Whole::of(&first.program);
+    assert_eq!(session.is_running(&first.program, &whole), Ok(()));
+    std::fs::write(&file, format!("\n\n{SOURCE}")).unwrap();
+    let (_, moved) = handed(dir.path(), |_| ());
+    let unlike = session.is_running(&moved.program, &whole).unwrap_err();
+    assert!(unlike.iter().any(|f| f.contains("broken")), "{unlike:?}");
+}
+
+/// A file that the build before hadn't read: whether it is the same one isn't known, so nobody is told of a
+/// fault. A program that is the same is taken all the same.
+#[test]
+fn a_file_nobody_had_read_is_no_proof_of_a_fault() {
+    let unread = |h: &mut Handed| {
+        let main = h.files.iter_mut().find(|f| f.path.ends_with("main.velt"));
+        main.expect("it is read").contents = None;
+    };
+    let (ended, _) = checked_with(turned, unread, |_| ());
+    match &ended {
+        Ended::Superseded(why) => assert!(why.contains("main.velt"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let (ended, _) = checked_with(|_| (), unread, |_| ());
+    assert_eq!(ended, Ended::Same);
+}
+
+/// A file of the program that is gone, or was, by the time the check reads: its sources don't build, and that is
+/// nobody's fault but the save's.
+#[test]
+fn a_file_that_is_gone_is_a_save() {
+    let (ended, _) = checked(
+        |_| (),
+        |dir| std::fs::remove_file(dir.join("main.velt")).unwrap(),
+    );
+    match &ended {
+        Ended::Superseded(why) => assert!(why.contains("main.velt"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_save_stops_the_check_only_for_more_than_bodies() {
+    let path = PathBuf::from("/a/main.velt");
+    let was = Snapshot::of([(path.as_path(), SOURCE)]);
+    let edited = |to: &str| {
+        let mut now = was.clone();
+        now.replace(&path, to).unwrap();
+        edits::located(&was, &now).is_ok()
+    };
+    assert!(edited(&SOURCE.replace("4711", "4712")));
+    assert!(edited(&SOURCE.replace("p.x > 2", "p.x > 3")));
+    assert!(!edited(
+        &SOURCE.replace("class Point", "class Q {}\nclass Point")
+    ));
+    let mut now = was.clone();
+    assert!(now.replace(Path::new("/a/new.velt"), "").is_none());
+}

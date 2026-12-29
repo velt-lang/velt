@@ -1,0 +1,141 @@
+// velt/lang/hooks (internal): a thrown value that is no `Error` (#7066). Every error of a program is
+// an `Error`: a value of another type, thrown where the compiler can't see it (an `any`) or can't
+// refuse it (a `.ts` file), travels in a `ThrownValue`, and is itself again wherever the `Error`
+// becomes an `unknown` or `any` (velt_sema `thrown_values.rs`): `catch (e: unknown)` gets the value,
+// as in JavaScript.
+
+import { anyString } from "velt/lang/hooks/any_text";
+import { ERROR_NAME } from "velt/lang/hooks/error";
+import { INSPECT } from "velt/lang/hooks/keys";
+import { stdUsed } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+
+/** What everything that throws throws. */
+export type Thrown = Error;
+
+/**
+ * What a plain `catch (e)` gets for a thrown value that is not an `Error`. Its text, its printed form
+ * and its JSON are the value's; `message` and `name` are the value's own where it has them. The value
+ * is asked for them when they are read, never when it is thrown: its getters and its `toString` are
+ * code of the program, and most values are caught as what they are.
+ */
+export class ThrownValue extends Error {
+  /** The value that was thrown. */
+  readonly value: unknown;
+
+  /** The error that carries `value`. */
+  constructor(value: unknown) {
+    super("");
+    this.value = value;
+    this[ERROR_NAME]("");
+  }
+
+  /** The value's own `name`, else `"ThrownValue"`. */
+  override get name(): string {
+    const assigned = super.name;
+    return assigned == "" ? ownText(this.value, "name") ?? "ThrownValue" : assigned;
+  }
+
+  /** Sets the name, as on any error. */
+  override set name(value: string) {
+    super.name = value;
+  }
+
+  /** `String(value)`. */
+  override toString(): string {
+    return thrownText(this.value);
+  }
+
+  /** What `JSON.stringify` writes: the value. */
+  toJSON(): unknown {
+    return this.value;
+  }
+
+  /** What `console.log` shows: the value. */
+  [INSPECT](): unknown {
+    return this.value;
+  }
+}
+
+/**
+ * `message` of the error `e`, as code of a program reads it: that of a thrown value that is no
+ * `Error` is the value's own, else its text.
+ */
+export function thrownMessage(e: Thrown): string {
+  if (stdUsed("thrownValue") && e instanceof ThrownValue && e.message == "") {
+    return ownText(e.value, "message") ?? thrownText(e.value);
+  }
+  return e.message;
+}
+
+/**
+ * `String(value)`, which never fails: a text for a value whose conversion throws, and for a function
+ * (no call site: `anyText`).
+ */
+function thrownText(value: unknown): string {
+  if (typeof value === "function") {
+    // Its source text isn't kept, and `String` of it would end the program.
+    return "a function";
+  }
+  try {
+    return anyString(value, "");
+  } catch {
+    return "a value without a text";
+  }
+}
+
+/** The text in the property `key` of the object `value`, `null` where it has none (an array never does). */
+function ownText(value: any, key: string): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  try {
+    const text: any = value[key];
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The error that `throw value` throws: `value` when it is one. The compiler finds the programs that
+ * throw another value, or give std one to throw (velt_sema `values_thrown.rs`); no other has the
+ * class for them.
+ */
+export function thrownError(value: any): Thrown {
+  if (value instanceof Error) {
+    return value;
+  }
+  if (stdUsed("thrownValue")) {
+    return new ThrownValue(value);
+  }
+  return new TypeError("a value that is no Error was thrown");
+}
+
+/**
+ * `reason` as the parameter type `T` of a handler of a rejection (`p.catch((e: MyError) => …)`): a
+ * `TypeError` with `reason` as its `cause` when it is no `T`, so the handler never runs with a value
+ * of another type.
+ */
+export function reasonAs<T>(reason: any): T {
+  try {
+    const typed: T = reason as T;
+    return typed;
+  } catch (e) {
+    throw new TypeError(e.message, { cause: reason });
+  }
+}
+
+/** `e as MyError` of an error `e` that is none: a `TypeError` saying so, `msg`, with `e` as its `cause`. */
+@cold
+export function errorNotAs(msg: string, e: Thrown): never {
+  throw new TypeError(msg, { cause: e });
+}
+
+/** The thrown value that `e` stands for, where it becomes an `any`. */
+export function thrownInside(e: Thrown): any {
+  if (stdUsed("thrownValue") && e instanceof ThrownValue) {
+    return e.value;
+  }
+  return e;
+}

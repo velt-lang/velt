@@ -1,0 +1,6 @@
+handler undefined get a
+catch undefined get a
+error get a false
+untyped handler undefined get a
+untyped catch undefined get a
+end

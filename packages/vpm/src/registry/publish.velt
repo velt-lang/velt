@@ -16,6 +16,7 @@ import {
   publishPathProblem,
   sortedKeys,
   Version,
+  workersFilesProblem,
 } from "registry-core";
 import { utf8Encode } from "velt/encoding";
 import { join } from "velt/path";
@@ -226,7 +227,7 @@ async function publishUnlocked(
     files.push({ path: NATIVE_LIBRARIES_FILE, bytes: utf8Encode(text) });
     files.sort((a: ArchiveEntry, b: ArchiveEntry): number => compareUtf8(a.path, b.path));
   }
-  const refused = publishPathProblem(files);
+  const refused = publishPathProblem(files) ?? workersFilesProblem(manifest, files);
   if (refused != null) {
     throw new VpmError(`cannot publish \`${name}\`: ${refused}`);
   }

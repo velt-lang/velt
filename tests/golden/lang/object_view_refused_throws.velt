@@ -1,5 +1,5 @@
-// A literal's setter that may throw refuses a view of the literal: a view's accessor calls go
-// through `any`, where an error would end the process instead of reaching a `catch`.
+// A view of a literal whose setter may throw: what it throws reaches a `catch`, where it once ended
+// the process, so that no view was made.
 let n = 1;
 const o = {
   get value(): number { return n; },

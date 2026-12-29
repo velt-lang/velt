@@ -1,0 +1,28 @@
+// A join that has thrown leaves its other promises running, as in Node: each goes on to its own end, and
+// the order is Node's whatever step the join throws in (#7066).
+async function maybe(v: string, fail: boolean): Promise<string> { if (fail) { throw new Error("no " + v); } return v; }
+async function rejected(tag: string, fail: boolean): Promise<number> {
+  const ps: Promise<string>[] = [maybe(tag + ".a", false), maybe(tag + ".b", fail)];
+  try { const r = await Promise.all(ps); console.log("  all"); return r.length; } catch (e) { console.log("  rejected", (e as Error).message); return -1; }
+}
+async function race(tag: string): Promise<number> {
+  const ps: Promise<string>[] = [maybe(tag + ".a", false), maybe(tag + ".b", false)];
+  const r = await Promise.race(ps); console.log("  race", r); return r.length;
+}
+async function anyOf(tag: string, all: boolean): Promise<number> {
+  const ps: Promise<string>[] = [maybe(tag + ".a", true), maybe(tag + ".b", all)];
+  try { const r = await Promise.any(ps); console.log("  any", r); return r.length; } catch (e) { console.log("  any rejected"); return -1; }
+}
+async function bad(n: number): Promise<number> { for (let i = 0; i < n; i++) { await null; } throw new Error("sibling"); }
+async function attempt(what: string, run: () => Promise<number>): Promise<void> {
+  console.log(what);
+  try { console.log("  result", await run()); } catch (e) { console.log("  caught", (e as Error).message); }
+  for (let i = 0; i < 12; i++) { await null; }
+}
+for (let k = 0; k < 6; k++) {
+  await attempt("rejected " + k, async () => { const rs = await Promise.all([rejected("r", true), bad(k)]); return rs[0]; });
+  await attempt("fulfilled " + k, async () => { const rs = await Promise.all([rejected("f", false), bad(k)]); return rs[0]; });
+  await attempt("race " + k, async () => { const rs = await Promise.all([race("h"), bad(k)]); return rs[0]; });
+  await attempt("any " + k, async () => { const rs = await Promise.all([anyOf("y", false), bad(k)]); return rs[0]; });
+  await attempt("any all " + k, async () => { const rs = await Promise.all([anyOf("z", true), bad(k)]); return rs[0]; });
+}

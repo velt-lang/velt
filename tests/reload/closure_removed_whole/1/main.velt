@@ -1,0 +1,17 @@
+// An edit that removes a closure and makes a type the program had none of: every function is lowered
+// again, and the restart still says which closure is gone.
+class Kept {
+  constructor(readonly f: () => string) {}
+}
+
+function make(n: number): Kept[] {
+  return [new Kept(() => "A"), new Kept(() => "B"), new Kept(() => "C")];
+}
+
+async function main() {
+  const before = make(1);
+  while (true) {
+    console.log(before.map((k) => k.f()).join(", "));
+    await sleep(20);
+  }
+}

@@ -1,0 +1,13 @@
+// The same where code reached through an `any` calls the `reject`.
+function main() {
+  const o: any = { on: (f: (s: string) => void) => f("cb") };
+  const p = new Promise<number>((_, no) => {
+    o.on(no);
+  });
+  p.catch((e: unknown) => {
+    console.log(typeof e, e === "cb");
+    return 0;
+  });
+}
+
+main();

@@ -103,11 +103,16 @@ impl Ctx<'_> {
         let Some((module, gs)) = decl else {
             return vec![];
         };
-        if gs.iter().all(|g| g.default.is_none()) {
-            return vec![];
-        }
-        self.param_defaults(DefaultsOf::Def(d), module, gs)
-            .unwrap_or_default()
+        let mut out = match gs.iter().all(|g| g.default.is_none()) {
+            true => vec![],
+            false => {
+                let known = self.param_defaults(DefaultsOf::Def(d), module, gs);
+                known.unwrap_or_default()
+            }
+        };
+        // Nothing says which error one that only names errors is.
+        self.error_param_defaults(d, gs.len(), &mut out);
+        out
     }
 
     /// The defaults of `gs` (module docs); `None` while they are being resolved (a circular

@@ -1,0 +1,20 @@
+// The text of a thrown object is its class's, also where nothing else in the program writes one.
+class Shown {
+  toString(): string {
+    return "shown";
+  }
+}
+
+function fail(v: any) {
+  throw v;
+}
+
+function main() {
+  try {
+    fail(new Shown());
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
+
+main();

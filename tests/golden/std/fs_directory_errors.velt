@@ -16,12 +16,12 @@ function main() {
   try {
     readFileSync(dir);
   } catch (e) {
-    console.log(e instanceof IoError, e.code, portable(e.message));
+    console.log(e instanceof IoError, (e as IoError).code, portable(e.message));
   }
   try {
     writeFileSync(dir, "x");
   } catch (e) {
-    console.log(e instanceof IoError, e.code, portable(e.message));
+    console.log(e instanceof IoError, (e as IoError).code, portable(e.message));
   }
   removeSync(dir, { recursive: true });
 }

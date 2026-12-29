@@ -1,0 +1,10 @@
+isolate_app_state_late_handler.velt:19:3: error: `written` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_handler.velt:58:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_handler.velt:24:3: error: `held` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_handler.velt:63:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_handler.velt:29:3: error: `listed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_handler.velt:68:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_handler.velt:34:3: error: `called` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_handler.velt:73:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_handler.velt:39:3: error: `sorted` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_handler.velt:80:24: this call starts that work, and nothing awaits it on every path to the install

@@ -39,9 +39,8 @@ pub(super) struct Facts {
     pub(super) resumes: bool,
     /// It may reach a function's properties by itself (locked_props.rs).
     pub(super) props: bool,
-    /// The interface slots it calls through (`(iface, slot)`): their implementations are its
-    /// edges only when module state is checked; the walk for properties goes through the slot
-    /// once instead (locked_props.rs), so many calls of many implementations stay linear.
+    /// The interface slots it calls through: their implementations are its edges only when module state
+    /// is checked; the walk for properties goes through each slot once (locked_props.rs).
     pub(super) slots: Vec<(DefId, u32)>,
     /// Its edges as written, in the order written, until [`expand`] makes them `edges`.
     pub(super) written: Vec<Edge>,
@@ -54,8 +53,7 @@ pub(super) enum Edge {
     Def(DefId),
     /// A virtual call through slot `.1` of class `.0`.
     Virtual(DefId, u32),
-    /// A call through slot `.1` of interface `.0`: its implementations are edges only when
-    /// module state is checked ([`Facts::slots`]).
+    /// A call through slot `.1` of interface `.0` ([`Facts::slots`]).
     Iface(DefId, u32),
 }
 
@@ -156,6 +154,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         false => Default::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
+    super::count_work(fns.len());
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
     // What the program's bodies do with an `any`, and what one may run of an object.
@@ -167,7 +166,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
     let of_std = cx.makes_unit();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
-        let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let mut v = FactsOf::new(cx, std, &hidden);
@@ -178,7 +177,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
                 .filter(|(i, _)| !held.contains(&hir::LocalId(*i as u32)));
             v.facts.ends.extend(own.map(|(_, l)| l.ty));
         }
-        crate::visit::block(&mut f.body.block, &mut v);
+        crate::visit_ref::block(&f.body.block, &mut v);
         if !std {
             if of_std {
                 of_packages.push((d, v.uses.clone()));
@@ -189,7 +188,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
         proxies.add(v.proxies);
-        cx.defs[d.0 as usize] = Some(hir::Def::Fn(f));
+        cx.defs.give(d, f);
         if !std {
             withs.extend(ws);
         }
@@ -225,8 +224,8 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         }
         let std = cx.modules.get(module).is_some_and(|m| m.is_std);
         let mut v = FactsOf::new(cx, std, &hidden);
-        for mut x in inits {
-            crate::visit::expr(&mut x, &mut v);
+        for x in &inits {
+            crate::visit_ref::expr(x, &mut v);
         }
         if !std {
             let d = DefId(i as u32);
@@ -245,6 +244,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         facts.insert(DefId(i as u32), fd);
     }
     let nothing = withs.is_empty() && callbacks.is_empty() && init_callbacks.is_empty();
+    debug_assert!(nothing || cx.locks_held || app, "ICE: a lock held unsaid");
     if nothing && !every && !super::c_calls(cx) && !of_std {
         return None;
     }
@@ -382,24 +382,24 @@ fn written_fn(e: &hir::Expr) -> bool {
 }
 
 /// Collects a body's [`Facts`] and the callbacks of its `with` calls.
-struct FactsOf<'a, 'm> {
+pub(super) struct FactsOf<'a, 'm> {
     cx: &'a Ctx<'m>,
     std: bool,
     hidden: &'a Hidden,
     /// What it does with an `any`.
-    uses: AnyUses,
+    pub(super) uses: AnyUses,
     /// The functions it stores in fields.
-    given: GivenFns,
-    facts: Facts,
-    withs: Vec<With>,
+    pub(super) given: GivenFns,
+    pub(super) facts: Facts,
+    pub(super) withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
     /// function, also the standard library's (locked_props.rs).
-    callbacks: Vec<DefId>,
-    proxies: locked_props::Proxies,
+    pub(super) callbacks: Vec<DefId>,
+    pub(super) proxies: locked_props::Proxies,
 }
 
 impl<'a, 'm> FactsOf<'a, 'm> {
-    fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'m>, std: bool, hidden: &'a Hidden) -> Self {
         FactsOf {
             cx,
             std,
@@ -530,8 +530,8 @@ impl<'a, 'm> FactsOf<'a, 'm> {
     }
 }
 
-impl crate::visit::VisitMut for FactsOf<'_, '_> {
-    fn expr(&mut self, e: &mut hir::Expr) {
+impl crate::visit_ref::Visit for FactsOf<'_, '_> {
+    fn expr(&mut self, e: &hir::Expr) {
         if !self.std {
             self.facts.tys.insert(e.ty);
             if !only_read(self.cx, e) {

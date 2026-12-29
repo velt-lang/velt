@@ -1,0 +1,35 @@
+// Node twin: any_loose_compare_throws.mjs.
+// check: no leaks
+// `==` and `!=` of an `any` in a function: comparing an object runs its `valueOf` or `toString`,
+// whose error reaches the caller; compared with `null` they run nothing.
+function differs(e: unknown): boolean {
+  const s: any = e;
+  return s != "x";
+}
+
+function missing(e: unknown): boolean {
+  const s: any = e;
+  return s == null;
+}
+
+function named(e: unknown): string {
+  const s: any = e;
+  if (s.name != "Error") {
+    return "other";
+  }
+  return s.message;
+}
+
+class Loud {
+  valueOf(): number {
+    throw new Error("valueOf");
+  }
+}
+
+console.log(differs("x"), differs("y"), differs({}), named(new Error("m")), named({ name: 1 }));
+console.log(missing(null), missing(undefined), missing(new Loud()));
+try {
+  console.log(differs(new Loud()));
+} catch (e: unknown) {
+  console.log("caught", String(e));
+}

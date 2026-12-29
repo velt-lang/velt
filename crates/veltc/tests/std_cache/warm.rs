@@ -67,6 +67,37 @@ fn a_failed_warm_up_program_is_not_warmed_again() {
     assert!(err.contains("warm for this velt already"), "{err}");
 }
 
+/// Without warm-up programs the cache is not warm, whatever else was made: the command says which
+/// directory is missing and what to set, and fails.
+#[test]
+fn a_warm_up_without_programs_says_what_to_set() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let warm = |share: Option<&std::path::Path>| {
+        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["cache", "warm"]).current_dir(dir);
+        cmd.env("VELT_UNITS", "off").env_remove("VELT_SHARE");
+        cmd.env("VELT_BUILD_CACHE", dir.join("cache"));
+        // A std on its own, as a copied compiler is given one.
+        cmd.env("VELT_STD", dir.join("std"));
+        if let Some(share) = share {
+            cmd.env("VELT_SHARE", share);
+        }
+        let out = cmd.output().unwrap();
+        (out.status.code(), text(&out.stderr))
+    };
+    std::fs::create_dir(dir.join("std")).unwrap();
+    let share = dir.join("elsewhere");
+    let named = share.join("warm").display().to_string();
+    for (share, missing) in [(None, "`share/velt/warm`"), (Some(&*share), &*named)] {
+        let (code, said) = warm(share);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("the build cache is not warm"), "{said}");
+        assert!(said.contains(missing), "{said}");
+        assert!(said.contains("Set VELT_SHARE"), "{said}");
+    }
+}
+
 /// A process group a test started, killed at its end, also when it fails.
 #[cfg(unix)]
 struct Group(libc::pid_t);

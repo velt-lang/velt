@@ -213,7 +213,7 @@ describe("a release", () => {
     const m = await Machine.with(releases);
     const pkg = m.package("app", "=0.1.0");
     const all = await Promise.all(
-      [1, 2, 3, 4, 5, 6].map(async (n): Promise<string, Error> => await m.ok(pkg, ["run", `${n}`])),
+      [1, 2, 3, 4, 5, 6].map(async (n): Promise<string> => await m.ok(pkg, ["run", `${n}`])),
     );
     expect(all.map((out: string): string => m.ranBy(out))).toEqual(
       new Array<string>(6).fill("0.1.0"),

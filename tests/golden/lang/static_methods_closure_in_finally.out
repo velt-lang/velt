@@ -1,0 +1,12 @@
+early A
+early B
+early C0
+end body,A
+end body,B
+end body,C1
+early A
+B refuses 
+early C0
+end body,A
+B refuses body
+end body,C1

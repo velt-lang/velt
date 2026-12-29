@@ -116,11 +116,16 @@ impl Ctx<'_> {
             self.error(d);
             return self.ty.error;
         }
-        let args = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
-        if args.len() != decl.generics.len() {
+        let mut args = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
+        let (name, takes) = (&decl.name.name, decl.generics.len());
+        if self.scopes[module].is_std && self.errors_left_out(name, takes, &args, t) {
+            args.truncate(takes);
+        }
+        if args.len() != takes {
             self.arity_error(&decl.name.name, decl.generics.len(), args.len(), t);
             return self.ty.error;
         }
+        self.error_param_args(DefaultsOf::Alias(a), &mut args);
         let args = [outer, args].concat();
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;

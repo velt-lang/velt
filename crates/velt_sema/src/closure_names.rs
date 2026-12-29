@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
+use velt_common::chunks::{self, Chunks};
 use velt_common::{FileId, SourceFile, SourceMap};
 
 use crate::hir::{Def, Program};
@@ -27,15 +28,84 @@ use crate::hir::{Def, Program};
 const MARK: &str = "::{closure#";
 
 /// The closures of a version, by the function each is in directly.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClosureNames(FxHashMap<String, Family>);
 
 /// The closures of one function, in the order of the source.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Family {
     closures: Vec<Closure>,
     /// The first number no version has used.
     next: u32,
+    /// The version these are of has the function. One that it lacks is kept for a version that has it again,
+    /// as values the running program made before may still call its closures.
+    here: bool,
+}
+
+impl ClosureNames {
+    /// These names for another process of the same executable, which starts with this version
+    /// ([`ClosureNames::read`]): no value of an earlier one is there, so nothing goes along of closures this
+    /// version lacks, and the first free number is the one after its own.
+    pub fn written(&self) -> Vec<u8> {
+        let mut out = vec![];
+        let here: Vec<_> = self.0.iter().filter(|(_, f)| f.here).collect();
+        chunks::list(&mut out, here.into_iter(), |out, (name, family)| {
+            let Family {
+                closures,
+                next: _,
+                here: _,
+            } = family;
+            chunks::put(out, name.as_bytes());
+            chunks::list(out, closures.iter(), |out, c| {
+                let Closure {
+                    number,
+                    at,
+                    end,
+                    text,
+                    shape,
+                    captures,
+                    name,
+                } = *c;
+                for n in [number, at, end] {
+                    chunks::number(out, u64::from(n));
+                }
+                for n in [text, shape, captures] {
+                    chunks::number(out, n);
+                }
+                chunks::list(out, name.iter(), |out, n| chunks::number(out, *n));
+            });
+        });
+        out
+    }
+
+    /// The names [`ClosureNames::written`] wrote; `None` for anything else.
+    pub fn read(bytes: &[u8]) -> Option<ClosureNames> {
+        let small = |c: &mut Chunks| u32::try_from(c.number()?).ok();
+        let mut c = Chunks(bytes);
+        let families = c.list(|c| {
+            let name = c.text()?;
+            let closures: Vec<Closure> = c.list(|c| {
+                Some(Closure {
+                    number: small(c)?,
+                    at: small(c)?,
+                    end: small(c)?,
+                    text: c.number()?,
+                    shape: c.number()?,
+                    captures: c.number()?,
+                    name: c.list(Chunks::number)?.pop(),
+                })
+            })?;
+            let next = closures.iter().map(|c| c.number.saturating_add(1)).max();
+            let family = Family {
+                closures,
+                next: next.unwrap_or(0),
+                here: true,
+            };
+            Some((name, family))
+        })?;
+        c.0.is_empty()
+            .then(|| ClosureNames(families.into_iter().collect()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +317,7 @@ impl ClosureNames {
     /// place, as [`ClosureNames::with_literals`] has it.
     pub fn renumber(&self, p: &mut Program, sm: &SourceMap, in_place: bool) -> ClosureNames {
         let mut now = self.clone();
+        now.0.values_mut().for_each(|f| f.here = false);
         // Outer closures first: the ones in them start with their names.
         let mut families: Vec<_> = closures(p, sm, |_| true).into_iter().collect();
         families.sort_unstable_by_key(|(parent, _)| (parent.matches(MARK).count(), parent.clone()));
@@ -269,6 +340,7 @@ impl ClosureNames {
             let mut family = Family {
                 closures: vec![],
                 next,
+                here: true,
             };
             for (&(def, closure), number) in all.iter().zip(numbers) {
                 family.next = family.next.max(number + 1);

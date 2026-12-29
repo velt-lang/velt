@@ -1,0 +1,22 @@
+or null string true
+or undefined string true
+get string true
+get none undefined false
+find string true
+at string true
+pop string true
+pop none undefined false
+field none undefined false
+field string true
+rest string true
+rest number false
+literal string true
+nested literal string true
+call in a literal string true
+element string true
+cause string true
+either string true
+or else string true
+returned string true
+undefined itself undefined false
+true

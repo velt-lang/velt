@@ -50,8 +50,8 @@ async function main() {
 ## `serveHttp(opts, handler)`
 
 ```text
-serveHttp<E>(opts: HttpServeOptions,
-             handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
+serveHttp(opts: HttpServeOptions,
+          handler: (req: HttpRequest, res: HttpResponse) => Promise<void>)
   : Promise<HttpServer>
 HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; maxConnections?; idleTimeout?;
                    tls?; headersTimeout?; requestTimeout?; writeTimeout?; http2?; maxConcurrentStreams?;

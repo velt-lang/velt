@@ -167,10 +167,10 @@ impl Ctx<'_> {
     /// either: it is refused, `Ctx::std_missed`.)
     pub(crate) fn hook_fn(&mut self, hook: &'static Hook, span: Span) -> Option<DefId> {
         let qualified = hook.qualified();
-        if self.loads_std() && self.std_def(&qualified).is_none() {
-            self.demand_std(&hook.module());
+        if self.loads_std() && self.std_def(qualified).is_none() {
+            self.demand_std(hook.module());
         }
-        match self.std_def(&qualified) {
+        match self.std_def(qualified) {
             Some(Item::Def(d)) if self.try_fn(d).is_some() => Some(d),
             _ => {
                 // A refused demand throws this check away: the next has the module up front.
@@ -733,7 +733,8 @@ impl Ctx<'_> {
         // too (`std_known`). Without one, as the app's passes raised it, for a finished unit's
         // (`units::raised`).
         let throws = match f.declared_throws {
-            Some(clause) => clause.ty,
+            // The clause as written, where its type allows more (`throws::common`).
+            Some(clause) => clause.written.or(clause.ty),
             None => self.fn_throws(m.def),
         };
         let throws = throws.is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));

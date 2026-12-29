@@ -12,7 +12,7 @@ const WHOLE: usize[] = [1, 2, 9, 10, 2000000000, MAX - 7, MAX];
 const PARTIAL: usize[] = [1, 2, 8, 9, 10, 2000000000, MAX - 7, MAX];
 const INDEXES: usize[] = [7, 8, 2000000000, MAX - 7, MAX];
 
-async function attempt(what: string, at: usize, body: () => Promise<string, Error>) {
+async function attempt(what: string, at: usize, body: () => Promise<string>) {
   try {
     console.log(what, at, await catchPanic(body));
   } catch (e) {

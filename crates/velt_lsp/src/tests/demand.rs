@@ -14,7 +14,7 @@ use velt_sema::{CheckOptions, Loads, SourceModule, StdLoads};
 
 use crate::{LoadedProgram, ProgramLoader};
 
-fn real_std() -> PathBuf {
+pub(super) fn real_std() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std")
 }
 
@@ -40,7 +40,12 @@ fn options_for<'a>(
 
 /// The real loader, as `veltc`'s `CliLoader` drives it: a module that can't be served in the
 /// middle of a check is refused, for the analysis to load it up front and check again.
-struct RealLoader(PathBuf);
+pub(super) struct RealLoader(pub(super) PathBuf);
+
+/// The real loader over the repository's std, for a program with an `Error` in it.
+pub(super) fn real_loader() -> impl ProgramLoader {
+    RealLoader(real_std())
+}
 
 impl ProgramLoader for RealLoader {
     fn load(

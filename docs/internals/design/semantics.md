@@ -108,18 +108,16 @@ match JavaScript.
   finishes first, the set moves to an orphan task that keeps the process alive until it is done
   (as Node waits for pending work). Only a cancelled task (an HTTP request whose client left)
   cancels its unfinished local promises.
-- Errors are typed ([TypeScript alignment](ts-alignment.md#errors-typed-throw-try-and-catch)).
-  A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
+- Every error is an `Error` ([Errors](errors.md)). A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
-  is called with and what the executor throws (ignored once the promise is settled), which
-  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
-  `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). It rejects with what `reject` is called with and what the
+  executor throws (ignored once the promise is settled).
+  `Promise.withResolvers<T>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness

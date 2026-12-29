@@ -10,8 +10,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
-    TyKind,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S,
+    TyId, TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -68,6 +68,53 @@ pub(super) fn holds_promise(cx: &Ctx, t: TyId) -> bool {
         TyKind::Tuple(xs) => xs.iter().any(|x| holds_promise(cx, *x)),
         _ => is_dynamic(cx, t),
     }
+}
+
+/// With one error type for all: is nothing seen that `d` throws, or that a promise it returns
+/// rejects with? One that isn't async and gives on the promise of a call (`return boot();`) throws
+/// nothing itself.
+pub(super) fn says_no_error(cx: &Ctx, d: DefId) -> bool {
+    struct Calls<'a, 'm> {
+        cx: &'a Ctx<'m>,
+        seen: &'a mut FxHashSet<DefId>,
+        quiet: bool,
+    }
+    impl Visit for Calls<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            let E::Call { callee, .. } = &e.kind else {
+                return;
+            };
+            self.quiet &= !holds_promise(self.cx, e.ty)
+                || match callee {
+                    Callee::Def(g, _) => quiet(self.cx, *g, self.seen),
+                    Callee::Intrinsic(_) => true,
+                    _ => false,
+                };
+        }
+    }
+    fn quiet(cx: &Ctx, d: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+        if !seen.insert(d) {
+            return true;
+        }
+        if !cx.throws_unsaid(d) {
+            return false;
+        }
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+            return true;
+        };
+        let std = cx.try_fn(d).is_some_and(|i| cx.modules[i.module].is_std);
+        if std || f.is_async || !holds_promise(cx, f.ret) {
+            return true;
+        }
+        let mut calls = Calls {
+            cx,
+            seen,
+            quiet: true,
+        };
+        walk::block(&f.body.block, &mut calls);
+        calls.quiet
+    }
+    quiet(cx, d, &mut FxHashSet::default())
 }
 
 /// Finds the calls whose promise's error leaves the body: those of what it awaits or returns

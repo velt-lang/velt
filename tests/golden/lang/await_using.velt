@@ -51,7 +51,7 @@ async function nested(fail: bool): Promise<i64> {
   await using b = await connect("b");
   console.log(a.send("1"), b.send("2"));
   if (fail) {
-    throw new Failure("nested failed");
+    throw new Failure("nested failed") as any;
   }
   return 42;
 }

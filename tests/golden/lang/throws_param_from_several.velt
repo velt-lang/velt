@@ -1,5 +1,5 @@
-// A type parameter for what functions throw is what any of the arguments throws, not only the
-// first one: `E` of `both(good, fails)` is `Mine` (#7440).
+// What functions given to another one throw reaches its caller, from whichever of them it comes, not
+// only from the first (#7440).
 class Mine extends Error {}
 
 class Yours extends Error {}
@@ -16,13 +16,13 @@ async function other(n: number): Promise<string> {
   throw new Yours(`y${n}`);
 }
 
-type Step<E> = (n: number) => Promise<string, E>;
+type Step = (n: number) => Promise<string>;
 
-async function both<E>(f: Step<E>, g: Step<E>): Promise<string> throws E {
+async function both(f: Step, g: Step): Promise<string> {
   return (await f(1)) + (await g(2));
 }
 
-async function all<E>(steps: Step<E>[]): Promise<string> throws E {
+async function all(steps: Step[]): Promise<string> {
   let out = "";
   for (const s of steps) {
     out += await s(3);
@@ -30,7 +30,7 @@ async function all<E>(steps: Step<E>[]): Promise<string> throws E {
   return out;
 }
 
-async function rest<E>(...steps: Step<E>[]): Promise<string> throws E {
+async function rest(...steps: Step[]): Promise<string> {
   return await all(steps);
 }
 
@@ -38,11 +38,11 @@ function sum<E>(f: () => number throws E, g: () => number throws E): number thro
   return f() + g();
 }
 
-async function handled<E>(f: Step<E>, h: (e: E) => string, g: Step<E>): Promise<string> {
+async function handled(f: Step, h: (e: Error) => string, g: Step): Promise<string> {
   try {
     return (await f(4)) + (await g(5));
   } catch (e) {
-    return h(e as E);
+    return h(e as Error);
   }
 }
 
@@ -60,7 +60,7 @@ await show("first", both(fails, good));
 await show("arrows", both((n) => good(n), (n) => fails(n)));
 await show("two", both(good, other));
 await show("each", both(fails, other));
-await show("given", both<Mine>(good, fails));
+await show("given", both((n: number) => good(n), fails));
 await show("listed", all([good, fails]));
 await show("listed arrow", all([good, (n) => fails(n)]));
 await show("rest", rest(good, good, other));

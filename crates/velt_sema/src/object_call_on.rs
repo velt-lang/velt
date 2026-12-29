@@ -94,6 +94,7 @@ impl Ctx<'_> {
         };
         let throws_fit = throws == self.ty.never
             || m.throws.is_none()
+            || self.ty.table.one_error.is_some()
             || self.ty.promise_payload(m.ret).is_some();
         if rest || m.rest || !throws_fit || params.len() > m.params.len() {
             return None;

@@ -1,0 +1,60 @@
+// check: no leaks
+// A class that extends `Map` has a `forEach` of its own, which throws: called directly and where the
+// object is held as a `Map`, not by a `Set` or by what else reads a map. Prints what Node prints.
+class Guarded extends Map<string, number> {
+  override forEach(f: (value: number, key: string) => void): void {
+    console.log("guarded", this.size);
+    super.forEach((v, k) => {
+      if (v < 0) {
+        throw new RangeError(`${k} is ${v}`);
+      }
+      f(v, k);
+    });
+  }
+}
+
+function told(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "ran");
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+function each(m: Map<string, number>): void {
+  m.forEach((v, k) => console.log(" ", k, v));
+}
+
+const g = new Guarded();
+g.set("a", 1);
+g.set("b", -1);
+g.set("c", 2);
+told("direct", () => g.forEach((v, k) => console.log(" ", k, v)));
+told("as a map", () => each(g));
+told("a plain map", () => each(new Map(g)));
+
+const s = new Set<string>(g.keys());
+let later: (() => void) | null = null;
+told("a set", () =>
+  s.forEach((k) => {
+    later = () => {
+      s.add(k + "!");
+    };
+    console.log(" ", k);
+  }));
+if (later != null) {
+  later();
+}
+console.log(s.size, [...s].join());
+told("a set's callback", () =>
+  s.forEach((k) => {
+    throw new TypeError(k);
+  }));
+
+console.log(new Map(g).size, [...g].length, Array.from(g.values()).join());
+console.log(Object.fromEntries(g), structuredClone(new Map(g)).get("b"));
+const held: any = g;
+told("as any", () => held.forEach((v: any, k: any) => console.log(" ", k, v)));
+g.delete("b");
+told("without it", () => each(g));

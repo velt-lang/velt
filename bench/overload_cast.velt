@@ -1,0 +1,88 @@
+// Vectors made and added by overloaded functions, as shader-like code has them: each overload is told
+// apart by its arguments and a cast (`x as Vec2`), and a value goes several calls deep (`waves` ->
+// `noise` -> `mix` -> `add` -> `vec3`) before it is used.
+class Vec2 {
+  constructor(public x: number, public y: number) {}
+}
+
+class Vec3 {
+  constructor(public x: number, public y: number, public z: number) {}
+}
+
+function vec3(all: number): Vec3;
+function vec3(x: number, y: number, z: number): Vec3;
+function vec3(xy: Vec2, z: number): Vec3;
+function vec3(from: Vec3): Vec3;
+function vec3(x: number | Vec2 | Vec3, y?: number, z?: number): Vec3 {
+  if (typeof x === "number") {
+    if (y === undefined) {
+      return new Vec3(x, x, x);
+    }
+    return new Vec3(x, y, z as number);
+  }
+  if (y === undefined) {
+    const from = x as Vec3;
+    return new Vec3(from.x, from.y, from.z);
+  }
+  const xy = x as Vec2;
+  return new Vec3(xy.x, xy.y, y);
+}
+
+function add(a: Vec3, b: number): Vec3;
+function add(a: Vec3, b: Vec3): Vec3;
+function add(a: Vec3, b: number | Vec3): Vec3 {
+  const by = typeof b === "number" ? vec3(b) : vec3(b as Vec3);
+  return vec3(a.x + by.x, a.y + by.y, a.z + by.z);
+}
+
+function times(a: Vec3, b: number): Vec3;
+function times(a: Vec3, b: Vec3): Vec3;
+function times(a: Vec3, b: number | Vec3): Vec3 {
+  const by = typeof b === "number" ? vec3(b) : vec3(b as Vec3);
+  return vec3(a.x * by.x, a.y * by.y, a.z * by.z);
+}
+
+function mix(a: Vec3, b: Vec3, t: number): Vec3 {
+  return add(times(a, 1 - t), times(b, t));
+}
+
+function part(v: Vec3): Vec3 {
+  return vec3(v.x - Math.floor(v.x), v.y - Math.floor(v.y), v.z - Math.floor(v.z));
+}
+
+function hash(p: Vec3): Vec3 {
+  const q = part(times(p, vec3(0.13, 0.37, 0.71)));
+  return part(times(add(q, 3.33), add(vec3(new Vec2(q.y, q.z), q.x), 1.7)));
+}
+
+function noise(p: Vec3): Vec3 {
+  const at = vec3(Math.floor(p.x), Math.floor(p.y), 0);
+  const f = part(p);
+  const low = mix(hash(at), hash(add(at, vec3(1, 0, 0))), f.x);
+  const high = mix(hash(add(at, vec3(0, 1, 0))), hash(add(at, vec3(1, 1, 0))), f.x);
+  return mix(low, high, f.y);
+}
+
+function waves(p: Vec3, steps: number): Vec3 {
+  let sum = vec3(0);
+  let size = 1;
+  let at = vec3(p);
+  for (let i = 0; i < steps; i++) {
+    sum = add(sum, times(noise(at), size));
+    at = add(times(at, 2), 0.5);
+    size /= 2;
+  }
+  return sum;
+}
+
+function main() {
+  let sum = vec3(0);
+  for (let y = 0; y < 100; y++) {
+    for (let x = 0; x < 100; x++) {
+      sum = add(sum, waves(vec3(new Vec2(x / 7, y / 9), 0), 4));
+    }
+  }
+  console.log(Math.round(sum.x), Math.round(sum.y), Math.round(sum.z));
+}
+
+main();

@@ -1,0 +1,151 @@
+// What a `valueOf()`, a `[Symbol.toPrimitive]()`, an object literal's `toString()` or a proxy's
+// `get` trap throws while an `any` is converted arrives at the `catch` around the conversion, or
+// at a caller's, as the object that was thrown (#4438, #1465).
+const thrown = new RangeError("no conversion");
+
+class Value {
+  valueOf(): number {
+    throw thrown;
+  }
+}
+
+class Primitive {
+  [Symbol.toPrimitive](hint: string): any {
+    throw hint === "number" ? thrown : new TypeError(hint);
+  }
+}
+
+class Same {
+  [Symbol.toPrimitive](_hint: string): any {
+    throw thrown;
+  }
+}
+
+const literal = {
+  toString: (): string => {
+    throw thrown;
+  },
+};
+const trapped: any = new Proxy({ a: 1 } as any, {
+  get: (_t: any, _k: any): any => {
+    throw thrown;
+  },
+});
+const values: [string, any][] = [
+  ["valueOf", new Value()],
+  ["toPrimitive", new Same()],
+  ["literal", literal],
+  ["proxy", trapped],
+];
+
+function plus(v: any): string {
+  return "" + v;
+}
+
+function template(v: any): string {
+  return `${v}`;
+}
+
+for (const [name, v] of values) {
+  try {
+    console.log(name, "+", "" + v);
+  } catch (e) {
+    console.log(name, "+", e === thrown);
+  }
+  try {
+    console.log(name, "+ in a call", plus(v));
+  } catch (e) {
+    console.log(name, "+ in a call", e === thrown);
+  }
+  try {
+    console.log(name, "*", v * 2);
+  } catch (e) {
+    console.log(name, "*", e === thrown);
+  }
+  try {
+    console.log(name, "<", v < 2);
+  } catch (e) {
+    console.log(name, "<", e === thrown);
+  }
+  try {
+    console.log(name, "==", v == 2);
+  } catch (e) {
+    console.log(name, "==", e === thrown);
+  }
+  try {
+    console.log(name, "Number", Number(v));
+  } catch (e) {
+    console.log(name, "Number", e === thrown);
+  }
+  // `valueOf()` is not asked for a text.
+  if (name === "valueOf") {
+    continue;
+  }
+  try {
+    console.log(name, "template", `${v}`);
+  } catch (e) {
+    console.log(name, "template", e === thrown);
+  }
+  try {
+    console.log(name, "template in a call", template(v));
+  } catch (e) {
+    console.log(name, "template in a call", e === thrown);
+  }
+  try {
+    console.log(name, "String", String(v));
+  } catch (e) {
+    console.log(name, "String", e === thrown);
+  }
+  try {
+    console.log(name, "join", [v, 1].join("-"));
+  } catch (e) {
+    console.log(name, "join", e === thrown);
+  }
+}
+
+// The hint the conversion asks with.
+const asked: any = new Primitive();
+try {
+  console.log("" + asked);
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  console.log(`${asked}`);
+} catch (e) {
+  console.log(String(e));
+}
+try {
+  console.log(asked * 1);
+} catch (e) {
+  console.log(String(e), e === thrown);
+}
+
+// Typed values beside them.
+const value = new Value();
+const primitive = new Same();
+try {
+  console.log("" + value);
+} catch (e) {
+  console.log("typed valueOf", e === thrown);
+}
+try {
+  console.log(`${primitive}`);
+} catch (e) {
+  console.log("typed toPrimitive", e === thrown);
+}
+
+// `finally` runs, then the caller's `catch`.
+function last(v: any): string {
+  try {
+    return "" + v;
+  } finally {
+    console.log("finally");
+  }
+}
+
+try {
+  console.log(last(new Value()));
+} catch (e) {
+  console.log("after finally", e === thrown);
+}

@@ -20,7 +20,7 @@ async function late(n: number): Promise<number> {
 
 async function text(n: number): Promise<number> {
   await null;
-  throw "t" + n;
+  throw ("t" + n) as any;
 }
 
 function after(n: number): Promise<number> {

@@ -49,11 +49,14 @@ pub(crate) fn kept_closures(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
     out
 }
 
+/// The functions with code. One without keeps nothing and makes no closure: by units those are most, the
+/// stubs of std's functions the program doesn't reach, and to ask anything of one decodes its record.
 fn bodies<'c>(cx: &'c Ctx) -> impl Iterator<Item = (DefId, &'c FnDef)> + 'c {
+    let empty = |f: &FnDef| f.body.block.stmts.is_empty() && f.body.block.value.is_none();
     cx.fn_defs
         .iter()
-        .filter_map(|&d| match cx.defs.get(d.0 as usize) {
-            Some(Some(Def::Fn(f))) => Some((d, f)),
+        .filter_map(move |&d| match cx.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) if !empty(f) => Some((d, f)),
             _ => None,
         })
 }

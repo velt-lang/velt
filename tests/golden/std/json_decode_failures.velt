@@ -77,22 +77,22 @@ function values() {
   try {
     JSON.parse<V>(`{"v":1,"v":x}`);
   } catch (e) {
-    report(e);
+    report(e as JsonError);
   }
   try {
     JSON.parse<JsonValue[]>(`[[1],[2],x]`);
   } catch (e) {
-    report(e);
+    report(e as JsonError);
   }
   try {
     JSON.parse<V[]>(`[{"v":[1]},{"v":}]`);
   } catch (e) {
-    report(e);
+    report(e as JsonError);
   }
   try {
     JSON.parse<Map<string, JsonValue>>(`{"a":{"x":1},"b":]`);
   } catch (e) {
-    report(e);
+    report(e as JsonError);
   }
 }
 

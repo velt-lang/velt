@@ -2,8 +2,8 @@
 // check: also with VELT_THREADS=1
 // check: also with VELT_THREADS=8
 // A generic union with a member that is `never` is the union without it, wherever its type
-// arguments come from: `E | Own` is `Own` where the callback calls a function value that throws
-// nothing.
+// arguments come from. And a generic function throws what its callback does beside its own error,
+// also where the callback calls a function value that throws nothing.
 class Own extends Error {
   code = 7;
   parts = ["a", "b"];
@@ -35,7 +35,7 @@ function throwing(n: number): (s: string) => number {
 
 const k = made();
 
-async function run<T, E>(body: () => Promise<T, E>, own: boolean): Promise<T> throws E | Own {
+async function run<T>(body: () => Promise<T>, own: boolean): Promise<T> {
   if (own) {
     throw new Own("own");
   }
@@ -44,8 +44,8 @@ async function run<T, E>(body: () => Promise<T, E>, own: boolean): Promise<T> th
 
 // Its rejection given to `then`, `catch`, `finally` and the combinators.
 console.log("then", await run(async () => k(1), true).then((v) => v, () => -1));
-console.log("reason", await run(async () => k(1), true).then((v) => v, (e) => e.code));
-console.log("catch", await run(async () => k(1), true).catch((e) => e.parts.join()));
+console.log("reason", await run(async () => k(1), true).then((v) => v, (e) => (e as Own).code));
+console.log("catch", await run(async () => k(1), true).catch((e) => (e as Own).parts.join()));
 console.log("finally", await run(async () => k(1), true).finally(() => {}).catch((e) => `${e}`));
 console.log("no error", await run(async () => k(1), false).then((v) => v, () => -1));
 const settled = await Promise.allSettled([
@@ -61,23 +61,23 @@ console.log("race", await Promise.race([run(async () => k(1), true)]).catch((e) 
 console.log("any", await Promise.any([run(async () => k(1), true), run(async () => 4, false)]));
 const same: (x: number) => number = (x) => x;
 console.log("spawn", await spawn(run(async () => same(1), true)).then((v) => v, () => -2));
-const held: Promise<number, Error>[] = [run(async () => k(1), true)];
+const held: Promise<number>[] = [run(async () => k(1), true)];
 console.log("held", await held[0].catch((e) => `${e}`));
 try {
   await run(async () => k(1), true);
 } catch (e) {
-  console.log("await", e.code);
+  console.log("await", (e as Own).code);
 }
 
-// A callback that throws one of two: the union has all three.
+// A callback that throws one of two.
 for (const n of [0, 1, 2]) {
   const f = throwing(n);
   const shown = (own: boolean) => run(async () => f("abc"), own).then((v) => `${v}`, (e) => `${e}`);
   console.log(n, await shown(false), await shown(true));
 }
 
-// The generic body tells its members apart where one is `never`.
-async function told<T, E>(body: () => Promise<T, E>, own: boolean): Promise<string> {
+// The generic body tells the errors apart.
+async function told<T>(body: () => Promise<T>, own: boolean): Promise<string> {
   try {
     return `${await run(body, own)}`;
   } catch (e) {
@@ -88,24 +88,24 @@ async function told<T, E>(body: () => Promise<T, E>, own: boolean): Promise<stri
 console.log(await told(async () => k(1), true), await told(async () => k(1), false));
 
 // Thrown without a promise, and by an async generator.
-function sync<T, E>(body: () => T throws E): T throws E | Own | Other {
+function sync<T>(body: () => T): T {
   if (body() !== undefined) {
     throw new Own("sync");
   }
   return body();
 }
 
-function later<T, E>(body: () => T throws E): () => T throws E | Own | Other {
+function later<T>(body: () => T): () => T {
   return () => sync(body);
 }
 
 try {
   later(() => k(1))();
 } catch (e) {
-  console.log(`${e}`, e instanceof Own ? e.code : e.other);
+  console.log(`${e}`, e instanceof Own ? e.code : (e as Other).other);
 }
 
-async function* each<T, E>(body: () => Promise<T, E>): AsyncGenerator<T> throws E | Own {
+async function* each<T>(body: () => Promise<T>): AsyncGenerator<T> {
   yield await body();
   throw new Own("each");
 }

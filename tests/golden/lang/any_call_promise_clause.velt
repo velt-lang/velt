@@ -1,7 +1,7 @@
 // A function whose promise rejects with what a call through `any` throws, given where a function
 // type says less: the error goes on as the class the type names, and the rest of the program
 // catches its own.
-type Load<T> = (key: string) => Promise<T, Error>;
+type Load<T> = (key: string) => Promise<T>;
 
 class Missing extends Error {
   key: string;
@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   await use<number>(fetch, "abc");
   await use<number>(fetch, "abcd");
   await use<number>(fetch, null);
-  const own: Promise<number, Error> = fetch("abcde");
+  const own: Promise<number> = fetch("abcde");
   try {
     await own;
   } catch (e) {

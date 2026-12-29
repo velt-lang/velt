@@ -27,6 +27,7 @@ import { PropertyDescriptor, proxyCompatible, proxyComplete } from "velt/lang/pr
 import { proxyKey, proxyKeyText, proxyNameText } from "velt/lang/proxy/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
 import { Proxy } from "velt/lang/proxy";
+import type { Thrown } from "velt/lang/hooks/thrown";
 
 /**
  * The own keys of this proxy (`[[OwnPropertyKeys]]`): the `ownKeys` trap's answer, checked as
@@ -361,7 +362,7 @@ function proxyOrPlain(v: any, hint: string, at: string): any {
 
 // Ends the process with the report of `e` (`proxyPrimitive`): a call through `any` here sends
 // what it throws there (velt_vir `any_threw.rs`).
-function uncaught(e: any): any {
+function uncaught(e: Thrown): any {
   const rethrow: any = (): void => {
     throw e;
   };

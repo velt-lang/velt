@@ -153,7 +153,7 @@ function getPost(db: Database, id: i64): Response throws HttpError | SqliteError
   return Response.json({ post: post } as OnePost);
 }
 
-async function createPost(req: Request, db: Database, user: User): Promise<Response, HttpError | SqliteError> {
+async function createPost(req: Request, db: Database, user: User): Promise<Response> throws HttpError | SqliteError {
   let input: JsonValue;
   try {
     input = JSON.parseValue(await req.text());
@@ -184,7 +184,7 @@ function like(db: Database, user: User, id: i64): Response throws HttpError | Sq
   return Response.json({ liked: true, already_liked: !added, post_id: id } as Liked, { status: added ? 201 : 200 });
 }
 
-async function route(req: Request, db: Database, writes: Database, secret: u8[], started: number): Promise<Response, HttpError | SqliteError> {
+async function route(req: Request, db: Database, writes: Database, secret: u8[], started: number): Promise<Response> throws HttpError | SqliteError {
   const path = pathOf(req.url);
   const method = req.method;
   if (method == "GET") {

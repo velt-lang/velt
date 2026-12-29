@@ -1,0 +1,107 @@
+// A caught value decides a condition, `||`, `&&`, `??`, a `switch` and the tests of its type as in Node,
+// also a thrown value that is no `Error` (#7066): a warning, not an error.
+function thrown(v: any): void {
+  throw v;
+}
+
+function conditions(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    const parts = [e ? "yes" : "no", !e, !!e, Boolean(e)];
+    if (e) parts.push("if");
+    while (!e) {
+      parts.push("while");
+      break;
+    }
+    return parts.join();
+  }
+  return "";
+}
+
+function operators(v: any): any[] {
+  try {
+    thrown(v);
+  } catch (e) {
+    return [e ?? "none", e || "falsy", e && "truthy"];
+  }
+  return [];
+}
+
+function selected(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    switch (e) {
+      case "busy":
+        return "busy";
+      case 0:
+        return "zero";
+      case null:
+        return "null";
+      default:
+        return "other";
+    }
+  }
+  return "";
+}
+
+function text(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    if (typeof e === "string") return `text of ${e.length}`;
+    if (typeof e === "number") return `number ${e + 1}`;
+    if (typeof e === "undefined") return "nothing";
+    return e instanceof Error ? e.message : typeof e;
+  }
+  return "";
+}
+
+function list(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    return Array.isArray(e) ? `list of ${(e as any).length}` : "no list";
+  }
+  return "";
+}
+
+/** Copies of what is caught, and what a function gives. */
+function caught(v: any) {
+  try {
+    thrown(v);
+  } catch (e) {
+    return e;
+  }
+  return new Error("none");
+}
+
+function copies(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    const a = e;
+    let b = e;
+    const f = () => (a ? 1 : 2);
+    const kind = typeof b === "string" ? "text" : "no text";
+    return [f(), kind, a ?? "none", caught(v) ? "kept" : "falsy"].join();
+  }
+  return "";
+}
+
+/** The common ways to a message. */
+function message(v: any): string {
+  try {
+    thrown(v);
+  } catch (e) {
+    return (e && e.message) || String(e);
+  }
+  return "";
+}
+
+for (const v of ["busy", "", 0, null, undefined, [1, 2], new Error("e")]) {
+  console.log(conditions(v), selected(v), text(v), list(v));
+  console.log(operators(v).map((x) => String(x)).join());
+  console.log(copies(v), v ? message(v) : "");
+}

@@ -1,0 +1,40 @@
+// A `catch` takes what a function called through `any` throws (#5629). The `catch` is around
+// a call whose callback is typed by a parameter.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+interface Failure {
+  reason(): string;
+}
+
+class Large implements Failure {
+  reason(): string {
+    return "large";
+  }
+}
+
+function run(f: (x: number) => number throws Failure, x: number): number throws Failure {
+  return f(x);
+}
+
+try {
+  console.log(run((x) => table.check(x) as number, 1));
+  run(
+    (x) => {
+      if (x > 10) {
+        const f: Failure = new Large();
+        throw f as any;
+      }
+      return table.check(x) as number;
+    },
+    11,
+  );
+} catch (e: any) {
+  console.log("caught", e.reason());
+}

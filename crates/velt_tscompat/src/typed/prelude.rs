@@ -41,6 +41,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "NaN",
     "Number",
     "Object",
+    "PromiseSettledResult",
     // What a proxy's `getOwnPropertyDescriptor` trap answers (data properties).
     "PropertyDescriptor",
     // `new Proxy(target, handler)` is an `any` in Velt for now (#823); the operations on it
@@ -156,11 +157,6 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
         "StringBuilder",
         "collect the parts in a `string[]` and `join(\"\")` them, or append with `+=`",
     ),
-    // TypeScript's has one type argument, which is no finding (`globals::ty`); Velt's may have two.
-    (
-        "PromiseSettledResult",
-        "write `PromiseSettledResult<T>`: TypeScript's has no type for the reason, an `any`",
-    ),
     (
         "BufferEncoding",
         "keep it out of shared code: it is Node's (the baseline has no Node types)",
@@ -222,6 +218,7 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     ("promiseFinallyAsyncThrows", "use `p.finally(…)`"),
     ("promiseFinallyThrows", "use `p.finally(…)`"),
     ("promiseNew", "use `new Promise(…)`"),
+    ("promiseNewResolving", "use `new Promise(…)`"),
     ("promiseReject", "use `Promise.reject(…)`"),
     ("promiseResolve", "use `Promise.resolve(…)`"),
     ("promiseResolveVoid", "use `Promise.resolve()`"),
@@ -533,14 +530,12 @@ pub(crate) const VELT_MEMBERS: &[(&str, &[VeltOnly])] = &[
             ("set", "assign the element: `xs[i] = v`"),
             // What the compiler calls for `sort(cmp)` of an `any[]` (std/prelude/sort.velt).
             ("sortAnyResult", "call `xs.sort(cmp)`"),
-            ("sortDynamic", "call `xs.sort(cmp)`"),
             ("swap", "swap with `[xs[i], xs[j]] = [xs[j], xs[i]]`"),
             (
                 "swapIn",
                 "swap with `[xss[a][i], xss[b][j]] = [xss[b][j], xss[a][i]]`",
             ),
             ("toSortedAnyResult", "call `xs.toSorted(cmp)`"),
-            ("toSortedDynamic", "call `xs.toSorted(cmp)`"),
             ("truncate", "remove the tail with `xs.splice(n)`"),
             (
                 "utf8Equals",

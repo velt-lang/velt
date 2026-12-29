@@ -1,0 +1,114 @@
+// A type parameter of an alias, an interface or a class that only names errors is `Error` where the
+// declaration says it, and the type still takes the argument (#7066).
+import { TaskScope } from "velt/task";
+
+class IoErr extends Error {}
+
+class NetErr extends Error {}
+
+type H<E> = (a: number) => Promise<number, E>;
+type P<E> = Promise<number, E>;
+
+interface I<E> {
+  p: Promise<number, E>;
+  run(n: number): Promise<string, E>;
+}
+
+class C<T, E> {
+  last: Promise<T, E> | null = null;
+  constructor(public first: Promise<T, E>) {}
+  async get(): Promise<T, E> {
+    const p: Promise<T, E> = this.first;
+    return await p;
+  }
+  me(): C<T, E> {
+    return this;
+  }
+  own<E>(e: E): E {
+    return e;
+  }
+}
+
+// With a default, with a constraint, passed on, a generator's, a union's.
+type D<E = Error> = (a: number) => Promise<number, E>;
+type B<E extends Error> = (a: number) => Promise<number, E>;
+type Passed<E> = { h: H<E>; all: H<E>[] };
+
+interface More<E> extends I<E> {
+  gen(): AsyncGenerator<number, E>;
+}
+
+type Either<E> = () => Promise<number, E | NetErr>;
+type Throws<E> = (n: number) => Promise<number, E> throws E;
+type Scoped<E> = (s: TaskScope<E>) => Promise<void>;
+
+class Sub<E> extends C<number, E> {
+  tag = "sub";
+}
+
+const h: H<IoErr> = async (a) => a + 1;
+const n: H<never> = async (a) => a + 2;
+const d: D = async (a) => a + 3;
+const b: B<IoErr> = async (a) => a + 4;
+const e: Either<IoErr> = async () => 5;
+const t: Throws<IoErr> = async (a) => {
+  if (a > 1) {
+    throw new IoErr("big");
+  }
+  return a;
+};
+const s: Scoped<IoErr> = async (x) => {};
+
+class Impl implements More<IoErr> {
+  p: Promise<number, IoErr> = Promise.resolve(7);
+  async run(k: number): Promise<string, IoErr> {
+    return "run" + k;
+  }
+  async *gen(): AsyncGenerator<number, IoErr> {
+    yield 8;
+  }
+}
+
+async function use<E>(f: H<E>, c: C<number, E>): Promise<number> {
+  return (await f(1)) + (await c.get());
+}
+
+async function twice<E>(f: H<E>): Promise<number> {
+  return await f(await f(1));
+}
+
+function pass<E>(f: H<E>, to: (f: H<E>) => Promise<number>): Promise<number> {
+  return to(f);
+}
+
+async function main() {
+  console.log(await h(1), await n(1), await d(1), await b(1), await e());
+  const same: H<NetErr> = h;
+  console.log(await same(2));
+  const c = new C(Promise.resolve(10));
+  const c2 = new C<number, IoErr>(Promise.resolve(11));
+  const c3: C<number, NetErr> = c2;
+  console.log(await c.get(), await c2.me().get(), await c3.me().get(), c.own("own"));
+  const p: Passed<IoErr> = { h, all: [h, n] };
+  console.log(await p.h(5), await p.all[1](5));
+  const i: More<IoErr> = new Impl();
+  console.log(await i.p, await i.run(1));
+  for await (const x of i.gen()) {
+    console.log(x);
+  }
+  console.log(await use(h, c), await use<IoErr>(h, c2));
+  const sub = new Sub<IoErr>(Promise.resolve(12));
+  console.log(await sub.get(), sub.tag);
+  try {
+    await t(2);
+  } catch (x) {
+    console.log(x instanceof IoErr, (x as Error).message);
+  }
+  // A generic function as a value, whose own type parameter is only for errors.
+  const again: (f: H<IoErr>) => Promise<number> = twice;
+  console.log(await again(h), await pass(h, twice));
+  const w: P<IoErr> = Promise.resolve(3);
+  console.log(await w);
+}
+
+main();

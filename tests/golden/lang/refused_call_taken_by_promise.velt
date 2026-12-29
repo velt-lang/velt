@@ -1,0 +1,29 @@
+// A call through an `any` that is refused is an error for whoever takes it, also where the program does
+// so in no statement of its own: a handler of a rejection, `Promise.allSettled` and `Promise.any`, a
+// `finally` that leaves its loop (#7066).
+const o: any = {};
+await Promise.resolve(1)
+  .then(() => o.nope())
+  .then(() => console.log("ok"), (e: any) => console.log("bad", e.message));
+const rs = await Promise.allSettled([1, 2].map(async (x) => (x === 2 ? o.nope() : x)));
+console.log(rs.map((r) => r.status).join());
+await Promise.any([1].map(async (x) => o.nope())).then(
+  () => console.log("ok"),
+  (e: any) => console.log(e.constructor.name, e.errors.length),
+);
+await new Promise<number>((ok) => ok(o.nope()))
+  .finally(() => console.log("finally"))
+  .then(() => console.log("ok"), (e: any) => console.log("bad", e.message));
+
+function left(a: any): string {
+  while (true) {
+    try {
+      a.nope();
+    } finally {
+      break;
+    }
+  }
+  return "went on";
+}
+
+console.log(left({}));

@@ -1,0 +1,11 @@
+object 1,5,5
+frozen read 1
+frozen write TypeError
+frozen drop TypeError
+frozen here TypeError
+frozen 1
+late RangeError
+late here RangeError
+not late 7
+own 2,1,true,
+names v,v,1

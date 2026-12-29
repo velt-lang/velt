@@ -134,7 +134,7 @@ impl Ctx<'_> {
             }
             // A function value itself has done so (`fn_throws_differ`).
             let outside = self.error_outside(want, have);
-            if let Some(any) = outside.filter(|&t| depth > 0 && self.any_type() == Some(t)) {
+            if let Some(any) = outside.filter(|&t| depth > 0 && self.any_error() == Some(t)) {
                 let was = self.fn_sites.found.origins.own_sites(false);
                 *seeded |= self.seed_fn_sites(to, any, None, None);
                 self.fn_sites.found.origins.own_sites(was);

@@ -1,0 +1,17 @@
+// What a `toString` throws reaches the `catch` around the text that calls it: a template literal,
+// `String(x)`, `+` and `join`.
+class Loud {
+  toString(): string {
+    throw new Error("no");
+  }
+}
+
+const l = new Loud();
+const ways: (() => string)[] = [() => `${l}`, () => String(l), () => "" + l, () => [l, l].join()];
+for (const way of ways) {
+  try {
+    console.log(way());
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+}

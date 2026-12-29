@@ -1,5 +1,5 @@
-//! What a check asks in a round that is made again (#7066): while the error types aren't known, the
-//! check is thrown away once it has inferred them.
+//! What a check asks in a round that is made again (#7066): while what the functions throw isn't
+//! known, the check is thrown away once it has inferred it.
 
 use super::common::programs::load_src;
 use super::{check_work, serial};
@@ -20,16 +20,17 @@ fn callbacks(n: usize, body: &str) -> String {
     )
 }
 
-/// `program` with an error thrown by a closure kept in a field, which another one of that type throws
-/// on: what the field's functions throw is known once the bodies are checked.
+/// `program` with a function held as an `any` that becomes one of a class's type parameter, whose
+/// own functions throw something: what the functions throw is known once the bodies are checked.
 fn thrown_late(program: &str) -> String {
     program.replace(
         "function main() {",
-        "interface Job { run: () => void }\nclass Late extends Error {}\nconst jobs: Job[] = [];\n\
-         function wrap(j: Job): Job { return { run: () => { try { j.run(); } catch (e) { throw e; } } }; }\n\
-         function main() {\n  jobs.push(wrap({ run: () => { throw new Late(\"no\"); } }));\n  \
-         const all = jobs.map((j) => async () => { j.run(); return 1; });\n  \
-         for (const a of all) a().catch((e) => { console.log(e instanceof Late); return 0; });",
+        "class Late extends Error {}\n\
+         const lib: any = (x: string): number => { if (x === \"\") throw new Late(x); return x.length; };\n\
+         class Like<T> {\n  constructor(readonly sample: { f: T }) {}\n  of(x: any): T { return x as T; }\n}\n\
+         const own = (x: string): number => { if (x === \"b\") throw new Late(x); return 1; };\n\
+         const load = new Like({ f: own }).of(lib);\n\
+         function main() {\n  console.log(String(lib(\"a\")));\n  try { console.log(load(\"a\")); } catch (e) { console.log(String(e)); }",
     )
 }
 

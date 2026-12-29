@@ -1,0 +1,138 @@
+// check: no leaks
+// Which member of a union a proxy is, asked in closures, tasks, lists and of tags that are a number, a
+// boolean or left out, after another file wrote the tag (proxy_union_tag_asked.velt: the ways of a
+// `match`).
+import { writeTag, writeAt } from "./_proxy_union_tag_written";
+
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+type Numbered = { kind: 1; n: number } | { kind: 2; n: number };
+type Said = { kind: true; n: number } | { kind: false; n: number };
+type Two = { kind: "on"; at: 1 } | { kind: "on"; at: 2 } | { kind: "off"; at: 1 };
+type Nested = { kind: "on"; at: State } | { kind: "off"; at: State };
+
+let refuses = false;
+const guard = {
+  get(o: any, k: any): any {
+    if (refuses) throw new RangeError("no " + String(k));
+    return o[k];
+  },
+};
+const behind = (o: any): any => new Proxy(o, guard);
+
+function show(name: string, f: () => string): void {
+  const parts: string[] = [];
+  for (const no of [false, true]) {
+    refuses = no;
+    try {
+      parts.push(f());
+    } catch (e) {
+      parts.push(`${(e as Error).name}: ${(e as Error).message}`);
+    }
+  }
+  refuses = false;
+  console.log(`${name}: ${parts.join(" | ")}`);
+}
+
+const told = (s: State): string => (s.kind === "on" ? `on ${s.n}` : `off ${s.n}`);
+
+// Another file writes it.
+const a = behind({ kind: "on", n: 1 });
+const sa = a as State;
+writeTag(a, "off");
+show("other file", () => told(sa));
+writeAt(a, "ki" + "nd", "on");
+show("other file, key", () => told(sa));
+
+// A closure that holds the value, and one in a list.
+const asks = [(): string => (sa.kind === "off" ? "off" : "on"), (): string => told(sa)];
+writeTag(a, "off");
+show("closures", () => asks.map((f) => f()).join(" "));
+
+// Numbers and booleans.
+const b = behind({ kind: 1, n: 2 });
+const sb = b as Numbered;
+b.kind = 2;
+show("number", () => (sb.kind === 1 ? "one" : `two ${sb.n}`));
+const c = behind({ kind: true, n: 3 });
+const sc = c as Said;
+c.kind = false;
+show("boolean", () => (sc.kind ? "yes" : `no ${sc.n}`));
+
+// Two fields tell them apart.
+const d = behind({ kind: "on", at: 1 });
+const sd = d as Two;
+const of = (s: Two): string => (s.kind === "off" ? "off" : s.at === 1 ? "on 1" : "on 2");
+d.at = 2;
+show("two tags", () => of(sd));
+d.kind = "off";
+d.at = 1;
+show("two tags, both", () => of(sd));
+
+// The object behind it, written under its own name; a proxy of a proxy.
+const raw: any = { kind: "on", n: 4 };
+const e = behind(behind(raw)) as State;
+raw.kind = "off";
+show("raw object", () => told(e));
+
+// Copies are objects of their own.
+const f = behind({ kind: "on", n: 5 });
+const copy: any = { ...f, n: 6 };
+const sf = f as State;
+const scopy = copy as State;
+f.kind = "off";
+console.log(told(sf), told(scopy));
+
+// In a list, and in an object: which member it is is asked where the element is read.
+const g = behind({ kind: "on", n: 7 });
+const held: State[] = [g as State, { kind: "on", n: 8 }];
+g.kind = "off";
+show("list", () => held.map(told).join(" "));
+const nested: Nested = { kind: "on", at: g as State };
+show("field", () => (nested.kind === "on" ? told(nested.at) : "none"));
+
+// A trap that decides by itself.
+let turn = 0;
+const turns: any = new Proxy({ kind: "on", n: 9 } as any, {
+  get: (o: any, k: any): any => (k === "kind" ? (turn++ % 2 === 0 ? "on" : "off") : o[k]),
+});
+const st = turns as State;
+turn = 0;
+console.log(told(st), told(st), told(st));
+
+// Tasks.
+async function later(s: State): Promise<string> {
+  await null;
+  return s.kind === "on" ? "on" : "off";
+}
+const h = behind({ kind: "on", n: 10 });
+const task = later(h as State);
+h.kind = "off";
+console.log(await task);
+const late = h as State;
+refuses = true;
+try {
+  console.log(await later(late));
+} catch (err) {
+  console.log((err as Error).message);
+}
+refuses = false;
+
+// Fields and lists of a class, by a loop.
+class Board {
+  states: State[] = [];
+  now: State | undefined;
+  count(): number {
+    let on = 0;
+    for (const s of this.states) if (s.kind === "on") on++;
+    return on;
+  }
+  shown(): string {
+    return this.now?.kind === "on" ? "on" : "not on";
+  }
+}
+const board = new Board();
+const rows = [0, 1, 2].map((n) => behind({ kind: "on", n }));
+for (const r of rows) board.states.push(r as State);
+board.now = rows[1] as State;
+rows[1].kind = "off";
+show("class", () => `${board.count()} ${board.shown()}`);

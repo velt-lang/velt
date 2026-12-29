@@ -1,0 +1,13 @@
+// `e instanceof Fail` for a class with a type parameter is true for every `Fail<...>` (#7066). A member of
+// the parameter's type is an `unknown`.
+class Fail<T> extends Error { value: T; constructor(value: T) { super("fail"); this.value = value; } }
+class Pair<A, B> extends Fail<A> { b: B; constructor(a: A, b: B) { super(a); this.b = b; } }
+function raise(v: any): void { throw v; }
+function main() {
+  try { throw new Fail<number>(5); } catch (e) { if (e instanceof Fail) { console.log(e.value, e.message); } else { console.log("no"); } }
+  try { throw new Fail<string>("s"); } catch (e) { if (e instanceof Fail) { const v = e.value; console.log(typeof v, v); } }
+  try { throw new Pair<string, boolean>("p", true); } catch (e) { console.log(e instanceof Fail, e instanceof Pair); if (e instanceof Pair) { console.log(e.value, e.b); } }
+  try { raise("busy"); } catch (e) { console.log(e instanceof Fail); }
+  try { throw new TypeError("t"); } catch (e) { if (!(e instanceof Fail)) { console.log(e.message); } }
+  try { try { throw new Fail<number>(6); } catch (e) { if (e instanceof Fail) { throw e; } } } catch (e) { console.log(e instanceof Fail ? e.value : "lost"); }
+}

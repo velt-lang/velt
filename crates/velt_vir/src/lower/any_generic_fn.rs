@@ -14,7 +14,7 @@ use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
 use crate::lower::record::Overview;
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
@@ -24,17 +24,21 @@ impl Cx<'_> {
     }
 
     fn find_fn_view(&mut self, ty: TyId, o: Overview<'_>) -> Option<DefId> {
-        let hir = self.hir;
-        let views = self.fn_views.get_or_insert_with(|| {
+        if self.fn_views.is_none() {
+            let hir = self.hir;
             let ret = |d: DefId| match hir.def(d) {
                 hir::Def::Fn(f) => f.ret,
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views().all(o).iter().rev())
-                .map(|&d| (ret(d), d))
-                .collect()
-        });
+            let all = hir.any_fn_views().all(o);
+            let views = (all.iter().rev())
+                .map(|&d| (self.canon(ret(d)), d))
+                .collect();
+            self.fn_views = Some(views);
+        }
+        let ty = self.canon(ty);
+        let views = self.fn_views.as_ref()?;
         views.get(&ty).copied()
     }
 }
@@ -127,9 +131,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let arg = self.addr(p.clone());
-        let f = self.cx.func_for(view, vec![]);
-        let v = self.finish_call(Callee::Func(f), vec![arg], ty, None);
-        let v = self.take_owned(v);
+        let v = self.call_std_hook(view, vec![], vec![arg]);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);

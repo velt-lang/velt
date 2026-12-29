@@ -1,0 +1,73 @@
+// Node twin: union_view_and_frozen.mjs.
+// check: no leaks
+// An object with getters seen as a union of interfaces, whose member changes, beside a type whose
+// objects are frozen while the program runs: both work in one program.
+interface Base<T> {
+  match(ready: (v: T) => string, pending: () => string): string;
+}
+
+interface Pending<T> extends Base<T> {
+  readonly state: "pending";
+  readonly value: null;
+}
+
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+}
+
+type State<T> = Pending<T> | Ready<T>;
+
+interface Wide<T> extends Base<T> {
+  readonly state: "pending" | "ready";
+  readonly value: T | null;
+}
+
+function make(): [Wide<string>, () => void] {
+  let v: string | null = null;
+  const wide: Wide<string> = {
+    get state() {
+      return v === null ? "pending" : "ready";
+    },
+    get value() {
+      return v;
+    },
+    match(ready, pending) {
+      return v === null ? pending() : ready(v);
+    },
+  };
+  return [
+    wide,
+    () => {
+      v = "x";
+    },
+  ];
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+function lock(p: Point): Point {
+  return Object.freeze(p) as Point;
+}
+
+function main(): void {
+  const [wide, set] = make();
+  const s = wide as State<string>;
+  console.log(s.state);
+  set();
+  console.log(s.state === "ready" ? s.value : "none");
+  const p: Point = { x: 1, y: 2 };
+  p.x = 3;
+  const q = lock(p);
+  try {
+    q.y = 5;
+  } catch (e: unknown) {
+    console.log(e instanceof TypeError);
+  }
+  console.log(p.x, p.y);
+}
+
+main();

@@ -7,7 +7,7 @@ use super::*;
 
 crate::units::codec::structs! {
     Live {
-        check, seeded, live, todo, types, adts, methods, all_methods, impl_methods,
+        check, seeded, live, todo, types, without_symbol, told, adts, methods, all_methods, impl_methods,
         impl_methods_of, methods_opened, text_types, texts_generic, impls, kinds, ifaces, gated,
         ref_atomic, opened,
         waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
@@ -24,7 +24,7 @@ crate::units::codec::structs! {
     Followed { types, adts }
     Walk {
         promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
-        hidden, prints, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
+        hidden, prints, asserts, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
         tasks, module_state, stub_calls, program, std_noted, std_guarded, targs, asked_records,
         exports, given, sets_left, set_read, last_type, fn_address,
     }

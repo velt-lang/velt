@@ -1,0 +1,12 @@
+own own
+pushed pushed
+before before
+names before,own,pushed
+own sum 3
+pushed sum 7
+own own
+pushed RangeError no read
+before RangeError no read
+names RangeError no read
+own sum 3
+pushed sum RangeError no read

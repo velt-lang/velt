@@ -20,7 +20,7 @@ use velt_sema::hir::{self, ExprKind as K, Intrinsic, TyId, TyKind};
 
 use super::FnLower;
 use crate::atomic::{AtomicCall, Order, Rmw};
-use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Ty};
+use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
 
 /// `velt/sync/epoch`'s `retire`, which every retired reference goes to.
 const RETIRE: &str = velt_common::std_item!(sync_epoch_reclaim, "retire");
@@ -198,7 +198,6 @@ impl FnLower<'_, '_> {
                 .is_some_and(|p| p.mode == hir::PassMode::Owned),
             _ => false,
         };
-        let f = self.cx.func_for_direct(d, vec![value_ty], self.mode);
         let old = self.rvalue_temp(Ty::Ptr, Rvalue::Use(old));
         let done = self.new_block();
         if nullable {
@@ -208,7 +207,9 @@ impl FnLower<'_, '_> {
             self.branch(is_some, some, done);
             self.switch_to(some);
         }
-        self.call(Callee::Func(f), vec![old.clone()], None, false);
+        // It throws nothing; where a program's functions of its callbacks' types do, its type says
+        // so all the same.
+        _ = self.call_std_hook(d, vec![value_ty], vec![old.clone()]);
         // A borrowing `retire` keeps a reference of its own: the word's is released.
         if !owned {
             let tmp = self.copy_to_temp(old, Ty::Ptr);

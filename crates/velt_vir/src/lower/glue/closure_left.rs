@@ -338,6 +338,8 @@ impl Cx<'_> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align: 8,
+            // Read by whoever is given it, and no type's table, though it names their glue.
+            address_free: true,
             relocs,
             ..Default::default()
         });

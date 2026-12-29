@@ -71,7 +71,7 @@ export async function answered(
 
 /// What `read` gives of an answer: only `body` finds a body too large.
 export async function pieceOf(
-  p: Promise<u8[] | null, IoError | BodyTooLarge | RangeError>,
+  p: Promise<u8[] | null>,
 ): Promise<u8[] | null> throws IoError | RangeError {
   try {
     return await p;

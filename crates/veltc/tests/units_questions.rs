@@ -43,14 +43,6 @@ const SEEN: &[Case] = &[
         "sym 1 5 3\n",
         0,
     ),
-    // The delete is refused: the program ends with a `TypeError` either way, as another kind of
-    // error with the question unheard.
-    (
-        "AddedKeys",
-        include_str!("units_questions/added_keys.velt"),
-        "true a\n",
-        101,
-    ),
     (
         "RecordAccessors",
         include_str!("units_questions/record_accessors.velt"),
@@ -100,6 +92,14 @@ const UNSEEN: &[(&str, &str)] = &[
     (
         "Freezes",
         "const o: any = Object.freeze({ a: 1 });\nconst m = new Map([[\"k\", 1]]);\nfor (const [k, v] of [...m]) { console.log(k, v); }\ntry { o.a = 2; } catch (e) { console.log((e as Error).name); }\nconst it = m.values();\nconsole.log(it.next().value, Reflect.set(o, \"a\", 3));\n",
+    ),
+    // std deletes a key of an `any` by one hook or another, by whether the program defines
+    // properties: what either refuses is the same `TypeError`, thrown. Twelve more programs came out
+    // the same: `Reflect.set`, `deleteProperty` and descriptors of such a property, `delete` and writes
+    // through a record's view, symbol keys, an array's view cut short, `replace` by an `any`.
+    (
+        "AddedKeys",
+        include_str!("units_questions/added_keys.velt"),
     ),
     // The same writes, for a key with only a getter.
     (

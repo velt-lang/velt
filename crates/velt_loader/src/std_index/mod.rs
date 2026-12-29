@@ -207,7 +207,7 @@ pub(crate) fn index_module(
         path: path.to_string(),
         hooks: hook_modules()
             .iter()
-            .filter(|(module, _)| module == path)
+            .filter(|(module, _)| *module == path)
             .map(|(_, name)| name.to_string())
             .collect(),
         ..ModuleIndex::default()
@@ -314,8 +314,9 @@ pub(crate) fn violations(module: &ast::Module) -> Vec<Violation> {
 }
 
 /// Each hook's module and entry name, in table order.
-fn hook_modules() -> &'static [(String, &'static str)] {
-    static MODULES: std::sync::OnceLock<Vec<(String, &'static str)>> = std::sync::OnceLock::new();
+fn hook_modules() -> &'static [(&'static str, &'static str)] {
+    static MODULES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
     MODULES.get_or_init(|| {
         velt_common::std_hooks::HOOKS
             .iter()

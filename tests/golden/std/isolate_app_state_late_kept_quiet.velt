@@ -1,0 +1,41 @@
+// E2 (#5224): promises kept before `Promise.all` waits for them, none of which rejects: all they do is
+// done by the install, also in a `try`.
+import { installOnWorkers } from "velt/task";
+
+const log: string[] = [];
+
+async function slow(): Promise<string> {
+  await Promise.resolve();
+  await Promise.resolve();
+  return "s";
+}
+
+async function put(word: string): Promise<string> {
+  await Promise.resolve();
+  await Promise.resolve();
+  log.push(word);
+  return word;
+}
+
+// The promise of a caller's, which none gives one that rejects.
+async function both(p: Promise<string>): Promise<void> {
+  try {
+    await Promise.all([put("b"), p]);
+  } catch (e) {}
+}
+
+async function main() {
+  const p = slow();
+  try {
+    await Promise.all([put("a"), p]);
+  } catch (e) {}
+  await both(slow());
+  const caught = slow().catch(() => "");
+  try {
+    await Promise.all([put("d"), caught]);
+  } catch (e) {}
+  const inst = installOnWorkers((k: string): string => `${log.join("")} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

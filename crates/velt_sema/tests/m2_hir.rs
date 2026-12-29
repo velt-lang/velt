@@ -186,12 +186,15 @@ fn closures_capture_modes() {
 #[test]
 fn throws_and_union_values() {
     let p = golden("errors");
-    let perr = def_id(&p, "ParseError");
-    let is_perr = |t: Option<hir::TyId>| matches!(t.map(|t| p.types.kind(t)), Some(TyKind::Adt(d, _)) if *d == perr);
-    assert!(is_perr(func(&p, "parseDigit").throws));
-    assert!(is_perr(func(&p, "sumDigits").throws));
+    // Every error is an `Error` to a caller, whatever the `throw` is given.
+    let is_err = |t: Option<hir::TyId>| match t.map(|t| p.types.kind(t)) {
+        Some(TyKind::Adt(d, _)) => matches!(p.def(*d), Def::Adt(a) if a.name.ends_with("::Error")),
+        _ => false,
+    };
+    assert!(is_err(func(&p, "parseDigit").throws));
+    assert!(is_err(func(&p, "sumDigits").throws));
     assert!(
-        is_perr(func(&p, "main").throws),
+        is_err(func(&p, "main").throws),
         "an uncaught call outside try in main"
     );
     assert!(func(&p, "safeDiv").throws.is_none());
@@ -208,8 +211,8 @@ fn throws_and_union_values() {
     assert!(exprs(func(&p, "find"))
         .iter()
         .any(|e| matches!(e.kind, E::WrapSome(_))));
-    let has_try = main.body.block.stmts.iter().any(|s| matches!(&s.kind, hir::StmtKind::Try { catch: Some((Some(l), _)), .. } if is_perr(Some(main.body.locals[l.0 as usize].ty))));
-    assert!(has_try, "catch variable has the thrown class type");
+    let has_try = main.body.block.stmts.iter().any(|s| matches!(&s.kind, hir::StmtKind::Try { catch: Some((Some(l), _)), .. } if is_err(Some(main.body.locals[l.0 as usize].ty))));
+    assert!(has_try, "the catch variable is an `Error`");
 }
 
 #[test]

@@ -1,0 +1,55 @@
+// Proxies whose target or handler is an `any`: one may stand for any class, wherever it is cast.
+class Hull {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Big extends Hull {
+  extra = 1;
+}
+class Other {
+  normals: number[] = [1];
+  get faces(): number {
+    return 7;
+  }
+}
+
+function trap(t: any, k: any, r: any): any {
+  if (k === "0" || k === "normals" || k === "faces") {
+    throw new RangeError("trap");
+  }
+  return Reflect.get(t, k, r);
+}
+const refuses: any = { get: trap };
+
+function guarded<T extends object>(target: T): T {
+  return new Proxy(target, refuses);
+}
+
+function given<T>(x: any): T {
+  return x;
+}
+
+function tried(way: string, f: () => number): void {
+  try {
+    console.log(way, f());
+  } catch (e) {
+    console.log(way, (e as Error).name);
+  }
+}
+
+const faces = (h: Hull): number => h.faces;
+const count = (hs: Hull[]): number => hs[0]!.normals.length;
+
+tried("literal", () => faces(new Proxy({ normals: [1, 2] } as any, refuses) as Hull));
+tried("other", () => faces(new Proxy(new Other() as any, refuses) as Hull));
+tried("itself", () => faces(new Proxy(new Hull() as any, refuses) as Hull));
+tried("below", () => faces(new Proxy(new Big() as any, refuses) as Hull));
+tried("parsed", () => faces(guarded(JSON.parse("{}") as any as object) as Hull));
+tried("generic", () => faces(given<Hull>(new Proxy({} as any, refuses))));
+const list: any = [new Proxy({ normals: [1] } as any, refuses)];
+tried("element", () => faces((list as Hull[])[0]!));
+tried("list", () => count(list as Hull[]));
+tried("of a list", () => faces(new Proxy([new Hull()] as any, refuses)[0]));
+tried("own", () => faces(new Hull()) + count([new Hull()]));

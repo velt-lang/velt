@@ -41,13 +41,13 @@ class Failed {
 }
 
 function thrower(p: Part): Part {
-  throw p;
+  throw p as any;
 }
 
 function caught(p: Part): Part {
   try {
-    throw p;
-  } catch (e) {
+    throw p as any;
+  } catch (e: any) {
     return e as Part;
   }
 }
@@ -56,7 +56,7 @@ function caughtLater(p: Part): Part {
   let r = new Part();
   try {
     thrower(p);
-  } catch (e) {
+  } catch (e: any) {
     r = e as Part;
   }
   return r;
@@ -64,8 +64,8 @@ function caughtLater(p: Part): Part {
 
 function caughtInside(p: Part): Part {
   try {
-    throw new Failed(p);
-  } catch (e) {
+    throw new Failed(p) as any;
+  } catch (e: any) {
     return (e as Failed).part;
   }
 }
@@ -75,7 +75,7 @@ function caughtHeld(p: Part): { inner: Part } {
   try {
     const f = () => thrower(p);
     f();
-  } catch (e) {
+  } catch (e: any) {
     o.inner = e as Part;
   }
   return o;
@@ -84,7 +84,7 @@ function caughtHeld(p: Part): { inner: Part } {
 function caughtInto(p: Part, out: Part[]): void {
   try {
     thrower(p);
-  } catch (e) {
+  } catch (e: any) {
     out.push(e as Part);
   }
 }

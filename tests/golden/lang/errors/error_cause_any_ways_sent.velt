@@ -1,0 +1,87 @@
+// An error is given a cause through an `any` that is the error, under a name written out or known only at
+// run time: an async closure that changes what it captured can't go to another task in it.
+import { Channel, channel } from "velt/sync";
+
+const key = ["ca", "use"].join("");
+
+class Refused extends Error {
+  code = "R1";
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function byText(e: Refused, line: Channel<Error>): Promise<number> {
+  let byTextN = 0;
+  const held = async () => {
+    await tick();
+    byTextN++;
+  };
+  (e as any)["cause"] = held;
+  await line.send(e);
+  return byTextN;
+}
+
+async function byKey(e: Refused, line: Channel<Error>): Promise<number> {
+  let byKeyN = 0;
+  const held = async () => {
+    await tick();
+    byKeyN++;
+  };
+  (e as any)[key] = held;
+  await line.send(e);
+  return byKeyN;
+}
+
+async function byReflect(e: Refused, line: Channel<Error>): Promise<number> {
+  let byReflectN = 0;
+  const held = async () => {
+    await tick();
+    byReflectN++;
+  };
+  Reflect.set(e, key, held);
+  await line.send(e);
+  return byReflectN;
+}
+
+async function byProxy(e: Refused, line: Channel<Error>): Promise<number> {
+  let byProxyN = 0;
+  const held = async () => {
+    await tick();
+    byProxyN++;
+  };
+  const p: any = new Proxy(e as any, {});
+  p.cause = held;
+  await line.send(e);
+  return byProxyN;
+}
+
+async function byViewOfAny(e: Refused, line: Channel<Error>): Promise<number> {
+  let byViewOfAnyN = 0;
+  const held = async () => {
+    await tick();
+    byViewOfAnyN++;
+  };
+  const view: any = e as any as Record<string, unknown>;
+  view.cause = held;
+  await line.send(e);
+  return byViewOfAnyN;
+}
+
+async function main() {
+  const line = channel<Error>(20);
+  const e = new Refused("m");
+  try {
+    throw e;
+  } catch (caught) {
+    console.log((caught as Refused).code);
+  }
+  console.log(await byText(e, line));
+  console.log(await byKey(e, line));
+  console.log(await byReflect(e, line));
+  console.log(await byProxy(e, line));
+  console.log(await byViewOfAny(e, line));
+}
+
+main();

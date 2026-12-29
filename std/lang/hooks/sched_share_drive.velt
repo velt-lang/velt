@@ -3,7 +3,7 @@
 //
 // A copy of an array of promises shares each, a lazy one as it is (`Promise.allSettled` copies
 // the array it is given, whose `Promise<T>`s the compiler boxes in lazy wrappers among
-// `Promise<T, E>`s): its first waiter's poll drives it with that waiter's cx, and the waiter's
+// `Promise<T>`s): its first waiter's poll drives it with that waiter's cx, and the waiter's
 // entry in the hub holds a clone of its waker as well. When the waiter is a started promise of the
 // task, the hub is noted in its side block (`X_DRIVES`, flag `DRIVES`). The entry is woken only
 // when the lazy promise settles, which only the waiter's own poll can bring about: once a run of

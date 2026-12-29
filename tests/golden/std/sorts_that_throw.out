@@ -1,0 +1,28 @@
+short RangeError
+5,9,1,3,7
+2,4,8 8,5,3,1
+numbers 5 RangeError
+true
+rows 5 RangeError
+true
+w0 74
+numbers 20 RangeError
+true
+rows 20 RangeError
+true
+w0 97
+numbers 21 RangeError
+true
+rows 21 RangeError
+true
+w0 97
+numbers 100 RangeError
+true
+rows 100 RangeError
+true
+w0 100
+numbers 100 RangeError
+true
+rows 100 RangeError
+true
+w0 100

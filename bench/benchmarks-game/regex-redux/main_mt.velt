@@ -46,7 +46,7 @@ async function main() {
 
   // The substitution chain takes longest: start it first.
   const substituted = spawn(substitutedLength(sequence.clone()));
-  const counts: Promise<string, RegExpError>[] = [];
+  const counts: Promise<string>[] = [];
   for (const pattern of variants) {
     counts.push(spawn(countMatches(pattern, sequence.clone())));
   }

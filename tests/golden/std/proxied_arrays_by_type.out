@@ -1,0 +1,32 @@
+class caught RangeError: trap 1
+2
+as its base caught RangeError: trap 1
+own caught RangeError: trap 1
+interface caught RangeError: trap 1
+cast back caught RangeError: trap 1
+first 2
+generic caught RangeError: trap 1
+bound caught RangeError: trap 1
+plain a
+closure caught RangeError: trap 1
+held caught RangeError: trap 1
+nullable caught RangeError: trap 1
+undefined caught RangeError: trap 1
+nested caught RangeError: trap 1
+inner caught RangeError: trap 1
+numbers caught RangeError: trap 1
+readonly caught RangeError: trap 1
+alias caught RangeError: trap 1
+readonly caught RangeError: trap 1
+union caught RangeError: trap 1
+another order caught RangeError: trap 1
+as texts caught RangeError: trap 1
+functions caught RangeError: trap 1
+tuples caught RangeError: trap 1
+maps caught RangeError: trap 1
+generic class caught RangeError: trap 1
+2
+enum caught RangeError: trap 1
+object types caught RangeError: trap 1
+one of a union caught RangeError: trap 1
+in a class caught RangeError: trap 1

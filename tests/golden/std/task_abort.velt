@@ -94,7 +94,7 @@ async function main() {
   const done = channel<bool>();
   try {
     console.log(await timeout(held(release, done), 30));
-  } catch (e) {
+  } catch (e: any) {
     console.log("timeout:", e.message, e.ms);
   }
   await send(release);

@@ -25,20 +25,23 @@ use crate::hir::{
     Block, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId,
 };
 
+mod any_stores;
 mod bind;
 mod call;
 mod dynamic;
 mod fields;
 mod fn_fields;
 mod intrinsic;
+mod records;
 mod spawned;
+mod twins;
 mod untyped;
 mod wire;
 
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Home, Why};
 pub(super) use dynamic::untraced_input;
-pub(super) use dynamic::{inspects_only, DynConv};
+pub(super) use dynamic::{inspects_only, is_param, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;
@@ -148,6 +151,22 @@ pub(super) struct Graph {
     pub untyped_calls: Vec<UntypedCall>,
     /// The [`Node::DynField`] of each field of a dynamic type the program stores in ([`FieldKey`]).
     pub dyn_fields: FxHashMap<FieldKey, usize>,
+    /// Parameters of std's that most programs have and few give anything: where the graph shows no
+    /// call, nothing is given. That of `Error`'s setter of `cause` (`fields::Walk::cause_set`): a call
+    /// by the table or through an `any` makes its argument cross when the parameter does
+    /// (`call_sites::crossing_params`, `untyped_calls`), and one through a record is counted in
+    /// `record_views`, as are those of the writes to a view (`fields::Walk::view_write`).
+    pub counted: FxHashSet<usize>,
+    /// The first of those, where the program has it.
+    pub cause_param: Option<usize>,
+    /// The program writes to a record that is a view of an object: lowering calls std's code for it.
+    pub writes_views: bool,
+    /// The values written to records, each of which may be a view of an object (`record_views`).
+    pub view_stores: Vec<usize>,
+    /// Those that may be in a field of an object, as the program may view one as a record.
+    pub view_values: Vec<usize>,
+    /// The program calls a function of std that may copy what an object holds into a record.
+    pub fills_records: bool,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
     /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
@@ -161,11 +180,17 @@ pub(super) struct Graph {
     /// The fields of a dynamic type that std's generic code fills in the objects it gives
     /// (`super::from_std`), each with whether it is an error a promise rejected with.
     pub std_fields: FxHashMap<(DefId, u32), bool>,
+    /// Per node of std's code that a value of unknown origin flows into: the fields of variables it is
+    /// read from (`attributes.value`: the variable's node and the field's); none where something else
+    /// is too.
+    pub std_reads: FxHashMap<usize, Option<Vec<(usize, usize)>>>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
     /// the graph can't trace flow in (`fields::Walk::trace`)?
     pub opaque: Vec<bool>,
+    /// The nodes the program gives such a value: in which function, and its type there.
+    pub origins: FxHashMap<usize, FxHashSet<(DefId, TyId)>>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
     /// The keys an object has beside its type's are spread into a record (`Intrinsic::SpreadExtra`).
@@ -264,6 +289,17 @@ impl Graph {
     }
 }
 
+impl Graph {
+    /// A node, made once the graph is built, for a value it can't trace.
+    pub(super) fn untraced_node(&mut self, ty: TyId) -> usize {
+        let n = self.node(Node::Conv(self.nodes.len() as u32), ty);
+        self.unknown[n] = true;
+        self.opaque[n] = true;
+        self.untraced.push(false);
+        n
+    }
+}
+
 /// Where a value goes.
 #[derive(Clone, Copy)]
 pub(super) enum To {
@@ -282,6 +318,7 @@ const STORE: To = To::Flag(STORED, None);
 pub(super) fn build(cx: &Ctx) -> Graph {
     let mut g = Graph::default();
     let dead = super::rest_branches::dead_closures(cx);
+    let twins = twins::only_for_twins(cx);
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
         if dead.contains(&d) {
@@ -307,7 +344,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         // A std body that isn't live never runs (`body::lazy_std::is_live`): one checked with its
         // module, which no live code calls, would otherwise feed the graph values nothing makes
         // (#2952: the settlers of a `runExecutor` no `new Promise` reaches).
-        if std && !crate::body::lazy_std::is_live(cx, d) {
+        if std && (twins.contains(&d) || !crate::body::lazy_std::is_live(cx, d)) {
             if info.kind == crate::defs::FnKind::Closure {
                 g.skipped.push(d);
             }
@@ -330,6 +367,9 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         }
         if std && crate::names_cause::is_setter(cx, d) {
             w.cause_set();
+        }
+        if std && super::record_views::is_write(&f.name) {
+            w.view_write();
         }
         w.block(&f.body.block, To::Node(ret, None));
     }
@@ -405,6 +445,22 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                if self.std {
+                    let of = match &e.kind {
+                        E::Field { base, .. } => match base.kind {
+                            E::Local(l, _) => Some(self.local(l, base.ty)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let field = of.zip(self.dyn_place(e));
+                    let of = self.g.std_reads.entry(m).or_insert_with(|| Some(vec![]));
+                    match (field, &mut *of) {
+                        (Some(n), Some(fields)) => fields.push(n),
+                        _ => *of = None,
+                    }
+                }
+                self.note_record(m, e);
                 if !self.literal(e) {
                     self.g.not_literal.insert(m);
                 }
@@ -503,7 +559,7 @@ impl Walk<'_, '_> {
                         let unit = self.cx.ty.unit;
                         let n = self.local(*l, unit);
                         self.g.unknown[n] = true;
-                        self.g.fn_fields.loosen(n);
+                        self.g.fn_fields.binds_part(n);
                         self.g.opaque[n] = true;
                         self.g.caught.insert(n);
                     }
@@ -658,7 +714,12 @@ impl Walk<'_, '_> {
             // A thrown value may be caught as an `unknown` anywhere up the calls (`catch (e)`, a
             // rejected promise's `catch`): made a dynamic value (#2865).
             E::Throw(x) if dynamic::uncaught(self.cx, self.d) => self.value(x, To::Drop),
-            E::Throw(x) => self.made_dynamic(x, e.span, None, STORE),
+            E::Throw(x) => self.made_dynamic(
+                crate::throws::common::thrown(self.cx, x),
+                e.span,
+                None,
+                STORE,
+            ),
             // A `ConstArray`'s elements are literals, which flow nowhere (as an `ArrayLit`'s).
             E::FnRef(d, targs) => {
                 self.g.fn_values.push((*d, e.ty));

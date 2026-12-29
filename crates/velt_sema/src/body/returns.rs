@@ -121,6 +121,7 @@ fn checked_later(cx: &mut Ctx, d: DefId) -> bool {
 
 /// What `d<targs>` throws by the previous check's hint, checked against the final inference.
 fn later_throws(cx: &mut Ctx, d: DefId, targs: &[TyId], at: Span) -> Option<TyId> {
+    cx.note_errors_asked(d);
     let hint = cx.recursion_hint(d).map(|t| cx.subst(t, targs));
     let observed = cx.canon_error(hint);
     cx.throw_checks.push(crate::throws::ThrowCheck {
@@ -141,11 +142,13 @@ pub(crate) fn ret_of(cx: &mut Ctx, d: DefId, at: Span) -> TyId {
     }
     // A deferred std function is checked before its first call is (`lazy_std`): what a caller's
     // check learns from the callee's body is there, as when every body was checked first. Std's
-    // own code learns nothing from one that is known (`std_known`).
+    // own code learns nothing from one that is known (`std_known`), and a block of it that the
+    // program doesn't compile needs none (`lazy_std::in_unnoted`).
     if cx.fn_info(d).state == BodyState::Unchecked
         && super::lazy_std::deferred(cx, d)
         && !stack_exhausted(cx)
-        && !(crate::std_known::skips(cx, d) && known_to_caller(cx, d))
+        && !((crate::std_known::skips(cx, d) || super::lazy_std::in_unnoted(cx))
+            && known_to_caller(cx, d))
     {
         ensure_body(cx, d);
     }

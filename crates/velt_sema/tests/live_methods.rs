@@ -117,11 +117,11 @@ fn a_union_member_as_text_makes_its_to_string_live() {
 }
 
 #[test]
-fn a_caught_union_as_text_makes_its_to_string_live() {
+fn a_union_as_text_makes_its_to_string_live() {
     let p = program(
-        "function f(b: boolean): void throws Date | TypeError {\n  \
-           if (b) throw new Date(0);\n  throw new TypeError(\"t\");\n}",
-        "  try {\n    f(true);\n  } catch (e) {\n    console.log(`caught ${e}`);\n  }",
+        "function f(b: boolean): Date | TypeError {\n  \
+           if (b) return new Date(0);\n  return new TypeError(\"t\");\n}",
+        "  console.log(`got ${f(true)}`);",
     );
     assert!(live(&p, &date("toString")));
 }

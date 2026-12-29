@@ -54,8 +54,7 @@ console.log(take(dirs), wide(dirs));
 fn a_literal_type_asked_for_is_tried_before_anything_is_given_up() {
     let before = velt_sema::check_rounds();
     ok_src(PROGRAM);
-    // 13, started over 4 times, when it is tried last.
-    assert_eq!(velt_sema::check_rounds() - before, 3);
+    assert_eq!(velt_sema::check_rounds() - before, 2);
     // With an array that can't be both, the errors are those of the check without literal types.
     let e = err_src(&format!("{PROGRAM}{BOTH}"));
     for found in [

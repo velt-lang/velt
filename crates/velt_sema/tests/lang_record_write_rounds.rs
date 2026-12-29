@@ -27,7 +27,7 @@ function answer(k: string): number {
     set(new Product(), k, "v");
     return 200;
   } catch (e) {
-    return e.status;
+    return e instanceof ApiError ? e.status : 0;
   }
 }
 console.log(answer(""), answer("a"));
@@ -53,5 +53,5 @@ console.log(o.a);
 const o = JSON.parse("{\"a\":\"1\"}");
 console.log(Object.keys(o as Record<string, string>).length);
 "#;
-    assert_eq!(rounds(&format!("{SRC}{found}")), 2);
+    assert_eq!(rounds(&format!("{SRC}{found}")), 1);
 }

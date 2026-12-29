@@ -8,7 +8,7 @@ import { uuidv4 } from "velt/random/uuid";
 async function main() {
   const path = `${tmpdir()}/velt-stream-order-${uuidv4()}.txt`;
   const w = await openWrite(path);
-  const writes: Promise<void, IoError>[] = [];
+  const writes: Promise<void>[] = [];
   for (let i = 0; i < 8; i++) {
     writes.push(w.write(`${i}`.repeat(70000)));
   }
@@ -23,7 +23,7 @@ async function main() {
 
   await writeFile(path, "0123456789");
   const r = await openRead(path);
-  const reads: Promise<u8[], IoError>[] = [];
+  const reads: Promise<u8[]>[] = [];
   for (let i = 0; i < 8; i++) {
     reads.push(r.read(1));
   }

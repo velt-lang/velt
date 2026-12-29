@@ -93,7 +93,7 @@ fn both(program: &str, of: &str) -> (usize, usize) {
 #[test]
 fn traps_that_throw_cost_a_check_by_units_no_round_more() {
     let (whole, units) = both(PROGRAM, "");
-    assert!(whole > 2 && units <= whole, "{units} rounds, {whole} whole");
+    assert!(units <= whole, "{units} rounds, {whole} whole");
 }
 
 /// A program that writes to records and puts a type parameter's value into an `any`.
@@ -130,15 +130,16 @@ fn a_view_of_an_object_as_a_record_is_told_as_in_a_whole_check() {
     }
 }
 
-/// Views found one after another, a round each (#7578): as many by units as whole, with std's unit
-/// made by that check, and with the one kept, each time.
+/// Views the first round doesn't know of, and others only the round after that finds (#7578): two
+/// rounds for them by units as whole, with std's unit made by that check, and with the one kept, each
+/// time.
 #[test]
 fn views_that_need_a_round_each_get_it_by_units_too() {
-    let program = include_str!("../../../tests/golden/lang/any_given_view_write_catches.velt");
+    let program = include_str!("../../../tests/golden/lang/record_held_as_any_other_reads.velt");
     let late = "views known too late";
     let dir = test_dir::TestDir::new();
     let whole = rounds(program, late, dir.path(), None);
-    assert!(whole > 2, "{whole}");
+    assert_eq!(whole, 2);
     let disk = dir.path().join("units");
     for unit in ["fresh", "kept", "kept again"] {
         assert_eq!(

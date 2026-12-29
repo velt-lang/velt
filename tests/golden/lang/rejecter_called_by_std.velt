@@ -1,0 +1,13 @@
+// A promise's `reject` given to a function of std that calls it with the `any` it holds: who catches it gets
+// that (rejecter_by_another_name.velt).
+let no: (e: any) => void = () => {};
+const p = new Promise<number>((ok, reject) => {
+  no = reject;
+});
+const held: any[] = ["x"];
+held.forEach(no);
+try {
+  await p;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

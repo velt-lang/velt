@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
         if slots.get(k as usize).is_none_or(|s| s.is_some()) || !self.cx.any_calls_now() {
             return;
         }
-        slots[k as usize] = self.cx.any_type();
+        slots[k as usize] = self.cx.any_error();
     }
 
     /// A value held as `any` called as function type `exp`: what the function it holds throws
@@ -60,6 +60,9 @@ impl FnCx<'_, '_> {
             return;
         }
         let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
+        // With one error type for all, a call of any function value may throw, one that returns a promise
+        // too.
+        let promise = promise && !crate::throws::common::common().types;
         if !promise && !self.allows_no_any(throws) {
             return;
         }

@@ -1,32 +1,18 @@
 //! A typed proxy's field read routes its `get` trap's error only in a program where velt_sema
-//! counted such a read (`Program::proxy_field_errors`, #4396): a program whose proxies all have
-//! an empty handler reads through the glue, as before, even in a function whose error type
-//! takes the error of the `Proxy` method (here both are `any`: the program converts a throwing
-//! accessor to `any` through `Object.defineProperty`, and `show` reads a member of the proxy
-//! through `any`, which throws what the `Proxy` method throws).
+//! counted such a read (`Program::proxy_field_errors`, #4396), or where an accessor may throw: a
+//! program whose proxies all have an empty handler reads through the glue, as before, even in a
+//! function that throws the same error type for another reason (here a call through `any`).
 
 use super::*;
 use crate::vir::{Callee, Terminator};
 
-/// A view of a literal with a getter (sigx's `computed()`), a setter added by
-/// `Object.defineProperty`, and a proxy made with handler `HANDLER`.
-const SRC: &str = "interface Rw<T> { value: T; }
-let stored = 1;
-function make<T>(get: () => T, set?: (v: T) => void): Rw<T> {
-  const obj = { get value(): T { return get(); } };
-  if (set) {
-    Object.defineProperty(obj, \"value\", {
-      get(): T { return get(); },
-      set(v: T) { set(v); },
-    });
-  }
-  return obj as Rw<T>;
-}
-const c = make(() => stored * 2, (v) => { stored = v; });
-const p = new Proxy({ n: 1 }, HANDLER);
+/// A proxy made with handler `HANDLER`, read in a function that also calls what throws.
+const SRC: &str = "const o: any = { f: (): number => { throw new RangeError(\"f\"); } };
+interface P { n: number }
+const p: P = new Proxy({ n: 1 }, HANDLER);
 function show(): void {
   console.log(p.n);
-  console.log(c.value);
+  console.log(o.f());
 }
 show();
 ";

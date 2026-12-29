@@ -53,10 +53,6 @@ export function settled(rs: PromiseSettledResult<number>[], first: ArrayLike<num
   return rs.filter((r) => r.status === "fulfilled").length + first.length;
 }
 
-export function reasons(rs: PromiseSettledResult<number, Error>[]): number { //~ velt-global
-  return rs.length;
-}
-
 export function stop(t: NodeJS.Timeout, e: BufferEncoding): string { //~ velt-global velt-global
   return e;
 }

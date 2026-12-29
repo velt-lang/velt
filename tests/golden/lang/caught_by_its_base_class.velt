@@ -90,7 +90,7 @@ function byDeclared(n: number): void {
       console.log("declared", e.days);
     } else if (e instanceof Failure) {
       console.log("declared", e.name);
-    } else {
+    } else if (e instanceof Other) {
       console.log("declared", e.code);
     }
     throw e;

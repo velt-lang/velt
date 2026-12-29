@@ -1,0 +1,38 @@
+// JSON.stringify in an async program: an object of a class behind an interface, or one with keys its type
+// lacks, may throw from its own code. The caller's try takes it, wherever the object is.
+interface User { id: number; name: string; }
+interface Holder { user: User; }
+class Hooked { id: number = 1; name: string = "h"; toJSON(): string { throw new RangeError("hook"); } }
+class Fine { id: number = 3; name: string = "f"; toJSON(): string { return "fine"; } }
+async function load(kind: number): Promise<User> {
+  await Promise.resolve(0);
+  if (kind === 0) { return { id: 0, name: "plain" }; }
+  if (kind === 1) { const h: any = new Hooked(); return h as User; }
+  if (kind === 2) { const f: any = new Fine(); return f as User; }
+  const extra: any = { id: 4, name: "x", more: { toJSON(): any { throw new RangeError("kept"); } } };
+  if (kind === 3) { return extra as User; }
+  const round: any = { id: 5, name: "r" };
+  round.self = round;
+  if (kind === 4) { return round as User; }
+  const big: any = { id: 6, name: "b", big: BigInt(10) };
+  return big as User;
+}
+function text(what: string, write: () => string): void {
+  try { console.log(what, write()); } catch (e) { console.log(what, "caught", (e as Error).name, (e as Error).message.split("\n")[0]); }
+}
+function deep(u: User, d: number): string { return d > 0 ? deep(u, d - 1) : JSON.stringify(u); }
+async function main() {
+  for (let k = 0; k < 6; k++) {
+    const u = await load(k);
+    text(`${k} alone`, () => JSON.stringify(u));
+    text(`${k} deep`, () => deep(u, 3));
+    text(`${k} array`, () => JSON.stringify([u, u]));
+    const h: Holder = { user: u };
+    text(`${k} field`, () => JSON.stringify(h));
+    const r: Record<string, User> = { a: u };
+    text(`${k} record`, () => JSON.stringify(r));
+    const o: { u: User | null } = { u };
+    text(`${k} option`, () => JSON.stringify(o));
+  }
+}
+main();

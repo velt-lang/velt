@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
-use super::{cint, ice, unit, FnLower};
+use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The fewest members of a union whose tags are changed by a table (`FnLower::new_tags`).
@@ -50,6 +50,17 @@ impl FnLower<'_, '_> {
         // `unknown`, any_threw.rs).
         if self.cx.is_dynamic(to) && self.cx.is_dynamic(from) {
             return v;
+        }
+        // What a call through an `any` threw, where every error is an `Error`: the object in it.
+        if self.is_every_error(to, from) {
+            return self.any_error_into(v, to);
+        }
+        // A `catch` in std that knows the classes its `try` throws, where all throw the one error
+        // type: the class of the object says which it is.
+        if self.cx.hir.types().one_error == Some(from) && self.cx.is_union(to) {
+            let any = self.cx.any_ty();
+            let boxed = self.widen_error(v, from, any);
+            return self.any_error_into(boxed, to);
         }
         // Into `any` (or `unknown`): boxed through the implementation every type has, as a
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
@@ -384,10 +395,12 @@ impl FnLower<'_, '_> {
             self.temp(dt)
         };
         // Many tests are a function of their own, which every place such an error leaves calls: a
-        // function that calls through `any` often throws most classes of its program.
+        // function that calls through `any` often throws most classes of its program. So is the one
+        // test of one error type for all: what it does with a value that is no error is long.
+        let one = self.cx.hir.types().one_error == Some(to);
         if !self.in_any_error_glue
             && !self.awaited_error
-            && classes.len() + values.len() > MAX_TESTS
+            && (one || classes.len() + values.len() > MAX_TESTS)
         {
             let args = vec![self.addr(Place::local(src)), self.addr(Place::local(dst))];
             let work = super::Work::Glue(super::glue::Glue::AnyErrorInto, to);
@@ -425,10 +438,41 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         if !(self.awaited_error && self.mistyped_reason(&Place::local(src), any, (dst, to), join)) {
-            self.uncaught_error(Operand::Copy(Place::local(src)), any);
+            match self.as_thrown(&Place::local(src), to) {
+                Some(w) => {
+                    self.assign(Place::local(dst), Rvalue::Use(w));
+                    self.goto(join);
+                }
+                // (velt_sema `values_thrown.rs` finds the programs that throw another value: the
+                // report of any value, with what reads it, is for no other.)
+                None if one => self.panic_msg("a value that is no `Error` was thrown"),
+                None => self.uncaught_error(Operand::Copy(Place::local(src)), any),
+            }
         }
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
+    }
+
+    /// The `any` at `p` that is no `Error` as the `Error` a `throw` of it throws
+    /// (std/lang/hooks/thrown.velt), where `to` is the one error type of all, in a program that
+    /// throws such a value.
+    fn as_thrown(&mut self, p: &Place, to: TyId) -> Option<Operand> {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        if self.cx.hir.types().one_error != Some(to) || self.dead() {
+            return None;
+        }
+        let hook = self
+            .cx
+            .std_hook_if_loaded(HOOKS[hook_index::thrown_error].qualified())?;
+        // What the check notes of the live set, not the set itself: that is given to lowering for its
+        // assertions alone (`assert_live`), by a compiler that makes them.
+        let thrown = self.cx.std_used(super::thrown_value::WRAPS);
+        if !thrown || self.cx.hir.unchecked().contains(&hook) {
+            return None;
+        }
+        // It takes the value: the `ThrownValue` holds it.
+        let v = self.addr(p.clone());
+        Some(self.call_std_hook(hook, vec![], vec![v]))
     }
 
     /// The body of `Glue::AnyErrorInto` for error type `to`.
@@ -437,7 +481,10 @@ impl FnLower<'_, '_> {
         let (at, dst) = (self.cx.ty(any), self.cx.ty(to));
         self.in_any_error_glue = true;
         let v = Operand::Copy(proj(&Place::local(src), Proj::Deref(at)));
+        self.uncaught_glue = super::frozen_mark::UncaughtVia::Glue;
+        self.push_scope(ScopeKind::Temps);
         let w = self.any_error_into(v, to);
+        self.pop_scope();
         if !self.dead() {
             self.assign(proj(&Place::local(out), Proj::Deref(dst)), Rvalue::Use(w));
             self.terminate(vir::Terminator::Return(unit()));

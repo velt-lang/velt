@@ -1,0 +1,11 @@
+parse gave 1,2
+parse threw SyntaxError: Unexpected token 'x', "[x]" is not valid JSON
+map gave 1
+map threw RangeError: each 1
+field threw TypeError: part 2
+result gave 1
+result threw TypeError: part 3
+getter threw RangeError: size 3
+base gave base
+base threw Error: sub
+error threw Error: told it

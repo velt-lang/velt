@@ -1,0 +1,44 @@
+// An object that is no `Error`, thrown from a `toJSON` or behind an `any`, is the same object in the
+// `catch`, alive: the error that carries it on the way holds it.
+// check: no leaks
+class Mine {
+  tag = 1;
+  list = ["a", "b"];
+}
+class C {
+  constructor(readonly thrown: unknown) {}
+  toJSON(): string {
+    throw this.thrown;
+  }
+}
+
+// Nothing but the error holds this one.
+class Fresh {
+  toJSON(): string {
+    throw new Mine() as any;
+  }
+}
+
+function caught(run: () => unknown): unknown {
+  try {
+    return run();
+  } catch (e: unknown) {
+    return e;
+  }
+}
+
+const mine = new Mine();
+const e = caught(() => JSON.stringify(new C(mine)));
+console.log(e, e === mine);
+console.log(caught(() => JSON.stringify([new C({ code: 7 })])));
+console.log(caught(() => JSON.stringify(new C("text"))));
+const fresh = caught(() => JSON.stringify(new Fresh())) as Mine;
+const other = [new Mine(), new Mine()];
+console.log(fresh, other.length);
+const o: any = {
+  f: () => {
+    throw new Mine() as any;
+  },
+};
+console.log(caught(() => o.f()));
+console.log(mine.list.length, mine.tag);

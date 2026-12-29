@@ -517,7 +517,7 @@ impl Cx<'_> {
     /// The interface type implementation `index` gives the concrete type `t`: its interface with
     /// its arguments, bound by matching the implementation's type against `t` or a base of it
     /// (callee.rs `impl_method`).
-    fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
+    pub(in crate::lower) fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
         let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
         let Some((_, targs)) = self.implementor(index, t) else {

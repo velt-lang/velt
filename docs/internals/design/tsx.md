@@ -158,7 +158,6 @@ Errors where `tsc` rejects the code:
 | `extend` | `extend T { … }` | a function |
 | `operator` | operator methods (`[Symbol.add]`) and indexers with several keys (`m[i, j]`) | a method with a name |
 | `throws` | `throws E` on functions, methods, arrows and function types | a fix removes it where Velt infers it (a body) |
-| `promise-error-type` | `Promise<T, E>` | `Promise<T>` (a fix on the return type of a function with a body) |
 | `interface-body` | default method bodies in an interface | a base class or a function |
 | `velt-import` | `velt/*` imports of values (`import type` passes: the `velt` type package declares the types) | keep them out of the shared files |
 | `outside-import` | relative imports of files not being linted | lint them too, or keep the import out |
@@ -184,8 +183,6 @@ How the rules decide:
   The other number types have no fix: `number` would change integer arithmetic.
 - `throws` covers arrows and function types as well as declarations; its fix is offered only
   where Velt infers the thrown types without the clause (a function with a body).
-  `promise-error-type` offers its fix on the same condition, since elsewhere (function types,
-  declarations without a body) dropping `E` would lose it.
 - `int-cast` reports the cast as a whole, not its type again as `velt-number-type`. It has no fix:
   `Math.trunc(x)` is a `number`, so code that expects an integer (`const i: i64 = …`) needs its
   type changed too.

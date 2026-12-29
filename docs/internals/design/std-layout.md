@@ -216,6 +216,7 @@ on all of std. Each message says what to do, not only what is wrong:
 | `header` | ``the first line must start with `// velt/…` (run `velt run scripts/std-lint/main.velt --fix-headers`)`` |
 | `duplicateExport` | `` `Headers` is exported by velt/… too: every public name has one import path `` |
 | `safety` | ``line 32: unsafe code without a `// SAFETY:` comment directly before it (…); a call that `velt fmt` wraps past 100 columns moves `unsafe {` below its comment: bind the call's arguments to locals first`` |
+| `catch` | ``line 32: `catch (e)` may be given an error of any class: ask `e instanceof …` before a member other than `message`, `name`, `stack` and `cause` `` (by text; `catches.velt` says what it doesn't see, #7066) |
 
 Existing violations are listed in `scripts/std-lint/allow.velt`. The list only shrinks: with
 `--base`, the lint rejects entries the base revision did not have, and without files it reports

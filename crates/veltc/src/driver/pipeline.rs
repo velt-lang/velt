@@ -59,7 +59,13 @@ impl Drop for Located<'_> {
 }
 
 /// Prints and forgets where the panic under way was, if anything noted it.
+///
+/// Not of a build that was stopped, which is no error.
 fn print_whereabouts(sm: &SourceMap) {
+    if velt_common::stop::asked() {
+        ice::take();
+        return;
+    }
     for line in whereabouts(&ice::take(), sm) {
         eprintln!("  = note: {line}");
     }
@@ -81,7 +87,7 @@ fn whereabouts(places: &[ice::Place], sm: &SourceMap) -> Vec<String> {
         let doing = function.map(|p| format!("{} `{}`", p.doing, p.name));
         let place = span.map(|span| {
             let (line, col) = sm.line_col(span.file, span.lo);
-            let path = sm.get(span.file).path.display();
+            let path = velt_common::shown::shown(&sm.get(span.file).path);
             format!("{path}:{line}:{col}")
         });
         match (doing, place) {

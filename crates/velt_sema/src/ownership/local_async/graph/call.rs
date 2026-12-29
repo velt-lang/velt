@@ -7,11 +7,46 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
+use crate::throws::common::thrown_inside;
 
 use super::super::call_sites::Indirect;
 use super::{Node, To, Walk, STORE, STORED};
 
+/// Is `e` a call of std's `thrownInside`, which takes the thrown value out of an error?
+pub(super) fn takes_out(cx: &crate::ctx::Ctx, e: &Expr) -> bool {
+    matches!(&e.kind, E::Call { callee: Callee::Def(g, _), args }
+        if args.len() == 1 && thrown_inside(cx) == Some(*g))
+}
+
 impl Walk<'_, '_> {
+    /// Does a call of std's `f` with `args` perhaps copy what one of them holds into the record it is
+    /// given first (`Object.assign(record, o)`), one of dynamic values? Not a write of one key, nor a
+    /// spread into a literal's own record, which is no view of an object.
+    fn fills_record(&self, f: DefId, args: &[Expr]) -> bool {
+        let [record, rest @ ..] = args else {
+            return false;
+        };
+        let one = [
+            velt_common::std_key!(record_set),
+            velt_common::std_key!(record_set_keyed),
+            velt_common::std_key!(record_set_sym),
+        ];
+        let cx = self.cx;
+        // A constant's own locals (`Self::local`) are none of `self.f`'s: those its literals are built in.
+        let fresh = matches!(&record.kind, E::Local(l, _)
+            if !self.g.consts.is_empty()
+                || self.f.body.locals[l.0 as usize].name == crate::body::expr::record_literal::FRESH_RECORD);
+        !fresh
+            && crate::body::lazy_std::record_args(cx, record.ty).is_some_and(|(_, v)| {
+                super::super::types::mentions_dynamic(cx, v)
+                    || super::super::types::mentions_param(cx, v)
+            })
+            && rest.iter().any(|a| super::super::types::hands_fn(cx, a.ty))
+            && (cx.try_fn(f)).is_some_and(|i| {
+                cx.scopes[i.module].is_std && !one.iter().any(|k| i.name.ends_with(k))
+            })
+    }
+
     /// Is `f` a read of a variable holding an accessor that `Object.defineProperty` replaces
     /// (`crate::defined_accessors::is_accessor_cell`)?
     pub(super) fn accessor_cell(&self, mut f: &Expr) -> bool {
@@ -31,6 +66,7 @@ impl Walk<'_, '_> {
 
     pub(super) fn call(&mut self, e: &Expr, callee: &Callee, args: &[Expr], to: To) {
         match callee {
+            Callee::Def(..) if takes_out(self.cx, e) => self.thrown_inside(e, &args[0], to),
             Callee::Def(g, targs) => {
                 self.g.callers.entry(*g).or_default().push(self.d);
                 if !targs.is_empty() {
@@ -38,6 +74,8 @@ impl Walk<'_, '_> {
                     self.g.insts.entry(*g).or_default().push(site);
                 }
                 self.callbacks(*g, args);
+                self.put_in_record(*g, args);
+                self.g.fills_records |= !self.std && self.fills_record(*g, args);
                 if let (true, [x]) = (gives_argument(self.cx, *g), args) {
                     return self.value(x, to);
                 }

@@ -29,7 +29,7 @@ export declare function anyTrySet<R, K>(value: any, key: K, item: Owned<any>): R
  * holds no promise. What an `await` of an `any` waits for (std/lang/hooks/any_ops.velt).
  */
 @intrinsic
-export declare function anyPromise(value: unknown): Promise<unknown, unknown> | undefined;
+export declare function anyPromise(value: unknown): Promise<unknown> | undefined;
 
 /**
  * Is `value` a promise (`value instanceof Promise`)? For an `any` or `unknown`, does its table

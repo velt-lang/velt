@@ -110,6 +110,7 @@ impl Walk {
             asked_records: _,
             fn_address: _,
             last_type: _,
+            asserts: _,
         } = one;
         self.promises |= promises;
         self.refs.extend(refs);

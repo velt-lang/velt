@@ -6,7 +6,7 @@ function log(s: string) {
   console.log(s);
 }
 
-async function waitFor(name: string, p: Promise<number, Failed>): Promise<number, Failed> {
+async function waitFor(name: string, p: Promise<number>): Promise<number> throws Failed {
   log(`${name} waits`);
   const x = await p;
   log(`${name} got ${x}`);
@@ -14,9 +14,9 @@ async function waitFor(name: string, p: Promise<number, Failed>): Promise<number
 }
 
 async function main() {
-  const { promise: rp0, resolve: rr0 } = Promise.withResolvers<number, Failed>();
+  const { promise: rp0, resolve: rr0 } = Promise.withResolvers<number>();
   const w0 = waitFor("r0", rp0);
-  const { promise: rp1, resolve: rr1 } = Promise.withResolvers<number, Failed>();
+  const { promise: rp1, resolve: rr1 } = Promise.withResolvers<number>();
   const w1 = rp1.then((n) => {
     log(`r1 then ${n}`);
     return n;

@@ -158,6 +158,7 @@ int32_t ccomp_asked_after(void) { return asked_after; }
 "#;
 
 const LIB: &str = r#"import { Completion } from "velt/ffi";
+import { IoError } from "velt/io";
 
 declare c("ccomp") async function ccomp_double(n: i64, done: Completion<i64>): void;
 declare c("ccomp") async function ccomp_text(done: Completion<string>): void;
@@ -183,7 +184,7 @@ export async function run(): Promise<void> {
     // SAFETY: as above.
     await unsafe { ccomp_fail() };
   } catch (e) {
-    console.log(`${e.code}: ${e.message}`);
+    if (e instanceof IoError) console.log(`${e.code}: ${e.message}`);
   }
   // SAFETY: as above.
   console.log(await unsafe { ccomp_bytes() });

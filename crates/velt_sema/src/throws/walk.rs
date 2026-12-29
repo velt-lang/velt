@@ -151,7 +151,7 @@ fn resume(cx: &mut Ctx, f: &mut Frame, ret: Option<Option<TyId>>, v: &mut Visite
                 let t = match s {
                     ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
                     ThrowSrc::Through(..) => None,
-                    ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
+                    ThrowSrc::AnyCall(_) => cx.any_error().filter(|_| cx.any_calls_now()),
                     ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
                     ThrowSrc::Call(g, ..) => return Step::Def(*g),
                     ThrowSrc::Slot { iface, slot, .. } => return Step::Slot(*iface, *slot),
@@ -247,6 +247,7 @@ fn own_start(cx: &mut Ctx, d: DefId, v: &mut Visited, stack: &mut Vec<Frame>) ->
     if !v.fns.insert(d) {
         return Started::Known(None);
     }
+    cx.note_errors_asked(d);
     let Some(f) = cx.try_fn(d) else {
         return Started::Known(None);
     };

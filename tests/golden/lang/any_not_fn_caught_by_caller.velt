@@ -1,0 +1,13 @@
+// Calling an `any` that holds no function in a function without a `catch`: Node's `TypeError`
+// (#1422) leaves it as any error does, and the caller's `catch` takes it.
+function callMissing(x: any): number {
+  return x.missing() as number;
+}
+
+const o: any = { a: 1 };
+console.log("before");
+try {
+  callMissing(o);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

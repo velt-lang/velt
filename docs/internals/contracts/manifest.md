@@ -32,11 +32,16 @@ export const pkg: Package = {
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
-  build: { cpu: "x86-64-v3" },  // optional: how the root package's program is built
+  build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
   allowNative: ["sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
+  workers: {                    // optional: where its modules' state lives on workers
+    process: ["src/store.ts"],
+    perWorker: ["src/cache.velt"],
+    checked: ["json"],
+  },
   imports: {                    // optional conditional imports
     "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" },
   },
@@ -50,23 +55,25 @@ export const pkg: Package = {
 };
 ```
 
-`velt/package` (`std/package/manifest.velt` and `workspace.velt`, re-exported by its
-`index.velt`) declares the `Package` type (documentation, and the import resolves). The reader
-below is the definition of a valid manifest; its fields are one table, `vpm::manifest::schema`,
-which a test (`crates/vpm/src/manifest/tests.rs`) checks against `std/package/manifest.velt` and
-`workspace.velt`. The language server does not analyze a file named `package.velt` as a program:
-its diagnostics are the reader's, and completion and hover come from the schema
-(`vpm::manifest::ide`). With the package's registry (`$VELT_REGISTRY` when it is a URL, else
-`registry`, else `$VELT_REGISTRY`'s directory, else the public registry, as `velt install` picks
-it) it also completes versions and package names, explains dependencies and checks requirements
-against the versions that are not yanked plus the one `velt.lock.json` pins
+`velt/package` (`std/package/manifest.velt` and `workspace.velt`, re-exported by its `index.velt`)
+declares the `Package` type (documentation, and the import resolves). The reader below is the
+definition of a valid manifest; its fields are one table, `vpm::manifest::schema`, which a test
+(`crates/vpm/src/manifest/tests.rs`) checks against `std/package/manifest.velt` and
+`workspace.velt`. The package manager and the registry read it with
+`packages/registry-core/src/manifest`, which `packages/velt-cli/tests/readers` holds to the same
+answers: a key added to the table needs a case there. The language server does not analyze a file
+named `package.velt` as a program: its diagnostics are the reader's, and completion and hover come
+from the schema (`vpm::manifest::ide`). With the package's registry (`$VELT_REGISTRY` when it is a
+URL, else `registry`, else `$VELT_REGISTRY`'s directory, else the public registry, as `velt install`
+picks it) it also completes versions and package names, explains dependencies and checks
+requirements against the versions that are not yanked plus the one `velt.lock.json` pins
 (`vpm::manifest::ide::registry`, `crates/velt_lsp/src/registry.rs`). The data is fetched in the
 background (at most four fetches at once, each within 5 s to connect and 15 s in all, kept five
 minutes); completion waits up to 400 ms for data on its way, and an unreachable registry adds
-nothing. A `registry` that is plain
-`http://` to another machine is not asked from the editor (opening a checkout must not make it
-talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package under a root in
-`registries` is asked of that registry, by the same rule, and of no other.
+nothing. A `registry` that is plain `http://` to another machine is not asked from the editor
+(opening a checkout must not make it talk to hosts the checkout names); `$VELT_REGISTRY` is always
+asked. A package under a root in `registries` is asked of that registry, by the same rule, and of no
+other.
 
 ## The data-only subset (`vpm::manifest::read`)
 - At most one import, `import type { … } from "velt/package"` naming at least one type; then
@@ -737,7 +744,8 @@ registry: "https://registry.example.com",
   or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any
   `target/` under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with any other path, such as a `velt.toml`, is
-  rejected. Their checksum is the same content hash `velt.lock.json` records, and every download is
+  rejected, and so is one without a module its `workers.process` or `workers.perWorker` names, spelled
+  exactly so (`velt publish` refuses it before it sends or writes anything). Their checksum is the same content hash `velt.lock.json` records, and every download is
   verified against it before it enters the cache.
 - `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
   environment sets (as curl reads it): `https_proxy` / `HTTPS_PROXY` for
@@ -841,7 +849,7 @@ Contract: [native_abi.md](native_abi.md).
 
 ## Build settings
 ```ts ignore
-build: { cpu: "x86-64-v3" },
+build: { cpu: "x86-64-v3", wasm: { threads: true } },
 ```
 - `vpm::Manifest::build` (`Option<BuildConfig>`): `cpu`, the CPU the program is built for, as
   `velt build --cpu` (`baseline`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `native` or an LLVM CPU
@@ -850,6 +858,10 @@ build: { cpu: "x86-64-v3" },
 - The reader checks only the spelling (lowercase letters, digits, `.` and `-`): "build.cpu `<x>`
   is not a CPU name (such as `x86-64-v3`, `native` or `znver4`)"; the build checks the CPU
   against the target. An unknown key in `build` is an error.
+- `wasm` (`WasmConfig`): `threads: true` makes a browser build (`wasm32-unknown-unknown`) one for
+  several threads, as `velt build --threads` (docs/internals/design/wasm-threads.md). Only the root
+  package's makes a build so (`commands::wasm::thread_target`); a native, a WASI and a `--host`
+  build do not use it. A browser build without threads notes the dependencies that have it.
 - `to_velt` writes `build` last; `velt manifest --json` prints it when present.
 
 ## Toolchain requirement

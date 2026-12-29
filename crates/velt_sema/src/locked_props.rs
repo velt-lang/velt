@@ -156,6 +156,9 @@ fn holds(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         }
         TyKind::Map(k, v) | TyKind::Result(k, v) => holds(cx, k, seen) || holds(cx, v, seen),
         TyKind::Tuple(xs) => xs.iter().any(|&x| holds(cx, x, seen)),
+        // An error holds nothing of a dynamic type in a program that gives none a `cause`; std's own
+        // stage doesn't know the program.
+        TyKind::Adt(d, _) if !cx.makes_unit() && crate::names_cause::holds_no_cause(cx, d) => false,
         TyKind::Adt(d, args) => {
             if args.iter().any(|&a| holds(cx, a, seen)) {
                 return true;
@@ -332,6 +335,14 @@ impl Proxies {
             E::ToDyn { expr, .. } => self.dynamic.push(expr.ty),
             _ => {}
         }
+    }
+
+    /// Calls `f` with each thing noted: a type an `any` is converted to, one converted to `any`, or a
+    /// type and the one it is cast to.
+    pub(crate) fn each(&self, f: &mut dyn FnMut(Option<TyId>, Option<TyId>)) {
+        self.targets.iter().for_each(|t| f(None, Some(*t)));
+        self.dynamic.iter().for_each(|t| f(Some(*t), None));
+        (self.casts.iter()).for_each(|(a, b)| f(Some(*a), Some(*b)));
     }
 
     /// The types the program converts an `any` to.

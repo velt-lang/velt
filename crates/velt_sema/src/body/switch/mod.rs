@@ -27,6 +27,7 @@ use velt_syntax::ast;
 use self::cases::{Scrut, ScrutKind, Slot};
 use self::select::Sel;
 use super::narrow::Fact;
+use super::readonly_arrays::TESTED;
 use super::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, PatKind as P, StmtKind as S, TyId};
 
@@ -47,6 +48,8 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        let caught = self.decided_by_caught(disc, "switch", disc.span);
+        let disc = caught.as_ref().unwrap_or(disc);
         // `switch (path as Route)` of a `string` compares the string (#1410).
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);
@@ -286,6 +289,7 @@ impl FnCx<'_, '_> {
                 t = self.unknown_values_join(l, t, u)?;
             }
         }
+        self.mark_local(l, TESTED);
         Some(Fact::Class(l, t))
     }
 

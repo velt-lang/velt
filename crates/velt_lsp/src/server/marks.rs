@@ -21,21 +21,29 @@ pub(super) struct Shown {
     grammar: bool,
 }
 
+impl Shown {
+    /// Has the text a grammar error?
+    pub(super) fn is_broken(&self) -> bool {
+        self.grammar
+    }
+}
+
 impl Server<'_> {
-    /// The open document `uri` has a new text.
-    pub(super) fn say_at_once(&mut self, uri: &Url) {
+    /// The open document `uri` has a new text: does it parse?
+    pub(super) fn say_at_once(&mut self, uri: &Url) -> bool {
         let Some(doc) = self.docs.get(uri) else {
-            return;
+            return true;
         };
         let version = Some(doc.version);
         self.slow.text_changed(uri, &doc.text);
         let parsed = analysis::parsed(&doc.path, &doc.text);
         if parsed.diagnostics.iter().any(|d| d.is_error()) {
             let marks = diagnostics::for_document(&parsed, &[], &|p| self.uri_of(p));
-            return self.publish_of(uri.clone(), marks, version, true);
+            self.publish_of(uri.clone(), marks, version, true);
+            return false;
         }
         let Some(shown) = self.shown.get_mut(uri) else {
-            return;
+            return true;
         };
         let left = match shown.grammar {
             true => vec![],
@@ -51,10 +59,12 @@ impl Server<'_> {
             }
         };
         if left != shown.marks {
-            return self.publish(uri.clone(), left, version);
+            self.publish(uri.clone(), left, version);
+            return true;
         }
         // Nothing was said of this text yet.
         (shown.text, shown.marks, shown.version) = (doc.text.clone(), left, None);
+        true
     }
 
     /// `marks` are to be shown for `uri` now, those of a text that doesn't parse if `grammar`: are they
@@ -97,10 +107,17 @@ pub(super) struct Change<'a> {
 impl<'a> Change<'a> {
     pub(super) fn new(old: &'a str, new: &'a str) -> Change<'a> {
         let (a, b) = (old.bytes(), new.bytes());
-        let begins = a.zip(b).take_while(|(x, y)| x == y).count();
+        let mut begins = a.zip(b).take_while(|(x, y)| x == y).count();
+        // Whole characters: two may begin, or end, with the same bytes.
+        while !old.is_char_boundary(begins) || !new.is_char_boundary(begins) {
+            begins -= 1;
+        }
         let room = old.len().min(new.len()) - begins;
         let (a, b) = (old.bytes().rev(), new.bytes().rev());
-        let same = a.zip(b).take(room).take_while(|(x, y)| x == y).count();
+        let mut same = a.zip(b).take(room).take_while(|(x, y)| x == y).count();
+        while !old.is_char_boundary(old.len() - same) || !new.is_char_boundary(new.len() - same) {
+            same -= 1;
+        }
         let ends = old.len() - same;
         Change {
             old,
@@ -108,6 +125,11 @@ impl<'a> Change<'a> {
             begins,
             ends,
         }
+    }
+
+    /// Where it was in the old text.
+    pub(super) fn of_old(&self) -> (usize, usize) {
+        (self.begins, self.ends)
     }
 
     /// Is the text before `at` untouched?
@@ -189,6 +211,25 @@ mod tests {
             .iter()
             .map(text)
             .collect()
+    }
+
+    /// Both letters of a pair begin with the same byte, or end with it.
+    #[test]
+    fn a_change_is_of_whole_characters() {
+        for (old, new) in [
+            ("aéb", "aèb"),
+            ("aéb", "aĩb"),
+            ("é", "éé"),
+            ("éé", "é"),
+            ("é", ""),
+        ] {
+            let change = Change::new(old, new);
+            let (begins, ends) = change.of_old();
+            let ends_new = new.len() - (old.len() - ends);
+            assert_eq!(old.get(..begins).unwrap(), new.get(..begins).unwrap());
+            assert_eq!(old.get(ends..).unwrap(), new.get(ends_new..).unwrap());
+            assert!(begins <= ends && begins <= ends_new);
+        }
     }
 
     #[test]

@@ -328,9 +328,11 @@ impl FnCx<'_, '_> {
         let unmarked = self.instanceof_unmark(cond);
         // A branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
+        let unnoted = super::lazy_std::enter_unnoted(self.cx, &c);
         let (t, then_facts) = self.dead_if(known == Some(false), |s| {
             s.block_narrowed_ending(then, &when_true)
         });
+        super::lazy_std::leave_unnoted(self.cx, unnoted);
         self.restore_marks(unmarked);
         self.exit_guards(guards);
         let c = self.tested_guard(cond, c, &t);
@@ -674,6 +676,9 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        if let (None, Some(h)) = (ann, &init) {
+            self.note_caught_copy(local, h);
+        }
         self.note_index_local(local, v, init.as_ref());
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);

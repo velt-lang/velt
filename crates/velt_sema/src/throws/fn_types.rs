@@ -72,11 +72,6 @@ pub(crate) struct FnTypeSeeds {
     /// The program converts to `any` a function that throws (`throws::any_calls`): a call
     /// through `any` in a user module throws `any`.
     pub(crate) any_calls_throw: bool,
-    /// The comparators of a typed array's `sort` / `toSorted` that the previous check found to
-    /// throw `any` (calling what calls through `any`) or the `ReferenceError` of a `const` read
-    /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
-    /// throw do (`body/expr/in_place_chain.rs`).
-    pub(crate) any_sorts: FxHashSet<Span>,
     /// The parameters (by name span) whose function may give back a wrapper as the type of what it
     /// is given for them, as the types of the previous checks have it (`throws::wrappers::found`).
     pub(crate) wrappers: FxHashSet<Span>,
@@ -224,10 +219,6 @@ pub(crate) struct FnSites {
     /// A value refused where a function type allows no throw that `FnCx::proxy_fn_refused`
     /// could not trace to its function (a parameter, a property, a call's result).
     pub(crate) proxy_refused_unknown: bool,
-    /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
-    /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
-    /// `any_sorts` ([`Ctx::any_sort_found`]).
-    pub(crate) sort_cmps: FxHashSet<Span>,
     /// What this check finds of `FnTypeSeeds::wrappers`.
     pub(crate) wraps: super::Wraps,
     /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this

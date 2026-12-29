@@ -164,6 +164,7 @@ impl FnCx<'_, '_> {
         let caught = self.f.catch_depth > 0;
         self.cx.write_refusals |= caught;
         self.cx.refusals_caught |= caught;
+        self.cx.refusal_and_catch.0 = true;
     }
 
     /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.

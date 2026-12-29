@@ -1,0 +1,167 @@
+// check: no leaks
+// A function that gives on what another one gives, its error too, in every way a call can stand there
+// (#7066): the value and the error arrive whole, and what stands between the call and the return runs.
+class Stop extends Error {
+  constructor(public at: number) {
+    super("stop " + at);
+  }
+}
+
+type Row = { name: string; n: number; tags: string[] };
+
+// (Each calls itself, so that none is only a copy in its caller.)
+function text(s: string, n: number): string {
+  if (n > 90) {
+    throw new Stop(n);
+  }
+  return n <= 0 ? s : text(s + n, n - 1);
+}
+function row(n: number, tags: string[]): Row {
+  if (n > 90) {
+    throw new Stop(n);
+  }
+  return n <= 0 ? { name: "row", n: tags.length, tags } : row(n - 1, [...tags, "t" + n]);
+}
+function nothing(n: number): void {
+  if (n > 90) {
+    throw new Stop(n);
+  }
+  if (n > 0) {
+    nothing(n - 1);
+  }
+}
+function maybe(n: number): string | undefined {
+  if (n > 90) {
+    throw new Stop(n);
+  }
+  return n <= 0 ? undefined : n === 1 ? "one" : maybe(n - 1);
+}
+
+const plain = (n: number): string => text("p", n);
+function chosen(n: number): string {
+  if (n === 4) {
+    return "four";
+  }
+  return n > 2 ? text("a", n) : text("b", n);
+}
+function rows(n: number): Row {
+  return row(n, ["first"]);
+}
+function void_(n: number): void {
+  return nothing(n);
+}
+function option(n: number): string | undefined {
+  return maybe(n);
+}
+function dropped(n: number): string {
+  const held = ["h" + n, "i"];
+  return text(held[0], n);
+}
+function lasting(n: number): string {
+  try {
+    return text("f", n);
+  } finally {
+    console.log("finally", n);
+  }
+}
+function changed(n: number): string {
+  let s = "x";
+  try {
+    return text(s, n);
+  } finally {
+    s = "y" + n;
+    console.log(s);
+  }
+}
+function caught(n: number): string {
+  try {
+    return text("c", n);
+  } catch (e) {
+    return "caught " + (e as Stop).at;
+  }
+}
+function again(n: number): string {
+  try {
+    return text("g", n);
+  } catch {
+    return text("after", n - 90);
+  }
+}
+function replaced(s: string, n: number): string {
+  s = text(s, n);
+  s = text(s + "|", n);
+  return s;
+}
+function first(n: number): string {
+  const a = text("one", n);
+  text("two", n + 1);
+  return a;
+}
+async function later(n: number): Promise<string> {
+  await null;
+  return text("l", n);
+}
+async function handed(n: number): Promise<string> {
+  return later(n);
+}
+function* each(n: number): Generator<string> {
+  yield text("y", n);
+  yield plain(n + 1);
+}
+class Holder {
+  #rows: Row[] = [];
+  get last(): Row {
+    return rows(this.#rows.length + 1);
+  }
+  add(n: number): Row {
+    this.#rows.push(rows(n));
+    return this.last;
+  }
+}
+
+async function show(name: string, f: (n: number) => unknown): Promise<void> {
+  for (const n of [0, 1, 3, 4, 90, 91]) {
+    try {
+      const got = await f(n);
+      const shown = typeof got === "string" && got.length > 20 ? got.length : got;
+      console.log(name, n, n === 90 && typeof got === "object" ? "a row" : shown);
+    } catch (e) {
+      console.log(name, n, "threw", e instanceof Stop, (e as Error).message);
+    }
+  }
+}
+
+await show("plain", plain);
+await show("chosen", chosen);
+await show("rows", rows);
+await show("void", (n) => void_(n));
+await show("option", option);
+await show("dropped", dropped);
+await show("lasting", lasting);
+await show("changed", changed);
+await show("caught", caught);
+await show("again", again);
+await show("replaced", (n) => replaced("r", n));
+await show("first", first);
+await show("handed", handed);
+await show("each", (n) => [...each(n)].map((s) => s.length).join());
+await show("holder", (n) => new Holder().add(n).name);
+const open: Record<string, any> = { a: 1 };
+const key = "a" + process.argv.slice(9).join();
+console.log(open[key], open[key + "b"]);
+const trapped: Record<string, any> = new Proxy(open, {
+  get: (t, k) => {
+    if (k === "stop") {
+      throw new Stop(7);
+    }
+    return Reflect.get(t, k);
+  },
+});
+const read = (r: Record<string, any>, k: string): any => r[k];
+for (const k of ["a", "b", "stop"]) {
+  try {
+    console.log(k, read(trapped, k));
+  } catch (e) {
+    console.log(k, "threw", (e as Error).message);
+  }
+}

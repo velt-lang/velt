@@ -101,6 +101,8 @@ pub(crate) struct ForReload {
     /// What the bodies go by of each module's source, of which an edited module may give others.
     /// Empty unless the check keeps itself.
     pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
+    /// The functions whose errors another body's check asked for (`Ctx::note_errors_asked`).
+    pub errors_asked: rustc_hash::FxHashSet<DefId>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -365,7 +367,9 @@ pub(crate) struct Signature {
 ///
 /// What they throw (`throws::srcs_now`) is asked only where they differ ([`same_signature`]): the
 /// answer may be an error union no code has yet, which would then come before those the passes
-/// after the bodies' check make, and take the first one's number.
+/// after the bodies' check make, and take the first one's number. And not of a function whose errors no
+/// body's check asked for (`ForReload::errors_asked`): the inference after the bodies finds them again,
+/// and a kept lowering compares what can throw.
 #[derive(Clone, Default)]
 pub(crate) struct Thrown(Vec<ThrowSrc>);
 
@@ -384,13 +388,17 @@ impl Eq for Thrown {}
 /// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
 pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
     let mut now = signature(cx, def);
+    let asked = cx.for_reload.errors_asked.contains(&def);
     let mut throws = |now: &mut Thrown, old: &Thrown| {
         if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
         {
             now.clone_from(old);
         }
     };
-    throws(&mut now.thrown, &old.thrown);
+    match asked {
+        true => throws(&mut now.thrown, &old.thrown),
+        false => now.thrown.clone_from(&old.thrown),
+    }
     for (a, b) in now.closures.iter_mut().zip(&old.closures) {
         throws(&mut a.3, &b.3);
     }
@@ -582,6 +590,11 @@ pub(crate) fn reanalyze(
         return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
+    // Such a pass went on without it: a conversion a cold check writes with a function of the module
+    // is a panic here.
+    if cx.std_missed {
+        return Err("a pass after the bodies needs a std module the kept check didn't have".into());
+    }
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);

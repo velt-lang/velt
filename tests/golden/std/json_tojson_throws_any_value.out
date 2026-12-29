@@ -1,0 +1,49 @@
+method text | string text true
+member text | string text true
+inside text | string text true
+getter text | string text true
+replacer text | string text true
+any text | string text true
+method 42 | number 42 true
+member 42 | number 42 true
+inside 42 | number 42 true
+getter 42 | number 42 true
+replacer 42 | number 42 true
+any 42 | number 42 true
+method null | object null true
+member null | object null true
+inside null | object null true
+getter null | object null true
+replacer null | object null true
+any null | object null true
+method undefined | undefined undefined true
+member undefined | undefined undefined true
+inside undefined | undefined undefined true
+getter undefined | undefined undefined true
+replacer undefined | undefined undefined true
+any undefined | undefined undefined true
+method [object Object] | object [object Object] true
+member [object Object] | object [object Object] true
+inside [object Object] | object [object Object] true
+getter [object Object] | object [object Object] true
+replacer [object Object] | object [object Object] true
+any [object Object] | object [object Object] true
+method true | boolean true true
+member true | boolean true true
+inside true | boolean true true
+getter true | boolean true true
+replacer true | boolean true true
+any true | boolean true true
+method Error: bad | Bad 7 true
+member Error: bad | Bad 7 true
+inside Error: bad | Bad 7 true
+getter Error: bad | Bad 7 true
+replacer Error: bad | Bad 7 true
+any Error: bad | Bad 7 true
+method TypeError: type | TypeError type true
+member TypeError: type | TypeError type true
+inside TypeError: type | TypeError type true
+getter TypeError: type | TypeError type true
+replacer TypeError: type | TypeError type true
+any TypeError: type | TypeError type true
+{"a":[1,"b"],"c":null}

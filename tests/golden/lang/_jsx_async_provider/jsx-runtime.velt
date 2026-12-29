@@ -14,7 +14,7 @@ export type {
 export { jsx, Fragment, jsxComponent } from "velt/jsx/jsx-runtime";
 
 export function jsxAsyncComponent<P, E>(
-  component: (props: P) => Promise<std.Element, E>,
+  component: (props: P) => Promise<std.Element>,
   props: P,
   key: string | null,
   name: string,

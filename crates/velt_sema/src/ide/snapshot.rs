@@ -28,7 +28,8 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
             rec.params.push(vec![]);
             rec.params.len() - 1
         }) as u32;
-    let names = Names::capture(&cx);
+    let errors = effects::shown_errors(&mut cx, &rec);
+    let names = Names::capture(&cx, errors);
     let b = Builder {
         cx: &cx,
         names: &names,
@@ -68,8 +69,13 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
     let effects = effects::capture(&cx, &names, &rec.closures);
     let Recorder { types, params, .. } = rec;
     Analysis {
-        diagnostics: std::mem::take(&mut cx.diags),
+        diagnostics: {
+            let mut diags = std::mem::take(&mut cx.diags);
+            crate::error_arguments::merge(&mut diags);
+            diags
+        },
         late_refused: vec![],
+        asked: vec![],
         refs,
         types,
         contexts: params,

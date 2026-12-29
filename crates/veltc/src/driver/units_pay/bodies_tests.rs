@@ -52,18 +52,18 @@ fn ways(builds: &[(usize, usize)]) -> Vec<bool> {
 /// goes whole again as soon as an edit takes it away.
 #[test]
 fn a_program_with_the_executor_s_modules_goes_by_the_unit() {
-    let (reads, hello) = ((465, 378, true), (143, 39, false));
+    let (reads, hello) = ((333, 221, true), (143, 39, false));
     let edits = [reads, reads, reads, hello, hello, reads, reads];
     let by_unit = [false, true, true, true, false, false, true];
     assert_eq!(ways_with(&edits), by_unit);
-    assert_eq!(ways_with(&[(465, 378, false); 4]), [false; 4]);
+    assert_eq!(ways_with(&[(333, 221, false); 4]), [false; 4]);
 }
 
 /// What a whole build looked at decides, so a program changes its way once for an edit that takes it
 /// over the limit, and an edit back takes it back.
 #[test]
 fn a_build_goes_by_what_a_whole_one_looks_at() {
-    let (small, between, much) = ((141, 35), (559, 519), (689, 468));
+    let (small, between, much) = ((141, 35), (341, 269), (403, 289));
     let edits = [small, between, between, small, between];
     assert_eq!(ways(&edits), [false; 5]);
     assert_eq!(ways(&[much; 6]), [false, true, true, true, true, true]);
@@ -77,17 +77,19 @@ fn a_build_goes_by_what_a_whole_one_looks_at() {
 #[test]
 fn a_program_first_built_by_the_unit_goes_to_and_fro_at_no_count() {
     let from_unit = |whole, left| ways_from(true, &[(whole, left, false); 6]);
-    // `sleep`, a `catch`, `Promise.all`, timers, and timers with an import.
-    for (whole, left) in [(141, 35), (235, 139), (274, 505), (399, 600), (456, 606)] {
+    // Hello world, classes and arrays, `Promise.all` with a `catch`, and a date.
+    for (whole, left) in [(141, 39), (263, 170), (278, 193), (333, 221)] {
         let by_unit = [true, false, false, false, false, false];
         assert_eq!(from_unit(whole, left), by_unit, "{whole} {left}");
     }
-    // `Promise.race` and the others, and a program that waits for a file.
-    assert_eq!(from_unit(962, 638), [true; 6]);
-    assert_eq!(ways_from(true, &[(465, 378, true); 6]), [true; 6]);
-    // Much without tasks: whole once, and by the unit from then on.
+    // Timers, counted words, timers with an import, and JSON; and a program that waits for a file.
+    for (whole, left) in [(403, 289), (411, 304), (460, 308), (532, 419)] {
+        assert_eq!(from_unit(whole, left), [true; 6], "{whole} {left}");
+    }
+    assert_eq!(ways_from(true, &[(333, 221, true); 6]), [true; 6]);
+    // Methods of a string, of which the unit is left few: whole once, and by the unit from then on.
     let by_unit = [true, false, true, true, true, true];
-    assert_eq!(from_unit(689, 468), by_unit);
+    assert_eq!(from_unit(368, 219), by_unit);
     // Whatever the counts, two changes at the most.
     for whole in (0..1200).step_by(50) {
         for left in (0..1200).step_by(50) {

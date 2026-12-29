@@ -74,7 +74,7 @@ describe("fetch over HTTPS", () => {
       );
       bad.close();
     } catch (e) {
-      why = `${e.code} ${e.message.startsWith("invalid key PEM")}`;
+      why = `${e instanceof IoError ? e.code : e.name} ${e.message.startsWith("invalid key PEM")}`;
     }
     expect(why).toBe("EINVAL true");
   });

@@ -61,7 +61,7 @@ async function main() {
   const server = await listen("127.0.0.1:0");
   const port = server.port;
   const loops = [spawn(acceptLoop(server)), spawn(acceptLoop(server))];
-  const cs: Promise<i64[], IoError>[] = [];
+  const cs: Promise<i64[]>[] = [];
   for (let i: i64 = 0; i < CLIENTS; i++) {
     cs.push(spawn(client(port, i)));
   }

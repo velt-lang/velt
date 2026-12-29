@@ -1,0 +1,4 @@
+2 1 1 1
+true true false
+false false true
+caught RangeError value of -1

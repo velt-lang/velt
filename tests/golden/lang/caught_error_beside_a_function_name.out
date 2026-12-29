@@ -1,0 +1,5 @@
+pending pending pending
+ready 5 true 5
+failed no wait
+3 2 [ 'p', 'p' ]
+handled handled 2

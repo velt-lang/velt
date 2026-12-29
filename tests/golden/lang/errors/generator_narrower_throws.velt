@@ -1,5 +1,5 @@
-// A generator that throws doesn't stand for a method whose result throws nothing: the caller
-// of that method would not know of the error. Written as an `Iterable<T>` it is refused too.
+// A generator stands for a method whose result is an `Iterable<T>` of what it yields, whether it
+// throws or not. One of another type is refused.
 interface Source {
   all(): Iterable<string>;
 }
@@ -22,7 +22,7 @@ class Over extends Base {
     yield "a";
     throw new Error("over");
   }
-  override *some(): Generator<string, Error> {
+  override *some(): Generator<string> {
     yield "a";
     throw new Error("over");
   }

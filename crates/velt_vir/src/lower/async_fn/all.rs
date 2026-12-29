@@ -100,7 +100,9 @@ impl FnLower<'_, '_> {
         };
         // Calls that throw nothing, of a type whose promises all have an error
         // (promise_payloads.rs): a join that can't reject, of children that each leave an `Ok`.
-        let calm = rejects.is_some() && elems.iter().all(|e| self.calm_call(e));
+        // One of these beside others that may reject is asked for no error after its polls either.
+        let fulfills: Vec<bool> = elems.iter().map(|e| self.fulfills(e)).collect();
+        let calm = rejects.is_some() && fulfills.iter().all(|&f| f);
         let (err, elem) = match calm {
             true => (None, slot),
             false => (rejects, value),
@@ -189,7 +191,8 @@ impl FnLower<'_, '_> {
             }
             let d = self.temp(Ty::Bool);
             self.assign(Place::local(d), Rvalue::Use(Self::cbool(false)));
-            let loc = match (&c, err, self.cx.locs.is_some()) {
+            let may_err = err.filter(|_| !fulfills[i]);
+            let loc = match (&c, may_err, self.cx.locs.is_some()) {
                 (Child::Heap(_), Some(_), true) => {
                     let l = self.temp(Ty::Ptr);
                     self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::Ptr)));
@@ -202,12 +205,12 @@ impl FnLower<'_, '_> {
             // holds for a call through a function value or of an async closure (`Elem::Call`) too.
             let fresh =
                 matches!(kind, Elem::Fresh | Elem::Call) && start && (awaits_later || later_throws);
-            let early = child_ty.filter(|_| fresh).map(|pty| {
+            let early = child_ty.filter(|_| fresh && !fulfills[i]).map(|pty| {
                 let turned = self.temp(Ty::Bool);
                 self.assign(Place::local(turned), Rvalue::Use(Self::cbool(false)));
                 (pty, turned)
             });
-            let on_err = self.on_err(loc, elem, err, early);
+            let on_err = self.on_err(loc, elem, may_err, early);
             if raise && call && !raised && self.raise_await_word(true) {
                 raised = true;
                 let lower: Awaited = Rc::new(|lw| {
@@ -319,12 +322,12 @@ impl FnLower<'_, '_> {
         for (i, (c, &d)) in children.iter().zip(&done).enumerate() {
             let on_err = self.on_err(locs[i], elem, err, None);
             self.poll_unless_done(c, d, &child_cx, &drop_children, on_err);
-            if let (Some(e), Some(f)) = (err, first) {
+            if let (Some(e), Some(f)) = (err.filter(|_| !fulfills[i]), first) {
                 let (check, next) = (self.new_block(), self.new_block());
                 self.branch(Operand::Copy(Place::local(f)), next, check);
                 self.switch_to(check);
                 let behind = match &mark {
-                    Some(_) => self.behind(i, &order),
+                    Some(_) => self.behind(i, &order, &fulfills),
                     None => vec![],
                 };
                 self.reject_if_err(i, (&children, &done), (elem, e), locs[i], &behind);
@@ -342,7 +345,7 @@ impl FnLower<'_, '_> {
             self.branch(Operand::Copy(Place::local(f)), check, next);
             self.switch_to(check);
             self.assign(Place::local(f), Rvalue::Use(Self::cbool(false)));
-            for (i, &loc) in locs.iter().enumerate() {
+            for (i, &loc) in locs.iter().enumerate().filter(|(i, _)| !fulfills[*i]) {
                 self.reject_if_err(i, (&children, &done), (elem, e), loc, &[]);
             }
             self.goto(next);
@@ -365,7 +368,7 @@ impl FnLower<'_, '_> {
         self.reaction_step(at, move |lw| lw.cancel_children(&cs, &ds, elem, slot));
         let (cs, ds) = (children.clone(), done.clone());
         self.await_step(move |lw| lw.cancel_children(&cs, &ds, elem, slot));
-        self.collect_results(&children, arr_ty, value, (rejects, calm))
+        self.collect_results(&children, arr_ty, value, (rejects, calm), &fulfills)
     }
 
     /// If child `i` finished with an `Err`, reject now (see the module docs). Continues where it
@@ -579,7 +582,7 @@ impl FnLower<'_, '_> {
                 let pty = self.sub(p.ty);
                 let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
                     && self.cx.promise_error(pty).is_none();
-                !(quiet || self.calm_call(p)) || self.may_throw(p)
+                !(quiet || self.fulfills(p)) || self.may_throw(p)
             }
             K::Unary { expr, .. }
             | K::Cast(expr)
@@ -603,7 +606,6 @@ impl FnLower<'_, '_> {
             } => {
                 let quiet = match self.cx.hir.def(*d) {
                     hir::Def::Fn(f) if f.is_async => true,
-                    hir::Def::Fn(f) if f.throws.is_none() => true,
                     hir::Def::Fn(_) => {
                         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                         self.cx.own_throws(*d, &targs).is_none()
@@ -624,13 +626,14 @@ impl FnLower<'_, '_> {
         arr_ty: TyId,
         elem: TyId,
         (err, calm): (Option<TyId>, bool),
+        fulfills: &[bool],
     ) -> Operand {
         let n = cint(children.len() as i128, Ty::U64);
         let arr = self.inline_array_with_len(n, elem);
         let ap = Place::local(arr);
         let vt = self.cx.ty(elem);
         for (i, c) in children.iter().enumerate() {
-            if let Some(e) = err.filter(|_| calm) {
+            if let Some(e) = err.filter(|_| fulfills[i]) {
                 self.calm_child(c, elem, e);
             }
             if vt != Ty::Unit {

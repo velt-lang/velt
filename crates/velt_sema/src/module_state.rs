@@ -30,11 +30,14 @@ mod locked_props;
 mod order;
 #[path = "module_state_reach.rs"]
 mod reach;
+#[path = "module_state_says.rs"]
+mod says;
 
 use crate::replaced_holders::implicit::{Implicit, Runs};
 use facts::Facts;
 pub(crate) use facts::StateFacts;
 use reach::{propagate, vars_reached, via};
+pub(crate) use says::{called_by_c, says_of_locks, OF_LOCKS, OF_STD};
 
 /// The reach graph's node for any generator body (`Facts::any_generator`): no definition has
 /// this id.
@@ -54,6 +57,17 @@ pub fn locked_access_work() -> u64 {
     WORK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The constants of std's unit that are stored, as its own check listed them (`Summaries::slots`, which
+/// leaves out the classes' values); `None` in a check without one.
+fn stored_of_unit(cx: &Ctx) -> Option<rustc_hash::FxHashSet<DefId>> {
+    if cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    let mut all = class_value_set(cx);
+    all.extend(cx.unit_sums.slots.iter().copied());
+    Some(all)
+}
+
 /// The module-level `let`s in initialization order (empty when there are none); reports reads
 /// of a `let` before its initializer runs.
 pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
@@ -61,12 +75,18 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     // In a check by units, std is held whole: a std module the program does not link has no
     // state when it runs (`crate::linked`).
     let linked = crate::linked::linked(cx);
-    // Of std's unit, the constants of the linked modules (`lazy_std::defs_of_modules`): reading
+    // Of std's unit, the stored constants of the linked modules (`lazy_std::defs_of_modules`): reading
     // the others would decode them.
     let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
     let globals =
         crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let stored = stored_of_unit(cx);
+    let may_be = |i: usize| {
+        let d = DefId(i as u32);
+        d.0 >= cx.unit_base || stored.as_ref().is_none_or(|s| s.contains(&d))
+    };
     let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .filter(|&i| may_be(i))
         .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
@@ -514,6 +534,11 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state && !props && !for_later {
         return;
     }
+    // Most programs hold no lock: there is nothing to follow then. (A unit's own calls are in its facts.)
+    let over_unit = cx.units_stage == crate::units::Stage::App;
+    if !cx.locks_held && !over_unit && !for_later && !c_calls(cx) {
+        return;
+    }
     locked_props::reset();
     // By units, the std classes the program has (`Dispatch::new`).
     crate::body::lazy_std::prepare_walk(cx);
@@ -539,10 +564,20 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let im = Implicit::new(cx, weak);
     // Nearly always nothing a callback runs uses module state, which following the callbacks
     // alone tells: the graph of every body, which the messages name a path of, is not built then.
-    if !props && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
+    let keeps = cx.rules.keeps_checks();
+    if !props && !keeps && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
         return;
     }
     add_unnamed(cx, &im, &mut facts);
+    if keeps {
+        let named = withs.iter().filter_map(|w| match w.0.kind {
+            E::Closure(c) | E::FnRef(c, _) => Some(c),
+            _ => None,
+        });
+        let all: Vec<DefId> = callbacks.iter().copied().chain(named).collect();
+        cx.rules
+            .note_below_locks(says::below_locks(cx, &facts, &dispatch, &all));
+    }
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
         proxies.reach(cx, bodies);

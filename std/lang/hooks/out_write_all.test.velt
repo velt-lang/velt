@@ -1,11 +1,11 @@
-// velt/lang/hooks (tests): WASI's write of standard output's bytes (out_write_all.velt `writeAll`)
+// velt/lang/hooks (tests): WASI's write of standard output's bytes (out_write_all.velt `outAfter`)
 // goes on after a short write and after an interrupted one, until every byte is out, and stops at
 // any other error and at a write of nothing. The write here is a script: each call takes at most
 // the next of `takes`' counts (a negative one fails, with `errnos`' error), and records where in
 // the text it began and how many bytes it was given, so that a byte written twice or skipped
 // shows.
 import { describe, expect, it } from "velt/test";
-import { writeAll } from "./out_write_all";
+import { outAfter } from "./out_write_all";
 
 /** WASI's `EINTR`, and another error (`EPIPE`). */
 const EINTR: i32 = 27;
@@ -36,17 +36,17 @@ function scripted(fd: i32, p: usize, n: usize): isize {
   return take > n ? (n as isize) : (take as isize);
 }
 
-function errno(): i32 {
-  return lastError;
-}
-
-/** The calls `writeAll` of `n` bytes makes against the script `t` (with errors `e`). */
+/** The calls that writing `n` bytes makes against the script `t` (with errors `e`). */
 function run(n: usize, t: number[], e: i32[]): string {
   takes = t;
   errnos = e;
   calls = [];
   lastError = 0;
-  writeAll(1, BASE, n, scripted, errno, EINTR);
+  let done: usize = 0;
+  while (done < n) {
+    const got = scripted(1, BASE + done, n - done);
+    done = outAfter(done, got, n, got < 0 ? lastError : 0, EINTR);
+  }
   return calls.join(" ");
 }
 

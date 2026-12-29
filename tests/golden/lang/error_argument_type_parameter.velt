@@ -1,0 +1,61 @@
+// A type parameter that only named what is thrown (`transaction<T, E>(f: () => Promise<T, E>)`) is
+// `Error`, in the function's own `throws` clause too, whether a call gives it or not (#7066).
+class DbError extends Error {}
+
+class Broke extends Error {}
+
+class Pool {
+  async transaction<T, E>(f: (n: number) => Promise<T, E>): Promise<T> throws DbError | E {
+    try {
+      return await f(1);
+    } catch (e) {
+      console.log("rolled back:", (e as Error).message);
+      throw e;
+    }
+  }
+}
+
+// One that calls the other: what that throws is in this one's clause, which names its own `E`.
+class Client {
+  pool = new Pool();
+  async transaction<T, E>(f: (n: number) => Promise<T, E>): Promise<T> throws DbError | E {
+    try {
+      const result = await this.pool.transaction(f);
+      return result;
+    } catch (e) {
+      console.log("closed");
+      throw e;
+    }
+  }
+}
+
+function each<E>(xs: number[], f: (x: number) => Promise<void, E> throws E): Promise<void, E>[] {
+  const out: Promise<void, E>[] = [];
+  for (const x of xs) {
+    out.push(f(x));
+  }
+  return out;
+}
+
+async function main(): Promise<void> {
+  const pool = new Pool();
+  console.log(await pool.transaction(async (n) => n + 1));
+  console.log(await pool.transaction<string, Broke>(async (n) => "given " + n));
+  try {
+    await pool.transaction(async (): Promise<number> => {
+      throw new Broke("stop");
+    });
+  } catch (e) {
+    console.log(e instanceof Broke, e instanceof DbError);
+  }
+  try {
+    await new Client().transaction(async (n): Promise<number> => {
+      throw new Broke("in " + n);
+    });
+  } catch (e) {
+    console.log(e instanceof Broke, (e as Error).message);
+  }
+  await Promise.all(each([1, 2], async (x) => console.log("each", x)));
+}
+
+main();

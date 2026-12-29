@@ -1,0 +1,38 @@
+// An edit after which a class behind an interface has a method that isn't async and throws before it
+// has a promise (#7066): the call is in the file that isn't edited, compiled for a slot that throws
+// nothing.
+import { serve } from "http-server";
+import { make } from "./make";
+
+export interface Load {
+  load(n: number): Promise<number>;
+}
+
+class Quiet implements Load {
+  async load(n: number): Promise<number> {
+    return n;
+  }
+}
+
+async function answer(ls: Load[], n: number): Promise<string> {
+  let sum = 0;
+  try {
+    for (const l of ls) {
+      const p = l.load(n);
+      sum += await p;
+    }
+    return `sum ${sum}`;
+  } catch (e) {
+    return `caught ${(e as Error).message} after ${sum}`;
+  }
+}
+
+async function main() {
+  const ls: Load[] = [new Quiet(), make()];
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const n = Number(new URL(req.url).pathname.slice(1));
+    return new Response(await answer(ls, n));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

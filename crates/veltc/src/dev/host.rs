@@ -15,6 +15,8 @@ use std::time::Instant;
 
 use velt_codegen_cl::{DevSession, JitProgram};
 
+use super::handed;
+use super::swap::Behind;
 use crate::cli::DevArgs;
 use crate::commands::{build_options, failure_code, report};
 use crate::driver::{self, BuildError, BuildOptions, Session};
@@ -61,7 +63,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let opts = match build_options(&args.build) {
+    let opts = match at_its_place(&args.build).and_then(|build| build_options(&build)) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -74,7 +76,18 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             return left(1);
         }
     };
-    pass_program_args(&opts.input, args);
+    if let Some(graph) = &opts.packages {
+        let dir = opts.input.parent().unwrap_or(&opts.input);
+        let own = vpm::manifest::find_package_root(dir).unwrap_or_else(|| dir.to_path_buf());
+        let all = graph.packages().iter().map(|p| p.root.clone());
+        velt_common::shown::uses(all.filter(|root| *root != own).collect(), own);
+    }
+    let takes = std::env::var_os(handed::TAKES_ENV).is_some();
+    // (Not for a `velt dev` that the program starts.)
+    std::env::remove_var(handed::TAKES_ENV);
+    pass_program_args(args.build.input.as_deref().unwrap_or(&opts.input), args);
+    // (After these, which are set for the program and not by it.)
+    handed::starts();
     let mut sess = Session::new();
     sess.show_details = args.build.timings;
     sess.verbose = args.build.verbose;
@@ -94,7 +107,23 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             let _ = crate::dev::handover::report_read(socket);
         }
     };
-    let loaded = compile_and_load(&mut sess, &opts, &mut session, read);
+    // The version the last process built, if there is one and this process can run it.
+    let mut behind = None;
+    let handed = (socket.as_ref())
+        .filter(|_| !ahead && std::env::var_os(handed::HANDED_ENV).is_some())
+        .and_then(|socket| run_handed(socket, &opts, args.build.verbose, &mut session));
+    let loaded = match handed {
+        Some((loaded, version)) => {
+            behind = Some(version);
+            Ok(loaded)
+        }
+        None => {
+            // (What a version that could not run left there.)
+            session = DevSession::new(&symbols);
+            session.set_debug_info(std::env::var_os(DEBUG_INFO_ENV).is_none_or(|v| v != "0"));
+            compile_and_load(&mut sess, &opts, &mut session, read)
+        }
+    };
     // A host started ahead of need stays quiet: the running version reports the same build.
     if !ahead {
         report(&sess, args.build.verbose);
@@ -105,9 +134,10 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // The kept check of a build that loaded, for the reload loop; none is kept otherwise.
     let mut kept = sess.kept.take().filter(|_| loaded.is_ok());
     if let Some(socket) = &socket {
-        let mut files = match ahead {
-            true => super::read_files_ahead(&sess),
-            false => super::read_files(&sess),
+        let mut files = match (&behind, ahead) {
+            (Some(version), _) => version.files.clone(),
+            (None, true) => super::read_files_ahead(&sess),
+            (None, false) => super::read_files(&sess),
         };
         let named = super::native::source_files(opts.packages.as_ref());
         files.extend(named.into_iter().map(Into::into));
@@ -121,33 +151,26 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         match ready {
             Ok(Some(channel)) => {
                 super::ahead::set(false);
-                let seed = sess.counted_seed.take();
-                let own = loaded
-                    .is_ok()
-                    .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
+                let behind = behind.take();
                 let kept = kept.take();
                 if let (true, Some(k)) = (args.build.verbose, &kept) {
                     crate::style::line(format_args!("velt dev: {}", super::swap::kept_report(k)));
                 }
-                let interfaces = sess.interfaces.take();
-                let kept_own = kept.as_ref().and(own.clone());
-                let kept_files = kept.as_ref().map(|_| driver::copy_files(&sess.sm));
-                let state = super::swap::Carried {
-                    seed,
-                    own,
-                    interfaces,
-                    kept,
-                    kept_own,
-                    kept_files,
-                    warm: super::swap::warm_enabled(),
-                    warm_reloads: 0,
-                    kept_lowering: sess.kept_lowering.take(),
-                    dev_program: sess.dev_program.take().zip(sess.debug_kept.take()),
-                    c: sess.has_c,
-                    ahead: Default::default(),
-                    closures: sess.closures.take().unwrap_or_default(),
-                };
-                super::swap::serve_reloads(channel, opts.clone(), session, state, &args.build)
+                sess.kept = kept;
+                let own = loaded
+                    .is_ok()
+                    .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
+                let built = behind.is_none().then_some((&mut sess, own));
+                let state = super::swap::Carried::of_start(behind.as_ref(), built);
+                let hands = takes && !args.control;
+                super::swap::serve_reloads(
+                    channel,
+                    opts.clone(),
+                    session,
+                    state,
+                    behind,
+                    (&args.build, hands),
+                )
             }
             Ok(None) => {}
             Err(e) => {
@@ -168,10 +191,63 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     std::process::exit(code)
 }
 
+/// Loads the version the supervisor has for this process into `session`; `None`: this process builds the
+/// program itself, and `-v` says why.
+fn run_handed(
+    socket: &std::ffi::OsStr,
+    opts: &BuildOptions,
+    verbose: bool,
+    session: &mut DevSession,
+) -> Option<(JitProgram, Behind)> {
+    let start = Instant::now();
+    let mut run = || {
+        let version = handed::take(socket)?;
+        // Its constants are those of the headers as they were: the libraries are of the same ones.
+        super::native::load_c_libraries_if(opts, &version.c_libs, || version.holds())?;
+        let taken = start.elapsed();
+        let loaded = super::calls_out::load(session, &version.program, &mut vec![])?;
+        if verbose {
+            crate::style::line(format_args!(
+                "velt dev: runs the version handed over: read in {} ms, compiled in {} ms",
+                taken.as_millis(),
+                (start.elapsed() - taken).as_millis()
+            ));
+        }
+        Ok((loaded, Behind::of(version)))
+    };
+    let ran: Result<_, String> = run();
+    if let (Err(why), true) = (&ran, verbose) {
+        crate::style::line(format_args!(
+            "velt dev: the version handed over is built here: {why}"
+        ));
+    }
+    ran.ok()
+}
+
 /// The host ends without having run the program: what it said is written first.
 fn left(code: u8) -> ExitCode {
     crate::style::flush();
     ExitCode::from(code)
+}
+
+/// Where `input` is, for a process that may go to another directory: what the system opens for it here. (A `..`
+/// after a link leads elsewhere than its text says, and on Windows `C:main.velt` is no path from this directory
+/// alone, so it is the system's to say.)
+pub(super) fn place(input: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let place = std::path::absolute(input);
+    place.map_err(|e| format!("cannot tell where `{}` is: {e}", input.display()))
+}
+
+/// `build` with an input that is found from any directory: the program may change this process's, and each save
+/// is built here. It is still named as it was given.
+fn at_its_place(build: &crate::cli::BuildArgs) -> Result<crate::cli::BuildArgs, String> {
+    let mut build = build.clone();
+    if let Some(input) = &mut build.input {
+        let cwd = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+        velt_common::shown::as_given(input, &cwd);
+        *input = place(input)?;
+    }
+    Ok(build)
 }
 
 /// The program's arguments (`argv()`: the source file, then what follows it on the command

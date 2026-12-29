@@ -172,7 +172,7 @@ describe("revoking a token", () => {
 describe("the registry's lock", () => {
   it("makes an administrator's change wait for whoever has it", async () => {
     const root = join(tempDir(), "registry");
-    const change = async (what: string): Promise<void, Error> => {
+    const change = async (what: string): Promise<void> => {
       switch (what) {
         case "add":
           await addUser(root, "alice");
@@ -193,7 +193,7 @@ describe("the registry's lock", () => {
       }
       const held = await lockRegistry(root);
       let done = shared(new Atomic(false));
-      const changing = (async (): Promise<void, Error> => {
+      const changing = (async (): Promise<void> => {
         await change(what);
         done.store(true);
       })();

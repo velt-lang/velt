@@ -1,0 +1,58 @@
+// check: no leaks
+// A getter and a setter of an object seen as another type throw: a `catch` of the function takes it,
+// or one of who called it, in a program with a `Proxy`. Prints what Node prints.
+class Gauge {
+  level = 1;
+  get value(): number {
+    if (this.level > 2) {
+      throw new RangeError(`level ${this.level}`);
+    }
+    return this.level;
+  }
+  set value(v: number) {
+    if (v < 0) {
+      throw new TypeError(`below: ${v}`);
+    }
+    this.level = v;
+  }
+}
+interface Seen {
+  value: number;
+  level?: number;
+}
+
+const made: any = new Proxy({ q: 1 }, {});
+console.log(made.q);
+
+function read(s: Seen): number {
+  return s.value;
+}
+
+function write(s: Seen, v: number): void {
+  s.value = v;
+}
+
+const g = new Gauge();
+const a: any = g;
+const seen = a as Seen;
+console.log(read(seen));
+write(seen, 3);
+console.log(g.level);
+try {
+  console.log(read(seen));
+} catch (e) {
+  console.log("read:", String(e));
+}
+try {
+  write(seen, -1);
+} catch (e) {
+  console.log("written:", String(e));
+}
+try {
+  console.log(seen.value);
+} catch (e) {
+  console.log("here:", String(e));
+} finally {
+  seen.value = 2;
+}
+console.log(read(seen), g.value);

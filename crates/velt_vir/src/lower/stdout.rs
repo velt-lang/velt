@@ -87,7 +87,7 @@ impl super::Cx<'_> {
     /// a `read` callback calls the hook.
     pub(super) fn seed_calls_out(&mut self) {
         for h in velt_common::std_hooks::prebuilt::calls_out() {
-            if let Some(d) = self.std_hook_live(&h.qualified()) {
+            if let Some(d) = self.std_hook_live(h.qualified()) {
                 self.func_in_mode(super::Work::Fn(d, vec![]), super::LkMode::Plain);
             }
         }

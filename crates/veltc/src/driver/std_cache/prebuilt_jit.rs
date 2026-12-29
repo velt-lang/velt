@@ -134,6 +134,53 @@ fn taken() -> std::sync::MutexGuard<'static, Taken> {
     TAKEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A hook library a version was checked with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookLibrary {
+    /// Its key, in hexadecimal.
+    pub key: String,
+    pub file: PathBuf,
+    /// The entry points taken from it.
+    pub symbols: Vec<String>,
+    /// The std files it was compiled from, as build-stamp entries ([`library_entries`]).
+    pub entries: Vec<String>,
+}
+
+/// The library of the last check that found one, and the one this process keeps to ([`pin`]).
+static FOUND: std::sync::Mutex<Option<HookLibrary>> = std::sync::Mutex::new(None);
+static PINNED: std::sync::Mutex<Option<HookLibrary>> = std::sync::Mutex::new(None);
+
+fn locked(
+    of: &'static std::sync::Mutex<Option<HookLibrary>>,
+) -> std::sync::MutexGuard<'static, Option<HookLibrary>> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The library the last check took std's modules from; `None`: it compiled them in.
+pub(crate) fn library_checked() -> Option<HookLibrary> {
+    let checked = taken().checked;
+    locked(&FOUND).clone().filter(|_| checked)
+}
+
+/// This process runs a version that another one checked with `library`, or with std's modules compiled
+/// in (`None`): it opens that very library, and its own checks take no other, or this version would
+/// not be what its sources give.
+pub(crate) fn pin(library: Option<HookLibrary>) -> Result<(), String> {
+    let Some(library) = library else {
+        taken().declined = true;
+        return Ok(());
+    };
+    if let Some(changed) = library_file_changed(&library.entries) {
+        return Err(format!("{} changed", changed.display()));
+    }
+    velt_codegen_cl::load_hook_library(&library.file, &library.symbols)?;
+    *entries() = library.entries.clone();
+    *locked(&PINNED) = Some(library);
+    let mut taken = taken();
+    (taken.checked, taken.running) = (true, true);
+    Ok(())
+}
+
 /// The version of the last check runs now.
 pub(crate) fn runs() {
     let mut taken = taken();
@@ -233,6 +280,12 @@ impl Finder {
         }
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
+        let pinned = locked(&PINNED).clone().filter(|p| p.key == key.hex());
+        if let Some(pinned) = pinned {
+            velt_codegen_cl::load_hook_library(&pinned.file, &pinned.symbols)?;
+            self.takes(pinned);
+            return Ok(found);
+        }
         let link = || Link {
             target: self.target.clone(),
             cache,
@@ -279,9 +332,20 @@ impl Finder {
             .collect();
         files.sort_unstable();
         files.dedup();
-        *entries() = files;
-        taken().checked = true;
+        self.takes(HookLibrary {
+            key: key.hex(),
+            file: library,
+            symbols,
+            entries: files,
+        });
         Ok(found)
+    }
+
+    /// This check has std's modules in `library`.
+    fn takes(&self, library: HookLibrary) {
+        *entries() = library.entries.clone();
+        *locked(&FOUND) = Some(library);
+        taken().checked = true;
     }
 
     /// The objects of the modules that qualify (module docs), and their library's key.

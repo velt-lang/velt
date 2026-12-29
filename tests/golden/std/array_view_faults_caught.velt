@@ -1,0 +1,108 @@
+// What the array of an `any` can't give its typed view, or a frozen one can't take, is caught by the
+// function that asks for it, in a program without a proxy. (Out of a function called there it ends the
+// program: array_view_element_uncaught, array_view_frozen_uncaught.)
+function some(v: any): any {
+  return v;
+}
+
+function direct(): string {
+  const xs = some([1, "x"]) as number[];
+  try {
+    const n = xs[1]!;
+    return `got ${n}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function plainCatch(): string {
+  const xs = some([1, "x"]) as number[];
+  try {
+    const n = xs[1]!;
+    return `got ${n}`;
+  } catch {
+    return "caught";
+  }
+}
+
+function loop(): string {
+  const xs = some([1, "x"]) as number[];
+  try {
+    let n = 0;
+    for (const x of xs) {
+      n += x;
+    }
+    return `got ${n}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function inside(): string {
+  try {
+    const xs = some([1, "x"]) as number[];
+    const n = xs[1]!;
+    return `got ${n}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function bools(): string {
+  const xs = some([1, 0]) as bool[];
+  try {
+    const n = xs[1]!;
+    return `got ${n}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function grid(): string {
+  const xs = some([5, [1]]) as u32[][];
+  try {
+    const n = xs[0]![0]!;
+    return `got ${n}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function frozen(): string {
+  const xs = some(Object.freeze([1, 2])) as number[];
+  try {
+    xs[0] = 3;
+    return "set";
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function pushed(): string {
+  const xs = some(Object.freeze([1, 2])) as number[];
+  try {
+    xs.push(3);
+    return "pushed";
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+function popped(): string {
+  const xs = some([1, "x"]) as number[];
+  try {
+    return `got ${xs.pop()}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+
+console.log("direct", direct());
+console.log("plain catch", plainCatch());
+console.log("loop", loop());
+console.log("cast inside", inside());
+console.log("bools", bools());
+console.log("grid", grid());
+console.log("frozen", frozen());
+console.log("pushed", pushed());
+console.log("popped", popped());

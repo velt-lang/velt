@@ -1,0 +1,20 @@
+set=ok; get=vx; in=true; delete=true; after=undefined
+set=ok; get=vSymbol(s); in=true; delete=true; after=undefined
+set!RangeError set a; get!RangeError get a; in!RangeError has a; delete!RangeError delete a; after!RangeError get a
+set!RangeError set Symbol(s); get!RangeError get Symbol(s); in!RangeError has Symbol(s); delete!RangeError delete Symbol(s); after!RangeError get Symbol(s)
+set!TypeError 'set' on proxy: trap returned falsish for property 'no'; get!RangeError get no; in!RangeError has no; delete!RangeError delete no; after!RangeError get no
+first second
+b undefined
+value undefined undefined d
+5 fourth undefined
+one:n1 changedn1 gone
+true has
+TypeError 'set' on proxy: trap returned falsish for property 'bad' setbad
+in:a 0
+1,none,2,2
+get a
+text undefined by getter
+by getter by toString
+late undefined by await
+1 undefined by closure
+true true 1

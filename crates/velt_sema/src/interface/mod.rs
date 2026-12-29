@@ -66,14 +66,48 @@ impl Change {
         let Change::Fn(name) = self else {
             return false;
         };
-        name.find("::{closure#")
-            .is_some_and(|at| fns.iter().any(|f| is_named(&name[..at], f)))
+        let outer = outer(name);
+        outer != name && fns.iter().any(|f| is_named(outer, f))
     }
 
     /// Is it the interface of one of `fns` or of a closure of one?
     pub fn is_in(&self, fns: &[&str]) -> bool {
         let own = |name: &str| fns.iter().any(|f| is_named(name, f));
         self.is_in_closure_of(fns) || matches!(self, Change::Fn(name) if own(name))
+    }
+}
+
+const CLOSURE: &str = "::{closure#";
+/// What is left of a closure that is gone: a definition that nothing refers to
+/// (`body/recheck.rs`).
+const TAKEN_OUT: &str = "::{taken out";
+
+/// The name of closure `name`, definition `d`, once it is gone: one of the function it was in, and no other
+/// definition's.
+pub(crate) fn taken_out(name: &str, d: DefId) -> String {
+    format!("{}{TAKEN_OUT}#{}}}", outer(name), d.0)
+}
+
+/// The function that `name` is in, if it is a closure's or what is left of one; else `name`.
+fn outer(name: &str) -> &str {
+    let closure = || name.find(CLOSURE).map(|at| &name[..at]);
+    left_of(name).or_else(closure).unwrap_or(name)
+}
+
+/// The function whose closure `name` is left of, with its number or without ([`compared`]). Its end alone says so:
+/// a module's path may have any text.
+fn left_of(name: &str) -> Option<&str> {
+    let (function, number) = name.strip_suffix('}')?.rsplit_once(TAKEN_OUT)?;
+    let is_number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    (number.is_empty() || number.strip_prefix('#').is_some_and(is_number)).then_some(function)
+}
+
+/// `name` as two checks have it. Nothing refers to what is left of a closure, so it says nothing of the program
+/// which one of a function's it is; and its number depends on all definitions made before it.
+fn compared(name: &str) -> String {
+    match left_of(name) {
+        Some(function) => format!("{function}{TAKEN_OUT}}}"),
+        None => name.to_string(),
     }
 }
 
@@ -87,6 +121,11 @@ fn is_named(name: &str, f: &str) -> bool {
 impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            // A copy for some calls that came or went (`crate::call_copies`).
+            Change::Fn(name) if name.contains(crate::call_copies::COPY) => {
+                let of = name.split('#').next().unwrap_or(name);
+                write!(f, "which members of a union the calls of {of} pass")
+            }
             Change::Fn(name) => write!(f, "{name}"),
             Change::Fact(what) => write!(f, "the program's {what}"),
         }
@@ -106,7 +145,7 @@ impl Summary {
                 unchecked.insert(f.name.clone());
             } else {
                 let hash = h.function(id, f);
-                fns.entry(f.name.clone()).or_default().push(hash);
+                fns.entry(compared(&f.name)).or_default().push(hash);
             }
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
@@ -127,13 +166,9 @@ impl Summary {
             .map(|(a, _)| Change::Fact(a.0))
             .collect();
         // A closure of an unchecked function has no definition in that version.
-        let outer = |name: &str| -> String {
-            let at = name.find("::{closure#").unwrap_or(name.len());
-            name[..at].to_string()
-        };
         let reached = |name: &String| {
             let outer = outer(name);
-            self.unchecked.contains(&outer) || newer.unchecked.contains(&outer)
+            self.unchecked.contains(outer) || newer.unchecked.contains(outer)
         };
         // Std functions are named by their module's path, `std/…::name`.
         let loaded = |name: &String| name.starts_with("std/");

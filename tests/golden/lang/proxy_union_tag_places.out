@@ -1,0 +1,15 @@
+other file: off 1 | RangeError: no kind
+other file, key: on 1 | RangeError: no kind
+closures: off off 1 | RangeError: no kind
+number: two 2 | RangeError: no kind
+boolean: no 3 | RangeError: no kind
+two tags: on 2 | RangeError: no kind
+two tags, both: off | RangeError: no kind
+raw object: off 4 | RangeError: no kind
+off 5 on 6
+list: off 7 on 8 | RangeError: no kind
+field: off 7 | RangeError: no kind
+on 9 off 9 on 9
+off
+no kind
+class: 2 not on | RangeError: no kind

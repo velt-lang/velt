@@ -7,7 +7,7 @@ async function work(): Promise<i64> {
 }
 
 async function main() {
-  const n = await taskScope<i64, never>(async (scope: TaskScope<never>): Promise<i64> => {
+  const n = await taskScope<i64>(async (scope: TaskScope): Promise<i64> => {
     scope.spawn(work());
     return 1;
   });

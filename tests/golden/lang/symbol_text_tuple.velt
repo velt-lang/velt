@@ -1,0 +1,13 @@
+// A tuple with a symbol in it, made a text of: JavaScript's `TypeError`, which a `catch` takes.
+const pair: [number, symbol] = [1, Symbol("s")];
+
+function text(p: [number, symbol]): string {
+  return "" + p;
+}
+
+try {
+  console.log(text(pair));
+} catch (e) {
+  console.log(e instanceof TypeError, e.message);
+}
+console.log(String(pair));

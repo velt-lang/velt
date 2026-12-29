@@ -1,0 +1,29 @@
+// check: no leaks
+// A proxied array held as `any`, converted to an array and read in a function: nothing else in the
+// program reads a proxy, and what the trap throws reaches the caller's `catch`, also through a
+// function value.
+const p: any = new Proxy([3, 1, 2], {
+  get(t: number[], key: string | symbol): any {
+    if (key === "2") {
+      throw new RangeError("trap");
+    }
+    return Reflect.get(t, key);
+  },
+});
+
+function third(q: any[]): any {
+  return q[2];
+}
+
+function joined(q: any[]): string {
+  return q.join("-");
+}
+
+const fs: ((q: any[]) => any)[] = [third, joined];
+for (const f of fs) {
+  try {
+    console.log(f(p));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}

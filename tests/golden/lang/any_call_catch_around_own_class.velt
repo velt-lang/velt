@@ -1,0 +1,46 @@
+// A `catch` takes what a function called through `any` throws (#5629). The `catch` is around
+// a call of a function that throws a class of its own too.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+interface Failure {
+  reason(): string;
+}
+
+class Large implements Failure {
+  reason(): string {
+    return "large";
+  }
+}
+
+function via(x: number): number throws Failure {
+  if (x > 10) {
+    const f: Failure = new Large();
+    throw f as any;
+  }
+  return table.check(x) as number;
+}
+
+try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(via(1));
+  via(11);
+} catch (e: any) {
+  console.log("caught", e.reason());
+}
+try {
+  via(-1);
+  console.log("not reached");
+} catch (e) {
+  console.log("caught", e.message);
+}

@@ -1,0 +1,32 @@
+// A type assertion that fails in a function given to one of std's: a `TypeError` that leaves the call
+// of it, in a program with no `any` and no other error (#7066).
+type Row = { kind: "n"; n: number } | { kind: "s"; s: string } | { kind: "none" };
+type Named = { kind: "s"; s: string } | { kind: "none" };
+
+const rows: Row[] = [
+  { kind: "s", s: "a" },
+  { kind: "n", n: 2 },
+];
+
+function named(r: Row): string {
+  const x = r as Named;
+  return x.kind === "s" ? x.s : "-";
+}
+
+try {
+  console.log(rows.map((r) => named(r)).join());
+} catch (e) {
+  console.log("map", e instanceof TypeError);
+}
+try {
+  rows.forEach((r) => console.log(named(r)));
+} catch (e) {
+  console.log("forEach", e instanceof TypeError);
+}
+const sorted = rows.slice();
+try {
+  sorted.sort((a, b) => (named(a) < named(b) ? -1 : 1));
+} catch (e) {
+  console.log("sort", e instanceof TypeError);
+}
+console.log(rows.length);

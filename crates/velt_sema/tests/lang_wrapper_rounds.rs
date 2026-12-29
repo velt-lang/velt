@@ -52,6 +52,13 @@ fn rounds(src: &str) -> usize {
 #[test]
 fn a_set_made_where_it_is_stored_takes_no_further_check() {
     let alone = rounds(WRAPPER);
-    assert_eq!(rounds(&format!("{LISTENERS}{WRAPPER}")), alone);
-    assert_eq!(rounds(&format!("{WRAPPER}{LISTENERS}")), alone);
+    // Fewer are none: the wrapper alone is checked again for code it is found to use at the end, which
+    // the listeners use too, at a place where it is known at once.
+    for both in [
+        format!("{LISTENERS}{WRAPPER}"),
+        format!("{WRAPPER}{LISTENERS}"),
+    ] {
+        let took = rounds(&both);
+        assert!(took <= alone, "{took} checks, {alone} alone:\n{both}");
+    }
 }

@@ -1,0 +1,50 @@
+// A type parameter that only names errors and must extend a class is that class, of a function as of a
+// type, and one is one through a namespace too (#7066).
+import * as kit from "./_error_argument_kit";
+
+class IoErr extends Error {
+  code = 5;
+}
+class DiskErr extends IoErr {}
+
+type H<E> = (a: number) => Promise<number, E>;
+type N<E> = { k: kit.Handler<E>; s: kit.Source<E> };
+
+async function run<E extends IoErr>(p: Promise<number, E>): Promise<number, E> {
+  return await p;
+}
+
+async function via<E extends IoErr>(h: H<E>): Promise<number, E> {
+  return await h(1);
+}
+
+class Runner<E extends IoErr> {
+  constructor(public h: H<E>) {}
+  async run<F extends DiskErr>(p: Promise<number, F>): Promise<number, E | F> {
+    return (await p) + (await this.h(1));
+  }
+}
+
+async function read<E>(h: kit.Handler<E>, s: kit.Source<E>): Promise<number> {
+  return (await h(2)) + (await s.next());
+}
+
+// An error of a type that takes any, given what isn't one.
+const text: H<string> = async (a) => a * 10;
+
+async function main() {
+  const h: H<IoErr> = async (a) => a + 1;
+  console.log(await run(Promise.resolve(2)), await run<IoErr>(h(1)), await via(h), await via<IoErr>(h));
+  console.log(await new Runner(h).run(Promise.resolve(7)), await new Runner<DiskErr>(h).run(h(3)));
+  const n: N<IoErr> = { k: async (a) => a + 1, s: { next: async () => 4 } };
+  console.log(await n.k(1), await read(n.k, n.s), await text(1));
+  try {
+    await via(async (a): Promise<number, DiskErr> => {
+      throw new DiskErr("disk " + a);
+    });
+  } catch (e) {
+    console.log(e instanceof DiskErr, e instanceof IoErr ? e.code : 0, (e as Error).message);
+  }
+}
+
+main();

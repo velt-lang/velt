@@ -1,0 +1,168 @@
+// Small private methods inlined into a loop, the first of which may throw: the way without an error goes
+// on without a test, and the one with it reaches the `catch`, here and in a caller (bench/small_methods.velt).
+struct Vec3 {
+  x: f64;
+  y: f64;
+  z: f64;
+}
+
+struct Turn {
+  x: f64;
+  y: f64;
+  z: f64;
+  w: f64;
+
+  normalized(): Turn {
+    const n = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
+    if (!(n > 0.0)) {
+      return { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    }
+    const k = 1.0 / n;
+    return { x: this.x * k, y: this.y * k, z: this.z * k, w: this.w * k };
+  }
+}
+
+struct Handle {
+  readonly index: i32;
+  readonly stamp: i64;
+}
+
+const PLACE: i64 = 12;
+const MOVED: i32 = 2;
+
+class World {
+  #place: f32[] = [];
+  #state: i32[] = [];
+  #stamp: i64[] = [];
+  #moved: i32[] = [];
+
+  add(): Handle {
+    const s = this.#state.length as i32;
+    const stamp = (s as i64) + 1;
+    this.#state.push(1);
+    this.#stamp.push(stamp);
+    for (let i: i64 = 0; i < PLACE; i++) {
+      this.#place.push(0.0 as f32);
+    }
+    return { index: s, stamp };
+  }
+
+  has(object: Handle): boolean {
+    const i = object.index as i64;
+    return i >= 0 &&
+      i < (this.#stamp.length as i64) &&
+      this.#stamp[i] === object.stamp &&
+      object.stamp !== 0;
+  }
+
+  setPlace(object: Handle, position: Vec3, turn: Turn, size: Vec3 | null = null): void {
+    const s = this.#slot(object);
+    this.#put(s, position);
+    this.#turn(s, turn);
+    if (size !== null) {
+      this.#size(s, size);
+    }
+    this.#move(s);
+  }
+
+  /** The numbers of what moved since the last picture, added up. */
+  settle(): f64 {
+    let sum: f64 = 0.0;
+    for (const s of this.#moved) {
+      const k = (s as i64) * PLACE;
+      sum += (this.#place[k] as f64) + (this.#place[k + 1] as f64) + (this.#place[k + 7] as f64);
+      this.#state[s] = this.#state[s] & ~MOVED;
+    }
+    this.#moved.length = 0;
+    return sum;
+  }
+
+  #slot(object: Handle): i32 {
+    if (!this.has(object)) {
+      throw new Error("this object is not in this world");
+    }
+    return object.index;
+  }
+
+  #put(s: i32, v: Vec3): void {
+    const [k, p] = [(s as i64) * PLACE, this.#place];
+    p[k] = v.x as f32;
+    p[k + 1] = v.y as f32;
+    p[k + 2] = v.z as f32;
+  }
+
+  #turn(s: i32, to: Turn): void {
+    const [k, p, q] = [(s as i64) * PLACE + 4, this.#place, to.normalized()];
+    p[k] = q.x as f32;
+    p[k + 1] = q.y as f32;
+    p[k + 2] = q.z as f32;
+    p[k + 3] = q.w as f32;
+  }
+
+  #size(s: i32, v: Vec3): void {
+    const [k, p] = [(s as i64) * PLACE + 8, this.#place];
+    p[k] = v.x as f32;
+    p[k + 1] = v.y as f32;
+    p[k + 2] = v.z as f32;
+  }
+
+  #move(s: i32): void {
+    const state = this.#state[s];
+    if ((state & MOVED) === 0) {
+      this.#state[s] = state | MOVED;
+      this.#moved.push(s);
+    }
+  }
+}
+
+const OBJECTS: i64 = 100;
+
+function main() {
+  const world = new World();
+  const objects: Handle[] = [];
+  for (let i: i64 = 0; i < OBJECTS; i++) {
+    objects.push(world.add());
+  }
+  const move = (time: f64) => {
+    const turn: Turn = { x: 0.3 * time, y: 1.0, z: 0.0, w: 2.0 };
+    for (let i: i64 = 0; i < OBJECTS; i++) {
+      const at: Vec3 = {
+        x: ((i % 100) as f64 - 50.0) * 1.5,
+        y: time,
+        z: ((i / 100) as f64) * -1.5,
+      };
+      world.setPlace(objects[i], at, turn);
+    }
+  };
+  let sum: f64 = 0.0;
+  for (let round = 0; round < 5; round++) {
+    move((round as f64) * 0.016);
+    sum += world.settle();
+  }
+  console.log(sum.toFixed(3));
+  // One in four is of no world, found in the loop itself and by a caller of it.
+  const turn: Turn = { x: 0.0, y: 1.0, z: 0.0, w: 2.0 };
+  let [moved, refused] = [0, 0];
+  for (let i: i64 = 0; i < OBJECTS; i++) {
+    const at: Vec3 = { x: i as f64, y: 0.0, z: 0.0 };
+    const object: Handle = i % 4 === 3 ? { index: i as i32, stamp: 0 } : objects[i];
+    try {
+      world.setPlace(object, at, turn);
+      moved++;
+    } catch (e) {
+      refused += e.message.length;
+    }
+  }
+  console.log(moved, refused, world.settle().toFixed(3));
+  try {
+    for (let i: i64 = 0; i < OBJECTS; i++) {
+      world.setPlace(
+        i < 7 ? objects[i] : { index: 200, stamp: 1 },
+        { x: 1.0, y: 0.0, z: 0.0 },
+        turn,
+      );
+    }
+  } catch (e) {
+    console.log(e.message, world.settle().toFixed(3));
+  }
+}

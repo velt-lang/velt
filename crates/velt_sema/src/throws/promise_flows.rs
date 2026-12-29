@@ -12,7 +12,7 @@ impl FnCx<'_, '_> {
         if h.ty == exp || self.cx.scopes[self.module].is_std {
             return;
         }
-        let any = self.cx.any_type();
+        let any = self.cx.any_error();
         let promise = match (self.cx.ty.kind(h.ty), self.cx.ty.kind(exp)) {
             (&TyKind::Promise(v, e), &TyKind::Promise(w, f)) => {
                 v == w && e != f && any == Some(e) && !self.cx.is_err_var(f)

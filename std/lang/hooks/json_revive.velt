@@ -10,14 +10,11 @@ import { callOn } from "velt/lang/this_fn";
 import { JsonError } from "velt/prelude/json/json_error";
 
 /** How the walk calls the reviver: with the object holding the member, its key and its value. */
-type ReviverCall<E> = (holder: any, key: string, value: any) => any throws E;
+type ReviverCall = (holder: any, key: string, value: any) => any;
 
 /** `JSON.parse(text, reviver)`: `undefined` where the reviver gives that for the value itself. */
 @lent("reviver")
-export function jsonParseRevived<E>(
-  text: string,
-  reviver: (key: string, value: any) => any throws E,
-): any throws JsonError | RangeError | E {
+export function jsonParseRevived(text: string, reviver: (key: string, value: any) => any): any {
   return parseRevived(text, (_holder: any, key: string, value: any): any => reviver(key, value));
 }
 
@@ -36,10 +33,7 @@ export function jsonParseRevivedThis(
 }
 
 @lent("call")
-function parseRevived<E>(
-  text: string,
-  call: ReviverCall<E>,
-): any throws JsonError | RangeError | E {
+function parseRevived(text: string, call: ReviverCall): any {
   const holder: Record<string, any> = {};
   holder[""] = parseJsonTop<any>(text, jsonFlags(null, 0), jsonMaxDepth(null));
   return revived(holder, "", holder[""], call, 0);
@@ -47,13 +41,7 @@ function parseRevived<E>(
 
 /** The new value of the member `key` of `holder`, `value`: its own members' first, then its. */
 @lent("call")
-function revived<E>(
-  holder: any,
-  key: string,
-  value: any,
-  call: ReviverCall<E>,
-  depth: i64,
-): any throws RangeError | E {
+function revived(holder: any, key: string, value: any, call: ReviverCall, depth: i64): any {
   if (jsonCallbackDeep(depth)) {
     throw jsonCallbackTooDeep();
   }

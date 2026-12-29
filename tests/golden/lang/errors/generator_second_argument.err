@@ -1,0 +1,4 @@
+generator_second_argument.velt:12:34: warning: no type names its errors any more: the type of the errors written as a type argument here is left out, and in 3 other places of this file
+write `Generator<number>`: every error is an `Error`
+generator_second_argument.velt:16:34: error: the type of a generator's return value isn't kept yet
+write `Generator<number>`, and deliver a final value some other way

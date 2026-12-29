@@ -170,10 +170,15 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
-        let glue = match self.keeps_members && self.builds_integers(ty) {
-            _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
-            true => Glue::AnyUnboxTryKept,
-            false => Glue::AnyUnboxTry,
+        let taken = self.cast_error_taken();
+        // Of a type that builds no integer there is one glue, whether or not a write keeps its
+        // members' numbers: each made for both was 420 pairs of 1.6 kB in a page of components.
+        let keeps = self.keeps_members && self.builds_integers(ty);
+        let glue = match (keeps, self.cast_fail.written || !taken) {
+            (true, true) => Glue::AnyUnboxTryWritten,
+            (true, false) => Glue::AnyUnboxTryKept,
+            (false, true) => Glue::AnyUnboxTryLazy,
+            (false, false) => Glue::AnyUnboxTry,
         };
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
@@ -205,8 +210,30 @@ impl FnLower<'_, '_> {
     /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
     pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
         let any = self.cx.any_ty();
-        self.cast_fail.msg = Some(self.deref_param(args[4], any));
+        let msg = self.deref_param(args[4], any);
+        self.cast_fail.msg = Some(msg.clone());
+        let runs = self.cx.conversions_run_code();
+        let Some(e) = self.cx.hir.types().one_error.filter(|_| runs) else {
+            return self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        };
+        // What the program's code throws meanwhile (a proxy's trap, an accessor) goes back in the
+        // message's place: std's `anyThrownError` throws it as it is.
+        let vt = self.cx.ty(e);
+        let slot = self.new_local(vt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot,
+            ty: e,
+        });
         self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        self.scopes.pop();
+        self.switch_to(handler);
+        self.any_into(Operand::Copy(Place::local(slot)), e, any, &msg);
+        self.terminate(Terminator::Return(Operand::Const(
+            vir::Const::Bool(false),
+            Ty::Bool,
+        )));
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and

@@ -39,7 +39,7 @@ export function thrown(f: () => void): string {
 }
 
 /** The message `f` fails with, or "". */
-export async function fails<T>(f: () => Promise<T, Error> throws Error): Promise<string, never> {
+export async function fails<T>(f: () => Promise<T> throws Error): Promise<string> {
   try {
     await f();
     return "";

@@ -171,6 +171,32 @@ fn a_module_slot_is_live() {
     );
 }
 
+/// No live code makes an `Error`, so the header of an uncaught one is a stub, and a type says all the
+/// same that a call may throw: of one class, of a union, or unknown. Lowering asks nothing of the stub.
+/// (A build has this where the executor is linked as an object: crates/veltc/tests/no_error_made.rs.)
+#[test]
+fn an_error_nothing_makes_needs_no_header() {
+    let throws = |e: &str| {
+        format!(
+            "class A extends Error {{}}\nclass B extends Error {{}}\nfunction f(n: number): number throws {e} {{ \
+             return n; }}\nfunction g(n: number): number {{ if (n > 5) {{ throw new A(\"a\"); }} return f(n); }}\n"
+        )
+    };
+    let sync = "function main() { console.log(g(1)); }\n";
+    let turns = "async function main(): Promise<void> { await sleep(1); console.log(g(1)); }\n";
+    let task = "const t = spawn(async (): Promise<number> => g(1));\nconsole.log(await t);\n";
+    for main in [sync, turns, task] {
+        for e in ["Error", "A | B", "unknown"] {
+            let mut p = std_src::check_src(&format!("{}{main}", throws(e)));
+            let header = (p.defs.iter())
+                .position(|d| matches!(d, hir::Def::Fn(f) if f.name == "std/lang/hooks/error::uncaughtHeader"))
+                .expect("the header");
+            p.unchecked.insert(hir::DefId(header as u32));
+            lower_ok(&p);
+        }
+    }
+}
+
 /// The check catches what it is for: without one definition it stops, naming it.
 #[test]
 #[should_panic(expected = "built by lowering but not live")]

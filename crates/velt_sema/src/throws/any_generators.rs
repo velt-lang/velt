@@ -21,7 +21,7 @@ impl Ctx<'_> {
     /// for a promise ([`Self::seed_any_promise`]). `cast`: the type of the assertion that converts
     /// it, whose own sites take them.
     pub(crate) fn seed_any_generators(&mut self, to: TyId, gens: &[TyId], cast: Option<Span>) {
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         self.fn_sites.any_promises = true;
@@ -90,7 +90,7 @@ impl Ctx<'_> {
         d == e
             && self.any_generator_casts
             && self.is_generator_class(d)
-            && ys.get(1).copied() == self.any_type()
+            && ys.get(1).copied() == self.any_error()
             && (xs.iter().zip(&ys).enumerate()).all(|(i, (x, y))| i == 1 || self.one_type(*x, *y))
     }
 

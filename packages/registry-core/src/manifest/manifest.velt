@@ -8,6 +8,7 @@ import { HostConfig } from "./host_config";
 import { LintConfig } from "./lint_config";
 import { NativeConfig } from "./native_config";
 import { Variant } from "./variant";
+import { WorkersConfig } from "./workers";
 
 /** A JSON string, as `serde_json` writes one. */
 function quote(s: string): string {
@@ -145,9 +146,13 @@ export class Manifest {
   nativeThreads: Map<string, i32> = new Map();
   tsCompat: string[] = [];
   lint: LintConfig | null = null;
-  /** `build` was given; `cpu` is its one field. */
+  /** `build` was given; its fields are `cpu` and `wasm`. */
   build: bool = false;
   cpu: string | null = null;
+  /** `build.wasm` was given, and its `threads`. */
+  wasm: bool = false;
+  wasmThreads: bool | null = null;
+  workers: WorkersConfig | null = null;
 
   /** The JSON of `velt manifest --json`. */
   toJson(): string {
@@ -255,7 +260,27 @@ export class Manifest {
     }
     if (this.build) {
       const cpu = this.cpu;
-      out.push(cpu != null ? `"build":{"cpu":${quote(cpu)}}` : `"build":{}`);
+      const fields: string[] = [];
+      if (cpu != null) {
+        fields.push(`"cpu":${quote(cpu)}`);
+      }
+      if (this.wasm) {
+        const threads = this.wasmThreads;
+        fields.push(threads != null ? `"wasm":{"threads":${threads}}` : `"wasm":{}`);
+      }
+      out.push(`"build":{${fields.join(",")}}`);
+    }
+    const workers = this.workers;
+    if (workers != null) {
+      const lists: [string, string[]][] = [
+        ["process", workers.process],
+        ["perWorker", workers.perWorker],
+        ["checked", workers.checked],
+      ];
+      const fields = lists
+        .filter(([_, items]): bool => items.length > 0)
+        .map(([key, items]): string => `${quote(key)}:${strings(items)}`);
+      out.push(`"workers":{${fields.join(",")}}`);
     }
     return `{${out.join(",")}}`;
   }

@@ -703,7 +703,7 @@ pub(in crate::driver) fn link(
         return Ok(());
     }
     if let Some(missing) = (prebuilt::calls_out())
-        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .map(|h| velt_vir::mangle::mangle(h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
         })
@@ -776,8 +776,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{
-    decline as decline_library, library_entries, library_file_changed, library_files, link_library,
-    runs as library_runs, say_link, waits as library_waits, SAY,
+    decline as decline_library, library_checked, library_entries, library_file_changed,
+    library_files, link_library, pin as pin_library, runs as library_runs, say_link,
+    waits as library_waits, HookLibrary, SAY,
 };
 
 #[path = "prebuilt_defines.rs"]
