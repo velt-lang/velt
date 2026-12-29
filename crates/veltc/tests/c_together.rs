@@ -337,6 +337,94 @@ fn libraries_that_need_each_other_are_an_error() {
     );
 }
 
+/// The package `scene` in `dir` with C libraries of `sources` alone (name, what else its entry has, its
+/// source), of which the program runs `call` of the first.
+fn c_project(dir: &Path, libraries: &[(&str, &str, &str)], call: &str) -> PathBuf {
+    let (scene, user) = (dir.join("scene"), dir.join("app"));
+    app(&user, "\"scene\"", "{ path: \"../scene\" }");
+    let mut entries = String::new();
+    for (name, more, source) in libraries {
+        entries.push_str(&format!(
+            "{name}: {{ sources: [\"native/{name}.c\"], unchecked: true{more} }}, "
+        ));
+        write(scene.join(format!("native/{name}.c")), source);
+    }
+    write(
+        scene.join("package.velt"),
+        &format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"scene\", version: \"0.1.0\", native: {{ c: {{ {entries}}} }} }};\n"),
+    );
+    let first = libraries[0].0;
+    write(
+        scene.join("src/lib.velt"),
+        &format!("declare c(\"{first}\") function {call}(): i32;\n\nexport function run(): i32 {{\n  // SAFETY: it takes nothing.\n  return unsafe {{ {call}() }};\n}}\n"),
+    );
+    user
+}
+
+/// A `strdup` of its own, as vendored sources bring one: every copy is "B".
+fn stand_in(more: &str) -> String {
+    format!("#include <stdlib.h>\n#include <string.h>\n\nchar *strdup(const char *s) {{\n  char *p = malloc(8);\n  strcpy(p, s ? \"B\" : \"\");\n  return p;\n}}\n{more}")
+}
+
+const USES_STRDUP: &str = "#include <stdlib.h>\n#include <string.h>\n\nint a_add(int a, int b) { return a + b; }\nint a_len(void) {\n  char *s = strdup(\"abc\");\n  int n = (int)strlen(s);\n  free(s);\n  return n;\n}\n";
+
+/// A function of the C library's is that one's, though one neighbour defines it too, or two do; and a
+/// neighbour that has it and calls the library makes no circle of them.
+#[test]
+fn a_neighbour_s_stand_in_for_a_system_function_is_its_own() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let calls = "int a_add(int a, int b);\nint b_run(void) { return a_add(20, 1); }\n";
+    let (b, d) = (stand_in(calls), stand_in(""));
+    let a = ("a", "", USES_STRDUP);
+    let one: &[(&str, &str, &str)] = &[a, ("b", "", &d)];
+    let two: &[(&str, &str, &str)] = &[a, ("b", "", &d), ("d", "", &d)];
+    let circle: &[(&str, &str, &str)] = &[("b", "", &b), a];
+    let cases = [("one", one, "a_len", "3\n"), ("two", two, "a_len", "3\n")];
+    for (name, libraries, call, says) in cases
+        .into_iter()
+        .chain([("circle", circle, "b_run", "21\n")])
+    {
+        let user = c_project(&dir.path().join(name), libraries, call);
+        assert_eq!(ok(velt(&user, &home, &[], &["run"])), says, "{name}");
+        let release = velt(&user, &home, &[], &["run", "--release"]);
+        assert_eq!(ok(release), says, "{name}, release");
+    }
+}
+
+/// So is a function of a system library that the package says it `links`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_neighbour_s_stand_in_for_a_linked_library_is_its_own() {
+    let Some(zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let system = system_library(dir.path(), &zig);
+    let links = ", platforms: { linux: { links: [\"veltsys\"] } }";
+    let a = "int system_two(void);\nint a_two(void) { return system_two(); }\n";
+    let b = "int system_two(void) { return 7; }\n";
+    let user = c_project(dir.path(), &[("a", links, a), ("b", "", b)], "a_two");
+    let envs = [("LIBRARY_PATH", &*system), ("LD_LIBRARY_PATH", &*system)];
+    assert_eq!(ok(velt(&user, &home, &envs, &["run"])), "2\n");
+    assert_eq!(ok(velt(&user, &home, &envs, &["run", "--release"])), "2\n");
+}
+
+/// A system library `veltsys` in a directory of `dir`, which it returns: `system_two()` is 2.
+#[cfg(target_os = "linux")]
+fn system_library(dir: &Path, zig: &Path) -> String {
+    let system = dir.join("system");
+    write(system.join("s.c"), "int system_two(void) { return 2; }\n");
+    let mut c = no_window::command(zig);
+    c.args(["cc", "-shared", "-Wl,-soname,libveltsys.so.1", "s.c", "-o"]);
+    ok(c.arg("libveltsys.so.1")
+        .current_dir(&system)
+        .output()
+        .unwrap());
+    std::os::unix::fs::symlink("libveltsys.so.1", system.join("libveltsys.so")).unwrap();
+    system.to_str().unwrap().to_string()
+}
+
 /// A dependency of the crate from cargo's home (here a directory source, which needs no network), whose
 /// panic says where it is, and debug information that names every source: neither the package's
 /// directory, cargo's home, rustup's nor zig's is in what goes out.
@@ -427,15 +515,7 @@ fn a_crate_runs_on_an_old_glibc() {
     let dir = test_dir::TestDir::new();
     let home = zig_home::home(dir.path());
     let (scene, user) = project(dir.path());
-    let system = dir.path().join("system");
-    write(system.join("s.c"), "int system_two(void) { return 2; }\n");
-    let mut c = no_window::command(&zig);
-    c.args(["cc", "-shared", "-Wl,-soname,libveltsys.so.1", "s.c", "-o"]);
-    ok(c.arg("libveltsys.so.1")
-        .current_dir(&system)
-        .output()
-        .unwrap());
-    std::os::unix::fs::symlink("libveltsys.so.1", system.join("libveltsys.so")).unwrap();
+    let system = system_library(dir.path(), &zig);
 
     // As the `cc` crate does, which needs a network to be here.
     let script = r#"use std::process::Command;
@@ -490,8 +570,7 @@ pub extern "C" fn canvas_parts() -> i32 {
         .replace("canvas_unit); }", "canvas_unit) + canvas_parts(); }");
     write(scene.join("native/draw.c"), &draw);
 
-    let system = system.to_str().unwrap();
-    let envs = [("LIBRARY_PATH", system), ("LD_LIBRARY_PATH", system)];
+    let envs = [("LIBRARY_PATH", &*system), ("LD_LIBRARY_PATH", &*system)];
     assert_eq!(ok(velt(&user, &home, &envs, &["run"])), "1143\n");
     assert_eq!(
         ok(velt(&user, &home, &envs, &["run", "--release"])),

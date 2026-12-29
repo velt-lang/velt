@@ -1173,8 +1173,12 @@ Every library is a logical name in `native.c`, with one source per target:
 - **Libraries of one package** may call each other: `native.c` with `canvas: { crate: "native/canvas" }`
   and `draw: { sources: ["native/draw.c"], headers: [...] }`, whose C calls the crate's functions by
   name. Nothing says so in the manifest (`crates/vpm/src/native/together.rs`). The C files are
-  compiled and the crates built; what a library's objects leave undefined and another library of the
-  package exports is taken from that one, and each is linked after those it calls. So a
+  compiled and the crates built; what a library's objects leave undefined, neither the target's C library
+  nor a system library it `links` has, and another library of the package exports, is taken from that
+  one, and each is linked after those it calls. (A neighbour's own `strdup` is not taken: linkers are
+  asked what the system has. A `links` library that isn't on the machine, as in a build for another
+  system, can't be asked. In a static program, and on Linux in a debug one too, a name is that of the first library linked
+  that has it, for every library in it.) So a
   shared library names them, and finds them beside it (`$ORIGIN`, `@loader_path`; Windows: through
   their import libraries, with every DLL beside the program). A link or `velt dev` reads those names, from a
   bundle built here or a published one, and takes what the program's libraries call as well, though

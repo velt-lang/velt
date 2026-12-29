@@ -23,6 +23,7 @@ use crate::native::{
 };
 
 mod apple_sdk;
+mod system_names;
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
@@ -382,6 +383,18 @@ fn build_libraries(
             symbols.insert(lib.clone(), read);
         }
         files.insert(lib.clone(), made);
+    }
+    // A name that the C library has, or a system library that the package says it links, is that one's:
+    // a neighbour with a function of its own by that name (vendored sources often bring a `strdup`)
+    // isn't called for it.
+    let given: BTreeMap<String, BTreeSet<String>> = (symbols.keys())
+        .map(|lib| (lib.clone(), together::given_by_others(&symbols, lib)))
+        .collect();
+    for (lib, names) in given {
+        if let Some(of_lib) = symbols.get_mut(&lib).filter(|_| !crates.contains(&lib)) {
+            let system = system_names::found(req, &lib, names, tool, bundle).map_err(of(&lib))?;
+            of_lib.undefined.retain(|name| !system.contains(name));
+        }
     }
     let order = match several {
         true => together::order(&symbols, &crates).map_err(|e| (None, e))?,

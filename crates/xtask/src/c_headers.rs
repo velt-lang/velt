@@ -43,6 +43,7 @@ const PATHS: &[&str] = &[
     "crates/vpm/src/c_headers.rs",
     // A package's C `sources`: built with zig (tests/c_sources.rs).
     "crates/vpm/src/native/c_build.rs",
+    "crates/vpm/src/native/c_build/",
     // A package's Rust `crate`, built with cargo into the same bundle (tests/c_crates.rs).
     "crates/vpm/src/native/crate_build.rs",
     "crates/vpm/src/native/crate_tools.rs",

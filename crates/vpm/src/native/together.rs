@@ -1,7 +1,7 @@
 //! Libraries of one package that call each other (docs/internals/design/c-ffi.md "Libraries of one
 //! package"): which of them a library calls is read from the files, so a package says nothing of
-//! it. When the bundle is built, from the symbols an object leaves undefined and those another
-//! library exports ([`Symbols`], [`order`]); in a finished bundle, wherever it came from, from the
+//! it. When the bundle is built, from the symbols an object leaves undefined that no system library
+//! it is linked with has, and those another library exports ([`Symbols`], [`order`]); in a finished bundle, wherever it came from, from the
 //! libraries its shared library names ([`needed`]). A library of another package is never one.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +103,19 @@ fn with_object<'a, T>(
     let data = std::fs::read(path).map_err(|e| failed(e.to_string()))?;
     let file = object::File::parse(&*data).map_err(|e| failed(e.to_string()))?;
     read(&file).map_err(failed)
+}
+
+/// The names that library `from` leaves undefined and another of the package exports.
+pub(super) fn given_by_others(
+    libraries: &BTreeMap<String, Symbols>,
+    from: &str,
+) -> BTreeSet<String> {
+    let Some(symbols) = libraries.get(from) else {
+        return BTreeSet::new();
+    };
+    let others = || libraries.iter().filter(|(l, _)| *l != from);
+    let given = |name: &&String| others().any(|(_, s)| s.exports.contains(*name));
+    symbols.undefined.iter().filter(given).cloned().collect()
 }
 
 /// What library `from` calls of each other library of the package: a function of it.

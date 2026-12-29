@@ -356,7 +356,7 @@ fn calls_cxx(archive: &Path) -> Result<bool, String> {
 /// Where this machine's linker finds libraries: `$LIBRARY_PATH`, then where Linux distributions keep
 /// the 64-bit ones (velt_link
 /// `host_libs.rs`, which this crate doesn't depend on, has them for a program's link).
-fn library_dirs() -> Vec<PathBuf> {
+pub(super) fn library_dirs() -> Vec<PathBuf> {
     let multiarch = format!("/usr/lib/{}-linux-gnu", std::env::consts::ARCH);
     let others = ["/usr/lib64", "/usr/lib", "/usr/local/lib"];
     let all = [multiarch].into_iter().chain(others.map(String::from));
