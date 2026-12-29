@@ -59,7 +59,7 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
 - The old process gets a stop request, drains in-flight requests, and is killed after a grace
   period of 1.5 s (`VELT_DEV_STOP_GRACE_MS` overrides it). Interrupting the supervisor (Ctrl-C,
   SIGTERM, SIGHUP; console events on Windows) stops the program the same way and waits for it
-  before exiting.
+  before exiting. In JIT mode it doesn't wait for a version that is being built; in `--exe` mode it does.
 
 The same supervisor serves `velt test --watch`.
 
