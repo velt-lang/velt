@@ -27,6 +27,22 @@ impl super::Cx<'_> {
     pub(super) fn module_drop_func(&mut self) -> crate::vir::FuncId {
         self.func(Work::ModuleDrop)
     }
+
+    /// The type of the values of slot `i` of the module state.
+    fn slot_ty(&mut self, i: u32) -> TyId {
+        let state = self.module_state_ty();
+        match state.map(|t| self.kind(t)) {
+            Some(hir::TyKind::Tuple(ts)) => ts[i as usize],
+            _ => super::ice("module state is not a tuple"),
+        }
+    }
+
+    /// Has slot `i` something to drop, whatever value it holds?
+    fn slot_drops(&mut self, i: u32) -> bool {
+        let d = (self.hir.module_state()).and_then(|m| m.slots.get(i as usize).copied());
+        let t = self.slot_ty(i);
+        d.is_some_and(|d| self.weak_global(d).is_some()) || self.needs_drop(t)
+    }
 }
 
 impl<'c, 'h> FnLower<'c, 'h> {
@@ -55,34 +71,45 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// still, and before a slot whose drop may run any code the ones from it on count as not
     /// initialized any more, so reading one is a `ReferenceError` and never a value that is gone.
     pub(super) fn build_module_drop(cx: &'c mut super::Cx<'h>) -> Function {
-        let slots = (cx.hir.module_state()).map(|m| m.slots.clone());
-        let (slots, ty) = slots
-            .zip(cx.module_state_ty())
-            .unwrap_or_else(|| super::ice("a module drop without module state"));
+        let slots = (cx.hir.module_state()).map_or(0, |m| m.slots.len() as u32);
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        let vt = lw.cx.ty(ty);
-        let base = super::operand::proj(&Place::local(state), crate::vir::Proj::Deref(vt));
-        let tys = match lw.cx.kind(ty) {
-            hir::TyKind::Tuple(ts) => ts,
-            _ => super::ice("module state is not a tuple"),
-        };
-        for (i, (&d, &t)) in slots.iter().zip(&tys).enumerate().rev() {
-            let i = i as u32;
-            if lw.cx.left_out(i) {
+        for i in (0..slots).rev() {
+            if !lw.cx.jit {
+                if !lw.cx.left_out(i) {
+                    lw.drop_slot(i, state);
+                }
                 continue;
             }
-            // Also a class of std's: a native handle's runs the release it was given.
-            if !lw.cx.drop_runs_no_code(t) {
-                lw.slots_ready(state, i128::from(i));
-            }
-            let p = lw.field_place(&base, ty, i);
-            match lw.cx.weak_global(d) {
-                Some(read) => lw.weak_field_drop(p, read),
-                None => lw.drop_glue(p, t),
+            // A function each, as the initializers are (module_slot.rs): this one stays as it is
+            // when a reload needs a slot that was left out. Its type says whether it has one.
+            if lw.cx.slot_drops(i) {
+                let f = lw.cx.func(super::Work::ModuleSlotDrop(i));
+                let args = vec![crate::vir::Operand::Copy(Place::local(state))];
+                lw.call(crate::vir::Callee::Func(f), args, None, false);
             }
         }
         lw.terminate(Terminator::Return(super::unit()));
         lw.finish("_Gmodule_drop".to_string(), vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// Drops slot `i` of the module state at `state`.
+    pub(super) fn drop_slot(&mut self, i: u32, state: crate::vir::Local) {
+        let slot = (self.cx.hir.module_state()).and_then(|m| m.slots.get(i as usize).copied());
+        let (d, ty) = slot
+            .zip(self.cx.module_state_ty())
+            .unwrap_or_else(|| super::ice("the drop of no module state slot"));
+        let vt = self.cx.ty(ty);
+        let base = super::operand::proj(&Place::local(state), crate::vir::Proj::Deref(vt));
+        let t = self.cx.slot_ty(i);
+        // Also a class of std's: a native handle's runs the release it was given.
+        if !self.cx.drop_runs_no_code(t) {
+            self.slots_ready(state, i128::from(i));
+        }
+        let p = self.field_place(&base, ty, i);
+        match self.cx.weak_global(d) {
+            Some(read) => self.weak_field_drop(p, read),
+            None => self.drop_glue(p, t),
+        }
     }
 }

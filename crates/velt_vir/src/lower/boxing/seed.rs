@@ -54,6 +54,7 @@
 
 mod bytes;
 mod change;
+mod lists;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -170,6 +171,12 @@ pub struct Counted {
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
     pub(crate) known: known::Known,
+    /// The names of the module state's slots a version of `velt dev` had, where it left some out
+    /// (module_state/unread.rs): the next version has them too. Not compared.
+    pub(in crate::lower) slots: BTreeSet<String>,
+    /// The type arguments of calls of generic function values, in `velt dev` (lists.rs). Not compared:
+    /// the tables they are in are.
+    lists: Vec<lists::SlotLists>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
 }
@@ -299,6 +306,7 @@ impl CountedSeed {
         let sets = self.defs.iter().chain(&self.unseeded_defs).flatten();
         sets.chain(self.proxies.iter().flat_map(|p| &p.roots))
             .chain(self.iface_tables.iter().map(|t| &t.iface))
+            .chain(self.lists.iter().map(|(d, ..)| d))
             .chain(self.traced.iter().flat_map(|t| t.generic_ifaces()))
             .chain(made)
     }
@@ -379,6 +387,7 @@ impl Cx<'_> {
         all.keeping = self.keeping_types();
         all.known = self.known_names();
         all.shapes = self.shapes();
+        all.slots = self.needed_slots();
         seed
     }
 
@@ -507,6 +516,7 @@ impl Cx<'_> {
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
         let made = held.chain(proxy_traced.all(o)).chain(traced).copied();
         let made = made.chain(traced::env_types(env_traced.whole(o)));
+        let made = made.chain(self.list_types());
         let made = self.made_types(made, names);
         let looks = weak_graph.get() || !env_traced.whole(o).is_empty();
         CountedSeed(Arc::new(Counted {
@@ -562,6 +572,7 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all(o)),
             ],
             unseeded_flags: vec![weak_object.get()],
+            lists: self.lists_named(names),
             ..Counted::default()
         }))
     }
@@ -599,6 +610,7 @@ impl Cx<'_> {
         }
         let tys = self.seed_types(seed, &defs, &names);
         let iface_tables = self.tables_of_seed(&seed.iface_tables, &tys, &defs, &names);
+        self.lists_of(seed, &defs, &tys);
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
