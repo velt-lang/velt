@@ -56,6 +56,8 @@ impl CountedSeed {
             unseeded_defs,
             unseeded_flags,
             keeping: _,
+            slots: _,
+            lists,
             known: _,
             shapes: _,
             traced,
@@ -137,6 +139,18 @@ impl CountedSeed {
         for (iface, index, ty) in iface_tables {
             if one_line(iface) && one_line(ty) {
                 let _ = writeln!(out, "i{index}\nI{iface}\nJ{ty}");
+            }
+        }
+        for (iface, args, slot, lists) in lists {
+            let types = args.iter().chain(lists.iter().flatten());
+            if !types.chain([iface]).all(|name| one_line(name)) {
+                continue;
+            }
+            let _ = writeln!(out, "X{slot}\nV{iface}");
+            args.iter().for_each(|t| _ = writeln!(out, "W{t}"));
+            for list in lists {
+                let _ = writeln!(out, "Y");
+                list.iter().for_each(|t| _ = writeln!(out, "Z{t}"));
             }
         }
         if let Some(traced) = traced {
@@ -232,6 +246,11 @@ impl CountedSeed {
                 "i" => (seed.iface_tables).push((String::new(), rest.parse().ok()?, String::new())),
                 "I" => seed.iface_tables.last_mut()?.0 = rest.to_string(),
                 "J" => seed.iface_tables.last_mut()?.2 = rest.to_string(),
+                "X" => (seed.lists).push((String::new(), vec![], rest.parse().ok()?, vec![])),
+                "V" => seed.lists.last_mut()?.0 = rest.to_string(),
+                "W" => seed.lists.last_mut()?.1.push(rest.to_string()),
+                "Y" => seed.lists.last_mut()?.3.push(vec![]),
+                "Z" => (seed.lists.last_mut()?.3.last_mut()?).push(rest.to_string()),
                 "E" | "G" | "a" | "b" | "l" | "n" | "q" | "g" | "j" | "z" => {
                     traced_line(seed.traced.get_or_insert_default(), kind, rest)?;
                 }

@@ -282,6 +282,7 @@ impl KeptLowering {
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
+                self.seed.slots = cx.needed_slots();
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
@@ -495,6 +496,7 @@ impl Cx<'_> {
         let same_callees = self.read_again(again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
+        self.need_loud_slots();
         for (id, work) in &redo {
             self.build_now(*id, work);
         }
@@ -657,12 +659,18 @@ impl Cx<'_> {
     /// accesses are built at once: whether the program runs on the executor is known, and kept,
     /// `module_sched`.)
     fn drain_splice(&mut self) {
-        while let Some((fid, work)) = self.queue.pop_front() {
-            if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
-                self.queue.push_back((fid, work));
-                continue;
+        loop {
+            while let Some((fid, work)) = self.queue.pop_front() {
+                if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
+                    self.queue.push_back((fid, work));
+                    continue;
+                }
+                self.build_now(fid, &work);
             }
-            self.build_now(fid, &work);
+            // Slots of the module state the edited code reads and the program had left out.
+            if !self.settle_slots() {
+                return;
+            }
         }
     }
 }

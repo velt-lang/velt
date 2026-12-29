@@ -27,6 +27,8 @@ impl Cx<'_> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.iter().flat_map(|(.., parts)| parts);
         let tables = seed.iface_tables.iter().map(|(.., t)| t);
+        let lists = (seed.lists.iter())
+            .flat_map(|(_, args, _, lists)| args.iter().chain(lists.iter().flatten()));
         let wanted: FxHashSet<&String> = (seed
             .types
             .iter()
@@ -35,7 +37,8 @@ impl Cx<'_> {
             .chain(seed.unseeded_types.iter().flatten())
             .chain(seed.traced.iter().flat_map(|t| t.types()))
             .chain(parts)
-            .chain(tables))
+            .chain(tables)
+            .chain(lists))
         .collect();
         let mentioned = self.mentioned(wanted.iter().copied());
         let named: Vec<(String, TyId)> = (0..self.types.len())

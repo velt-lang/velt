@@ -233,6 +233,8 @@ impl CountedSeed {
             borrowed: true,
             modules: common,
             keeping: BTreeSet::new(),
+            slots: BTreeSet::new(),
+            lists: vec![],
             known: Default::default(),
             shapes: Default::default(),
         }))

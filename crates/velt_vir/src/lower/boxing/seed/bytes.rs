@@ -204,6 +204,8 @@ impl CountedSeed {
             unseeded_defs,
             unseeded_flags,
             keeping,
+            slots,
+            lists,
             known,
             shapes,
         } = &**self;
@@ -212,7 +214,7 @@ impl CountedSeed {
             sets(out, s);
         }
         sets(out, in_cells);
-        for s in [any_call_keys, any_write_keys, modules, keeping] {
+        for s in [any_call_keys, any_write_keys, modules, keeping, slots] {
             texts(out, s.iter());
         }
         for f in [own_flags, unseeded_flags, asks] {
@@ -238,6 +240,12 @@ impl CountedSeed {
             text(out, iface);
             chunks::number(out, u64::from(*index));
             text(out, ty);
+        });
+        chunks::list(out, lists.iter(), |out, (iface, args, slot, lists)| {
+            text(out, iface);
+            texts(out, args.iter());
+            chunks::number(out, u64::from(*slot));
+            chunks::list(out, lists.iter(), |out, l| texts(out, l.iter()));
         });
         chunks::list(out, proxied.iter(), proxies);
         chunks::list(out, all_traced.iter(), traced);
@@ -272,6 +280,7 @@ impl CountedSeed {
             any_write_keys: read_set(c)?,
             modules: read_set(c)?,
             keeping: read_set(c)?,
+            slots: read_set(c)?,
             flags: c.list(read_flag)?,
             unseeded_flags: c.list(read_flag)?,
             asks: c.list(read_flag)?,
@@ -284,6 +293,10 @@ impl CountedSeed {
             borrowed: read_flag(c)?,
             made: c.list(|c| Some((c.text()?, read_made(c)?, c.list(Chunks::text)?)))?,
             iface_tables: c.list(|c| Some((c.text()?, small(c)?, c.text()?)))?,
+            lists: c.list(|c| {
+                let (iface, args) = (c.text()?, c.list(Chunks::text)?);
+                Some((iface, args, small(c)?, c.list(|c| c.list(Chunks::text))?))
+            })?,
             proxies: c.list(read_proxies)?.pop(),
             traced: c.list(read_traced)?.pop(),
             known: c.list(Chunks::text)?.into_iter().collect(),

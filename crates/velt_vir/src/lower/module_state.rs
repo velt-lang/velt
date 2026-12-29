@@ -448,12 +448,13 @@ impl FnLower<'_, '_> {
         for (i, d) in (from as usize..).zip(slots) {
             // Nothing reads it: only the last one's end counts, after which the block is whole.
             let left_out = lw.cx.left_out(i as u32);
-            if left_out && i + 1 < len {
+            if left_out && i + 1 < len && !lw.cx.jit {
                 continue;
             }
             match lw.cx.jit {
-                _ if left_out => {}
-                // For `velt dev`, whose reloads run a changed one alone: a function each.
+                _ if left_out && !lw.cx.jit => {}
+                // For `velt dev`, whose reloads run a changed one alone: a function each, which does
+                // nothing for one left out.
                 true => {
                     let f = lw.cx.func(Work::ModuleSlot(i as u32));
                     let args = vec![Operand::Copy(Place::local(state))];

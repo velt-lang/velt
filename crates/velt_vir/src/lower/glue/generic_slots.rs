@@ -38,6 +38,30 @@ pub(in crate::lower) struct GenericSlot {
 pub(in crate::lower) type SlotKey = (DefId, Vec<TyId>, u32);
 
 impl Cx<'_> {
+    /// The lists of every slot so far, for the lowerings after this one (boxing/seed/lists.rs):
+    /// in `velt dev` alone.
+    pub(in crate::lower) fn slot_lists(&self) -> Vec<(SlotKey, Vec<Vec<TyId>>)> {
+        let all = self.lay.generic_slots.iter().filter(|_| self.jit);
+        let mut all: Vec<_> = all.map(|(k, g)| (k.clone(), g.keys.clone())).collect();
+        all.sort_by_key(|((iface, args, slot), _)| {
+            (iface.0, args.iter().map(|t| t.0).collect::<Vec<_>>(), *slot)
+        });
+        all
+    }
+
+    /// Starts with `lists`, before any table is made: each has an entry for all of them.
+    pub(in crate::lower) fn take_slot_lists(&mut self, lists: Vec<(SlotKey, Vec<Vec<TyId>>)>) {
+        for (key, lists) in lists {
+            let g = self.lay.generic_slots.entry(key).or_default();
+            for list in lists {
+                if !g.index.contains_key(&list) {
+                    g.index.insert(list.clone(), g.keys.len() as u32);
+                    g.keys.push(list);
+                }
+            }
+        }
+    }
+
     /// The key of the lists of generic slot `key`: the instances of a generic function type whose
     /// method doesn't mention its arguments are one value (`Program::arg_free_generic_fns`).
     pub(in crate::lower) fn slot_key(&self, key: SlotKey) -> SlotKey {

@@ -13,10 +13,15 @@
 //! The program runs them at its first access of module state through the new version's descriptor,
 //! under the module lock (std/lang/hooks/module_blocks.velt `takeOver`), from the [`Record`] made
 //! here. One that throws leaves its slot as it is, and the next version runs it again.
+//!
+//! An initializer that does nothing is of a slot the program leaves out, as nothing reads it (velt_vir
+//! `module_state/unread.rs`). The version that reads it has another, which runs over the slot that was never
+//! made. The other way round the value stays.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use velt_vir::vir::{Const, Program};
+use rustc_hash::FxHashSet;
+use velt_vir::vir::{Const, Function, Program, Terminator};
 
 use super::facts::StateHooks;
 use super::{DevSession, State};
@@ -54,6 +59,10 @@ impl DevSession {
         users: &[String],
         keys: &mut Vec<String>,
     ) -> Result<State, String> {
+        let out = left_out(program);
+        let was_out = std::mem::replace(&mut self.left_out, out);
+        let is_out = |k: &&String| slot_of(k).is_some_and(|s| self.left_out.contains(&s));
+        let changed: Vec<String> = changed.iter().filter(|k| !is_out(k)).cloned().collect();
         let edited = std::mem::take(&mut self.edited);
         let used = |k: &&String| slot_of(k).is_none() && !is_of(k, &edited);
         let ran: Vec<&str> = changed.iter().filter(used).map(|k| &**k).collect();
@@ -91,7 +100,10 @@ impl DevSession {
                 .collect::<Vec<_>>(),
         );
         keys.sort();
-        self.again = names;
+        // For the user, one that was never made isn't made again.
+        let made = |slot: &u32| !was_out.contains(slot);
+        let names = again.iter().zip(names).filter(|(slot, _)| made(slot));
+        self.again = names.map(|(_, name)| name).collect();
         Ok(State::Over(again))
     }
 
@@ -137,6 +149,22 @@ pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
     let name = name.split("::{closure#").next().unwrap_or(&name);
     let name = name.split('<').next().unwrap_or(name);
     functions.iter().any(|f| f == name)
+}
+
+/// The slots of `program` whose initializers do nothing.
+pub(super) fn left_out(program: &Program) -> FxHashSet<u32> {
+    let nothing = |f: &Function| match &f.blocks[..] {
+        [b] => b.stmts.is_empty() && matches!(b.term, Terminator::Return(_)),
+        _ => false,
+    };
+    let slots = program
+        .funcs
+        .iter()
+        .filter_map(|f| Some((slot_of(&f.symbol)?, f)));
+    slots
+        .filter(|(_, f)| nothing(f))
+        .map(|(slot, _)| slot)
+        .collect()
 }
 
 /// The slot whose initializer the function with this key is.
