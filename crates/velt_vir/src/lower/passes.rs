@@ -190,7 +190,8 @@ fn start_after(
 }
 
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
-/// `velt dev` reload lowers edited functions into it).
+/// `velt dev` reload lowers edited functions into it). Only a reload asks for both the
+/// seed and the context, so only then can the context give up its bodies.
 pub(super) fn lower_program_kept<'h>(
     hir: &'h hir::Program,
     opts: &LowerOptions,
@@ -545,7 +546,7 @@ fn lower_passes<'h>(
             let entry_poll =
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
-                true => (cx.finish_copy(), Some(cx)),
+                true => (cx.finish_kept(want_seed), Some(cx)),
                 false => (cx.finish(), None),
             };
             if wrong_guess {
