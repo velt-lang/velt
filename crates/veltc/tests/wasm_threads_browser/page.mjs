@@ -38,8 +38,9 @@ clearInterval(tells);
 text += line;
 // A stack that is out: the program's own check stops it, or the engine's limit on nested calls, whose
 // place each engine chooses. One end for both.
+// (Firefox's `InternalError` is a plain `Error` once it comes from another thread.)
 const TRAP = "wasm trap: the stack ran out: calls too deep, or locals too large\n";
-if ((end === "exit 134" && text.endsWith(TRAP)) || /^(RangeError: Maximum call stack size exceeded|InternalError: too much recursion)/.test(end)) {
+if ((end === "exit 134" && text.endsWith(TRAP)) || /^(RangeError: Maximum call stack size exceeded|(Internal)?Error: too much recursion)/.test(end)) {
   end = "the stack ran out";
   if (text.endsWith(TRAP)) text = text.slice(0, -TRAP.length);
 }
