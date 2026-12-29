@@ -391,6 +391,10 @@ fn a_body_put_away_comes_back() {
     assert!(whole(&away.whole()) == whole(&p));
     assert_eq!(encode(&away), encode(&p));
     assert_eq!(away.to_string(), p.to_string());
+    let read = decode_packed(&encode(&p), Some(1)).unwrap();
+    let packed = |p: &Program| -> Vec<bool> { p.funcs.iter().map(Function::is_packed).collect() };
+    assert!(!packed(&read)[0] && packed(&read)[1..] == packed(&away)[1..]);
+    assert!(whole(&read.whole()) == whole(&p));
     // Twice is once.
     away.funcs.iter_mut().for_each(Function::pack);
     away.unpack();
@@ -475,6 +479,7 @@ fn a_number_past_64_bits_is_none() {
         bytes: &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
         last: None,
         failed: false,
+        whole: usize::MAX,
     };
     assert_eq!((r.int(), r.failed), (u64::MAX, false));
 }
@@ -494,6 +499,7 @@ fn a_count_of_more_than_the_bytes_left_is_none() {
             bytes: &w.out,
             last: None,
             failed: false,
+            whole: usize::MAX,
         };
         T::dec(&mut r);
         assert_eq!(r.failed, count > 3, "{count}");
@@ -526,6 +532,7 @@ fn nothing_is_read_of_a_list_that_cannot_be() {
             bytes: &bytes,
             last: None,
             failed: false,
+            whole: usize::MAX,
         };
         READ.set(0);
         Vec::<Element>::dec(&mut r);

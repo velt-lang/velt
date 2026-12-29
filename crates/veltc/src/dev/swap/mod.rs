@@ -461,7 +461,19 @@ fn attempt(
             Err(e) => program = Some(Err(e)),
         }
     }
-    let program = program.unwrap_or_else(|| driver::compile_for_jit(&mut sess, opts));
+    let program = program.unwrap_or_else(|| {
+        sess.retired = Some(driver::Retired {
+            kept: carried.kept.take(),
+            lowering: carried.kept_lowering.take(),
+            program: unused.take(),
+        });
+        let built = driver::compile_for_jit(&mut sess, opts);
+        if let Some(before) = sess.retired.take() {
+            (carried.kept, carried.kept_lowering) = (before.kept, before.lowering);
+            unused = before.program;
+        }
+        built
+    });
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.

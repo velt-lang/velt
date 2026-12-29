@@ -60,7 +60,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, Retired};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -72,6 +72,7 @@ mod timings;
 
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
+pub use one_go::PACKS_AFTER;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
@@ -212,6 +213,8 @@ pub struct Session {
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
     pub(crate) next_load: units_lowering::NextLoad, // What the load before leaves it.
+    /// What the last version left, until this one is checked.
+    pub retired: Option<Retired>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
     /// `velt dev`: the closures of the version before this one, whose numbers this one's keep
@@ -240,7 +243,7 @@ pub struct Session {
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
     /// After how many functions lowering puts bodies away, where a test asks for another number than
-    /// [`one_go::PACKS_AFTER`].
+    /// [`PACKS_AFTER`].
     pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
@@ -500,7 +503,7 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
-        packs_after: (sess.one_go).then(|| sess.packs_after.unwrap_or(one_go::PACKS_AFTER)),
+        packs_after: (sess.one_go).then(|| sess.packs_after.unwrap_or(PACKS_AFTER)),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {

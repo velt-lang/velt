@@ -219,9 +219,26 @@ fn warm_inner(
     }
 }
 
+/// What `velt dev` keeps of a version to build the next from (`dev/swap/carried.rs`), while the next is
+/// built without it: one with an error leaves it as it was, and one that is checked has no use for it
+/// ([`number_closures`]), so that it is gone before the new one is lowered.
+#[derive(Default)]
+pub struct Retired {
+    pub kept: Option<velt_sema::KeptCheck>,
+    pub lowering: Option<velt_vir::KeptLowering>,
+    pub program: Option<(vir::Program, velt_opt::DebugKept)>,
+}
+
 /// Gives the closures of `checked` the numbers they had in the version before
-/// (`Session::closures_before`), once.
+/// (`Session::closures_before`), once. The version before is let go ([`Retired`]).
 pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
+    if let Some(before) = sess.retired.take() {
+        let t = Instant::now();
+        drop(before);
+        sess.lifetimes.push("last version freed");
+        super::memory::give_back();
+        sess.record("last version freed", t);
+    }
     if sess.closures.is_some() {
         return;
     }
@@ -480,7 +497,7 @@ pub(super) fn lower_kept(
         return Ok(None);
     };
     let lower_opts = velt_vir::LowerOptions {
-        packs_after: Some(sess.packs_after.unwrap_or(super::one_go::PACKS_AFTER)),
+        packs_after: Some(sess.packs_after.unwrap_or(super::PACKS_AFTER)),
         ..*lower_opts
     };
     let (p, seed, kept) = velt_vir::KeptLowering::lower(program, &lower_opts)?;

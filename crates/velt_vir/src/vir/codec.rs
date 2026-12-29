@@ -35,10 +35,16 @@ pub fn encode(program: &Program) -> Vec<u8> {
 
 /// The program [`encode`] made `bytes` of; `None` when they are not a whole one.
 pub fn decode(bytes: &[u8]) -> Option<Program> {
+    decode_packed(bytes, None)
+}
+
+/// [`decode`], with the bodies put away ([`Function::pack`]) of the functions after the first so many.
+pub fn decode_packed(bytes: &[u8], packs_after: Option<usize>) -> Option<Program> {
     let mut r = Reader {
         bytes,
         last: None,
         failed: false,
+        whole: packs_after.unwrap_or(usize::MAX),
     };
     let program = Program::dec(&mut r);
     (!r.failed && r.bytes.is_empty()).then_some(program)
@@ -62,6 +68,7 @@ pub(super) fn decode_body(packed: &Packed) -> Option<Body> {
         bytes: packed.bytes(),
         last: None,
         failed: false,
+        whole: usize::MAX,
     };
     let body = (Codec::dec(&mut r), Codec::dec(&mut r), Codec::dec(&mut r));
     (!r.failed && r.bytes.is_empty()).then_some(body)
@@ -78,6 +85,8 @@ struct Reader<'a> {
     bytes: &'a [u8],
     last: Option<SrcLoc>,
     failed: bool,
+    /// How many functions more stay as they are read; the bodies of those after them are put away.
+    whole: usize,
 }
 
 impl Writer {
@@ -492,7 +501,12 @@ macro_rules! function {
             }
             fn dec(r: &mut Reader) -> Self {
                 $(let $f = Codec::dec(r);)*
-                Function { $($f,)* packed: Packed::default() }
+                let mut f = Function { $($f,)* packed: Packed::default() };
+                match r.whole.checked_sub(1) {
+                    Some(left) => r.whole = left,
+                    None => f.pack(),
+                }
+                f
             }
         }
     };

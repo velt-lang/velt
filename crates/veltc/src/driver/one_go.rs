@@ -26,7 +26,7 @@ use crate::backend::Backend;
 /// The functions of a program whose bodies stay as they are built, before the others' are put away
 /// (`velt_vir::LowerOptions::packs_after`), in builds that read them one by one: a small program is
 /// spared the work.
-pub(super) const PACKS_AFTER: usize = 256;
+pub const PACKS_AFTER: usize = 256;
 
 /// Whether a build goes this way: one with Cranelift whose optimized program nobody else reads.
 pub(super) fn applies(sess: &Session, opts: &BuildOptions) -> bool {

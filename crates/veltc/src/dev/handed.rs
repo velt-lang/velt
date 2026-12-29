@@ -232,7 +232,7 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
         generators: c.list(Chunks::text)?,
         c_libs: c.list(Chunks::text)?,
         c_inputs: c.list(Chunks::text)?,
-        program: codec::decode(c.bytes()?)?,
+        program: codec::decode_packed(c.bytes()?, Some(driver::PACKS_AFTER))?,
     })
 }
 

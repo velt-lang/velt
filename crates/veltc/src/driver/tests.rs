@@ -276,3 +276,31 @@ fn a_failed_deferred_read_is_an_error() {
         .render_diagnostics()
         .contains("std/c.velt:2:1: warning: v"));
 }
+
+/// What the last version left is gone before the next one is lowered, but stays for the save after one
+/// that has an error.
+#[test]
+fn the_last_version_goes_once_the_next_is_checked() {
+    let built = |source: &str| {
+        let opts = BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source.into()),
+            ..Default::default()
+        };
+        let mut sess = Session::new();
+        sess.retired = Some(Retired::default());
+        let built = compile_for_jit(&mut sess, &opts).is_ok();
+        let events = sess.lifetimes.events();
+        let at = |what: &str| events.iter().position(|e| *e == what);
+        (
+            built,
+            sess.retired.is_some(),
+            at("last version freed") < at("lower"),
+            at("lower"),
+        )
+    };
+    let (ok, stays, first, lowered) = built("console.log(1);\n");
+    assert!(ok && !stays && first && lowered.is_some());
+    let (ok, stays, ..) = built("const n: number = \"a\";\nconsole.log(n);\n");
+    assert!(!ok && stays);
+}
