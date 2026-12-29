@@ -220,10 +220,16 @@ pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
     }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
-    let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => Some(f.module),
-        DefInfo::Global(g) => Some(g.module),
-        _ => None,
+    // (A definition of the unit's has its module beside it: reading it decodes it.)
+    let module_of = |cx: &Ctx, d: DefId| match &cx.unit_sums.places.get(d.0 as usize) {
+        Some((_, m)) if cx.units_stage == crate::units::Stage::App && d.0 < cx.unit_base => {
+            Some(*m as usize)
+        }
+        _ => match &cx.info[d.0 as usize] {
+            DefInfo::Fn(f) => Some(f.module),
+            DefInfo::Global(g) => Some(g.module),
+            _ => None,
+        },
     };
     let mut named: Vec<DefId> = (hooks.iter().copied())
         .filter(|d| module_of(cx, *d).is_some_and(|m| loaded.get(m).copied().unwrap_or(false)))
