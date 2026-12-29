@@ -3,6 +3,8 @@
 //! as its own unit). `velt check`, `velt build`, `velt run` and `velt test` take this scope alike
 //! when either is set, so a build by units lowers the program the check by units checked.
 
+mod beside;
+
 use crate::commands::test::discover::Stat;
 use std::path::{Path, PathBuf};
 
@@ -420,27 +422,38 @@ pub struct StdFiles {
     pub print: Option<String>,
 }
 
+pub use beside::StdList;
+
 /// [`std_files`] with their print, listed once per session.
 pub(crate) fn std_files_once(
     sess: &mut super::Session,
     std: &Path,
 ) -> Result<std::sync::Arc<StdFiles>, BuildError> {
-    if let Some(known) = sess.std_file_list.as_ref().filter(|f| f.root == std) {
-        return Ok(known.clone());
-    }
-    let files = std::sync::Arc::new(list_std(std, vpm::steady::known_stat)?);
-    sess.std_file_list = Some(files.clone());
-    Ok(files)
+    sess.std_file_list.once(std)
+}
+
+/// Is a file of std named `name` a module of it: not a test?
+fn is_std_module(name: &std::ffi::OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    name.ends_with(b".velt") && !name.ends_with(b".test.velt")
 }
 
 fn list_std(std: &Path, known: fn(&Path) -> Stat) -> Result<StdFiles, BuildError> {
+    list_std_told(std, known, &mut |_| ())
+}
+
+/// [`list_std`], `entering` being told each directory before it is listed.
+fn list_std_told(
+    std: &Path,
+    known: fn(&Path) -> Stat,
+    entering: &mut dyn FnMut(&Path),
+) -> Result<StdFiles, BuildError> {
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     let mut print = Some(velt_build_cache::KeyHasher::new());
     let mut files = vec![];
-    let listed = crate::commands::test::discover::source_files_with_stats(std, known);
+    let listed = crate::commands::test::discover::source_files_with_stats(std, known, entering);
     for (file, stat) in listed.map_err(BuildError::Failed)? {
-        let name = file.file_name().unwrap_or_default().as_encoded_bytes();
-        if !name.ends_with(b".velt") || name.ends_with(b".test.velt") {
+        if !is_std_module(file.file_name().unwrap_or_default()) {
             continue;
         }
         match stat.filter(|&(_, time)| vpm::probe::is_settled(time)) {
