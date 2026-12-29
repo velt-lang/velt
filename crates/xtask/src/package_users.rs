@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn manifests_name_their_path_dependencies() {
-        let text = r#"dependencies: { "http-server": { path: "../../packages/http-server" },
+        let text = r#"dependencies: { "velt/net/http/server": { path: "../../packages/http-server" },
             gui: { path: "../packages/gui" },
             sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/web"#;
         assert_eq!(path_dependencies(text), ["http-server", "gui"]);

@@ -1,6 +1,6 @@
 // A store by key through a function read from an `any` with a parameter the call does not give
 // (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

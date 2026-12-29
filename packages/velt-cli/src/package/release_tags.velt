@@ -61,6 +61,22 @@ function movedNote(p: OlderPackage, moved: string, file: string, first: string |
   );
 }
 
+/** What to do about the package `p` of an older release, which this one calls `now`; as `movedNote`. */
+function renamedNote(p: OlderPackage, now: string, file: string, update: string): string {
+  return (
+    `note: \`${p.name}\` of velt ${p.tag} is now \`${now}\`: write that name for it in ${file} ` +
+    `and in the imports, then run \`${update}\``
+  );
+}
+
+/** What there is to say of `p`, beside that it has the new tag now: null. */
+function noteOf(p: OlderPackage, file: string, first: string | null): string | null {
+  if (p.moved != null) {
+    return movedNote(p, p.moved, file, first);
+  }
+  return p.renamed == null ? null : renamedNote(p, p.renamed, file, first ?? "velt update");
+}
+
 /**
  * `why` the packages at `roots` can't be installed, and after it what to do about those of velt's own that
  * have moved since: an older release's may be one that this velt can't install at all. `releaseTag` is
@@ -75,9 +91,9 @@ export function withMoved(why: Error, roots: string[], releaseTag: string): Erro
       for (const path of manifestsOf(root)) {
         const file = basename(path);
         for (const p of withReleaseTags(read(path), releaseTag, file).packages) {
-          const note = p.moved == null ? "" : `\n${movedNote(p, p.moved, file, first)}`;
-          if (note != "" && !notes.includes(note)) {
-            notes.push(note);
+          const note = noteOf(p, file, first);
+          if (note != null && !notes.includes(`\n${note}`)) {
+            notes.push(`\n${note}`);
           }
         }
       }
@@ -175,7 +191,7 @@ export class ReleaseTags {
   }
 
   /**
-   * A line for each package that was moved, for each that is somewhere else now, and for each `velt` field
+   * A line for each package that was moved, for each that is somewhere else or has another name now, and for each `velt` field
    * that was raised.
    */
   say(): void {
@@ -187,10 +203,11 @@ export class ReleaseTags {
           ? name
           : `${basename(dirname(m.path))}/${name}`;
       for (const p of m.packages) {
-        if (p.moved == null) {
+        const note = noteOf(p, file, null);
+        if (note == null) {
           status("Updated", `\`${p.name}\` from ${p.tag} to ${this.releaseTag} in ${file}`);
         } else {
-          line(movedNote(p, p.moved, file, null));
+          line(note);
         }
       }
       if (m.raised != null) {

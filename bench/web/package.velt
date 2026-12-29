@@ -6,7 +6,7 @@ export const pkg: Package = {
   name: "web-bench",
   version: "0.1.0",
   dependencies: {
-    "http-server": { path: "../../packages/http-server" },
+    "velt/net/http/server": { path: "../../packages/http-server" },
     "velt/db/postgres": {
       git: "https://github.com/velt-lang/db",
       rev: "710933472143c66cc68c2bcd1980f057b9cc6ea5",

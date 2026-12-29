@@ -208,7 +208,7 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
 /// The bytes of the program's source files and its packages', but for those the measurements above
 /// had: the server's and the databases' drivers, whose checks take few rounds.
 fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let measured = |p: &String| p == "http-server" || p.starts_with("velt/db/");
+    let measured = |p: &String| p == "velt/net/http/server" || p.starts_with("velt/db/");
     let own =
         (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(measured));
     own.map(|m| sess.sm.get(m.file).text().len()).sum()
