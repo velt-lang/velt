@@ -40,9 +40,10 @@ mod checks;
 use bodies::Used;
 use checks::Checks;
 
-/// How many of std's modules a program with `async` code loads at least for the unit to save a build
-/// more than reading it takes.
-const FEW_STD_MODULES: usize = 230;
+/// A first build that discovers async code in an import has only the load to go by.
+/// Keep a plain async function (192 std modules on Linux) below the limit and a file
+/// read (229) above it. The next build has the executor and function counts.
+const FEW_STD_MODULES: usize = 210;
 
 /// From how many on a program costs less from the unit, however few of their functions it uses, as a
 /// whole build or check loads them all: a build, and a check. Whole and by the unit in ms: a check
