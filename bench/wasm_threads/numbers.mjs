@@ -58,9 +58,11 @@ const { default: playwright } = await import(pathToFileURL(join(process.env.VELT
 const rows = new Map();
 const sums = new Map();
 const add = (row, value) => rows.set(row, [...(rows.get(row) ?? []), value]);
-const took = (p, row, text) => {
-  const [, ms, sum] = /: ([\d.]+) ms, sum ([\d.]+)/.exec(text) ?? [];
+const took = (p, row, workers, text) => {
+  const [, on, ms, sum] = /(\d+) workers: ([\d.]+) ms, sum ([\d.]+)/.exec(text) ?? [];
   if (!ms) throw new Error(`${row}: ${text}`);
+  // A page that can't share memory runs the program on one worker, with the right sum.
+  if (Number(on) !== workers) throw new Error(`${p}, ${row}: ran on ${on} workers, not ${workers}`);
   add(`${p} | ${row}`, Number(ms));
   if ((sums.get(p) ?? sum) !== sum) throw new Error(`${row}: sum ${sum}, not ${sums.get(p)}`);
   sums.set(p, sum);
@@ -68,24 +70,26 @@ const took = (p, row, text) => {
 
 for (let i = 0; i < RUNS; i++) {
   for (const p of PROGRAMS) {
-    for (const n of WORKERS) took(p, `native | ${n}`, run(join(dir, p), [], { VELT_THREADS: String(n) }));
+    for (const n of WORKERS) took(p, `native | ${n}`, n, run(join(dir, p), [], { VELT_THREADS: String(n) }));
   }
   for (const name of BROWSERS) {
     const executablePath = name === "chromium" ? process.env.CHROME : undefined;
     const browser = await playwright[name].launch({ executablePath });
-    const at = async (p, row, query) => {
+    const at = async (p, row, workers, query) => {
       const page = await browser.newPage();
+      // To see the count refused: a page as in a browser that has none.
+      if (process.env.WITHOUT_WAIT_ASYNC) await page.addInitScript(() => delete Atomics.waitAsync);
       await page.goto(`http://localhost:${server.address().port}/page.html?${query}`);
       await page.waitForFunction(() => window.result, null, { timeout: 120000 });
       const r = await page.evaluate(() => window.result);
       if (r.code !== 0) throw new Error(`${row}: ${r.error ?? r.out}`);
-      took(p, row, r.out);
+      took(p, row, workers, r.out);
       add(`${p} | ${row} | start`, Number(/^began (\d+)/.exec(r.out)[1]) - r.called);
       await page.close();
     };
     for (const p of PROGRAMS) {
-      await at(p, `${name} | without threads`, `m=${p}-one.wasm&glue=velt_web.mjs`);
-      for (const n of WORKERS) await at(p, `${name} | ${n}`, `m=${p}-threads.wasm&n=${n}`);
+      await at(p, `${name}, without threads | 1`, 1, `m=${p}-one.wasm&glue=velt_web.mjs`);
+      for (const n of WORKERS) await at(p, `${name} | ${n}`, n, `m=${p}-threads.wasm&n=${n}`);
     }
     if (i === 0) console.log(`${name} ${browser.version()}`);
     await browser.close();

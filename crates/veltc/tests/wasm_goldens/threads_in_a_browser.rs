@@ -71,6 +71,17 @@ impl Runs {
     }
 }
 
+/// Fails unless `dir`, which VELT_BROWSER_PAGE names, is empty or not there: nothing is written over.
+fn refuse_files(dir: &Path) {
+    let what = match std::fs::read_dir(dir).map(|files| files.count()) {
+        Ok(0) => return,
+        Ok(_) => "has files already".to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => e.to_string(),
+    };
+    panic!("VELT_BROWSER_PAGE: {}: {what}", dir.display());
+}
+
 #[test]
 fn programs_of_several_threads_run_in_a_browser() {
     if wasm_tools::missing_tools("wasm32-unknown-unknown", "node").is_some() {
@@ -87,12 +98,7 @@ fn programs_of_several_threads_run_in_a_browser() {
         return;
     }
     if let Some(dir) = &page {
-        let empty = std::fs::read_dir(dir).map_or(true, |mut files| files.next().is_none());
-        assert!(
-            empty,
-            "VELT_BROWSER_PAGE: {} has files already",
-            dir.display()
-        );
+        refuse_files(dir);
     }
     let mut runs = Runs::default();
     let ran_on = |n: usize| {
@@ -155,6 +161,10 @@ fn programs_of_several_threads_run_in_a_browser() {
         let name = format!("browser-{}", std::process::id());
         work_dir::work_dir(&root, "wasm-threads").join(name)
     });
+    if page.is_some() {
+        // Again: building the programs took a while.
+        refuse_files(&dir);
+    }
     runs.write(&dir);
     let _ = runs.std.map(std::fs::remove_dir_all);
     for module in runs.built {
