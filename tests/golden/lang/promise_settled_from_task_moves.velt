@@ -29,7 +29,7 @@ async function main() {
   console.log("got", r.name);
   await t;
 
-  const p2 = new Promise<Res, Fail>((resolve, reject) => {
+  const p2 = new Promise<Res>((resolve, reject) => {
     spawn(async () => {
       reject(new Fail("no"));
     });

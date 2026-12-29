@@ -1,0 +1,49 @@
+import { currentWorker, workerCount } from "velt/task";
+
+// Every worker computes, so the tasks that wait go to a thread more (std's stall monitor starts it).
+// It names one of the workers as its own, but never worker 0, which alone may call the host.
+
+const zeroComputes = new Atomic<bool>(false);
+const said = new Atomic<i64>(0);
+const wrong = new Atomic<i64>(0);
+const computing = new Atomic<i64>(0);
+
+/** Computes on its worker until every short task ran, two seconds at most. */
+async function computes(tasks: i64): Promise<void> {
+  computing.add(1);
+  while (computing.load() < workerCount()) {}
+  if (currentWorker() === 0) {
+    zeroComputes.store(true);
+  }
+  const end = performance.now() + 2000.0;
+  while (said.load() < tasks && performance.now() < end) {}
+  if (currentWorker() === 0) {
+    zeroComputes.store(false);
+  }
+}
+
+async function short(): Promise<void> {
+  while (!zeroComputes.load()) {
+    await yieldNow();
+  }
+  const at = currentWorker();
+  if (at === 0 && zeroComputes.load()) {
+    wrong.add(1);
+  }
+  said.add(1);
+}
+
+async function main() {
+  const own: Promise<void>[] = [];
+  const tasks: Promise<void>[] = [];
+  for (let i: i64 = 0; i < 20; i++) {
+    tasks.push(spawn(short()));
+  }
+  for (let i: i64 = 0; i < workerCount(); i++) {
+    own.push(spawn(computes(20), { worker: i }));
+  }
+  await Promise.all(tasks);
+  const all = said.load();
+  await Promise.all(own);
+  console.log(all, wrong.load());
+}

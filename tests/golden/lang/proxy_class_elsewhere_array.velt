@@ -1,5 +1,5 @@
 // An element of an array cast to `Table[]`, a proxy of a plain object made elsewhere (#7708): Node reads its
-// traps, Velt stops with a `TypeError` that names the ways out.
+// traps, Velt throws a `TypeError` that names the ways out.
 class Table {
   p: number[] = [1, 2];
   name: string = "tbl";

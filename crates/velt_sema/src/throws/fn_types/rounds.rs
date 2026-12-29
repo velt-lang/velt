@@ -76,13 +76,20 @@ impl FnTypeSeeds {
             proxy_fields_off: _,
             proxy_fields_off_in: _,
             // By where the program wrote it.
-            any_sorts: _,
             tdz_stops: _,
         } = self;
+        // By rule in every check, the unit's as well ([`Self::any_by_rule`]).
+        let found = |is: &bool| *is && !super::super::common::common().anycalls;
         let all = [
-            (*any_calls_throw, "makes an `any` of a function that throws"),
-            (*any_generators, "makes an `any` of a generator"),
-            (*any_rejects, "makes an `any` of a promise that rejects"),
+            (
+                found(any_calls_throw),
+                "makes an `any` of a function that throws",
+            ),
+            (found(any_generators), "makes an `any` of a generator"),
+            (
+                found(any_rejects),
+                "makes an `any` of a promise that rejects",
+            ),
             (*any_loose, "stores an `any`'s errors by their type"),
             (!methods.is_empty(), "writes an interface's method"),
             (!wrappers.is_empty(), "wraps a function"),
@@ -333,6 +340,14 @@ impl FnSites {
     /// (`Ctx::without_proxy_fields`)?
     pub(crate) fn proxy_fields_on(&self) -> bool {
         self.proxy_fields && !self.seeds.proxy_fields_off
+    }
+
+    /// Does this check count errors of proxies' fields or views, which one with errors is started
+    /// over without (`Ctx::without_proxy_fields`)? With one error type none is.
+    pub(crate) fn counts_proxy_fields(&self) -> bool {
+        !super::super::common::common().types
+            && (self.proxy_fields || self.view_refusals)
+            && !self.seeds.proxy_fields_off
     }
 
     /// Is this the last check, whatever it finds?

@@ -87,6 +87,8 @@ mod fault_variant_hooks;
 mod proxy_record_hooks;
 #[macro_use]
 mod outside_hooks;
+#[macro_use]
+mod proxied_hooks;
 pub use module_hooks::BLOCKS_MODULE_ENTRY;
 
 /// The off-task hub's module (std/lang/hooks/share_off.velt): its hooks are live only once the
@@ -99,14 +101,14 @@ pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
-with_outside_hooks! {
+with_proxied_hooks! {
     // array.velt: array constructors.
     /// `new Array<T>(n).fill(v)` (`velt_sema` `array_ctor.rs`).
     array_filled => lang_hooks_array, "arrayFilled", sig(<A>(f64, &A) -> [A]);
     /// `new Array<T>(x).fill(v)` with an `x` that is no number.
     array_one => lang_hooks_array, "arrayOne", sig(<A, B>(&A, move B) -> B);
     /// `Array.from({ length: n }, f)`.
-    array_from_length => lang_hooks_array, "arrayFromLength", sig(<A, B>(i64, &Fn((i64) -> A throws B)) -> [A] throws B);
+    array_from_length => lang_hooks_array, "arrayFromLength", sig(<A>(i64, &Fn((i64) -> A throws any)) -> [A] throws any);
 
     // pow.velt: `**` on floats.
     /// `a ** b` and `Math.pow` on floats (`velt_vir` `lower/ops.rs`): V8's results, through
@@ -326,11 +328,11 @@ with_outside_hooks! {
     /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
     // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
-    // error (#2196); process.velt imports the module, so every program loads it. The first two
-    // name no extern they replace: std's slot (thrown_at.velt) was always its own natively.
-    /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
-    /// thread's (`velt_vir` `lower/errors.rs`).
+    // error (#2196); process.velt imports the module, so every program loads it.
+    /// `(loc)`: at a `throw`, its location (a static string's address, or null) is the thread's.
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
+    /// `(loc)`: after a call that threw (out of std), its location, where the thread has none.
+    fill_thrown_at => lang_hooks_uncaught, "fillThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
     /// The thread's location (null: none), which an `Uncaught …` report appends.
     thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> or_null(Ptr(u8))), lowered;
     /// Before an `Uncaught …` report: returns on the first thread to report, and on it again;
@@ -338,6 +340,8 @@ with_outside_hooks! {
     uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered;
     /// An `Uncaught …` report's text to stderr, after what stdout holds and past the writer's lock.
     uncaught_write => lang_hooks_uncaught, "uncaughtWrite", sig((&string) -> void), lowered;
+    /// The report of an error found where nothing can catch it, by its text (`TypeError: …`).
+    uncaught_fault => lang_hooks_uncaught, "uncaughtFault", sig((&string) -> void), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_heap_alloc`'s job: `(size, align)`, the block's address.
@@ -627,7 +631,7 @@ with_outside_hooks! {
     /// was replaced, not written into).
     array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
-    array_view_sort => lang_hooks_array_view_sort, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
+    array_view_sort => lang_hooks_array_view_sort, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &mut Fn((A, A) -> B), &mut Fn((B) -> bool)) -> void), lowered;
 
     // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
     /// One tuple view's state: the original.
@@ -660,6 +664,18 @@ with_outside_hooks! {
     error_no_message => lang_hooks_error, "noMessage", sig(() -> string);
     error_message => lang_hooks_error, "errorMessage", sig((&Error) -> string), lowered, constructs(ErrorMessage);
 
+    // thrown.velt: thrown values that are no `Error` (`velt_sema` `body/expr/thrown_values.rs`).
+    /// The error `throw value` throws: `value` itself, or the `ThrownValue` that carries it.
+    thrown_error => lang_hooks_thrown, "thrownError", sig((move any) -> Error);
+    /// The thrown value an `Error` stands for, where it becomes an `any`.
+    thrown_inside => lang_hooks_thrown, "thrownInside", sig((move Error) -> any);
+    /// `e.message` where `e` may stand for one.
+    thrown_message => lang_hooks_thrown, "thrownMessage", sig((&Error) -> string);
+    /// The reason of a rejection as the type of a handler's parameter.
+    reason_as => lang_hooks_thrown, "reasonAs", sig(<A>(&any) -> A throws any);
+    /// `e as MyError` of an error that is none (`velt_sema` `downcast.rs`): a `TypeError` whose `cause` is `e`.
+    error_not_as => lang_hooks_thrown, "errorNotAs", sig((move string, move Error) -> never throws any);
+
     // string.velt: the characters a `for...of` over a string iterates.
     /// The code points `for (const c of s)` iterates (`velt_sema` `loops.rs`).
     string_code_points => lang_hooks_string, "stringCodePoints", sig((&string) -> [string]);
@@ -680,7 +696,7 @@ with_outside_hooks! {
     json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
     // json_revive.velt: demanded, as json_replace.velt is.
     /// `JSON.parse(text, reviver)` (`velt_sema` `json_callbacks.rs`).
-    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig(<A>(&string, &Fn((string, any) -> any throws A)) -> any throws union(JsonError, RangeError, A));
+    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig((&string, &Fn((string, any) -> any throws any)) -> any throws any);
     /// The same with a reviver of type `Function`, called with the member's holder as `this`.
     json_parse_revived_this => lang_hooks_json_revive, "jsonParseRevivedThis", sig((&string, &Function) -> any throws union(JsonError, RangeError));
 
@@ -716,59 +732,6 @@ with_outside_hooks! {
     any_has_own_sym => lang_hooks_proxy, "anyHasOwnSym", sig((&any, &string, symbol) -> bool);
     /// `KEY in o` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_has_sym => lang_hooks_proxy, "anyHasSym", sig((&any, &string, symbol) -> bool);
-    /// What a `for...of` over an `any`, or a spread of one, walks in place of a proxy
-    /// (`velt_sema` `for_any.rs`).
-    proxy_iterable => lang_hooks_proxy_walk, "proxyIterable", sig((move any) -> any throws TypeError);
-    /// The same where an error has nowhere to go: it ends the process as uncaught.
-    proxy_iterable_uncaught => lang_hooks_proxy_walk, "proxyIterableUncaught", sig((move any) -> any);
-    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
-    /// also in a program that makes no proxy, whose casts make views.
-    proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
-    /// `Object.prototype.toString.call(v)` of an `any` where proxies exist: the tag a proxy's own
-    /// `[Symbol.toStringTag]` gives, `""` for none (`velt_sema` `object_own.rs`).
-    proxy_tag => lang_hooks_proxy_walk, "proxyTag", sig((move any) -> string);
-    /// The same where an error has nowhere to go: it ends the process as uncaught.
-    proxy_tag_uncaught => lang_hooks_proxy_walk, "proxyTagUncaught", sig((move any) -> string);
-    /// `tag`, a class's own, but for a proxy whose `get` trap gave none.
-    proxy_own_tag => lang_hooks_proxy_walk, "proxyOwnTag", sig((move any, move string) -> string);
-    /// `tag`, a `Date`'s, an `Error`'s or a `RegExp`'s, but for a proxy.
-    proxy_kind_tag => lang_hooks_proxy_walk, "proxyKindTag", sig((&any, move string) -> string);
-    /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
-    any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
-    /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).
-    any_set_key => lang_hooks_proxy, "anySetKey", sig((move any, &any, move any) -> void);
-    /// `o[KEY] = v` of an `any` with a symbol constant `KEY` (`velt_sema` `dynamic_write.rs`).
-    any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void);
-    /// `Object.values(o)` of an `any` that may be a proxy.
-    any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any]);
-    /// `o.key` of a class getter on an instance brand holding a typed proxy (`proxy_getters.rs`).
-    brand_getter_read => lang_hooks_proxy, "brandGetterRead", sig((move any, move string) -> any);
-    /// `has_own_property` where proxies exist (`velt_sema` `proxy.rs`, `velt_vir` `any_proxy.rs`).
-    has_own_property_proxy => lang_hooks_proxy, "HasOwnPropertyProxy", class, lowered;
-    /// A typed proxy as the `any` it is (`velt_sema` `for_in_proxy.rs`).
-    proxy_any => lang_hooks_proxy, "proxyAny", sig((move any) -> any);
-    /// `"k" in x` of a typed proxy: its `has` trap (`velt_sema` `proxy.rs`).
-    proxy_has => lang_hooks_proxy, "proxyHas", sig((&any, move string) -> bool);
-    /// `Object.hasOwn(x, k)` of a typed proxy: its `getOwnPropertyDescriptor` trap.
-    proxy_has_own_of => lang_hooks_proxy, "proxyHasOwnOf", sig((move any, move string) -> bool);
-    /// `Object.keys(x)` of a typed proxy: the keys its traps list (`velt_sema` `proxy.rs`).
-    proxy_keys_of => lang_hooks_proxy, "proxyKeysOf", sig((&any) -> [string]);
-    /// `new Proxy(target, handler)` with a handler typed `any` (`velt_sema` `proxy.rs`).
-    proxy_new_any => lang_hooks_proxy, "proxyNewAny", sig((move any, move any) -> any);
-    /// `f.call(o)` of a class's method read through `any`: a proxy `o`'s `get` would run twice.
-    proxy_call_check => lang_hooks_proxy, "proxyCallCheck", sig((&any) -> void);
-    /// `{ ...o }` of an `any` that may be a proxy: its enumerable own entries, a record's with its symbol keys.
-    spread_any_proxy => lang_hooks_proxy, "spreadAnyProxy", sig((&mut Record(string, any), &any) -> void);
-    /// The member a symbol constant names, of `{ ...o }` (`record_literal.rs`).
-    spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
-    /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
-    spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
-    /// The object whose type names the symbols a proxy lists as its target's, `undefined` for none.
-    proxy_symbol_holder => lang_proxy_traps, "proxySymbolHolder", sig((&any) -> any);
-    /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
-    rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
-    /// `rest_any` in a program that loads `Proxy`.
-    rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
 
 #[macro_use]

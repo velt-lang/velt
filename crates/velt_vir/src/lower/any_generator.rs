@@ -13,11 +13,15 @@ use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
-    /// Of a generator type that throws `any`: its class and type arguments.
+    /// Of a generator type that throws `any`, or what every one does (`TyTable::one_error`): its class
+    /// and type arguments.
     fn caught_generator(&mut self, ty: TyId) -> Option<(DefId, Vec<TyId>)> {
+        let one = self.hir.types().one_error;
         match self.kind(ty) {
             TyKind::Adt(d, args)
-                if args.len() >= 2 && self.is_generator(d) && self.is_dynamic(args[1]) =>
+                if args.len() >= 2
+                    && self.is_generator(d)
+                    && (self.is_dynamic(args[1]) || one == Some(args[1])) =>
             {
                 Some((d, args))
             }
@@ -37,7 +41,7 @@ impl Cx<'_> {
         })
     }
 
-    /// Is `ty` a generator type that throws `any` (what a cast of an `any` gives) of which no
+    /// Is `ty` such a generator type (what a cast of an `any` gives) of which no
     /// `any` holds an object? The test for one must not build its table, which would then count
     /// as a held one (`held_generators`).
     pub(super) fn generator_never_held(&mut self, ty: TyId) -> bool {

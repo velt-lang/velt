@@ -41,7 +41,7 @@ import * as yr from "./sched_yield_round";
  * worker 0 (sched_exit.velt `handToMain`) is looked at the same way, first: the reporting worker
  * stores it, then wakes worker 0 only if its park word is up.
  */
-function parkable(e: usize): bool {
+export function parkable(e: usize): bool {
   const g = m.ld(e + t.E_MAIN);
   // Idle: what its tasks printed reaches the OS before the worker sleeps, as the runtime's
   // workers do. A reader of a pipe waits for it, maybe for as long as the sleep (#2873).
@@ -345,7 +345,7 @@ export function timersTick(e: usize, round: bool): void {
 }
 
 /** `park`'s look at the timers before it waits: how long its sleeps let it wait (ms; -1: any). */
-function timersNext(e: usize): i64 {
+export function timersNext(e: usize): i64 {
   if (stdUsed("nodeTimers")) {
     return order.next(e);
   }
@@ -447,3 +447,9 @@ export function resumed(e: usize): void {
     mon.kick(e);
   }
 }
+
+/** What else a root task's flags have (`#sched-park`): nothing, it may move as any other. */
+export const ROOT_FLAGS: u32 = 0;
+
+/** Is worker 0's thread unlike every other (`#sched-park`)? No: a spare may name any worker's. */
+export const ZERO_ALONE: bool = false;

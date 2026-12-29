@@ -1,0 +1,183 @@
+// What reads a generator throws what that one does: a loop over a call, one over a generator held,
+// `next()` by hand, `yield*`, and a `finally` that throws as the loop is left; sync and async ones,
+// quiet ones beside others of the same type that throw.
+
+let refuses = false;
+
+function check(what: string): void {
+  if (refuses) {
+    throw new RangeError(what);
+  }
+}
+
+function* upTo(n: number): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+function* atEnd(n: number): Generator<number> {
+  yield* upTo(n);
+  check("end");
+}
+
+function* cleaned(n: number): Generator<number> {
+  try {
+    yield* upTo(n);
+  } finally {
+    check("cleanup");
+  }
+}
+
+function* mapped<T>(xs: T[], f: (x: T) => number): Generator<number> {
+  for (const x of xs) {
+    yield f(x);
+  }
+}
+
+async function* later(n: number): AsyncGenerator<number> {
+  for (let i = 0; i < n; i++) {
+    await null;
+    yield i;
+  }
+}
+
+async function* laterEnd(n: number): AsyncGenerator<number> {
+  for await (const x of later(n)) {
+    yield x;
+  }
+  await null;
+  check("async end");
+}
+
+async function* laterCleaned(n: number): AsyncGenerator<number> {
+  try {
+    yield* later(n);
+  } finally {
+    await null;
+    check("async cleanup");
+  }
+}
+
+function sum(g: Generator<number>): number {
+  let s = 0;
+  for (const x of g) {
+    s += x;
+  }
+  return s;
+}
+
+function quiet(n: number): number {
+  let s = 0;
+  for (const x of upTo(n)) {
+    s += x;
+  }
+  return s;
+}
+
+function broken(n: number): number {
+  for (const x of cleaned(n)) {
+    if (x === 1) {
+      break;
+    }
+  }
+  return n;
+}
+
+function byHand(g: Generator<number>): string {
+  const seen: string[] = [];
+  let r = g.next();
+  while (r.done !== true) {
+    seen.push(`${r.value}`);
+    r = g.next();
+  }
+  return seen.join();
+}
+
+function twice(n: number): number {
+  let s = 0;
+  for (const x of mapped([n, n + 1], (y) => y * 2)) {
+    s += x;
+  }
+  return s;
+}
+
+function checked(n: number): number {
+  let s = 0;
+  for (const x of mapped([n], (y) => {
+    check("given");
+    return y;
+  })) {
+    s += x;
+  }
+  return s;
+}
+
+async function quietLater(n: number): Promise<number> {
+  let s = 0;
+  for await (const x of later(n)) {
+    s += x;
+  }
+  return s;
+}
+
+async function endLater(n: number): Promise<number> {
+  let s = 0;
+  for await (const x of laterEnd(n)) {
+    s += x;
+  }
+  return s;
+}
+
+async function brokenLater(n: number): Promise<number> {
+  for await (const x of laterCleaned(n)) {
+    if (x === 1) {
+      break;
+    }
+  }
+  return n;
+}
+
+async function handLater(g: AsyncGenerator<number>): Promise<string> {
+  const seen: string[] = [];
+  let r = await g.next();
+  while (r.done !== true) {
+    seen.push(`${r.value}`);
+    r = await g.next();
+  }
+  return seen.join();
+}
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+async function awaited(name: string, f: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, String(await f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("quiet", () => quiet(4));
+  tried("held", () => sum(upTo(4)));
+  tried("held end", () => sum(atEnd(4)));
+  tried("held cleanup", () => sum(cleaned(4)));
+  tried("broken", () => broken(4));
+  tried("by hand", () => byHand(upTo(3)));
+  tried("by hand end", () => byHand(atEnd(3)));
+  tried("mapped", () => twice(3));
+  tried("given", () => checked(3));
+  await awaited("later", () => quietLater(4));
+  await awaited("later end", () => endLater(4));
+  await awaited("later broken", () => brokenLater(4));
+  await awaited("later by hand", () => handLater(later(3)));
+  await awaited("later by hand end", () => handLater(laterEnd(3)));
+}

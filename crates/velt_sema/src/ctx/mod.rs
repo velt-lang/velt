@@ -434,14 +434,12 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
-    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
-    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>, // `throws::wrappers`.
     pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
-    /// The generators whose errors end the program, and values that may throw (`throws::any_endings`).
-    pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
-    pub held_errors: FxHashSet<Span>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
+    /// Functions without a written result that return a caught error (`thrown_values.rs`).
+    pub returns_caught: FxHashSet<DefId>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
@@ -503,8 +501,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
-    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
-    /// threads, so module state is refused in them as in `c_thunks`.
+    pub locks_held: bool, // Has a body checked so far a call of a lock's `with`, `read` or `write`?
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where (as `c_thunks`).
     pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// Where each `NativeCallback` is made (`hir::Program::c_callbacks`).
     pub native_callbacks: Vec<velt_common::Span>,
@@ -631,9 +629,6 @@ pub(crate) struct Ctx<'m> {
     pub ret_checks: Vec<crate::defs::RetCheck>,
     /// Uses of functions whose return types are being inferred (`body::recursion`).
     pub rec: crate::body::recursion::RecState,
-    /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
-    /// integers is a `number` (`f64`) there, which an override may return a fraction in.
-    pub overridden: FxHashSet<DefId>,
     /// The names of the program's `protected` members (`ctx/protected.rs`).
     pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of
@@ -678,15 +673,18 @@ pub(crate) struct Ctx<'m> {
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
-    /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
+    /// The same of those that make a `Proxy` of it (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>, // `hir::Program::throwing_ops`
-    /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
+    /// The spans of `hir::Program::throwing_ops`, `tested_reads` and `super_calls`.
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
+    /// Those of `throwing_ops` that are never a compile error (`FnCx::note_throwing`).
+    pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
-    /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
-    pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
+    /// Type arguments written before base classes were known.
+    pub deferred_arguments: crate::ts_protocol::DeferredArguments,
     pub diags: Diagnostics,
     /// The checks under way, innermost last (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
@@ -703,12 +701,12 @@ pub(crate) struct Ctx<'m> {
     pub body_records: Option<crate::body::recheck::Records>,
     /// A std module was demanded that the check could not load (a kept check's clone loads none).
     pub std_missed: bool,
-    /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
-    pub missing_hooks: Vec<&'static str>,
+    pub missing_hooks: Vec<&'static str>, // `hook_fn` reported them: once each
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
     /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
     pub refusals_caught: bool,
+    pub refusal_and_catch: (bool, bool), // of the program's own code (`settle_refusals`)
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,
@@ -742,6 +740,8 @@ pub(crate) struct Ctx<'m> {
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
+    /// The types of the values that are no errors and that the program throws (`names_errors.rs`).
+    pub values_thrown: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`), found when asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):

@@ -1,0 +1,36 @@
+0 alone {"id":0,"name":"plain"}
+0 deep {"id":0,"name":"plain"}
+0 array [{"id":0,"name":"plain"},{"id":0,"name":"plain"}]
+0 field {"user":{"id":0,"name":"plain"}}
+0 record {"a":{"id":0,"name":"plain"}}
+0 option {"u":{"id":0,"name":"plain"}}
+1 alone caught RangeError hook
+1 deep caught RangeError hook
+1 array caught RangeError hook
+1 field caught RangeError hook
+1 record caught RangeError hook
+1 option caught RangeError hook
+2 alone "fine"
+2 deep "fine"
+2 array ["fine","fine"]
+2 field {"user":"fine"}
+2 record {"a":"fine"}
+2 option {"u":"fine"}
+3 alone caught RangeError kept
+3 deep caught RangeError kept
+3 array caught RangeError kept
+3 field caught RangeError kept
+3 record caught RangeError kept
+3 option caught RangeError kept
+4 alone caught TypeError Converting circular structure to JSON
+4 deep caught TypeError Converting circular structure to JSON
+4 array caught TypeError Converting circular structure to JSON
+4 field caught TypeError Converting circular structure to JSON
+4 record caught TypeError Converting circular structure to JSON
+4 option caught TypeError Converting circular structure to JSON
+5 alone caught TypeError Do not know how to serialize a BigInt
+5 deep caught TypeError Do not know how to serialize a BigInt
+5 array caught TypeError Do not know how to serialize a BigInt
+5 field caught TypeError Do not know how to serialize a BigInt
+5 record caught TypeError Do not know how to serialize a BigInt
+5 option caught TypeError Do not know how to serialize a BigInt

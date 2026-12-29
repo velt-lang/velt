@@ -73,3 +73,74 @@ fn disjoint_temporaries_share_their_slot() {
         "frame of 1000 disjoint temporaries is {size} bytes"
     );
 }
+
+/// `fn f(out: ptr)`: `n` calls of `step(&r)`, each with a result `r` of its own, whose error goes
+/// to `out` and ends the function: what follows a call that may throw.
+fn throwing_calls(n: usize) -> Program {
+    let (mut pb, _) = ProgramBuilder::new();
+    let result = pb.agg(AggLayout {
+        name: "Result<(), Error>".into(),
+        size: 16,
+        align: 8,
+        fields: vec![(Ty::U8, 0), (Ty::U64, 8)],
+    });
+    let step = pb.ext("velt_test_step", &[Ty::Ptr], Ty::Unit, false);
+    let mut fb = FuncBuilder::new("throwing_calls", &[Ty::Ptr], Ty::Unit, Linkage::Export);
+    let out = fb.param(0);
+    let mut b = fb.block();
+    let unit = || Terminator::Return(Operand::Const(Const::Unit, Ty::Unit));
+    for _ in 0..n {
+        let (r, at) = (fb.local(Ty::Agg(result)), fb.local(Ty::Ptr));
+        let failed = fb.local(Ty::Bool);
+        fb.assign(b, at, Rvalue::AddrOf(place(r, vec![])));
+        let (after, bad, good) = (fb.block(), fb.block(), fb.block());
+        fb.term(
+            b,
+            Terminator::Call {
+                callee: Callee::Extern(step),
+                args: vec![copy_local(at)],
+                dest: None,
+                next: after,
+                unwind: None,
+            },
+        );
+        let tag = Operand::Copy(place(r, vec![Proj::Field(0)]));
+        fb.assign(
+            after,
+            failed,
+            Rvalue::Binary(BinOp::Ne, tag, int(0, Ty::U8)),
+        );
+        fb.term(
+            after,
+            Terminator::Branch {
+                cond: copy_local(failed),
+                then: bad,
+                els: good,
+            },
+        );
+        let err = Operand::Copy(place(r, vec![Proj::Field(1)]));
+        let to = place(out, vec![Proj::Deref(Ty::U64)]);
+        fb.push(bad, Stmt::Assign(to, Rvalue::Use(err)));
+        fb.term(bad, unit());
+        b = good;
+    }
+    fb.term(b, unit());
+    pb.add(fb.finish());
+    let (main, b) = main_fb();
+    pb.add(finish_main(main, b, 0));
+    pb.p
+}
+
+/// Each result is dead once its error is handed on or it has none. With the ways out after all the
+/// rest of the function in the planner's order, every result was live to the end: 3 KB here.
+#[test]
+fn results_of_calls_that_may_throw_share_their_slot() {
+    let opts = CodegenOptions {
+        target: "x86_64-unknown-linux-gnu".into(),
+        optimize: false,
+        cpu: None,
+    };
+    let bytes = emit_object(&throwing_calls(200), &opts).unwrap();
+    let size = frame_size(&bytes, "throwing_calls");
+    assert!(size <= 64, "frame of 200 calls' results is {size} bytes");
+}

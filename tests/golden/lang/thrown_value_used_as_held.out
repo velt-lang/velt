@@ -1,0 +1,8 @@
+6 3 2,1,3
+a 1
+b 2
+true [ 'a', 'b' ] 3
+boolean true -0.5 null
+2 made [ 'n', 'twice', 'toString' ] {"n":1,"twice":2}
+[ 1, 2 ]
+3 true far RangeError: far

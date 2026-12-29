@@ -341,7 +341,12 @@ impl Ctx<'_> {
     /// May the getter or the setter `name` of class `t` (or of its bases), or of the literal with
     /// accessors whose hidden struct is `t`, throw? A view reads and writes through `any`, whose
     /// accessor calls end the process on an error a `catch` would take.
+    /// With one error type for all, what such a call throws reaches the `catch` (velt_vir
+    /// lower/any_threw.rs `getter_catches`).
     pub(crate) fn accessor_throws(&mut self, t: TyId, name: &str) -> bool {
+        if self.ty.table.one_error.is_some() {
+            return false;
+        }
         if self.literal_struct(t) {
             // A literal's accessors are functions in its fields `name` and `set name`.
             let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
@@ -408,7 +413,7 @@ impl Ctx<'_> {
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a
     /// function type written without `throws` (`TyOp::ErrSite`) nothing is known to throw into.
     fn may_throw(&mut self, e: TyId) -> bool {
-        e != self.ty.never && !self.var_known_empty(e)
+        !self.no_errors(e) && !self.var_known_empty(e)
     }
 
     /// Is `name` a `readonly` field of class `t` or of one of its bases? Node writes it through a

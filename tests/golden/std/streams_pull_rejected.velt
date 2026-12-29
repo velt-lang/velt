@@ -1,7 +1,7 @@
 // check: no leaks
 // A stream's `pull`, `start` or `cancel` whose promise is rejected from a `then` callback
 // errors the stream, as in Node, instead of ending the process (#3644): such a promise is a
-// `Promise<never, Error>`, which converts to the `Promise<void, unknown>` the callback types
+// `Promise<never>`, which converts to the `Promise<void>` the callback types
 // take, as TypeScript lets a `Promise<never>` stand for any promise. The Node twin is
 // streams_pull_rejected.mjs.
 class Box {
@@ -16,7 +16,7 @@ function hang(): Promise<never> {
   return new Promise<never>((resolve) => {});
 }
 
-function rejects(): Promise<never, Error> {
+function rejects(): Promise<never> {
   return Promise.reject(new Error("never widened"));
 }
 
@@ -62,18 +62,18 @@ async function main(): Promise<void> {
   }
 
   // The conversion itself: a promise that only rejects, as a promise of another value type.
-  const p: Promise<void, unknown> = Promise.resolve().then(() => {
+  const p: Promise<void> = Promise.resolve().then(() => {
     throw new Error("void");
   });
-  const q: Promise<number, unknown> = Promise.reject(new Error("number"));
+  const q: Promise<number> = Promise.reject(new Error("number"));
   const w: Promise<void> = Promise.resolve().then(() => {
     throw new Error("void, its error inferred");
   });
   // A promise of no value widened to promises of other value types.
-  const n: Promise<number, unknown> = rejects();
-  const t2: Promise<string, unknown> = rejects();
-  const b: Promise<Box, unknown> = rejects();
-  for (const x of [p, q, w, n, t2, b] as Promise<unknown, unknown>[]) {
+  const n: Promise<number> = rejects();
+  const t2: Promise<string> = rejects();
+  const b: Promise<Box> = rejects();
+  for (const x of [p, q, w, n, t2, b] as Promise<unknown>[]) {
     try {
       await x;
     } catch (e) {

@@ -71,7 +71,11 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
                 // Thrown and not caught, it is reported as `console.log` prints it: lowering
                 // builds that from the signature, whatever the body throws. (`hir::FnDef::throws`
                 // is filled in later, by `finalize::build_defs`.)
-                let thrown = fi.declared_throws.as_ref().and_then(|d| d.ty);
+                // A closure without a clause has the one error type (`TyTable::one_error`), which
+                // says nothing of what it throws: its body does.
+                let one = cx.ty.table.one_error;
+                let said = |d: &&crate::defs::DeclaredThrows| d.written.is_some() || d.ty != one;
+                let thrown = fi.declared_throws.as_ref().filter(said).and_then(|d| d.ty);
                 w.thrown.extend(thrown);
                 w.formats.extend(thrown);
             }
@@ -140,8 +144,8 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
 }
 
 /// The walk of a function's body: every expression, but the `then` block of an
-/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]), which lowering
-/// leaves out too. Only the block's expressions are left out: the function's locals count, so
+/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]) and the rest of its
+/// condition, which lowering leaves out too. Only the block's expressions are left out: the function's locals count, so
 /// std declares none in such a block.
 struct Guarded<'a> {
     ty: &'a crate::types::Types,
@@ -169,7 +173,15 @@ impl crate::visit_ref::Visit for Guarded<'_> {
         };
         self.w.std_guarded.push((name.to_string(), self.d));
         let skip = &mut self.skip;
-        crate::visit_ref::exprs(then, &mut |e| _ = skip.insert(e as *const hir::Expr));
+        let mut skip = |e: &hir::Expr| _ = skip.insert(e as *const hir::Expr);
+        crate::visit_ref::exprs(then, &mut skip);
+        // What the condition asks after `stdUsed(name) &&` is not lowered either
+        // (`e instanceof ThrownValue` would make that class live).
+        let mut asked = cond;
+        while let E::Logical { lhs, rhs, .. } = &asked.kind {
+            crate::visit_ref::exprs_in(rhs, &mut skip);
+            asked = lhs;
+        }
     }
 
     fn expr(&mut self, e: &hir::Expr) {
@@ -381,6 +393,13 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Throw(v) => {
             w.formats.push(v.ty);
             w.thrown.push(v.ty);
+        }
+        // `x as T` that fails: lowering throws a `TypeError` ([`super::live_type_error`]).
+        E::Call {
+            callee: Callee::Intrinsic(I::Panic),
+            args,
+        } if w.program && ty.table.one_error.is_some() && fails_assertion(args) => {
+            w.asserts = true;
         }
         E::Call {
             callee: Callee::Intrinsic(I::ToString | I::TemplateToString),
@@ -608,4 +627,10 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
     evaluate(cx, &w);
     add_walk(cx, w);
+}
+
+/// Is the message `args` of a `Panic` one of a type assertion that fails?
+fn fails_assertion(args: &[hir::Expr]) -> bool {
+    matches!(args, [m] if matches!(&m.kind, E::Lit(hir::Lit::Str(s))
+        if hir::failed_assertion(s).or(hir::failed_conversion(s)).is_some()))
 }

@@ -1,0 +1,11 @@
+data,error true false false
+code false true true
+ false true false
+none
+text a false
+number 2 false
+null true
+error e false
+keys k false
+other false
+other false

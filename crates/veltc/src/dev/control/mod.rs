@@ -210,6 +210,8 @@ impl Control {
                 }
             }
             Heard::Host(Report::Built(built)) => self.built(built),
+            // (No program is handed over under `--control`.)
+            Heard::Host(Report::Told(..)) => {}
             Heard::Reloaded(answer) => self.reloaded(answer),
             Heard::Linked(linked) => self.linked(linked),
         }
@@ -278,7 +280,12 @@ impl Control {
             let tell = self.tell.clone();
             let ask = move || {
                 // Which files changed since the last build is not known here.
-                let _ = tell.send(Heard::Reloaded(request_reload(&channel, &[], |_| {})));
+                let _ = tell.send(Heard::Reloaded(request_reload(
+                    &channel,
+                    &[],
+                    |_| {},
+                    &mut None,
+                )));
             };
             if std::thread::Builder::new().spawn(ask).is_ok() {
                 build.worker = Worker::Running;

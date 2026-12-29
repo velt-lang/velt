@@ -21,10 +21,48 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
 use velt_vir::slots::Scan;
-use velt_vir::vir::{self, Ty};
+use velt_vir::vir::{self, Operand, Rvalue, Stmt, Terminator, Ty};
 
 use crate::abi::size_align;
 use crate::CodegenResult;
+
+/// The address `function` writes its result to (`ret.out`), where a loop of it that makes calls runs
+/// without using it: kept in the frame, stored at the start and loaded where the result is written,
+/// after the loops. In a register it is alive from the first instruction to the last, for one or
+/// two writes, and a value the loop reads each turn gives way to it (Cranelift settles where a
+/// value lives for the whole function).
+pub(super) fn out_beside_loops(function: &vir::Function) -> Option<vir::Local> {
+    let out = vir::Local(function.params.len().checked_sub(1)? as u32);
+    let decl = &function.locals[out.0 as usize];
+    if decl.name.as_deref() != Some("ret.out") || decl.ty != Ty::Ptr {
+        return None;
+    }
+    let mut calls = false;
+    let cyclic = velt_vir::slots::on_cycles(function);
+    for (block, _) in function.blocks.iter().zip(cyclic).filter(|(_, c)| *c) {
+        if block_names(block, out) {
+            return None;
+        }
+        calls |= matches!(block.term, Terminator::Call { .. });
+    }
+    calls.then_some(out)
+}
+
+/// Whether `block` names local `l`.
+fn block_names(block: &vir::BasicBlock, l: vir::Local) -> bool {
+    let read = |o: &&Operand| matches!(o, Operand::Copy(p) if p.local == l);
+    let written = block.stmts.iter().any(|s| match s {
+        Stmt::Assign(to, Rvalue::AddrOf(of)) => to.local == l || of.local == l,
+        Stmt::Assign(to, _) => to.local == l,
+        _ => false,
+    });
+    let result = matches!(&block.term, Terminator::Call { dest: Some(d), .. } if d.local == l);
+    written
+        || result
+        || velt_vir::fingerprint::block_operands(block)
+            .iter()
+            .any(read)
+}
 
 /// Where each memory local goes: `local_slot[i]` indexes `slots` for a memory local `i`.
 pub(super) struct SlotPlan {

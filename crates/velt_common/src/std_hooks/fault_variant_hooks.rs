@@ -41,13 +41,9 @@ macro_rules! with_fault_variant_hooks {
             /// `array_filled`'s.
             array_filled_or_throw => lang_hooks_range_array, "arrayFilledOrThrow", sig(<A>(f64, &A) -> [A] throws RangeError);
             /// `iter_take`'s.
-            iter_take_or_throw => lang_hooks_range_iter, "iterTakeOrThrow", sig(<A>(move IteratorHelper(A, never), f64) -> IteratorHelper(A, never) throws RangeError);
+            iter_take_or_throw => lang_hooks_range_iter, "iterTakeOrThrow", sig(<A>(move IteratorHelper(A), f64) -> IteratorHelper(A) throws RangeError);
             /// `iter_drop`'s.
-            iter_drop_or_throw => lang_hooks_range_iter, "iterDropOrThrow", sig(<A>(move IteratorHelper(A, never), f64) -> IteratorHelper(A, never) throws RangeError);
-            /// `iter_take_e`'s.
-            iter_take_e_or_throw => lang_hooks_range_iter, "iterTakeEOrThrow", sig(<A, B>(move IteratorHelper(A, B), f64) -> IteratorHelper(A, B) throws RangeError);
-            /// `iter_drop_e`'s.
-            iter_drop_e_or_throw => lang_hooks_range_iter, "iterDropEOrThrow", sig(<A, B>(move IteratorHelper(A, B), f64) -> IteratorHelper(A, B) throws RangeError);
+            iter_drop_or_throw => lang_hooks_range_iter, "iterDropOrThrow", sig(<A>(move IteratorHelper(A), f64) -> IteratorHelper(A) throws RangeError);
             /// Before a call of a built-in method through `any` in a `try` (velt_sema
             /// `any_range.rs`): the value, the method and its first argument. The first of each
             /// pair finds nothing; its variant throws.

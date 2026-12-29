@@ -303,8 +303,54 @@ there, so a half-written or half-renamed file shows no error
 (`dev/orphan.rs`). The program is asked to end first, as for its next version, and killed after 1 s.
 (An executable of `--exe` has no such thread on macOS and Linux.)
 
-A restart runs the front end twice (once in the
-running host to decide, once in the new host). So the next host may start beside the
+**A version handed over** (`crates/veltc/src/dev/handed.rs`). To find out that a save restarts the program the
+running host has built the new version: checked, lowered and optimized. It sends it with its answer, and
+the supervisor gives it to the next host, which makes machine code of it and starts. So a restart takes
+the time of the code alone, not of the front end.
+
+- **What crosses** is a list of named parts: the VIR program (`velt_vir::vir::codec`), its counted types whole
+  (`CountedSeed::written`; what a debug build leaves for a later start lacks what versions are compared by),
+  its closures' numbers, std's hook library that it was built against or that there is none, every source
+  file with a hash of what was read, and what its generators read. No value, address or thread of the
+  running program does. The parts come after the identity of the compiler, as it was when the host
+  started (`velt` may be replaced while it runs), and a checksum; both are asked before anything is read,
+  and the VIR is verified before code is made of it. Whatever doesn't hold: the host builds the version
+  itself, and `-v` says why.
+- **No file.** The bytes go through the dev channel, and the supervisor gives them only to the process it
+  started for them. It keeps them until the next save, so a version that ends in a panic starts again
+  from them too. `velt` may be replaced while `velt dev` runs, so a supervisor
+  says to each host that it takes versions (`VELT_DEV_TAKES`), and an answer that carries one has a line of
+  its own (`hands`): with a `velt` on either side that knows of none, a restart is one that builds.
+- **The check behind it** (`dev/swap/behind.rs`). The new host has nothing a reload builds on, so it builds the
+  sources once more, cold, while the program runs. That keeps a check as every cold build does. Before
+  anything of the running version is touched the two are compared by content
+  (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
+  its lines, the counted types, the closures' numbers and the
+  hook library. It ends in one of five ways:
+  - the *same*: the next save goes on from it;
+  - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
+    watcher was not there yet, which builds them once until the next save. A program that isn't the same
+    counts as this too where one of its files is gone or holds something else by then, or was read by only one of
+    the two builds (std's mostly are by none), so that nobody knows whether it changed;
+  - *stopped* by a save;
+  - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
+    ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
+    `-v` says so, and the next save is built;
+  - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
+    supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
+    then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the
+    program's process ends itself.
+- **A save meanwhile.** One that changes only bodies waits for the check, once that has read the sources: the
+  rest of it is never longer than another. Any other stops it (`velt_common::stop`, asked between two
+  functions) and is built at once; nothing of a stopped check is kept.
+- **C code**: the names of the libraries go along, and the new host loads them itself before it takes over, as one
+  that builds does. Once they are built and before any is loaded it asks whether the headers that the
+  program's constants come from, and what its generators read, are as they were: if not, it builds.
+- **Not handed over**: a program that changed its directory or the variables the compiler
+  reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
+
+Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in
+the new one. There the next host may start beside the
 running one, ahead of its answer. The running one says before it builds whether one may, and whether
 it expects a restart (`dev/ahead.rs`): when the save changed what ran at the program's start, the statements
 of `main` or of a script without the code of the functions written there, and more than the bodies of

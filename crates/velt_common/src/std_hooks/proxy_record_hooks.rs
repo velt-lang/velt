@@ -19,15 +19,15 @@ macro_rules! with_proxy_record_hooks {
             /// `for (k in r)`, over a list of the keys.
             record_key_step_proxy => lang_hooks_proxy_record, "recordKeyStepProxy", sig(<A>(move Record(string, A), &or_null([string]), usize) -> usize);
             /// `r[k]`.
-            record_get_key_proxy => lang_hooks_proxy_record, "recordGetKeyProxy", sig(<A>(move Record(string, A), move union(string, symbol)) -> or_undefined(A));
+            record_get_key_proxy => lang_hooks_proxy_record, "recordGetKeyProxy", sig(<A>(&Record(string, A), &union(string, symbol)) -> or_undefined(A));
             /// `r[k] = v`.
-            record_set_key_proxy => lang_hooks_proxy_record, "recordSetKeyProxy", sig(<A>(move Record(string, A), move union(string, symbol), move A) -> void);
+            record_set_key_proxy => lang_hooks_proxy_record, "recordSetKeyProxy", sig(<A>(&mut Record(string, A), move union(string, symbol), move A) -> void);
             /// `delete r[k]`.
-            record_delete_key_proxy => lang_hooks_proxy_record, "recordDeleteKeyProxy", sig(<A>(move Record(string, A), move union(string, symbol)) -> bool);
+            record_delete_key_proxy => lang_hooks_proxy_record, "recordDeleteKeyProxy", sig(<A>(&mut Record(string, A), &union(string, symbol)) -> bool);
             /// `Object.hasOwn(r, k)`.
-            record_has_key_proxy => lang_hooks_proxy_record, "recordHasKeyProxy", sig(<A>(move Record(string, A), move union(string, symbol)) -> bool);
+            record_has_key_proxy => lang_hooks_proxy_record, "recordHasKeyProxy", sig(<A>(&Record(string, A), &union(string, symbol)) -> bool);
             /// `k in r`.
-            record_in_key_proxy => lang_hooks_proxy_record, "recordInKeyProxy", sig(<A>(move union(string, symbol), move Record(string, A)) -> bool);
+            record_in_key_proxy => lang_hooks_proxy_record, "recordInKeyProxy", sig(<A>(&union(string, symbol), &Record(string, A)) -> bool);
             /// `Reflect.ownKeys(r)`.
             record_own_keys_proxy => lang_hooks_proxy_record, "recordOwnKeysProxy", sig(<A>(move Record(string, A)) -> [union(string, symbol)]);
             /// `Object.getOwnPropertySymbols(r)`.
@@ -37,12 +37,12 @@ macro_rules! with_proxy_record_hooks {
             /// `record_assign_proxy`'s fault variant (`fault_variants.rs`).
             record_assign_proxy_or_throw => lang_hooks_proxy_record, "recordAssignProxyOrThrow", sig(<A>(move Record(string, A), move Record(string, A)) -> void throws TypeError), lowered;
             /// `record_set_key_proxy`'s fault variant (`fault_variants.rs`).
-            record_set_key_proxy_or_throw => lang_hooks_proxy_record, "recordSetKeyProxyOrThrow", sig(<A>(move Record(string, A), move union(string, symbol), move A) -> void throws TypeError), lowered;
+            record_set_key_proxy_or_throw => lang_hooks_proxy_record, "recordSetKeyProxyOrThrow", sig(<A>(&mut Record(string, A), move union(string, symbol), move A) -> void throws TypeError), lowered;
             /// A write to a record that may be a view of a proxy whose trap refuses it (`velt_vir`
             /// `record_routed.rs`).
             record_set_refusable => lang_hooks_proxy_record, "recordSetRefusable", sig(<A>(&mut Record(string, A), move string, move A) -> void throws TypeError), lowered;
             /// `record_delete_key_proxy`'s fault variant (`fault_variants.rs`).
-            record_delete_key_proxy_or_throw => lang_hooks_proxy_record, "recordDeleteKeyProxyOrThrow", sig(<A>(move Record(string, A), move union(string, symbol)) -> bool throws TypeError), lowered;
+            record_delete_key_proxy_or_throw => lang_hooks_proxy_record, "recordDeleteKeyProxyOrThrow", sig(<A>(&mut Record(string, A), &union(string, symbol)) -> bool throws TypeError), lowered;
         }
     };
 }

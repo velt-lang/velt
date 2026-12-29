@@ -1,0 +1,107 @@
+//! What a host tells its supervisor of the version it was handed, once it has checked it behind the program
+//! (`swap/behind.rs`).
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// What the check found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// The sources are other ones than those it was built from.
+    Changed,
+    /// It isn't what its sources give, and in what.
+    Unlike(String),
+}
+
+/// The last word of a host, with its process id, until the supervisor looks.
+#[derive(Clone, Default)]
+pub(super) struct LastWord(Arc<Mutex<Option<(u32, Told)>>>);
+
+/// Whether what a host found starts a rebuild.
+#[derive(Default)]
+pub(super) struct Answers {
+    /// Sources that had changed were built again since the last save. They may be other ones at every look
+    /// (a program that writes one as it starts), so that isn't done twice.
+    again: bool,
+}
+
+impl Answers {
+    /// A save came.
+    pub fn saved(&mut self) {
+        self.again = false;
+    }
+
+    /// `runs`: the host that `told` it still does.
+    pub fn rebuilds(&mut self, told: &Told, runs: bool) -> bool {
+        runs && match told {
+            Told::Changed => !std::mem::replace(&mut self.again, true),
+            Told::Unlike(_) => true,
+        }
+    }
+}
+
+impl LastWord {
+    pub fn put(&self, host: u32, told: Told) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((host, told));
+    }
+
+    pub fn take(&self) -> Option<(u32, Told)> {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).take()
+    }
+}
+
+/// What the user is told of a version that isn't what its sources give, `why` with it.
+pub(super) fn unlike(why: &str) -> String {
+    format!(
+        "the running version did not match its sources (a fault in velt: please report it, with `{why}`)"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sources_that_change_at_every_look_are_built_once_a_save() {
+        let mut answers = Answers::default();
+        assert!(!answers.rebuilds(&Told::Changed, false));
+        assert!(answers.rebuilds(&Told::Changed, true));
+        assert!(!answers.rebuilds(&Told::Changed, true));
+        answers.saved();
+        assert!(answers.rebuilds(&Told::Changed, true));
+        // A version that is wrong never runs on.
+        for _ in 0..2 {
+            assert!(answers.rebuilds(&Told::Unlike("f".into()), true));
+        }
+    }
+
+    /// The host knows whether it was heard, and with it who it is.
+    #[test]
+    fn what_is_told_is_answered() {
+        use crate::dev::handover::report_told;
+        use crate::dev::listeners::{Handover, Report};
+        let word = LastWord::default();
+        let of = word.clone();
+        let dev = Handover::start(move |report| {
+            if let Report::Told(pid, told) = report {
+                of.put(pid.unwrap_or(0), told);
+            }
+        })
+        .unwrap();
+        for told in [Told::Changed, Told::Unlike("code\nin f".into())] {
+            report_told(dev.name(), &told).unwrap();
+            let (host, heard) = word.take().expect("it is there once it is answered");
+            assert_eq!(host, std::process::id());
+            let one_line = Told::Unlike("code in f".into());
+            assert_eq!(
+                heard,
+                if told == Told::Changed {
+                    told
+                } else {
+                    one_line
+                }
+            );
+        }
+        let gone = format!("{}-gone", dev.name().to_string_lossy());
+        assert!(report_told(gone.as_ref(), &Told::Changed).is_err());
+    }
+}

@@ -37,6 +37,15 @@ pub(crate) struct ArrayReads {
     same: FxHashMap<Span, Span>,
 }
 
+impl ArrayReads {
+    /// What stands `inside` a body that is checked again: its new check notes its own. (An adapter,
+    /// which other bodies use too, stays.)
+    pub(crate) fn forget(&mut self, inside: impl Fn(&Span) -> bool) {
+        self.reads.retain(|s, _| !inside(s));
+        self.same.retain(|s, read| !inside(s) && !inside(read));
+    }
+}
+
 /// A read of an array of interface values through slot `slot` of `iface`.
 #[derive(Clone)]
 struct ArrayRead {

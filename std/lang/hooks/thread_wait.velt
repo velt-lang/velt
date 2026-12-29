@@ -1,0 +1,47 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory in a WebAssembly program of
+// several threads: WebAssembly's `memory.atomic.wait32` and
+// `memory.atomic.notify`. Every thread of such a program is a Web Worker's (or one of node's), which
+// may block: the page's own thread, which may not, runs none of the program
+// (docs/internals/design/wasm-threads.md).
+
+import { atomicAddress } from "velt/lang/intrinsics";
+
+declare function velt_wasm_atomic_wait32(address: u32, expected: u32, ns: i64): i32;
+declare function velt_wasm_atomic_notify(address: u32, count: u32): i32;
+declare host("velt:clock") function now(): f64;
+
+/**
+ * Sleeps while the word at `word` is `expected`, until a wake or for `ns` nanoseconds (-1: no
+ * limit), or for no reason.
+ */
+export function wordWaitNs(word: usize, expected: u32, ns: i64): void {
+  velt_wasm_atomic_wait32(word as u32, expected, ns);
+}
+
+/** Sleeps while the word at `word` is `expected`, until a wake (or for no reason). */
+export function wordWait(word: usize, expected: u32): void {
+  wordWaitNs(word, expected, -1);
+}
+
+/** As `wordWait`, for `us` microseconds at most. */
+export function wordWaitFor(word: usize, expected: u32, us: u32): void {
+  wordWaitNs(word, expected, (us as i64) * 1000);
+}
+
+/** Wakes one thread that sleeps on the word at `word`. */
+export function wordWake(word: usize): void {
+  velt_wasm_atomic_notify(word as u32, 1);
+}
+
+/** A monotonic clock in microseconds. */
+export function wordClock(): u64 {
+  return (now() * 1000.0) as u64;
+}
+
+/** A word no thread wakes: `yieldCore`'s. */
+const IDLE = new Atomic<u32>(0);
+
+/** Gives the core away for a moment: WebAssembly has no yield, so a sleep of a microsecond. */
+export function yieldCore(): void {
+  velt_wasm_atomic_wait32(atomicAddress(IDLE) as u32, 0, 1000);
+}

@@ -1,0 +1,12 @@
+// A promise's `reject` kept as a function that takes a text, and called with one: who catches it gets
+// the text (rejecter_by_another_name.velt).
+let fail: (m: string) => void = () => {};
+const p = new Promise<number>((ok, reject) => {
+  fail = reject;
+});
+fail("x");
+try {
+  await p;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

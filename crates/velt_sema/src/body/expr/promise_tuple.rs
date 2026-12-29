@@ -29,6 +29,15 @@ fn error_name(i: usize) -> String {
     format!("<all error {i}>")
 }
 
+/// The type arguments of a promise (or of how one settled) of `value`: its errors too, where types
+/// name them (`throws::common`).
+fn with_error(value: ast::TypeExpr, error: ast::TypeExpr) -> Vec<ast::TypeExpr> {
+    match crate::throws::common::common().types {
+        true => vec![value],
+        false => vec![value, error],
+    }
+}
+
 /// The names of the temporaries holding a tuple's elements (`promise_all_of_tuple`).
 const TUPLE_ITEM: &str = "<all tuple item ";
 
@@ -381,7 +390,7 @@ impl FnCx<'_, '_> {
                     ty: ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
                             path: vec![ident("Promise")],
-                            args: vec![named(&value_name(i)), named(&error_name(i))],
+                            args: with_error(named(&value_name(i)), named(&error_name(i))),
                         },
                         span,
                     },
@@ -416,7 +425,7 @@ impl FnCx<'_, '_> {
         let slot = ast::TypeExpr {
             kind: ast::TypeExprKind::Named {
                 path: vec![ident("Promise")],
-                args: vec![union.clone(), named(ERROR_NAME)],
+                args: with_error(union.clone(), named(ERROR_NAME)),
             },
             span,
         };
@@ -457,7 +466,7 @@ impl FnCx<'_, '_> {
         let settled_ty = |value: ast::TypeExpr| ast::TypeExpr {
             kind: ast::TypeExprKind::Named {
                 path: vec![ident("PromiseSettledResult")],
-                args: vec![value, named(ERROR_NAME)],
+                args: with_error(value, named(ERROR_NAME)),
             },
             span,
         };
@@ -594,7 +603,7 @@ fn settled_member(
     let settled = |v: ast::TypeExpr| ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
             path: vec![ident("PromiseSettledResult")],
-            args: vec![v, named(ERROR_NAME)],
+            args: with_error(v, named(ERROR_NAME)),
         },
         span,
     };

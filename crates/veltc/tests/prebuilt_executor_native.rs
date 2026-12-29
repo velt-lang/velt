@@ -543,6 +543,39 @@ fn a_program_with_a_c_callback_links_the_object() {
     );
 }
 
+/// A closure the program gives the executor is called by the object, which was compiled without
+/// the program: both must say the same of whether a `() => void` throws, whatever closures the
+/// program has (#7066).
+#[test]
+fn a_closure_kept_by_the_executor_is_called_as_the_program_made_it() {
+    const FIRST_RUNS: &str = r#"import { catchPanic } from "velt/task";
+
+async function late(): Promise<string> {
+  await yieldNow();
+  return "y";
+}
+
+async function main() {
+  let n = 0;
+  const v = await catchPanic(
+    async () => await late(),
+    () => {
+      n++;
+    },
+  );
+  console.log(v, n);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, FIRST_RUNS, &[], hooks);
+        assert_eq!(text(&ran.stdout), "y 1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+}
+
 /// Functions of std the object must have ready. One that starts to throw, or that calls a function it is
 /// given, which may, falls out of the object: every debug program that uses it then compiles it, and all
 /// that it calls, and nothing says so.
@@ -679,5 +712,47 @@ fn std_s_tests_of_the_object_s_state_pass_beside_it() {
         let out = text(&o.stdout);
         assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
         assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
+}
+
+/// The class of thrown values that are no `Error` (std/lang/hooks/thrown.velt) brings the text of
+/// every `any` with it, about 200 KB of code. A program that throws errors alone has none of it,
+/// neither for the object it links nor for `JSON.stringify`, which hands on what a `toJSON` throws
+/// (#7066); one that throws another value has it.
+#[test]
+fn only_a_program_that_throws_other_values_has_their_class() {
+    const ERRORS: &str = r#"async function late(n: number): Promise<string> {
+  await yieldNow();
+  if (n > 1) {
+    throw new RangeError("late");
+  }
+  return JSON.stringify({ n });
+}
+
+async function main() {
+  try {
+    console.log(await late(1));
+    await late(2);
+  } catch (e) {
+    console.log(e.message);
+  }
+}
+"#;
+    /// A text of that class alone, in the program's static data.
+    const ITS_TEXT: &[u8] = b"a value without a text";
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let other = ERRORS.replace("new RangeError(\"late\")", "(\"late\" as any)");
+    for (src, has) in [(ERRORS, false), (other.as_str(), true)] {
+        for hooks in [&[][..], &[OFF]] {
+            let (err, ran) = velt(dir, src, &[], hooks);
+            let out = text(&ran.stdout);
+            assert_eq!(out, "{\"n\":1}\nlate\n", "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+            let exe = std::fs::read(dir.join(format!("a{}", std::env::consts::EXE_SUFFIX)));
+            let found = (exe.unwrap().windows(ITS_TEXT.len())).any(|w| w == ITS_TEXT);
+            assert_eq!(found, has, "hooks {hooks:?}:\n{src}");
+        }
     }
 }

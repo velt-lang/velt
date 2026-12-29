@@ -12,35 +12,35 @@ function helper(x: number): number {
   return table.check(x) as number;
 }
 function str(x: number): number {
-  if (x > 10) throw "big " + x;
+  if (x > 10) throw ("big " + x) as any;
   return helper(x);
 }
 function viaStr(x: number): number throws string {
   return str(x);
 }
 function num(x: number): number {
-  if (x > 10) throw 42;
+  if (x > 10) throw 42 as any;
   return helper(x);
 }
 function viaNum(x: number): number throws number {
   return num(x);
 }
 function obj(x: number): number {
-  if (x > 10) throw { code: 5 };
+  if (x > 10) throw { code: 5 } as any;
   return helper(x);
 }
 function viaObj(x: number): number throws { code: number } {
   return obj(x);
 }
 function arr(x: number): number {
-  if (x > 10) throw [1, 2];
+  if (x > 10) throw [1, 2] as any;
   return helper(x);
 }
 function viaArr(x: number): number throws number[] {
   return arr(x);
 }
 function both(x: number): number {
-  if (x > 20) throw "str";
+  if (x > 20) throw "str" as any;
   if (x > 10) throw new RangeError("big");
   return helper(x);
 }
@@ -71,12 +71,12 @@ try {
 }
 try {
   viaObj(11);
-} catch (e) {
+} catch (e: any) {
   console.log("object", e.code);
 }
 try {
   viaArr(11);
-} catch (e) {
+} catch (e: any) {
   console.log("array", e.length);
 }
 for (const x of [11, 21]) {

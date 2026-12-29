@@ -14,7 +14,7 @@ describe("names", () => {
     // A directory beside the registry that looks like a package.
     const outside = join(registry.root, "../other");
     put(outside, "index.json", `{"versions": []}`);
-    const status = async (method: string, path: string): Promise<string, Error> => {
+    const status = async (method: string, path: string): Promise<string> => {
       const answer = await registry.raw([
         `${method} /api/v1/${path} HTTP/1.1`,
         `Authorization: Bearer ${alice}`,
@@ -100,10 +100,9 @@ describe("owners", () => {
     const registry = await TestRegistry.start();
     const alice = await registry.user("alice");
     const bob = await registry.user("bob");
-    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+    const status = async (method: string, path: string, token: string): Promise<i64> =>
       (await registry.call(method, path, token)).status;
-    const text = async (path: string): Promise<string, Error> =>
-      (await registry.call("GET", path)).text;
+    const text = async (path: string): Promise<string> => (await registry.call("GET", path)).text;
     const fields = `description: "JSON for Velt", keywords: ["parser"]`;
     expect((await registry.publish("json", "1.0.0", alice, fields)).status).toBe(201);
     expect(await text("json/owners")).toBe("alice\n");
@@ -155,7 +154,7 @@ describe("owners", () => {
 
   it("are none after their users were removed", async () => {
     const { registry, alice, bob } = await registryWithLib();
-    const status = async (path: string, token: string): Promise<i64, Error> =>
+    const status = async (path: string, token: string): Promise<i64> =>
       (await registry.call("PUT", path, token)).status;
     expect(await status("lib/owners/bob", alice)).toBe(200);
     await registry.publish("solo", "1.0.0", alice);
@@ -195,7 +194,7 @@ describe("a token", () => {
       method: string,
       path: string,
       token: string,
-    ): Promise<Answer, Error> => await registry.call(method, path, token);
+    ): Promise<Answer> => await registry.call(method, path, token);
     for (const token of ["", "not-a-token"]) {
       expect((await call("DELETE", "token", token)).status).toBe(401);
     }
@@ -234,7 +233,7 @@ describe("an open registry", () => {
     expect(refused.text).toBe("this registry has no users, so packages have no owners");
 
     const alice = await registry.user("alice");
-    const status = async (method: string, path: string, token: string): Promise<i64, Error> =>
+    const status = async (method: string, path: string, token: string): Promise<i64> =>
       (await registry.call(method, path, token)).status;
     expect(await status("DELETE", "lib/1.0.0/yank", "")).toBe(401);
     const taken = await registry.call("PUT", "lib/owners/alice", alice);
@@ -258,7 +257,7 @@ describe("an administrator", () => {
   it("gives a package owners, and takes also the last one away", async () => {
     const { registry } = await registryWithLib();
     const { root } = registry;
-    const set = async (name: string, user: string, add: bool): Promise<string, Error> => {
+    const set = async (name: string, user: string, add: bool): Promise<string> => {
       try {
         return (await setOwnerByAdmin(root, name, user, add)).join(", ");
       } catch (e) {

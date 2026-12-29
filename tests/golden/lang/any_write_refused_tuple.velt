@@ -1,0 +1,87 @@
+// check: no leaks
+// A tuple written or passed through `any`: an object in it is built at the write, so one whose
+// integer doesn't fit is refused there, as an object's field is, and what was there stays. A number
+// of its own is read where a read reaches it (any_kept_replaced.velt).
+type Part = { k: i32 };
+type Pair = [Part, string];
+type Nested = [i32, [Pair, number] | null];
+
+class Holder {
+  pair: Pair | null = null;
+  nested: Nested | null = null;
+  inner: { t: Pair; u?: Pair } | null = null;
+  list: Pair[] = [];
+  map = new Map<string, Pair>();
+  plain: [i32, string] | null = null;
+  set(p: Pair): string {
+    this.pair = p;
+    return "set";
+  }
+}
+
+const h = new Holder();
+const w: any = h;
+const bad: any = [{ k: 2.5 }, "a text that is long enough for the heap"];
+const good: any = [{ k: 3 }, "b"];
+
+function show(what: string): void {
+  console.log(
+    what,
+    JSON.stringify([h.pair, h.nested, h.inner, h.list, h.map.get("a") ?? null]),
+  );
+}
+
+for (const b of [bad, good, bad] as any[]) {
+  try {
+    w.pair = b;
+  } catch (e) {
+    console.log("field:", (e as Error).message);
+  }
+  try {
+    w.nested = [1, [b, 1]];
+  } catch (e) {
+    console.log("nested:", (e as Error).message);
+  }
+  try {
+    w.inner = { t: good, u: b };
+  } catch (e) {
+    console.log("inner:", (e as Error).message);
+  }
+  try {
+    console.log(w.list.push(b));
+  } catch (e) {
+    console.log("push:", (e as Error).message);
+  }
+  try {
+    console.log(w.map.set("a", b).size);
+  } catch (e) {
+    console.log("map:", (e as Error).message);
+  }
+  try {
+    console.log(w.set(b));
+  } catch (e) {
+    console.log("argument:", (e as Error).message);
+  }
+  show("now");
+}
+
+// A value that a cast made a view of before, which cuts its numbers as `2.5 as i32` does.
+const seen: any = [{ k: 7.5 }, "c"];
+const cut = seen as Pair;
+console.log(cut[0].k);
+try {
+  w.pair = seen;
+} catch (e) {
+  console.log("seen:", (e as Error).message);
+}
+show("after");
+
+// A number of the tuple's own that nothing reads as an integer stops nothing.
+w.plain = [2.5, "a text that is long enough for the heap"];
+console.log(h.plain?.[1]);
+
+// What fits is the value itself: a write to it is seen here.
+good[1] = "changed";
+console.log(h.pair?.[0].k, h.pair?.[1]);
+const [n, s] = h.pair!;
+console.log(n.k + 1, s);

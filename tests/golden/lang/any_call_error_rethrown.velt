@@ -1,0 +1,25 @@
+// What a function called through an `any` throws passes a `catch` that throws it on, and functions that
+// call each other, up to the `catch` that takes it (#7066).
+class Refused extends Error {}
+function positive(n: number): number {
+  if (n < 0) {
+    throw new Refused("negative: " + n);
+  }
+  return n;
+}
+const f: any = positive;
+function walk(n: number): number {
+  try {
+    return n > 3 ? again(n - 1) : (f(n - 3) as number);
+  } catch (e) {
+    throw e;
+  }
+}
+function again(n: number): number {
+  return walk(n);
+}
+try {
+  walk(2);
+} catch (e) {
+  console.log("checked", e.message);
+}

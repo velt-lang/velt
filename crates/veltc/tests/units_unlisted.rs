@@ -12,7 +12,7 @@ mod test_dir;
 
 /// The module added to the copy of std. `Object.hasOwn` of an `any` asks something of the program,
 /// so both functions are checked again for one with a `Proxy`: `described` only on the way to
-/// `property`, once the check of the program's arrow function that asked for it is undone.
+/// `property`, once the try of a signature that asked for it is undone.
 const PROBE: &str = r#"// velt/probe: two closures of std that take over one variable
 import { share } from "velt/lang/intrinsics";
 
@@ -29,7 +29,7 @@ export function described(f: any, k: string): any {
   return { get: read, set: write };
 }
 
-/** [`described`], for a program's trap. */
+/** [`described`], for the program. */
 export function property(f: any, k: string): any {
   if (Object.hasOwn(f, "never")) {
     return undefined;
@@ -38,6 +38,9 @@ export function property(f: any, k: string): any {
 }
 "#;
 
+/// The first signature of `taken` is tried with the arrow function, whose `try` asks what `First.of`
+/// throws, and so what `described` does; it doesn't fit, and its check is undone with theirs. The
+/// second asks nothing of them.
 const PROGRAM: &str = r#"import { property } from "velt/probe";
 
 class Box {
@@ -46,17 +49,42 @@ class Box {
 }
 
 const box: any = new Box();
-const seen: any = new Proxy(box, {
-  getOwnPropertyDescriptor: (t: any, k: any) => property(t, String(k)),
+const seen: any = new Proxy(box, {});
+
+class First {
+  readonly size: string = "3";
+  of(): any {
+    return property(box, "size");
+  }
+}
+class Second {
+  readonly size: number = 4;
+  of(): any {
+    return undefined;
+  }
+}
+function taken(f: (from: First) => number): number;
+function taken(f: (from: Second) => number): number;
+function taken(f: any): number {
+  return f(new Second());
+}
+const twice = taken((from) => {
+  try {
+    from.of();
+  } catch (e) {
+    console.log("not thrown");
+  }
+  const n: number = from.size * 2;
+  return n;
 });
 for (let i = 0; i < 5; i++) {
-  const d: any = property(box, "size");
+  const d: any = new First().of();
   d.set(d.get() + 1);
 }
-console.log(box.size, box.text, typeof seen);
+console.log(box.size, box.text, typeof seen, twice);
 "#;
 
-const PRINTS: &str = "8 a text long enough to be counted object\n";
+const PRINTS: &str = "8 a text long enough to be counted object 8\n";
 
 /// `velt run` of [`PROGRAM`] by units with the checking allocator: whether it passed, what it
 /// printed, and its stderr. `planted`: the closures made again are not listed.

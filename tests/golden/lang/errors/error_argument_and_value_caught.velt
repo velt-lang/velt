@@ -1,0 +1,40 @@
+// What a promise is rejected with is an `Error`: it is no value of the type that is given for a type's
+// parameter, in a generic function as outside one.
+class IoErr extends Error {
+  code = 5;
+}
+
+type Held<E> = { p: Promise<number, E>; last: E | null; on: (e: E) => void };
+
+async function use<E>(h: Held<E>): Promise<void> {
+  try {
+    await h.p;
+  } catch (e) {
+    h.last = e;
+    h.on(e);
+  }
+}
+
+async function main() {
+  const text: Held<string> = { p: Promise.reject(new IoErr("")), last: null, on: (e) => {} };
+  try {
+    await text.p;
+  } catch (e) {
+    text.last = e;
+    text.on(e);
+  }
+  const io: Held<IoErr> = { p: Promise.reject(new IoErr("")), last: null, on: (e) => {} };
+  try {
+    await io.p;
+  } catch (e) {
+    io.last = e;
+    io.on(e);
+  }
+  text.p.catch((e) => {
+    text.on(e);
+    return 0;
+  });
+  await use(text);
+}
+
+main();

@@ -162,7 +162,7 @@ console.log([...v].length, [...w].map((e: any) => e[1]).join());"#,
     (
         "throw and catch",
         r#"const m = new Map<string, number>([["a", 1], ["b", 2]]);
-try { throw m; } catch (e) { const v: any = e; console.log(v.get("b"), v instanceof Map); }"#,
+try { throw m as any; } catch (e) { const v: any = e; console.log(v.get("b"), v instanceof Map); }"#,
         "2 true\n",
     ),
     (

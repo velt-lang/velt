@@ -147,6 +147,7 @@ impl Cx<'_> {
     /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
     /// which makes no dynamic value hold one.
     pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
+        self.note_table(key);
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -354,6 +355,7 @@ impl Cx<'_> {
             }
         }
         for (slot, target) in targets {
+            self.note_conversion(key, target);
             let t = self.vtable(target);
             let at = (8 * (slot + HIDDEN)) as u32;
             self.statics[id.0 as usize]
@@ -395,7 +397,9 @@ impl Cx<'_> {
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            self.note_class_entry(cls, slot as u32, entry);
+            entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
         if self.dispose_of(d).is_some() {
@@ -420,7 +424,9 @@ impl Cx<'_> {
         if !tracked && traces && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
-        let name = self.type_name(cls);
+        // What the report of an uncaught error shows (entry.rs): a standard library class stands for
+        // the error Node throws.
+        let name = (self.std_error_class(d)).unwrap_or_else(|| self.type_name(cls));
         let mut entries: Vec<(i128, Const)> = entries
             .into_iter()
             .map(|(slot, f)| (slot, Const::Func(f)))
@@ -565,13 +571,18 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            let iface = self.hir.imp(index).iface;
+            let key = (iface, self.impl_iface_args(index, ty), slot as u32);
             if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
                 let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
                 entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let f = self.self_entry(m, targs);
+            self.note_iface_entry(key, &[], f, Some(VtableKey::Impl(index, ty)));
+            entries.push((slot as i128, f));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));
         // Clone, format, share and transfer once something dispatches them (demand.rs).

@@ -1,0 +1,71 @@
+// A type predicate says what the program likes: a value it takes for a string may be none, and the
+// error of reading it as one goes to the nearest handler. What `typeof` found is so.
+
+function isText(x: unknown): x is string {
+  return x !== undefined;
+}
+
+
+function first(v: unknown): string {
+  if (isText(v)) {
+    return `text ${v.charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function cast(v: unknown): string {
+  if (isText(v)) {
+    return `cast ${(v as string).charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function negated(v: unknown): string {
+  if (!isText(v)) {
+    return "none";
+  }
+  return `negated ${v.charCodeAt(0)}`;
+}
+
+function within(v: unknown): string {
+  if (isText(v)) {
+    return [0].map((i) => v.charCodeAt(i)).join();
+  }
+  return "none";
+}
+
+/** Tested as a number first, believed to be a text after. */
+function both(v: unknown): string {
+  if (typeof v === "string") {
+    return `tested ${v.charCodeAt(0)}`;
+  }
+  if (isText(v)) {
+    return `both ${v.charCodeAt(0)}`;
+  }
+  return "none";
+}
+
+function tested(v: unknown): string {
+  if (typeof v === "string") {
+    return `tested ${v.charCodeAt(0)}`;
+  }
+  return "no text";
+}
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name);
+  }
+}
+
+const values: unknown[] = ["a", { a: 1 }];
+for (const v of values) {
+  tried("first", () => first(v));
+  tried("cast", () => cast(v));
+  tried("negated", () => negated(v));
+  tried("within", () => within(v));
+  tried("both", () => both(v));
+  tried("tested", () => tested(v));
+}

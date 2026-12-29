@@ -234,6 +234,12 @@ impl FnCx<'_, '_> {
             let value = self.coerce(share, target);
             return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
         }
+        // `e instanceof Failed` of a caught error and a generic class.
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any) && self.is_plain_error(e.ty) {
+            self.f.generic_tested.insert(e.span);
+            let share = self.share_if_place(e);
+            return self.caught_as_any(share);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);
@@ -249,6 +255,9 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).
             let share = self.share_if_place(e);
+            if self.surely_holds(l, target) {
+                self.cx.tested_reads.insert(span);
+            }
             let h = self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
             self.note_list_view(&h);
             return h;

@@ -234,7 +234,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
 ];
 
 /// The qualified names of the hooks named in `names` ([`ON_DEMAND_FLOAT`]).
-pub fn on_demand(names: &'static [&'static str]) -> impl Iterator<Item = String> {
+pub fn on_demand(names: &'static [&'static str]) -> impl Iterator<Item = &'static str> {
     super::HOOKS
         .iter()
         .filter(move |h| names.contains(&h.name))

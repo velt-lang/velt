@@ -100,7 +100,7 @@ async function main() {
   try {
     const broken = jsx("p", [], [], [post(-1, null, null)], null);
     console.log(await renderToString(broken));
-  } catch (e) {
+  } catch (e: any) {
     console.log("RenderError:", e.component, "|", e.message);
   }
   try {
@@ -112,7 +112,7 @@ async function main() {
       null,
     );
     console.log(await renderToString(failing));
-  } catch (e) {
+  } catch (e: any) {
     console.log("RenderError:", e.component, "|", e.message);
   }
   // Post 5 finishes only when released, after everything else, and `main` waits for it.

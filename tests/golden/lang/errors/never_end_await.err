@@ -16,5 +16,3 @@ never_end_await.velt:117:46: error: mismatched types
 never_end_await.velt:118:46: error: mismatched types
 never_end_await.velt:119:46: error: mismatched types
 expected (string) => Promise<never>, found (string) => Promise<void>
-expected Promise<never, Error>, found Promise<void, Error>
-expected (f64) => Promise<never, Error>, found (f64) => Promise<void, Error>

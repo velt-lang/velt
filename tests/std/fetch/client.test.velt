@@ -516,7 +516,7 @@ describe("cancelling a fetch", () => {
   });
   afterAll(() => close());
 
-  async function why(p: Promise<Response, unknown>): Promise<string> {
+  async function why(p: Promise<Response>): Promise<string> {
     try {
       await p;
       return "resolved";

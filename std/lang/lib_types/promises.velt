@@ -2,7 +2,7 @@
 // (std/prelude/global/promise_types.velt).
 
 /** A promise, as TypeScript's lib names what `await` takes. */
-export type PromiseLike<T, E = any> = Promise<T, E>;
+export type PromiseLike<T> = Promise<T>;
 
 /** One fulfilled promise in the results of `Promise.allSettled`. */
 export type PromiseFulfilledResult<T> = { status: "fulfilled"; value: T };

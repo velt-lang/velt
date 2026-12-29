@@ -28,7 +28,7 @@ impl Ctx<'_> {
         m: TyId,
         allowed: Option<TyId>,
     ) -> Option<(TyId, Span)> {
-        if Some(m) != self.any_type() {
+        if Some(m) != self.any_error() {
             return None;
         }
         let srcs = self.fn_info(d).throw_srcs.clone();
@@ -71,7 +71,7 @@ impl Ctx<'_> {
         if self.error_outside(allowed, t).is_none() {
             return true;
         }
-        let any = self.any_type();
+        let any = self.any_error();
         let holds_any =
             t.is_some_and(|t| self.error_members(t).into_iter().any(|m| Some(m) == any));
         match s {

@@ -19,9 +19,9 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { addressCall, exportedAddress, inline } from "velt/lang/intrinsics";
+import * as hs from "#js-turns";
 import * as end from "./sched_end";
 import * as hw from "./host_wait";
-import * as loop from "./sched_loop";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as rt from "./sched_root";
@@ -89,10 +89,11 @@ function turn(): void {
     return;
   }
   const e = workers.started();
+  hs.back(e);
   while (true) {
     if (PHASE.get() === ROOT_RUNS) {
       const k = ROOT.get() as usize;
-      if (t.rootLeft(k, false)) {
+      if (t.rootLeft(k, hs.SHARED)) {
         rt.rootEnd(e, k);
         const state = STATE.get() as usize;
         // SAFETY: `finish` is the compiled `(ptr) -> i32` of this root's state, a pointer-sized
@@ -108,15 +109,15 @@ function turn(): void {
         PHASE.set(AFTER_MAIN);
         continue;
       }
-    } else if (!rt.soloLive(e)) {
+    } else if (!hs.live(e)) {
       rt.finishTail(e);
       ended(0);
       return;
     }
-    loop.turnSolo(e);
+    hs.step(e);
     const w = hw.take();
     if (w !== hw.NONE) {
-      flushForExit();
+      hs.flush();
       // Rounded up by the glue; -1: no timer, a host promise may still settle.
       set_timer(w as f64);
       return;
@@ -128,20 +129,23 @@ function turn(): void {
 function ended(code: i32): void {
   PHASE.set(NO_PROGRAM);
   set_timer(-1.0);
+  hs.ends();
   flushForExit();
   done(code);
 }
 
-// A host promise's leaf: the heap future's header (poll, drop), its result (`HostSettled<W>`: two
-// strings and a value of at most 24 bytes, zeroed for the glue to fill), the id, its flags, the
-// waker of the task waiting for it (0: none yet), the next pending leaf.
+// A host promise's leaf: the heap future's header (poll, drop), its result (a promise's, which may
+// be an error: the tag, 0 for a value and always 0 here, then `HostSettled<W>`: two strings and a
+// value of at most 24 bytes, zeroed for the glue to fill), the id, its flags, the waker of the task
+// waiting for it (0: none yet), the next pending leaf.
 const H_RESULT: usize = 16;
-const H_RESULT_SIZE: usize = 72;
-const H_ID: usize = 88;
-const H_FLAGS: usize = 92;
-const H_WAKER: usize = 96;
-const H_NEXT: usize = 104;
-const H_SIZE: usize = 112;
+const H_SETTLED: usize = 24;
+const H_SETTLED_SIZE: usize = 72;
+const H_ID: usize = 96;
+const H_FLAGS: usize = 100;
+const H_WAKER: usize = 104;
+const H_NEXT: usize = 112;
+const H_SIZE: usize = 120;
 
 /** The host promise settled (`velt_settle`), and its outcome was taken into the result. */
 const SETTLED: u32 = 1;
@@ -152,6 +156,7 @@ const PENDING = new ThreadLocal<u64>(0);
 
 /** `schedHostPromise(id)`: the leaf of the host promise the glue keeps under `id`. */
 export function schedHostPromise(id: u32): usize {
+  hs.keep();
   const f = m.zeroed(H_SIZE);
   // SAFETY: `@export`ed functions (only their addresses are read).
   m.st(f, unsafe { exportedAddress(hostPoll) });
@@ -224,7 +229,7 @@ export function hostPoll(f: usize, cx: usize): u32 {
   }
   unlist(f);
   m.st32(f + H_FLAGS, flags | TAKEN);
-  take(m.ld32(f + H_ID), (f + H_RESULT) as u32);
+  take(m.ld32(f + H_ID), (f + H_SETTLED) as u32);
   return 1;
 }
 

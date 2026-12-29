@@ -142,7 +142,7 @@ export class Deque<T> {
   }
 
   /** Visits the elements front to back, borrowing them. */
-  forEach<E>(f: (value: T) => void throws E) throws E {
+  forEach(f: (value: T) => void) {
     for (let i: usize = 0; i < this.count; i++) {
       visit(this.slots[(this.head + i) & (this.capacity() - 1)], f);
     }
@@ -195,7 +195,7 @@ function pushClone<T>(out: T[], slot: T | undefined) {
   }
 }
 
-function visit<T, E>(slot: T | undefined, f: (value: T) => void throws E) throws E {
+function visit<T>(slot: T | undefined, f: (value: T) => void) {
   if (slot !== undefined) {
     f(slot);
   } else if (holdsNull(nullAs<T>())) {

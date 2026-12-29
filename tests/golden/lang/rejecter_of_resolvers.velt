@@ -1,0 +1,10 @@
+// The `reject` of `Promise.withResolvers()`, kept under another name in an `any` and called by that:
+// who catches it gets the value (rejecter_by_another_name.velt).
+const { promise, reject } = Promise.withResolvers<number>();
+const o: any = { stop: reject };
+o.stop("x");
+try {
+  await promise;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

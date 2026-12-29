@@ -9,9 +9,10 @@
 mod atomic;
 mod tls;
 mod wasm;
-pub(crate) use tls::tls_globals;
+pub(crate) use tls::{thread_blocks, tls_globals};
 mod cast;
 mod funclets;
+mod growth;
 mod lanes;
 mod lifetimes;
 mod loop_exits;
@@ -110,6 +111,8 @@ struct Emitter<'a> {
     simd_caps: crate::simd::Caps,
     /// The f16 conversions the target has instructions for (`Target::half_native`).
     half_native: crate::half::HalfNative,
+    /// A WebAssembly program of several threads (`Target::threads`).
+    threads: bool,
     /// The CPU features the code may use without checking (`Target::cpu_features`, `--cpu`).
     cpu_features: u32,
     /// The largest chunk of a lane slot in bytes (`Target::vector_bytes`).
@@ -258,6 +261,7 @@ pub(crate) fn emit_function(
         simd: crate::simd::Arch::of(target),
         simd_caps: target.simd_caps(),
         half_native: target.half_native(),
+        threads: target.threads,
         cpu_features: target.cpu_features,
         vector_bytes: target.vector_bytes(),
         array,

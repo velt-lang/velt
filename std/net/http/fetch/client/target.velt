@@ -24,7 +24,7 @@ import { Via } from "velt/net/http/fetch/client/proxy";
  * and `fetchPlain`, which takes only `http:` URLs, hands none, so a program whose every `fetch`
  * is of an `http:` literal has no TLS client (fetch.velt).
  */
-export type TlsOn = (fd: u64, addr: string, serverName: string, ca: string, alpn: string, left: i64, signal: AbortSignal | null) => Promise<u64, IoError | AbortError>;
+export type TlsOn = (fd: u64, addr: string, serverName: string, ca: string, alpn: string, left: i64, signal: AbortSignal | null) => Promise<u64>;
 
 /** An `http:` or `https:` URL without a fragment, taken apart for a request. */
 export class Target {

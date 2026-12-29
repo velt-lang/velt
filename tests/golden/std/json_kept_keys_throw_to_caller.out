@@ -1,0 +1,24 @@
+0 alone {"id":0,"name":"plain"}
+[1,2] {"id":9,"name":"after"}
+0 list [{"id":0,"name":"plain"}]
+[1,2] {"id":9,"name":"after"}
+0 field {"user":{"id":0,"name":"plain"}}
+[1,2] {"id":9,"name":"after"}
+1 alone RangeError kept
+[1,2] {"id":9,"name":"after"}
+1 list RangeError kept
+[1,2] {"id":9,"name":"after"}
+1 field RangeError kept
+[1,2] {"id":9,"name":"after"}
+2 alone {"id":2,"name":"kept","more":{"v":1}}
+[1,2] {"id":9,"name":"after"}
+2 list [{"id":2,"name":"kept","more":{"v":1}}]
+[1,2] {"id":9,"name":"after"}
+2 field {"user":{"id":2,"name":"kept","more":{"v":1}}}
+[1,2] {"id":9,"name":"after"}
+3 alone TypeError Converting circular structure to JSON
+[1,2] {"id":9,"name":"after"}
+3 list TypeError Converting circular structure to JSON
+[1,2] {"id":9,"name":"after"}
+3 field TypeError Converting circular structure to JSON
+[1,2] {"id":9,"name":"after"}

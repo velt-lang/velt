@@ -7,22 +7,31 @@ class Cast {
     return this.normals.length;
   }
 }
-
 class Class {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
   }
 }
-
 class Listed {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
   }
 }
-
 class Held {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Given {
+  normals: number[] = [1, 2];
+  get faces(): number {
+    return this.normals.length;
+  }
+}
+class Taken {
   normals: number[] = [1, 2];
   get faces(): number {
     return this.normals.length;
@@ -34,7 +43,6 @@ class Props {
   static made = 0;
   a = 1;
 }
-
 const props: any = new Props();
 console.log(props.constructor === Props);
 
@@ -45,31 +53,32 @@ function trap(t: object, k: string | symbol, r: any): any {
   return Reflect.get(t, k, r);
 }
 
-const failed = (way: string, e: unknown): void => console.log(way, (e as Error).name);
+function tried(way: string, f: () => number): void {
+  try {
+    console.log(way, f());
+  } catch (e) {
+    console.log(way, (e as Error).name);
+  }
+}
+
 const far = (): any => new Proxy({ normals: [1] }, { get: trap });
 const other = (): any => new Proxy(new Props(), { get: trap });
 
-try {
-  console.log("cast", (far() as Cast).faces);
-} catch (e) {
-  failed("cast", e);
+function same<T>(x: any): T {
+  return x;
 }
-try {
-  console.log("class", (other() as Class).faces);
-} catch (e) {
-  failed("class", e);
+
+function first(...all: any[]): number {
+  return (all[0] as Taken).faces;
 }
+
+tried("cast", () => (far() as Cast).faces);
+tried("class", () => (other() as Class).faces);
 const listed: any = [far()];
-try {
-  console.log("listed", (listed as Listed[])[0]!.faces);
-} catch (e) {
-  failed("listed", e);
-}
+tried("listed", () => (listed as Listed[])[0]!.faces);
 const held: any = { h: far() };
-try {
-  console.log("held", (held as { h: Held }).h.faces);
-} catch (e) {
-  failed("held", e);
-}
-const own = [new Cast(), new Class(), new Listed(), new Held()];
-console.log("own", own.reduce((n, h) => n + h.faces, 0));
+tried("held", () => (held as { h: Held }).h.faces);
+tried("given", () => same<Given>(far()).faces);
+tried("taken", () => first(other()));
+const own = [new Cast(), new Class(), new Listed(), new Held(), new Given(), new Taken()];
+tried("own", () => own.reduce((n, h) => n + h.faces, 0));

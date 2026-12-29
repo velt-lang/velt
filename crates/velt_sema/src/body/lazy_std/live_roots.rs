@@ -220,10 +220,16 @@ pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
     }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
-    let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => Some(f.module),
-        DefInfo::Global(g) => Some(g.module),
-        _ => None,
+    // (A definition of the unit's has its module beside it: reading it decodes it.)
+    let module_of = |cx: &Ctx, d: DefId| match &cx.unit_sums.places.get(d.0 as usize) {
+        Some((_, m)) if cx.units_stage == crate::units::Stage::App && d.0 < cx.unit_base => {
+            Some(*m as usize)
+        }
+        _ => match &cx.info[d.0 as usize] {
+            DefInfo::Fn(f) => Some(f.module),
+            DefInfo::Global(g) => Some(g.module),
+            _ => None,
+        },
     };
     let mut named: Vec<DefId> = (hooks.iter().copied())
         .filter(|d| module_of(cx, *d).is_some_and(|m| loaded.get(m).copied().unwrap_or(false)))
@@ -339,8 +345,8 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     looked
         .filter_map(|h| {
             let name = h.qualified();
-            let waits = h.fallback || super::super::RECORD_HOOKS.contains(&name.as_str());
-            match cx.std_def(&name) {
+            let waits = h.fallback || super::super::RECORD_HOOKS.contains(&name);
+            match cx.std_def(name) {
                 Some(crate::ctx::Item::Def(d)) => Some((h, d, waits)),
                 _ => None,
             }
@@ -428,7 +434,13 @@ fn gate(cx: &Ctx, f: &crate::defs::FnInfo<'_>) -> Vec<Gate> {
             k if kind_bit(k) & GATE_KINDS != 0 => kinds.push(Gate::Kind(kind_bit(k))),
             _ => {}
         }
-        todo.extend(crate::types::contents(kind));
+        match kind {
+            // What it throws is no value it takes or gives: every function type says the one error
+            // type (`TyTable::one_error`).
+            TyKind::FnPtr { params, ret, .. } => todo.extend(params.iter().chain([ret])),
+            TyKind::Promise(x, _) => todo.push(*x),
+            k => todo.extend(crate::types::contents(k)),
+        }
     }
     let module = &cx.modules[f.module].path;
     if module.starts_with(velt_common::std_module!(sync_epoch)) {

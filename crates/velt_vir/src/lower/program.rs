@@ -26,7 +26,11 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            calm: None,
+            calm_checked: None,
+            solved_for: None,
             missed: Default::default(),
+            standing: Default::default(),
             counted_missed: Default::default(),
             answered_shapes: Default::default(),
             instances_throw: FxHashMap::default(),
@@ -203,6 +207,7 @@ impl<'h> Cx<'h> {
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),
+            forms: Default::default(),
             inst: Default::default(),
             share_sites: Default::default(),
             shared_locks: Default::default(),
@@ -235,6 +240,7 @@ impl<'h> Cx<'h> {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
+        self.check_forms();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
@@ -255,6 +261,7 @@ impl<'h> Cx<'h> {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
+        self.check_forms();
         let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
@@ -422,6 +429,7 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        self.forms.start(fid);
         let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {

@@ -278,6 +278,14 @@ pub(crate) struct Frame {
     /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
     /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// The variables of plain `catch (e)` clauses where a caught error is an `Error`
+    /// (`expr/thrown_values.rs`).
+    pub plain_catch: Vec<LocalId>,
+    /// Where the variables are declared that hold a thrown value as an `any` or `unknown` and are never
+    /// assigned: a `catch`'s, a rejection handler's parameter.
+    pub value_catch: Vec<Span>,
+    /// Where a plain `catch` variable is read that a test for a generic class made an `any`.
+    pub generic_tested: rustc_hash::FxHashSet<Span>,
     /// Those among them that are read but that nothing tests: `throw e` throws all of them on too
     /// (`expr::errors::untested`).
     pub untested: Vec<LocalId>,
@@ -587,6 +595,9 @@ impl Frame {
             origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
+            plain_catch: vec![],
+            value_catch: vec![],
+            generic_tested: Default::default(),
             chain_texts: vec![],
             json_chains: vec![],
             any_calls: 0,

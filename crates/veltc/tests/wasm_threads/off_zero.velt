@@ -1,0 +1,11 @@
+// A host function on another worker than 0 stops the program and says what to do.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+async function off(): Promise<void> {
+  console.log(await later(1.0));
+}
+
+async function main() {
+  await spawn(off(), { worker: 1 });
+}

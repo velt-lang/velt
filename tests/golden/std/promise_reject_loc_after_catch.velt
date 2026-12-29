@@ -12,7 +12,7 @@ function boom(n: number): number {
 }
 
 async function main() {
-  const p: Promise<number, Failed> = Promise.reject(new Failed("rej"));
+  const p: Promise<number> = Promise.reject(new Failed("rej"));
   try {
     boom(1);
   } catch (e) {

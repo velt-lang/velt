@@ -102,6 +102,11 @@ impl Cx<'_> {
         self.facts.upcasts.insert((from, to));
     }
 
+    /// Is a `from` value converted to `to` anywhere ([`Self::note_upcast`])?
+    pub(in crate::lower) fn converts_iface(&self, from: TyId, to: TyId) -> bool {
+        self.facts.upcasts.iter().any(|&p| p == (from, to))
+    }
+
     /// Record that values of the interface `iface` are converted to `any` / `unknown`.
     pub(in crate::lower) fn note_dyn_to_any(&mut self, iface: DefId) {
         self.facts.dyn_to_any.insert(iface);

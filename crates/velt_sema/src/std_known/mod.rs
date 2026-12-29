@@ -14,7 +14,8 @@
 //!   value or `any`, no iterator but an array's, a string's or a map's, no `await` of a value (a
 //!   closed function's); nothing a value of its parameters holds is code of the program, and it
 //!   starts no task and calls no function generated for the types it is called with (a skipping
-//!   one's);
+//!   one's). A function that calls one it is given is as closed as what each call gives it
+//!   ([`given`]);
 //! - everything it calls is closed as well, and a class whose methods it calls is extended by no
 //!   class of the program (asked per program, [`apply`]);
 //! - to be skipped, it uses no module state, nor does what it calls: a function passed to `with`
@@ -54,6 +55,7 @@
 
 mod apply;
 mod file;
+mod given;
 mod make;
 #[cfg(test)]
 mod tests;

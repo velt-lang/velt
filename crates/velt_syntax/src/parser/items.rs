@@ -85,12 +85,17 @@ impl<'a> Parser<'a> {
         // By span; the literal's own name, noted first, goes before what surrounds it.
         fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
         fn_names.dedup_by_key(|(s, _)| *s);
+        let mut value_catches = std::mem::take(&mut self.value_catches);
+        value_catches.sort_by_key(|(s, _)| (s.lo, s.hi));
+        value_catches.dedup_by_key(|(s, _)| *s);
         items.shrink_to_fit();
         Module {
             items,
             span: Span::new(self.file, 0, self.src.len() as u32),
             jsx_import_source: self.lx.jsx_import_source.take(),
             fn_names,
+            typescript: self.typescript,
+            value_catches,
         }
     }
 

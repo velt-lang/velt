@@ -46,8 +46,7 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(process_exit),
     ];
     // Asked of every function of std a check reads.
-    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<String>> =
-        std::sync::OnceLock::new();
+    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<&str>> = std::sync::OnceLock::new();
     let calls_out = CALLS_OUT.get_or_init(|| {
         (velt_common::std_hooks::prebuilt::calls_out().map(|h| h.qualified())).collect()
     });
@@ -150,7 +149,7 @@ fn object_of(cx: &Ctx, d: DefId, kind: Entry) -> &'static str {
 
 /// The prebuilt hook named `name` (its index in `HOOKS`), told once for every hook.
 fn hook_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<FxHashMap<String, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<FxHashMap<&'static str, usize>> = OnceLock::new();
     let by_name = BY_NAME.get_or_init(|| {
         (HOOKS.iter().enumerate())
             .filter(|(_, h)| h.prebuilt && matches!(h.sig, Sig::Fn(_)))
@@ -218,7 +217,7 @@ pub(crate) fn take_from_unit(cx: &mut Ctx, d: DefId) -> bool {
         if cx.entry.executor_hooks.is_empty() {
             cx.entry.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
                 .filter(|(_, h)| h.lowered)
-                .filter_map(|(_, h)| cx.prelude_fn(&h.qualified()))
+                .filter_map(|(_, h)| cx.prelude_fn(h.qualified()))
                 .collect();
         }
         let hooks = std::mem::take(&mut cx.entry.executor_hooks);
@@ -379,8 +378,9 @@ pub fn is_entry(p: &hir::Program, d: DefId) -> bool {
         })
 }
 
-/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, and those it reads.
-pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
+/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, each with the name of
+/// the function that does, and those it reads.
+pub fn facts(p: &hir::Program) -> (Vec<(String, String)>, Vec<String>) {
     use crate::hir::{Callee, ExprKind as E, Intrinsic as I};
     let (mut noted, mut read) = (vec![], vec![]);
     for d in &p.defs {
@@ -395,16 +395,16 @@ pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
             };
             if let Some(E::Lit(hir::Lit::Str(n))) = args.first().map(|a| &a.kind) {
                 match i {
-                    I::NoteStdUse => noted.push(n.clone()),
+                    I::NoteStdUse => noted.push((f.name.clone(), n.clone())),
                     _ => read.push(n.clone()),
                 }
             }
         });
     }
-    for list in [&mut noted, &mut read] {
-        list.sort_unstable();
-        list.dedup();
-    }
+    noted.sort_unstable();
+    noted.dedup();
+    read.sort_unstable();
+    read.dedup();
     (noted, read)
 }
 

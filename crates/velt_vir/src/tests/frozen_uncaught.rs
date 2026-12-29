@@ -1,9 +1,51 @@
-//! The uncaught report of a frozen write's error is made once per error type, out of line
-//! (`Glue::Uncaught`, frozen_mark.rs `frozen_fault`): each write outside a `catch` that takes it
-//! calls that glue, so a program of many frozen writes doesn't repeat the report (#3513).
+//! A frozen write throws its `TypeError` out of the function (frozen_mark.rs `frozen_fault`): the
+//! function has no report of an uncaught error, inline or as a call, so a program of many frozen
+//! writes doesn't repeat it (#3513).
 
 use super::*;
 use crate::vir::{Callee, Terminator};
+
+/// An uncaught report owns the error. A local holding
+/// the pointer solely to lend its address costs one stack slot per exit.
+#[test]
+fn uncaught_pointer_errors_need_no_slot_at_the_call() {
+    use crate::vir::{Operand, Rvalue, Stmt, Ty};
+
+    let v = lower_ok(&std_src::check_std_src(
+        "uncaught_pointer",
+        r#"import { uncaught } from "velt/lang/intrinsics";
+           function main() { uncaught(new Error("lost")); }"#,
+    ));
+    let mut reports = 0;
+    for f in v.funcs.iter().filter(|f| f.symbol == "_V4main") {
+        for b in &f.blocks {
+            let Terminator::Call {
+                callee: Callee::Func(id),
+                args,
+                ..
+            } = &b.term
+            else {
+                continue;
+            };
+            if !v.funcs[id.0 as usize].symbol.starts_with("_Guncaught") {
+                continue;
+            }
+            reports += 1;
+            let [Operand::Copy(arg)] = args.as_slice() else {
+                continue;
+            };
+            for stmt in &b.stmts {
+                let Stmt::Assign(dst, Rvalue::AddrOf(p)) = stmt else {
+                    continue;
+                };
+                if dst == arg && p.proj.is_empty() {
+                    assert_ne!(f.locals[p.local.0 as usize].ty, Ty::Ptr, "{}", f.symbol);
+                }
+            }
+        }
+    }
+    assert!(reports > 0, "no uncaught report was reached");
+}
 
 /// The symbols `f` of `src` calls: functions and externs.
 pub(super) fn calls(v: &vir::Program, f: &vir::Function) -> Vec<String> {
@@ -23,7 +65,7 @@ pub(super) fn calls(v: &vir::Program, f: &vir::Function) -> Vec<String> {
 }
 
 #[test]
-fn a_frozen_write_reports_its_uncaught_error_out_of_line() {
+fn a_frozen_write_throws_and_reports_nothing_itself() {
     let v = lower_src(
         "const t: number[] = [1];\nObject.freeze(t);\n\
          function f(xs: number[], k: number): number {\n  xs[0] = k;\n  xs.push(k);\n  \
@@ -38,10 +80,8 @@ fn a_frozen_write_reports_its_uncaught_error_out_of_line() {
         !calls.iter().any(|s| s.contains("uncaughtReport")),
         "`f` reports the error inline: {calls:?}"
     );
-    let glue = calls.iter().filter(|s| s.starts_with("_Guncaught")).count();
-    assert!(glue >= 1, "`f` calls no uncaught glue: {calls:?}");
-    let copies = (v.funcs.iter())
-        .filter(|f| f.symbol.starts_with("_Guncaught"))
-        .count();
-    assert_eq!(copies, 1, "one uncaught glue for `TypeError`");
+    assert!(
+        !calls.iter().any(|s| s.starts_with("_Guncaught")),
+        "`f` ends the program for an error it can throw: {calls:?}"
+    );
 }

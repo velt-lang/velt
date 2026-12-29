@@ -18,13 +18,7 @@ use crate::CodegenResult;
 /// anywhere (a new subclass of `Error`), and a unit's text must not move with it (#2943).
 pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
     let mut out = String::new();
-    let mut by_symbol = std::collections::BTreeMap::new();
-    for e in &program.externs {
-        if let Some(call) = TlsCall::of_symbol(&e.symbol) {
-            by_symbol.entry(call.data_symbol()).or_insert(call);
-        }
-    }
-    for (sym, call) in by_symbol {
+    for (sym, call) in by_symbol(program) {
         let (bits, align) = (call.bits(), call.bits() / 8);
         let _ = if define {
             writeln!(
@@ -41,6 +35,50 @@ pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
     }
     if !out.is_empty() {
         out.push('\n');
+    }
+    out
+}
+
+/// The thread-local values of a WebAssembly program of several threads (`Target::threads`), which
+/// LLVM's own `thread_local` is not for: it needs the bulk-memory instructions, which such a
+/// program does without (`llc.rs`). Each value has 8 bytes in its thread's block, in the order of
+/// their names, and a WebAssembly global of each thread's instance holds the block's address:
+/// - `velt_tls_base`, that global, which the glue sets before the thread runs any code;
+/// - `velt_tls_start`, a block's bytes at a thread's start behind their count, 8 bytes;
+/// - `velt_tls_first`, the block of the program's first thread.
+///
+/// Beside them, for all threads, the size of the memory (`growth.rs`).
+pub(crate) fn thread_blocks(program: &vir::Program) -> String {
+    let values: Vec<String> = (by_symbol(program).values())
+        .map(|c| format!("i64 {}", signed(c.init(), 64)))
+        .collect();
+    let n = values.len();
+    format!(
+        "@{BASE} = addrspace(1) global i32 0\n\
+         @velt_tls_start = constant <{{ i64, [{n} x i64] }}> <{{ i64 {}, [{n} x i64] [{}] }}>, align 16\n\
+         @velt_tls_first = global [{n} x i64] zeroinitializer, align 16\n\
+         @{} = global i32 0, align 4\n\n",
+        n * 8,
+        values.join(", "),
+        super::growth::PAGES
+    )
+}
+
+/// Where each thread-local value is in its thread's block ([`thread_blocks`]), in bytes.
+fn thread_places(program: &vir::Program) -> std::collections::BTreeMap<String, usize> {
+    let names = by_symbol(program).into_keys();
+    names.enumerate().map(|(i, name)| (name, i * 8)).collect()
+}
+
+const BASE: &str = "velt_tls_base";
+
+/// The program's thread-local values by the names of their storage.
+fn by_symbol(program: &vir::Program) -> std::collections::BTreeMap<String, TlsCall> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in &program.externs {
+        if let Some(call) = TlsCall::of_symbol(&e.symbol) {
+            out.entry(call.data_symbol()).or_insert(call);
+        }
     }
     out
 }
@@ -75,12 +113,17 @@ impl Emitter<'_> {
                 call.symbol()
             );
         }
-        self.intrinsics
-            .need("declare ptr @llvm.threadlocal.address.p0(ptr)".into());
-        let at = self.inst(format_args!(
-            "call ptr @llvm.threadlocal.address.p0(ptr @{})",
-            call.data_symbol()
-        ));
+        let at = match self.threads {
+            true => self.in_thread_block(call),
+            false => {
+                self.intrinsics
+                    .need("declare ptr @llvm.threadlocal.address.p0(ptr)".into());
+                self.inst(format_args!(
+                    "call ptr @llvm.threadlocal.address.p0(ptr @{})",
+                    call.data_symbol()
+                ))
+            }
+        };
         let (bits, align) = (call.bits(), call.bits() / 8);
         Ok(match call {
             TlsCall::Get { .. } => {
@@ -94,6 +137,21 @@ impl Emitter<'_> {
                 None
             }
         })
+    }
+}
+
+impl Emitter<'_> {
+    /// The address of `call`'s value in this thread's block ([`thread_blocks`]).
+    fn in_thread_block(&mut self, call: TlsCall) -> String {
+        let symbol = call.data_symbol();
+        let program = self.program;
+        let places = (self.intrinsics.thread_places).get_or_insert_with(|| thread_places(program));
+        let at = places[&symbol];
+        let base = self.inst(format_args!("load i32, ptr addrspace(1) @{BASE}"));
+        let block = self.inst(format_args!("inttoptr i32 {base} to ptr"));
+        self.inst(format_args!(
+            "getelementptr inbounds nuw i8, ptr {block}, i32 {at}"
+        ))
     }
 }
 
@@ -146,5 +204,18 @@ mod tests {
             let names: Vec<&str> = one.lines().filter_map(|l| l.split(' ').next()).collect();
             assert_eq!(names, ["@velt_tls_data_3", "@velt_tls_data_7", ""], "{one}");
         }
+    }
+
+    /// A program of several threads: 8 bytes a value in the order of their names, each with its
+    /// starting value.
+    #[test]
+    fn a_threads_block_has_every_value() {
+        let get = |id, init| TlsCall::Get { id, bits: 64, init };
+        let ir = super::thread_blocks(&program(&[get(7, 5), get(3, u64::MAX), get(7, 5)]));
+        assert!(
+            ir.contains("<{ i64 16, [2 x i64] [i64 -1, i64 5] }>"),
+            "{ir}"
+        );
+        assert!(ir.contains("@velt_tls_first = global [2 x i64]"), "{ir}");
     }
 }

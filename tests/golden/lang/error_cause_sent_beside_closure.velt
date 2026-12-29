@@ -1,0 +1,41 @@
+// An error is sent to another task with a cause that takes no closure along (what a `catch` took, an
+// object, a text), while the program holds a closure that changes what it captured as an `any`.
+import { channel } from "velt/sync";
+
+type Detail = { code: number; path: string };
+
+function read(path: string): string {
+  throw new RangeError(`no ${path}`);
+}
+
+async function main() {
+  const line = channel<Error>(4);
+  const other = spawn(async () => {
+    const out: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const e = await line.receive();
+      const c = e?.cause;
+      out.push(c instanceof Error ? `${e?.message}: ${c.message}` : `${e?.message}: ${JSON.stringify(c)}`);
+    }
+    return out;
+  });
+  let n = 0;
+  const count: any = async () => {
+    await Promise.resolve();
+    n++;
+  };
+  await count();
+  try {
+    read("a");
+  } catch (e) {
+    await line.send(new Error("failed", { cause: e }));
+  }
+  const detail: Detail = { code: 4, path: "b" };
+  await line.send(new Error("detail", { cause: detail }));
+  const last = new Error("text");
+  last.cause = "why";
+  await line.send(last);
+  console.log(await other, n);
+}
+
+main();

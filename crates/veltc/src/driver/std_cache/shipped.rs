@@ -595,7 +595,10 @@ fn hash_of(path: &Path, size: u64, time: u128) -> Option<String> {
 /// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
 /// turns the host drives (`prebuilt::HOST_MODULES`)?
 pub(super) fn js_host(target: &str) -> bool {
-    target.trim() == "wasm32-unknown-unknown"
+    matches!(
+        target.trim(),
+        "wasm32-unknown-unknown" | "wasm32-unknown-unknown-threads"
+    )
 }
 
 #[cfg(test)]

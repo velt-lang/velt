@@ -49,7 +49,14 @@ pub(crate) struct Target {
     /// The object gets a section per constant, beside [`Target::function_sections`]
     /// ([`crate::emit_hook_object`]).
     pub data_sections: bool,
+    /// A WebAssembly program of several threads ([`THREADS`]): its memory is shared, so atomic
+    /// operations are the engine's atomic instructions and each thread has its own thread-local
+    /// values. `triple` is LLVM's, without the suffix.
+    pub threads: bool,
 }
+
+/// What a WebAssembly target's name ends with when the program runs on several threads.
+const THREADS: &str = "-threads";
 
 /// Validate `target` (empty / `native` / `host` = the host triple).
 pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
@@ -60,8 +67,10 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
         target.to_string()
     };
     if let Some(os) = wasm_os(&triple) {
+        let plain = triple.strip_suffix(THREADS).map(str::to_string);
         return Ok(Target {
-            triple,
+            threads: plain.is_some(),
+            triple: plain.unwrap_or(triple),
             os,
             cpu: None,
             cpu_features: 0,
@@ -95,6 +104,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             lanes: true,
             parts: false,
             data_sections: false,
+            threads: false,
             triple,
             os,
             cpu: None,
@@ -122,7 +132,7 @@ fn default_half_ops(os: Os, arch: &str) -> crate::clang::HalfOps {
 fn wasm_os(triple: &str) -> Option<Os> {
     match triple {
         "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-wasip1" => Some(Os::Wasi),
-        "wasm32-unknown-unknown" => Some(Os::WasmBrowser),
+        "wasm32-unknown-unknown" | "wasm32-unknown-unknown-threads" => Some(Os::WasmBrowser),
         _ => None,
     }
 }

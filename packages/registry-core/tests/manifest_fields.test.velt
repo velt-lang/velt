@@ -28,6 +28,46 @@ function refusal(fields: string): string {
   }
 }
 
+describe("workers", () => {
+  it("is read and written back, without its empty lists", () => {
+    const m = read(
+      `dependencies: { ui: "1" }, workers: { process: ["src/store.ts"], perWorker: [], checked: ["ui"] }`,
+    );
+    expect(m.workers?.process).toEqual(["src/store.ts"]);
+    expect(m.workers?.checked).toEqual(["ui"]);
+    expect(m.toJson()).toContain(`"workers":{"process":["src/store.ts"],"checked":["ui"]}`);
+    expect(read("").toJson()).not.toContain("workers");
+  });
+
+  it("takes the package's own modules, each in one list once", () => {
+    const module = (
+      field: string,
+      path: string,
+    ): string => `\`workers.${field}\` entry \`${path}\` must be a module file of the package, as a \`/\`-separated path relative to its root with its extension (such as \`src/store.ts\`: no \`.\` or \`..\` parts)`;
+    for (const path of ["./a.velt", "/a.velt", "a/../b.velt", "a", ".velt", "c:/a.velt"]) {
+      expect(refusal(`workers: { process: ["${path}"] }`)).toContain(module("process", path));
+      expect(refusal(`workers: { perWorker: ["${path}"] }`)).toContain(module("perWorker", path));
+    }
+    expect(refusal(`workers: { process: ["node_modules/x/i.js"] }`)).toContain(
+      "is a module of an npm package",
+    );
+    expect(refusal(`workers: { process: ["a.velt", "A.velt"] }`)).toContain(
+      "`workers.process` lists `A.velt` twice",
+    );
+    expect(refusal(`workers: { process: ["a.velt"], perWorker: ["A.velt"] }`)).toContain(
+      "`workers` lists `a.velt` in both `process` and `perWorker`: pick one",
+    );
+  });
+
+  it("checks dependencies only", () => {
+    expect(refusal(`workers: { checked: ["ui"] }`)).toContain("`workers.checked`");
+    expect(refusal(`workers: { checked: ["a b"] }`)).toContain(
+      "`workers.checked` entry `a b` must be the name of a dependency, as `dependencies` writes it",
+    );
+    expect(refusal(`workers: { shared: [] }`)).toContain("unknown key `shared` in the manifest");
+  });
+});
+
 describe("url dependencies", () => {
   it("reads every field", () => {
     const fields = `url: "https://h.example/x.tar.gz", sha256: "${HASH}", strip: 1, path: "packages/x", version: "^1"`;

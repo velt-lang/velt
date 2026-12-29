@@ -144,7 +144,7 @@ const own =
         throw new Own("own");
       }
       if (k === "text") {
-        throw "a string";
+        throw "a string" as any;
       }
       return undefined;
     },
@@ -158,7 +158,7 @@ const named =
 for (const r of [own, named]) {
   try {
     console.log(outer(r));
-  } catch (e) {
+  } catch (e: unknown) {
     console.log(e instanceof Own ? "own " + e.code : e);
   }
 }

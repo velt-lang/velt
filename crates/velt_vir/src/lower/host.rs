@@ -30,7 +30,10 @@ enum Await {
 /// Does `target` run under a JS host, which provides host functions? Only the browser flavor of
 /// WebAssembly does; native targets and WASI hosts do not.
 pub(super) fn js_host(target: &str) -> bool {
-    target.trim() == "wasm32-unknown-unknown"
+    matches!(
+        target.trim(),
+        "wasm32-unknown-unknown" | "wasm32-unknown-unknown-threads"
+    )
 }
 
 /// What crosses for `t`, as the glue knows it.

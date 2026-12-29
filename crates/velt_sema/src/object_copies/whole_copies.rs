@@ -95,7 +95,7 @@ pub(crate) fn find(cx: &mut Ctx, written: &[TyId]) {
     if to.is_empty() && classes.is_empty() {
         return;
     }
-    cx.demand_std(&HOOKS[hook_index::extra_from].module());
+    cx.demand_std(HOOKS[hook_index::extra_from].module());
     cx.whole.to.extend(to);
     for d in classes {
         if let Some(m) = cx.whole_method(d) {

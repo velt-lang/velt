@@ -132,3 +132,18 @@ fn workers_unknown_keys_and_types_are_errors() {
         "{message}"
     );
 }
+
+/// The JSON and the text written from a manifest have what it names, and no empty list.
+#[test]
+fn workers_is_written_as_it_was_read() {
+    let m = read(&with(
+        r#"dependencies: { ui: "1" }, workers: { process: ["src/store.ts"], perWorker: [], checked: ["ui"] }"#,
+    ));
+    let json = m.to_json();
+    assert_eq!(
+        json["workers"].to_string(),
+        r#"{"checked":["ui"],"process":["src/store.ts"]}"#
+    );
+    assert_eq!(read(&m.to_velt()).workers, m.workers);
+    assert_eq!(read(&with("")).to_json().get("workers"), None);
+}

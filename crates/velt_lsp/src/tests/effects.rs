@@ -5,10 +5,9 @@ use serde_json::json;
 
 use super::client::{pos_of, uri, Client};
 
-const APP: &str = r#"class NotFound {
-  message: string;
+const APP: &str = r#"class NotFound extends Error {
   constructor(message: string) {
-    this.message = message;
+    super(message);
   }
 }
 
@@ -60,11 +59,12 @@ function declared(id: string): string throws NotFound {
 
 function main() {
   const lookup = (id: string) => find(id);
+  const same = (id: string) => id;
   const c = new Cart();
   fill(c, 1);
   console.log(c.count());
   try {
-    lookup("a");
+    lookup(same("a"));
     declared("b");
   } catch (e) {
     console.log(e.message);
@@ -74,7 +74,7 @@ function main() {
 
 #[test]
 fn inlay_hints_show_inferred_throws_and_mutation() {
-    let mut client = Client::start();
+    let mut client = Client::start_with_std();
     let doc = uri("effects_hints.velt");
     client.open(&doc, APP);
     assert_eq!(client.diagnostics(&doc)["diagnostics"], json!([]));
@@ -102,7 +102,7 @@ fn inlay_hints_show_inferred_throws_and_mutation() {
         (line as u64, col as u64)
     };
     // Every effect hint, in order: nothing on `count` (reads), `declared` (written `throws`),
-    // `main`, or `n` (a number).
+    // `main`, `same` (throws nothing), or `n` (a number).
     let effect = |h: &&(u64, u64, String)| {
         h.2.starts_with("throws") || h.2.starts_with("modifies") || h.2 == "modified"
     };
@@ -134,9 +134,109 @@ fn inlay_hints_show_inferred_throws_and_mutation() {
     client.shutdown();
 }
 
+/// The hint of a function is what its body throws for certain, though a value of any function type may
+/// throw: none where it throws nothing, or takes what is thrown itself. So is what a hover says.
+#[test]
+fn a_function_shows_what_its_body_throws() {
+    let text = "class Jammed extends Error {}
+function find(id: string): string {
+  if (id == \"\") throw new Jammed();
+  return id;
+}
+const through = (id: string) => find(id);
+const itself = (n: number) => {
+  if (n > 1) throw new RangeError(\"n\");
+  return n;
+};
+const nothing = (id: string) => id;
+const caught = (id: string) => {
+  try {
+    return find(id);
+  } catch (e) {
+    return e.message;
+  }
+};
+const mapped = [\"a\"].map((id) => find(id));
+const calls = (f: () => number) => f();
+const calling = () => through(\"a\");
+function noted(id: string): string throws Jammed {
+  return find(id);
+}
+function* pages(): Generator<string> {
+  yield \"a\";
+}
+function given(f: () => number): number {
+  return f();
+}
+console.log(through(\"a\"), itself(1), nothing(\"a\"), caught(\"\"), mapped, calls(() => 1), calling(), noted(\"a\"), pages(), given(() => 1));
+";
+    let mut client = Client::start_with_std();
+    let doc = uri("effects_arrows.velt");
+    client.open(&doc, text);
+    assert_eq!(client.diagnostics(&doc)["diagnostics"], json!([]));
+    let params = json!({
+        "textDocument": { "uri": doc },
+        "range": { "start": { "line": 5, "character": 0 }, "end": { "line": 100, "character": 0 } },
+    });
+    let result = client.request("textDocument/inlayHint", params);
+    // (After the last line stands what the program's own `main` throws.)
+    let last = text.lines().count() as u64 - 1;
+    let mut throws: Vec<(u64, &str)> = (result.as_array().unwrap().iter())
+        .map(|h| {
+            let line = h["position"]["line"].as_u64().unwrap();
+            (line, h["label"].as_str().unwrap())
+        })
+        .filter(|(line, label)| *line < last && label.starts_with("throws"))
+        .collect();
+    throws.sort_unstable();
+    assert_eq!(
+        throws,
+        [
+            (5, "throws Jammed"),
+            (6, "throws RangeError"),
+            (20, "throws Jammed"),
+        ]
+    );
+    let shown = [
+        (
+            "find(id)",
+            "function find(id: string): string throws Jammed",
+        ),
+        (
+            "noted(\"a\")",
+            "function noted(id: string): string throws Jammed",
+        ),
+        ("pages(), given", "function pages(): Generator<string>"),
+        ("given(() => 1)", "function given(f: () => f64): f64"),
+        (
+            "through(\"a\"), itself",
+            "const through: (id: string) => string",
+        ),
+        ("nothing(\"a\")", "const nothing: (id: string) => string"),
+    ];
+    for (needle, detail) in shown {
+        let (line, col) = pos_of(text, needle, 0);
+        let at = |col: u32| {
+            json!({
+                "textDocument": { "uri": doc },
+                "position": { "line": line, "character": col },
+            })
+        };
+        let hover = client.request("textDocument/hover", at(col));
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert_eq!(value, format!("```velt\n{detail}\n```"));
+        let paren = needle.find('(').unwrap() as u32 + 1;
+        let help = client.request("textDocument/signatureHelp", at(col + paren));
+        let label = help["signatures"][0]["label"].as_str().unwrap();
+        let throws = detail.contains("throws");
+        assert_eq!(label.contains("throws"), throws, "{label}");
+    }
+    client.shutdown();
+}
+
 #[test]
 fn calls_that_modify_are_marked_mutating() {
-    let mut client = Client::start();
+    let mut client = Client::start_with_std();
     let doc = uri("effects_tokens.velt");
     client.open(&doc, APP);
     client.diagnostics(&doc);

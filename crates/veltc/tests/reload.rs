@@ -1,8 +1,6 @@
 //! Reload goldens: drive `velt dev` through `tests/reload/<case>/<step>/` and check what the
-//! running program does after each step.
-//!
-//! Each step directory holds the files to write into the program directory (step 1: the whole
-//! program, later steps: the files that change) and an `expect` file with lines in order:
+//! running program does after each step. A step holds the files to write into the program's
+//! directory (the first all of them) and an `expect` file with lines in order:
 //! - `action: start|swap|restart|keep|exit`: the supervisor started the program, hot-swapped
 //!   the change into it (JIT mode; `--exe` mode restarts instead), replaced it after a good
 //!   build, kept the old version after a failed build, or saw the program exit;
@@ -14,16 +12,17 @@
 //! - `stdout: <line>`: the program printed `<line>` during this step.
 //!
 //! A line starting with `jit ` or `exe ` applies to that mode only (state that survives a hot
-//! swap starts over on a restart). Every case runs in both `velt dev` modes (JIT host and
-//! `--exe`) on every platform. For servers a client thread keeps connecting throughout; since
-//! the supervisor hands the listening socket over, no connection may be refused. Each case is a
-//! test, `reload_goldens::<case>`; `VELT_RELOAD=<text>` runs only the cases whose name contains
-//! the text. `bench_save_to_first_response` (ignored) times save → first new response.
+//! swap starts over on a restart). Every case runs in both `velt dev` modes on every platform.
+//! For servers a client thread keeps connecting throughout: the supervisor hands the listening
+//! socket over, so no connection may be refused. Each case is a test, `reload_goldens::<case>`;
+//! `VELT_RELOAD=<text>` runs the cases whose name contains the text. `bench_save_to_first_response`
+//! (ignored) times save → first new response.
 
 mod no_window;
 mod reload_ahead;
 #[path = "reload_support/bench.rs"]
 mod reload_bench;
+mod reload_handed;
 mod reload_support;
 mod test_dir;
 
@@ -462,6 +461,7 @@ reload_goldens! {
     closure_moved_async
     closure_numbers_kept
     closure_removed
+    closure_removed_whole
     compile_error
     constant_in_component
     constant_in_main
@@ -497,6 +497,7 @@ reload_goldens! {
     swap_in_a_round
     text_between_tags
     throwing_callback
+    throwing_slot
     told_of_swaps
     type_changes
     view_shapes

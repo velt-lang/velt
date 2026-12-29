@@ -14,7 +14,7 @@ fn count_words(_n: usize) {
 /// A fixed-size bit set over local indexes (or over the indexes of some numbering of them).
 /// Up to 128 bits are inline: the async spill analysis makes several per block, and most
 /// functions have that few locals (heap sets were 13% of a todo_api build's allocations).
-#[derive(PartialEq)]
+#[derive(PartialEq, Default)]
 pub(in crate::lower) struct Bits(smallvec::SmallVec<[u64; 2]>);
 
 impl Clone for Bits {
@@ -55,6 +55,17 @@ impl Bits {
             *a = n;
         }
         changed
+    }
+    /// `self |= other`, telling each member that wasn't one yet.
+    pub(in crate::lower) fn union_telling(&mut self, other: &Bits, mut new: impl FnMut(usize)) {
+        for (w, (a, b)) in self.0.iter_mut().zip(&other.0).enumerate() {
+            let mut rest = b & !*a;
+            *a |= b;
+            while rest != 0 {
+                new(w * 64 + rest.trailing_zeros() as usize);
+                rest &= rest - 1;
+            }
+        }
     }
     pub(in crate::lower) fn intersect(&mut self, other: &Bits) {
         for (a, b) in self.0.iter_mut().zip(&other.0) {

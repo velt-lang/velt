@@ -1,0 +1,4 @@
+// An array with a symbol in it is made a text of where nothing names its elements' type: JavaScript's
+// `TypeError`, in a program that makes no other error and catches none.
+console.log(`${[1, 2]}`);
+console.log(`${[Symbol("s")]}`);

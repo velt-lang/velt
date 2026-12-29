@@ -30,7 +30,7 @@ impl Ctx<'_> {
         let own = rejects.unwrap_or(throws);
         let all = self.join_errors(Some(own), taken).unwrap_or(own);
         // A wrapper of a function returning a promise may throw its error when called, too.
-        let at_call = taken.filter(|&e| rejects.is_none() || self.any_type() == Some(e));
+        let at_call = taken.filter(|&e| rejects.is_none() || self.any_error() == Some(e));
         let ret = match rejects {
             Some(_) => self.with_rejection_error(ret, all),
             None => ret,

@@ -40,7 +40,7 @@ class Refused {
 }
 
 function fail(): string throws Refused {
-  throw new Refused("no");
+  throw new Refused("no") as any;
 }
 
 function digest(s: string): string {
@@ -79,7 +79,7 @@ function main() {
   // A later part that throws: the fresh part evaluated before it is freed.
   try {
     console.log(`${rows(big)}${fail()}`);
-  } catch (e) {
+  } catch (e: any) {
     console.log(`caught ${e.why}`);
   }
   console.log(store.items.length);

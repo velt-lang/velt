@@ -211,7 +211,9 @@ pub const PROXIES: Option<&str> = Some("it makes proxies");
 /// Found first of a program whose proxies are seen as another type.
 pub const VIEWS: Option<&str> = Some("it sees objects as other types");
 
-pub const STORES: Option<&str> = Some("it stores what throws in a function type of one");
+/// A program that stores what throws in a function type of a package: no reason, as every function
+/// type has the one error type. It does what it does whole all the same.
+pub const STORES: Option<&str> = None;
 
 /// Why the packages of a program run by units were checked with it, if they were.
 pub fn left_out(ran: &Ran) -> Vec<&str> {

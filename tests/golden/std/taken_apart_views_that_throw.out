@@ -1,0 +1,16 @@
+pattern 3
+own pattern 15
+loop 4
+field 1
+tuple five
+tuple's pattern five5
+text 3,1,2
+own text 1,2,3
+pattern RangeError no read
+own pattern 15
+loop RangeError no read
+field RangeError no read
+tuple RangeError no read
+tuple's pattern RangeError no read
+text RangeError no read
+own text 1,2,3

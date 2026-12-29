@@ -30,8 +30,21 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        // What the class `Error` itself has is read from the error, with its own type.
+        if want != Want::BorrowMut {
+            if let Some(error) = self
+                .error_tested(&obj)
+                .filter(|e| self.error_has(e.ty, name))
+            {
+                return Err(error);
+            }
+        }
         let part = self.overload_part(&obj, span, |v| member_of(v, name, span));
+        let generic = want != Want::BorrowMut && self.is_generic_instance(&obj);
         let h = self.dynamic_get_plain(obj, name, want, span)?;
+        if generic {
+            return Ok(self.generic_member(h, name));
+        }
         Ok(self.as_overload_part(h, part))
     }
 
@@ -52,6 +65,29 @@ impl FnCx<'_, '_> {
         });
         let h = self.dynamic_index_plain(obj, index, want, span)?;
         Ok(self.as_overload_part(h, part))
+    }
+
+    /// The `any` element `k` of a value of type `t` is, read at `span`, where `t` is that of an
+    /// overloaded function's result ([`Self::overload_part`]).
+    pub(crate) fn overload_elem(&mut self, t: TyId, k: usize, span: Span) -> Option<TyId> {
+        self.cx.ty.overload_first(t)?;
+        let index = synth(
+            ast::ExprKind::Lit(ast::Lit::Int {
+                value: k as u128,
+                suffix: None,
+            }),
+            span,
+        );
+        let mut whole = self.error_expr(span);
+        whole.ty = t;
+        let part = self.overload_part(&whole, span, |v| ast::ExprKind::Index {
+            object: Box::new(v),
+            index: Box::new(index),
+            more: vec![],
+            optional: false,
+        })?;
+        let any = self.any_ty()?;
+        Some(self.any_or_first(any, part))
     }
 
     /// `recv.name(args)` on an `any`: `Err(recv)` when `recv` is not dynamic.

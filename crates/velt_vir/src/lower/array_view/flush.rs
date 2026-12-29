@@ -27,7 +27,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(bx, Ty::Ptr);
         let hdr = proj(&pp, Proj::Deref(payload));
         let (yes, join) = (self.new_block(), self.new_block());
-        if matches!(what, ViewFlush::All) && self.view_called(t) {
+        if matches!(what, ViewFlush::All) && self.view_called(ViewPart::Flush, t) {
             self.view_asked(&hdr, join);
             let own = self.addr(hdr);
             self.view_call(ViewPart::Flush, vec![own], t, None);

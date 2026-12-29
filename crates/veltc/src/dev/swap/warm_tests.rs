@@ -9,13 +9,14 @@ use std::path::Path;
 use crate::dev::edits::{located, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{mutate, Rng};
+use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
 mod c_constants;
 mod closures;
 mod copied_constants;
 mod differential;
+mod errors_asked;
 mod found;
 mod generators;
 mod lazy_return;
@@ -24,10 +25,12 @@ mod made_items;
 mod modes;
 mod plain_tuples;
 mod proxies;
+mod quiet;
 mod readers;
 mod same_types;
 mod std_methods;
 mod std_modules;
+mod tested;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
@@ -251,6 +254,17 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     assert!(spliced > 0, "{warm} warm, none spliced");
 }
 
+/// Are the edits of the long run ones that move nothing (`VELT_WARM_IN_PLACE`)? What a check notes by its
+/// place then stands where something else does.
+fn in_place() -> bool {
+    std::env::var_os("VELT_WARM_IN_PLACE").is_some()
+}
+
+/// Is each edit of the long run printed (`VELT_WARM_SAY`)?
+fn said() -> bool {
+    std::env::var_os("VELT_WARM_SAY").is_some()
+}
+
 /// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
 /// gives; without `guard`, also those the interface guard would send to the cold front end. How
 /// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
@@ -265,14 +279,32 @@ fn random_edits(
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
     let (mut now, mut done) = (src.clone(), (0, 0));
     for _ in 0..edits {
-        let Some(next) = mutate(&now, &mut rng) else {
+        let next = match in_place() {
+            true => mutate_in_place(&now, &mut rng),
+            false => mutate(&now, &mut rng),
+        };
+        let Some(next) = next else {
             continue;
         };
-        now = next;
+        if said() {
+            let differs = now.lines().zip(next.lines()).find(|(a, b)| a != b);
+            println!("{name}: {differs:?}");
+        }
+        // An edit no build takes is undone: each starts from a program.
+        let before = std::mem::replace(&mut now, next);
         d.interfaces = d.interfaces.take().filter(|_| guard);
         match d.reload(&[("main.velt", &now)]) {
             Reload::Warm => done.0 += 1,
-            Reload::Refused(_) => done.1 += 1,
+            Reload::Refused(why) => {
+                if said() {
+                    println!("  refused: {why}");
+                }
+                done.1 += 1;
+                now = match in_place() {
+                    true => before,
+                    false => now,
+                };
+            }
         }
     }
     Some((done, d.spliced, d.literals))
@@ -283,6 +315,8 @@ fn random_edits(
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
 /// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
 /// about the whole program to the cold one: what the check itself misses shows then.
+/// `VELT_WARM_IN_PLACE=1`: edits that move nothing ([`mutate_in_place`]); `VELT_WARM_NAMES=any_,cast_`:
+/// of the goldens whose names begin so; `VELT_WARM_SAY=1` prints each edit.
 #[test]
 #[ignore = "long: hours on one core, run by shards"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
@@ -299,6 +333,10 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
         .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .filter(|n: &String| match var("VELT_WARM_NAMES") {
+            Some(of) => of.split(',').any(|p| n.starts_with(p)),
+            None => true,
+        })
         .collect();
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
@@ -372,6 +410,13 @@ function twice(n: number): number { return n * 2; }
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
             closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
@@ -379,6 +424,7 @@ function twice(n: number): number { return n * 2; }
         let flags = super::Report {
             verbose: true,
             details: false,
+            hands: false,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(

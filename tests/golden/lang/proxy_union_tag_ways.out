@@ -1,0 +1,14 @@
+a copy with another tag: off on | RangeError: no kind
+a proxy of the copy: off | RangeError: no kind
+parsed: off off | RangeError: no kind
+entries copied: off | RangeError: no kind
+no member's tag: off none | RangeError: no kind
+switch in a closure: not on | RangeError: no kind
+two closures deep: off off | RangeError: no kind
+off
+number text false
+off off
+an accessor: on off | RangeError: the accessor
+an accessor behind a proxy: on off | RangeError: the accessor
+off off
+caught no kind

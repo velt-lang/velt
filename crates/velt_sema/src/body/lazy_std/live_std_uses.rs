@@ -2,9 +2,12 @@
 //! [`super::ANY_BIGINT`], [`super::ANY_COLLECTIONS`], [`super::OWN_TO_JSON`]), and the definitions with
 //! a block that waits for one.
 
-use super::OWN_TO_JSON;
+use rustc_hash::FxHashSet;
+
+use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::defs::DefInfo;
+use crate::hir::{self, DefId, TyId, TyKind};
 
 /// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
 /// blocks it left out: such a definition is walked again, whole, once live code notes its name
@@ -15,6 +18,8 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
     if own_json && !cx.lazy.live.std_noted.contains(OWN_TO_JSON) {
         cx.note_dyn_members(None);
     }
+    let made = noted.iter().any(|n| n == THROWN_MADE);
+    let made = made && !cx.lazy.live.std_noted.contains(THROWN_MADE);
     let live = &mut cx.lazy.live;
     let mut new = false;
     for n in noted {
@@ -33,11 +38,109 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
         live.std_guarded = still;
         live.todo.extend(now.into_iter().map(|(_, d)| d));
     }
+    // `Error` found live before took it for no subclass ([`lives_with_its_base`]).
+    let error = cx.prelude_adt("Error");
+    if made && error.is_some_and(|e| cx.lazy.live.adts.contains(&e)) {
+        live_thrown_value(cx);
+    }
+}
+
+/// The block after condition `cond` is checked next: when it is one of std's that only a program
+/// throwing a value that is no `Error` compiles ([`THROWN_MADE`]), and nothing noted that yet, the
+/// functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it walks the block,
+/// which is once the name is noted. What to give [`leave_unnoted`] after the block.
+pub(crate) fn enter_unnoted(cx: &mut Ctx, cond: &hir::Expr) -> Option<DefId> {
+    let before = cx.lazy.unnoted;
+    let waits = super::walk::std_guard(cond) == Some(THROWN_MADE)
+        && !cx.lazy.live.std_noted.contains(THROWN_MADE);
+    if waits {
+        cx.lazy.unnoted = cx.checking.last().copied();
+    }
+    before
+}
+
+/// The block [`enter_unnoted`] was asked about is checked.
+pub(crate) fn leave_unnoted(cx: &mut Ctx, before: Option<DefId>) {
+    cx.lazy.unnoted = before;
+}
+
+/// Is the code being checked in a block nothing compiles as far as is known ([`enter_unnoted`])?
+/// Not that of a function checked from inside one.
+pub(crate) fn in_unnoted(cx: &Ctx) -> bool {
+    cx.lazy.unnoted.is_some() && cx.lazy.unnoted == cx.checking.last().copied()
+}
+
+/// What `throw new TypeError(message)` makes live, for the one lowering writes where a type assertion of
+/// the program fails, where a symbol is joined ([`joins_symbols`]) or where a record has no text
+/// ([`has_bare_records`]; velt_vir `throw_type_error`): the program may have no other error.
+pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
+    let Some(class) = cx.prelude_adt("TypeError") else {
+        return;
+    };
+    let t = cx.ty.intern(TyKind::Adt(class, vec![]));
+    w.types.push(t);
+    w.formats.push(t);
+    w.thrown.push(t);
+    w.refs.extend(cx.adt(class).and_then(|a| a.ctor));
+}
+
+/// May live definition `d` join an array with a symbol in it (`xs.join()`, `xs.toString()`, `${xs}`)?
+/// Lowering writes that join in the program's code and throws the `TypeError` there (velt_vir
+/// template/symbol_join.rs). `d`'s part of `w` is from `from` on: the type arguments it gives, the
+/// elements' type among them or that of the generic function which joins them, and what it prints or
+/// makes a text of.
+pub(super) fn joins_symbols(
+    cx: &mut Ctx,
+    d: DefId,
+    w: &super::Walk,
+    (targs, prints): (usize, usize),
+) -> bool {
+    if cx.ty.table.one_error.is_none() || !super::program_code(cx, d) {
+        return false;
+    }
+    let texts = w.prints[prints..].iter().filter(|p| p.1).map(|p| p.0);
+    let holds = |t: TyId| {
+        if cx.lazy.live.without_symbol.contains(&t) {
+            return false;
+        }
+        let found = holds_symbol(cx, t, 0);
+        if !found {
+            cx.lazy.live.without_symbol.insert(t);
+        }
+        found
+    };
+    (w.targs[targs..].iter().copied().chain(texts)).any(holds)
+}
+
+/// Is live definition `d` of a program with records without a prototype (`Object.create(null)`)? Lowering
+/// tests each record it makes a text of there (`String(o)`), its own code's and std's for it, and throws
+/// the `TypeError` itself (velt_vir js_string.rs `push_object_tag`).
+pub(super) fn has_bare_records(cx: &Ctx, d: DefId) -> bool {
+    cx.objects.null_proto_records && cx.ty.table.one_error.is_some() && super::program_code(cx, d)
+}
+
+/// Can a value of type `t` be a symbol, or an array, a tuple or a union with one?
+fn holds_symbol(cx: &mut Ctx, t: TyId, depth: u32) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let parts = match cx.ty.kind(t) {
+        TyKind::Symbol => return true,
+        TyKind::Option(x, _) | TyKind::Array(x) | TyKind::Shared(x) => vec![*x],
+        TyKind::Tuple(xs) => xs.clone(),
+        TyKind::Adt(..) => cx.union_members(t).unwrap_or_default(),
+        _ => return false,
+    };
+    parts.into_iter().any(|x| holds_symbol(cx, x, depth + 1))
 }
 
 /// Notes the facts std's prebuilt object notes in its code, which no walk sees (`crate::entries`).
 pub(crate) fn note_facts(cx: &mut Ctx, facts: &[String]) {
     note_std_uses(cx, facts.to_vec(), vec![]);
+    // std's prebuilt object, whose code no walk sees, may make one.
+    if facts.iter().any(|f| f == THROWN_MADE) {
+        live_thrown_value(cx);
+    }
 }
 
 /// [`note_facts`], for each entry met: nothing where they are noted.
@@ -60,4 +163,128 @@ pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
     if cx.lazy.live.live.contains(&d) {
         cx.lazy.live.todo.push(d);
     }
+}
+
+/// The class of a thrown value that is no `Error` (std/lang/hooks/thrown.velt), a subclass of `Error`.
+/// A live class's subclasses are live with it, as its values' glue dispatches over them. This one
+/// reads what it holds through `any`, which makes most of std's code for `any` live; so where
+/// nothing makes one, as in most programs, it is no subclass: a program with a `throw` or a function
+/// value would check all of that otherwise (#7066). Only std's `thrownError` makes one, in a program
+/// whose own code may throw such a value ([`note_thrown`]).
+const THROWN_VALUE: &str = velt_common::std_item!(lang_hooks_thrown, "ThrownValue");
+/// What says so (`stdUsed`), to std's code and to lowering ([`super::program_notes`]).
+pub(super) const THROWN_MADE: &str = "thrownValue";
+/// What says that the program keeps a rejecter (`crate::rejecters`), and that it calls what may be one
+/// with a value that is no `Error`.
+const KEPT: &str = "rejecterKept";
+const GIVEN: &str = "rejecterGiven";
+/// What says to lowering that live code calls `thrownError`: a program may give std a value to throw
+/// and never throw one itself. Lowering calls it for an `any` only where the program does.
+pub(super) const THROWN_CALLED: &str = "thrownError";
+
+/// Notes it where live definition `d`, the program's own, may throw a value that is no `Error` or
+/// give std one to throw (`crate::values_thrown`). `types`: those of its expressions. Std takes a value
+/// to throw as an `any`, so where none of them holds one, nor a type parameter, it gives none, and its
+/// body isn't looked through again.
+pub(super) fn note_thrown(cx: &mut Ctx, d: DefId, types: &[TyId], noted: &mut Vec<String>) {
+    let there = cx.lazy.live.std_noted.contains(THROWN_MADE);
+    // (std's own tests are programs.)
+    let module = |m: usize| &cx.modules[m];
+    let own = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => !module(f.module).is_std || module(f.module).path.ends_with(".test"),
+        _ => !crate::any_iface_sites::std_def(cx, d),
+    };
+    if there || !own {
+        return;
+    }
+    // (A class's defaults are no body.)
+    let body = !matches!(cx.info[d.0 as usize], DefInfo::Adt(_));
+    let may = !body || types.iter().any(|&t| !told(cx, t));
+    debug_assert!(
+        may || !crate::values_thrown::throws_value(cx, d)
+            && !crate::values_thrown::may_reject_with_value(cx, d),
+        "ICE: a body without an `any` throws a value"
+    );
+    if may && crate::values_thrown::throws_value(cx, d) {
+        return noted.push(THROWN_MADE.to_string());
+    }
+    // A rejecter kept, and a call that may be one of it: either may be met first.
+    let mut both = true;
+    for (name, asked, here) in [
+        (
+            KEPT,
+            true,
+            crate::rejecters::keeps as fn(&Ctx, DefId) -> bool,
+        ),
+        (GIVEN, may, crate::values_thrown::may_reject_with_value),
+    ] {
+        let known = cx.lazy.live.std_noted.contains(name) || noted.iter().any(|n| n == name);
+        let now = !known && asked && here(cx, d);
+        if now {
+            noted.push(name.to_string());
+        }
+        both &= known || now;
+    }
+    if both {
+        noted.push(THROWN_MADE.to_string());
+    }
+}
+
+/// Does type `t` hold no `any` and no type parameter, wherever it is in it: what a value of it is, or a
+/// function of it takes, is told?
+fn told(cx: &mut Ctx, t: TyId) -> bool {
+    if cx.lazy.live.told.contains(&t) {
+        return true;
+    }
+    let (mut seen, mut todo) = (FxHashSet::default(), vec![t]);
+    while let Some(t) = todo.pop() {
+        if cx.lazy.live.told.contains(&t) || !seen.insert(t) {
+            continue;
+        }
+        let kind = cx.ty.kind(t);
+        if cx.dynamic(t).is_some() || matches!(kind, TyKind::Param(_) | TyKind::Op(..)) {
+            return false;
+        }
+        todo.extend(crate::types::contents(kind));
+        todo.extend(cx.union_members(t).into_iter().flatten());
+    }
+    cx.lazy.live.told.extend(seen);
+    true
+}
+
+fn is_thrown_value(cx: &Ctx, d: DefId) -> bool {
+    def_name(cx, d).as_deref() == Some(THROWN_VALUE)
+}
+
+/// The subclasses of live class `d` that are live with it.
+pub(super) fn subclasses(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    (cx.lazy.subclasses.get(&d).into_iter().flatten().copied())
+        .filter(|&s| lives_with_its_base(cx, s))
+        .collect()
+}
+
+/// Is class `s` live where its base is? Every subclass is, but [`THROWN_VALUE`] where none is made.
+pub(super) fn lives_with_its_base(cx: &Ctx, s: DefId) -> bool {
+    cx.lazy.live.std_noted.contains(THROWN_MADE) || !is_thrown_value(cx, s)
+}
+
+/// Is `d` a class that no code of the program makes a value of, whose methods weren't checked?
+pub(crate) fn never_made(cx: &Ctx, d: DefId) -> bool {
+    if !is_thrown_value(cx, d) {
+        return false;
+    }
+    // By units, what the walk over the program found is kept.
+    if let Some((_, _, live)) = &cx.lazy.units_live_memo {
+        return !live.contains(&d);
+    }
+    let lazy = !cx.lazy.modules.is_empty() || cx.lazy.live.units;
+    lazy && !cx.lazy.live.adts.contains(&d)
+}
+
+/// The class [`THROWN_VALUE`] is live.
+fn live_thrown_value(cx: &mut Ctx) {
+    let error = cx.prelude_adt("Error");
+    let below = error.and_then(|e| cx.lazy.subclasses.get(&e));
+    let class = below.and_then(|s| s.iter().copied().find(|&s| is_thrown_value(cx, s)));
+    live_classes(cx, class);
 }

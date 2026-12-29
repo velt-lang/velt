@@ -1,8 +1,6 @@
-// velt/fs (internal): the parts of a WebAssembly build's velt/fs that are its own, which
-// std/fs/rt_wasi.velt (`#fs-rt` on WebAssembly, std/imports.velt) re-exports with rt_files.velt's
-// whole files and directories: renaming, linking and copying (`#fs-paths`: wasi-libc's calls
-// under WASI, `ENOTSUP` under a JS host), and file streams, which fail with `ENOTSUP`
-// (stream_none.velt). A native build uses rt_sched.velt.
+// velt/fs (internal): WebAssembly path operations and streams, re-exported by rt_wasi.velt.
+// Renaming, linking and copying use wasi-libc under WASI and fail with ENOTSUP under a JS host.
+// File streams fail with ENOTSUP on both targets (stream_none.velt).
 
 import { checkPathArg } from "velt/fs/path_arg";
 import { utf8Encode } from "velt/encoding/utf8";
@@ -24,7 +22,7 @@ export {
   fsWriterWriteBytes,
 } from "./stream_none";
 
-// Renaming, linking and copying, as std/fs/rt_sched.velt names them for native builds: Velt code
+// Renaming, linking and copying, as std/fs/rt_paths.velt names them for native builds: Velt code
 // over wasi-libc under WASI, failing with `ENOTSUP` under a JS host (`#fs-paths`). An async form
 // runs the sync code on the calling task (WebAssembly has no blocking pool). The callers
 // (velt/fs/entries.velt, metadata.velt) have checked the paths with Node's argument names.

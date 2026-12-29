@@ -1,0 +1,38 @@
+// check: no leaks
+// An async closure among functions of one type that throw: what it is given it takes once (#7066).
+class Failed extends Error {}
+
+type Load = (key: string, tags: string[]) => Promise<string>;
+
+function wrap(prefix: string[]): Load {
+  return async (key, tags) => {
+    await null;
+    prefix.push(key);
+    return prefix.concat(tags).join();
+  };
+}
+
+const loads: Load[] = [
+  wrap(["w"]),
+  (key: string, tags: string[]) => {
+    if (tags.length > 1) {
+      throw new Failed(key + tags.length);
+    }
+    return Promise.resolve(key);
+  },
+];
+
+async function main(): Promise<void> {
+  for (const load of loads) {
+    for (const tags of [["a"], ["a", "b"]]) {
+      try {
+        console.log(await load("k" + tags.length, tags));
+      } catch (e) {
+        console.log("caught", (e as Error).message);
+      }
+      console.log(tags.length);
+    }
+  }
+}
+
+await main();

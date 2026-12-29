@@ -1,0 +1,5 @@
+9 4,2,3,9 false,false
+[ 1, 2 ] 2
+caught RangeError: no caught TypeError: nothing caught TypeError: x true
+2,3,4,9
+caught RangeError: no

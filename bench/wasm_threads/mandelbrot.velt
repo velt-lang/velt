@@ -1,0 +1,50 @@
+import { workerCount } from "velt/task";
+
+const SIZE = 3200;
+const ROUNDS = 400;
+const nextRow = new Atomic<i64>(0);
+const inside = new Atomic<i64>(0);
+
+function row(y: i64): i64 {
+  let n = 0;
+  const ci = (2.0 * (y as f64)) / (SIZE as f64) - 1.0;
+  for (let x = 0; x < SIZE; x++) {
+    const cr = (3.0 * (x as f64)) / (SIZE as f64) - 2.0;
+    let zr = 0.0;
+    let zi = 0.0;
+    let i = 0;
+    while (i < ROUNDS && zr * zr + zi * zi <= 4.0) {
+      const t = zr * zr - zi * zi + cr;
+      zi = 2.0 * zr * zi + ci;
+      zr = t;
+      i++;
+    }
+    if (i === ROUNDS) {
+      n++;
+    }
+  }
+  return n;
+}
+
+async function rows(): Promise<void> {
+  while (true) {
+    const y = nextRow.add(1);
+    if (y >= SIZE) {
+      return;
+    }
+    inside.add(row(y));
+    await yieldNow();
+  }
+}
+
+async function main() {
+  const start = performance.now();
+  const n = workerCount();
+  const tasks: Promise<void>[] = [];
+  for (let i = 0; i < n; i++) {
+    tasks.push(spawn(rows(), { worker: i }));
+  }
+  await Promise.all(tasks);
+  const ms = performance.now() - start;
+  console.log(`${n} workers: ${inside.load()} points inside, ${Math.round(ms)} ms`);
+}

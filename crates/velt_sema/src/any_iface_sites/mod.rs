@@ -26,8 +26,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
-use crate::hir::{DefId, TyId, TyKind};
+use crate::defs::{AdtInfo, DefInfo};
+use crate::hir::{DefId, Expr, TyId, TyKind};
 
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
@@ -169,16 +169,34 @@ pub(crate) fn held_types(cx: &mut Ctx) -> Vec<TyId> {
 
 /// [`held_types`] but for the conversions in the functions `but`.
 pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> {
+    // Only live code is lowered: what a function nothing calls converts is held by nobody. (A compiler
+    // with its checks on looks all the same, that no live one is missed, and answers the same.)
+    let none = crate::body::lazy_std::no_any_live(cx);
+    if none && !cfg!(debug_assertions) {
+        return vec![];
+    }
+    let converts = converts_any(cx);
+    if !converts && !cfg!(debug_assertions) {
+        return vec![];
+    }
     let units = collect(cx);
     let callers = callers_of(&units);
     let mut start: Vec<(DefId, TyId, usize, Span)> = vec![];
     for (d, u) in units.iter().filter(|(d, _)| !but.contains(d)) {
-        let std = std_def(cx, *d);
-        for &t in &u.held {
-            if !std || cx.has_type_params(t) {
-                start.push((*d, t, 0, Span::DUMMY));
-            }
+        for &t in u.held.iter().filter(|t| own_value(cx, *d, **t)) {
+            start.push((*d, t, 0, Span::DUMMY));
         }
+    }
+    debug_assert!(
+        !none || (start.iter()).all(|(d, ..)| !crate::body::lazy_std::is_live(cx, *d)),
+        "ICE: a value is converted to `any` where no live code has one"
+    );
+    assert!(
+        converts || start.is_empty(),
+        "ICE: a value is converted to `any` where `converts_any` found none"
+    );
+    if none {
+        return vec![];
     }
     let mut out = vec![];
     // A call through an interface doesn't tell every type argument of the class it reaches
@@ -192,6 +210,43 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
     out.sort_unstable_by_key(|t| t.0);
     out.dedup();
     out
+}
+
+/// Is the value of type `t` that definition `d` converts to `any` one of the program's own?
+fn own_value(cx: &Ctx, d: DefId, t: TyId) -> bool {
+    !std_def(cx, d) || cx.has_type_params(t)
+}
+
+/// Does any code convert such a value? Of a small program none does, and nobody has to know then who
+/// instantiates what. (What is read here is read once: `DefTable::kept`.)
+fn converts_any(cx: &mut Ctx) -> bool {
+    crate::body::lazy_std::prepare_walk(cx);
+    let scanner = Scanner::of(cx);
+    cx.defs.kept_for(&scanner.key);
+    let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
+    let converts = |i: usize, s: &Scan| (s.held.iter()).any(|&t| own_value(cx, DefId(i as u32), t));
+    walked.iter().any(|&i| {
+        let kept = match i < cx.defs.len() {
+            true => (cx.defs).kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)),
+            false => None,
+        };
+        if let Some(own) = kept {
+            return converts(i, &own);
+        }
+        // The first values of a constant not in `defs` yet, and of a type's fields.
+        let inits = match cx.info.get(i) {
+            Some(DefInfo::Global(g)) => scanner.exprs(&cx.ty, g.init.as_ref().into_iter()),
+            Some(DefInfo::Adt(a)) => scanner.exprs(&cx.ty, first_values(a)),
+            _ => return false,
+        };
+        converts(i, &inits)
+    })
+}
+
+/// The first values of the fields class or struct `a` declares, or declares again.
+fn first_values<'a, 'm>(a: &'a AdtInfo<'m>) -> impl Iterator<Item = &'a Expr> + use<'a, 'm> {
+    let own = (a.fields[a.own_fields_start..].iter()).filter_map(|x| x.default.as_ref());
+    own.chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
 }
 
 /// The parameter types of the functions in a value of type `t`: itself, its options, elements
@@ -360,15 +415,16 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let scanner = Scanner::of(cx);
     cx.defs.kept_for(&scanner.key);
     let mut out: Vec<(DefId, Unit)> = vec![];
-    let mut seen = FxHashSet::default();
+    let mut seen = vec![false; cx.defs.len()];
     // Read in place (a finished unit's, in a check by units, is never written).
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
+    out.reserve(walked.len());
     for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
         // A body is read again only once it was written.
         let Some(own) = cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)) else {
             continue;
         };
-        seen.insert(i);
+        seen[i] = true;
         out.push((DefId(i as u32), unit(own)));
     }
     let nothing = Rc::new(Scan::default());
@@ -376,17 +432,14 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         let info = &cx.info[i];
         // A module constant (or a static field) whose initializer is not moved to `defs` yet.
         if let DefInfo::Global(g) = info {
-            if let (Some(init), false) = (g.init.as_ref(), seen.contains(&i)) {
+            if let (Some(init), false) = (g.init.as_ref(), seen.get(i) == Some(&true)) {
                 let own = scanner.exprs(&cx.ty, [init].into_iter());
                 out.push((DefId(i as u32), unit(Rc::new(own))));
             }
             continue;
         }
         let DefInfo::Adt(a) = info else { continue };
-        let start = a.own_fields_start;
-        let own = a.fields[start..].iter().filter_map(|x| x.default.as_ref());
-        let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-        let mut inits = own.chain(redefined).peekable();
+        let mut inits = first_values(a).peekable();
         let own = match inits.peek() {
             Some(_) => Rc::new(scanner.exprs(&cx.ty, inits)),
             None => nothing.clone(),

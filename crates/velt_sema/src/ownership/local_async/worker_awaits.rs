@@ -43,6 +43,7 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::worker_caught::Caught;
+use super::worker_kept::may_reject;
 
 /// What becomes of a call's promise (module docs); nothing known: no entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,7 +94,7 @@ impl HeldCalls {
 /// `given`: one of the promise it returns may.
 pub(super) fn held_calls(
     cx: &Ctx,
-    f: &FnDef,
+    (def, f): (DefId, &FnDef),
     end: Option<u32>,
     caught: &Caught,
     (all, given): (bool, bool),
@@ -101,6 +102,7 @@ pub(super) fn held_calls(
     let locals = Locals::of(cx, f);
     let mut v = Bodies {
         cx,
+        def,
         changed: locals.changed,
         uses: locals.uses,
         end: end.unwrap_or(u32::MAX),
@@ -253,6 +255,7 @@ const PUSHED: Span = Span {
 
 struct Bodies<'a, 'm> {
     cx: &'a Ctx<'m>,
+    def: DefId,
     /// [`Locals::changed`] and [`Locals::uses`].
     changed: FxHashSet<LocalId>,
     uses: FxHashMap<LocalId, Vec<Span>>,
@@ -495,7 +498,7 @@ impl Bodies<'_, '_> {
                 let caught = self.may_catch(e.span)
                     || !self.caught.thrown.contains(&call_at(e))
                     || (self.given && matches!(how, Held::Returned(_)));
-                if all && caught && self.cx.ty.promise_error(e.ty) != Some(self.cx.ty.never) {
+                if all && caught && may_reject(self.cx, self.def, e) {
                     return;
                 }
                 let Some((first, rest)) = args.split_first() else {

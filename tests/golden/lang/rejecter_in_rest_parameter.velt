@@ -1,0 +1,11 @@
+// The function of a `new Promise` takes both settlers in one rest parameter, and calls the one that
+// rejects as an `any`: who catches it gets the value (rejecter_by_another_name.velt).
+const p = new Promise<number>((...settlers) => {
+  const second: any = settlers[1];
+  second("x");
+});
+try {
+  await p;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

@@ -4,7 +4,7 @@
 // `promiseThenThrows` (`golden/std/promise_settle_shared.velt`).
 class Gate {
   open: (n: number) => void = (n: number) => {};
-  p: Promise<number, never>;
+  p: Promise<number>;
 
   constructor() {
     this.p = new Promise<number>((resolve) => {

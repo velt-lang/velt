@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
         // `JSON.stringify`'s writer of a proxy comes with a program that names `Proxy` too
         // (std/prelude/global/proxy_record.velt), not with std's own use of it for object views.
         let absent = h.name == "json_write_proxy"
-            && crate::collect::exports::std_module(self.cx, &h.module()).is_none();
+            && crate::collect::exports::std_module(self.cx, h.module()).is_none();
         // So is `Array.isArray` of a proxy, which std asks beside its own.
         let of_proxies = matches!(h.name, "deep_eq_proxy" | "any_is_array_proxy");
         if absent || of_proxies && !self.uses_proxy() {
@@ -64,7 +64,7 @@ impl FnCx<'_, '_> {
         }
         let name = h.item.to_string();
         // Not loaded: the live walk loads it once live code calls it (`lazy_std/hook_stubs.rs`).
-        let loaded = crate::collect::exports::std_module(self.cx, &h.module()).is_some();
+        let loaded = crate::collect::exports::std_module(self.cx, h.module()).is_some();
         if !loaded {
             // Prebuilt, its module's object linked: a call of the declared function, the module
             // never loaded (`lazy_std/hook_stubs.rs` `declared`).
@@ -98,7 +98,7 @@ impl FnCx<'_, '_> {
     /// Then the call is left unchecked and its module demanded only if the body is live
     /// (`lazy_std::hook_stubs`'s `demand_hook_calls`), as `velt check` would.
     fn defers_hook(&mut self, h: &velt_common::std_hooks::Hook) -> bool {
-        let loaded = self.cx.std_def(&h.qualified()).is_some();
+        let loaded = self.cx.std_def(h.qualified()).is_some();
         !loaded && (self.cx.lazy.check_all || self.cx.loads.is_none())
     }
 

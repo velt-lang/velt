@@ -56,6 +56,11 @@ fn the_check_changes_no_vir() {
         // what they call stays a stub. A unit test can't show it: its loader loads their module
         // up front.
         "tests/golden/lang/string_of_object_union.velt",
+        // What a program throws that is no `Error`, and none does before: whether lowering makes the
+        // error that carries it is a fact of the program, not whether std's function for it is live.
+        "tests/golden/lang/caught_value_decides.velt",
+        // One that may give std such a value and never throws one itself.
+        "tests/golden/lang/any_arg_error_type.velt",
     ] {
         assert!(vir(golden, "0") == vir(golden, "1"), "{golden}");
     }

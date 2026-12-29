@@ -1,0 +1,10 @@
+// A generic function joins its array, whose elements are symbols in one call: JavaScript's
+// `TypeError`, in a program that makes no other error and catches none.
+function show<T>(xs: T[]): string {
+  return xs.join("-");
+}
+
+function main(): void {
+  console.log(show([1, 2]));
+  console.log(show([Symbol("s")]));
+}

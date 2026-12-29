@@ -1,0 +1,15 @@
+at once, first: l throws, caught RangeError: l after 0, a done, b done
+at once, last: b done, l throws, caught RangeError: l after 0, a done
+later, between: a done, l throws, caught RangeError: l after 2, b done
+after the quiet ones: b done, a done, l throws, caught RangeError: l after 3
+two, the later one first: m throws, caught RangeError: m after 1, a done, l throws
+two in one turn: a done, l throws, caught RangeError: l after 1, m throws
+none: b done, l done, a done, gives 2,1,0
+texts: b done, l done, a done, gives 1 a text b text
+texts, rejected: a done, l throws, caught RangeError: l after 2
+a join within: c done, a done, l throws, caught RangeError: l after 1, b done
+an element throws: m throws, caught RangeError: m after 0, a done, l done
+allSettled: l throws, a done, b done, gives fulfilled,rejected,fulfilled
+race: l throws, caught RangeError: l after 1, a done
+race, quiet first: a done, gives 1, l throws
+any: l throws, a done, gives 1

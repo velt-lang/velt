@@ -210,6 +210,8 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
     }
     let mut env = TyEnv::new(module, &generics.names);
     env.this_ty = cx.fn_info(d).this_type();
+    let mut errors = vec![];
+    cx.error_params(sig, &mut env, Some(&mut errors));
     let own = resolve_bounds(cx, &sig.generics, &env);
     generics.bounds.truncate(owner.len());
     generics.bounds.extend(own.bounds);
@@ -223,6 +225,12 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         defaults.resize(owner.len(), None);
         defaults.extend(cx.fn_param_defaults(&sig.generics, &env));
         generics.defaults = defaults;
+    }
+    if !errors.is_empty() {
+        generics.defaults.resize(errors.len(), None);
+        for (d, e) in generics.defaults.iter_mut().zip(errors) {
+            *d = d.or(e);
+        }
     }
     let kind = cx.fn_info(d).kind;
     // `function f(this: T, ...)`: `this` is a leading parameter (`body::expr::this_param`).
@@ -259,6 +267,16 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         None => (cx.ty.unit, None),
     };
     let mut throws = throws_clause(cx, sig, &env);
+    if throws.is_none() && sig.generator.is_some() && crate::throws::common::common().types {
+        // What is generated may call through values (a `toJSON`): whether it does is found after.
+        throws = Some(DeclaredThrows {
+            ty: cx.common_error(),
+            span: sig.name.span,
+            from_body: false,
+            written: None,
+            by_c: false,
+        });
+    }
     if sig.is_async && !sig.is_generator {
         ret = async_ret(cx, ret, sig);
         match kind {
@@ -367,11 +385,13 @@ pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Opti
     let t = sig.throws.as_ref()?;
     let ty = cx.resolve_error(t, env);
     let ty = cx.canon_error(Some(ty));
+    // `throws never`: checked as written, though the type says it may throw.
+    let never = (crate::throws::common::common().rules).then_some(cx.ty.never);
     Some(DeclaredThrows {
         ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
-        written: ty,
+        written: ty.or(never),
         by_c: false,
     })
 }

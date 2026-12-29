@@ -72,7 +72,7 @@ function again<E extends Error>(f: () => void throws E): void throws E {
   }
 }
 
-async function later<T, E extends Error>(f: () => Promise<T, E>): Promise<string> {
+async function later<T>(f: () => Promise<T>): Promise<string> {
   try {
     await f();
   } catch (e) {

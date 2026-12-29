@@ -3,5 +3,4 @@ Object.defineProperty(f, "k", { value: 5, writable: false, enumerable: false, co
 const v: any = f;
 const r = v as Record<string, number>;
 console.log("k" in r, Object.keys(r).join());
-delete r["k"];
-console.log("deleted");
+console.log(Reflect.deleteProperty(v, "k"));

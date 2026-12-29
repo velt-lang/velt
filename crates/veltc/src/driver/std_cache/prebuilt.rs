@@ -153,6 +153,10 @@ impl Finder {
     /// [`Finder::for_build`], `linking` (pinning) what it finds or not.
     fn new(opts: &BuildOptions, linking: bool) -> Option<Finder> {
         let wasm = velt_codegen_llvm::is_wasm(&opts.target());
+        if wasm && opts.target().trim().ends_with("-threads") {
+            // No objects are made for a program of several threads yet: it compiles its hooks.
+            return None;
+        }
         let off = std::env::var("VELT_STD_OBJECT").is_ok_and(|v| v == "0");
         let wanted = match linking {
             // WebAssembly uses no std cache, but links prebuilt objects (`prebuilt::for_target`)
@@ -699,7 +703,7 @@ pub(in crate::driver) fn link(
         return Ok(());
     }
     if let Some(missing) = (prebuilt::calls_out())
-        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .map(|h| velt_vir::mangle::mangle(h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
         })
@@ -772,8 +776,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{
-    decline as decline_library, library_entries, library_file_changed, library_files, link_library,
-    runs as library_runs, say_link, waits as library_waits, SAY,
+    decline as decline_library, library_checked, library_entries, library_file_changed,
+    library_files, link_library, pin as pin_library, runs as library_runs, say_link,
+    waits as library_waits, HookLibrary, SAY,
 };
 
 #[path = "prebuilt_defines.rs"]

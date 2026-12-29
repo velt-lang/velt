@@ -1,0 +1,19 @@
+// An object copied into a record that is a view of an error gives the error its cause: an async closure
+// that changes what it captured can't go to another task in it.
+import { channel } from "velt/sync";
+
+async function main() {
+  const line = channel<Error>(1);
+  let n = 0;
+  const cause = async () => {
+    await Promise.resolve();
+    n++;
+  };
+  const e = new Error("m");
+  const view = e as any as Record<string, unknown>;
+  Object.assign(view, { cause });
+  await line.send(e);
+  console.log(n);
+}
+
+main();

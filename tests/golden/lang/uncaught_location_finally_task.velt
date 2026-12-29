@@ -7,7 +7,7 @@ async function make(n: number): Promise<number> {
   throw new Bad("bad " + n);
 }
 
-async function cleanup(p: Promise<number, Bad>): Promise<void> {
+async function cleanup(p: Promise<number>): Promise<void> {
   try {
     console.log(await p);
   } finally {

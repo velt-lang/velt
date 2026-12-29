@@ -1,0 +1,14 @@
+// What another worker prints comes out, in order, also after `velt_main` returned to its host, whose
+// flush at its end would otherwise be the last to write stdout.
+import { workerCount } from "velt/task";
+
+async function say(k: i64): Promise<void> {
+  console.log("line", k);
+}
+
+async function main() {
+  await sleep(5);
+  for (let k: i64 = 0; k < 20; k++) {
+    await spawn(say(k), { worker: k % workerCount() });
+  }
+}

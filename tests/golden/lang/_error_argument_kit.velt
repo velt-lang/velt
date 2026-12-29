@@ -1,0 +1,5 @@
+// The types of error_argument_constrained, used through a namespace.
+export type Handler<E> = (a: number) => Promise<number, E>;
+export interface Source<E> {
+  next(): Promise<number, E>;
+}

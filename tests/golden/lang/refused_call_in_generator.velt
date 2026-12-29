@@ -1,0 +1,13 @@
+// A call through an `any` that is refused in a generator's step, in a program that takes no error: its
+// `TypeError` leaves the loop that reads it and ends the program, as in Node (#7066). It was lost, and
+// the program went on after the loop.
+function* numbers(o: any): Generator<number> {
+  yield 1;
+  o.nope();
+  yield 2;
+}
+
+for (const x of numbers({})) {
+  console.log(x);
+}
+console.log("not reached");

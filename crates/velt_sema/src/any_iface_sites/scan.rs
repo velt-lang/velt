@@ -49,6 +49,17 @@ pub(crate) struct Scan {
     pub(super) virtuals: Vec<(TyId, u32)>,
 }
 
+impl Scan {
+    /// Does the code hold nothing of all this, as most bodies of std do?
+    pub(crate) fn is_empty(&self) -> bool {
+        #[rustfmt::skip]
+        let Scan { convs, casts, held, sites, bounds, defines, written, iface_calls, virtuals } = self;
+        (convs.is_empty() && casts.is_empty() && held.is_empty() && sites.is_empty())
+            && (bounds.is_empty() && defines.is_empty() && written.is_empty())
+            && (iface_calls.is_empty() && virtuals.is_empty())
+    }
+}
+
 /// What of the program outside a body decides what its [`Scan`] holds: std's dynamic types and
 /// `addedDefine`, once they are loaded.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -67,7 +78,7 @@ pub(super) struct Scanner {
 
 impl Scanner {
     pub(super) fn of(cx: &Ctx) -> Scanner {
-        let added_define = match cx.std_def(&HOOKS[ix::added_define].qualified()) {
+        let added_define = match cx.std_def(HOOKS[ix::added_define].qualified()) {
             Some(Item::Def(d)) => Some(d),
             _ => None,
         };

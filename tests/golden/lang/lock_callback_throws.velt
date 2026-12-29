@@ -1,21 +1,50 @@
-// A function value whose type throws, passed to a lock's `with`, `write` or `read`, is an error
-// (#4739): the callback runs while the lock is held and cannot throw, as an arrow that throws is
-// refused there. Before, the call compiled and the function's error was written through a
-// pointer the call never passed.
+// A function value that throws, passed to a lock's `with`, `write` or `read` (#4739): its error
+// leaves the call, what it changed before it threw stays, and the lock is free again. The call once
+// compiled with the error written through a pointer the call never passed.
 class State {
   n: i64 = 0;
+}
+
+function look(s: State): i64 {
+  if (s.n > 5) {
+    throw new RangeError("seen");
+  }
+  return s.n;
 }
 
 function main(): void {
   const m = shared(new Mutex<State>(new State()));
   const step = (s: State) => {
+    s.n += 1;
     if (s.n > 5) {
       throw new TypeError("big");
     }
     s.n += 1000;
   };
-  m.with(step);
   const rw = new RwLock<State>(new State());
-  rw.write(step);
-  console.log(m.with((v) => v.n));
+  for (let i = 0; i < 2; i++) {
+    try {
+      m.with(step);
+      console.log("with", m.with((v) => v.n));
+    } catch (e) {
+      console.log(e.name, e.message, m.with((v) => v.n));
+    }
+    try {
+      rw.write(step);
+      console.log("write", rw.read((v) => v.n));
+    } catch (e) {
+      console.log(e.name, e.message, rw.read((v) => v.n));
+    }
+  }
+  try {
+    console.log(rw.read(look));
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+  rw.write((v) => {
+    v.n = 2;
+  });
+  console.log(rw.read(look));
 }
+
+main();

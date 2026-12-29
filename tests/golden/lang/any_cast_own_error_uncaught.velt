@@ -1,0 +1,25 @@
+// An error of a class of the program's own that a getter throws while an `any` is converted, with nothing
+// that catches it: Node's `Uncaught` report and exit code 1, of an object converted before it a value.
+class Far extends Error {
+  at = [1, 2];
+}
+class Near {
+  n = 1;
+}
+class Late {
+  get n(): number {
+    if (near.n > 0) {
+      throw new Far("too far");
+    }
+    return 2;
+  }
+}
+interface Held {
+  n: number;
+}
+const first: any = new Near();
+const near = first as Held;
+console.log(near.n);
+const second: any = new Late();
+console.log((second as Held).n);
+console.log("not reached");

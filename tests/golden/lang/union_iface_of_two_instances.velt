@@ -1,0 +1,72 @@
+// One generic function makes an object for two element types, each seen through interfaces of its
+// own: every member of the union gives its value by the type it is read as.
+interface Base<T> {
+  refresh(x: T): T;
+}
+
+interface Idle<T> extends Base<T> {
+  readonly state: "idle";
+  readonly value: null;
+  readonly hasValue: false;
+}
+
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+  readonly hasValue: true;
+}
+
+type Presence<T> =
+  | { readonly value: null; readonly hasValue: false }
+  | { readonly value: T; readonly hasValue: true };
+type Errored<T> = Base<T> & { readonly state: "errored"; readonly error: Error } & Presence<T>;
+type State<T> = Idle<T> | Ready<T> | Errored<T>;
+
+const idle = <T>(): State<T> => ({
+  state: "idle",
+  value: null,
+  hasValue: false,
+  refresh: (x) => x,
+});
+const ready = <T>(v: T): State<T> => ({
+  state: "ready",
+  value: v,
+  hasValue: true,
+  refresh: (_) => v,
+});
+const failed = <T>(e: Error): State<T> => ({
+  state: "errored",
+  error: e,
+  value: null,
+  hasValue: false,
+  refresh: (x) => x,
+});
+const stale = <T>(e: Error, last: T): State<T> => ({
+  state: "errored",
+  error: e,
+  value: last,
+  hasValue: true,
+  refresh: (x) => {
+    if (x === last) {
+      throw new RangeError(`${e.message}: ${String(x)}`);
+    }
+    return last;
+  },
+});
+
+function show<T>(all: State<T>[], x: T): void {
+  for (const m of all) {
+    try {
+      console.log(m.state, m.hasValue ? m.value : "none", m.refresh(x));
+    } catch (e) {
+      console.log(m.state, String(e));
+    }
+  }
+}
+
+const e = new Error("late");
+show<number>([idle(), ready(5), failed(e), stale(e, 7)], 7);
+show<string>([idle(), ready("five"), failed(e), stale(e, "seven")], "seven");
+show<unknown>([idle(), ready<unknown>(5), failed(e), stale<unknown>(e, "seven")], "seven");
+const numbers: State<number>[] = [stale(e, 7), ready(1)];
+console.log(numbers.map((m) => (m.hasValue ? m.value + 1 : 0)));

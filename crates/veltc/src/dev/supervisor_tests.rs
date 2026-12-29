@@ -67,7 +67,7 @@ fn a_version_panicking_soon_after_each_start_backs_off() {
 
 #[test]
 fn quick_panics_restart_after_a_doubling_delay() {
-    let secs = |quick| super::restart_delay(quick).as_secs();
+    let secs = |quick| super::panics::restart_delay(quick).as_secs();
     assert_eq!(
         [0, 1, 2, 3, 4, 5, 6, 7].map(secs),
         [0, 1, 2, 4, 8, 16, 30, 30]

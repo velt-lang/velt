@@ -51,7 +51,7 @@ const BIG = 100000;
 
 // 40 messages of 100 KB, all queued before the first is awaited: 4 MB, past the 1 MiB mark.
 async function flood(ws: WebSocket, done: Channel<string>): Promise<void> {
-  const sends: Promise<void, IoError>[] = [];
+  const sends: Promise<void>[] = [];
   for (let i = 0; i < 40; i++) {
     sends.push(ws.send(`${i}:` + "x".repeat(BIG)));
   }
@@ -72,7 +72,7 @@ async function numbered(ws: WebSocket, task: i64, n: i64): Promise<void> {
 
 // Four tasks send through copies of one socket.
 async function crowd(ws: WebSocket, done: Channel<string>): Promise<void> {
-  const tasks: Promise<void, IoError>[] = [];
+  const tasks: Promise<void>[] = [];
   for (let t: i64 = 0; t < 4; t++) {
     tasks.push(spawn(numbered(ws, t, 500)));
   }

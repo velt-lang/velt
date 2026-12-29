@@ -87,6 +87,13 @@ impl Dev {
         self.child.wait().expect("waited for");
     }
 
+    /// End the supervisor alone, as its user does ([`stop`]).
+    #[cfg(any(target_os = "linux", windows))]
+    #[allow(dead_code)]
+    pub fn stop_only(&mut self) {
+        stop(&mut self.child);
+    }
+
     /// The supervisor's process id.
     #[allow(dead_code)]
     pub fn id(&self) -> u32 {
@@ -239,6 +246,15 @@ impl Dev {
         let log = self.log.lock().unwrap();
         log.stderr[mark.stderr..]
             .iter()
+            .map(|(_, l)| l.clone())
+            .collect()
+    }
+
+    /// The lines on standard output since `mark`.
+    #[allow(dead_code)]
+    pub fn stdout_since(&self, mark: Mark) -> Vec<String> {
+        let log = self.log.lock().unwrap();
+        (log.stdout[mark.stdout..].iter())
             .map(|(_, l)| l.clone())
             .collect()
     }

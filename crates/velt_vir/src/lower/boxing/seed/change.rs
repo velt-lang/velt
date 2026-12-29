@@ -5,6 +5,18 @@ use std::sync::Arc;
 use super::{CountedSeed, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
+    /// Are the values of a program lowered as `self` those of one lowered as `other`, a build of the same
+    /// sources? All that [`CountedSeed::representation_change`] looks at is the same, by name.
+    pub fn counts_as(&self, other: &CountedSeed) -> bool {
+        let of = |s: &CountedSeed| {
+            let sets = [&s.types, &s.defs, &s.unseeded_types, &s.unseeded_defs].map(Clone::clone);
+            let keys = [&s.any_call_keys, &s.any_write_keys, &s.keeping].map(Clone::clone);
+            let flags = [&s.flags, &s.unseeded_flags].map(Clone::clone);
+            (sets, keys, flags, s.any_walked, s.shapes.clone())
+        };
+        of(self) == of(other)
+    }
+
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
     /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
     /// versions have that one counts and the other does not (the old code frees or reads an

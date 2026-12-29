@@ -360,7 +360,7 @@ pub(crate) fn in_use(cx: &Ctx) -> bool {
 /// it has no error to report, and what the hook throws is no program's to know. A program whose
 /// objects do more than hold their fields has them loaded: hooks work on values held as `any`.
 pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
-    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(&h.module()));
+    let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(h.module()));
     // Std's unit is of all of std's modules, as they are.
     let unit = cx.units_stage == crate::units::Stage::App;
     cx.std_known.on && !cx.std_known.plain_only && (unit || cx.loads.is_some_and(same))
@@ -413,11 +413,15 @@ pub(crate) fn modes(cx: &mut Ctx) {
         return;
     };
     #[cfg(test)]
-    super::tests::note(
-        (cx.std_known.skips.keys())
-            .map(|&d| cx.fn_info(d).name.clone())
-            .collect(),
-    );
+    {
+        let name = |d: DefId| cx.fn_info(d).name.clone();
+        let skipped = cx.std_known.skips.keys().map(|&d| name(d)).collect();
+        let checked = (0..cx.info.len() as u32).map(DefId).filter(|&d| {
+            cx.try_fn(d)
+                .is_some_and(|f| cx.modules[f.module].is_std && f.state != BodyState::Unchecked)
+        });
+        super::tests::note(skipped, checked.map(name).collect());
+    }
     let modes = |(&d, r): (&DefId, &Record)| (d, u32::from(r.modes));
     let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(modes).collect();
     for (d, modes) in skips {

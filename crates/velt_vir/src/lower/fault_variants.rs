@@ -37,8 +37,10 @@ impl FnLower<'_, '_> {
         };
         let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
-        let leaves = || self.leaves_with_faults().filter(|_| refuses);
-        let to = self.innermost_catch().unwrap_or_else(leaves)?;
+        let to = match self.innermost_catch() {
+            Some(to) => to,
+            None => self.leaves_with_faults().filter(|_| refuses),
+        }?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }
@@ -56,6 +58,11 @@ impl FnLower<'_, '_> {
         };
         let to = (self.innermost_catch()).unwrap_or_else(|| self.may_leave(Some(te)));
         to.is_some_and(|to| self.takes_error(to, te))
+    }
+
+    /// Is there a `catch` of this function around this point, or one that takes nothing?
+    pub(super) fn in_try(&self) -> bool {
+        self.innermost_catch().is_some()
     }
 
     /// The error type of the innermost `catch` of this function around this point (`finally`

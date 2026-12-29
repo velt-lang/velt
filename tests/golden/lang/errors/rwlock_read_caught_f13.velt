@@ -4,7 +4,7 @@ class Store { xs: number[] = [1]; }
 function main() {
   const lk = new RwLock(new Store());
   const r = lk.read((s): number[] => {
-    try { throw s.xs; } catch (e) { return e as number[]; }
+    try { throw s.xs as any; } catch (e: any) { return e as number[]; }
   });
   r.push(9);
   lk.read((s) => console.log(JSON.stringify(s.xs)));

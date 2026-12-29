@@ -1,0 +1,35 @@
+// velt/lang/map (internal): the walk of `Set.forEach` over the map a set holds its elements in. Not
+// the map's own `forEach`: a program may override that, so std's unit doesn't know what a call of it
+// runs, and a callback that only stores a closure over the set would be refused.
+
+import { mapPositionOfSeq, mapSegmentEnd, mapSegmentOf, mapSegmentOff } from "velt/lang/map/order";
+
+/**
+ * Visits the elements of a set, the keys of `m`, in insertion order, borrowing them. As in JS,
+ * elements `f` adds are visited too and elements it deletes are not.
+ */
+export function visitElements<T>(m: Map<T, bool>, f: (value: T) => void) {
+  let renumbers = m.renumbers;
+  let off: usize = 0;
+  let segEnd: usize = 0;
+  let e: usize = 0;
+  while (e < m.entryKeys.length) {
+    if (m.entryValues[e] != null) {
+      if (e >= segEnd) {
+        const k = mapSegmentOf(m, e);
+        off = mapSegmentOff(m, k);
+        segEnd = mapSegmentEnd(m, k);
+      }
+      const next = e + off + 1;
+      f(m.entryKeys[e]);
+      if (m.renumbers != renumbers) {
+        // `f` renumbered the entries (through another reference): find the next one again.
+        renumbers = m.renumbers;
+        e = mapPositionOfSeq(m, next);
+        segEnd = 0;
+        continue;
+      }
+    }
+    e++;
+  }
+}

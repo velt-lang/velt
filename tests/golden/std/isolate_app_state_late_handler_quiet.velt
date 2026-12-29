@@ -1,0 +1,61 @@
+// E2 (#5224): handlers that throw nothing, kept in a variable written twice, an object or a list, and
+// one that takes the error of a promise that rejects: `Promise.all` waits for all of them, so what
+// they do is done by the install.
+import { installOnWorkers } from "velt/task";
+
+const log: string[] = [];
+
+async function slow(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+async function put(word: string): Promise<void> {
+  await slow();
+  log.push(word);
+}
+
+async function fails(): Promise<void> {
+  throw new Error("no");
+}
+
+function order(a: number, b: number): number {
+  return a - b;
+}
+
+function show(x: number): void {
+  console.log(x);
+}
+
+async function main() {
+  let h = (): void => {};
+  h = (): void => console.log("h");
+  const p = slow().then(h);
+  try {
+    await Promise.all([put("a"), p]);
+  } catch (e) {}
+  const o = { h: (): void => console.log("o") };
+  const q = slow().then(o.h);
+  try {
+    await Promise.all([put("b"), q]);
+  } catch (e) {}
+  const hs = [(): void => console.log("list")];
+  const r = slow().then(hs[0]);
+  try {
+    await Promise.all([put("c"), r]);
+  } catch (e) {}
+  const s = fails().then(() => {}, () => console.log("taken"));
+  try {
+    await Promise.all([put("d"), s]);
+  } catch (e) {}
+  const t = slow().then(() => {
+    [2, 1].sort(order).forEach(show);
+  });
+  try {
+    await Promise.all([put("e"), t]);
+  } catch (e) {}
+  const inst = installOnWorkers((k: string): string => `${log.join("")} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

@@ -219,7 +219,7 @@ export class FdTlsConn implements TlsSession {
   }
 
   /** Records the failure `e` (an `IoError`, else EPROTO) and returns it. */
-  fail(e: unknown): IoError {
+  fail(e: Error): IoError {
     const err = transportError(e);
     if (this.failure == null) {
       this.failure = err;

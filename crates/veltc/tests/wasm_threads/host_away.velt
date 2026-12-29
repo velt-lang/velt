@@ -1,0 +1,97 @@
+import { channel, Channel } from "velt/sync";
+import { currentWorker } from "velt/task";
+
+// A host's promise that worker 1 awaits or drops, handed over in every way there is: worker 0,
+// where it was asked for, still waits for it, and worker 1 gets what it settled with. A program
+// that lost one would not end.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+class Box {
+  p: Promise<f64>;
+  constructor(p: Promise<f64>) {
+    this.p = p;
+  }
+}
+
+async function more(n: f64): Promise<f64> {
+  return (await later(n)) + 10.0;
+}
+
+/** `more`, whose promise never rejects: a channel's `Promise<f64>` is one of those. */
+async function sure(n: f64): Promise<f64> {
+  try {
+    return await more(n);
+  } catch {
+    return -1000000.0;
+  }
+}
+
+/** `v`, if worker 1 runs this. */
+function here(v: f64): f64 {
+  return currentWorker() === 1 ? v : -1000000.0;
+}
+
+async function takes(p: Promise<f64>): Promise<f64> {
+  return here(await p);
+}
+
+async function opens(b: Box): Promise<f64> {
+  return here(await b.p);
+}
+
+async function first(p: Promise<f64>, q: Promise<f64>): Promise<f64> {
+  return here(await Promise.race([p, q]));
+}
+
+async function sums(ps: Promise<f64>[]): Promise<f64> {
+  let sum = 0.0;
+  for (const v of await Promise.all(ps)) {
+    sum += v;
+  }
+  return here(sum);
+}
+
+async function drops(p: Promise<f64>): Promise<f64> {
+  return here(1.0);
+}
+
+async function receives(from: Channel<Promise<f64>>): Promise<f64> {
+  let sum = 0.0;
+  while (true) {
+    const p = await from.receive();
+    if (p === null) {
+      return here(sum);
+    }
+    sum += await p;
+  }
+}
+
+async function main() {
+  let awaited = 0.0;
+  let wrapped = 0.0;
+  let both = 0.0;
+  let boxed = 0.0;
+  let raced = 0.0;
+  let several = 0.0;
+  let dropped = 0.0;
+  const pipe = channel<Promise<f64>>(4);
+  const received = spawn(receives(pipe), { worker: 1 });
+  for (let i = 0; i < 50; i++) {
+    awaited += await spawn(takes(later(1.0)), { worker: 1 });
+    wrapped += await spawn(takes(more(1.0)), { worker: 1 });
+    const p = later(1.0);
+    const q = p;
+    const other = spawn(takes(q), { worker: 1 });
+    both += await p;
+    both += await other;
+    boxed += await spawn(opens(new Box(later(1.0))), { worker: 1 });
+    raced += await spawn(first(later(1.0), later(1.0)), { worker: 1 });
+    several += await spawn(sums([later(1.0), more(1.0), later(2.0)]), { worker: 1 });
+    dropped += await spawn(drops(later(1.0)), { worker: 1 });
+    dropped += await spawn(drops(more(1.0)), { worker: 1 });
+    await pipe.send(sure(1.0));
+  }
+  pipe.close();
+  console.log(awaited, wrapped, both, boxed, raced, several, dropped, await received);
+}

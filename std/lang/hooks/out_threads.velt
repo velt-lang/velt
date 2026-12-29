@@ -1,0 +1,35 @@
+// velt/lang/hooks (internal): `#stdout-os` in a WebAssembly program of several threads: a JS
+// host's (out_js.velt), whose glue takes every thread's writes, but for the waits at the writer's
+// lock.
+
+import * as ww from "./thread_wait";
+import { atomicAddress } from "velt/lang/intrinsics";
+
+export {
+  coverThreadExit,
+  endIsExit,
+  exitHandshake,
+  osWrite,
+  registerAtExit,
+  registerThreadEnd,
+  stdoutIsTerminal,
+  unwatchThreadExit,
+  watchThreadExit,
+  writeReached,
+  writeStarts,
+} from "./out_js";
+export { wordWait, wordWake } from "./thread_wait";
+
+/** Gives the core away. */
+export function yieldThread(): void {
+  ww.yieldCore();
+}
+
+/** A word no thread wakes: `pauseMs`' wait. */
+const PAUSE = new Atomic<u32>(0);
+
+/** Waits a millisecond; how long that was. */
+export function pauseMs(): u32 {
+  ww.wordWaitFor(atomicAddress(PAUSE), 0, 1000);
+  return 1;
+}

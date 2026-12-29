@@ -1,0 +1,102 @@
+//! Does an edit change what can throw, of what the code that stays is compiled for (kept.rs)?
+
+use std::collections::BTreeSet;
+
+use rustc_hash::FxHashSet;
+use velt_sema::hir::{Def, DefId, Program, TyId};
+
+use super::{CanThrow, Made};
+
+/// What a function made a value says of the values of its type. The number is a generator
+/// function's, which is asked about its own steps too (`Cx::steps_throw`).
+type Says<'a> = (TyId, bool, &'a [TyId], Option<DefId>);
+
+impl CanThrow {
+    /// What `new` answers otherwise than this of a function this knows, by name, if anything.
+    /// `p` is the program of `new`, `again` (sorted) are the definitions whose code may be another in
+    /// it. A closure is known to the function that makes it alone, which is lowered again where it
+    /// makes others now: the number of one says nothing, as it may be another closure's. Not of one a
+    /// module constant holds (`shared`), which functions of other files call by its name.
+    pub(in crate::lower) fn other_answers(
+        &self,
+        new: &CanThrow,
+        p: &Program,
+        again: &[DefId],
+        shared: &FxHashSet<DefId>,
+    ) -> Option<String> {
+        let closure = |d: DefId| {
+            let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
+            matches!(p.defs.get(d.0 as usize), Some(Def::Fn(f)) if made(f))
+        };
+        let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d);
+        let same_but_own = |was: &FxHashSet<DefId>, is: &FxHashSet<DefId>| {
+            was.symmetric_difference(is).all(|&d| own(d))
+        };
+        let known = |d: DefId| (d.0 as usize) < self.fns.len();
+        let same_closures = (self.closures.iter())
+            .all(|(d, t)| own(*d) || new.closures.get(d) == Some(t))
+            && (new.closures.keys())
+                .all(|&d| self.closures.contains_key(&d) || !known(d) || own(d));
+        let same_by = (self.by.iter()).all(|(d, t)| own(*d) || new.by.get(d) == Some(t))
+            && (new.by.keys()).all(|&d| self.by.contains_key(&d) || !known(d) || own(d));
+        let said = |of: &'_ CanThrow| -> BTreeSet<String> {
+            let says = |m: &'_ Made| -> Option<String> {
+                let its = (m.generator && !own(m.of)).then_some(m.of);
+                let says: Says<'_> = (m.ty, m.throws, &m.by, its);
+                let nothing = !m.throws && m.by.is_empty() && its.is_none();
+                (!nothing).then(|| format!("{says:?}"))
+            };
+            of.made.iter().filter_map(says).collect()
+        };
+        let other = (0..self.fns.len())
+            .find(|&i| self.fns.get(i) != new.fns.get(i) && !own(DefId(i as u32)));
+        if let Some(i) = other {
+            let name = match p.defs.get(i) {
+                Some(Def::Fn(f)) => &f.name,
+                _ => "one that is gone",
+            };
+            let now = if self.fns[i] { "nothing" } else { "something" };
+            return Some(format!("functions: `{name}` throws {now} now"));
+        }
+        let same = [
+            ("calls of what is given", same_by),
+            ("slots", self.slots == new.slots),
+            ("plain functions", same_but_own(&self.plain, &new.plain)),
+            ("accessors", self.views == new.views),
+            ("traps", self.traps == new.traps),
+            (
+                "arrays that may be views",
+                (self.arrays, &self.standing.arrays) == (new.arrays, &new.standing.arrays),
+            ),
+            (
+                "records that may be views",
+                (self.records, &self.standing.records) == (new.records, &new.standing.records),
+            ),
+            ("a proxy's code", self.trapped == new.trapped),
+            ("members of an `any`", self.held == new.held),
+            ("texts", self.texts == new.texts),
+            ("async functions", same_but_own(&self.bodies, &new.bodies)),
+            (
+                "closures",
+                same_closures && same_but_own(&self.by_name, &new.by_name),
+            ),
+            ("function values", said(self) == said(new)),
+            ("values of the hooks", same_set(&self.raw, &new.raw)),
+            (
+                "promises",
+                match (&self.promises, &new.promises) {
+                    (Some(was), Some(is)) => same_set(was, is),
+                    (was, is) => was == is,
+                },
+            ),
+        ];
+        let (of, _) = same.into_iter().find(|(_, same)| !same)?;
+        Some(of.to_string())
+    }
+}
+
+/// Have the two the same members, in any order?
+fn same_set(was: &[TyId], is: &[TyId]) -> bool {
+    let set = |of: &[TyId]| of.iter().copied().collect::<FxHashSet<_>>();
+    set(was) == set(is)
+}

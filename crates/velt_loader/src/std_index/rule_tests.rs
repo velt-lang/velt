@@ -33,20 +33,29 @@ fn loaded(src: &str, sm: &mut SourceMap) -> crate::Loaded {
 /// side effects reads its file too, so count the modules the loader actually kept.
 #[test]
 fn reading_a_file_leaves_out_other_file_apis_and_machine_statistics() {
-    let mut sm = SourceMap::default();
-    let src = r#"import { readFileSync } from "velt/fs";
-console.log(readFileSync("input"));
-"#;
-    let program = loaded(src, &mut sm);
-    let has = |path| program.modules.iter().any(|m| m.path == path);
-    assert!(has("std/fs/files"));
-    for path in [
-        "std/fs/mapped_file",
-        "std/fs/stream_sched",
-        "std/os/machine",
-        "std/os/sys_linux",
-    ] {
-        assert!(!has(path), "readFileSync loaded {path}");
+    for (name, wait) in [("readFileSync", ""), ("readFile", "await ")] {
+        let src = format!(
+            r#"import {{ {name} }} from "velt/fs";
+console.log({wait}{name}("input"));
+"#
+        );
+        let program = loaded(&src, &mut SourceMap::default());
+        assert!(program.modules.iter().any(|m| m.path == "std/fs/rt_files"));
+        for module in &program.modules {
+            let path = module.path.as_str();
+            assert!(
+                !matches!(
+                    path,
+                    "std/fs/mapped_file"
+                        | "std/fs/stream_sched"
+                        | "std/fs/rt"
+                        | "std/os/machine"
+                        | "std/os/sys_linux"
+                ) && !path.starts_with("std/fs/paths/")
+                    && !path.starts_with("std/fs/tree/"),
+                "{name} loaded {path}"
+            );
+        }
     }
 }
 
@@ -238,7 +247,7 @@ fn every_hook_s_module_is_loaded_up_front_or_may_be_demanded() {
     assert!(diags.is_empty(), "{diags:?}");
     let mut have: BTreeSet<String> = l.modules.iter().map(|m| m.path.clone()).collect();
     let hooks: BTreeSet<String> = (velt_common::std_hooks::HOOKS.iter())
-        .map(|h| h.module())
+        .map(|h| h.module().to_string())
         .collect();
     let mut demanded = 0;
     for path in hooks {

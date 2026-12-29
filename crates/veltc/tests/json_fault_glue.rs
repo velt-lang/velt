@@ -3,7 +3,7 @@
 //! `any` is written as `console.log` writes it, and that glue (velt/lang/hooks/inspect_layout
 //! and the format slots of every type held as `any`) changed what LLVM inlines in the program's
 //! hot code (+5% instructions on bench/json/replacer_any_plain). A program none of whose
-//! functions throws anything but std's errors can only keep one of those: its report is the
+//! functions throws anything but an `Error` can only keep one of those: its report is the
 //! `Error` glue's (velt_vir `frozen_mark.rs` `json_fault`), and the `any` glue isn't compiled.
 
 mod no_window;
@@ -44,12 +44,51 @@ fn a_program_that_throws_nothing_reports_std_errors_without_the_any_glue() {
     );
 }
 
+/// [`REPLACED`], and a `toJSON` that throws `thrown`.
+fn throwing(thrown: &str) -> String {
+    format!(
+        "class Mine extends Error {{ tag = 1; }}\nclass Bad {{ toJSON(): string {{ throw {thrown}; }} }}\n\
+         {REPLACED}console.log(JSON.stringify([new Bad()], swap));\n"
+    )
+}
+
 #[test]
 fn a_program_that_throws_its_own_values_keeps_the_any_report() {
-    let src = format!(
-        "class Mine {{ tag = 1; }}\nclass Bad {{ toJSON(): string {{ throw new Mine(); }} }}\n\
-         {REPLACED}console.log(JSON.stringify([new Bad()], swap));\n"
-    );
-    let ir = ir_of(&src);
+    let ir = ir_of(&throwing("{ tag: 1 } as any"));
     assert!(ir.contains(INSPECT), "the uncaught `any` report is missing");
+}
+
+/// An error of a class of the program's own is reported as an `Error`: its name and message, and no
+/// field, whichever glue writes it.
+#[test]
+fn a_program_that_throws_errors_of_its_own_needs_no_any_report() {
+    let ir = ir_of(&throwing("new Mine(\"own\")"));
+    assert!(
+        !ir.contains(INSPECT),
+        "the uncaught `any` report is compiled"
+    );
+}
+
+/// What an `any` cast to an interface reports of an error nobody catches: the report of any value was in
+/// every program with such a cast, of five lines too, ten times its own code.
+#[test]
+fn a_cast_of_an_any_needs_no_any_report() {
+    const CAST: &str = "class A { n: number = 1; }
+interface Held { n: number }
+const loose: any = new A();
+const held = loose as Held;
+THROWS
+console.log(held.n);
+";
+    for (throws, any) in [
+        ("", false),
+        (
+            "class Own extends Error { at = [1]; } if (held.n > 1) { throw new Own(\"far\"); }",
+            false,
+        ),
+        ("if (held.n > 1) { throw loose; }", true),
+    ] {
+        let ir = ir_of(&CAST.replace("THROWS", throws));
+        assert_eq!(ir.contains(INSPECT), any, "{throws}");
+    }
 }

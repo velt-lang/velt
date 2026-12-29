@@ -21,6 +21,7 @@ field_only
 field_only_of
 fn_defs
 fn_shapes
+fn_sites.any_bound
 fn_sites.any_now.dead?
 fn_sites.by_file
 fn_sites.closure_rets
@@ -49,6 +50,7 @@ fn_sites.var_sets.members
 fn_sites.var_sets.mentions
 fn_sites.var_sets.parent
 fn_sites.var_sets.plain
+fn_sites.var_sets.unsupported?
 fn_sites.vars
 fn_sites.wraps.asked
 fn_values
@@ -108,6 +110,7 @@ symbol_keys.spelled
 symbol_keys.taken
 synth_ifaces.flattened?
 synth_ifaces.upcasts
+tested_reads
 throwing_ops
 type_defaults.resolved
 union_views.by_def

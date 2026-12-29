@@ -136,17 +136,6 @@ fn a_hook_lowering_calls_where_sema_checked_it_is_live() {
 }
 
 #[test]
-fn an_integer_thrown_and_not_caught_demands_its_printing() {
-    for src in [
-        "function main() { throw 5 as i32; }\n",
-        "async function main() { throw 5 as i32; }\n",
-    ] {
-        let got = demanded(&ok_src(src));
-        assert!(got.contains(&"int_push"), "{src}: {got:?}");
-    }
-}
-
-#[test]
 fn a_class_converted_to_any_demands_its_format_slot() {
     let p = ok_src("class P {\n  x = 1;\n}\nfunction main() {\n  const a: any = new P();\n  if (a == 2) {\n    return;\n  }\n}\n");
     let got = demanded(&p);

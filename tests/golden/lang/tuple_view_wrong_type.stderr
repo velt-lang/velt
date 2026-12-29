@@ -1,1 +1,1 @@
-panic: TypeError: the value is not a number (it is a string)
+Uncaught TypeError: the value is not a number (it is a string)

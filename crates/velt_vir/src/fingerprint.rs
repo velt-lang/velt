@@ -15,7 +15,7 @@
 //!   count as an edit of every function that awaits it (or of `main`). A text names an aggregate
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
-//!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
+//!   `setThrownAt` and `fillThrownAt`) is left out: nearly every call that may throw records one, so
 //!   counting it would make an edit that only moves lines change `main` and force a restart. So
 //!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
@@ -54,8 +54,8 @@ use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::vir::{
-    AggId, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue, StaticId,
-    Stmt, Terminator, Ty,
+    AggId, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue,
+    StaticId, Stmt, Terminator, Ty,
 };
 
 pub use code::code_bytes;
@@ -97,9 +97,9 @@ pub struct Names {
     /// spelled out, the texts of 480 modules' functions were 667 MB.
     agg_names: Vec<String>,
     statics: Vec<Fingerprint>,
-    /// The symbol of std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument
-    /// [`Mode::HotReload`] leaves out.
-    set_thrown_at: String,
+    /// The symbols of std's `setThrownAt` and `fillThrownAt` (std/lang/hooks/uncaught.velt),
+    /// whose argument [`Mode::HotReload`] leaves out.
+    throw_places: [String; 2],
 }
 
 impl Names {
@@ -113,7 +113,10 @@ impl<'p> Canon<'p> {
     /// Precompute the program's aggregate and static spellings.
     pub fn new(program: &'p Program, mode: Mode) -> Self {
         let names = Names {
-            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+            throw_places: [
+                crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+                crate::mangle::mangle(velt_common::std_hook!(fill_thrown_at)),
+            ],
             ..Names::default()
         };
         Canon::resume(program, mode, names)
@@ -602,7 +605,9 @@ impl<'p> Canon<'p> {
             Callee::Func(f) => {
                 let name = self.func_name(f.0);
                 let _ = write!(out, " F{name}");
-                if self.mode == Mode::HotReload && name == self.names.set_thrown_at.as_str() {
+                if self.mode == Mode::HotReload
+                    && self.names.throw_places.iter().any(|p| *p == name)
+                {
                     return;
                 }
             }
@@ -654,34 +659,37 @@ pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
 
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
+    func.blocks.iter().flat_map(block_operands).collect()
+}
+
+/// Every operand of `block`, its terminator's too.
+pub fn block_operands(block: &BasicBlock) -> Vec<&Operand> {
     let mut out = vec![];
-    for block in &func.blocks {
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Assign(_, rv) => match rv {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
-                    Rvalue::Binary(_, a, b) => out.extend([a, b]),
-                    Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
-                    Rvalue::AddrOf(_) => {}
-                },
-                Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
-                Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
-                Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
-                Stmt::Nop => {}
-            }
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Assign(_, rv) => match rv {
+                Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
+                Rvalue::Binary(_, a, b) => out.extend([a, b]),
+                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
+                Rvalue::AddrOf(_) => {}
+            },
+            Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
+            Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
+            Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
+            Stmt::Nop => {}
         }
-        match &block.term {
-            Terminator::Branch { cond: a, .. }
-            | Terminator::Switch { value: a, .. }
-            | Terminator::Return(a) => out.push(a),
-            Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr(through) = callee {
-                    out.push(&through.target);
-                }
-                out.extend(args);
+    }
+    match &block.term {
+        Terminator::Branch { cond: a, .. }
+        | Terminator::Switch { value: a, .. }
+        | Terminator::Return(a) => out.push(a),
+        Terminator::Call { callee, args, .. } => {
+            if let Callee::Ptr(through) = callee {
+                out.push(&through.target);
             }
-            Terminator::Goto(_) | Terminator::Unreachable => {}
+            out.extend(args);
         }
+        Terminator::Goto(_) | Terminator::Unreachable => {}
     }
     out
 }
@@ -757,7 +765,7 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
     ENTRIES.get_or_init(|| {
         (HOOKS.iter())
             .filter(|h| h.prebuilt)
-            .map(|h| (crate::mangle::mangle(&h.qualified()), prebuilt::symbol(h)))
+            .map(|h| (crate::mangle::mangle(h.qualified()), prebuilt::symbol(h)))
             .collect()
     })
 }

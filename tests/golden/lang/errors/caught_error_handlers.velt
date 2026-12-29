@@ -1,0 +1,6 @@
+// The parameter of a rejection's handler is a caught error too; a tested generic class's member is an `unknown`.
+class Fail<T> extends Error { value: T; constructor(v: T) { super("fail"); this.value = v; } }
+function f(): void { throw new Fail<number>(5); }
+try { f(); } catch (e) { if (e instanceof Fail) console.log(e.value + 1); }
+async function g(): Promise<void> { const v: any = "busy"; throw v; }
+await g().catch((e) => { if (typeof e === "string") console.log("text"); else console.log("else"); });

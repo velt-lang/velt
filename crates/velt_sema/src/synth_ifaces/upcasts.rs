@@ -1,7 +1,7 @@
 //! Conversions between interface values (`Upcast` of `Dyn(A)` to `Dyn(B)`) and the
 //! implementations of synthesized interfaces for classes and structs (`crate::synth_ifaces`).
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use super::{Form, Member};
 use crate::collect::forwarders::{synth_method, Host, Target};
@@ -483,12 +483,14 @@ impl Ctx<'_> {
     /// After every body is checked: per interface `A` converted to others, the targets in
     /// table order, and per implementation of `A` the implementation of each target for the
     /// same type, made from `A`'s (each target slot is the slot of the same member in `A`).
-    pub(crate) fn upcast_tables(&mut self) -> (HashMap<DefId, Vec<DefId>>, HashMap<u32, Vec<u32>>) {
-        let mut targets: HashMap<DefId, Vec<DefId>> = HashMap::new();
+    pub(crate) fn upcast_tables(
+        &mut self,
+    ) -> (FxHashMap<DefId, Vec<DefId>>, FxHashMap<u32, Vec<u32>>) {
+        let mut targets: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
         for &(a, b) in &self.synth_ifaces.upcasts {
             targets.entry(a).or_default().push(b);
         }
-        let mut impls_of: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut impls_of: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
         // Implementations made here are visited too: a target converting further gets its own.
         let mut i = 0;
         while i < self.impls.len() {

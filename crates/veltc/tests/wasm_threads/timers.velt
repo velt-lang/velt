@@ -1,0 +1,17 @@
+import { currentWorker } from "velt/task";
+
+async function nap(ms: i64, id: i64): Promise<i64> {
+  await sleep(ms);
+  return id * 10 + currentWorker();
+}
+
+async function main() {
+  const t = performance.now();
+  const a = await Promise.all([
+    spawn(nap(30, 1), { worker: 1 }),
+    spawn(nap(20, 2), { worker: 2 }),
+    nap(10, 3),
+  ]);
+  console.log(a.join(" "), performance.now() - t >= 29.0);
+  setTimeout(() => console.log("timer"), 5);
+}

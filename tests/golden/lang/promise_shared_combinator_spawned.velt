@@ -33,7 +33,7 @@ async function sumObjs(a: Promise<Obj[]>): Promise<number> {
   const xs = await a;
   return xs[0].n + xs[1].n;
 }
-async function settled(a: Promise<PromiseSettledResult<number, never>[]>): Promise<number> {
+async function settled(a: Promise<PromiseSettledResult<number>[]>): Promise<number> {
   let s = 0;
   for (const x of await a) {
     if (x.status == "fulfilled") {
@@ -42,7 +42,7 @@ async function settled(a: Promise<PromiseSettledResult<number, never>[]>): Promi
   }
   return s;
 }
-async function first(a: Promise<number, AggregateError>): Promise<number> {
+async function first(a: Promise<number>): Promise<number> {
   return await a;
 }
 async function winner(a: Promise<Obj>): Promise<number> {

@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn the_host_forwards_every_hook_objects_call_out_to() {
         let mut std: Vec<String> = (prebuilt::calls_out())
-            .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+            .map(|h| velt_vir::mangle::mangle(h.qualified()))
             .collect();
         let mut host: Vec<String> = HOOKS.iter().map(|s| s.to_string()).collect();
         std.sort_unstable();

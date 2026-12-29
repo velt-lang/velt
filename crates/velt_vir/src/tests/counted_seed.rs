@@ -118,9 +118,22 @@ fn a_seeded_program_holds_what_it_read_before_a_collection() {
 }
 
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
-pub(super) const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V3_PLAIN: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
+  a.v += 1;
+  console.log(a.v);
+}
+";
+
+/// [`V3_PLAIN`] with a function value: `main` calls one in every version compared here, which may
+/// throw, and its signature says so.
+const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+function hello(): void { console.log(\"hello\"); }
+function main() {
+  const a = new Node();
+  const say: () => void = hello;
+  say();
   a.v += 1;
   console.log(a.v);
 }
@@ -335,7 +348,11 @@ function main() {{
             "{name}: {why:?}"
         );
         assert!(change(&after, &plain).is_some(), "{name}: the other way");
-        assert_eq!(change(&after, &after.replace("bump();", "")), None);
+        // An edit of code alone. (Without the call `main`, which hands on what a refused write in it
+        // throws, would have another signature.)
+        let edited = after.replace("o2.w += 1;", "o2.w += 2;");
+        assert_ne!(edited, after);
+        assert_eq!(change(&after, &edited), None);
     }
 }
 
@@ -564,7 +581,13 @@ fn a_seed_carries_the_types_that_may_hold_a_proxy() {
     assert!(cold_passes >= 3, "found a pass at a time: {cold_passes}");
     let (warm, again, warm_passes) = lower(PROXY_V1, Some(&seed));
     assert_eq!(warm_passes, 1, "the seed's types are the program's");
-    assert_eq!(again, seed);
+    assert_eq!(seed.representation_change(&again), None);
+    // But for the names of types only an earlier pass asked for (any_same_fn.rs), which count nothing.
+    let counted = |mut s: CountedSeed| {
+        s.known.clear();
+        s
+    };
+    assert_eq!(counted(again), counted(seed.clone()));
     assert!(warm == cold, "the same program with and without the seed");
     let v2 = PROXY_V1.replace("s.count += 1;", "s.count += 2;");
     let (cold, _, _) = lower(&v2, None);

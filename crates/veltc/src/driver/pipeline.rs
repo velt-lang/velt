@@ -59,7 +59,13 @@ impl Drop for Located<'_> {
 }
 
 /// Prints and forgets where the panic under way was, if anything noted it.
+///
+/// Not of a build that was stopped, which is no error.
 fn print_whereabouts(sm: &SourceMap) {
+    if velt_common::stop::asked() {
+        ice::take();
+        return;
+    }
     for line in whereabouts(&ice::take(), sm) {
         eprintln!("  = note: {line}");
     }

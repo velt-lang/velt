@@ -8,7 +8,7 @@
 
 /** `shareOff` taking its arguments as one block `[promise, size, share glue, drop glue]`. */
 export const L_SHARE: usize = 0;
-/** `shareOffId`. */
+/** `shareOffId`, giving a machine word (share_off.velt `idAt`). */
 export const L_ID: usize = 8;
 /** The poll of a handle of the hub. */
 export const L_HANDLE: usize = 16;

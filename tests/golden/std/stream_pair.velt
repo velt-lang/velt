@@ -85,7 +85,7 @@ async function main() {
   c.close();
   try {
     await c.write("z");
-  } catch (e) {
+  } catch (e: any) {
     console.log("on a closed handle:", e.code, e.message);
   }
 
@@ -100,7 +100,7 @@ async function main() {
   try {
     await h.write("to a closed end");
     console.log("h's write after g's close: ok");
-  } catch (e) {
+  } catch (e: any) {
     console.log("h's write after g's close:", e.code);
   }
   h.close();
@@ -113,7 +113,7 @@ async function main() {
     try {
       await i.write("x");
       console.log("a write to a closed peer: ok");
-    } catch (e) {
+    } catch (e: any) {
       console.log("a write to a closed peer:", e.code);
     }
   }
@@ -127,7 +127,7 @@ async function main() {
   try {
     await k1.write("x");
     console.log("a write to an aborted peer: ok");
-  } catch (e) {
+  } catch (e: any) {
     console.log("a write to an aborted peer:", e.code);
   }
   k1.close();

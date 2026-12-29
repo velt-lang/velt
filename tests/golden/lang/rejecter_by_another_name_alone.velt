@@ -1,0 +1,13 @@
+// The same with nothing else in the program that throws a value that is no `Error`: one kept `reject`,
+// called by the name of a member (rejecter_by_another_name.velt).
+let no: (e?: any) => void = () => {};
+const p = new Promise<number>((ok, reject) => {
+  no = reject;
+});
+const o: any = { stop: no };
+o.stop("x");
+try {
+  await p;
+} catch (e: unknown) {
+  console.log(typeof e, e);
+}

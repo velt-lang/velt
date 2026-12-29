@@ -374,8 +374,7 @@ impl FnLower<'_, '_> {
                     let msg =
                         format!("Cannot set property {key} of #<{name}> which has only a getter");
                     if !self.cx.write_refusals() {
-                        self.panic_msg(&format!("TypeError: {msg}"));
-                        self.terminate(Terminator::Unreachable);
+                        self.uncaught_type_error(&msg);
                         self.switch_to(next);
                         continue;
                     }
@@ -522,7 +521,8 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let out = Place::local(self.temp(avt));
-        self.any_invoke(&r, this, vec![(kslot, k), (slot, val)], &out);
+        let err = self.any_out(v);
+        self.any_invoke_handing(&r, this, vec![(kslot, k), (slot, val)], &out, &err);
         self.drop_glue(out, any);
         self.ret_status(ST_OK);
     }

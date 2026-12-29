@@ -53,6 +53,22 @@ const BROWSER_EXPORTS: &[&str] = &[
     "--export-if-defined=velt_host_bytes_new",
 ];
 
+/// What a browser module of several threads (`wasm32-unknown-unknown-threads`,
+/// docs/internals/design/wasm-threads.md) has besides [`BROWSER_EXPORTS`]: a shared memory, which
+/// the glue makes and every thread's instance imports, and what a thread's instance starts with:
+/// its thread-local values (velt_codegen_llvm `function/tls.rs`), its stack pointer and the table its
+/// first function is in.
+const THREAD_ARGS: &[&str] = &[
+    "--import-memory",
+    "--shared-memory",
+    "--initial-memory=33554432",
+    "--max-memory=2147483648",
+    "--export=velt_tls_base",
+    "--export=velt_tls_start",
+    "--export=velt_tls_first",
+    "--export-table",
+];
+
 /// The two supported WebAssembly flavors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WasmFlavor {
@@ -67,7 +83,9 @@ impl WasmFlavor {
     pub fn from_triple(target: &str) -> Option<WasmFlavor> {
         match target.trim() {
             "wasm32-wasip1" | "wasm32-wasi" | "wasm32-unknown-wasip1" => Some(WasmFlavor::Wasi),
-            "wasm32-unknown-unknown" => Some(WasmFlavor::Browser),
+            "wasm32-unknown-unknown" | "wasm32-unknown-unknown-threads" => {
+                Some(WasmFlavor::Browser)
+            }
             _ => None,
         }
     }
@@ -113,6 +131,9 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
         WasmFlavor::Browser => {
             args.push("--no-entry".into());
             args.extend(BROWSER_EXPORTS.iter().map(OsString::from));
+            if req.target.trim().ends_with("-threads") {
+                args.extend(THREAD_ARGS.iter().map(OsString::from));
+            }
             wasi_libc_dir(req.runtime_lib, flavor)?
         }
     };
@@ -121,7 +142,9 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
     args.push(libc.join("libc.a").into());
     // A signature mismatch between compiled code and the runtime would link to a trapping
     // stub; make it an error instead.
-    args.extend(["-z", STACK_SIZE, "--fatal-warnings"].map(OsString::from));
+    // The stack from address 0 up, the data above it: a program that runs over its stack stops at the
+    // memory's start. Above the data (older linkers' own choice) it would write into them first.
+    args.extend(["-z", STACK_SIZE, "--stack-first", "--fatal-warnings"].map(OsString::from));
     if req.release {
         args.push("--strip-debug".into());
     }
@@ -348,10 +371,18 @@ mod tests {
                 in_dir("libc.a").as_str(),
                 "-z",
                 STACK_SIZE,
+                "--stack-first",
                 "--fatal-warnings",
                 "--strip-debug"
             ]
         );
+        assert!(args.iter().all(|a| !THREAD_ARGS.contains(&a.as_str())));
+        let threads = LinkRequest {
+            target: "wasm32-unknown-unknown-threads",
+            ..req
+        };
+        let args = super::args(&threads, WasmFlavor::Browser).unwrap();
+        assert!(THREAD_ARGS.iter().all(|t| args.iter().any(|a| a == t)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

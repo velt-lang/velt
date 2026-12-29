@@ -489,8 +489,7 @@ impl FnLower<'_, '_> {
             return self.switch_to(good);
         }
         let msg = self.unfit_number(ty);
-        self.panic_msg(&format!("TypeError: {msg}"));
-        self.terminate(Terminator::Unreachable);
+        self.uncaught_type_error(&msg);
         self.switch_to(good);
     }
 }

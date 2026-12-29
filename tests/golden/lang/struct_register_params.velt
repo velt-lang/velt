@@ -90,7 +90,7 @@ async function serve(t: T, tag: string, done: Channel<string>) {
 }
 
 // A closure reached through a function value takes its struct by pointer.
-function acceptAll(serveOne: (t: T) => Promise<void, unknown>, n: u64) {
+function acceptAll(serveOne: (t: T) => Promise<void>, n: u64) {
   spawn(async () => {
     let conn: T;
     conn = T.of(n);
@@ -140,7 +140,7 @@ async function main() {
   }
 
   const done = channel<string>(4);
-  const f: (t: T) => Promise<void, unknown> = (t) => serve(t, "function value", done);
+  const f: (t: T) => Promise<void> = (t) => serve(t, "function value", done);
   await f(T.of(9));
   console.log(await done.receive());
   acceptAll(async (t: T) => await serve(t, "spawned closure", done), 7);

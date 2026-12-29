@@ -11,8 +11,7 @@ use super::{run, run_src};
 
 #[test]
 fn rest_pattern_and_catch_without_binding() {
-    let src = "class Boom {\n  message: string;\n  constructor(message: string) {\n    \
-               this.message = message;\n  }\n}\n\nfunction boom() {\n  throw new Boom(\"x\" + \"y\");\n}\n\n\
+    let src = "class Boom extends Error {}\n\nfunction boom() {\n  throw new Boom(\"x\" + \"y\");\n}\n\n\
                function main() {\n  const [a, ...rest] = [\"p\" + \"1\", \"q\", \"r\" + \"\"];\n  \
                console.log(a, rest);\n  try {\n    boom();\n  } catch {\n    console.log(\"caught\");\n  }\n}\n";
     let out = run_src(src);

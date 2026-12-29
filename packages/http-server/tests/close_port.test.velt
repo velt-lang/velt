@@ -76,7 +76,10 @@ describe("close() while another worker's listener is being bound", () => {
   it("frees the port right after the first connection", async () => {
     const said: string[] = [];
     for (let i = 0; i < 200; i++) {
-      const server = await serveHttp({ port: 0 }, hello);
+      const server =
+        i % 2 == 0
+          ? await serveHttp({ port: 0 }, hello)
+          : await serveHttp({ host: "127.0.0.1", port: 0 }, hello);
       said.push(
         await spawn(closedAtOnce(server), { worker: (currentWorker() + 2) % workerCount() }),
       );

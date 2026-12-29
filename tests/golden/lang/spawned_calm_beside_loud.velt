@@ -1,0 +1,70 @@
+// check: no leaks
+// Tasks of async functions and closures that throw nothing beside others of the same type that do.
+async function quiet(n: number): Promise<string> {
+  await null;
+  return "q".repeat(40) + n;
+}
+
+async function loud(n: number): Promise<string> {
+  await null;
+  if (n > 0) {
+    throw new RangeError("loud " + n);
+  }
+  return "l".repeat(40);
+}
+
+async function count(depth: number): Promise<number> {
+  if (depth === 0) {
+    return 0;
+  }
+  await null;
+  return 1 + await count(depth - 1);
+}
+
+async function fails(depth: number): Promise<number> {
+  if (depth === 0) {
+    throw new Error("deep");
+  }
+  return await fails(depth - 1);
+}
+
+const a = spawn(quiet(1));
+const b = spawn(loud(0));
+const c = spawn(loud(1));
+const d = spawn(count(5));
+console.log((await a).length, (await b).length, await d);
+try {
+  await c;
+} catch (e) {
+  console.log(`${e}`);
+}
+spawn(quiet(2));
+spawn(async () => {
+  await null;
+  console.log("closure");
+});
+const e1 = spawn(async () => {
+  await null;
+  return "x".repeat(50);
+});
+console.log((await e1).length);
+const f = spawn(async () => {
+  await null;
+  if (a !== null) {
+    throw new TypeError("from closure");
+  }
+  return "y";
+});
+try {
+  await f;
+} catch (e) {
+  console.log(`${e}`);
+}
+try {
+  await spawn(fails(3));
+} catch (e) {
+  console.log(`${e}`);
+}
+count(3);
+const g = count(2);
+console.log(await g);

@@ -47,12 +47,12 @@ impl FnLower<'_, '_> {
     }
 
     /// The inputs whose rejection may come before that of input `i`, found in this poll, each with
-    /// whether it is converted.
-    pub(super) fn behind(&self, i: usize, order: &[Runs]) -> Vec<(usize, bool)> {
+    /// whether it is converted. (One that `fulfills` surely has none.)
+    pub(super) fn behind(&self, i: usize, order: &[Runs], fulfills: &[bool]) -> Vec<(usize, bool)> {
         if order[i] == Runs::Unknown {
             return vec![];
         }
-        let others = order.iter().enumerate().filter(|&(j, _)| j != i);
+        let others = (order.iter().enumerate()).filter(|&(j, _)| j != i && !fulfills[j]);
         others
             .filter(|(_, r)| matches!(r, Runs::Either | Runs::Wrapped))
             .map(|(j, r)| (j, *r == Runs::Wrapped))

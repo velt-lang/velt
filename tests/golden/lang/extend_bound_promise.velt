@@ -12,7 +12,7 @@ extend<T> T implements Kind {
   }
 }
 
-extend<V, E> Promise<V, E> implements Kind {
+extend<V> Promise<V> implements Kind {
   kind(): string {
     return "promise";
   }
@@ -28,15 +28,15 @@ console.log((3).kind(), viaBound(3));
 
 // What `velt/test`'s `it` needs: await what a callback returns when it is a promise.
 interface Settles {
-  settle(): Promise<void, unknown>;
+  settle(): Promise<void>;
 }
 
 extend<T> T implements Settles {
-  async settle(): Promise<void, unknown> {}
+  async settle(): Promise<void> {}
 }
 
-extend<V, E> Promise<V, E> implements Settles {
-  async settle(): Promise<void, unknown> {
+extend<V> Promise<V> implements Settles {
+  async settle(): Promise<void> {
     await this;
   }
 }

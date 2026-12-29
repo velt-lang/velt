@@ -27,10 +27,10 @@ const EMPTY: usize = 16;
  */
 @noInline
 // SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
-export unsafe function lendArrayReadonly<T, R, E>(
+export unsafe function lendArrayReadonly<T, R>(
   xs: readonly T[],
-  use: (at: Ptr<void>, bytes: usize) => R throws E,
-): R throws E {
+  use: (at: Ptr<void>, bytes: usize) => R,
+): R {
   // SAFETY: `xs` is borrowed until `use` returned, and the caller's promise is that C and `use`
   // leave it as it is.
   const at = unsafe { arrayReadAddress(xs) };
@@ -45,10 +45,7 @@ export unsafe function lendArrayReadonly<T, R, E>(
  */
 @noInline
 // SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
-export unsafe function lendArray<T, R, E>(
-  xs: T[],
-  use: (at: Ptr<void>, bytes: usize) => R throws E,
-): R throws E {
+export unsafe function lendArray<T, R>(xs: T[], use: (at: Ptr<void>, bytes: usize) => R): R {
   // SAFETY: as above; any bytes are values of numbers and of structs of them.
   const at = unsafe { arrayDataAddress(xs) };
   try {

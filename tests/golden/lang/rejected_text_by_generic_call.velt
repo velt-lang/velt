@@ -1,0 +1,16 @@
+// The same where a generic function calls the `reject` it is given.
+function call<T>(f: (s: T) => void, x: T): void {
+  f(x);
+}
+
+function main() {
+  const p = new Promise<number>((_, no) => {
+    call(no, "g");
+  });
+  p.catch((e: unknown) => {
+    console.log(typeof e, e === "g");
+    return 0;
+  });
+}
+
+main();

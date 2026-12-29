@@ -1,0 +1,22 @@
+// A getter that throws where the interface's returns a promise: the read throws.
+interface Reader {
+  get ready(): Promise<boolean>;
+}
+
+class R implements Reader {
+  get ready(): Promise<boolean> {
+    throw new Error("not ready");
+  }
+}
+
+async function main(): Promise<void> {
+  const r: Reader = new R();
+  try {
+    const p = r.ready;
+    console.log("a promise");
+    await p;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+main();

@@ -32,6 +32,28 @@ async function publishWith(
 const ASCII = "the files of a published package have printable ASCII names";
 
 describe("the publish policy", () => {
+  it("wants the modules of `workers` among the files", async () => {
+    const r = new TestRegistry();
+    const answer = async (fields: string, more: ArchiveEntry[]): Promise<string> => {
+      const files = [...packageFiles("p", "1.0.0", fields), ...more];
+      const got = await r.upload("p", "1.0.0", packArchive(files), contentChecksum(files));
+      return `${got.status} ${got.text}`;
+    };
+    const refused = (
+      field: string,
+      path: string,
+    ): string => `400 cannot publish \`p\`: \`workers.${field}\` names \`${path}\`, which is not among the published files (a package's modules are published from \`src/\`, without its \`target\` directories)`;
+    for (const path of ["cache.velt", "src/target/x.velt", "src/Lib.velt", "src/libb.velt"]) {
+      for (const field of ["process", "perWorker"]) {
+        const fields = `workers: { ${field}: ["src/state.velt", "${path}"] }`;
+        expect(await answer(fields, [file("src/state.velt", "")])).toBe(refused(field, path));
+      }
+    }
+    expect(r.blobs.size).toBe(0);
+    const fields = `workers: { process: ["src/lib.velt"], perWorker: ["src/state.velt"] }`;
+    expect(await answer(fields, [file("src/state.velt", "")])).toBe("201 published `p` 1.0.0\n");
+  });
+
   it("checks a deep path in time proportional to its length", async () => {
     // 20,000 directories: each prefix rebuilt as a string would be some 400 MB of keys.
     const r = new TestRegistry();

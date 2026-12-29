@@ -1,0 +1,5 @@
+error_argument_text_thrown.velt:3:35: warning: no type names its errors any more: the type of the errors written as a type argument here is left out
+what is thrown is an `Error` from now on
+error_argument_text_thrown.velt:5:11: error: only an `Error` can be thrown, not a `string`
+error_argument_text_thrown.velt:14:26: error: mismatched types
+expected string, found Error

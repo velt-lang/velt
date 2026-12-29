@@ -15,7 +15,7 @@ import {
   settled,
   take,
 } from "#task-catch";
-import { lazyPromise } from "velt/lang/intrinsics";
+import { lazyPromise, promiseAt } from "velt/lang/intrinsics";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 
 /** Thrown by `catchPanic` when the code it ran panicked; `message` is the panic's message. */
@@ -33,7 +33,7 @@ export class PanicError extends Error {
  * `p` awaited in a promise of `catchPanic`'s own, which it guards when no promise the body
  * started took the arming (#3223): a body that returns a promise held as `Promise<any>`.
  */
-async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
+async function awaited<T>(p: Promise<T>): Promise<T> {
   return await p;
 }
 
@@ -67,15 +67,15 @@ async function awaited<T, E>(p: Promise<T, E>): Promise<T> throws E {
  * generated code doesn't catch panics (Windows and the `velt dev` JIT under the executor in
  * Velt), a panic here ends the process as an uncaught one does.
  */
-export async function catchPanic<T, E>(
-  body: () => Promise<T, E>,
+export async function catchPanic<T>(
+  body: () => Promise<T>,
   afterFirstRun?: () => void,
-): Promise<T> throws E | PanicError {
+): Promise<T> {
   const outer = arm();
   // The body's promise is kept unstarted when the call makes it (an async body's), and a promise
   // the body starts takes the arming (the executor in Velt's std/task/catch_sched.velt).
   bodyCatching(true);
-  let p: Promise<T, E>;
+  let p: Promise<T>;
   if (KEEPS_BODY_LAZY) {
     p = lazyPromise(body());
   } else {
@@ -92,12 +92,10 @@ export async function catchPanic<T, E>(
       // An async body's promise, not started: polled here through the catch, as `await body()`
       // polls it, so its first run comes right after the call, with nothing run between.
       // `afterFirstRun` is called where that run ends (catch_sched.velt `inlinePoll`).
-      let r: u8;
-      if (afterFirstRun != undefined) {
-        r = await inlineFirst(own, afterFirstRun);
-      } else {
-        r = await inline(own);
-      }
+      const poll = afterFirstRun != undefined ? inlineFirst(own, afterFirstRun) : inline(own);
+      // SAFETY: a heap future's header (poll, drop) with its result in the word after, inside the
+      // node, which outlives the wait: `p` is dropped only after it.
+      const r = await unsafe { promiseAt<u8>(poll) };
       if (r == INLINE_PANICKED) {
         throw new PanicError(message(own));
       }
@@ -120,7 +118,8 @@ export async function catchPanic<T, E>(
   if (h == 0) {
     return await p;
   }
-  const panicked = await settled(h);
+  // SAFETY: as above; `h` is freed only after the wait.
+  const panicked = await unsafe { promiseAt<bool>(settled(h)) };
   if (panicked) {
     const msg = message(h);
     free(h);

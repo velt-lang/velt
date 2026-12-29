@@ -75,6 +75,8 @@ struct Found<'a, 'm> {
     /// Locals declared from an async call's promise (`const p = run(h)`), with that call's
     /// arguments: a later `spawn(p)` passes them to another task as `spawn(run(h))` would.
     promises: FxHashMap<LocalId, Vec<(TyId, Span, Option<DefId>)>>,
+    /// The spawned calls, for the errors they are known to throw.
+    spawned: crate::spawned_errors::Spawned,
 }
 
 impl Found<'_, '_> {
@@ -138,6 +140,7 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
         if let E::Closure(n) = peel(init).kind {
             self.closure_locals.insert(*local, n);
         }
+        self.spawned.declared(*local, init);
         if !matches!(self.cx.ty.kind(init.ty), TyKind::Promise(..)) {
             return;
         }
@@ -222,10 +225,12 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                     let (t, err) = (*t, *err);
                     self.needs
                         .push((t, Need::Cross(GenCopy::TaskResult, e.span)));
-                    // One that says nothing (`TyTable::one_error`) is looked at when it crosses.
+                    // One that says nothing (`TyTable::one_error`): what the call is known to throw.
                     if self.cx.ty.table.one_error != Some(err) {
                         self.needs
                             .push((err, Need::Cross(GenCopy::TaskError, e.span)));
+                    } else if let Some(p) = args.first() {
+                        self.spawned.spawn(p, e.span);
                     }
                 }
             }
@@ -274,6 +279,14 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                         if *d != imp.iface {
                             self.needs.push((expr.ty, Need::Source(*d)));
                         }
+                    }
+                }
+            }
+            // Every error is an `Error` where it is caught.
+            E::Throw(x) if crate::throws::common::common().rules => {
+                if let Some(base) = self.cx.prelude_adt("Error") {
+                    if self.cx.class_of(x.ty).is_some_and(|(d, _)| d != base) {
+                        self.needs.push((x.ty, Need::Source(base)));
                     }
                 }
             }
@@ -418,6 +431,7 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
             async_fns: vec![],
             super_receivers: FxHashSet::default(),
             promises: FxHashMap::default(),
+            spawned: Default::default(),
         };
         crate::visit_ref::block(&f.body.block, &mut found);
         // A local passed to another task that is bound once to a closure and never assigned
@@ -438,8 +452,11 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
         task_fns.extend(std::mem::take(&mut found.task_fns));
         async_fns.extend(std::mem::take(&mut found.async_fns));
         shared_fns.extend(std::mem::take(&mut found.shared_fns));
-        if !found.needs.is_empty() {
-            own.entry(def).or_default().extend(found.needs);
+        let (mut needs, spawned, assigned) = (found.needs, found.spawned, found.assigned);
+        let errors = spawned.errors(cx, &assigned).into_iter();
+        needs.extend(errors.map(|(t, at)| (t, Need::Cross(GenCopy::TaskError, at))));
+        if !needs.is_empty() {
+            own.entry(def).or_default().extend(needs);
         }
     }
     for n in lock_fns {
@@ -524,12 +541,18 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     }
     // The interfaces and classes whose values may hold a weak collection, and a class that
     // makes each one.
+    // `Error` says nothing of what an error holds where every one is an `Error`: what crosses is
+    // looked at when it does.
+    let unsaid = match crate::throws::common::common().rules {
+        true => cx.prelude_adt("Error"),
+        false => None,
+    };
     let mut hiding: FxHashSet<DefId> = FxHashSet::default();
     let mut why: FxHashMap<DefId, TyId> = FxHashMap::default();
     loop {
         let mut grew = false;
         for &(d, t) in &sources {
-            if !hiding.contains(&d) && cx.holds_weak_with(t, &hiding) {
+            if Some(d) != unsaid && !hiding.contains(&d) && cx.holds_weak_with(t, &hiding) {
                 hiding.insert(d);
                 why.insert(d, t);
                 grew = true;

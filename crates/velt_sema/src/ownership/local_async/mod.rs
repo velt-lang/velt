@@ -81,6 +81,7 @@ mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
+mod lits;
 mod memo;
 mod module_installs;
 mod named;
@@ -88,6 +89,8 @@ mod passed;
 mod reach;
 mod readers;
 mod record;
+mod record_views;
+mod rejected;
 mod replies;
 mod reports;
 mod rest_branches;
@@ -109,6 +112,7 @@ mod worker_callbacks;
 mod worker_caught;
 mod worker_held;
 mod worker_implicit;
+mod worker_kept;
 mod worker_late;
 mod worker_line;
 mod worker_nested;
@@ -131,6 +135,7 @@ use graph::{Boundary, Graph, Home, Node, Why, CROSSES, STORED};
 use hits::resolve_hits;
 use instances::instances;
 pub(in crate::ownership::local_async) use labels::{reaches, with_why};
+use lits::{lit_matches, outermost};
 use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
@@ -186,6 +191,13 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
+    record_views::count_writes(cx, &mut g);
+    // Where a cause may come out of an `any`, it may be any value made one.
+    if let Some(p) = g.cause_param {
+        if crate::names_cause::gives_cause(cx) && crate::names_cause::takes_any_options(cx) {
+            g.counted.remove(&p);
+        }
+    }
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     if cx.objects.static_tables.asks() {
@@ -392,33 +404,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
-}
-
-/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
-/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
-/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
-/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
-/// stores).
-fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
-    match wrapped {
-        Some(inner) => {
-            types::may_be(cx, inner, t)
-                || (!types::mentions_param(cx, t) && types::may_be(cx, l, t))
-        }
-        None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
-        None => types::may_be(cx, l, t),
-    }
-}
-
-/// The function that closure `c` is written in, outside every closure (`c` itself if it is no
-/// closure).
-fn outermost(g: &Graph, mut c: DefId) -> DefId {
-    let mut hops = 0;
-    while let (Some(&p), true) = (g.parent.get(&c), hops < 64) {
-        c = p;
-        hops += 1;
-    }
-    c
 }
 
 /// A sync closure handed to a standard-library function that runs it on other threads (a

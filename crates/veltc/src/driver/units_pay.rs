@@ -40,9 +40,10 @@ mod checks;
 use bodies::Used;
 use checks::Checks;
 
-/// How many of std's modules a program with `async` code loads at least for the unit to save a build
-/// more than reading it takes.
-const FEW_STD_MODULES: usize = 230;
+/// A first build that discovers async code in an import has only the load to go by.
+/// Keep a plain async function (192 std modules on Linux) below the limit and a file
+/// read (229) above it. The next build has the executor and function counts.
+const FEW_STD_MODULES: usize = 210;
 
 /// From how many on a program costs less from the unit, however few of their functions it uses, as a
 /// whole build or check loads them all: a build, and a check. Whole and by the unit in ms: a check
@@ -563,6 +564,7 @@ impl Rounds {
     /// `ended`: the check of `sess` found no errors.
     pub(super) fn note(self, sess: &Session, opts: &BuildOptions, ended: bool) {
         let Counts { rounds, bodies } = Counts::own().since(of(&START));
+        let rounds = rounds + if self.by_unit { more_rounds() } else { 0 };
         let left = velt_sema::std_bodies_left();
         velt_sema::units_say(format_args!("the check took {rounds} rounds"));
         velt_sema::units_say(format_args!(
@@ -616,13 +618,28 @@ impl Rounds {
             true => note.checks.tells() && note.std.is_some(),
             false => note.many_rounds(false).is_some() || self.large && !little,
         };
-        let tells = tells || little != self.little_by_load;
+        // What a whole one looked at isn't what the unit is left: without it the next would be judged by the
+        // smaller number alone, and go to and fro.
+        let whole = |u: Used| !u.by_unit || u.whole.is_some();
+        let tells =
+            tells || little != self.little_by_load || !little && note.used.is_some_and(whole);
         if !tells && note.first.is_none() {
             let _ = std::fs::remove_file(&path);
         } else if cache.own_dir_for_write(KIND).is_ok() {
             let _ = std::fs::write(&path, note.text());
         }
     }
+}
+
+/// `VELT_UNITS_MORE_ROUNDS`: how many rounds more a check by the unit counts than it took. For the
+/// tests of the ways a program goes: which ones take many more by the unit than whole changes with
+/// each round one is spared. A release compiler counts as it is.
+fn more_rounds() -> usize {
+    if !cfg!(debug_assertions) {
+        return 0;
+    }
+    let more = std::env::var("VELT_UNITS_MORE_ROUNDS").ok();
+    more.and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a top-level

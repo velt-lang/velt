@@ -12,17 +12,18 @@ use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_member::ST_CLASS_CALL;
+use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::lower::record::Overview;
-use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
     pub(super) fn not_fn_error(&mut self, text: &str) {
         let msg = format!("{text} is not a function");
         if !self.throw_type_error(&msg) {
-            self.panic_msg(&format!("TypeError: {msg}"));
-            self.terminate(Terminator::Unreachable);
+            self.uncaught_type_error(&msg);
         }
     }
 
@@ -34,12 +35,61 @@ impl FnLower<'_, '_> {
     /// `throw new TypeError(msg)` to the `catch` that takes it (module docs), ending the block;
     /// `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
-        let Some((_, te)) = self.type_error_routed() else {
+        // A symbol key shows as Node writes it (as in a stop's text, `panic_lit`).
+        let msg = &msg.replace("\u{ffff}Symbol(", "Symbol(");
+        let Some(te) = self.type_error_to() else {
             return false;
         };
+        // With one error type for all most such errors leave the function: a call each, where the
+        // error made here, eight times for one read of a member, kept it from being inlined.
+        let hook = velt_common::std_hook!(text_type_error);
+        let one = self.cx.hir.types().one_error.is_some();
+        if let Some(h) = one.then(|| self.cx.std_hook_live(hook)).flatten() {
+            let text = self.str_lit(msg);
+            let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+            self.call_type_error(h, vec![text], te);
+            return true;
+        }
         let new = self.type_error_new(msg, te);
         self.throw(&new);
         true
+    }
+
+    /// The type of a `TypeError` thrown here, if it goes anywhere. One of a function found to throw
+    /// nothing is an error can_throw/ didn't count: the function is lowered again as one that throws
+    /// ([`Self::own_error`]).
+    fn type_error_to(&mut self) -> Option<TyId> {
+        if let Some((_, te)) = self.type_error_routed() {
+            return Some(te);
+        }
+        let ends = |s: &super::Scope| {
+            let kind = &s.kind;
+            matches!(
+                kind,
+                ScopeKind::Try { .. } | ScopeKind::Uncaught | ScopeKind::CatchesNothing
+            )
+        };
+        let one = self.cx.hir.types().one_error.is_some();
+        if one && self.user_body && !self.dead() && !self.scopes.iter().any(ends) {
+            let te = self.type_error_def().map(|(_, te)| te);
+            _ = te.and_then(|te| self.own_error(Some(te)));
+        }
+        None
+    }
+
+    /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
+    fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
+        let fid = self.cx.func_for(h, vec![]);
+        let (ret, throws) = self.cx.call_sig(h, &[]);
+        let throws = throws.or(Some(te));
+        // The result it never gives is no temporary of the statement: every later exit of that
+        // would drop it.
+        self.push_scope(ScopeKind::Temps);
+        self.finish_call(Callee::Func(fid), args, ret, throws);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.pop_scope();
     }
 
     /// `new TypeError(msg)`, its class type `te`: the constructor's other parameters (`options`)
@@ -123,7 +173,7 @@ impl FnLower<'_, '_> {
         after: &str,
     ) -> bool {
         let hook = velt_common::std_hook!(key_type_error);
-        let Some((_, te)) = self.type_error_routed() else {
+        let Some(te) = self.type_error_to() else {
             return false;
         };
         let Some(h) = self.cx.std_hook_if_loaded(hook) else {
@@ -134,9 +184,6 @@ impl FnLower<'_, '_> {
             self.operand_addr(s, Ty::Agg(STR_AGG))
         };
         let (before, after) = (lit(before), lit(after));
-        let fid = self.cx.func_for(h, vec![]);
-        // (What its signature gives; it only throws.)
-        let any = self.cx.any_ty();
         let args = vec![before, key.clone(), after];
         // The key is dropped on the error's way out.
         self.push_scope(ScopeKind::Block);
@@ -144,28 +191,48 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        self.finish_call(Callee::Func(fid), args, any, Some(te));
-        if !self.dead() {
-            self.terminate(Terminator::Unreachable);
-        }
+        self.call_type_error(h, args, te);
         self.pop_scope();
         true
     }
 
     /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
     pub(super) fn throws_type_error_text(&mut self) -> bool {
-        let hook = velt_common::std_hook!(class_call_error);
-        self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
+        let hook = velt_common::std_hook!(text_type_error);
+        self.type_error_routed().is_some() && self.cx.std_hook_live(hook).is_some()
     }
 
     /// `throw new TypeError(msg)` of the string `msg` (taken) held as `any`, made at run time, to
     /// the `catch` that takes it, ending the block; `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error_text(&mut self, msg: Place) -> bool {
+        if self.cx.conversions_run_code() {
+            return self.throw_text_by(velt_common::std_hook!(any_thrown_error), msg);
+        }
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
-        // std's `classCallError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
-        let hook = velt_common::std_hook!(class_call_error);
+        let hook = velt_common::std_hook!(text_type_error);
+        let Some(h) = self.cx.std_hook_live(hook) else {
+            return false;
+        };
+        // Read where the `any` holds it, unchecked: it was boxed here.
+        let (any, str_ty) = (self.cx.any_ty(), self.cx.str_ty());
+        self.push_scope(ScopeKind::Block);
+        self.own_place(msg.clone(), any);
+        let data = self.copy_to_temp(Operand::Copy(proj(&msg, Proj::Field(0))), Ty::Ptr);
+        let held = self.any_value_place(data, str_ty);
+        let text = self.clone_value(Operand::Copy(held), str_ty);
+        let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.call_type_error(h, vec![text], te);
+        self.pop_scope();
+        true
+    }
+
+    /// [`throw_type_error_text`](Self::throw_type_error_text) by the function `hook` of std.
+    fn throw_text_by(&mut self, hook: &'static str, msg: Place) -> bool {
+        let Some((_, te)) = self.type_error_routed() else {
+            return false;
+        };
         let Some(h) = self.cx.std_hook_if_loaded(hook) else {
             return false;
         };
@@ -176,7 +243,8 @@ impl FnLower<'_, '_> {
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
         let ba = self.addr(msg);
-        self.finish_call(Callee::Func(fid), vec![ba], unit, Some(te));
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(Callee::Func(fid), vec![ba], unit, throws);
         self.pop_scope();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
@@ -192,8 +260,48 @@ impl FnLower<'_, '_> {
         if self.dead() || self.throw_type_error(msg) {
             return;
         }
+        self.uncaught_type_error(msg);
+    }
+
+    /// The `TypeError` of a value that has no text ([`Self::fault_type_error`]). Whether one of a type
+    /// parameter's has is known for the instance alone, not when what throws is found: an instance
+    /// that throws is no fault of that, and a pass more finds its callers. So it leaves std's functions
+    /// too (`xs.toString()`), whose values are the program's.
+    pub(super) fn no_text_error(&mut self, msg: &str) {
+        let one = self.cx.hir.types().one_error.is_some();
+        let instance = !self.user_body || !self.targs.is_empty();
+        if one && instance && self.never_throws.is_some() && !self.dead() && !self.in_try() {
+            self.cx.miss_instance();
+            return self.uncaught_type_error(msg);
+        }
+        let routes = self.cast_routes;
+        self.cast_routes |= one;
+        self.fault_type_error(msg);
+        self.cast_routes = routes;
+    }
+
+    /// Node's `Uncaught TypeError: …` report, and the end of the process and the block: also where
+    /// there is no error to throw, as in a conversion's own code or a write's slot, which many places
+    /// share (the report has no location then).
+    pub(super) fn uncaught_type_error(&mut self, msg: &str) {
+        let text = self.panic_lit(&format!("TypeError: {msg}"));
+        let at = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.uncaught_type_error_at(at);
+    }
+
+    /// [`Self::uncaught_type_error`] of the string at address `text` (`TypeError: …`), by std's
+    /// `uncaughtFault`. In code that isn't the program's own a `catchUnwind` takes it as it does a
+    /// failed check: one test that writes a wrong value doesn't end the others.
+    pub(super) fn uncaught_type_error_at(&mut self, text: Operand) {
+        if self.dead() {
+            return;
+        }
+        let raise = velt_common::std_hooks::hook_index::panic_raise;
+        if !self.user_body && self.cx.hir.hooks_demanded().contains(raise) {
+            return self.panic_call(text);
+        }
         self.record_throw_loc();
-        self.report_uncaught_text(&format!("TypeError: {msg}"));
+        hooks::uncaught_fault(self, ty::Str::arg(text)).emit(self);
         self.exit_uncaught();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
@@ -217,8 +325,13 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         });
-        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
-        let to = to.unwrap_or_else(leaves)?;
+        let to = match to {
+            Some(to) => to,
+            None if self.refusing || self.cx.hir.types().one_error.is_some() => {
+                self.leaves_with_faults()
+            }
+            None => None,
+        }?;
         let (d, te) = self.type_error_def()?;
         self.takes_error(to, te).then_some((d, te))
     }
@@ -226,9 +339,12 @@ impl FnLower<'_, '_> {
     /// The error type of this function, where the `TypeError` of a write or a `delete` a proxy's
     /// trap refuses may leave it when no `catch` in it takes it: in a program that counts what the
     /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
-    /// #5474). No other fault is.
-    pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
-        self.throws.filter(|_| self.cx.hir.proxy_field_errors())
+    /// #5474). With one error type for all every fault may, out of a function found to throw
+    /// (can_throw/ counts what is done with an `any`).
+    pub(super) fn leaves_with_faults(&mut self) -> Option<TyId> {
+        let throws = self.leaves_to()?;
+        let any = self.cx.hir.types().one_error.is_some();
+        (any || self.cx.trap_errors()).then_some(throws)
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).
@@ -252,7 +368,7 @@ impl FnLower<'_, '_> {
     /// conversions)? One of a union, each error of it: a `set` trap that throws a `RangeError`
     /// throws `RangeError | TypeError`, a part of a body's three classes (#5493).
     pub(super) fn takes_error(&mut self, to: TyId, from: TyId) -> bool {
-        if to == from || self.cx.is_dynamic(to) {
+        if to == from || self.cx.is_dynamic(to) || self.is_every_error(to, from) {
             return true;
         }
         if self.cx.is_union(from) {
@@ -266,6 +382,13 @@ impl FnLower<'_, '_> {
             return self.member_variant(to, from).is_some() || self.dynamic_member(to).is_some();
         }
         self.cx.is_class(to) && self.cx.bases_of(from).contains(&to)
+    }
+
+    /// Is `to` the class every error is of, and `from` an `any` (what a call through one threw)?
+    pub(super) fn is_every_error(&self, to: TyId, from: TyId) -> bool {
+        self.cx.hir.types().one_error == Some(to)
+            && self.cx.is_dynamic(from)
+            && self.cx.is_class(to)
     }
 
     /// After a call through `any` whose status is `st`: `ST_CLASS_CALL` (a class object called
@@ -284,7 +407,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         // The message is dropped on the error's way out: the call that throws never returns.
-        if !self.throw_type_error_text(out.clone()) {
+        if !self.throw_text_by(velt_common::std_hook!(class_call_error), out.clone()) {
             let str_ty = self.cx.intern(TyKind::Str);
             let msg = self.any_unbox(&out, any_ty, str_ty);
             let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));

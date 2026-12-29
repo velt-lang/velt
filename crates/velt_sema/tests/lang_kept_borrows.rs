@@ -146,9 +146,8 @@ fn a_closure_that_takes_its_variable_over_does_not_borrow_it() {
          function keep(f: () => number): void { fs.push(f); }
          function main() { const xs = [1, 2]; keep(() => xs.length); }",
     );
-    // The program's closure comes after std's.
     let captures = p.defs.iter().flat_map(|d| match d {
-        Def::Fn(f) => f.captures.as_slice(),
+        Def::Fn(f) if f.name.starts_with("main") => f.captures.as_slice(),
         _ => &[],
     });
     let last = captures.last().map(|c| (c.mode, c.share));

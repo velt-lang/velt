@@ -81,7 +81,7 @@ impl Ctx<'_> {
     /// `any` throws. `h`, the same type but for its errors, takes it as well: from the next check
     /// on the two are one type, so the function is stored as it is, with no closure around it.
     pub(crate) fn join_held_twin(&mut self, h: TyId) {
-        let Some(any) = self.any_type().filter(|_| self.any_calls_flagged()) else {
+        let Some(any) = self.any_error().filter(|_| self.any_calls_flagged()) else {
             return;
         };
         self.seed_fn_sites(h, any, None, None);
@@ -162,7 +162,7 @@ impl Ctx<'_> {
     /// (#4871), and so does the site of an `AsyncGenerator<T>`, and of a `Generator<T>` in a
     /// program whose calls through `any` throw. Seeded at each check, as the wrapper is made in each.
     pub(crate) fn seed_dynamic_rejection(&mut self, exp: TyId) {
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         let TyKind::FnPtr { ret, .. } = *self.ty.kind(exp) else {

@@ -67,6 +67,29 @@ const JS_HOST_EXPORTS: &[&str] = &[
     "velt_host_bytes_new",
 ];
 
+/// The C library's allocator as std defines it in a WebAssembly program of several threads
+/// (std/lang/hooks/heap_threads_c.velt), whose one heap every thread uses: wasi-libc's is made for one
+/// thread. Exports by name, so that the linker takes none of the library's.
+const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
+
+/// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
+pub(super) const JS_HOST_C: &[&str] = &[
+    "malloc",
+    "calloc",
+    "realloc",
+    "aligned_alloc",
+    "free",
+    "memcpy",
+    "memmove",
+    "memset",
+    "memchr",
+];
+
+/// Does a module built for a JS host export std's C function `name`?
+fn js_host_export(name: &str) -> bool {
+    JS_HOST_EXPORTS.contains(&name) || C_HEAP.contains(&name)
+}
+
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
 /// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
 /// which a thread's first read asks for). Not seeded, so a program loaded with std up front,
@@ -88,6 +111,17 @@ fn handed_by_address(function: &str, c_name: &str) -> bool {
 }
 
 impl Cx<'_> {
+    /// The function that the C library's allocator function `symbol` is in this program, where std
+    /// defines it itself ([`C_HEAP`]).
+    pub(super) fn own_c_heap(&mut self, symbol: &str) -> Option<crate::vir::FuncId> {
+        if !C_HEAP.contains(&symbol) || !self.target.trim().ends_with("-threads") {
+            return None;
+        }
+        let o = super::record::between();
+        let i = (self.hir.c_exports().all(o).iter()).position(|e| e.name == symbol)?;
+        Some(self.func(Work::CExport(i as u32)))
+    }
+
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
         let o = super::record::between();
@@ -97,7 +131,7 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
                 for i in 0..self.hir.c_exports().all(o).len() {
-                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports().all(o)[i].name.as_str()) {
+                    if js_host_export(&self.hir.c_exports().all(o)[i].name) {
                         self.func(Work::CExport(i as u32));
                     }
                 }
@@ -108,7 +142,7 @@ impl Cx<'_> {
             // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
             for e in self.hir.c_exports().all(o).iter().filter(|e| {
                 !e.name.starts_with("std_sched_")
-                    && !JS_HOST_EXPORTS.contains(&e.name.as_str())
+                    && !js_host_export(&e.name)
                     && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
             }) {
                 self.c_clashes.push(
@@ -273,7 +307,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Around the call, the executor in Velt holds the tasks a C library's thread starts, so
         // the call's synchronous run comes first (sched.rs `sched_export_call`). Not for its own
         // exports, which are the executor's, nor for std's that start no tasks.
-        let held = !e.name.starts_with(SCHED_EXPORTS) && !UNHELD_EXPORTS.contains(&e.name.as_str());
+        let name = e.name.as_str();
+        let held = !(name.starts_with(SCHED_EXPORTS)
+            || UNHELD_EXPORTS.contains(&name)
+            || C_HEAP.contains(&name));
         if held {
             lw.sched_export_call(true);
         }

@@ -1,0 +1,51 @@
+// An error of an operation on a record that is a view of an object arrives where it is caught, from the
+// operation itself and from a function whose own type says nothing of views, beside records that are none.
+function said(what: string, run: () => unknown) {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+}
+
+class Late {
+  size = 1;
+  get late(): number {
+    if (this.size > 0) {
+      throw new RangeError("late");
+    }
+    return 7;
+  }
+}
+const read = <V>(r: Record<string, V>, k: string): V | undefined => r[k];
+const write = <V>(r: Record<string, V>, k: string, v: V): V => {
+  r[k] = v;
+  return v;
+};
+const drop = <V>(r: Record<string, V>, k: string): boolean => delete r[k];
+
+const source: any = { a: 1, b: 2 };
+const frozen: any = Object.freeze({ a: 1, b: 2 });
+const late: any = new Late();
+const ofObject = source as Record<string, any>;
+const ofFrozen = frozen as Record<string, any>;
+const ofLate = late as Record<string, any>;
+said("object", () => [read(ofObject, "a"), write(ofObject, "a", 5), source.a].join());
+said("frozen read", () => read(ofFrozen, "a"));
+said("frozen write", () => write(ofFrozen, "a", 5));
+said("frozen drop", () => drop(ofFrozen, "a"));
+said("frozen here", () => {
+  ofFrozen["a"] = 6;
+  return 0;
+});
+said("frozen", () => frozen.a);
+said("late", () => read(ofLate, "late"));
+said("late here", () => ofLate["late"]);
+ofLate["size"] = 0;
+said("not late", () => read(ofLate, "late"));
+
+// Records no view is of.
+const own: Record<string, number> = { x: 1 };
+const names: Record<string, string> = {};
+said("own", () => [write(own, "y", 2), read(own, "x"), drop(own, "x"), read(own, "x")].join());
+said("names", () => [write(names, "n", "v"), read(names, "n"), Object.keys(names).length].join());

@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot convert a Symbol value to a string
+symbol_text_tuple.velt:13:13

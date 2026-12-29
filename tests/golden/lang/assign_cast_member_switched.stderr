@@ -1,1 +1,1 @@
-panic: TypeError: type assertion failed: the value is not of type
+Uncaught TypeError: type assertion failed: the value is not of type

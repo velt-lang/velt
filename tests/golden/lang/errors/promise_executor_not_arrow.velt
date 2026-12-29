@@ -4,5 +4,5 @@ function exec(resolve: (v: i64) => void, reject: (e: Error) => void) {
 }
 
 async function main() {
-  console.log(await new Promise<i64, Error>(exec));
+  console.log(await new Promise<i64>(exec));
 }

@@ -35,7 +35,7 @@ async function other(n: number): Promise<number> {
   return n;
 }
 
-function rejected(): Promise<number, Failed> {
+function rejected(): Promise<number> {
   return Promise.reject(new Failed("rej"));
 }
 

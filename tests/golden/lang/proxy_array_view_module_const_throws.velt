@@ -1,0 +1,35 @@
+// A module's constant is a view of a proxy, and nothing else in the program is made an array of an
+// `any`: what the proxy's trap throws in a function that reads the constant reaches the `catch` of
+// its caller, also through a generic function (#7066).
+let boom = false;
+const source: any = new Proxy([1.5, 2], {
+  get(o: any, k: any): any {
+    if (boom && k !== "length") {
+      throw new RangeError("trap");
+    }
+    return o[k];
+  },
+});
+const xs = source as number[];
+
+function first<T>(a: T[]): T {
+  return a[0];
+}
+
+function direct(): number {
+  return xs[1];
+}
+
+function generic(): number {
+  return first(xs);
+}
+
+console.log(direct(), generic());
+boom = true;
+for (const f of [direct, generic]) {
+  try {
+    console.log(f());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}

@@ -1,0 +1,63 @@
+// velt/fs (internal): native path operations. Only these calls need #fs-paths.
+
+import { hookCall } from "velt/lang/intrinsics";
+import { cBytes } from "#fs-whole";
+import { Done, take } from "velt/fs/whole/done";
+import { copyAt, readlinkAt, realpathAt, renameAt, symlinkAt } from "#fs-paths";
+
+/** `path` as `#fs-paths` takes it (the caller has checked it holds no 0). */
+function bytesOf(path: string): u8[] {
+  return cBytes(path);
+}
+
+// Renaming, linking and copying: Velt code over the C library or Win32 (`#fs-paths`). The
+// callers (velt/fs/entries.velt, metadata.velt) have checked the paths with Node's argument names.
+
+export function renameSync(from: string, to: string) {
+  take(renameAt(bytesOf(from), from, bytesOf(to), to));
+}
+
+export async function rename(from: string, to: string): Promise<void> {
+  const cf = bytesOf(from);
+  const ct = bytesOf(to);
+  take(await hookCall<Done<bool>>("sched_blocking_run", () => renameAt(cf, from, ct, to)));
+}
+
+/** `mode`: copy_mode.velt's bits, checked by the caller. */
+export function copyFileSync(from: string, to: string, mode: u32) {
+  take(copyAt(bytesOf(from), from, bytesOf(to), to, mode));
+}
+
+export async function copyFile(from: string, to: string, mode: u32): Promise<void> {
+  const cf = bytesOf(from);
+  const ct = bytesOf(to);
+  take(await hookCall<Done<bool>>("sched_blocking_run", () => copyAt(cf, from, ct, to, mode)));
+}
+
+export function symlinkSync(target: string, path: string) {
+  take(symlinkAt(bytesOf(target), target, bytesOf(path), path));
+}
+
+export async function symlink(target: string, path: string): Promise<void> {
+  const ct = bytesOf(target);
+  const cp = bytesOf(path);
+  take(await hookCall<Done<bool>>("sched_blocking_run", () => symlinkAt(ct, target, cp, path)));
+}
+
+export function readlinkSync(path: string): string {
+  return take(readlinkAt(bytesOf(path), path));
+}
+
+export async function readlink(path: string): Promise<string> {
+  const c = bytesOf(path);
+  return take(await hookCall<Done<string>>("sched_blocking_run", () => readlinkAt(c, path)));
+}
+
+export function realpathSync(path: string): string {
+  return take(realpathAt(bytesOf(path), path));
+}
+
+export async function realpath(path: string): Promise<string> {
+  const c = bytesOf(path);
+  return take(await hookCall<Done<string>>("sched_blocking_run", () => realpathAt(c, path)));
+}

@@ -36,7 +36,7 @@ export class Element {
   /** The markup before the first pending component. */
   html: string;
   /** The pending async components, in document order. */
-  waits: Promise<Element, RenderError>[] = [];
+  waits: Promise<Element>[] = [];
   /** `tails[i]` is the markup after `waits[i]`. */
   tails: string[] = [];
 
@@ -66,7 +66,7 @@ export class Builder {
     }
   }
 
-  wait(p: Promise<Element, RenderError>) {
+  wait(p: Promise<Element>) {
     this.el.waits.push(p);
     this.el.tails.push("");
   }
