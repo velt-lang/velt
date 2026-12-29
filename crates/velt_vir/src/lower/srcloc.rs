@@ -79,10 +79,14 @@ fn line_starts_of(text: &str) -> Vec<u32> {
 
 /// `path` with forward slashes.
 fn slashed(path: &std::path::Path) -> String {
-    let path = path.to_string_lossy();
+    forward(path.to_string_lossy().into_owned())
+}
+
+/// `path`, a path's text, with forward slashes.
+fn forward(path: String) -> String {
     match path.contains('\\') {
         true => path.replace('\\', "/"),
-        false => path.into_owned(),
+        false => path,
     }
 }
 
@@ -110,12 +114,13 @@ impl LocMap {
         let root_text = root_text.filter(|r| !r.ends_with(':'));
         let root_text = root_text.map(|r| format!("{r}{}", std::path::MAIN_SEPARATOR));
         for (_, f) in sm.files() {
-            let path = slashed(&f.path);
+            let path = forward(velt_common::shown::shown(&f.path).to_string());
             let below = root_text.as_deref().zip(f.path.to_str());
             let in_std = below
                 .and_then(|(r, file)| file.strip_prefix(r))
                 .filter(|rel| !rel.starts_with(['/', '\\', '.']))
-                .map(|rel| format!("std/{}", slashed(rel.as_ref())))
+                // (With forward slashes it is as long.)
+                .map(|rel| ["std/", &path[path.len() - rel.len()..]].concat())
                 .or_else(|| {
                     let rel = f.path.strip_prefix(std_root?).ok()?;
                     Some(format!("std/{}", slashed(rel)))

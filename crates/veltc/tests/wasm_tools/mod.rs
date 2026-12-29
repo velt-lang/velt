@@ -2,7 +2,7 @@
 //! tests/workers.rs): the tools, the runtime library, and paths node takes.
 
 #[path = "../missing_tool/mod.rs"]
-mod missing_tool;
+pub mod missing_tool;
 
 use std::path::{Path, PathBuf};
 
