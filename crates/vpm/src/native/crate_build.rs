@@ -131,6 +131,9 @@ pub(super) fn build_library(
     copy(found(shared_ext)?, &files.shared)?;
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
+        if crate_tools::with_zig(req.target) {
+            crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
+        }
     }
     if let Some(import) = &files.import_lib {
         import_library(

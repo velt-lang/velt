@@ -1145,7 +1145,15 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/vpm/src/native/crate_build.rs`): the shared library records that name (soname,
   install name), and on Windows the import library is written again from the DLL's exports
   (`DATA` for a variable) with `zig dlltool`, since the one cargo wrote names cargo's DLL. The
-  key adds cargo's and rustc's versions to every file under `native/`; a crate built from a path
+  key adds cargo's and rustc's versions to every file under `native/`. For Linux, from Linux or
+  macOS, cargo links with the pinned zig for glibc 2.17, and build scripts compile their C and
+  C++ with it (`crates/vpm/src/native/crate_tools.rs`), so the library runs where one of C
+  `sources` does and the other architecture builds too (its Rust standard library is a
+  `rustup target add` away); zig's C++ library goes into the static library of a crate that has C++. macOS and Windows
+  build on a machine of their own. No path of the machine is in the files: rustc and the C
+  compiler write `native/…`, `/cargo/…` and `/rustc/<hash>/…` instead, with the author's own
+  `RUSTFLAGS` kept, and a shared library has no debug information. A path a crate asks for itself
+  (`env!("CARGO_MANIFEST_DIR")`) stays. A crate built from a path
   outside `native/` is refused, as a C include is. A release build links the crate's static
   library, which carries Rust's standard library, beside `velt_support` (whose
   `compiler_builtins` the crate's archive has too; the linker takes each symbol once). Building
@@ -1160,8 +1168,22 @@ Every library is a logical name in `native.c`, with one source per target:
   constants and structs included, and a mismatch names that file. The header is the author's,
   never shipped: those who install the package compare the record (`c-headers.json`), as for any
   header a registry archive doesn't carry. A crate may still list its own `headers` (a
-  hand-written one, or cbindgen with its own configuration). Not yet: other targets than the
-  host's need the user's cargo set up for them (zig as cargo's linker is to come).
+  hand-written one, or cbindgen with its own configuration).
+- **Libraries of one package** may call each other: `native.c` with `canvas: { crate: "native/canvas" }`
+  and `draw: { sources: ["native/draw.c"], headers: [...] }`, whose C calls the crate's functions by
+  name. Nothing says so in the manifest (`crates/vpm/src/native/together.rs`). The C files are
+  compiled and the crates built; what a library's objects leave undefined and another library of the
+  package exports is taken from that one, and each is linked after those it calls. So a
+  shared library names them, and finds them beside it (`$ORIGIN`, `@loader_path`; Windows: through
+  their import libraries, with every DLL beside the program). A link or `velt dev` reads those names, from a
+  bundle built here or a published one, and takes what the program's libraries call as well, though
+  no declaration names it: static libraries each before the ones it calls, `velt dev` in the other
+  order. A library of another package is never taken: the symbol stays undefined. Errors, each naming the libraries and a function: two that need each other,
+  a crate that calls the package's C (crates are built first), a function that two libraries
+  define and a third calls.
+- **System libraries of a crate** (`#[link]`, a build script's `rustc-link-lib`: `X11`,
+  `framework:Metal`) need no `links`: rustc links its shared library with them, which names them, and a release,
+  which has the static one, reads them there.
 - **Completing calls from Rust: `velt_native`** (`sdk/rust/velt_native`, a crate outside the
   compiler's workspace, not published): velt.h in Rust. `Completion<R>` is
   `#[repr(transparent)]` over the `VeltCompletion *`, so a crate's `extern "C" fn
@@ -1367,8 +1389,8 @@ must not depend on code elsewhere.
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.
 - **Rust crates through `declare c`** (#2187 step 7; `crate` libraries, their generated
-  headers, `velt_native` and the worked example are above): cross targets with zig as cargo's
-  linker. Called like any C
+  headers, `velt_native` and the worked example are above): macOS and Windows from another system,
+  and Linux from Windows. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

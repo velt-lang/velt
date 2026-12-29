@@ -311,6 +311,11 @@ impl Tool<'_> {
     /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
     /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
     pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
+        self.output(dir, args).map(drop)
+    }
+
+    /// What [`Tool::run`] prints on stderr when it succeeds.
+    pub(super) fn output(&self, dir: &Path, args: &[String]) -> Result<String, String> {
         // `CPATH` and `C_INCLUDE_PATH` would add this machine's directories to every include.
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
@@ -324,10 +329,10 @@ impl Tool<'_> {
             .env("SOURCE_DATE_EPOCH", "0")
             .output()
             .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
-        if out.status.success() {
-            return Ok(());
-        }
         let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() {
+            return Ok(stderr.into_owned());
+        }
         Err(format!(
             "`zig {}` failed:\n{}",
             args.first().map(String::as_str).unwrap_or(""),

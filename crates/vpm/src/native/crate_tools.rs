@@ -110,7 +110,7 @@ pub(super) fn configure(
             cargo.args(["--config", &format!("target.{target}.rustflags={flags}")]);
         }
     }
-    if cfg!(unix) && target.contains("linux") {
+    if with_zig(target) {
         let linker = script(scripts, "zig-cc", &compiler(zig, "cc", target, remap)?)?;
         let cxx = script(scripts, "zig-c++", &compiler(zig, "c++", target, remap)?)?;
         let ar = format!("#!/bin/sh\nexec {} ar \"$@\"\n", quoted(&zig.zig_path())?);
@@ -138,6 +138,11 @@ pub(super) fn configure(
         }
     }
     Ok(())
+}
+
+/// Whether zig links the crates for `target`.
+pub(super) fn with_zig(target: &str) -> bool {
+    cfg!(unix) && target.contains("linux")
 }
 
 /// How cargo is told rustc's flags: it takes those of one place only.
@@ -228,7 +233,9 @@ fn compiler(zig: &Tool, cc: &str, target: &str, remap: &Remap) -> Result<String,
     }
     let host = target.starts_with(std::env::consts::ARCH) && cfg!(target_os = "linux");
     let dirs = library_dirs().into_iter().filter(|d| host && d.is_dir());
-    let last: String = dirs.map(|d| format!(" -L{}", d.display())).collect();
+    let last: String = dirs
+        .map(|d| format!(" {}", quote(&format!("-L{}", d.display()))))
+        .collect();
     Ok(format!(
         r#"#!/bin/sh
 left=$#
@@ -250,13 +257,112 @@ esac
     ))
 }
 
-/// Where Linux distributions keep this machine's 64-bit libraries to link with (velt_link
+/// Add C++'s library to the static library `archive` of a crate, when the crate has C++ code (a build
+/// script's): zig links its own into the shared library, and a program that links the static
+/// one has no C++ compiler that would bring it. Two crates' copies are the same, so a program
+/// takes one.
+pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<(), String> {
+    if !calls_cxx(archive)? {
+        return Ok(());
+    }
+    let words = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+    let dir = &dir.join("cxx");
+    let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    std::fs::write(dir.join("empty.cc"), "int velt_empty;\n").map_err(failed)?;
+    // The way to be told where zig has them, which it built for the shared library's link.
+    let mut link = words(&[
+        "build-lib",
+        "-dynamic",
+        "-fPIC",
+        "-fstrip",
+        "-O",
+        "ReleaseFast",
+    ]);
+    link.extend(words(&[
+        "-lc++",
+        "empty.cc",
+        "-femit-bin=empty.so",
+        "--verbose-link",
+    ]));
+    link.extend(["-target".to_string(), zig.target_name().to_string()]);
+    let said = zig.output(dir, &link)?;
+    let [_, (_, cache)] = zig.caches();
+    let cache = cache.to_string_lossy();
+    let mut add = words(&["ar", "qsD"]);
+    add.push(plain(&absolute(archive)).to_string_lossy().into_owned());
+    for file in ["libc++.a", "libc++abi.a"] {
+        let end = said.find(&format!("/{file}")).map(|at| at + 1 + file.len());
+        let path = end.and_then(|end| Some(&said[said[..end].rfind(&*cache)?..end]));
+        let path = Path::new(path.ok_or("zig named no C++ library in its link")?);
+        // zig's archive has its members by their paths on this machine.
+        let library = file.trim_end_matches(".a");
+        let mut number = 0;
+        members(path, |bytes| {
+            let object = format!("{library}-{number}.o");
+            number += 1;
+            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
+            add.push(object);
+            Ok(true)
+        })?;
+    }
+    zig.run(dir, &add)?;
+    std::fs::remove_dir_all(dir).map_err(failed)
+}
+
+/// `each` of the files in `archive`, while it returns true.
+fn members(
+    archive: &Path,
+    mut each: impl FnMut(&[u8]) -> Result<bool, String>,
+) -> Result<(), String> {
+    let failed = |e: String| format!("cannot read `{}`: {e}", archive.display());
+    let data = std::fs::read(archive).map_err(|e| failed(e.to_string()))?;
+    let file = object::read::archive::ArchiveFile::parse(&*data);
+    for member in file.map_err(|e| failed(e.to_string()))?.members() {
+        let bytes = member.and_then(|m| m.data(&*data));
+        if !each(bytes.map_err(|e| failed(e.to_string()))?)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Whether an object of `archive` needs C++'s library: its exceptions, `new` or something of `std`.
+fn calls_cxx(archive: &Path) -> Result<bool, String> {
+    use object::{Object, ObjectSymbol};
+    const STARTS: [&str; 7] = [
+        "_ZSt",
+        "_ZNSt",
+        "_ZNKSt",
+        "_ZTVSt",
+        "_ZTISt",
+        "_ZTVN10__cxxabi",
+        "_Zn",
+    ];
+    let of_cxx =
+        |name: &str| name == "__gxx_personality_v0" || STARTS.iter().any(|s| name.starts_with(s));
+    let mut found = false;
+    members(archive, |bytes| {
+        // Rust's own metadata is a member too.
+        if let Ok(object) = object::File::parse(bytes) {
+            let mut undefined = object.symbols().filter(|s| s.is_undefined());
+            found = undefined.any(|s| s.name().is_ok_and(of_cxx));
+        }
+        Ok(!found)
+    })?;
+    Ok(found)
+}
+
+/// Where this machine's linker finds libraries: `$LIBRARY_PATH`, then where Linux distributions keep
+/// the 64-bit ones (velt_link
 /// `host_libs.rs`, which this crate doesn't depend on, has them for a program's link).
 fn library_dirs() -> Vec<PathBuf> {
     let multiarch = format!("/usr/lib/{}-linux-gnu", std::env::consts::ARCH);
     let others = ["/usr/lib64", "/usr/lib", "/usr/local/lib"];
     let all = [multiarch].into_iter().chain(others.map(String::from));
-    all.map(PathBuf::from).collect()
+    let named = std::env::var_os("LIBRARY_PATH").unwrap_or_default();
+    let named = std::env::split_paths(&named).filter(|d| d.is_absolute());
+    named.chain(all.map(PathBuf::from)).collect()
 }
 
 /// `path` as a word of the shell's.
