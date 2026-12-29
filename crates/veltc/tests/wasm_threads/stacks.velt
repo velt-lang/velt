@@ -1,0 +1,70 @@
+import { currentWorker } from "velt/task";
+
+// Calls until the stack of a worker is out, with a frame of about a kilobyte each. Below every
+// worker's stack lie blocks of the heap, which must stay as they are: the program ends.
+
+declare host("page") function asked(): f64;
+
+struct Row {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+  e: f64;
+  f: f64;
+  g: f64;
+  h: f64;
+}
+
+struct Page {
+  a: Row;
+  b: Row;
+  c: Row;
+  d: Row;
+  e: Row;
+  f: Row;
+  g: Row;
+  h: Row;
+}
+
+function row(x: f64): Row {
+  return { a: x, b: x, c: x, d: x, e: x, f: x, g: x, h: x };
+}
+
+function page(x: f64): Page {
+  return { a: row(x), b: row(x), c: row(x), d: row(x), e: row(x), f: row(x), g: row(x), h: row(x) };
+}
+
+function down(n: i64, w: Page): Page {
+  if (n === 0) {
+    return w;
+  }
+  const r = down(n - 1, page(w.a.b + 1.0));
+  return { a: r.b, b: r.a, c: w.c, d: r.e, e: w.d, f: r.g, g: w.f, h: r.h };
+}
+
+async function run(n: i64): Promise<bool> {
+  return down(n, page(1.0)).a.a > 0.0;
+}
+
+/** A walk of std's as deep: it comes to its end, or stops with the one error for that. */
+async function writes(): Promise<string> {
+  let deep: any = { end: true };
+  for (let i = 0; i < 3000; i++) {
+    deep = { next: deep };
+  }
+  try {
+    const text = JSON.stringify(deep, (k: string, v: any): any => v);
+    return text.length > 3000 ? "written" : "short";
+  } catch (e) {
+    const out = e instanceof RangeError && e.message.startsWith("Maximum call stack size exceeded");
+    return out ? "written" : `failed: ${e}`;
+  }
+}
+
+async function main() {
+  const worker = asked() as i64;
+  console.log(await spawn(run(100), { worker }), await spawn(writes(), { worker }));
+  await sleep(20);
+  console.log(await spawn(run(1000000), { worker }));
+}
