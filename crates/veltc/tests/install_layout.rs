@@ -7,6 +7,7 @@ use std::process::Output;
 
 mod installed;
 mod no_window;
+mod rc_stats;
 mod test_dir;
 
 use installed::*;
@@ -84,6 +85,14 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
     assert!(hooks.join("lang_hooks_number_digits.o").is_file(), "{said}");
     assert!(hooks.join("lang_hooks_number_digits.manifest").is_file());
 
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        compact_executor(&prefix, &work, &home);
+    }
+
     std::fs::write(
         work.join("a.velt"),
         "function main() {\n  console.log((1234.5678).toPrecision(6));\n}\n",
@@ -150,6 +159,44 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
     for env in [&off[..], &[]] {
         let (from, err) = run(env);
         assert_eq!(from, "none", "{err}");
+    }
+}
+
+/// A normal golden run can build its own objects, which never include the smaller
+/// executor. Exercise the installed one here, including its checking allocator.
+fn compact_executor(prefix: &Path, work: &Path, home: &Path) {
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    for name in ["promise_combinators_order", "spawn_join_parked_chain"] {
+        let file = format!("{name}.velt");
+        std::fs::copy(goldens.join(&file), work.join(&file)).unwrap();
+        let o = velt_with(
+            prefix,
+            work,
+            home,
+            &["run", &file],
+            &[
+                ("VELT_BUILD_CACHE", "off"),
+                ("VELT_DEBUG_ALLOC", "1"),
+                ("VELT_RC_STATS", "1"),
+            ],
+        );
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{name}: {err}");
+        assert!(
+            err.contains("program_thread: object found (shipped)"),
+            "{name}: {err}"
+        );
+        assert!(err.contains("executor object: compact"), "{name}: {err}");
+        assert!(!err.contains("velt debug-alloc:"), "{name}: {err}");
+        if cfg!(debug_assertions) {
+            let counts = rc_stats::last_report(&err).and_then(rc_stats::balance);
+            assert!(
+                counts.is_some_and(|(a, f)| a == f && a > 0),
+                "{name}: {err}"
+            );
+        }
+        let expected = std::fs::read(goldens.join(format!("{name}.out"))).unwrap();
+        assert_eq!(o.stdout, expected, "{name}: {err}");
     }
 }
 

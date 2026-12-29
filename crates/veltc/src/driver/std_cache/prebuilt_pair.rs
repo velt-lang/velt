@@ -66,12 +66,23 @@ pub(super) fn compile(
     if compact {
         let alternative = super::compact::compile(plain, opts, &full)?;
         let pair = join(&full, &alternative);
-        // Bound the extra download, including the export index and both headers.
-        if pair.len() - full.len() <= 900_000 {
-            full = pair;
+        // Include the export index and both headers. The checking allocator of a debug
+        // compiler changes these sizes and never goes into a release package.
+        if !crate::driver::debug_runtime() {
+            check_download_size(pair.len() - full.len())?;
         }
+        full = pair;
     }
     Ok(join(&full, &catching?))
+}
+
+fn check_download_size(extra: usize) -> Result<(), String> {
+    if extra > 900_000 {
+        return Err(format!(
+            "the compact executor adds {extra} bytes to the Linux x64 package (limit 900000)"
+        ));
+    }
+    Ok(())
 }
 
 /// Place `objects` (pinned when found) in `place` for the link, as `hook<n>`: of one that comes in
@@ -219,6 +230,13 @@ fn leads_to(t: &Terminator) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oversize_executor_fails_packaging() {
+        check_download_size(900_000).unwrap();
+        let error = check_download_size(900_001).unwrap_err();
+        assert!(error.contains("900001") && error.contains("900000"));
+    }
 
     #[test]
     fn only_a_plain_link_can_defer_an_alternative() {
