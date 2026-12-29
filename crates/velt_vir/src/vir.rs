@@ -498,6 +498,17 @@ pub struct StaticData {
     pub place: Option<SrcLoc>,
 }
 
+impl StaticData {
+    /// Is it the program's list of types that hold tracked objects, which `main` gives the cycle collector (a
+    /// count, then pairs that begin with a type's glue)? Any other static of glue whose address means
+    /// nothing says something of the code that names it.
+    pub fn is_glue_list(&self) -> bool {
+        const FIRST: u32 = 8;
+        let first = self.relocs.iter().min_by_key(|(at, _)| *at);
+        self.address_free && matches!(first, Some((FIRST, Const::Func(_))))
+    }
+}
+
 /// The words of the string object of `text`, a [`StaticData::position`]: the address of its bytes
 /// goes into the first.
 pub fn position_words(text: &str) -> [u8; 24] {
