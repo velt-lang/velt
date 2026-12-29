@@ -284,6 +284,14 @@ fn an_error_about_a_written_type_is_told_by_the_first_round() {
         ),
         ("const q = 1;\nconsole.log(q());", "is not callable"),
         (
+            "type P = { a: string; b?: Opts };\nconst p: P = { a: \"x\" };\nconst s: string = p.b;",
+            "mismatched types",
+        ),
+        (
+            "type Maybe<T> = T | undefined;\nfunction one(): Maybe<string> {\n  return \"x\";\n}\nconst s: string = one();",
+            "mismatched types",
+        ),
+        (
             "class C implements Opts {\n  name = \"x\";\n}\nconsole.log(new C().name);",
             "must have a field `mode",
         ),
@@ -313,6 +321,33 @@ fn an_error_about_a_written_type_that_a_later_round_takes_away_is_not_told() {
         std::fs::write(dir.path().join("main.velt"), program).unwrap();
         let (_, reports) = check(dir.path(), "main.velt");
         assert!(!reports.contains("error: "), "{program}{reports}");
+    }
+}
+
+/// Valid programs with a value whose type is written, but says something else in a round that keeps the
+/// literal types: a class's field with a value for a type, and what `typeof` says of a constant.
+#[test]
+fn an_error_about_a_type_that_another_round_narrows_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = "type D = \"l\" | \"r\";\nfunction dir(d: D): string {\n  return d;\n}\n\
+                 class A {\n  kind = \"l\" as const;\n  k = 1 as const;\n}\nconst K = \"l\" as const;\n";
+    for program in [
+        "const a: A = new A();\nconsole.log(dir(a.kind));",
+        "function mk(): A {\n  return new A();\n}\nconsole.log(dir(mk().kind));",
+        "function go(a: A): string {\n  const k = a.kind;\n  return dir(k);\n}\nconsole.log(go(new A()));",
+        "class B extends A {\n  n = 1;\n}\nfunction go(b: B): string {\n  return dir(b.kind);\n}\nconsole.log(go(new B()));",
+        "class O {\n  b = new A();\n}\nfunction go(o: O): string {\n  return dir(o.b.kind);\n}\nconsole.log(go(new O()));",
+        "function n(d: 1 | 2): number {\n  return d;\n}\nfunction go(a: A): number {\n  return n(a.k);\n}\nconsole.log(go(new A()));",
+        "interface P {\n  k: typeof K;\n}\nfunction go(p: P): string {\n  return dir(p.k);\n}\nconst q: typeof K = K;\nconsole.log(go({ k: K }), dir(q));",
+        "type Q = typeof K;\nconst q: Q = K;\nconsole.log(dir(q));",
+        "type Q<T> = { v: T; k: typeof K };\nfunction go(p: Q<number>): string {\n  return dir(p.k);\n}\nconsole.log(go({ v: 1, k: K }));",
+        "function give(): \"l\" {\n  return K;\n}\ntype R = ReturnType<typeof give>;\nconst r: R = give();\nconsole.log(dir(r));",
+        "const a = new A();\nconst k: A[\"kind\"] = a.kind;\nconsole.log(dir(k));",
+        "const o = { k: K };\nconst p: typeof o = o;\nconsole.log(dir(p.k));",
+    ] {
+        std::fs::write(dir.path().join("main.velt"), format!("{kinds}{program}\n")).unwrap();
+        let (_, reports) = check(dir.path(), "main.velt");
+        assert!(!reports.contains("error: "), "{program}\n{reports}");
     }
 }
 

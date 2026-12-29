@@ -640,7 +640,7 @@ pub(crate) struct Ctx<'m> {
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
     /// The errors that no round takes away.
-    pub settled_errors: crate::settled_errors::Settled,
+    pub settled_errors: crate::settled_errors::Settled<'m>,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).

@@ -24,13 +24,15 @@ use crate::object_copies::left_out;
 /// The settled errors reported so far, each by where it is and what it says: a check that is rolled
 /// back drops its reports, not these, and may report another error at the place.
 #[derive(Clone, Default)]
-pub(crate) struct Settled {
+pub(crate) struct Settled<'m> {
     always: FxHashSet<Key>,
     /// Those that are settled unless something else in the program may take them away.
     unless: FxHashMap<Key, Unless>,
     /// The errors there were once the bodies were checked, before any generated code was read
     /// (`crate::rounds` `errors::refused`).
     pub(crate) of_bodies: Vec<crate::rounds::Error>,
+    /// Where the program wrote types (`crate::closed_types`).
+    pub(crate) types: crate::closed_types::WrittenAt<'m>,
 }
 
 type Key = (Span, String, Option<String>);

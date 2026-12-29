@@ -59,6 +59,7 @@ mod call_sigs;
 mod callables;
 mod check_work;
 mod class_views;
+mod closed_types;
 mod closure_names;
 pub mod closure_sites;
 pub mod closure_uses;

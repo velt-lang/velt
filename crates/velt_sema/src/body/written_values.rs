@@ -9,53 +9,77 @@ use crate::defs::DefInfo;
 use crate::hir::{self, AdtKind, Callee, DefId, ExprKind as H, LitValue, TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// Is the type of `e` the one written where it was declared, the same in every round
+    /// (`crate::closed_types`)? At most a type guard gives it another (`body/asked_guards.rs`).
+    pub(crate) fn of_written_type(&mut self, e: &hir::Expr) -> bool {
+        let mut at = vec![];
+        self.written_at(e, &mut at) && at.into_iter().all(|at| self.cx.is_closed_at(at))
+    }
+
     /// Is the type of `e` the one written where it was declared: the result type of a function
-    /// that isn't generic, a variable's or a parameter's, a field's of such a value? At most a type
-    /// guard gives it another (`body/asked_guards.rs`).
-    pub(crate) fn of_written_type(&self, e: &hir::Expr) -> bool {
+    /// that isn't generic, a variable's or a parameter's, a field's of such a value? Then `at` gets
+    /// where those are that it follows from.
+    fn written_at(&self, e: &hir::Expr, at: &mut Vec<Span>) -> bool {
+        let mut found = |t: Option<Span>| {
+            at.extend(t);
+            t.is_some()
+        };
         match &e.kind {
-            H::Await(p) => self.of_written_type(p),
+            H::Await(p) => self.written_at(p, at),
             H::Call {
                 callee: Callee::Def(d, args),
                 ..
-            } => {
-                args.is_empty()
-                    && matches!(self.cx.info.get(d.0 as usize), Some(DefInfo::Fn(f))
-                        if f.ret_span.is_some() && f.generics.names.is_empty())
-            }
+            } => match self.cx.info.get(d.0 as usize) {
+                Some(DefInfo::Fn(f)) if args.is_empty() && f.generics.names.is_empty() => {
+                    found(f.ret_span)
+                }
+                _ => false,
+            },
             H::Call {
-                callee: Callee::Dyn {
-                    method_type_args, ..
-                },
+                callee:
+                    Callee::Dyn {
+                        slot,
+                        method_type_args,
+                    },
                 args,
             } => {
-                let of_plain = |r: &hir::Expr| matches!(self.cx.ty.kind(r.ty), TyKind::Dyn(_, a) if a.is_empty());
-                method_type_args.is_empty()
-                    && (args.first()).is_some_and(|r| of_plain(r) && self.of_written_type(r))
+                let Some(r) = args.first().filter(|_| method_type_args.is_empty()) else {
+                    return false;
+                };
+                let method = match self.cx.ty.kind(r.ty) {
+                    TyKind::Dyn(d, a) if a.is_empty() => self.cx.iface(*d),
+                    _ => None,
+                };
+                let method = method.and_then(|i| i.methods.get(*slot as usize));
+                found(method.and_then(|m| self.cx.written_range(m.span))) && self.written_at(r, at)
             }
             H::Local(l, _) => {
                 let local = &self.f.locals[l.0 as usize];
-                local.ty == e.ty
-                    && (self.cx.has_written_type(local.span) || self.f.written_consts.contains(l))
+                if local.ty != e.ty {
+                    return false;
+                }
+                if let Some(of) = self.f.written_consts.get(l) {
+                    at.extend(of);
+                    return true;
+                }
+                found(self.cx.written_range(local.span))
             }
             H::Global(d) => match self.cx.info.get(d.0 as usize) {
-                Some(DefInfo::Global(g)) if g.ty == e.ty => {
-                    g.src.ann.is_some()
-                        || !g.mutable
-                            && (g.init.as_ref())
-                                .is_some_and(|i| i.ty == g.ty && self.of_written_type(i))
-                }
+                Some(DefInfo::Global(g)) if g.ty == e.ty => match (g.src.ann, &g.init) {
+                    (Some(t), _) => found(Some(t.span)),
+                    (None, Some(i)) => !g.mutable && i.ty == g.ty && self.written_at(i, at),
+                    (None, None) => false,
+                },
                 _ => false,
             },
             H::Field { base, index, .. } => {
                 let TyKind::Adt(d, args) = self.cx.ty.kind(base.ty) else {
                     return false;
                 };
-                let field = |i: u32| self.cx.adt(*d)?.fields.get(i as usize);
-                args.is_empty()
-                    && field(*index)
-                        .is_some_and(|f| f.ty == e.ty && self.cx.has_written_type(f.span))
-                    && self.of_written_type(base)
+                let field = self.cx.adt(*d).and_then(|a| a.fields.get(*index as usize));
+                let field = field.filter(|f| args.is_empty() && f.ty == e.ty);
+                found(field.and_then(|f| self.cx.written_range(f.span)))
+                    && self.written_at(base, at)
             }
             _ => false,
         }
@@ -72,12 +96,12 @@ impl FnCx<'_, '_> {
         else {
             return;
         };
-        let l = *local;
+        let (l, mut at) = (*local, vec![]);
         if self.declared_local(name) == Some(l)
             && self.f.locals[l.0 as usize].ty == init.ty
-            && self.of_written_type(init)
+            && self.written_at(init, &mut at)
         {
-            self.f.written_consts.insert(l);
+            self.f.written_consts.insert(l, at);
         }
     }
 
@@ -122,8 +146,7 @@ impl FnCx<'_, '_> {
     ) {
         let t = self.cx.ty.intern(TyKind::Adt(def, vec![]));
         let named = self.cx.adt(def).is_some_and(|a| {
-            a.generics.names.is_empty()
-                && (a.kind != AdtKind::Anon || self.cx.alias_names.contains_key(&t))
+            a.generics.names.is_empty() && (a.kind != AdtKind::Anon || self.cx.is_closed_alias(t))
         });
         if !named || self.picked_member {
             return;
