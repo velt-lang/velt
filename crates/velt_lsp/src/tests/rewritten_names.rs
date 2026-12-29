@@ -5,6 +5,7 @@ use lsp_types::Url;
 use serde_json::{json, Value};
 
 use super::client::{at, pos_of, uri, Client};
+use super::navigation::hover_text;
 
 fn open(name: &str, src: &str) -> (Client, Url) {
     let mut client = Client::start();
@@ -78,6 +79,39 @@ fn a_parameter_that_is_assigned_is_one_name() {
     client.shutdown();
 }
 
+/// An overloaded function or method is offered and shown by its name, not by those the check gives its
+/// signatures.
+#[test]
+fn an_overloaded_function_is_shown_by_its_name() {
+    let src = "function size(of: string): number;
+function size(of: number[]): number;
+function size(of: string | number[]): number { return of.length; }
+class Ruler {
+  of(text: string): number;
+  of(list: number[]): number;
+  of(it: string | number[]): number { return size(\"a\") + it.length; }
+}
+function main() {
+  const ruler = new Ruler();
+  console.log(size(\"abc\"), ruler.of([1]));
+}
+";
+    let (mut client, doc) = open("overloaded.velt", src);
+    for (at_needle, name) in [("console", "size"), ("of([1])", "of")] {
+        let names = offered(&mut client, &doc, src, at_needle);
+        let of_it: Vec<_> = names.iter().filter(|n| n.starts_with(name)).collect();
+        assert_eq!(of_it, [name], "at `{at_needle}`");
+    }
+    for (needle, shown) in [
+        ("size(\"abc", "function size(of: string): f64"),
+        ("of([1])", "(method) Ruler.of(list: f64[]): f64"),
+    ] {
+        let hover = hover_text(&mut client, &doc, src, needle, 0);
+        assert_eq!(hover, shown);
+    }
+    client.shutdown();
+}
+
 /// A pattern at the top of a module: the check reads its parts from a constant of its own.
 #[test]
 fn a_pattern_at_the_top_of_a_module_gives_its_own_names() {
@@ -146,7 +180,7 @@ fn words(src: &str, name: &str) -> Vec<(u32, u32)> {
 /// stands its references are all the places it stands, and a rename changes these.
 #[test]
 fn a_name_is_one_wherever_it_stands() {
-    let programs: [(&str, &[&str]); 10] = [
+    let programs: [(&str, &[&str]); 11] = [
         (
             "type Tree = { kids: Tree[]; size: number };
 function total(tree: Tree): number { let sum = tree.size; for (const kid of tree.kids) { sum += total(kid); } return sum; }
@@ -219,6 +253,14 @@ function main() { console.log(grow(1)); }
 function main() { console.log(same(1), same(\"b\")); }
 ",
             &["same", "item"],
+        ),
+        (
+            "function size(of: string): number;
+function size(of: number[], twice: boolean): number;
+function size(of: string | number[], twice: boolean = false): number { return twice ? of.length * 2 : of.length; }
+function main() { const measure = size; console.log(size(\"abc\"), size([1, 2], true), measure(\"a\")); }
+",
+            &["size", "measure"],
         ),
     ];
     let mut wrong = String::new();

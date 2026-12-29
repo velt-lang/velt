@@ -162,3 +162,102 @@ fn memory_size_is_the_instruction_on_wasm_only() {
         "{err:#}"
     );
 }
+
+/// Each instruction of a program of several threads is LLVM's intrinsic for it, its arguments in
+/// place, and the module it is in names LLVM's own triple.
+#[test]
+fn the_instructions_of_threads_are_the_intrinsics() {
+    use velt_vir::wasm::WasmCall;
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let mut b = fb.block();
+    for (call, args) in [
+        (WasmCall::MemoryGrow, vec![int(3, U32)]),
+        (
+            WasmCall::AtomicWait32,
+            vec![int(64, U32), int(5, U32), int(-1, I64)],
+        ),
+        (WasmCall::AtomicNotify, vec![int(64, U32), int(1, U32)]),
+    ] {
+        let (params, ret) = call.signature();
+        let out = fb.local(ret);
+        let ext = pb.ext(call.symbol(), params, ret, false);
+        b = fb.call(b, Callee::Extern(ext), args, Some(out));
+    }
+    fb.ret(b, int(0, I32));
+    pb.add(fb.finish());
+    let ir = emit_ir(&pb.finish(), "wasm32-unknown-unknown-threads").unwrap();
+    for want in [
+        "call i32 @\"velt.memory.grow\"(i32 3)",
+        "call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %pages)",
+        "@llvm.wasm.memory.atomic.wait32(ptr ",
+        ", i32 5, i64 -1)",
+        "@llvm.wasm.memory.atomic.notify(ptr ",
+        "target triple = \"wasm32-unknown-unknown\"",
+    ] {
+        assert!(ir.contains(want), "{want}:\n{ir}");
+    }
+}
+
+/// In a program of several threads each atomic operation that can bring an address from another
+/// thread is followed by a look at the memory's size, and each growth tells the others the size
+/// (docs/internals/design/wasm-threads.md "Growth"). A program of one thread has neither.
+#[test]
+fn a_thread_looks_at_the_memorys_size_after_it_may_have_got_an_address() {
+    use velt_vir::atomic::{AtomicCall, Order, Rmw};
+    use velt_vir::wasm::WasmCall;
+    let rmw = |op, order| AtomicCall::Rmw {
+        op,
+        bits: 64,
+        order,
+    };
+    let looks = |calls: &[AtomicCall], target: &str| {
+        let mut pb = ProgramBuilder::new();
+        let mut fb = FuncBuilder::export("velt_main", &[], I32);
+        let mut b = fb.block();
+        for call in calls {
+            let (params, ret) = call.signature();
+            let ext = pb.ext(&call.symbol(), &params, ret, false);
+            let args = params.iter().map(|&ty| match ty {
+                Ptr => int(64, Ptr),
+                ty => int(1, ty),
+            });
+            let out = (ret != Unit).then(|| fb.local(ret));
+            b = fb.call(b, Callee::Extern(ext), args.collect(), out);
+        }
+        let (params, ret) = WasmCall::MemoryGrow.signature();
+        let ext = pb.ext(WasmCall::MemoryGrow.symbol(), params, ret, false);
+        let at = fb.local(ret);
+        b = fb.call(b, Callee::Extern(ext), vec![int(3, U32)], Some(at));
+        fb.ret(b, int(0, I32));
+        pb.add(fb.finish());
+        let ir = emit_ir(&pb.finish(), target).unwrap();
+        let count = |text: &str| ir.lines().filter(|l| l.trim_start().contains(text)).count();
+        (
+            count("call void @\"velt.memory.look\"()"),
+            count("call i32 @\"velt.memory.grow\"(i32 3)"),
+        )
+    };
+    let load = |order| AtomicCall::Load { bits: 64, order };
+    let receiving = [
+        load(Order::Relaxed),
+        load(Order::Acquire),
+        rmw(Rmw::Xchg, Order::Relaxed),
+        rmw(Rmw::Sub, Order::AcqRel),
+        // The old word may be an address with a tag, whatever the order.
+        rmw(Rmw::Add, Order::Relaxed),
+        rmw(Rmw::Or, Order::Release),
+        AtomicCall::Fence(Order::Acquire),
+    ];
+    let others = [
+        AtomicCall::Fence(Order::Release),
+        AtomicCall::Store {
+            bits: 64,
+            order: Order::Release,
+        },
+    ];
+    let threads = "wasm32-unknown-unknown-threads";
+    assert_eq!(looks(&receiving, threads), (receiving.len(), 1));
+    assert_eq!(looks(&others, threads), (0, 1));
+    assert_eq!(looks(&receiving, "wasm32-unknown-unknown"), (0, 0));
+}

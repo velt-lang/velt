@@ -99,16 +99,19 @@ pub(super) fn read_pair(
     if end > file_size {
         return None;
     }
-    // Each part read into its own buffer, the checksum over both: one buffer split after the read
-    // copied the second part (a std check by units serves a thousand files' sources so).
-    let mut head = vec![0u8; first as usize];
-    let mut rest = vec![0u8; second as usize];
+    // The two parts touch. Ask the file system once, without reading the unused
+    // part of this entry or any of the next one.
+    let len = usize::try_from(end - at).ok()?;
+    let mut head = vec![0u8; len];
     super::index::read_at(file, &mut head, at).ok()?;
-    super::index::read_at(file, &mut rest, at + u64::from(first)).ok()?;
-    let mut sum = crc32fast::Hasher::new();
-    sum.update(&head);
-    sum.update(&rest);
-    (sum.finalize() == crc).then_some((head, rest))
+    if crc32fast::hash(&head) != crc {
+        return None;
+    }
+    let rest = head.split_off(first as usize);
+    // A source followed by its parse stays in the source map long after the parse
+    // has been decoded. Don't keep the space of the parse with it.
+    head.shrink_to_fit();
+    Some((head, rest))
 }
 
 #[cfg(test)]
@@ -120,6 +123,23 @@ mod tests {
 
     use super::super::tests::{std_root, write_back, A, B};
     use crate::{load_program, LoadOptions, Loaded, StdAstCache};
+
+    #[test]
+    fn both_parts_of_a_snapshot_entry_take_one_read() {
+        use super::super::index::READS;
+        use std::io::Write;
+
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"__abcde_").unwrap();
+        let pair = (2, 2, 3, crc32fast::hash(b"abcde"));
+        READS.with(|n| n.set(0));
+        let (left, right) = super::read_pair(&file, 8, pair).unwrap();
+        assert_eq!(left, b"ab");
+        assert_eq!(right, b"cde");
+        assert!(super::read_pair(&file, 6, pair).is_none());
+        assert_eq!(READS.with(|n| n.get()), 1);
+        assert!(super::read_pair(&file, 8, (2, 2, 3, pair.3 ^ 1)).is_none());
+    }
 
     /// A load of an empty program over std root `std` with its snapshot kept open.
     fn load_open(std: &Path, cache: &Cache) -> Loaded {

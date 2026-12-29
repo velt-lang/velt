@@ -372,6 +372,13 @@ function twice(n: number): number { return n * 2; }
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
             closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
@@ -379,6 +386,7 @@ function twice(n: number): number { return n * 2; }
         let flags = super::Report {
             verbose: true,
             details: false,
+            hands: false,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(

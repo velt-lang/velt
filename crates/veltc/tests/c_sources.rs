@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod c_source_platforms;
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+mod c_sources_handed;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
@@ -205,6 +207,7 @@ fn a_version_built_ahead_loads_no_c_library() {
     let env = [
         ("VELT_HOME", home.to_str().unwrap()),
         ("VELT_DEV_AHEAD", "on"),
+        ("VELT_DEV_HANDS", "off"),
     ];
     let dev = reload_support::Dev::start_with_env(&app, &["-v"], &env);
     let ok = |r: Result<std::time::Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));

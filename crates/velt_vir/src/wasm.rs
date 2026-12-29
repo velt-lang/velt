@@ -14,16 +14,33 @@ use crate::vir::Ty;
 pub enum WasmCall {
     /// `() -> u32`: `memory.size` of memory 0, the linear memory's size in 64 KiB pages.
     MemorySize,
+    /// `(pages: u32) -> i32`: `memory.grow` of memory 0; its size before, -1 when it can't grow.
+    MemoryGrow,
+    /// `(address: u32, expected: u32, ns: i64) -> i32`: `memory.atomic.wait32`: sleeps while the
+    /// word holds `expected`, until a notify (0), at once when it holds another value (1), or
+    /// after `ns` nanoseconds (2; negative: no limit). Only in a program of several threads.
+    AtomicWait32,
+    /// `(address: u32, count: u32) -> i32`: `memory.atomic.notify`: wakes up to `count` threads
+    /// that wait on the word; how many it woke. Only in a program of several threads.
+    AtomicNotify,
 }
 
 impl WasmCall {
     /// Every call, for tests and tables.
-    pub const ALL: [WasmCall; 1] = [WasmCall::MemorySize];
+    pub const ALL: [WasmCall; 4] = [
+        WasmCall::MemorySize,
+        WasmCall::MemoryGrow,
+        WasmCall::AtomicWait32,
+        WasmCall::AtomicNotify,
+    ];
 
     /// The extern's symbol.
     pub fn symbol(self) -> &'static str {
         match self {
             WasmCall::MemorySize => "velt_wasm_memory_size",
+            WasmCall::MemoryGrow => "velt_wasm_memory_grow",
+            WasmCall::AtomicWait32 => "velt_wasm_atomic_wait32",
+            WasmCall::AtomicNotify => "velt_wasm_atomic_notify",
         }
     }
 
@@ -36,6 +53,9 @@ impl WasmCall {
     pub fn signature(self) -> (&'static [Ty], Ty) {
         match self {
             WasmCall::MemorySize => (&[], Ty::U32),
+            WasmCall::MemoryGrow => (&[Ty::U32], Ty::I32),
+            WasmCall::AtomicWait32 => (&[Ty::U32, Ty::U32, Ty::I64], Ty::I32),
+            WasmCall::AtomicNotify => (&[Ty::U32, Ty::U32], Ty::I32),
         }
     }
 }
@@ -49,7 +69,7 @@ mod tests {
         for c in WasmCall::ALL {
             assert_eq!(WasmCall::of_symbol(c.symbol()), Some(c));
         }
-        assert_eq!(WasmCall::of_symbol("velt_wasm_memory_grow"), None);
+        assert_eq!(WasmCall::of_symbol("velt_wasm_memory_copy"), None);
         assert_eq!(WasmCall::of_symbol("memory_size"), None);
     }
 
