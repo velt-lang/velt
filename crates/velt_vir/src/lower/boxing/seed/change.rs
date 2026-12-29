@@ -8,6 +8,41 @@ use velt_sema::hir::Def;
 use super::{record, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
+    /// Storage kept for earlier names, charged once against the old code
+    /// limit. Count table capacities, entries and their buffers. Allocator
+    /// bookkeeping and unoccupied slots in tree nodes are not included.
+    pub fn retired_bytes(&self) -> usize {
+        fn table<K, V>(map: &rustc_hash::FxHashMap<K, V>) -> usize {
+            map.capacity() * size_of::<(K, V)>()
+        }
+        let sets = [
+            &self.types,
+            &self.defs,
+            &self.unseeded_types,
+            &self.unseeded_defs,
+        ];
+        let mut bytes = self.known.capacity() * size_of::<String>()
+            + self.known.iter().map(String::capacity).sum::<usize>();
+        for set in sets.into_iter().flatten().chain([&self.keeping]) {
+            bytes +=
+                set.len() * size_of::<String>() + set.iter().map(String::capacity).sum::<usize>();
+        }
+        bytes += table(&self.shapes.0) + table(&self.shapes.1);
+        for (key, shapes) in &self.shapes.0 {
+            bytes += key.capacity() + shapes.capacity() * size_of::<Vec<(String, String)>>();
+            for shape in shapes {
+                bytes += shape.capacity() * size_of::<(String, String)>();
+                for (field, ty) in shape {
+                    bytes += field.capacity() + ty.capacity();
+                }
+            }
+        }
+        for (key, modes) in &self.shapes.1 {
+            bytes += key.len() + modes.len();
+        }
+        bytes
+    }
+
     /// Cover functions first demanded on this save too. A body-only edit
     /// normally keeps every mode, so leave the shared seed alone then.
     pub(in crate::lower) fn refresh_passing(&mut self, cx: &Cx<'_>, built: &[usize]) {
@@ -211,5 +246,25 @@ fn shown_name(name: &str) -> String {
         Some(("adt", n)) => format!("class {n}"),
         Some(("iface", n)) => format!("interface {n}"),
         _ => name.to_string(),
+    }
+}
+
+#[test]
+fn each_retired_name_is_charged_once() {
+    let mut retired = CountedSeed::default();
+    let next = CountedSeed::default();
+    let mut before = retired.retired_bytes();
+    for key in ["fn a", "fn b"] {
+        let mut running = CountedSeed::default();
+        running.known.insert(key.into());
+        running
+            .shapes
+            .0
+            .insert(key.into(), vec![vec![("x".into(), "number".into())]]);
+        assert_eq!(running.retired_change(&next, &mut retired), None);
+        assert!(retired.retired_bytes() > before);
+        before = retired.retired_bytes();
+        assert_eq!(running.retired_change(&next, &mut retired), None);
+        assert_eq!(retired.retired_bytes(), before);
     }
 }

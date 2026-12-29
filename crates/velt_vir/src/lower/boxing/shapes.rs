@@ -8,8 +8,8 @@
 //!
 //! Types are spelled as symbols spell them (`Cx::type_key`): a named type by its name, whose own
 //! entry is compared, and an object type or a union written out, which is another type once a
-//! member of it changes. A definition only one version has says nothing: no value of the other's
-//! is of it.
+//! member of it changes. A name missing from one version may still have been in an earlier
+//! one. The host compares a returning name with the record kept when it went away.
 
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};

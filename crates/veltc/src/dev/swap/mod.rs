@@ -575,6 +575,7 @@ fn attempt(
     if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
+    session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
