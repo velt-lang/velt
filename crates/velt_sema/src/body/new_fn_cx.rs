@@ -20,6 +20,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
+            held_body: Default::default(),
             moves: Default::default(),
             handed_over: Default::default(),
             fractions: Default::default(),
