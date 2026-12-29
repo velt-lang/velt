@@ -1,0 +1,7 @@
+export function writeTag(o: any, to: any): void {
+  o.kind = to;
+}
+
+export function writeAt(o: any, key: string, to: any): void {
+  o[key] = to;
+}

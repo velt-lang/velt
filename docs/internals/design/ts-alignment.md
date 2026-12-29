@@ -57,26 +57,22 @@ function area(s: Shape): f64 {
 
 The rules are in [the Reference](https://veltlang.com/docs/reference/types/#discriminated-unions).
 
-### Errors: typed `throw`, `try` and `catch`
+### Errors: `throw`, `try` and `catch`
 
-- In `catch (e)`, `e` is the exact union of the error types the `try` block can throw; narrow it
-  with `instanceof` or `switch`. Exhaustiveness of narrowing chains is checked.
-- A `throws` clause follows the return type and is optional: `function f(): T throws A | B`,
-  also on methods, constructors, arrows (`(x): R throws E => …`) and
-  `async function f(): Promise<T> throws E`. It is inferred when omitted; when written, the body
-  must not throw anything else. Function types are written `(x: T) => U throws E`; after a
-  `Promise` result, `throws` is the promise's rejection type, and promise values are
-  `Promise<T, E>`.
-- Higher-order functions propagate callback errors by being generic over them
-  (`map<U, E>(f: (x: T, i: i64) => U throws E): U[] throws E`), as the prelude's array, `Map`
-  and nullable callbacks and the std collections do. Interface and overridden methods share one
-  error type (the declaring method's clause, else the union of the implementations').
+- `catch (e)` gives an `Error`; its class is told by `instanceof`. `catch (e: unknown)` and
+  `catch (e: any)` give the thrown value itself, as in TypeScript.
+- `throw` takes an `Error`; in a `.ts` file, any value.
+- No type says what is thrown: function types, `Promise<T>` and iterators are TypeScript's. A
+  `throws` clause after a function's result (`function f(): T throws A | B`) is optional and checks
+  that function's own body.
 - Errors as values: union returns (`User | NotFound`) with narrowing, and `attempt(() => f())`,
-  which gives `T | E`.
-- Async matches JavaScript: awaiting a spawned task or `Promise.all` rethrows the error, typed;
-  `Promise.all` rejects with the first rejection as soon as it happens; a `spawn(...)` statement
-  reports its error as uncaught.
-- Panics (bounds, division by zero, `x!` of `null`) are separate from throws.
+  which gives `T | Error`.
+- Async matches JavaScript: awaiting a task or `Promise.all` rethrows the error; `Promise.all`
+  rejects with the first rejection as soon as it happens; a `spawn(...)` statement reports its
+  error as uncaught.
+- Panics (bounds, division by zero, `x!` of `null`) are separate from errors.
+
+How it works: [Errors](errors.md).
 
 The rules are in the Reference's [Errors](https://veltlang.com/docs/reference/errors/) and
 [Async](https://veltlang.com/docs/reference/async/) pages.

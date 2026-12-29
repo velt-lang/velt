@@ -1,0 +1,46 @@
+// What `JSON.stringify` writes of an object with keys its type lacks may throw, in an async program too.
+interface User {
+  id: number;
+  name: string;
+}
+interface Holder {
+  user: User;
+}
+const user = (u: User): string => JSON.stringify(u);
+const users = (list: User[]): string => JSON.stringify(list);
+const plain = (list: number[]): string => JSON.stringify(list);
+const holder = (h: Holder): string => JSON.stringify(h);
+async function load(kind: number): Promise<User> {
+  await Promise.resolve(0);
+  if (kind === 0) {
+    return { id: 0, name: "plain" };
+  }
+  const x: any = JSON.parse(`{"id":${kind},"name":"kept"}`);
+  if (kind === 1) {
+    x.more = { toJSON(): any { throw new RangeError("kept"); } };
+  } else if (kind === 2) {
+    x.more = { v: 1 };
+  } else {
+    x.more = JSON.parse("{}");
+    x.more.self = x.more;
+  }
+  return x as User;
+}
+function said(what: string, run: () => string) {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message.split("\n")[0]);
+  }
+  // (Nothing of the error is left for the next one.)
+  console.log(plain([1, 2]), user({ id: 9, name: "after" }));
+}
+async function main() {
+  for (let kind = 0; kind < 4; kind++) {
+    const u = await load(kind);
+    said(`${kind} alone`, () => user(u));
+    said(`${kind} list`, () => users([u]));
+    said(`${kind} field`, () => holder({ user: u }));
+  }
+}
+main();

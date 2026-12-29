@@ -82,7 +82,7 @@ async function serveWire(conn: TcpStream, closed: Channel<string>) {
 function acceptAll(
   listener: TcpListener,
   accepted: Channel<i64>,
-  serveOne: (conn: TcpStream) => Promise<void, unknown>,
+  serveOne: (conn: TcpStream) => Promise<void>,
 ) {
   spawn(async () => {
     while (true) {
@@ -416,7 +416,7 @@ async function resendConnection(c: TcpStream, n: i64, reused: bool, log: Channel
 }
 
 async function resendServer(l: TcpListener, connections: i64, reused: bool, log: Channel<string>) {
-  const tasks: Promise<void, IoError>[] = [];
+  const tasks: Promise<void>[] = [];
   for (let n = 1; n <= connections; n++) {
     const c = await l.accept();
     tasks.push(spawn(resendConnection(c, n, reused, log)));

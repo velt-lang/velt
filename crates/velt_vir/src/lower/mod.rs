@@ -48,6 +48,7 @@ mod any_glue;
 mod any_has;
 mod any_has_builtin;
 mod any_iface;
+mod any_iface_adapters;
 mod any_index_key;
 mod any_index_match;
 mod any_json_value;
@@ -145,7 +146,7 @@ mod callers_own;
 mod can_throw;
 pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::ignoring_errors_of;
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in};
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -345,6 +346,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+mod stored_forms;
 mod str_box;
 mod str_data;
 mod strbuf;
@@ -357,8 +359,10 @@ mod takes_out;
 mod tell;
 mod template;
 mod tested_element;
+mod text_errors;
 mod this_fn;
 mod thread_local;
+mod thrown_value;
 mod too_large;
 mod track_caller;
 mod tracked;
@@ -459,17 +463,16 @@ struct FnLower<'c, 'h> {
     info: Vec<LInfo>,
     scopes: Vec<Scope>,
     out_ptr: Option<Local>,
-    /// A `struct` result returned in a register (abi.rs `RegRet`): the slot `out_ptr` points
-    /// into, whose `V128` the `return` hands back.
+    /// A `struct` result in a register (abi.rs `RegRet`): the slot `out_ptr` points into.
     reg_slot: Option<Local>,
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
-    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
-    /// would be lost.
+    /// What its type says it throws where it doesn't (can_throw/): thrown after all, it's lost.
     never_throws: Option<TyId>,
-    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
-    /// place of its own.
+    /// Is it a closure that throws nothing, though its type says so (`Cx::quiet_closure`)?
+    quiet: bool,
+    /// `Cx::user_site` where its code starts: the code that asked for it first, no place of its own.
     asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
@@ -501,9 +504,10 @@ struct FnLower<'c, 'h> {
     scope_stores: Option<scope_stores::ScopeStores>,
     /// What names bound by reference refer to (lent_text.rs).
     refers: FxHashMap<hir::LocalId, lent_text::Refers>,
-    /// Function params of a `Work::Frozen` instance given closure literals: their code
-    /// (frozen.rs `KnownFn`).
+    /// Params of a `Work::Frozen` instance given closure literals: their code (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
+    /// The variables that hold a generator a call has just made, with its function.
+    made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
     /// The value just read is a variable's own, which lends it (checked_place.rs).
@@ -759,15 +763,13 @@ struct FnLower<'c, 'h> {
     carrying_exits: u32,
     /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
     leaving: drops::Leaving,
-    /// The held bases of the assignment target being formed, by the address of their HIR
-    /// expression (index_order.rs `target_base`).
+    /// The held bases of the assignment target being formed, by their HIR expression (index_order.rs).
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
     /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
     loop_conds: u32,
-    /// The object the target being formed again lies in, read before the right-hand side, by the
-    /// address of its HIR expression (assign_target.rs `place_after`).
+    /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
@@ -778,12 +780,10 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
-    /// The conversion being made takes a string as an object with its `length`
-    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.
     string_site: bool,
     string_fill: bool, // The object `any_object_fill` makes is of a string.
-    /// What a conversion may take of the innermost loop over a shared array (loop_element.rs).
-    element: Option<loop_element::Element>,
+    element: Option<loop_element::Element>, // Of the innermost loop over a shared array.
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).

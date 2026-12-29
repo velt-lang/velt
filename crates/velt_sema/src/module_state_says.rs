@@ -91,6 +91,16 @@ pub(crate) const OF_LOCKS: [&str; 7] = [
 /// type parameter.
 pub(crate) const OF_STD: u64 = 6;
 
+/// The functions C calls, on any thread: module state is refused in them as below a lock.
+pub(crate) fn called_by_c(cx: &Ctx) -> Vec<DefId> {
+    let mut out: Vec<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    out.extend(cx.c_thunks.iter().map(|t| t.0));
+    out.extend(cx.any_thread_callbacks.iter().map(|c| c.0));
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Everything below the callbacks of the program's locks and the functions C calls: the bodies `facts`
 /// lead to from them, by name or not.
 pub(super) fn below_locks(
@@ -100,9 +110,7 @@ pub(super) fn below_locks(
     callbacks: &[DefId],
 ) -> FxHashSet<DefId> {
     let mut todo: Vec<DefId> = callbacks.to_vec();
-    todo.extend(cx.c_exports.iter().map(|e| e.def));
-    todo.extend(cx.c_thunks.iter().map(|t| t.0));
-    todo.extend(cx.any_thread_callbacks.iter().map(|c| c.0));
+    todo.extend(called_by_c(cx));
     let mut below = FxHashSet::default();
     while let Some(d) = todo.pop() {
         if !below.insert(d) {

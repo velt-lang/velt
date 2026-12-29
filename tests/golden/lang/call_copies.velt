@@ -1,0 +1,210 @@
+// Functions that tell the members of a union apart with casts, with overload signatures and without: each
+// call gives what the shared body would, in a program whose getters may throw through an `any`. A cast
+// that doesn't hold is still an error to catch.
+class Odd {
+  get value(): number {
+    if (process.argv.length > 90) {
+      throw new Error("too many");
+    }
+    return 1;
+  }
+}
+
+function read(x: any): number {
+  return x.value;
+}
+
+class P2 {
+  x: number;
+  y: number;
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+}
+
+class P3 {
+  x: number;
+  y: number;
+  z: number;
+  constructor(x: number, y: number, z: number) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+  text(): string {
+    return `${this.x},${this.y},${this.z}`;
+  }
+}
+
+// By `typeof`, then by casts.
+function p3(x: number, y: number, z: number): P3;
+function p3(xy: P2, z: number): P3;
+function p3(all: number): P3;
+function p3(x: number | P2, y?: number, z?: number): P3 {
+  if (typeof x === "number") {
+    if (y === undefined) {
+      return new P3(x, x, x);
+    }
+    return new P3(x, y as number, z as number);
+  }
+  const xy = x as P2;
+  return new P3(xy.x, xy.y, y as number);
+}
+
+// By `instanceof`, with a choice in an expression and an early way out.
+function size(of: P2): number;
+function size(of: P3): number;
+function size(of: string): number;
+function size(of: P2 | P3 | string): number {
+  if (typeof of === "string") return (of as string).length;
+  const flat = of instanceof P2 ? (of as P2).x * (of as P2).y : -1;
+  if (flat >= 0) return flat;
+  const p = of as P3;
+  return p.x * p.y * p.z;
+}
+
+// The parameter is assigned: what the argument was says nothing after it.
+function turned(v: number): string;
+function turned(v: string): string;
+function turned(v: number | string): string {
+  if (typeof v === "number") {
+    v = "n" + v;
+  }
+  return (v as string) + "!";
+}
+
+// The body calls signatures of its own function.
+function deep(v: number, n: number): string;
+function deep(v: string, n: number): string;
+function deep(v: number | string, n: number): string {
+  if (n === 0) {
+    return typeof v === "number" ? "number " + (v as number) : "string " + (v as string);
+  }
+  if (typeof v === "number") {
+    return deep(String(v as number), n - 1);
+  }
+  return deep((v as string).length, n - 1);
+}
+
+class Scale {
+  by: number;
+  constructor(by: number) {
+    this.by = by;
+  }
+  of(p: P2): number;
+  of(n: number): number;
+  of(v: P2 | number): number {
+    if (typeof v === "number") return (v as number) * this.by;
+    return ((v as P2).x + (v as P2).y) * this.by;
+  }
+  static of(p: P2): string;
+  static of(n: number): string;
+  static of(v: P2 | number): string {
+    return typeof v === "number" ? `one ${v as number}` : `two ${(v as P2).y}`;
+  }
+}
+
+// One of the casts is wrong for the second signature: an error its callers catch, no other's.
+function wrong(v: number): number;
+function wrong(v: string): number;
+function wrong(v: number | string): number {
+  return (v as number) + 1;
+}
+
+// With an option inside: the argument may be nothing.
+function named(p: P2 | null): string;
+function named(p: string): string;
+function named(p: P2 | string | null): string {
+  if (p === null) return "none";
+  if (typeof p === "string") return p as string;
+  return "p" + (p as P2).x;
+}
+
+// The arguments run once and in order, also where the test on them is decided.
+const seen: string[] = [];
+function told(n: number): number {
+  seen.push("told " + n);
+  return n;
+}
+
+try {
+  console.log(read(new Odd()));
+  console.log(p3(1, 2, 3).text(), p3(new P2(4, 5), 6).text(), p3(7).text());
+  console.log(size(new P2(2, 3)), size(new P3(2, 3, 4)), size("four"));
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
+console.log(turned(5), turned("s"));
+console.log(deep(5, 0), deep("abc", 0), deep(12345, 1), deep("abc", 1), deep(100, 2), deep("abcd", 3));
+const twice = new Scale(2);
+console.log(twice.of(new P2(1, 2)), twice.of(8), Scale.of(new P2(1, 2)), Scale.of(8));
+console.log(wrong(1));
+console.log(named(null), named(new P2(9, 0)), named("me"), named(seen.length > 0 ? new P2(1, 1) : null));
+console.log(p3(told(1), told(2), told(3)).text(), seen.join(" "));
+
+// Three members, told apart by the second parameter: with signatures and without.
+function joined(a: number, b: number): string;
+function joined(a: P2, b: number): string;
+function joined(a: P3): string;
+function joined(a: number | P2 | P3, b?: number): string {
+  if (typeof a === "number") return `n${a as number}:${b as number}`;
+  if (b !== undefined) {
+    const two = a as P2;
+    return `two${two.x + two.y}:${b}`;
+  }
+  return "three" + (a as P3).text();
+}
+
+function plain(a: number | P2 | P3, b?: number, c?: string): string {
+  const end = c ?? "-";
+  if (b === undefined) return "three" + (a as P3).text() + end;
+  if (b > 100) return "n" + (a as number) + end;
+  return b < 0 ? "none" + end : "two" + (a as P2).x + end;
+}
+
+// Every shape a call can have, more than there are copies of one function; the last ones say nothing.
+type Many = number | string | P2 | P3 | null;
+function many(kind: number | null, v: Many, w?: Many): string {
+  const more = w === undefined ? "" : "+" + many(null, w);
+  if (kind === null) {
+    if (v === null) return "null" + more;
+    if (typeof v === "string") return (v as string) + more;
+    return (v instanceof P3 ? "P3" : typeof v) + more;
+  }
+  if (kind === 0) return "zero" + (v as number) + more;
+  return "one" + (v as P2).y + more;
+}
+
+// Inside a loop and a `try`, with the parameter read after a decided test.
+function looped(v: number | P2 | string, times: number | null): number {
+  let sum = 0;
+  for (let i = 0; i < 3; i++) {
+    try {
+      if (times === null) {
+        if (i === 1) continue;
+        sum += (v as P2).x;
+      } else {
+        sum += (v as number) * times;
+        if (i === 1) break;
+      }
+    } finally {
+      sum += 100;
+    }
+  }
+  return sum;
+}
+
+try {
+  console.log(joined(1, 2), joined(new P2(1, 2), 3), joined(new P3(1, 2, 3)));
+  console.log(plain(new P3(4, 5, 6)), plain(7, 101), plain(new P2(8, 9), 5), plain(new P2(8, 9), 5, "."));
+  console.log(plain(new P2(8, 9), -1), plain(new P3(1, 1, 1), undefined, "!"));
+  console.log(many(0, 5), many(1, new P2(1, 2)), many(null, "s"), many(null, null), many(null, 4));
+  console.log(many(0, 5, "w"), many(0, 5, 6), many(1, new P2(1, 2), null), many(null, new P3(1, 2, 3), new P2(0, 0)));
+  console.log(looped(new P2(5, 0), null), looped(6, 2));
+  for (const v of [new P3(7, 7, 7), new P3(8, 8, 8)] as (number | P2 | P3)[]) {
+    console.log(plain(v));
+  }
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}

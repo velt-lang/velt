@@ -1,0 +1,3 @@
+undefined_sorted_by_parameter.velt:17:12: error: `f64 | undefined` as a type argument of `sortedBy` is not supported yet (#930)
+undefined_sorted_by_parameter.velt:18:12: error: `f64 | undefined` as a type argument of `Sorter.by` is not supported yet (#930)
+undefined_sorted_by_parameter.velt:18:12: error: `f64 | undefined` as a type argument of `Sorter` is not supported yet (#930)

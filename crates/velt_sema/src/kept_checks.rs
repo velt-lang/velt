@@ -18,7 +18,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Def, DefId, TyId};
 use crate::kept_rules::{differing, written, Written};
-use crate::module_state::{says_of_locks, OF_LOCKS, OF_STD};
+use crate::module_state::{called_by_c, says_of_locks, OF_LOCKS, OF_STD};
 use crate::ownership::exclusive::again as exclusive;
 use crate::ownership::reach::{below, outer, Reach};
 use crate::ownership::WeakCrossings;
@@ -160,6 +160,8 @@ pub(crate) struct Locks {
     below: FxHashSet<DefId>,
     /// The program converts an `any` to a type parameter somewhere.
     generic: bool,
+    /// The functions C calls, which are asked about as a lock's callbacks are.
+    by_c: Vec<DefId>,
     said: FxHashMap<DefId, Box<[u64]>>,
     /// By what is said: how many functions say it.
     by: FxHashMap<u64, u32>,
@@ -249,6 +251,7 @@ impl LockDraft {
             callbacks,
             below,
             generic,
+            by_c: called_by_c(cx),
             by,
             said: self.said,
             weak: self.weak,
@@ -271,6 +274,9 @@ impl Locks {
         let locks = &self.callbacks;
         if locks.unknown && !other.is_empty() {
             return Some("a callback of a lock that isn't known");
+        }
+        if called_by_c(cx) != self.by_c {
+            return Some("the functions C calls");
         }
         let below = |d: &DefId| self.below.contains(d) || locks.below.contains(d);
         if other.iter().any(below) {

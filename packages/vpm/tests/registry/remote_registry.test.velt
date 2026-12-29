@@ -108,7 +108,7 @@ describe("a registry server", () => {
   it("says what it could not do when no answer comes", async () => {
     at("http://127.0.0.1:1");
     const r = new RemoteRegistry("http://127.0.0.1:1");
-    const cannot = async (what: string, run: () => Promise<void, Error>): Promise<void> => {
+    const cannot = async (what: string, run: () => Promise<void>): Promise<void> => {
       const said = await fails(run);
       expect(said).toContain(`cannot reach the registry http://127.0.0.1:1 to ${what}: `);
       expect(said).toContain("run the command again: nothing is done twice");
@@ -206,7 +206,7 @@ describe("a registry server", () => {
     const server = await RegistryServer.start();
     at(server.url);
     const r = new RemoteRegistry(server.url);
-    const answer = async (status: i32): Promise<string, Error> => {
+    const answer = async (status: i32): Promise<string> => {
       server.canned.set("DELETE /api/v1/token", {
         status,
         type: "text/plain",

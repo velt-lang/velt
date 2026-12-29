@@ -35,6 +35,11 @@ mod tests;
 use cfg::Cfg;
 pub use live::{Lifetimes, WALK_BUDGET};
 
+/// Per block of `function`, whether it is on a cycle: comes round again.
+pub fn on_cycles(function: &Function) -> Vec<bool> {
+    Cfg::new(function).on_cycles()
+}
+
 /// Which locals live in memory: the aggregates and those whose address is taken.
 pub fn memory_locals(function: &Function) -> Result<Vec<bool>, String> {
     let mut in_memory: Vec<bool> = (function.locals.iter())

@@ -1,0 +1,210 @@
+plain, nothing refused: at: 4
+plain, nothing refused: squares: 13
+plain, nothing refused: sum: 6
+plain, nothing refused: size: 6
+plain, nothing refused: counted: 3
+plain, nothing refused: join: <1-3-2>
+plain, nothing refused: slice: 3,2
+plain, nothing refused: sort: sorted
+plain, nothing refused: fill: filled
+plain, nothing refused: reverse: turned
+plain, nothing refused: map: 2,6,4
+plain, nothing refused: filter: 2
+plain, nothing refused: reduce: 6
+plain, nothing refused: some: false
+plain, nothing refused: find: 3
+plain, nothing refused: forEach: 6
+plain, nothing refused: indexOf: 1
+plain, nothing refused: spread: 3
+plain, get 1: at: 4
+plain, get 1: squares: 13
+plain, get 1: sum: 6
+plain, get 1: size: 6
+plain, get 1: counted: 3
+plain, get 1: join: <1-3-2>
+plain, get 1: slice: 3,2
+plain, get 1: sort: sorted
+plain, get 1: fill: filled
+plain, get 1: reverse: turned
+plain, get 1: map: 2,6,4
+plain, get 1: filter: 2
+plain, get 1: reduce: 6
+plain, get 1: some: false
+plain, get 1: find: 3
+plain, get 1: forEach: 6
+plain, get 1: indexOf: 1
+plain, get 1: spread: 3
+plain, get 2: at: 4
+plain, get 2: squares: 13
+plain, get 2: sum: 6
+plain, get 2: size: 6
+plain, get 2: counted: 3
+plain, get 2: join: <1-3-2>
+plain, get 2: slice: 3,2
+plain, get 2: sort: sorted
+plain, get 2: fill: filled
+plain, get 2: reverse: turned
+plain, get 2: map: 2,6,4
+plain, get 2: filter: 2
+plain, get 2: reduce: 6
+plain, get 2: some: false
+plain, get 2: find: 3
+plain, get 2: forEach: 6
+plain, get 2: indexOf: 1
+plain, get 2: spread: 3
+plain, get length: size: 6
+plain, get length: counted: 3
+plain, get length: join: <1-3-2>
+plain, get length: slice: 3,2
+plain, get length: sort: sorted
+plain, get length: fill: filled
+plain, get length: reverse: turned
+plain, get length: map: 2,6,4
+plain, get length: filter: 2
+plain, get length: reduce: 6
+plain, get length: some: false
+plain, get length: find: 3
+plain, get length: forEach: 6
+plain, get length: indexOf: 1
+plain, get length: spread: 3
+plain, set 0: at: 4
+plain, set 0: squares: 13
+plain, set 0: sum: 6
+plain, set 0: size: 6
+plain, set 0: counted: 3
+plain, set 0: join: <1-3-2>
+plain, set 0: slice: 3,2
+plain, set 0: sort: sorted
+plain, set 0: fill: filled
+plain, set 0: reverse: turned
+plain, set 0: map: 2,6,4
+plain, set 0: filter: 2
+plain, set 0: reduce: 6
+plain, set 0: some: false
+plain, set 0: find: 3
+plain, set 0: forEach: 6
+plain, set 0: indexOf: 1
+plain, set 0: spread: 3
+plain, set 2: at: 4
+plain, set 2: squares: 13
+plain, set 2: sum: 6
+plain, set 2: size: 6
+plain, set 2: counted: 3
+plain, set 2: join: <1-3-2>
+plain, set 2: slice: 3,2
+plain, set 2: sort: sorted
+plain, set 2: fill: filled
+plain, set 2: reverse: turned
+plain, set 2: map: 2,6,4
+plain, set 2: filter: 2
+plain, set 2: reduce: 6
+plain, set 2: some: false
+plain, set 2: find: 3
+plain, set 2: forEach: 6
+plain, set 2: indexOf: 1
+plain, set 2: spread: 3
+view, nothing refused: at: 4
+view, nothing refused: squares: 13
+view, nothing refused: sum: 6
+view, nothing refused: size: 6
+view, nothing refused: counted: 3
+view, nothing refused: join: <1-3-2>
+view, nothing refused: slice: 3,2
+view, nothing refused: sort: sorted
+view, nothing refused: fill: filled
+view, nothing refused: reverse: turned
+view, nothing refused: map: 2,6,4
+view, nothing refused: filter: 2
+view, nothing refused: reduce: 6
+view, nothing refused: some: false
+view, nothing refused: find: 3
+view, nothing refused: forEach: 6
+view, nothing refused: indexOf: 1
+view, nothing refused: spread: 3
+view, get 1: at: RangeError: no read of 1
+view, get 1: squares: RangeError: no read of 1
+view, get 1: sum: RangeError: no read of 1
+view, get 1: size: 6
+view, get 1: counted: 3
+view, get 1: join: RangeError: no read of 1
+view, get 1: slice: RangeError: no read of 1
+view, get 1: sort: RangeError: no read of 1
+view, get 1: fill: filled
+view, get 1: reverse: turned
+view, get 1: map: RangeError: no read of 1
+view, get 1: filter: RangeError: no read of 1
+view, get 1: reduce: RangeError: no read of 1
+view, get 1: some: RangeError: no read of 1
+view, get 1: find: RangeError: no read of 1
+view, get 1: forEach: RangeError: no read of 1
+view, get 1: indexOf: RangeError: no read of 1
+view, get 1: spread: RangeError: no read of 1
+view, get 2: at: 4
+view, get 2: squares: RangeError: no read of 2
+view, get 2: sum: RangeError: no read of 2
+view, get 2: size: 6
+view, get 2: counted: 3
+view, get 2: join: RangeError: no read of 2
+view, get 2: slice: RangeError: no read of 2
+view, get 2: sort: RangeError: no read of 2
+view, get 2: fill: filled
+view, get 2: reverse: RangeError: no read of 2
+view, get 2: map: RangeError: no read of 2
+view, get 2: filter: RangeError: no read of 2
+view, get 2: reduce: RangeError: no read of 2
+view, get 2: some: RangeError: no read of 2
+view, get 2: find: 3
+view, get 2: forEach: RangeError: no read of 2
+view, get 2: indexOf: 1
+view, get 2: spread: RangeError: no read of 2
+view, get length: size: RangeError: no read of length
+view, get length: counted: RangeError: no read of length
+view, get length: join: RangeError: no read of length
+view, get length: slice: RangeError: no read of length
+view, get length: sort: RangeError: no read of length
+view, get length: fill: RangeError: no read of length
+view, get length: reverse: RangeError: no read of length
+view, get length: map: RangeError: no read of length
+view, get length: filter: RangeError: no read of length
+view, get length: reduce: RangeError: no read of length
+view, get length: some: RangeError: no read of length
+view, get length: find: RangeError: no read of length
+view, get length: forEach: RangeError: no read of length
+view, get length: indexOf: RangeError: no read of length
+view, get length: spread: RangeError: no read of length
+view, set 0: at: 4
+view, set 0: squares: 13
+view, set 0: sum: 6
+view, set 0: size: 6
+view, set 0: counted: 3
+view, set 0: join: <1-3-2>
+view, set 0: slice: 3,2
+view, set 0: sort: RangeError: no write of 0
+view, set 0: fill: RangeError: no write of 0
+view, set 0: reverse: RangeError: no write of 0
+view, set 0: map: 2,6,4
+view, set 0: filter: 2
+view, set 0: reduce: 6
+view, set 0: some: false
+view, set 0: find: 3
+view, set 0: forEach: 6
+view, set 0: indexOf: 1
+view, set 0: spread: 3
+view, set 2: at: 4
+view, set 2: squares: 13
+view, set 2: sum: 6
+view, set 2: size: 6
+view, set 2: counted: 3
+view, set 2: join: <1-3-2>
+view, set 2: slice: 3,2
+view, set 2: sort: RangeError: no write of 2
+view, set 2: fill: RangeError: no write of 2
+view, set 2: reverse: RangeError: no write of 2
+view, set 2: map: 2,6,4
+view, set 2: filter: 2
+view, set 2: reduce: 6
+view, set 2: some: false
+view, set 2: find: 3
+view, set 2: forEach: 6
+view, set 2: indexOf: 1
+view, set 2: spread: 3

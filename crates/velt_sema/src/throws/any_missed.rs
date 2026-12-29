@@ -82,7 +82,7 @@ impl Ctx<'_> {
         if module.is_none_or(|m| m.is_std || m.is_dependency()) {
             return;
         }
-        let any = self.any_type();
+        let any = self.any_error();
         let takes_any = takes
             .zip(any)
             .is_some_and(|(t, any)| t == any || self.error_members(t).contains(&any));
@@ -96,7 +96,7 @@ impl Ctx<'_> {
     /// The `throws` of the closure at `at`, which allows `allowed`, is reported for throwing `m`:
     /// if that is the error of a call through `any`, it is what stands in the way.
     pub(super) fn note_clause_any(&mut self, at: Span, m: TyId, allowed: Option<TyId>) {
-        if self.any_calls_flagged() && Some(m) == self.any_type() {
+        if self.any_calls_flagged() && Some(m) == self.any_error() {
             if let Some(t) = allowed {
                 self.any_calls_off_at.get_or_insert((at, t));
             }

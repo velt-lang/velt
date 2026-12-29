@@ -186,7 +186,7 @@ fn analyze(
         }
     };
     // As in `crate::check_with`: the error types of function types written without `throws`.
-    let mut seeds = crate::throws::FnTypeSeeds::default();
+    let mut seeds = crate::rounds::first_seeds(false);
     let mut cx = new_cx(true, &seeds, false);
     if let Some(s) = cx.checked_again(!cx.diags.is_empty() && !cx.only_settled_errors()) {
         seeds = s;
@@ -209,11 +209,11 @@ fn analyze(
             break;
         } else if crate::kept_consts::retry(&cx, &mut no_keeps) {
             no_fn_keeps.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
-            (seeds, rounds, retried) = (Default::default(), 0, false);
+            (seeds, rounds, retried) = (crate::rounds::first_seeds(false), 0, false);
             cx = new_cx(true, &seeds, false);
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);

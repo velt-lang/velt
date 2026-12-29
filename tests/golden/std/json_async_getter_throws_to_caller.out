@@ -1,0 +1,7 @@
+caught TypeError own getter
+caught TypeError own getter
+{"id":2}
+{"b":{"id":2}}
+caught TypeError getter
+caught RangeError tag
+caught RangeError tag

@@ -202,6 +202,8 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                 }
             };
         }
+        // (A program with errors is no program a reload takes, and code left out of it has closures still.)
+        Asked::By(..) if crate::error_count(cx) > 0 => crate::ownership::infer_modes(cx),
         Asked::By(rules, edited) => {
             let twin = checks().then(|| cx.clone());
             let found = tables(cx);
@@ -379,7 +381,10 @@ fn checks() -> bool {
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 19] = [
+const UNREAD: [&str; 25] = [
+    "adapter_uses",
+    "any_thread_callbacks",
+    "c_thunks",
     "closure_changes",
     "closure_counts",
     "def_spans",
@@ -388,14 +393,17 @@ const UNREAD: [&str; 19] = [
     "fn_shapes",
     "fn_sites",
     "fn_values",
+    "hidden_throws",
     "iface_writes",
     "key_orders",
     "lazy",
     "literal_orders",
     "method_facts",
+    "native_callbacks",
     "object_copies",
     "object_impls",
     "objects",
+    "tested_reads",
     "throwing_ops",
     "union_views",
     "union_written",

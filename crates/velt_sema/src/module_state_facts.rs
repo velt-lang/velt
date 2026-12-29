@@ -39,9 +39,8 @@ pub(super) struct Facts {
     pub(super) resumes: bool,
     /// It may reach a function's properties by itself (locked_props.rs).
     pub(super) props: bool,
-    /// The interface slots it calls through (`(iface, slot)`): their implementations are its
-    /// edges only when module state is checked; the walk for properties goes through the slot
-    /// once instead (locked_props.rs), so many calls of many implementations stay linear.
+    /// The interface slots it calls through: their implementations are its edges only when module state
+    /// is checked; the walk for properties goes through each slot once (locked_props.rs).
     pub(super) slots: Vec<(DefId, u32)>,
     /// Its edges as written, in the order written, until [`expand`] makes them `edges`.
     pub(super) written: Vec<Edge>,
@@ -54,8 +53,7 @@ pub(super) enum Edge {
     Def(DefId),
     /// A virtual call through slot `.1` of class `.0`.
     Virtual(DefId, u32),
-    /// A call through slot `.1` of interface `.0`: its implementations are edges only when
-    /// module state is checked ([`Facts::slots`]).
+    /// A call through slot `.1` of interface `.0` ([`Facts::slots`]).
     Iface(DefId, u32),
 }
 
@@ -156,6 +154,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         false => Default::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
+    super::count_work(fns.len());
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
     // What the program's bodies do with an `any`, and what one may run of an object.
@@ -245,6 +244,7 @@ fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch
         facts.insert(DefId(i as u32), fd);
     }
     let nothing = withs.is_empty() && callbacks.is_empty() && init_callbacks.is_empty();
+    debug_assert!(nothing || cx.locks_held || app, "ICE: a lock held unsaid");
     if nothing && !every && !super::c_calls(cx) && !of_std {
         return None;
     }

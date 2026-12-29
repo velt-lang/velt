@@ -44,9 +44,14 @@ impl super::Cx<'_> {
             | (TyKind::Shared(x), TyKind::Shared(y))
             | (TyKind::Ptr(x), TyKind::Ptr(y)) => self.match_ty(*x, *y, binds),
             (TyKind::Result(a, b), TyKind::Result(c, d))
-            | (TyKind::Map(a, b), TyKind::Map(c, d))
-            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+            | (TyKind::Map(a, b), TyKind::Map(c, d)) => {
                 self.match_ty(*a, *c, binds) && self.match_ty(*b, *d, binds)
+            }
+            // (Whether it may reject is found too, as for a function type below.)
+            (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*b), TyKind::Param(_));
+                self.match_ty(*a, *c, binds) && (!written || self.match_ty(*b, *d, binds))
             }
             // A function type's error type: a type parameter of an `extend` target, also where
             // it wrote none (sema's collect/ext_fn_errors.rs).
@@ -197,6 +202,21 @@ impl super::Cx<'_> {
     }
 }
 
+/// What a call gives beside its result.
+#[derive(Clone, Copy)]
+pub(super) struct Gives {
+    /// The error type its code says it throws, by which it returns its result.
+    pub throws: Option<TyId>,
+    /// Is it known to give no error all the same (`Cx::known_throws`)?
+    pub ok: bool,
+}
+
+impl From<Option<TyId>> for Gives {
+    fn from(throws: Option<TyId>) -> Gives {
+        Gives { throws, ok: false }
+    }
+}
+
 impl FnLower<'_, '_> {
     pub(super) fn resolve_param_method(
         &mut self,
@@ -225,13 +245,17 @@ impl FnLower<'_, '_> {
             self.cx.meets(def, &targs, None, "its function type");
         }
         let adapt = (wanted != own).then_some(wanted).flatten();
-        let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
+        let kind = ThunkKind::Env(adapt);
+        let thunk = self.cx.func(Work::Thunk(kind, def, targs.clone()));
         self.cx.note_fn_value(def, thunk);
         let a = self.cx.closure_agg();
-        self.rvalue_temp(
-            Ty::Agg(a),
-            Rvalue::Aggregate(a, vec![super::cfunc(thunk), cint(0, Ty::Ptr)]),
-        )
+        let env = match adapt {
+            Some(_) => self.adapted_env(def, targs),
+            None => cint(0, Ty::Ptr),
+        };
+        let code = super::cfunc(thunk);
+        self.note_value(&code, ty, "a named function");
+        self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, vec![code, env]))
     }
 
     /// Call `target(argv…)`, lowered already (`params`: their VIR types).
@@ -241,9 +265,9 @@ impl FnLower<'_, '_> {
         argv: Vec<Operand>,
         mut params: Vec<Ty>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: Gives,
     ) -> Operand {
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -259,7 +283,7 @@ impl FnLower<'_, '_> {
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, on): (TyId, Option<TyId>, Option<SpawnedOn>),
+        (ret, throws, on): (TyId, impl Into<Gives>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
@@ -271,7 +295,7 @@ impl FnLower<'_, '_> {
         if asks && !self.dead() {
             self.pass_to(target.clone());
         }
-        let call = (target, params, ret, throws);
+        let call = (target, params, ret, throws.into());
         match on.zip(given) {
             Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
             None => self.call_entry_at(call, first, argv),
@@ -282,13 +306,13 @@ impl FnLower<'_, '_> {
     /// first, what it returns, what it throws).
     pub(super) fn call_entry_at(
         &mut self,
-        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Option<TyId>),
+        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Gives),
         first: Operand,
         mut argv: Vec<Operand>,
     ) -> Operand {
         argv.insert(0, first);
         params.insert(0, Ty::Ptr);
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -353,6 +377,16 @@ impl FnLower<'_, '_> {
         let throws = match self.cx.kind(fty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
+        };
+        let targs = self.targs.clone();
+        let throws = match self.cx.known_throws(f, &targs) {
+            Some((yes, true)) => self.cx.hir.types().one_error.filter(|_| yes).into(),
+            Some((false, false)) => Gives { throws, ok: true },
+            None => {
+                self.cx.check_unknown(f);
+                Gives::from(throws)
+            }
+            Some((true, false)) => Gives::from(throws),
         };
         // Another member of this closure's recursive closure group, only ever called: its
         // code with this closure's env (frame_envs.rs).

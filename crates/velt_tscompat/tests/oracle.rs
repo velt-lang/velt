@@ -48,7 +48,6 @@ const CLAIMS: &[(&str, Claim)] = &[
     ("extend", Claim::Rejected),
     ("operator", Claim::Rejected),
     ("throws", Claim::Rejected),
-    ("promise-error-type", Claim::Rejected),
     ("interface-body", Claim::Rejected),
     (
         "velt-import",

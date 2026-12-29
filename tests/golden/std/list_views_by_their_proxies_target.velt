@@ -1,0 +1,118 @@
+// A proxy may be a list only where what it is of is one, however that is said: an error of its trap goes
+// to the caller of the function that reads the list, as one of an object's does.
+
+interface Sized {
+  length: number;
+}
+
+let refuses = false;
+
+const handler: any = {
+  get(target: any, key: any): any {
+    if (refuses) {
+      throw new RangeError("no " + String(key));
+    }
+    return target[key];
+  },
+};
+
+function total(xs: number[]): number {
+  let sum = 0;
+  for (const x of xs) {
+    sum += x;
+  }
+  return sum;
+}
+
+function longest(rows: string[][]): number {
+  return rows.reduce((most, row) => Math.max(most, row.length), 0);
+}
+
+function same(x: any): any {
+  return x;
+}
+
+function ofParameter(target: any): any {
+  return new Proxy(target, handler);
+}
+
+function ofGeneric<T>(target: T): any {
+  return new Proxy(target as any, handler);
+}
+
+function ofRest(...target: any[]): any {
+  return new Proxy(target, handler);
+}
+
+function ofCaptured(): any {
+  const target: any = [1, 2];
+  const make = (): any => new Proxy(target, handler);
+  return make();
+}
+
+function ofChanged(): any {
+  let target: any = {};
+  target = [1, 2];
+  return new Proxy(target, handler);
+}
+
+function ofSized(): any {
+  const target = same([1, 2]) as Sized;
+  return new Proxy(target, handler);
+}
+
+function ofUnknown(): any {
+  const target: unknown = [1, 2];
+  return new Proxy(target as any, handler);
+}
+
+function ofObject(): any {
+  const target: object = [1, 2];
+  return new Proxy(target, handler);
+}
+
+function ofProxy(): any {
+  return new Proxy(new Proxy([1, 2] as any[], {}), handler);
+}
+
+function ofEither(list: boolean): any {
+  const target: any = list ? [1, 2] : { length: 0 };
+  return new Proxy(target, handler);
+}
+
+function tried(name: string, f: () => number): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, (e as Error).name);
+  }
+}
+
+const made: [string, any][] = [
+  ["parameter", ofParameter([1, 2])],
+  ["generic", ofGeneric([1, 2])],
+  ["rest", ofRest(1, 2)],
+  ["captured", ofCaptured()],
+  ["changed", ofChanged()],
+  ["sized", ofSized()],
+  ["unknown", ofUnknown()],
+  ["object", ofObject()],
+  ["proxy", ofProxy()],
+  ["either", ofEither(true)],
+];
+for (const [name, proxy] of made) {
+  refuses = false;
+  const xs = proxy as number[];
+  tried(name, () => total(xs));
+  refuses = true;
+  tried(name, () => total(xs));
+}
+
+refuses = false;
+const rows = same([ofParameter(["a", "b"]), ["c"]]) as string[][];
+tried("rows", () => longest(rows));
+refuses = true;
+tried("rows", () => longest(rows));
+
+refuses = false;
+tried("no list", () => total(ofEither(false) as number[]));

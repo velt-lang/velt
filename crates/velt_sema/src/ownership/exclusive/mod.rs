@@ -220,7 +220,13 @@ fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<Def
         }
         errors.extend(conflicts);
         let shares = kept;
-        cx.diags.extend(errors);
+        // A std body no live code reaches never runs, and what it calls may be unchecked: a constructor
+        // that keeps two closures counts as one that only calls them, and they seem to clash. It may be
+        // live by a later pass, which needs what this one shares: only the report goes.
+        let std = cx.modules[cx.fn_info(d).module].is_std;
+        if !std || crate::body::lazy_std::is_live(cx, d) {
+            cx.diags.extend(errors);
+        }
         cursor_lets::mark(cx, &disposes, &mut f);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (c, outer, counted) in shares {

@@ -1,0 +1,16 @@
+3 3 s5 3 5 3 n861 floats true
+13 3 s187 3 5 3 n952 floats true
+14 3 s187 3 5 3 n952 floats true
+20 3 s125 3 5 3 n952 floats true
+21 3 s125 3 5 3 n981 floats true
+100 3 s1 3 1 3 n1006 floats true
+1000 3 s0 3 0 3 n1008 floats true
+const const [ 'b5', 'c', 'a' ]
+named named [ 'b5', 'c', 'a' ]
+method method [ 'b6', 'c', 'a' ]
+param named [ 'b5', 'c', 'a' ]
+no param sorted [ 'a', 'b8', 'c' ]
+made made [ 'b4', 'c', 'a' ]
+either named [ 'b6', 'c', 'a' ]
+copy named [ 'b4', 'c', 'a' ]
+named [ 'b', 'a' ]

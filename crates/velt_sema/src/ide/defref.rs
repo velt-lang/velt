@@ -136,7 +136,7 @@ impl Builder<'_, '_, '_> {
     fn def(&self, d: DefId) -> Option<DefRef> {
         let span = self.cx.def_spans[d.0 as usize];
         match &self.cx.info[d.0 as usize] {
-            DefInfo::Fn(f) => Some(self.function(f)),
+            DefInfo::Fn(f) => Some(self.function(d, f)),
             DefInfo::Adt(a) => {
                 let (kind, kw) = match a.kind {
                     AdtKind::Class if a.decl.get().is_some_and(|t| t.is_abstract) => {
@@ -197,7 +197,7 @@ impl Builder<'_, '_, '_> {
         }
     }
 
-    fn function(&self, f: &FnInfo) -> DefRef {
+    fn function(&self, d: DefId, f: &FnInfo) -> DefRef {
         // A computed key keeps its brackets and dots (`V.[Symbol.add]` is `[Symbol.add]`).
         let short = match f.name.rfind('[').filter(|_| f.name.ends_with(']')) {
             Some(i) => f.name[i..].to_string(),
@@ -220,8 +220,7 @@ impl Builder<'_, '_, '_> {
             })
             .collect();
         // The (inferred or written) error type: hover shows what a call can throw.
-        let throws = f
-            .throws
+        let throws = (self.names.thrown(d, f.throws))
             .map(|t| format!(" throws {}", self.names.show_in(t, names)))
             .unwrap_or_default();
         let ret = format!("{}{throws}", self.names.show_in(f.ret, names));

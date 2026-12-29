@@ -13,7 +13,7 @@ export class Deferred {
    * An async component's promise (at most one), started when its node was created; rendered
    * right after the node's `html`.
    */
-  pending: Promise<Element, RenderError>[] = [];
+  pending: Promise<Element>[] = [];
   /** The rest of the node, in document order. */
   parts: Element[] = [];
   /** Set instead when a sync component threw: rendering the node throws it. */

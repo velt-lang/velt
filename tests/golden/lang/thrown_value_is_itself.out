@@ -1,0 +1,84 @@
+unknown text text true
+any text text true
+again text text true
+typed again text text true
+handed on text text true
+cause text text
+unknown number true
+any number true
+again number true
+typed again number true
+handed on number true
+cause number
+unknown object true
+any object true
+again object true
+typed again object true
+handed on object true
+cause object
+unknown undefined true
+any undefined true
+again undefined true
+typed again undefined true
+handed on undefined true
+cause undefined
+unknown boolean true
+any boolean true
+again boolean true
+typed again boolean true
+handed on boolean true
+cause boolean
+unknown plain 7 true
+any plain 7 true
+again plain 7 true
+typed again plain 7 true
+handed on plain 7 true
+cause plain 7
+unknown error m true
+any error m true
+again error m true
+typed again error m true
+handed on error m true
+cause error m
+unknown object true
+any object true
+again object true
+typed again object true
+handed on object true
+cause object
+await text text true
+handler text text
+then text text
+settled text text true
+await number true
+handler number
+then number
+settled number true
+await object true
+handler object
+then object
+settled object true
+await undefined true
+handler undefined
+then undefined
+settled undefined true
+await boolean true
+handler boolean
+then boolean
+settled boolean true
+await plain 7 true
+handler plain 7
+then plain 7
+settled plain 7 true
+await error m true
+handler error m
+then error m
+settled error m true
+await object true
+handler object
+then object
+settled object true
+found
+"json"
+finally
+text a

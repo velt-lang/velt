@@ -372,7 +372,7 @@ impl FnLower<'_, '_> {
     /// `await AsyncGeneratorReturn(g)`: request the close (`CLOSE_BIT`, a no-op once done),
     /// then poll `g` until its cleanup finished. With `flag` (the call's type is
     /// `Promise<bool>`, std's `[GENERATOR_RETURN_VALUE]`), true when a `return` in a `finally`
-    /// ended the close.
+    /// ended the close. What a `finally` or a disposal threw is thrown here.
     pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr, flag: bool) -> Operand {
         if self.dead() {
             return unit();
@@ -406,14 +406,14 @@ impl FnLower<'_, '_> {
         let gty = self.sub(g.ty);
         let te = self.cx.gen_value_args(gty);
         // With an error type of its own for each function, std's `return()` has none.
-        let caught = |s: &crate::lower::Scope| matches!(s.kind, ScopeKind::Try { .. });
-        let nowhere = self.cx.hir.types().one_error.is_none()
-            && self.throws.is_none()
-            && !self.scopes.iter().any(caught);
+        let nowhere =
+            self.cx.hir.types().one_error.is_none() && self.throws.is_none() && !self.in_try();
         if nowhere {
             self.push_scope(ScopeKind::Uncaught);
         }
-        self.raise_close_error(&gr, &r, cint(GEN_THREW + 1, Ty::U32), te);
+        if self.steps_throw(g) {
+            self.raise_close_error(&gr, &r, cint(GEN_THREW + 1, Ty::U32), te);
+        }
         if nowhere {
             self.scopes.pop();
         }
@@ -424,6 +424,24 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, r, cint(GEN_RETURNED + 1, Ty::U32)),
         )
+    }
+
+    /// May a step of `g`, or its close, throw? Of one a `let` has just made what its function's do, of
+    /// any other what those of its type do: can_throw/scan.rs `generator` counts the same.
+    fn steps_throw(&mut self, g: &hir::Expr) -> bool {
+        let gty = self.sub(g.ty);
+        if self.cx.hir.types().one_error.is_none() && self.cx.generator_obj_kind(gty) == Some(true)
+        {
+            return true;
+        }
+        let made = match g.kind {
+            hir::ExprKind::Local(l, _) => self.made_here.get(&l).cloned(),
+            _ => None,
+        };
+        match made {
+            Some((d, targs)) => self.cx.steps_throw(d, &targs),
+            None => self.cx.value_throws(gty),
+        }
     }
 
     /// The outcome of a resume of `g` that returned `r` (`shift`: 1 for an async generator's
@@ -442,7 +460,7 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Eq, r.clone(), cint(GEN_YIELDED + shift, Ty::U32)),
         );
         let e = self.cx.error_ty(Some(e));
-        if let Some(e) = e.filter(|_| shift != 0 || self.cx.value_throws(gty)) {
+        if let Some(e) = e.filter(|_| self.steps_throw(g)) {
             let threw = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, r, cint(GEN_THREW + shift, Ty::U32)),
@@ -521,7 +539,7 @@ impl FnLower<'_, '_> {
         };
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
         let gty = self.sub(g.ty);
-        if self.cx.value_throws(gty) {
+        if self.steps_throw(g) {
             let te = self.cx.gen_value_args(gty);
             let threw = cint(RETURN_THREW, Ty::U32);
             match explicit {
@@ -656,10 +674,11 @@ impl FnLower<'_, '_> {
         local: hir::LocalId,
         init: &hir::Expr,
     ) -> bool {
-        let Some((def, targs, args)) = embedded_call(init) else {
+        let Some((def, targs, args)) = call_in(init) else {
             return false;
         };
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+        self.made_here.insert(local, (def, targs.clone()));
         let Some(info) = self.cx.async_info(def, &targs) else {
             self.info[local.0 as usize].gen_object = Some(def);
             return false;
@@ -734,7 +753,7 @@ impl FnLower<'_, '_> {
 
     /// `GeneratorEmbed(call)` outside a `let` it can embed into: the call's generator object.
     pub(in crate::lower) fn gen_embed_value(&mut self, init: &hir::Expr) -> Operand {
-        let Some((def, targs, args)) = embedded_call(init) else {
+        let Some((def, targs, args)) = call_in(init) else {
             crate::lower::ice("GeneratorEmbed of something other than a generator call")
         };
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
@@ -743,7 +762,7 @@ impl FnLower<'_, '_> {
 }
 
 /// The generator call inside `GeneratorEmbed(call)`.
-fn embedded_call(init: &hir::Expr) -> Option<(DefId, &[TyId], &[hir::Expr])> {
+fn call_in(init: &hir::Expr) -> Option<(DefId, &[TyId], &[hir::Expr])> {
     let call = match &init.kind {
         hir::ExprKind::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::GeneratorEmbed),
@@ -758,4 +777,19 @@ fn embedded_call(init: &hir::Expr) -> Option<(DefId, &[TyId], &[hir::Expr])> {
         } => Some((*d, targs.as_slice(), args.as_slice())),
         _ => None,
     }
+}
+
+/// The generator function, with its type arguments, whose call a `let` of `init` builds the generator
+/// of in the variable itself.
+pub(in crate::lower) fn embedded_call(init: &hir::Expr) -> Option<(DefId, &[TyId])> {
+    let embed = matches!(
+        &init.kind,
+        hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::GeneratorEmbed),
+            ..
+        }
+    );
+    call_in(init)
+        .filter(|_| embed)
+        .map(|(d, targs, _)| (d, targs))
 }

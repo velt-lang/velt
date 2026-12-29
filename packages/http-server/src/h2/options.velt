@@ -39,23 +39,23 @@ export type H2Options = {
 /// `NoHttp2` alone, builds none of HTTP/2 (`serveHttp`'s variants, serve.velt).
 export interface Http2 {
   /// Serves `conn` as HTTP/2 with the limits `opts` until it ends (`serveH2`).
-  serve<E>(
+  serve(
     conn: TcpStream,
     initial: u8[],
     opts: H2Options,
     stopped: AbortSignal,
-    handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   ): Promise<void>;
 }
 
 /// No HTTP/2: never asked to serve, as such a server has no HTTP/2 limits.
 export class NoHttp2 implements Http2 {
-  async serve<E>(
+  async serve(
     conn: TcpStream,
     initial: u8[],
     opts: H2Options,
     stopped: AbortSignal,
-    handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   ): Promise<void> {
     conn.close();
   }
