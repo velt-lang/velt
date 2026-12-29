@@ -58,9 +58,9 @@ pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, NOT_STORED,
-    PREBUILT_SAY,
+    decline_library, library_checked, library_file_changed, library_runs, pin_library,
+    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
+    prebuilt_ship, prebuilt_warm, HookLibrary, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
@@ -442,6 +442,7 @@ fn compile_to_vir_linking(
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
+    velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
