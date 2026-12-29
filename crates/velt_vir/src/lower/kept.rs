@@ -176,6 +176,17 @@ impl KeptLowering {
         self
     }
 
+    /// The interfaces of `program`, the next version, where they plainly are those of the last.
+    pub fn same_interfaces(&self, program: &hir::Program) -> Option<Arc<Summary>> {
+        let (known, last) = (self.interfaces.as_ref()?, self.hir.as_deref()?);
+        let same = velt_sema::interface::plainly_same(last, program);
+        debug_assert!(
+            !same || **known == Summary::of(program),
+            "ICE: interfaces that plainly are the same differ"
+        );
+        same.then(|| known.clone())
+    }
+
     /// Drops the program the last splice replaced: the dev host calls this once it has answered
     /// the reload, when nobody waits for it.
     pub fn settle(&mut self) {

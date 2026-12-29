@@ -266,7 +266,9 @@ fn align_numbers(
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
         let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(checked).into());
+        let same = (sess.kept_lowering.as_ref()).and_then(|k| k.same_interfaces(checked));
+        let of = || velt_sema::interface::Summary::of(checked).into();
+        sess.interfaces = Some(same.unwrap_or_else(of));
         sess.record("interfaces", t);
     }
 }
@@ -495,7 +497,10 @@ const PACKS_AFTER: usize = 256;
 
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.
-fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, vir::Changes), String> {
+fn apply(
+    sess: &mut Session,
+    delta: velt_vir::Delta,
+) -> Result<(vir::Program, vir::Changes), String> {
     let (Some(mut program), Some(mut kept)) = (sess.dev_program.take(), sess.debug_kept.take())
     else {
         return Err("no program kept".into());

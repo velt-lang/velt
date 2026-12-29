@@ -42,6 +42,11 @@ impl Mentions {
 }
 
 impl TyTable {
+    /// Are they the same types, each with the same number?
+    pub fn same(&self, other: &TyTable) -> bool {
+        self.kinds == other.kinds
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

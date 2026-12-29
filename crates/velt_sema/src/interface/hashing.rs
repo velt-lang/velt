@@ -25,6 +25,18 @@ pub(super) fn unordered(mut items: Vec<(String, u64)>) -> u64 {
 pub(super) struct Hashing<'p> {
     pub p: &'p hir::Program,
     tys: FxHashMap<TyId, u64>,
+    defaults: Defaults,
+}
+
+/// `Program::arrow_defaults` by the arrow's place.
+pub(super) type Defaults = FxHashMap<velt_common::Span, Vec<(u32, DefId)>>;
+
+pub(super) fn defaults_of(p: &hir::Program) -> Defaults {
+    let mut of = Defaults::default();
+    for &(at, i, e) in &p.arrow_defaults {
+        of.entry(at).or_default().push((i, e));
+    }
+    of
 }
 
 impl<'p> Hashing<'p> {
@@ -32,6 +44,7 @@ impl<'p> Hashing<'p> {
         Self {
             p,
             tys: FxHashMap::default(),
+            defaults: defaults_of(p),
         }
     }
 
@@ -243,8 +256,7 @@ impl<'p> Hashing<'p> {
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
-        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
-        for (_, i, e) in defaults {
+        for (i, e) in self.defaults.get(span).into_iter().flatten() {
             (i, self.name(*e)).hash(&mut s);
         }
         s.finish()
