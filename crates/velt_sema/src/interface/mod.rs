@@ -78,7 +78,7 @@ impl Change {
 }
 
 const CLOSURE: &str = "::{closure#";
-/// What is left of a closure that is gone: a definition without code that nothing refers to
+/// What is left of a closure that is gone: a definition that nothing refers to
 /// (`body/recheck.rs`).
 const TAKEN_OUT: &str = "::{taken out";
 
@@ -90,14 +90,23 @@ pub(crate) fn taken_out(name: &str, d: DefId) -> String {
 
 /// The function that `name` is in, if it is a closure's or what is left of one; else `name`.
 fn outer(name: &str) -> &str {
-    let at = name.find(CLOSURE).or_else(|| name.find(TAKEN_OUT));
-    &name[..at.unwrap_or(name.len())]
+    let closure = || name.find(CLOSURE).map(|at| &name[..at]);
+    left_of(name).or_else(closure).unwrap_or(name)
 }
 
-/// `name` as two checks have it: which number a definition has depends on all that were made before it.
+/// The function whose closure `name` is left of, with its number or without ([`compared`]). Its end alone says so:
+/// a module's path may have any text.
+fn left_of(name: &str) -> Option<&str> {
+    let (function, number) = name.strip_suffix('}')?.rsplit_once(TAKEN_OUT)?;
+    let is_number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    (number.is_empty() || number.strip_prefix('#').is_some_and(is_number)).then_some(function)
+}
+
+/// `name` as two checks have it. Nothing refers to what is left of a closure, so it says nothing of the program
+/// which one of a function's it is; and its number depends on all definitions made before it.
 fn compared(name: &str) -> String {
-    match name.find(TAKEN_OUT) {
-        Some(at) => format!("{}{TAKEN_OUT}}}", &name[..at]),
+    match left_of(name) {
+        Some(function) => format!("{function}{TAKEN_OUT}}}"),
         None => name.to_string(),
     }
 }

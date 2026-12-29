@@ -456,3 +456,25 @@ fn a_leftover_of_a_closure_is_compared_without_its_number() {
     // One of a function that was edited is that function's.
     assert!(changed[0].is_in(&["g"]) && !changed[0].is_in(&["h"]));
 }
+
+/// The mark of such a leftover in a module's path is part of its functions' names.
+#[test]
+fn a_module_named_like_a_leftover_has_its_functions() {
+    let with = |a: &str, b: &str| {
+        let src = format!("function aa(): {a} {{ throw new Error(\"\"); }} function bb(): {b} {{ throw new Error(\"\"); }} function main() {{ aa(); bb(); }}");
+        let mut p = ok_src(&src);
+        for d in &mut p.defs {
+            let Def::Fn(f) = d else { continue };
+            for name in ["aa", "bb"] {
+                if f.name == name || f.name.ends_with(&format!("::{name}")) {
+                    f.name = format!("part::{{taken out}}::{name}");
+                }
+            }
+        }
+        Summary::of(&p)
+    };
+    let changes = with("i64", "string").changes(&with("string", "i64"));
+    let both = ["aa", "bb"].map(|f| changed_fn(&format!("part::{{taken out}}::{f}")));
+    assert_eq!(changes, both);
+    assert!(!changes.iter().any(|c| c.is_in(&["part"])));
+}
