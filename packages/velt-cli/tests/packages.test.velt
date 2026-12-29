@@ -1,8 +1,14 @@
 // Publishing, adding and installing packages with `velt`, from a registry in a directory.
 
-import { rmSync } from "velt/fs";
+import { readFileSync, rmSync } from "velt/fs";
+import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
+import { REPO } from "../../vpm/tests/support/build_program";
+import { copyTree } from "./support/prefix";
 import { Env, Sandbox } from "./support/sandbox";
+
+/** The programs about module state on workers. */
+const GOLDENS = join(REPO, "tests/golden/std");
 
 /** Nothing listens there: as with the network down. */
 const DOWN: Env = { VELT_REGISTRY: "http://127.0.0.1:1" };
@@ -266,5 +272,68 @@ describe("the compiler", () => {
     // And a manifest that can't be installed fails the build.
     s.edit("app/package.velt", `"../greet"`, `"../gone"`);
     expect(await s.fails("app", ["build"])).toContain("gone");
+  });
+});
+
+describe("`workers` in a manifest (#7951)", () => {
+  it("is read from the program's own package", async () => {
+    const s = await Sandbox.make();
+    const from = join(GOLDENS, "workers");
+    copyTree(from, s.path("app"));
+    // One module of `process`, one of `perWorker`.
+    for (const name of ["process_state", "per_worker_cache"]) {
+      const out = await s.out("app", ["run", `${name}.velt`]);
+      expect(out).toBe(readFileSync(join(from, `${name}.out`)));
+    }
+  });
+
+  it("is read from the packages it depends on, and can name them", async () => {
+    const s = await Sandbox.make();
+    await library(s, "store", "1.0.0");
+    s.write("store/src/count.velt", `let n = 0;\n\nexport const next = (): number => ++n;\n`);
+    s.write("store/src/lib.velt", `export { next } from "./count";\n`);
+    s.edit(
+      "store/package.velt",
+      "  version:",
+      `  workers: { process: ["src/count.velt"] },\n  version:`,
+    );
+    await s.ok("store", ["publish"]);
+    await s.ok("", ["new", "app"]);
+    await s.ok("app", ["add", "store"]);
+    await s.ok("app", ["install", "--locked"]);
+    s.write(
+      "app/src/main.velt",
+      `import { next } from "store";\n\nnext();\nconsole.log(next());\n`,
+    );
+    expect(await s.out("app", ["run"])).toBe("2\n");
+    // `add` keeps what the app's own manifest says.
+    s.edit("app/package.velt", "  version:", `  workers: { checked: ["store"] },\n  version:`);
+    await library(s, "other", "1.0.0");
+    await s.ok("app", ["add", "other", "--path", "../other"]);
+    expect(s.read("app/package.velt")).toContain(`workers: { checked: ["store"] }`);
+    expect(await s.fails("app", ["remove", "store"])).toContain("`workers.checked`");
+  });
+
+  it("names modules that are published", async () => {
+    const s = await Sandbox.make();
+    await library(s, "store", "1.0.0");
+    // Each is there for the author, and in no copy anyone else gets.
+    s.write("store/cache.velt", "let n = 0;\n");
+    s.write("store/src/target/state.velt", "let n = 0;\n");
+    const manifest = s.read("store/package.velt");
+    const names = (field: string, path: string): void => s.write(
+      "store/package.velt",
+      manifest.replace("  version:", `  workers: { ${field}: ["${path}"] },\n  version:`),
+    );
+    names("perWorker", "cache.velt");
+    await s.ok("store", ["manifest"]);
+    expect(await s.fails("store", ["publish"])).toContain(
+      "cannot publish `store`: `workers.perWorker` names `cache.velt`, which is not among the published files",
+    );
+    names("process", "src/target/state.velt");
+    expect(await s.fails("store", ["publish"])).toContain(
+      "`workers.process` names `src/target/state.velt`, which is not among the published files",
+    );
+    expect(s.has("home/registry/store")).toBe(false);
   });
 });
