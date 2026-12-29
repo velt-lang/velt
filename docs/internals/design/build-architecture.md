@@ -163,7 +163,8 @@ runs on the executor.
 
 One whose check starts over many times costs more by the unit, a check alone when it takes over twice
 the rounds of a whole one, so the note has the rounds too. A large program goes by the unit only once
-such a note says that its last whole check took few. The two ways load std differently: which it is to
+such a note says that its last whole check took few, and only while it takes no more so than whole: each
+round looks at all of its own code, whatever the unit saves of std's. The two ways load std differently: which it is to
 be is guessed by words in the root file's text, a program guessed wrong is loaded a second time, and
 the note tells the next one. A debug build by the unit links std's prebuilt hook objects as a whole one
 does, one with `VELT_UNITS=1` or `2` none. One whose lowering meets what the unit left out is built

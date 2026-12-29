@@ -7,7 +7,7 @@ import { decodeAllowNative } from "./allow_native";
 import { decodeDependencies } from "./dependencies";
 import { decodeLint } from "./lint_config";
 import { hasSources } from "./native_config";
-import { Manifest } from "./manifest";
+import { INHERITED_VERSION, Manifest } from "./manifest";
 import { Problems } from "./problems";
 import { decodeRegistries } from "./registries";
 import { ManifestError } from "./manifest_error";
@@ -36,8 +36,8 @@ import { checkName, splitScoped } from "../names";
 class Decoder {
   p: Problems = new Problems();
 
-  /** The manifest of `value`, `pkg`'s data. */
-  manifest(value: Data): Manifest {
+  /** The manifest of `value`, `pkg`'s data; `part`: of some of its fields, which need others. */
+  manifest(value: Data, part: bool = false): Manifest {
     const m = new Manifest();
     if (!this.p.object(value, "the manifest")) {
       return m;
@@ -58,7 +58,8 @@ class Decoder {
         version = true;
         const s = this.p.string(v, "version");
         if (s != null) {
-          this.p.check(checkVersion(s));
+          // The reader of a package's directory puts the workspace's number in its place.
+          this.p.check(s == INHERITED_VERSION ? null : checkVersion(s));
           m.version = s;
         }
       } else if (key == "velt") {
@@ -124,6 +125,9 @@ class Decoder {
       } else {
         this.p.unknown(key);
       }
+    }
+    if (part) {
+      return m;
     }
     if (!name) {
       this.p.problems.push("the manifest is missing `name`");
@@ -318,8 +322,20 @@ class Decoder {
  * when vpm would refuse it.
  */
 export function readManifest(src: string): Manifest {
+  return decodeManifest(parseManifest(src));
+}
+
+/** What is wrong with `fields`, some of a manifest's, each looked at alone. */
+export function checkPart(fields: Data): string[] {
   const decoder = new Decoder();
-  const m = decoder.manifest(parseManifest(src));
+  decoder.manifest(fields, true);
+  return decoder.p.problems;
+}
+
+/** The manifest with the data `data`; throws `ManifestError` as `readManifest`. */
+export function decodeManifest(data: Data): Manifest {
+  const decoder = new Decoder();
+  const m = decoder.manifest(data);
   if (decoder.p.problems.length > 0) {
     throw new ManifestError(decoder.p.problems.join("\n"));
   }

@@ -1,0 +1,35 @@
+// `Stats.mode` on every target: what kind of file it is, and the permissions the target has. A file
+// that its owner may write and all may read is `0o644`, Windows has the read-only attribute alone, so
+// `0o666`, as Node says there, and WASI has no permissions, so 0.
+import { platform } from "velt/os";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  removeSync,
+  stat,
+  statSync,
+  writeFileSync,
+} from "velt/fs";
+
+async function main() {
+  const dir = "velt_fs_stat_mode_portable_tmp";
+  if (existsSync(dir)) {
+    removeSync(dir, { recursive: true }); // left by an interrupted run
+  }
+  mkdirSync(dir);
+  const file = `${dir}/file`;
+  writeFileSync(file, "abc");
+  const readable = platform() == "win32" ? 0o666 : platform() == "wasi" ? 0 : 0o444;
+
+  const f = statSync(file);
+  console.log("file", (f.mode & 0o170000).toString(8), f.isFile(), f.isDirectory());
+  console.log((f.mode & readable) == readable, platform() != "wasi" || f.mode == 0o100000);
+  const d = await stat(dir);
+  console.log("folder", (d.mode & 0o170000).toString(8), d.isFile(), d.isDirectory());
+  console.log((d.mode & readable) == readable, platform() != "wasi" || d.mode == 0o040000);
+  console.log(lstatSync(file).mode == f.mode, lstatSync(dir).mode == d.mode);
+  removeSync(dir, { recursive: true });
+}
+
+main();

@@ -15,6 +15,8 @@ pub struct Project {
     pub manifest: Manifest,
     /// Installed dependency graph (root package first).
     pub graph: PackageGraph,
+    /// The `package.local.velt` files that changed it.
+    pub local_files: Vec<PathBuf>,
 }
 
 impl Project {
@@ -37,10 +39,15 @@ impl Project {
     /// Installs the package enclosing `start` before a build that opens it again: what every open warns of
     /// is left to that one.
     pub fn settle(start: &Path, locked: bool, target: &str) -> Result<(), String> {
+        Project::settled(start, locked, target).map(drop)
+    }
+
+    /// The package enclosing `start`, installed first if it has to be, with nothing said.
+    pub fn settled(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
         let target = Some(target);
         match vpm::manifest::find_package_root(start) {
-            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(drop),
-            None => Ok(()),
+            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(Some),
+            None => Ok(None),
         }
     }
 
@@ -90,8 +97,12 @@ impl Project {
             None => vpm::record::Opened {
                 graph: vpm::local::graph(&root, opts.target)?,
                 warnings: vec![],
+                local: Default::default(),
             },
         };
+        if let Some(line) = opened.local.line.as_ref().filter(|_| warns) {
+            crate::style::line(format_args!("note: {line}"));
+        }
         for warning in &opened.warnings {
             crate::style::warning(warning);
         }
@@ -106,8 +117,9 @@ impl Project {
         }
         Ok(Project {
             root,
-            manifest,
+            manifest: opened.local.manifest.unwrap_or(manifest),
             graph: opened.graph,
+            local_files: opened.local.files,
         })
     }
 

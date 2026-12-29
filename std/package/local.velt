@@ -1,0 +1,15 @@
+// velt/package (internal): the type of a local file, `package.local.velt`
+// (https://veltlang.com/docs/tooling/manifest/ "package.local.velt").
+
+import type { Package } from "./manifest";
+
+/// What a `package.local.velt` says: the one `export const local: LocalPackage = { … }` of a file beside
+/// `package.velt` that isn't committed. Its fields go before `package.velt`'s in every build on this
+/// machine, objects entry by entry. One in a folder above a package has `dependencies` alone, and changes
+/// what the packages below name.
+export type LocalPackage = Partial<Omit<Package, "name" | "version" | "velt" | "registry" | "registries">> & {
+  /// The packages from a repository or an archive whose C and Rust sources may be built here, or
+  /// `true` for all: what `VELT_NATIVE_FROM_SOURCE=1` allows for one command. `allowNative` has to
+  /// name them all the same.
+  nativeFromSource?: true | string[];
+};

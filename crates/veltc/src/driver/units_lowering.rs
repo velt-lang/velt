@@ -173,7 +173,7 @@ fn load_where_it_pays(
         if units_pay::asks_rounds(scope, &note, loaded, for_unit) {
             note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
         }
-        units_pay::pays(sess, scope, &note, loaded, for_unit)
+        units_pay::pays(sess, opts, scope, &note, loaded, for_unit)
     };
     if for_unit {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a

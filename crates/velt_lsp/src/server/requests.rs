@@ -144,7 +144,9 @@ impl Server<'_> {
                         .docs
                         .get(&pos.text_document.uri)
                         .and_then(|d| d.path.parent().map(std::path::Path::to_path_buf));
-                    let hover = manifest::hover(text, at, &self.registry, dir.as_deref());
+                    let local =
+                        manifest::is_local(&crate::documents::uri_to_path(&pos.text_document.uri));
+                    let hover = manifest::hover(text, at, &self.registry, dir.as_deref(), local);
                     return Ok(json(hover));
                 }
                 let hover = self
@@ -170,7 +172,10 @@ impl Server<'_> {
                         .docs
                         .get(&pos.text_document.uri)
                         .and_then(|d| d.path.parent().map(std::path::Path::to_path_buf));
-                    let list = manifest::completion(text, at, &self.registry, dir.as_deref());
+                    let local =
+                        manifest::is_local(&crate::documents::uri_to_path(&pos.text_document.uri));
+                    let list =
+                        manifest::completion(text, at, &self.registry, dir.as_deref(), local);
                     return Ok(json(list));
                 }
                 Ok(json(self.completion(pos, trigger)))
