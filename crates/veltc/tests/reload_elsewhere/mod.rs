@@ -27,10 +27,9 @@ fn saves_are_taken(dir: &Path, input: &str, at: &Path, later: bool) {
         .unwrap_or_else(|e| panic!("{e}"));
     dev.wait_stdout(Mark::default(), "moved")
         .unwrap_or_else(|e| panic!("{e}"));
-    let given = |name: &str| {
-        let dir = Path::new(input).parent().unwrap();
-        dir.join(name).display().to_string().replace('\\', "/")
-    };
+    // As it is from the directory `velt dev` was started in.
+    let name = lib.strip_prefix(dir).unwrap().display().to_string();
+    let name = name.replace('\\', "/");
 
     let mark = dev.mark();
     save(&lib, part("\"part2\""));
@@ -44,7 +43,7 @@ fn saves_are_taken(dir: &Path, input: &str, at: &Path, later: bool) {
     dev.wait_stderr(mark, "velt dev: build failed")
         .unwrap_or_else(|e| panic!("{e}"));
     let said = dev.stderr_since(mark);
-    let named = format!("{}:1:", given("lib/part.velt"));
+    let named = format!("{name}:1:");
     let is_named = |l: &String| l.replace('\\', "/").starts_with(&named);
     assert!(said.iter().any(is_named), "{named}: {said:?}");
 
