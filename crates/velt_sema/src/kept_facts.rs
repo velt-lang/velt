@@ -5,27 +5,20 @@ use crate::KeptCheck;
 impl KeptCheck {
     /// The modules the context checked, their paths in order (generated ones included).
     pub fn module_paths(&self) -> Vec<&str> {
-        self.cx().modules.iter().map(|m| m.path.as_str()).collect()
+        self.modules().iter().map(|m| m.path.as_str()).collect()
     }
 
     /// The source file of each module, and whether it is std's, in the order of
     /// [`module_paths`](Self::module_paths).
     pub fn module_files(&self) -> Vec<(velt_common::FileId, bool)> {
-        self.cx()
-            .modules
-            .iter()
+        (self.modules().iter())
             .map(|m| (m.file, m.is_std))
             .collect()
     }
 
-    /// The number of the context's definitions.
-    pub fn definitions(&self) -> usize {
-        self.cx().defs.len()
-    }
-
     /// The number of top-level items of each module, read through the context's borrows.
     pub fn items(&self) -> usize {
-        self.cx().modules.iter().map(|m| m.ast.items.len()).sum()
+        self.modules().iter().map(|m| m.ast.items.len()).sum()
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the
