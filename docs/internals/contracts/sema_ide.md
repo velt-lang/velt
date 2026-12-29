@@ -40,6 +40,7 @@ spans cover the offset, the shortest wins.
 | `throws_of(def: &DefRef) -> Option<&str>` | What a function, method, constructor or closure-valued variable throws (declared or inferred), spelled like `detail` (`NotFound \| Forbidden`); `None` when it throws nothing or `def` is not callable. |
 | `mutation_of(def: &DefRef) -> Option<&Mutation>` | What a function, method or constructor modifies, as ownership inference decided: `Mutation { this: bool, params: Vec<String> }` (`this`: a method that modifies its receiver, never a constructor; `params`: parameters whose contents it modifies, in declaration order; `any()`: either). `None` for anything else, closures included (callbacks take their arguments by a fixed convention). |
 | `names_in(file: FileId) -> impl Iterator<Item = (Span, &DefRef)>` | Every name in `file` that denotes something, and what. |
+| `asked_generators() -> &[Asked]` | The instances the program asks its source generators for, each with its key and the files that declare the function and the types its generator sees. The check for an editor runs none. |
 | `references(def: &DefRef) -> Vec<Span>` | Every span naming `def` (its declaration included) in all modules, sorted, deduplicated. Uses through an import alias are included (their text is the alias). |
 
 ## Type query

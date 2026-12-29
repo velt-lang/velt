@@ -142,6 +142,7 @@ impl Analysis {
             type_index,
             ref_index,
             late_refused: _,
+            asked: _,
         } = self;
         shift.diagnostics(diagnostics);
         for (at, def) in refs {

@@ -12,6 +12,7 @@ use velt_lsp::{LoadedProgram, ModuleEntry, ProgramLoader, SlowJob};
 use velt_sema::SourceModule;
 use vpm::{OpenOptions, PackageGraph};
 
+use crate::generate::clean::{self, Clean};
 use velt_loader as loader;
 
 #[path = "lsp_packages.rs"]
@@ -36,6 +37,8 @@ pub struct CliLoader {
     packages: Mutex<HashMap<PathBuf, Installed>>,
     /// The std root's public modules, listed once.
     std_modules: Mutex<Option<(PathBuf, Vec<ModuleEntry>)>>,
+    /// The generated code known to be right.
+    clean: Clean,
 }
 
 /// A package as installed from one state of its manifest.
@@ -231,11 +234,36 @@ impl ProgramLoader for CliLoader {
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        asked: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
+        if asked.is_empty() {
+            return None;
+        }
+        let keys = clean::keys(sm, modules, asked);
+        let known = keys.as_ref().is_some_and(|k| self.clean.has(k));
+        let says = std::env::var_os("VELT_SEMA_TIMINGS").is_some();
+        let name = path.file_name().unwrap_or_default().display().to_string();
+        let say = move |what: &str| {
+            if says {
+                eprintln!("velt-lsp: generators for {name}: {what}");
+            }
+        };
+        say(if known { "known" } else { "asked" });
+        if known {
+            return None;
+        }
         // The package `load` installed for it, if any (a std file has none).
         let graph = self.installed_graph(path);
         let program = crate::generate::editor::Program::copy(sm, modules, root, graph)?;
-        Some(Box::new(move || program.generator_diagnostics()))
+        let clean = self.clean.clone();
+        Some(Box::new(move || {
+            let (found, read) = program.generator_diagnostics();
+            if let (Some(read), Some(keys)) = (read, keys) {
+                clean.note(keys, read);
+                say("right");
+            }
+            found
+        }))
     }
 }
 

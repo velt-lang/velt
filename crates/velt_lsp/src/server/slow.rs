@@ -150,9 +150,25 @@ impl Server<'_> {
             let (file, text) = (analysis.file(), analysis.text().to_string());
             let job = caught(|| {
                 let root = analysis.root;
-                (self.loader).slow_diagnostics(&path, &analysis.sm, &analysis.modules, root)
+                let asked = analysis
+                    .ide
+                    .as_ref()
+                    .map_or(&[][..], |i| i.asked_generators());
+                let (sm, modules) = (&analysis.sm, &analysis.modules);
+                (self.loader).slow_diagnostics(&path, sm, modules, root, asked)
             });
             let Ok(Some(job)) = job else {
+                // What was found before is of a text that asked.
+                if self
+                    .slow
+                    .found
+                    .remove(&uri)
+                    .is_some_and(|f| !f.found.is_empty())
+                {
+                    let diags = diagnostics::for_document(analysis, &[], &|p| self.uri_of(p));
+                    let version = doc.version;
+                    self.publish(uri, diags, Some(version));
+                }
                 continue;
             };
             let (tx, rx) = crossbeam_channel::bounded(1);
@@ -241,6 +257,7 @@ mod tests {
             _: &SourceMap,
             _: &[SourceModule],
             _: usize,
+            _: &[velt_sema::generated::Asked],
         ) -> Option<SlowJob> {
             self.0.store(true, Ordering::SeqCst);
             None
