@@ -81,7 +81,7 @@ pub fn stamp_inputs(checked: &Checked, inputs: &mut Vec<String>) {
 
 /// Check the C declarations of `p` (std's, in `std_files`, aside) against their libraries'
 /// headers for `target`: a package built here runs clang, one fetched has its record
-/// (`c-headers.json`) compared. Every library a package declares functions of lists its
+/// (`c-headers.json`) compared, or is checked here too ([`checked_here`]). Every library a package declares functions of lists its
 /// headers or says `unchecked: true`. Errors go to `diags`; what passed is returned.
 pub fn check(
     p: &hir::Program,
@@ -149,21 +149,28 @@ pub fn check(
         let Some(zig_target) = zig_target(target) else {
             continue;
         };
-        // A crate's header, written here from the crate (a fetched package has the record).
-        if !package.fetched {
+        // A crate's header, written here from the crate (a published package has the record).
+        let here = checked_here(package);
+        if here {
             if let Err(e) = generate_headers(package) {
                 diags.push(Diagnostic::error(e, decls[0].span));
                 continue;
             }
         }
+        // `generate_headers` found the directory.
+        let dir = here.then(|| generated_dir(package).ok()).flatten();
+        let written = (dir.zip(lib.as_ref())).map(|(dir, l)| l.checked_headers_in(&library, &dir));
         let read = LibraryHeaders {
-            headers: &headers,
+            headers: match &written {
+                Some(written) => written,
+                None => &headers,
+            },
             defines,
             includes,
         };
-        let record = match package.fetched {
-            true => compare_record(package, &library, &decls, read, zig_target, diags),
-            false => check_library(&root, &library, read, &decls, (zig_target, target), diags),
+        let record = match here {
+            false => compare_record(package, &library, &decls, read, zig_target, diags),
+            true => check_library(&root, &library, read, &decls, (zig_target, target), diags),
         };
         if let Some(record) = record {
             checked.entry(root).or_default().insert(library, record);
@@ -172,11 +179,46 @@ pub fn check(
     checked
 }
 
+/// Whether `package`'s declarations are checked with clang on this machine: a package built here, and
+/// one from a git repository whose author committed no record (`c-headers.json`). It was never
+/// published, and the commit has the headers. What clang read is remembered as for any. Writing a
+/// crate's header runs cargo in it, which a git package may ask for only where its libraries are
+/// built here (`VELT_NATIVE_FROM_SOURCE=1`).
+pub(super) fn checked_here(package: &GraphPackage) -> bool {
+    if !package.fetched {
+        return true;
+    }
+    let mut libraries = package.c_libraries.values();
+    let built = matches!(package.c_bundle, Some(vpm::graph::CBundle::FromSource(_)));
+    package.checkout
+        && !package.root.join(vpm::c_headers::FILE).exists()
+        && (built || !libraries.any(|l| l.has_generated_header()))
+}
+
+/// Where the headers of `package`'s crates are written: in the package, or for a fetched one, whose
+/// files are checked against its commit, in `$VELT_HOME/cache/headers/`. As a header is named: relative
+/// to the package's root or absolute, with `/`.
+pub(super) fn generated_dir(package: &GraphPackage) -> Result<String, String> {
+    use vpm::native::crate_header::GENERATED_DIR;
+    if !package.fetched {
+        return Ok(GENERATED_DIR.to_string());
+    }
+    let root = vpm::relpath::absolute(&package.root);
+    let hash = Sha256::digest(root.to_string_lossy().as_bytes());
+    let hash: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let home = vpm::relpath::absolute(&vpm::locations::velt_home()?);
+    let dir = home.join("cache/headers/crates").join(hash);
+    Ok(vpm::relpath::plain(&dir)
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
 /// Writes the headers of `package`'s crate libraries that list none
 /// (`vpm::native::crate_header`), unless they are current: what its declarations are checked
-/// against.
+/// against, in [`generated_dir`].
 pub(super) fn generate_headers(package: &GraphPackage) -> Result<(), String> {
-    vpm::native::crate_header::generate_all(&package.root, &package.c_libraries)
+    let out = package.root.join(generated_dir(package)?);
+    vpm::native::crate_header::generate_all(&package.root, &out, &package.c_libraries)
         .map_err(|e| format!("package `{}`: {e}", package.name))
 }
 

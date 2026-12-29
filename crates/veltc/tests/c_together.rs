@@ -211,17 +211,11 @@ fn a_registry_s_bundle_needs_no_zig_and_no_cargo() {
     assert_eq!(ok(velt(&user, &home, &none, &["run", "--release"])), "41\n");
 }
 
-#[test]
-fn a_git_dependency_s_libraries_call_each_other() {
-    let Some(_zig) = zig() else { return };
-    let dir = test_dir::TestDir::new();
-    let home = zig_home::home(dir.path());
-    let scene = dir.path().join("scene");
-    package(&scene, "");
-    ok(velt(&scene, &home, &[], &["native", "headers"]));
+/// Makes the package at `scene` a git repository; its address.
+fn commit(scene: &Path) -> String {
     let git = |args: &[&str]| {
         let mut c = no_window::command("git");
-        c.arg("-C").arg(&scene);
+        c.arg("-C").arg(scene);
         c.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
         ok(c.args(["-c", "commit.gpgsign=false"])
             .args(args)
@@ -233,10 +227,18 @@ fn a_git_dependency_s_libraries_call_each_other() {
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "scene"]);
     let path = scene.display().to_string().replace('\\', "/");
-    let url = format!(
-        "file://{}{path}",
-        if path.starts_with('/') { "" } else { "/" }
-    );
+    let root = if path.starts_with('/') { "" } else { "/" };
+    format!("file://{root}{path}")
+}
+
+#[test]
+fn a_git_dependency_s_libraries_call_each_other() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let scene = dir.path().join("scene");
+    package(&scene, "");
+    let url = commit(&scene);
     let user = dir.path().join("user");
     let allow = format!("{{ name: \"scene\", git: \"{url}\" }}");
     app(
@@ -247,6 +249,64 @@ fn a_git_dependency_s_libraries_call_each_other() {
     let here = [("VELT_NATIVE_FROM_SOURCE", "1")];
     assert_eq!(ok(velt(&user, &home, &here, &["run"])), "41\n");
     assert_eq!(ok(velt(&user, &home, &here, &["run", "--release"])), "41\n");
+}
+
+/// The constants of a git package that has no record of them (`c-headers.json`) are read from its headers
+/// where it is used, a crate's written one among them, also on a machine that has no zig yet: `velt`
+/// fetches it, here from the one the test has.
+#[cfg(unix)]
+#[test]
+fn a_git_package_s_constants_need_no_record_and_no_zig() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let scene = dir.path().join("scene");
+    package(&scene, "");
+    let header = "#define DRAW_LAYERS 3\nint draw_run(int x);\n";
+    write(scene.join("native/draw.h"), header);
+    let limit = canvas_rs(10) + "\npub const CANVAS_LIMIT: i32 = 4;\n";
+    write(scene.join("native/canvas/src/lib.rs"), &limit);
+    let constants = "\ndeclare c const DRAW_LAYERS: i32;\ndeclare c const CANVAS_LIMIT: i32;\n\nexport const layers = DRAW_LAYERS * 10 + CANVAS_LIMIT;\n";
+    write(scene.join("src/lib.velt"), &format!("{LIB}{constants}"));
+    let url = commit(&scene);
+    let user = dir.path().join("user");
+    let allow = format!("{{ name: \"scene\", git: \"{url}\" }}");
+    app(
+        &user,
+        &allow,
+        &format!("{{ git: \"{url}\", branch: \"main\" }}"),
+    );
+    let main = "import { layers, run } from \"scene\";\n\nfunction main() {\n  console.log(`${run()} ${layers}`);\n}\n";
+    write(user.join("src/main.velt"), main);
+
+    let release = zig.parent().unwrap();
+    let version = velt_toolchain::zig::VERSION;
+    let name = release.file_name().unwrap().to_string_lossy();
+    let fetches = format!(
+        "#!/bin/sh\nif [ \"$2\" = zig ]; then\n  echo \"$3\" >> '{log}'\n  mkdir -p \"$VELT_HOME/cache/zig/$3\"\n  ln -s '{release}' \"$VELT_HOME/cache/zig/$3/{name}\"\nelse\n  exec '{velt}' \"$@\"\nfi\n",
+        log = dir.path().join("fetched").display(),
+        release = release.display(),
+        velt = velt_cli::program().display(),
+    );
+    let cli = dir.path().join("velt-cli");
+    write(cli.clone(), &fetches);
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [&["run"][..], &["run", "--release"]] {
+        let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        c.args(args)
+            .current_dir(&user)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", &home)
+            .env("VELT_REGISTRY", home.join("registry"))
+            .env("VELT_CLI", &cli)
+            .env("VELT_COMPILER", env!("CARGO_BIN_EXE_velt"))
+            .env("VELT_NATIVE_FROM_SOURCE", "1")
+            .env_remove("VELT_ZIG");
+        assert_eq!(ok(c.output().unwrap()), "41 34\n", "{args:?}");
+    }
+    let fetched = std::fs::read_to_string(dir.path().join("fetched")).unwrap();
+    assert_eq!(fetched, format!("{version}\n"));
 }
 
 /// What can't be linked says which libraries and functions it is about.

@@ -1050,9 +1050,10 @@ native: {
   `c-headers.json` at the package root: per target and library, a digest of each declaration, of
   each of the package's own headers the parse read, and of the library's `defines` (with its
   `includes`, when it has any), plus the
-  values of its `declare c const`s. `velt publish` runs it for a package with `native.c`; git
-  packages commit the file. A fetched package's declarations must be in the record for the
-  build's target, and each recorded header it ships must have its digest. Users never run clang.
+  values of its `declare c const`s. `velt publish` runs it for a package with `native.c`. A git
+  package may commit the file; one without it is checked where it is used, as one's own is, with the pinned
+  zig and the headers of the commit, and what passed is remembered. Any other fetched package's declarations must be in the record for the
+  build's target, and each recorded header it ships must have its digest. Users of a published package never run clang.
 - **Every C library a package declares functions of lists `headers` or says `unchecked: true`.**
   `velt check` and the `allowNative` error show which libraries are unchecked.
 - **std** has no manifest, so `velt native headers --std` checks the std files listed in
