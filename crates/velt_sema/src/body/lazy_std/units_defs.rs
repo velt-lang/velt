@@ -54,6 +54,27 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     }
 }
 
+/// Of the definitions below `n` of std's unit, which the program doesn't have ([`exists`]): what each
+/// module says of all of its own, but for the few asked by name.
+pub(crate) fn not_there(cx: &Ctx, n: usize) -> Vec<bool> {
+    if cx.units_stage != crate::units::Stage::App || cx.lazy.units_live_memo.is_none() {
+        return vec![false; n];
+    }
+    let loaded = &cx.lazy.units_loaded_memo;
+    let of_module = |m: u32| m != crate::units::NO_MODULE && loaded.get(m as usize) == Some(&false);
+    let mut out: Vec<bool> = (cx.unit_sums.places.iter().take(n))
+        .map(|(_, m)| of_module(m))
+        .collect();
+    out.resize(n, false);
+    for d in cx.shared_shapes.iter().chain(cx.entries.keys()) {
+        if let Some(a) = out.get_mut(d.0 as usize) {
+            *a = false;
+        }
+    }
+    debug_assert!((0..n).all(|i| out[i] != exists(cx, DefId(i as u32))));
+    out
+}
+
 /// Is module `m` one the program has: in the app's stage of a check by units once the walk is
 /// prepared, one lazy std would have loaded; otherwise every module. Its scope is then read
 /// without decoding the others' (`Ctx::scopes`).
@@ -118,7 +139,8 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         .min(cx.unit_sums.places.len())
         .min(cx.std_stubs.len());
     let mut out = vec![];
-    for i in 0..n {
+    let absent = not_there(cx, n);
+    for i in (0..n).filter(|&i| !absent[i]) {
         let Some((kind, m)) = cx.unit_sums.places.get(i) else {
             break;
         };
@@ -126,7 +148,6 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
         if kind != crate::units::kind::FN
             || m == crate::units::NO_MODULE
-            || !exists(cx, d)
             || super::walks(cx, d)
             || !cx.std_stubs.holds(i)
             || whole()
@@ -140,7 +161,7 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
             out.push(d);
             continue;
         }
-        let stub = cx.std_stubs[i].clone();
+        let stub = cx.std_stubs.owned(i);
         if let Some(stub) = stub {
             cx.defs.put_stub(i, stub);
             out.push(d);

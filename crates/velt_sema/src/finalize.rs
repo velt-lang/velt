@@ -21,9 +21,11 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
         return vec![];
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
+    let absent = crate::body::lazy_std::not_there(cx, base);
     // Functions and constants only: the program's tables name types of every module (an
-    // implementation's type, which lowering's scans of `Program::impls` read), so types stay,
-    // but in a check nothing lowers (`CheckOptions::check_only`).
+    // implementation's type, which lowering's scans of `Program::impls` read), and an object type of
+    // one lends its name to the same shape in the program. So types stay, but in a check nothing
+    // lowers (`CheckOptions::check_only`).
     let types = cx.lazy.check_only;
     let code = |i: usize| {
         use crate::units::kind;
@@ -33,8 +35,8 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
             _ => false,
         }
     };
-    let absent: Vec<bool> = (0..base)
-        .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+    let absent: Vec<bool> = (absent.iter().enumerate())
+        .map(|(i, &a)| a && code(i))
         .collect();
     let show = std::env::var_os("VELT_UNITS_ABSENT").is_some();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
@@ -78,13 +80,16 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         _ => 0,
     };
     for i in 0..cx.info.len() {
+        if absent.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let d = DefId(i as u32);
         // std's unit's definitions were finished by std's own check (`units::finish_std`
         // finishes its functions as below), and reading one decodes it; those it left to build
         // are built here, and so are the bodies the app's check checked again (`units::glue`),
         // whose errors are the program's.
         let finished = i < std_defs && cx.defs.holds(i) && !cx.unit_glue.contains(&d);
-        if absent.get(i).copied().unwrap_or(false) || finished {
+        if finished {
             continue;
         }
         if cx.defs[i].is_some() {
@@ -92,7 +97,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             continue;
         }
         if let Some(a) = (i < std_defs).then(|| type_not_loaded(cx, i)).flatten() {
-            cx.defs[i] = Some(Def::Adt(a));
+            cx.defs[i] = Some(a);
             continue;
         }
         let def = match &cx.info[i] {
@@ -172,16 +177,28 @@ const MADE_BY_LOWERING: [&str; 4] = [
 /// load: [`without_values`], and without its fields, which nothing asks of a type no value has. Its
 /// name, by which it is found, is all that is read of its record: the program names a few of the
 /// hundreds there are, and to build each from its whole record cost more than those it has.
-fn type_not_loaded(cx: &Ctx, i: usize) -> Option<AdtDef> {
-    let of = cx.unit_sums.places.get(i)?;
-    if of.0 != crate::units::kind::ADT || crate::body::lazy_std::exists(cx, DefId(i as u32)) {
+fn type_not_loaded(cx: &Ctx, i: usize) -> Option<Def> {
+    let (kind, _) = cx.unit_sums.places.get(i)?;
+    if kind != crate::units::kind::ADT && kind != crate::units::kind::IFACE
+        || crate::body::lazy_std::exists(cx, DefId(i as u32))
+    {
         return None;
+    }
+    if kind == crate::units::kind::IFACE {
+        let (name, generics) = cx.info.iface_head(i)?;
+        return Some(Def::Interface(InterfaceDef {
+            name: crate::iface_names::in_program(cx, DefId(i as u32), &name),
+            generics: generics as u32,
+            fields: vec![],
+            methods: vec![],
+            span: velt_common::Span::DUMMY,
+        }));
     }
     let head = cx.info.adt_head(i)?;
     if head.kind != AdtKind::Class || MADE_BY_LOWERING.contains(&head.qual_name.as_str()) {
         return None;
     }
-    Some(AdtDef {
+    Some(Def::Adt(AdtDef {
         name: head.qual_name,
         kind: head.kind,
         generics: head.generics as u32,
@@ -203,7 +220,7 @@ fn type_not_loaded(cx: &Ctx, i: usize) -> Option<AdtDef> {
         accessors: vec![],
         vtable: vec![],
         span: velt_common::Span::DUMMY,
-    })
+    }))
 }
 
 /// The definition of declared function or constant `i` that has no body (`None` for one without
