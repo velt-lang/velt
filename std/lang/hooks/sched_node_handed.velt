@@ -331,13 +331,11 @@ export function uncaughtFirst(): void {
 /** Is an entry listed at number `seq` or before still undecided (sched_handed_later.velt)? */
 export function listedUpTo(seq: usize): bool {
   const g = t.main();
-  if (BUSY.load() !== 0) {
-    // A decision under way decides it, and looks again at its end.
-    return true;
-  }
   const k = lock(g);
   let n = m.ld(g + t.E_HR_HEAD);
-  let found = false;
+  // A decision takes entries off the list and counts itself under this lock.
+  // Looking before the lock can miss both the entries and the decision.
+  let found = BUSY.load() !== 0;
   while (n !== 0 && !found) {
     found = m.ld(x.get(n) + x.X_HR_SEQ) <= seq;
     n = m.ld(n + nd.N_UNHANDLED_NEXT);
@@ -372,6 +370,16 @@ function atExitSlow(): void {
     decide(g, m.load(g + t.E_HR_SEQ));
   }
   hl.atExit();
+  // Only here on worker 0, after the last turn. uncaughtFirst can itself be
+  // called while dropping a result, so it must never wait for the reporter.
+  if (hl.reporting()) {
+    const until = performance.now() + END_WAIT_MS;
+    while (hl.reporting() && performance.now() < until) {
+      ex.takeExit(g);
+      m.yieldCore();
+    }
+    ex.takeExit(g);
+  }
 }
 
 /**
