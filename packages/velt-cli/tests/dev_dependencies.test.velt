@@ -37,8 +37,8 @@ describe("a dev dependency", () => {
       `import { two } from "kit";\n\nexport const x: number = two();\n`,
     );
     const at = "src/more.velt:1:21: error: `kit` is a dev dependency";
-    expect(await s.fails("core", ["check"])).toContain(at);
-    expect(await s.fails("core", ["publish"])).toContain(at);
+    expect((await s.fails("core", ["check"])).replaceAll("\\", "/")).toContain(at);
+    expect((await s.fails("core", ["publish"])).replaceAll("\\", "/")).toContain(at);
     expect(s.has("home/registry/core/index.json")).toBe(false);
 
     // Moved to `dependencies` it is fine.

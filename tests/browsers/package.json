@@ -1,0 +1,9 @@
+{
+  "name": "velt-browsers",
+  "private": true,
+  "description": "The pinned Playwright, whose Firefox and WebKit run WebAssembly programs of several threads in the nightly (crates/veltc/tests/wasm_goldens/threads_in_a_browser.rs).",
+  "license": "MIT OR Apache-2.0",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

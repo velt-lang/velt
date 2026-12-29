@@ -73,6 +73,11 @@ pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
     written_from(cx, has, types, ifaces)
 }
 
+/// Does function `d` change what it only borrows ([`borrowed_writes`])?
+pub(super) fn writes_borrowed(cx: &Ctx, d: DefId) -> bool {
+    !borrowed_writes(cx, d).is_empty()
+}
+
 /// The part of [`code_written`] that no mode shows: what functions change while they only borrow
 /// it. Not what a hook changes of its own object, which `overlap::Replaced` knows field by field.
 ///
@@ -102,7 +107,7 @@ fn all_borrowed_writes(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FnValueWrites 
 }
 
 /// What code not known where it runs may write ([`code_written`]).
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct CodeWritten {
     /// The classes and structs.
     pub classes: FxHashSet<DefId>,

@@ -286,6 +286,13 @@ export const FIELDS: string[] = [
   "build: {}",
   "build: { cpu: \"Native\" }",
   "build: { opt: 3 }",
+  "build: { wasm: {} }",
+  "build: { wasm: { threads: true } }",
+  "build: { cpu: \"native\", wasm: { threads: false } }",
+  "build: { wasm: { threads: 4 } }",
+  "build: { wasm: { threads: \"true\" } }",
+  "build: { wasm: { thread: true } }",
+  "build: { wasm: true }",
   // C libraries.
   `native: { c: { x: { system: { default: "sqlite3" } } } }`,
   `native: { c: { x: { system: { darwin: "framework:Metal", linux: "m", win32: "user32" } } } }`,

@@ -132,7 +132,7 @@ describe("velt publish of a workspace's members", () => {
     );
     s.edit("repo/card/package.velt", `, far: { path: "../far" }`, "");
     s.write("repo/core/src/more.velt", `import "testkit";\n`);
-    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(
+    expect((await s.fails("repo", ["publish", "--workspace"])).replaceAll("\\", "/")).toContain(
       "src/more.velt:1:8: error: `testkit` is a dev dependency",
     );
     rmSync(s.path("repo/core/src/more.velt"));
