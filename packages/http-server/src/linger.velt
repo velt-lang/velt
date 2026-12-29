@@ -1,7 +1,6 @@
 // http-server (internal): the lingering close after an error response to input the server did
-// not read (a head or body too large) and at the end of every HTTP/2 connection (a GOAWAY, for
-// an error or a graceful stop, with the client's frames still arriving), as nginx's and
-// Kestrel's.
+// not read (a head or body too large) and after HTTP/2 GOAWAY while frames may still arrive.
+// HTTP/2 over TLS with a connection limit uses TcpStream.closeLingering() in h2/wait.velt.
 
 import { TcpStream } from "velt/net";
 

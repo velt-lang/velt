@@ -197,11 +197,17 @@ then the connection closes. A connection idle for `idleTimeout` with no streams 
 closes. A GOAWAY from the peer changes nothing on the server's side: the connection closes when
 its streams are done. On a connection error the server sends GOAWAY with the code.
 
-Every connection ends with a lingering close (`src/linger.velt`): after shutting down its
-sending side, the server reads and drops what the peer still sends until the peer closes, 2 s
-pass without input, 1 MiB has arrived or 10 s have passed. Closing a socket with unread input
-resets the connection, which can discard the GOAWAY and the last responses before the client
-reads them.
+Closing a socket with unread input can reset the connection and discard GOAWAY and the last
+responses before the client reads them. After shutting down its sending side the server reads
+and drops incoming data until the peer closes, 2 s pass without input or 10 s have passed.
+Cleartext connections and connections without a limit use `src/linger.velt` with a 1 MiB cap.
+
+With TLS and `maxConnections`, `src/h2/wait.velt` queues the TLS end under the admission lock
+and waits for the final writes outside it, subject to `writeTimeout`. Once those bytes are out
+the server can reuse the place. `TcpStream.closeLingering()` handles the remaining input with
+a 16 MiB cap. A lingering socket counts but can give way to a new client. If admission has
+already filled the place when the serving task reports the handover, `ConnectionLimit.tell`
+ends the linger immediately.
 
 ### RST_STREAM, priority, trailers, push
 
