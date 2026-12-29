@@ -175,6 +175,7 @@ impl<'a, 'm> Walk<'a, 'm> {
         if cx.makes_unit() {
             return KEPT;
         }
+        stores.looked_around.set(true);
         for d in &stores.values {
             let info = cx.fn_info(*d);
             if stored && stores.passed.contains(d) {
@@ -232,6 +233,7 @@ impl<'a, 'm> Walk<'a, 'm> {
         if cx.makes_unit() {
             return true;
         }
+        self.stores.looked_around.set(true);
         let of_program = |d: &DefId| !cx.modules[cx.fn_info(*d).module].is_std;
         let mut hooks: Vec<DefId> = (cx.hooked_classes.iter())
             .filter_map(|d| cx.adt(*d))

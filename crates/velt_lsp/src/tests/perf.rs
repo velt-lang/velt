@@ -88,6 +88,31 @@ fn levels_and_allow_comments() {
     let allowed = format!("// velt-allow(perf/class-as-data): shared on purpose\n{PAIR}");
     client.change(&doc, 2, &allowed);
     assert_eq!(client.checked(&doc)["diagnostics"], serde_json::json!([]));
+    // Another comment between them: the class isn't the allowed line any more.
+    let apart = allowed.replace("class Pair", "/* note */\nclass Pair");
+    client.change(&doc, 3, &apart);
+    let said = client.checked(&doc);
+    let said = kinds(said["diagnostics"].as_array().unwrap());
+    assert!(said.contains(&perf("class-as-data", 2)), "{said:?}");
+    client.shutdown();
+}
+
+/// A fix that copies code copies its comments, as they are now.
+#[test]
+fn a_fix_writes_the_comment_that_was_changed_since() {
+    let tmp = package("");
+    let mut client = Client::start();
+    let doc = uri_in(&tmp, "pair.velt");
+    let old = PAIR.replace("Pair(1)", "Pair(1 + /*old*/ 2)");
+    client.open(&doc, &old);
+    published(&mut client, &doc);
+    let new = old.replace("/*old*/", "/*new*/");
+    client.change(&doc, 2, &new);
+    let said = client.checked(&doc);
+    let diags = said["diagnostics"].as_array().unwrap();
+    let offered = actions(&mut client, &doc, &new, "Pair", diags);
+    let fixed = apply(&new, find(&offered, "make `Pair` an object type"), &doc);
+    assert!(fixed.contains("/*new*/"), "{fixed}");
     client.shutdown();
 }
 

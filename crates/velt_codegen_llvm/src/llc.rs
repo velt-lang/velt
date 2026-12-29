@@ -14,6 +14,7 @@
 //! download anything. `$VELT_LLVM_BIN` stays final: when set, zig is not tried.
 
 mod locals;
+pub(crate) mod stack_guard;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -166,8 +167,14 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
             "-o",
             "-",
         ])
-        .args(target.threads.then_some(THREAD_FEATURES));
+        .args(target.threads.then_some(THREAD_FEATURES))
+        // Text, for the guard of the stacks.
+        .args(target.threads.then_some("-S"));
         input = run_piped(cmd, &input, "opt")?.into();
+    }
+    if target.threads {
+        let ir = String::from_utf8_lossy(&input);
+        input = stack_guard::guarded(&ir).into_bytes().into();
     }
     let mut cmd = Command::new(&tools.llc);
     cmd.arg(debug.unwrap_or("-O3"))
@@ -203,6 +210,14 @@ pub(crate) fn compile_with_zig(
 ) -> CodegenResult<Vec<u8>> {
     let dir = ZigDir::new()?;
     let (input, output) = (dir.0.join("unit.ll"), dir.0.join("unit.o"));
+    let guarded;
+    let ir = match target.threads {
+        true => {
+            guarded = stack_guard::guarded(ir);
+            &guarded
+        }
+        false => ir,
+    };
     std::fs::write(&input, ir).map_err(|e| format!("codegen: cannot write the IR for zig: {e}"))?;
     let mut cmd = Command::new(zig);
     let cpu = match target.threads {
