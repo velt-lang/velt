@@ -236,6 +236,32 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
     }
 }
 
+/// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by
+/// them.
+fn align_numbers(
+    sess: &mut Session,
+    kept: &velt_sema::KeptCheck,
+    checked: &mut hir::Program,
+    files: &[velt_common::FileId],
+) {
+    let Some(before) = &sess.kept_lowering else {
+        return;
+    };
+    let t = Instant::now();
+    let done = kept.align(before.hir(), checked, files);
+    // Without them its numbers say nothing of the version before.
+    if let Ok(velt_sema::Aligned {
+        apart: Some(why), ..
+    })
+    | Err(why) = &done
+    {
+        sess.splice_refused = Some(why.clone());
+        sess.kept_lowering = None;
+    }
+    sess.aligned = Some(done);
+    sess.record("numbers", t);
+}
+
 /// The interface summary of `checked`, where the session asks for one and has none yet.
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
@@ -289,7 +315,12 @@ fn lower_warm(
             };
             sess.closures = Some(names.into());
         }
-        _ => number_closures(sess, &mut checked),
+        _ => {
+            number_closures(sess, &mut checked);
+            if edited.is_some() {
+                align_numbers(sess, kept, &mut checked, &files);
+            }
+        }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
