@@ -58,7 +58,7 @@ fn errors(sess: &Session, from: usize) -> Vec<String> {
     let said = |d: &Diagnostic| match d.labels.first() {
         Some(l) => {
             let (line, col) = sess.sm.line_col(l.span.file, l.span.lo);
-            let path = sess.sm.get(l.span.file).path.display();
+            let path = velt_common::shown::shown(&sess.sm.get(l.span.file).path);
             format!("{path}:{line}:{col}: {}", d.message)
         }
         None => d.message.clone(),
