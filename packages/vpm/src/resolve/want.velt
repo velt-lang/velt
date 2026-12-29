@@ -86,8 +86,25 @@ function wantOf(
 
 /** What `manifest`, of the package in `dir`, depends on, by name; `root` as in `Asked`. */
 export function wantsOf(manifest: Manifest, dir: string, root: bool): Named[] throws VpmError {
+  return wants(manifest, manifest.dependencies, dir, root);
+}
+
+/**
+ * What only the tests and tools of `manifest`'s package in `dir` need, by name. For the package that is
+ * installed, or a member of its workspace: nobody else's are followed.
+ */
+export function devWantsOf(manifest: Manifest, dir: string): Named[] throws VpmError {
+  return wants(manifest, manifest.devDependencies, dir, true);
+}
+
+function wants(
+  manifest: Manifest,
+  dependencies: Map<string, Dependency>,
+  dir: string,
+  root: bool,
+): Named[] throws VpmError {
   const out: Named[] = [];
-  for (const [name, dep] of manifest.dependencies) {
+  for (const [name, dep] of dependencies) {
     if (isWorkspace(dep)) {
       throw new VpmError(
         `dependency \`${name}\` of \`${manifest.name}\` is \`"workspace"\`, but \`${manifest.name}\` is not a member of a workspace (no velt.workspace.velt above it lists it)`,

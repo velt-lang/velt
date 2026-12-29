@@ -118,6 +118,38 @@ function allowNativeJson(a: AllowNative): string {
   return url != null ? `{"name":${quote(a.name)},"url":${quote(url)}}` : quote(a.name);
 }
 
+function dependenciesJson(dependencies: Map<string, Dependency>): string {
+  const deps: string[] = [];
+  for (const [name, d] of dependencies) {
+    if (d.simple != null) {
+      deps.push(`${quote(name)}:${quote(d.simple)}`);
+      continue;
+    }
+    const fields: string[] = [];
+    const pairs: [string, string | null][] = [
+      ["version", d.version],
+      ["path", d.path],
+      ["git", d.git],
+      ["branch", d.branch],
+      ["tag", d.tag],
+      ["rev", d.rev],
+      ["url", d.url],
+      ["sha256", d.sha256],
+    ];
+    for (const [k, v] of pairs) {
+      if (v != null) {
+        fields.push(`${quote(k)}:${quote(v)}`);
+      }
+    }
+    const strip = d.strip;
+    if (strip != null) {
+      fields.push(`"strip":${strip}`);
+    }
+    deps.push(`${quote(name)}:{${fields.join(",")}}`);
+  }
+  return `{${deps.join(",")}}`;
+}
+
 /** A package's manifest. */
 export class Manifest {
   name: string = "";
@@ -132,6 +164,8 @@ export class Manifest {
   /** The registry of every package under a root, by root. */
   registries: Map<string, string> = new Map();
   dependencies: Map<string, Dependency> = new Map();
+  /** What only the package's own tests, benches and tools import; nobody who depends on it gets them. */
+  devDependencies: Map<string, Dependency> = new Map();
   paths: Map<string, string> = new Map();
   imports: Map<string, Variant[]> = new Map();
   hostModules: Map<string, string> = new Map();
@@ -176,35 +210,10 @@ export class Manifest {
     if (this.registries.size > 0) {
       out.push(`"registries":${stringMap(this.registries)}`);
     }
-    const deps: string[] = [];
-    for (const [name, d] of this.dependencies) {
-      if (d.simple != null) {
-        deps.push(`${quote(name)}:${quote(d.simple)}`);
-        continue;
-      }
-      const fields: string[] = [];
-      const pairs: [string, string | null][] = [
-        ["version", d.version],
-        ["path", d.path],
-        ["git", d.git],
-        ["branch", d.branch],
-        ["tag", d.tag],
-        ["rev", d.rev],
-        ["url", d.url],
-        ["sha256", d.sha256],
-      ];
-      for (const [k, v] of pairs) {
-        if (v != null) {
-          fields.push(`${quote(k)}:${quote(v)}`);
-        }
-      }
-      const strip = d.strip;
-      if (strip != null) {
-        fields.push(`"strip":${strip}`);
-      }
-      deps.push(`${quote(name)}:{${fields.join(",")}}`);
+    out.push(`"dependencies":${dependenciesJson(this.dependencies)}`);
+    if (this.devDependencies.size > 0) {
+      out.push(`"devDependencies":${dependenciesJson(this.devDependencies)}`);
     }
-    out.push(`"dependencies":{${deps.join(",")}}`);
     out.push(`"paths":${stringMap(this.paths)}`);
     if (this.imports.size > 0) {
       const imports: string[] = [];

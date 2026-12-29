@@ -28,6 +28,18 @@ function made(args: string[]): string[] {
 }
 
 describe("velt add", () => {
+  it("--dev goes with a name and with a URL", () => {
+    for (const args of [
+      ["--dev", "json"],
+      ["json@1", "--dev"],
+      ["https://x.example/a.zip", "--dev"],
+    ]) {
+      expect(parseAdd(args).dev).toBe(true);
+    }
+    expect(parseAdd(["json"]).dev).toBe(false);
+    expect(failure(() => parseAdd(["json", "--dev=1"]))).not.toBe("");
+  });
+
   it("takes a name, and a version after an @", () => {
     expect(added(["json@^1.2"])).toEqual(["json", "^1.2", "-"]);
     expect(added(["json@1.2"])).toEqual(["json", "1.2", "-"]);

@@ -7,7 +7,7 @@ import { join } from "velt/path";
 import { writeAtomic } from "../files/atomic";
 import { GitSpec } from "../git/git_spec";
 import { NO_FIELDS, requirementOf } from "../manifest/dependencies";
-import { withDependency, withoutDependency } from "../manifest/edit";
+import { DependencyField, withDependency, withoutDependency } from "../manifest/edit";
 import { manifestAt } from "../manifest/manifest_at";
 import { readIndex } from "../registry/client";
 import { Locations } from "../registry/locations";
@@ -65,7 +65,7 @@ export async function latestVersion(
 }
 
 /**
- * Writes `dep` as the dependency `name` of the package in `root`, and installs. A name that std has a
+ * Writes `dep` as the dependency `name` of the package in `root`, in the list `field`, and installs. A name that std has a
  * module at is refused.
  */
 export async function addDependency(
@@ -75,9 +75,10 @@ export async function addDependency(
   registry: Locations,
   options: InstallOptions,
   format: Format,
+  field: DependencyField = "dependencies",
 ): Promise<Installed> throws VpmError {
   checkNotStd(name, options);
-  const edit = (text: string): string throws VpmError => withDependency(text, name, dep);
+  const edit = (text: string): string throws VpmError => withDependency(text, name, dep, field);
   return await changeManifest(
     root,
     edit,
@@ -155,7 +156,7 @@ export function describeDependency(dep: Dependency): string {
  * archive and not from the user, so an entry for anything else is never replaced unseen.
  */
 function checkReplace(manifest: Manifest, name: string, found: UrlSpec): void throws VpmError {
-  const existing = manifest.dependencies.get(name);
+  const existing = manifest.dependencies.get(name) ?? manifest.devDependencies.get(name);
   if (existing == null) {
     return;
   }
@@ -181,6 +182,7 @@ export async function addUrl(
   registry: Locations,
   options: InstallOptions,
   format: Format,
+  field: DependencyField = "dependencies",
 ): Promise<AddedUrl> throws VpmError {
   const { name, spec } = await entryFor(registry, url, path);
   checkReplace(manifestAt(root), name, spec);
@@ -191,6 +193,6 @@ export async function addUrl(
     strip: spec.strip > 0 ? spec.strip : null,
     path: spec.subdir,
   };
-  const installed = await addDependency(root, name, dep, registry, options, format);
+  const installed = await addDependency(root, name, dep, registry, options, format, field);
   return { name, spec, installed };
 }
