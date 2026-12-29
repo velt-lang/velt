@@ -2,6 +2,8 @@
 //! needs of the whole program is found out first ([`DebugPlan::new`]), and then each function goes
 //! through all passes by itself, on any thread and in any order ([`DebugPlan::run`]).
 
+use std::borrow::Cow;
+
 use velt_vir::vir::{AggLayout, Callee, ExternFn, FuncId, Function, Inline, Program, Terminator};
 
 use crate::{heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
