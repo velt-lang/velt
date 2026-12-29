@@ -66,6 +66,7 @@ pub(super) fn build(
     target: &str,
     cpu: Option<&str>,
     heap: ObjectHeap,
+    compact: bool,
 ) -> Result<Built, String> {
     let (program, plain, mut built) = world(module_entry, std_root, target, cpu, heap)?;
     let cg = velt_codegen_cl::CodegenOptions {
@@ -73,7 +74,7 @@ pub(super) fn build(
         optimize: true,
         cpu: cpu.map(str::to_string),
     };
-    built.object = super::prebuilt_pair::compile(plain.as_ref(), &program, &cg)?;
+    built.object = super::prebuilt_pair::compile(plain, &program, &cg, compact)?;
     Ok(built)
 }
 

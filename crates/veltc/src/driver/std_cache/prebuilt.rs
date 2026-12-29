@@ -408,7 +408,8 @@ impl Finder {
         let cache = self.cache.ok_or("the build cache is off")?;
         let cpu = self.cpu.as_deref();
         let (root, target) = (&self.std_root, &self.target);
-        let built = super::prebuilt_object::build(module_entry, root, target, cpu, self.heap)?;
+        let built =
+            super::prebuilt_object::build(module_entry, root, target, cpu, self.heap, false)?;
         let key = self.lookup_key(module_entry);
         let object_key = object_key(&key, &built.files);
         let stored = super::compile::store_kind(cache, KIND, &object_key, &built.object);
@@ -729,8 +730,10 @@ pub(in crate::driver) fn link(
         place.clear();
     }
     let catches = super::prebuilt_pair::catches(program);
-    let placed =
-        super::prebuilt_pair::put(&place, &objects, catches).map_err(BuildError::Failed)?;
+    let compact =
+        (!opts.release && !catches && super::compact::enabled(target)).then_some(&*program);
+    let placed = super::prebuilt_pair::put(&place, &objects, catches, compact)
+        .map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {
         crate::style::line(format_args!(

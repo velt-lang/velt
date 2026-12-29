@@ -299,7 +299,8 @@ pub(crate) fn ship(hooks: &Path, target: &str) -> Vec<(String, Result<(), String
     let debug_runtime = crate::driver::debug_runtime();
     let each = |m: &'static str| -> Result<(), String> {
         let std_root = velt_loader::std_root().ok_or("no std root")?;
-        let built = super::prebuilt_object::build(m, &std_root, target, None, heap)?;
+        let compact = super::compact::enabled(target);
+        let built = super::prebuilt_object::build(m, &std_root, target, None, heap, compact)?;
         let compiler = compiler_line(debug_runtime, heap);
         write(dir, m, &built, &std_root, &compiler, target)
     };

@@ -80,7 +80,7 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
         dir: tmp.path().join("app.std"),
         ext: "o".into(),
     };
-    let placed = super::super::prebuilt_pair::put(&place, &objects, false).unwrap();
+    let placed = super::super::prebuilt_pair::put(&place, &objects, false, None).unwrap();
     assert_eq!(placed, [place.dir.join("hook0.o")]);
     assert_eq!(std::fs::read(&placed[0]).unwrap(), b"object bytes");
     // Of an object in two versions, the program's.
@@ -89,7 +89,8 @@ fn an_object_gone_from_the_cache_by_the_link_is_still_linked() {
     std::fs::write(&pair, file).unwrap();
     for (catches, object) in [(false, &b"plain"[..]), (true, b"with pads")] {
         let placed =
-            super::super::prebuilt_pair::put(&place, std::slice::from_ref(&pair), catches).unwrap();
+            super::super::prebuilt_pair::put(&place, std::slice::from_ref(&pair), catches, None)
+                .unwrap();
         assert_eq!(std::fs::read(&placed[0]).unwrap(), object);
     }
     // The pin goes with the build.

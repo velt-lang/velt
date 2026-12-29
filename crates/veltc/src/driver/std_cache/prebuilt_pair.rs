@@ -7,7 +7,8 @@
 //! check has called the object's functions, so the object found has both.
 //!
 //! The file: [`MAGIC`], the length of the first object (8 bytes, little endian), the object
-//! without pads, the one with them. Its key, its manifest and its hash are those of any object.
+//! without pads, the one with them. The first can itself be a pair (see [`super::compact`]).
+//! Its key, its manifest and its hash are those of any object.
 
 use std::path::PathBuf;
 
@@ -26,14 +27,25 @@ pub(super) fn join(plain: &[u8], catching: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The object in `file` for a program that catches panics (`catching`) or doesn't; `None` for a
-/// file that is one object.
-pub(super) fn object_of(file: &[u8], catching: bool) -> Option<&[u8]> {
+/// The two parts of a complete pair.
+pub(super) fn split(file: &[u8]) -> Option<(&[u8], &[u8])> {
     let rest = file.strip_prefix(MAGIC)?;
     let (len, rest) = rest.split_first_chunk::<8>()?;
     let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
-    let (plain, pads) = rest.split_at_checked(len)?;
-    Some(if catching { pads } else { plain })
+    rest.split_at_checked(len)
+}
+
+fn object_of<'a>(
+    file: &'a [u8],
+    catching: bool,
+    compact: Option<&vir::Program>,
+) -> Option<&'a [u8]> {
+    let (plain, pads) = split(file)?;
+    if catching || !plain.starts_with(MAGIC) {
+        return Some(if catching { pads } else { plain });
+    }
+    let (full, alternative) = split(plain)?;
+    Some(super::compact::choose(alternative, compact).unwrap_or(full))
 }
 
 /// Is the file at `path` a pair ([`join`])? Its first bytes say so.
@@ -49,21 +61,25 @@ pub(super) fn is_pair(path: &std::path::Path) -> std::io::Result<bool> {
 /// The object of `program`; with `plain` ([`without_pads`]), which the executor's has, the file
 /// ([`join`]) of the two, of each of which a debug link takes parts.
 pub(super) fn compile(
-    plain: Option<&vir::Program>,
+    plain: Option<vir::Program>,
     program: &vir::Program,
     opts: &velt_codegen_cl::CodegenOptions,
+    compact: bool,
 ) -> Result<Vec<u8>, String> {
     let Some(plain) = plain else {
         return velt_codegen_llvm::emit_hook_object(program, opts);
     };
     let parts = |p: &vir::Program| velt_codegen_llvm::emit_parts_object(p, opts);
-    let (plain, catching) = std::thread::scope(|s| {
-        let other = s.spawn(|| parts(plain));
+    let (full, catching) = std::thread::scope(|s| {
+        let other = s.spawn(|| parts(&plain));
         let catching = parts(program);
         (other.join(), catching)
     });
-    let plain = plain.map_err(|_| "compiling it without pads panicked")??;
-    Ok(join(&plain, &catching?))
+    let mut full = full.map_err(|_| "compiling it without pads panicked")??;
+    if compact {
+        full = join(&full, &super::compact::compile(plain, opts)?);
+    }
+    Ok(join(&full, &catching?))
 }
 
 /// Place `objects` (pinned when found) in `place` for the link, as `hook<n>`: of one that comes in
@@ -73,8 +89,10 @@ pub(super) fn put(
     place: &super::Place,
     objects: &[PathBuf],
     catches: bool,
+    compact: Option<&vir::Program>,
 ) -> Result<Vec<PathBuf>, String> {
-    let one = |(n, from): (usize, &PathBuf)| put_one(place, &format!("hook{n}"), from, catches);
+    let one =
+        |(n, from): (usize, &PathBuf)| put_one(place, &format!("hook{n}"), from, catches, compact);
     objects.iter().enumerate().map(one).collect()
 }
 
@@ -84,13 +102,14 @@ pub(super) fn put_one(
     name: &str,
     from: &std::path::Path,
     catches: bool,
+    compact: Option<&vir::Program>,
 ) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("{}: {e}", from.display());
     if !is_pair(from).map_err(failed)? {
         return place.put_named(name, from);
     }
     let file = std::fs::read(from).map_err(failed)?;
-    let object = object_of(&file, catches);
+    let object = object_of(&file, catches, compact);
     place.put_bytes(
         name,
         object.ok_or_else(|| format!("{}: cut short", from.display()))?,
@@ -194,12 +213,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn another_entry_after_an_edit_needs_the_full_object() {
+        let name = "velt_obj_string";
+        let plain = join(b"full", &join(name.as_bytes(), b"small"));
+        let file = join(&plain, b"pads");
+        let mut p = vir::Program::default();
+        let entry = |s: &str| vir::Function::new(s.into(), vec![], Ty::Unit, vir::Linkage::Import);
+        p.funcs.push(entry(name));
+        assert_eq!(object_of(&file, false, Some(&p)).unwrap(), b"small");
+        assert_eq!(object_of(&file, false, None).unwrap(), b"full");
+        assert_eq!(object_of(&file, true, Some(&p)).unwrap(), b"pads");
+        p.funcs.push(entry("velt_obj_string_more"));
+        assert_eq!(object_of(&file, false, Some(&p)).unwrap(), b"full");
+        let bad = join(&join(b"full", &join(&[255], b"bad")), b"pads");
+        assert_eq!(object_of(&bad, false, Some(&p)).unwrap(), b"full");
+    }
+
+    #[test]
     fn a_pair_gives_back_each_object() {
         let file = join(b"\x7fELF plain", b"\x7fELF with pads");
-        assert_eq!(object_of(&file, false), Some(&b"\x7fELF plain"[..]));
-        assert_eq!(object_of(&file, true), Some(&b"\x7fELF with pads"[..]));
-        assert_eq!(object_of(b"\x7fELF alone", true), None);
+        assert_eq!(object_of(&file, false, None), Some(&b"\x7fELF plain"[..]));
+        assert_eq!(
+            object_of(&file, true, None),
+            Some(&b"\x7fELF with pads"[..])
+        );
+        assert_eq!(object_of(b"\x7fELF alone", true, None), None);
         // Cut short within the first object.
-        assert_eq!(object_of(&file[..20], false), None);
+        assert_eq!(object_of(&file[..20], false, None), None);
     }
 }

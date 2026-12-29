@@ -23,6 +23,7 @@
 //! no std objects: the cache costs speed, never correctness.
 
 pub(in crate::driver) mod asked;
+mod compact;
 mod compile;
 mod key;
 mod made;
@@ -208,7 +209,7 @@ impl Place {
     /// Link (or copy) the cached file `from` in as object `n`: of one in two versions, that for a
     /// program that `catches` panics or doesn't (`prebuilt_pair`).
     fn put(&self, n: usize, from: &std::path::Path, catches: bool) -> Result<PathBuf, String> {
-        prebuilt_pair::put_one(self, &n.to_string(), from, catches)
+        prebuilt_pair::put_one(self, &n.to_string(), from, catches, None)
     }
 
     /// Write `object` as object `name`.

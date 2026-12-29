@@ -490,8 +490,15 @@ fn an_object_allocates_as_its_kind_says() {
     let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let target = velt_codegen_llvm::host_triple();
     for heap in [ObjectHeap::Hooks, ObjectHeap::Checks] {
-        let built = build("lang_hooks_number_digits", &std_root, &target, None, heap)
-            .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
+        let built = build(
+            "lang_hooks_number_digits",
+            &std_root,
+            &target,
+            None,
+            heap,
+            false,
+        )
+        .unwrap_or_else(|e| panic!("{heap:?}: {e}"));
         let u = undefined(&built.object);
         let calls = |names: &[&str]| u.iter().any(|s| names.contains(&s.as_str()));
         let runtime = calls(&["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"]);
