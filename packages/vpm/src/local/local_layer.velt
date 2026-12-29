@@ -81,7 +81,7 @@ export type LocalLayer = {
 export type LocalLayers = {
   layers: LocalLayer[];
   places: string[];
-  /** Those above that are there and not used, in or above a folder every user may write to. */
+  /** Those above that are there and not used, in or above a folder another user may write to. */
   untrusted: { path: string; open: string }[];
 };
 
@@ -104,30 +104,41 @@ function withAbsolutePaths(list: Data, dir: string): Data {
   return out;
 }
 
-/**
- * The first folder from the one above `root` up to `dir` that every user of this machine may write to, as
- * `/tmp` is, or that can't be looked at; null when there is none: the search for local files ends there. On
- * Windows a folder's rights aren't looked at.
- */
-function openFolder(root: string, dir: string): string | null {
-  if (platform() == "win32") {
+/** Who may write to a folder: its owner's number, and whether every user may. */
+type Rights = { owner: string; open: bool };
+
+/** The rights of `folder`, where its links lead, as `ls` has them; null when it can't say. */
+function rightsOf(folder: string): Rights | null {
+  try {
+    const ran = execSync("ls", ["-ldnL", "--", folder]);
+    // `drwxrwxrwt 9 0 0 …`: the last but one of the letters is for others to write.
+    const parts = ran.stdout.trim().split(/\s+/);
+    return ran.ok && parts.length > 3 ? { owner: parts[2], open: parts[0][8] != "-" } : null;
+  } catch (e) {
     return null;
   }
-  const folders: string[] = [];
-  for (let at = root; at != dir;) {
-    at = parentOf(at) ?? dir;
-    folders.push(at);
+}
+
+/**
+ * The first folder from the one above `root` up to `dir` that another user of this machine may write to: it
+ * is open to all, as `/tmp` is, or belongs to somebody who is neither the administrator nor the owner of
+ * `root`. Null when there is none; the search for local files ends there. On Windows a folder's rights
+ * aren't looked at.
+ */
+function openFolder(root: string, dir: string): string | null {
+  if (platform() == "win32" || root == dir) {
+    return null;
   }
-  // `ls` has the rights: `drwxrwxrwt`, the last but one of the letters for others.
-  return folders.find((folder: string): bool => {
-    try {
-      const ran = execSync("ls", ["-ldL", "--", folder]);
-      return !ran.ok || ran.stdout.slice(8, 9) != "-";
-    } catch (e) {
-      return true;
+  const owner = rightsOf(root)?.owner;
+  let at = root;
+  while (at != dir) {
+    at = parentOf(at) ?? dir;
+    const rights = rightsOf(at);
+    if (rights == null || rights.open || (rights.owner != "0" && rights.owner != owner)) {
+      return at;
     }
-  }) ??
-    null;
+  }
+  return null;
 }
 
 /** Whether git tracks the file `path`. Without git, or outside a repository, it doesn't. */

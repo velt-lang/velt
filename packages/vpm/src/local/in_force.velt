@@ -94,7 +94,7 @@ export function leftOut(root: string, locked: bool): string | null {
 
 /** What is said of a local file that is there and not used, below `open` or in it. */
 export function notUsed(file: { path: string; open: string }): string {
-  return `${file.path} is not used: ${file.open} is a folder that every user of this machine may write to`;
+  return `${file.path} is not used: ${file.open} is a folder that other users of this machine may write to`;
 }
 
 /** The parts of the line about local files, or null when there are none. */

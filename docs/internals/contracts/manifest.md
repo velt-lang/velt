@@ -312,9 +312,10 @@ export const local: LocalPackage = {
   members have one resolution, so the file with dependencies is beside `velt.workspace.velt`, and one
   beside a member has the other fields. Only those of the package that is built count.
 - **Not from a folder that others may write to.** Going up from the package, the search ends at the first
-  folder that every user may write to (`/tmp`): no file in it or above it is used, and the line on stderr
-  says so of one that lies there. The rights are asked for (`ls -ld`) only when there is a file. The
-  package's own folder always counts. On Windows no rights are looked at.
+  folder that every user may write to (`/tmp`), or that belongs to somebody who is neither the
+  administrator nor the owner of the package's folder: no file in it or above it is used, and the line on
+  stderr says so of one that lies there. The rights are asked for (`ls -ldn`) only when there is a file.
+  The package's own folder always counts. On Windows no rights are looked at.
 - **A path leads to a whole workspace.** Where a file takes `ui` from a folder that is a member of another
   workspace, every member of that one which the package or one it uses names comes from there too. A
   version that isn't one that is asked for is an error. A path also goes before `"workspace"`, wherever

@@ -174,7 +174,7 @@ describe("a package.local.velt in a folder above", () => {
     expect(other.lockChanged).toBe(true);
   });
 
-  it("isn't used in or above a folder that everybody may write to", async () => {
+  it("isn't used in or above a folder that others may write to", async () => {
     if (platform() == "win32") {
       return;
     }
@@ -189,8 +189,19 @@ describe("a package.local.velt in a folder above", () => {
     expect(rootOf(installed, "ui")).not.toBe(join(d.lib, "ui"));
     expect(installed.lockChanged).toBe(true);
     expect(installed.localLine).toBe(
-      `${at} is not used: ${open} is a folder that every user of this machine may write to`,
+      `${at} is not used: ${open} is a folder that other users of this machine may write to`,
     );
+    // One that belongs to somebody else is as open; only an administrator can make it so here.
+    execSync("chmod", ["755", open]);
+    expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+    if (execSync("chown", ["12345", open]).ok) {
+      expect((await install(app, d.loc, PLAIN)).localLine ?? "").toContain(
+        `${at} is not used: ${open} is`,
+      );
+      // Unless it is the owner of the package too, as in a container that works on a mounted folder.
+      execSync("chown", ["12345", app]);
+      expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+    }
     // The package's own folder counts whatever its rights are.
     execSync("chmod", ["777", app]);
     d.file("open/in/app", `dependencies: { ui: { path: "../../../lib/ui" } }`);

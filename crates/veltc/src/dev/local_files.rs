@@ -26,7 +26,7 @@ impl LocalFiles {
         };
         // As the package manager looks for them (packages/vpm/src/local/local_layer.velt).
         let places = std::iter::once(root.as_path())
-            .chain((root.ancestors().skip(1)).take_while(|dir| !is_open(dir)))
+            .chain((root.ancestors().skip(1)).take_while(|dir| !is_open(dir, &root)))
             .map(|dir| dir.join(LOCAL_FILE));
         let (held, empty): (Vec<_>, Vec<_>) = places.partition(|f| f.is_file());
         let names: Vec<String> = (held.iter())
@@ -55,15 +55,18 @@ impl LocalFiles {
     }
 }
 
-/// Whether every user may write to the folder `dir`.
+/// Whether another user may write to the folder `dir`, which is above the package at `root`.
 #[cfg(unix)]
-fn is_open(dir: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(dir).map_or(true, |m| m.permissions().mode() & 0o002 != 0)
+fn is_open(dir: &Path, root: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = std::fs::metadata(root).map(|m| m.uid());
+    std::fs::metadata(dir).map_or(true, |m| {
+        m.mode() & 0o002 != 0 || (m.uid() != 0 && owner.as_ref().ok() != Some(&m.uid()))
+    })
 }
 
 #[cfg(not(unix))]
-fn is_open(_: &Path) -> bool {
+fn is_open(_: &Path, _: &Path) -> bool {
     false
 }
 
