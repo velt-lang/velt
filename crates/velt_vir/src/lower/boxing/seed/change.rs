@@ -177,6 +177,13 @@ impl CountedSeed {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;
         }
+        // A name says most: only then a choice of the whole program.
+        (self.membership_change(next))
+            .or_else(|| self.choice_change(next))
+            .or_else(|| self.shape_change(next))
+    }
+
+    fn choice_change(&self, next: &Self) -> Option<String> {
         if self.unseeded_flags != next.unseeded_flags {
             return Some("whether `object` values can be held weakly changed".to_string());
         }
@@ -186,10 +193,15 @@ impl CountedSeed {
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
             .map(|(_, what)| format!("{what} changed"))
-            .or_else(|| self.named_change(next))
     }
 
     fn named_change(&self, next: &Self) -> Option<String> {
+        self.membership_change(next)
+            .or_else(|| self.shape_change(next))
+    }
+
+    /// A type or class both have that one has in a set and the other hasn't.
+    fn membership_change(&self, next: &Self) -> Option<String> {
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
@@ -227,6 +239,10 @@ impl CountedSeed {
                 });
             }
         }
+        None
+    }
+
+    fn shape_change(&self, next: &Self) -> Option<String> {
         self.shapes.change(&next.shapes).or_else(|| {
             // Every function both versions know should have both records.
             // If either list is incomplete, refuse the swap.

@@ -161,6 +161,9 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// What they were, where a reload's are others (kept_answers.rs).
+    pub(super) fields_named: Option<index_order::Named>,
+    pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).

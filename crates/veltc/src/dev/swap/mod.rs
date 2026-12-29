@@ -47,6 +47,7 @@ pub fn serve_reloads(
         hands,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
+    let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
@@ -94,6 +95,11 @@ pub fn serve_reloads(
                         files: (source_files(opts.packages.as_ref()).into_iter())
                             .map(Into::into)
                             .collect(),
+                    }
+                } else if super::packages::are_others(&opts, locked, &changed) {
+                    Reloaded::Restart {
+                        reason: "the packages changed".into(),
+                        files: vec![],
                     }
                 } else {
                     let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
@@ -405,8 +411,11 @@ fn attempt(
         if !matches!(out, Ok(Some(_))) {
             unused = sess.dev_program.take().zip(sess.debug_kept.take());
         }
+        let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
+        } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
+            crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }
         match out {
             Ok(Some(p)) => {

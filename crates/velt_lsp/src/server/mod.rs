@@ -373,7 +373,10 @@ impl Server<'_> {
         let Some(doc) = self.docs.get(uri) else {
             return;
         };
-        let (diags, waiting) = manifest::diagnostics(&doc.text, &self.registry, doc.path.parent());
+        let (diags, waiting) = match manifest::is_local(&doc.path) {
+            true => (manifest::local_diagnostics(&doc.text, &doc.path), false),
+            false => manifest::diagnostics(&doc.text, &self.registry, doc.path.parent()),
+        };
         let version = doc.version;
         self.publish(uri.clone(), diags, Some(version));
         if waiting {

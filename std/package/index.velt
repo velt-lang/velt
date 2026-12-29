@@ -24,4 +24,5 @@ export type {
   Package,
   Workers,
 } from "./manifest";
+export type { LocalPackage } from "./local";
 export type { Workspace } from "./workspace";

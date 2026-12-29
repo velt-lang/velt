@@ -24,6 +24,7 @@ mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
 mod last_counted;
+mod load_stage;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -51,6 +52,7 @@ mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
+use load_stage::{load_modules, load_stage};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -223,6 +225,9 @@ pub struct Session {
     pub kept_lowering: Option<velt_vir::KeptLowering>,
     /// A warm reload's edited files, whose functions are lowered into the kept lowering.
     pub splice_files: Option<Vec<velt_common::FileId>>,
+    /// A warm reload's program got the numbers of the version before, or why not
+    /// (`velt_sema::KeptCheck::align`).
+    pub aligned: Option<Result<velt_sema::Aligned, String>>,
     /// Why the kept lowering could not take a warm reload.
     pub splice_refused: Option<String>,
     /// A warm reload changed literals alone: the last version's finished program got the new
@@ -353,35 +358,6 @@ impl Session {
             Ok(())
         }
     }
-}
-
-/// Load and parse the program; stops if that reported errors.
-fn load_stage(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    let loaded = load_modules(sess, opts, scope)?;
-    all_std::settled(sess)?;
-    Ok(loaded)
-}
-
-/// Load and parse the program, recovering from syntax errors (they are in the session). The
-/// fetched packages are checked first ([`stamp::check_fetched`]): every build that compiles and
-/// every `velt check` comes here.
-fn load_modules(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    stamp::check_fetched(opts).map_err(BuildError::Failed)?;
-    sess.other_releases = other_release::of(opts);
-    let t = Instant::now();
-    let reported = sess.diagnostics.len();
-    let loaded = all_std::load(sess, opts, scope)?;
-    sess.load_reported = reported..sess.diagnostics.len();
-    sess.record("parse", t);
-    Ok(loaded)
 }
 
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
