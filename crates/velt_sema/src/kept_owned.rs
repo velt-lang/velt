@@ -23,7 +23,8 @@ pub(crate) struct Owned {
     pub(crate) made: Slots,
     pub(crate) input: Option<Vec<SourceModule>>,
     pub(crate) sources: Option<Vec<SourceModule>>,
-    pub(crate) loads: Option<StdLoads>,
+    /// Boxed: the context has it (`ForReload::served`).
+    pub(crate) loads: Option<Box<StdLoads>>,
     /// What the last round began with: a reload's check asks what is new to it.
     pub(crate) assumed: Assumed,
 }
