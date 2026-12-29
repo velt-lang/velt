@@ -291,6 +291,7 @@ pub use kept_rules::Waiting;
 pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
+pub use resolve::is_built_in_generic;
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{Imports, SourceModule, WorkerClass};
 pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
@@ -298,6 +299,7 @@ pub use throws::closure_site_defs;
 pub use timings::{check_rounds, executor_reached, forget_std_bodies_left};
 pub use timings::{std_bodies, std_bodies_left};
 pub use type_walk::Walked;
+pub use types::is_built_in_type_name;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
     units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
