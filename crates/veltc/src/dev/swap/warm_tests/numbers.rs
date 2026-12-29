@@ -197,3 +197,37 @@ fn a_field_in_the_middle_of_a_class_lowers_all() {
         "{out:?}"
     );
 }
+
+/// With more numbers free than are worth keeping they start anew, and so does the lowering: here a thousand
+/// function literals are another function's, so there are as many definitions and types as before.
+#[test]
+fn numbers_that_start_anew_leave_nothing_of_the_lowering_before() {
+    let literals: String = (0..1100)
+        .map(|n| format!("  all.push(() => {n});\n"))
+        .collect();
+    let src = |first: &str, second: &str| {
+        format!(
+            "function first(all: (() => number)[]): void {{\n{first}}}
+function second(all: (() => number)[]): void {{\n{second}}}
+function main() {{
+  const all: (() => number)[] = [() => 7];
+  first(all);
+  second(all);
+  let sum = 0;
+  for (const f of all) sum += f();
+  console.log(sum, all.length);
+}}
+"
+        )
+    };
+    // As long as the literals: a body that outgrows its room is checked cold.
+    let none = format!("  // {}\n", "-".repeat(literals.len()));
+    let (one, other) = (src(&literals, &none), src(&none, &literals));
+    let mut d = Differential::start(&[("main.velt", &one)]).expect("the program builds");
+    for text in [&other, &one] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+        let why = d.whole.take().unwrap_or_default();
+        assert!(why.contains("numbers are free"), "{why}");
+    }
+}

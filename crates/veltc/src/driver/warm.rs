@@ -249,9 +249,11 @@ fn align_numbers(
     };
     let t = Instant::now();
     let done = kept.align(before.hir(), checked, files);
+    // Without them its numbers say nothing of the version before.
     if let Ok(velt_sema::Aligned {
         apart: Some(why), ..
-    }) = &done
+    })
+    | Err(why) = &done
     {
         sess.splice_refused = Some(why.clone());
         sess.kept_lowering = None;

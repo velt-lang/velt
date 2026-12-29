@@ -299,6 +299,13 @@ impl Program {
         impls.number(to);
         anon_shapes.number(to);
         union_shapes.number(to);
+        // Looked up by the members in the order of their numbers (`anon::concrete_unions`), which are others now.
+        *union_shapes = (std::mem::take(union_shapes).into_iter())
+            .map(|(mut members, d)| {
+                members.sort_unstable_by_key(|t| t.0);
+                (members, d)
+            })
+            .collect();
         // By a template's own number.
         union_templates.values_mut().for_each(|d| d.number(to));
         for l in [counted_objects, extra_sources, any_rejecting] {
@@ -352,7 +359,7 @@ impl Program {
         fresh_closures.number(to);
         fn_wrappers.number(to);
         whole_copies.number(to);
-        source_members.number(to);
+        list(source_members, to);
         symbol_members.number(to);
         extension_impls.values_mut().for_each(|b| b.number(to));
         dyn_bounds.number(to);
@@ -364,5 +371,30 @@ impl Program {
         c_exports.number(to);
         list(key_orders, to);
         arrow_defaults.number(to);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A union is found by its members in the order of their numbers. New numbers put a type of the version
+    /// before in front of a new one that had the smaller number, and back.
+    #[test]
+    fn a_union_is_found_by_its_members_in_order_of_their_new_numbers() {
+        let mut p = Program::default();
+        p.union_shapes.insert(vec![TyId(1), TyId(2)], DefId(0));
+        let give = |p: &mut Program, types: [u32; 5]| {
+            let to = NewNumbers {
+                defs: vec![],
+                types: types.map(TyId).to_vec(),
+            };
+            p.number(&to, (0, 5), &Program::default());
+            p.union_shapes.keys().next().cloned().expect("the union")
+        };
+        assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(2), TyId(4)]);
+        assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(1), TyId(2)]);
+        // As they are.
+        assert_eq!(give(&mut p, [0, 1, 2, 3, 4]), [TyId(1), TyId(2)]);
     }
 }

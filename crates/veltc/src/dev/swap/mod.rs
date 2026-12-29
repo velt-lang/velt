@@ -404,10 +404,7 @@ fn attempt(
         }
         let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
-            whole = match aligned {
-                Some(Err(other)) => format!("{why} ({other})"),
-                _ => why,
-            };
+            whole = why;
         } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
             crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }
