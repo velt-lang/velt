@@ -1,0 +1,16 @@
+// The class of a value passed to a function, which reads the static members.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+function show(k: any): void {
+  console.log(k.made, k.twice([1, 2]));
+}
+show(o.constructor);
