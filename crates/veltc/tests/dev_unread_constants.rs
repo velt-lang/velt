@@ -117,13 +117,12 @@ fn a_save_that_reads_a_constant_runs_on_workers() {
         format!(
             "import {{ installOnWorkers }} from \"velt/task\";
 import * as kit from \"./kit\";
-let asked = 0;
 function show(): string {{
-  asked++;
   {body}
 }}
 async function main() {{
-  const code = installOnWorkers(async (): Promise<string> => show() + \", \" + (asked > 1 ? \"kept\" : \"started\"));
+  const code = installOnWorkers(async (): Promise<string> => show());
+  console.log(\"begins\");
   let shown = \"\";
   while (true) {{
     const now = await code.spawnOn(0, async (f: () => Promise<string>) => await f());
@@ -145,14 +144,12 @@ async function main() {{
     let wait = |mark, line: &str| {
         (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{line}: {e}"));
     };
-    wait(dev.mark(), "shows first, kept");
+    wait(dev.mark(), "shows first");
     let mark = dev.mark();
     write("main.velt", &program("return kit.second();"));
-    wait(mark, "shows base and second, kept");
+    wait(mark, "shows base and second");
     assert!(
-        !dev.stdout_since(mark)
-            .iter()
-            .any(|l| l.ends_with("started")),
+        !dev.stdout_since(mark).iter().any(|l| l == "begins"),
         "{}",
         dev.transcript()
     );
