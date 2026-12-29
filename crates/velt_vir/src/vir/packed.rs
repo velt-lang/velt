@@ -160,7 +160,11 @@ impl Program {
         if !self.funcs.iter().any(Function::is_packed) {
             return;
         }
-        let parts: Vec<_> = self.funcs.chunks_mut(UNPACK_AT_ONCE).map(Mutex::new).collect();
+        let parts: Vec<_> = self
+            .funcs
+            .chunks_mut(UNPACK_AT_ONCE)
+            .map(Mutex::new)
+            .collect();
         map_chunks(&parts, 1, 2, jobs(), |_, parts| {
             for part in parts {
                 let mut part = part.lock().unwrap_or_else(PoisonError::into_inner);
