@@ -9,6 +9,8 @@ pub struct Changes {
     pub funcs: Vec<usize>,
     /// Whether one of the others has another symbol.
     pub renamed: bool,
+    /// Whether there is a name that no function, or no extern, had.
+    pub names: bool,
     /// The aggregates that are others, by index, of the `aggs_from` there were. Those after are new.
     pub aggs: Vec<usize>,
     pub aggs_from: usize,
@@ -32,6 +34,7 @@ impl Changes {
         Changes {
             funcs: funcs.to_vec(),
             renamed: symbols.into_iter().any(renamed),
+            names: true,
             aggs: others(&was.aggs, &now.aggs),
             aggs_from: was.aggs.len(),
             statics: others(&was.statics, &now.statics),
@@ -54,6 +57,7 @@ impl Changes {
         Changes {
             funcs: both(before.funcs, self.funcs),
             renamed: before.renamed || self.renamed,
+            names: before.names || self.names,
             aggs: old(both(before.aggs, self.aggs), before.aggs_from),
             aggs_from: before.aggs_from,
             statics: old(both(before.statics, self.statics), before.statics_from),
@@ -76,6 +80,7 @@ mod tests {
         let first = Changes {
             funcs: vec![2, 4],
             renamed: false,
+            names: true,
             aggs: vec![],
             aggs_from: 3,
             statics: vec![1],
@@ -85,13 +90,15 @@ mod tests {
         let second = Changes {
             funcs: vec![3, 4],
             renamed: true,
+            names: false,
             aggs: vec![0],
             aggs_from: 3,
             statics: vec![0, 6],
             statics_from: 7,
         };
         let both = second.after(first);
-        assert_eq!((&both.funcs[..], both.renamed), (&[2, 3, 4][..], true));
+        assert_eq!(both.funcs, [2, 3, 4]);
+        assert!(both.renamed && both.names);
         assert_eq!((both.aggs.clone(), both.aggs_from), (vec![0], 3));
         assert_eq!((both.statics.clone(), both.statics_from), (vec![0, 1], 5));
         let now: Vec<usize> = both.statics_now(8).collect();

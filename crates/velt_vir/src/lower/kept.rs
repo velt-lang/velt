@@ -112,6 +112,7 @@ impl Delta {
             changes.renamed = others.iter().any(|i| !changed.contains(i));
         }
         changes.funcs = changed;
+        changes.names = renamed || program.externs.len() != self.externs.len();
         program.externs = self.externs;
         program.files = self.files;
         program.debug_types = self.debug_types;

@@ -226,7 +226,7 @@ pub(crate) fn verify_program(p: &Program) -> Result<(), Vec<String>> {
 /// [`verify_program`] on up to `jobs` threads.
 fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
     let mut errs = vec![];
-    check_aggs(p, &mut errs);
+    check_aggs(p, 0, &mut errs);
     for (i, e) in p.externs.iter().enumerate() {
         check_extern_signature(p, i, e, &mut errs);
         check_simd_extern(i, e, &mut errs);
@@ -236,8 +236,8 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
         check_wasm_extern(i, e, &mut errs);
     }
     check_symbols(p, &mut errs);
-    check_statics(p, &mut errs);
-    debug::check_debug(p, &mut errs);
+    check_statics(p, 0..p.statics.len(), &mut errs);
+    debug::check_types(p, &mut errs);
     // Each function on its own, on every core for larger programs: its errors are listed
     // after the program's, in the functions' order, whatever the number of threads.
     let per_chunk = crate::parallel::map_chunks(
@@ -261,54 +261,33 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
     }
 }
 
-/// Some of the checks of a program, which add what they find.
-type Part<'a> = dyn Fn(&mut Vec<String>) + Sync + 'a;
-
-/// [`verify_program`] of a program whose functions other than `changed` passed it before:
-/// the program-wide checks, and those of the functions `changed`.
-pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<String>> {
-    // The program-wide checks read the program and nothing of each other: side by side, as somebody
-    // waits for this one. Their errors in the order `verify_program` gives them.
-    let externs = |errs: &mut Vec<String>| {
-        check_aggs(p, errs);
-        for (i, e) in p.externs.iter().enumerate() {
-            check_extern_signature(p, i, e, errs);
-            check_simd_extern(i, e, errs);
-            check_atomic_extern(i, e, errs);
-            check_field_extern(i, e, errs);
-            check_math_extern(i, e, errs);
-            check_wasm_extern(i, e, errs);
-        }
+/// [`verify_program`] of a program that passed it before `changes`: what they name, and what an entry
+/// that stayed could clash with now. Their errors in the order `verify_program` gives them.
+pub(crate) fn verify_changed(p: &Program, changes: &Changes) -> Result<(), Vec<String>> {
+    let mut errs = vec![];
+    // An aggregate's place in another goes by its size.
+    let from = match changes.aggs.is_empty() {
+        true => changes.aggs_from,
+        false => 0,
     };
-    let functions = |errs: &mut Vec<String>| {
-        debug::check_debug(p, errs);
-        for &i in changed {
-            if let Some(f) = p.funcs.get(i) {
-                check_function(p, i, &f.whole(), errs);
-            }
-        }
-    };
-    let parts: [&Part; 4] = [
-        &externs,
-        &|errs| check_symbols(p, errs),
-        &|errs| check_statics(p, errs),
-        &functions,
-    ];
-    let found = |part: &Part| {
-        let mut errs = vec![];
-        part(&mut errs);
-        errs
-    };
-    let errs: Vec<String> = match p.funcs.len() < PARALLEL_MIN_FUNCTIONS {
-        true => parts.iter().flat_map(|part| found(part)).collect(),
-        false => std::thread::scope(|s| {
-            let running = parts.map(|part| s.spawn(move || found(part)));
-            running
-                .into_iter()
-                .flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                .collect()
-        }),
-    };
+    check_aggs(p, from, &mut errs);
+    for (i, e) in p.externs.iter().enumerate() {
+        check_extern_signature(p, i, e, &mut errs);
+        check_simd_extern(i, e, &mut errs);
+        check_atomic_extern(i, e, &mut errs);
+        check_field_extern(i, e, &mut errs);
+        check_math_extern(i, e, &mut errs);
+        check_wasm_extern(i, e, &mut errs);
+    }
+    let changed = || changes.funcs.iter().filter_map(|&i| Some((i, p.funcs.get(i)?)));
+    if changes.names || changed().any(|(_, f)| f.symbol == "velt_main") {
+        check_symbols(p, &mut errs);
+    }
+    check_statics(p, changes.statics_now(p.statics.len()), &mut errs);
+    debug::check_types(p, &mut errs);
+    for (i, f) in changed() {
+        check_function(p, i, &f.whole(), &mut errs);
+    }
     match errs.is_empty() {
         true => Ok(()),
         false => Err(errs),
@@ -336,6 +315,7 @@ const FUNCTIONS_PER_CHUNK: usize = 32;
 /// verification by this function's instructions.
 #[inline(never)]
 fn check_function(p: &Program, i: usize, f: &Function, errs: &mut Vec<String>) {
+    debug::check_variables(p, f, errs);
     check_locs(p, f, errs);
     check_param_attrs(f, errs);
     FnCheck {
@@ -347,7 +327,8 @@ fn check_function(p: &Program, i: usize, f: &Function, errs: &mut Vec<String>) {
     .run();
 }
 
-fn check_aggs(p: &Program, errs: &mut Vec<String>) {
+/// The aggregates from number `from` on.
+fn check_aggs(p: &Program, from: usize, errs: &mut Vec<String>) {
     let str_fields = vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)];
     if !p
         .aggs
@@ -358,7 +339,7 @@ fn check_aggs(p: &Program, errs: &mut Vec<String>) {
             "aggs[0] must be the VeltStr layout {U64@0, U64@8, U64@16} size 24 align 8".into(),
         );
     }
-    for (i, a) in p.aggs.iter().enumerate() {
+    for (i, a) in p.aggs.iter().enumerate().skip(from) {
         if !a.align.is_power_of_two() {
             errs.push(format!("agg#{i} {}: bad alignment {}", a.name, a.align));
         }
@@ -469,14 +450,16 @@ fn check_symbols(p: &Program, errs: &mut Vec<String>) {
 }
 
 /// Alignment and relocation rules of `StaticData` (see its docs in vir.rs).
-fn check_statics(p: &Program, errs: &mut Vec<String>) {
+/// Of those `which` names.
+fn check_statics(p: &Program, which: impl Iterator<Item = usize>, errs: &mut Vec<String>) {
+    let which: Vec<usize> = which.collect();
     // A static's symbol shares the link's namespace with the functions and externs.
     let mut symbols: FxHashSet<&str> = FxHashSet::default();
-    if p.statics.iter().any(|s| s.symbol.is_some()) {
+    if which.iter().any(|&i| p.statics[i].symbol.is_some()) {
         symbols.extend(p.funcs.iter().map(|f| f.symbol.as_str()));
         symbols.extend(p.externs.iter().map(|e| e.symbol.as_str()));
     }
-    for (i, s) in p.statics.iter().enumerate() {
+    for (i, s) in which.into_iter().map(|i| (i, &p.statics[i])) {
         if !s.align.is_power_of_two() {
             errs.push(format!("static#{i}: bad alignment {}", s.align));
         }

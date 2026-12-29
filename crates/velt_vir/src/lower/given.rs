@@ -93,6 +93,7 @@ pub(super) fn apply(
     Changes {
         funcs: vec![],
         renamed: false,
+        names: false,
         aggs_from: aggs.from,
         statics_from: statics.from,
         aggs: aggs.apply(&mut program.aggs),

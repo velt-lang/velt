@@ -2,7 +2,7 @@
 
 use crate::vir::*;
 
-pub(super) fn check_debug(p: &Program, errs: &mut Vec<String>) {
+pub(super) fn check_types(p: &Program, errs: &mut Vec<String>) {
     let n = p.debug_types.len();
     let ty_ok = |t: DebugTyId| (t.0 as usize) < n;
     for (i, t) in p.debug_types.iter().enumerate() {
@@ -46,33 +46,35 @@ pub(super) fn check_debug(p: &Program, errs: &mut Vec<String>) {
             bad(e);
         }
     }
-    for f in &p.funcs {
-        for (li, l) in f.locals.iter().enumerate() {
-            let Some(d) = &l.debug else { continue };
-            if !ty_ok(d.ty) {
-                errs.push(format!(
-                    "{}: local _{li} has unknown debug type #{}",
-                    f.symbol, d.ty.0
-                ));
-            }
-            if d.decl.file as usize >= p.files.len() {
-                errs.push(format!(
-                    "{}: local _{li} is declared in unknown file {}",
-                    f.symbol, d.decl.file
-                ));
-            }
-            if d.end.is_some_and(|e| e.file != d.decl.file) {
-                errs.push(format!(
-                    "{}: local _{li}'s scope ends in another file than it starts",
-                    f.symbol
-                ));
-            }
-            if d.by_ref && l.ty != Ty::Ptr {
-                errs.push(format!(
-                    "{}: local _{li} holds its variable by reference but is not a Ptr",
-                    f.symbol
-                ));
-            }
+}
+
+/// The variables of `f`, a function of `p`.
+pub(super) fn check_variables(p: &Program, f: &Function, errs: &mut Vec<String>) {
+    for (li, l) in f.locals.iter().enumerate() {
+        let Some(d) = &l.debug else { continue };
+        if d.ty.0 as usize >= p.debug_types.len() {
+            errs.push(format!(
+                "{}: local _{li} has unknown debug type #{}",
+                f.symbol, d.ty.0
+            ));
+        }
+        if d.decl.file as usize >= p.files.len() {
+            errs.push(format!(
+                "{}: local _{li} is declared in unknown file {}",
+                f.symbol, d.decl.file
+            ));
+        }
+        if d.end.is_some_and(|e| e.file != d.decl.file) {
+            errs.push(format!(
+                "{}: local _{li}'s scope ends in another file than it starts",
+                f.symbol
+            ));
+        }
+        if d.by_ref && l.ty != Ty::Ptr {
+            errs.push(format!(
+                "{}: local _{li} holds its variable by reference but is not a Ptr",
+                f.symbol
+            ));
         }
     }
 }

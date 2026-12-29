@@ -18,7 +18,7 @@ pub(super) fn run(
     let t = Instant::now();
     let verified = match dev_opt {
         // The functions of the last version passed already.
-        Some(warm::DevOpt::Done(changed)) => velt_vir::verify_changed(program, &changed.funcs),
+        Some(warm::DevOpt::Done(changed)) => velt_vir::verify_changed(program, changed),
         _ => velt_vir::verify(program),
     };
     sess.record("verify", t);

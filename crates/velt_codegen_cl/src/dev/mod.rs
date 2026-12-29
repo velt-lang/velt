@@ -284,7 +284,11 @@ impl DevSession {
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<JitProgram, String> {
         // Its functions are checked with their facts: a body is out once for both.
-        velt_vir::verify_changed(program, &[]).map_err(invalid)?;
+        let tables = vir::Changes {
+            names: true,
+            ..Default::default()
+        };
+        velt_vir::verify_changed(program, &tables).map_err(invalid)?;
         let main_index = program
             .funcs
             .iter()
