@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xd1";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xd8";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -77,6 +77,17 @@ macro_rules! unit_fields {
                 $((stringify!($s), (&Shape(&cx.$s)).shape_of()),)*
                 $((stringify!($e), (&Shape(&cx.$e)).shape_of()),)*
             ]
+        }
+
+        /// A number for what each field a unit saves holds, but the definitions.
+        pub(crate) fn contents_of_all(cx: &Ctx) -> Vec<(&'static str, u64)> {
+            let mut out = vec![];
+            $(
+                if !matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks") {
+                    out.push((stringify!($p), content_of(&cx.$p)));
+                }
+            )*
+            out
         }
 
         /// How many entries each list in the fields a unit saves holds, by its place; a flag, whose
@@ -138,7 +149,7 @@ unit_fields! {
         // The program's own functions.
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
+        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known, rules,
         make_std_known, entries, entry,
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
@@ -298,6 +309,13 @@ mod fresh {
     impl Fresh for crate::infer::Matching {
         fn shape(&self) -> String {
             matches!(self, crate::infer::Matching::No).to_string()
+        }
+    }
+    /// Only a copy of a check that `velt dev` keeps asks for anything (`kept_rules::of`, a reload), and
+    /// no unit is made of one.
+    impl Fresh for crate::kept_rules::Asked<'_> {
+        fn shape(&self) -> String {
+            matches!(self, crate::kept_rules::Asked::Nothing).to_string()
         }
     }
     impl Fresh for crate::infer::MatchWalk {
@@ -701,4 +719,15 @@ super::enums! {
         1 => Slot(slot),
         2 => Ctor(ctor),
     }
+}
+
+/// A number for what `x` holds: that of its encoding.
+pub(crate) fn content_of<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.write(&w.frags);
+    h.finish()
 }

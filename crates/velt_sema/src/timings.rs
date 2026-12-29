@@ -179,6 +179,14 @@ pub(crate) fn record(name: &'static str, d: Duration) {
     });
 }
 
+/// A pass that a reload could have asked of the edited functions alone goes over the whole program,
+/// because of `why`.
+pub(crate) fn whole_again(why: &str) {
+    if PASSES.with(|p| p.borrow().is_some()) {
+        eprintln!("velt-sema: over the whole program: {why}");
+    }
+}
+
 /// The start of the name of an event [`mark`] records.
 const MARK: &str = "mark: ";
 

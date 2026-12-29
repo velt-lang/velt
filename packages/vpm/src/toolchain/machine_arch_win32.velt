@@ -1,0 +1,19 @@
+// vpm (internal): the `#machine-arch` variant of Windows (package.velt `imports`): an arm64 machine runs
+// x86_64 programs under emulation, and tells them `arch()` is theirs.
+
+import { hostArch } from "./host";
+
+declare c("c") function GetCurrentProcess(): usize;
+declare c("c") function IsWow64Process2(process: usize, own: u16[], machine: u16[]): i32;
+
+/** `IMAGE_FILE_MACHINE_ARM64`. */
+const MACHINE_ARM64: u16 = 0xaa64;
+
+/** The machine's processor as target triples name it, whatever this program was built for. */
+export function machineArch(): string {
+  const own: u16[] = [0];
+  const machine: u16[] = [0];
+  // SAFETY: this process's own handle, and two words to fill.
+  const asked = unsafe { IsWow64Process2(GetCurrentProcess(), own, machine) };
+  return asked != 0 && machine[0] == MACHINE_ARM64 ? "aarch64" : hostArch();
+}

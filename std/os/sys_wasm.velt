@@ -4,9 +4,6 @@
 
 import type { CpuInfo } from "./cpu_info";
 
-/** The platform of a WebAssembly build: "wasi". */
-export const PLATFORM: string = "wasi";
-
 /** Logical CPUs: 1 (a module runs on the thread that calls it). */
 export function cpuCount(): i64 {
   return 1;

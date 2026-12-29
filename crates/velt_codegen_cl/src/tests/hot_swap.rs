@@ -376,3 +376,37 @@ fn a_large_function_counts_as_more_than_a_small_one() {
     let (small, large) = (kept(10), kept(20_000));
     assert!(large > small + 20_000, "{small} and {large}");
 }
+
+/// A version that can't be compiled is not what the next one is compared with, though its changed
+/// functions alone were: here one calls a C function nobody has.
+#[test]
+fn a_version_that_failed_to_compile_never_ran() {
+    let first = program(&Edit { helper: true, ..V1 });
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&first).expect("load").main();
+    session.keep_running(&first);
+    let index = |name: &str| first.funcs.iter().position(|f| f.symbol == name).unwrap();
+    let (helper, answer) = (index("helper"), index("answer"));
+    let mut next = first.clone();
+    next.funcs[helper] = constant_fn("helper", 200);
+    let mut fails = next.clone();
+    let missing = ExternId(fails.externs.len() as u32);
+    fails.externs.push(ExternFn {
+        symbol: "no_library_has_this".into(),
+        params: vec![],
+        ret: I64,
+        c_decl: Some("a.velt:1:1".into()),
+        ..first.externs[0].clone()
+    });
+    let mut fb = FuncBuilder::internal("answer", &[], I64);
+    let r = fb.local(I64);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Extern(missing), vec![], Some(Place::local(r)));
+    fb.term(b, Terminator::Return(copy_local(r)));
+    fails.funcs[answer] = fb.finish();
+    let why = session.reload_changed(&fails, &[helper, answer], &mut vec![]);
+    assert!(why.unwrap_err().contains("no_library_has_this"));
+    let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
+    assert_eq!(outcome, Ok(swapped(1)));
+    assert!(call_capturing(main).1.contains("201"));
+}

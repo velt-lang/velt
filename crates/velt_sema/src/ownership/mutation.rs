@@ -211,6 +211,19 @@ enum Group {
 }
 
 impl Dispatch {
+    /// No groups: for bodies visited apart from the rest of the program (`super::again`).
+    pub(super) fn none() -> Dispatch {
+        Dispatch {
+            groups: vec![],
+            joined: Default::default(),
+        }
+    }
+
+    /// Is group `g` one of methods, which are raised to each other's modes?
+    pub(super) fn raises(&self, g: usize) -> bool {
+        matches!(self.groups[g], Group::Vtable(_))
+    }
+
     /// The dispatch groups of the whole program.
     pub(super) fn new(cx: &Ctx) -> Dispatch {
         let mut groups: Vec<Group> = vtable_groups(cx).into_iter().map(Group::Vtable).collect();
