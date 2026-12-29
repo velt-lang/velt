@@ -146,6 +146,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyIsPromise
             | Intrinsic::AnyIsArray
+            | Intrinsic::AnyIsBuffer
             | Intrinsic::AnyIsList,
         ) => first(How::Tested),
         Callee::Intrinsic(Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq) => {

@@ -53,6 +53,8 @@ pub(super) const TAG_OBJECT: u64 = 7;
 /// Set in the tag word of a `T[]`'s table besides `TAG_OBJECT` (any_length.rs); [`TAG_MASK`]
 /// keeps the `typeof` tag.
 pub(super) const TAG_ARRAY_BIT: u64 = 8;
+/// A byte array (Buffer). Its table also has [`TAG_ARRAY_BIT`].
+pub(super) const TAG_BUFFER_BIT: u64 = 16;
 pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
