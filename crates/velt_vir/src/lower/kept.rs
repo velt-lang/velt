@@ -254,6 +254,7 @@ impl KeptLowering {
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
         // Without one, `program` is the kept one with other literals ([`Self::edited`]).
+        velt_common::mark("before splice");
         let literals = self.hir.is_none();
         let mut closures_changed = FxHashSet::default();
         let mut files = files.to_vec();
@@ -274,6 +275,7 @@ impl KeptLowering {
             };
             self.interfaces = Some(is);
         }
+        velt_common::mark("splice: summaries, refuse");
         let files = &files[..];
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
@@ -291,14 +293,18 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
+        velt_common::mark("splice: reread others");
         let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
+        velt_common::mark("splice: moved");
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
             let new = || super::srcloc::LocMap::new(sm, opts.std_root);
             had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
         });
+        velt_common::mark("splice: replace hir, LocMap");
         let holds = self.places.of(files);
+        velt_common::mark("splice: places");
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
@@ -313,7 +319,9 @@ impl KeptLowering {
                     self.seed.refresh_closures(cx, &closures_changed);
                 }
                 self.seed.refresh_passing(cx, &built);
+                velt_common::mark("relower ends");
                 let delta = cx.delta(built.into_iter());
+                velt_common::mark("delta");
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
                 }
@@ -425,7 +433,7 @@ impl Cx<'_> {
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
-        // What is lowered is kept by the function's number: its callers would call the other one.
+        velt_common::mark("relower begins");
         let built = |d: DefId| self.work_map.keys().any(|w| self.built_of(w) == Some(d));
         if let Some(&d) = moved.iter().find(|&&d| built(d)) {
             let name = match self.hir.def(d) {
@@ -440,10 +448,13 @@ impl Cx<'_> {
             let known = cx.known_calls.iter();
             known.flat_map(|k| k.of_constants()).collect()
         };
+velt_common::mark("throw: moved built");
         let mut shared: FxHashSet<DefId> = constants(self).into_iter().collect();
         let between = super::record::between();
         let was = self.read_before(old, again, between);
+velt_common::mark("throw: read before");
         self.calls_again(again)?;
+velt_common::mark("throw: calls again");
         shared.extend(constants(self));
         if literals {
             // No value of one that may be another says what throws (velt_sema `kept_literals.rs`).
@@ -458,6 +469,7 @@ impl Cx<'_> {
             // Callers elsewhere are compiled for what throws.
             self.calm = None;
             let now = self.can_throw(between);
+velt_common::mark("throw: solved");
             if let Some(of) = before.other_answers(&now, self.hir.program(between), again, &shared)
             {
                 return Err(format!("the edit changes what can throw ({of})"));
@@ -468,6 +480,7 @@ impl Cx<'_> {
         } else if let Some(of) = self.calm_still(between) {
             return Err(format!("the edit changes what can throw ({of})"));
         }
+        velt_common::mark("relower: can throw");
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -517,24 +530,29 @@ impl Cx<'_> {
         }
         // `velt_main`, never built again, runs a synchronous `main` as a root task when the
         // program reaches tasks (entry.rs): an edit that first starts one needs it built again.
+        velt_common::mark("relower: what to redo");
         let tasks = self.reaches_tasks();
         // Module state's accesses go through the executor's hooks when the program runs on it,
         // and the release of the static atomics is registered when the code uses one holding a
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
+        velt_common::mark("relower: sched");
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         self.forget_gone();
         let facts = (self.facts.clone(), self.funcs.len());
+        velt_common::mark("relower: facts cloned");
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
         let same_callees = self.read_again(again, moved)?;
+velt_common::mark("read again");
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         self.need_loud_slots();
+        velt_common::mark("relower: read again, forget answers");
         for (id, work) in &redo {
             self.build_now(*id, work);
         }
@@ -545,6 +563,7 @@ impl Cx<'_> {
         }
         self.drain_splice();
         self.build_iface_glues();
+        velt_common::mark("relower: BUILT");
         if self.reaches_tasks() != tasks {
             return Err("the edit starts tasks where the program started none".into());
         }
@@ -555,8 +574,11 @@ impl Cx<'_> {
             return Err("the edit uses a static atomic holding a reference".into());
         }
         let readers = self.same_answers(asked)?;
+        velt_common::mark("relower: same answers");
         self.build_readers_again(readers)?;
+        velt_common::mark("relower: readers again");
         self.build_fn_tables();
+        velt_common::mark("relower: fn tables");
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
@@ -566,6 +588,7 @@ impl Cx<'_> {
                 "the edit tells lowering something new of the program ({what})"
             ));
         }
+        velt_common::mark("relower: told since");
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
         let mut next = self.close_boxing();
@@ -579,8 +602,10 @@ impl Cx<'_> {
                 counted.changes(&next)
             ));
         }
+        velt_common::mark("relower: close boxing");
         self.unfreeze_module_reach();
         self.version_deferred();
+        velt_common::mark("relower: version deferred");
         let diags = [
             self.nothing_clash_diagnostics(),
             self.too_large_diagnostics(),
@@ -592,6 +617,7 @@ impl Cx<'_> {
             self.unreduced_diagnostics(),
             self.instance_diagnostics(),
         ];
+        velt_common::mark("relower: diagnostics");
         if let Some(d) = diags.iter().flatten().next() {
             return Err(format!("lowering reports: {}", d.message));
         }
@@ -677,6 +703,7 @@ impl Cx<'_> {
     /// The functions `which` as a [`Delta`], with the program's tables.
     fn delta(&mut self, which: impl Iterator<Item = usize>) -> Delta {
         self.fill_registry();
+velt_common::mark("delta: registry");
         let mut which: Vec<usize> = which.collect();
         which.sort_unstable();
         which.dedup();

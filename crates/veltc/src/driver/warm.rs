@@ -117,6 +117,7 @@ fn warm_inner(
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
                 .and_then(|l| l.edited(|p| edit.apply(p)));
+            velt_common::mark("literals: reload and applied");
             if let Ok(program) = program {
                 sess.record("sema (warm)", t);
                 sess.literals_only = true;
@@ -329,9 +330,11 @@ fn lower_warm(
         sess.warm_refused = Some(why);
         return Ok(None);
     }
+    velt_common::mark("numbers, interfaces, C libs");
     sess.splice_files = Some(files);
     sess.keep_lowering = true;
     let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    velt_common::mark("after lower_checked");
     let lowered = warm_lowered(sess, lowered)?;
     if lowered.is_some() {
         kept.taken();
@@ -500,7 +503,9 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, vi
     else {
         return Err("no program kept".into());
     };
+    velt_common::mark("before apply");
     let changed = delta.apply(&mut program);
+    velt_common::mark("delta applied");
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
     velt_opt::optimize_debug_delta(
@@ -510,6 +515,7 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, vi
         &mut passes,
         &mut sess.dev_params,
     )?;
+    velt_common::mark("optimized");
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
     sess.debug_kept = Some(kept);
@@ -575,6 +581,7 @@ fn reparsed(
     sema_opts: velt_sema::CheckOptions,
     literals: bool,
 ) -> Fast {
+    velt_common::mark("before reparsed");
     let (paths, files) = (kept.module_paths(), kept.module_files());
     let Some(root) = paths.iter().position(|p| *p == "main") else {
         return Fast::Load;
@@ -609,10 +616,12 @@ fn reparsed(
     }
     sess.sm = sm;
     sess.std_files.clone_from(&kept.std_files);
+    velt_common::mark("sources read");
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
     };
+    velt_common::mark("edit located");
     // An edit names its file as the build does (`dev/edits.rs`).
     let by_path: FxHashMap<&Path, velt_common::FileId> = (module_of.keys())
         .map(|&id| (sess.sm.get(id).path.as_path(), id))
@@ -654,6 +663,7 @@ fn reparsed(
         said.splice(at..at, now);
         replaced.push((m, ast));
     }
+    velt_common::mark("parsed twice");
     let again: Vec<_> = replaced.iter().map(|(m, ast)| (*m, ast)).collect();
     let Some(modules) = kept.parsed_modules() else {
         return Fast::Load;
@@ -661,6 +671,7 @@ fn reparsed(
     if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
         return Fast::Refused(UNSAFE_CODE.into());
     }
+    velt_common::mark("trust");
     match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
         Ok(velt_sema::Reloaded::Literals(edit, diags)) => {
             sess.diagnostics.extend(said);
