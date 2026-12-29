@@ -4,7 +4,7 @@
 // that the prelude names it without loading the typed arrays (which would add to every
 // program's build); a program that makes a view loads them.
 
-import { VIEW_BYTES, VIEW_RANGE } from "velt/lang/hooks/keys";
+import { VIEW_BYTES, VIEW_RANGE, VIEW_UINT8 } from "velt/lang/hooks/keys";
 import { ViewRange } from "velt/lang/bytes/view_range";
 
 /**
@@ -12,6 +12,11 @@ import { ViewRange } from "velt/lang/bytes/view_range";
  * `[VIEW_BYTES]()` makes of it, and as a file is written, those it views (`[VIEW_RANGE]()`).
  */
 export class ViewBytes {
+  /** Whether Buffer.equals takes this view. Only Uint8Array overrides it. */
+  [VIEW_UINT8](): bool {
+    return false;
+  }
+
   /**
    * The bytes Node's `Buffer.from` makes of the view, in a new array: none here, as for a
    * `DataView` (Node reads its `length`, which it lacks); a typed array converts its elements
