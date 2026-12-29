@@ -1,0 +1,60 @@
+// An object with a field that holds anything, given where its type says what that is: a value which is
+// none of it is a TypeError there, for the `catch` around it, and a right one is the object itself.
+// (JavaScript has no error: it would be one of the program's, at the read.)
+type Row = { name: string; n: number };
+type Deep = { row: Row | null; list: Row[]; me: Deep | null; note?: string };
+class Holder {
+  deep: Deep | null = null;
+}
+const h = new Holder();
+const w: any = h;
+const text: any = { name: "x", n: "text" };
+const part: any = { name: "c", n: 2.5, more: 1 };
+
+function write(what: string, v: any): void {
+  try {
+    w.deep = v;
+    console.log(what, "written", h.deep?.row?.n);
+  } catch (e) {
+    console.log(what, (e as Error).message);
+  }
+}
+write("wrong", { row: text, list: [], me: null });
+write("right", { row: part, list: [], me: null });
+if (h.deep?.row) h.deep.row.n = 4;
+console.log("its object", part.n, part.more);
+
+// One within another, one that is missing, an optional field and one that holds itself.
+write("within", { row: part, list: [], me: { row: text, list: [], me: null } });
+write("missing", { list: [], me: null });
+write("optional", { row: part, list: [], me: null, note: 5 });
+write("optional", { row: part, list: [], me: null, note: "five" });
+const round: any = { row: part, list: [], me: null };
+round.me = round;
+write("round", round);
+console.log(h.deep?.me?.me?.me === h.deep);
+round.row = text;
+const again: any = { row: null, list: [], me: round };
+write("round, wrong", again);
+
+// By a cast.
+for (const v of [text, part]) {
+  const o: any = { row: v, list: [], me: null };
+  try {
+    const d = o as Deep;
+    d.note = "cast";
+    console.log("cast", o.note, d.row?.n);
+  } catch (e) {
+    console.log("cast", (e as Error).message);
+  }
+}
+
+// What an array holds is looked at when it is read.
+write("list", { row: part, list: [part, text], me: null });
+for (const i of [0, 1]) {
+  try {
+    console.log("item", h.deep?.list[i].n);
+  } catch (e) {
+    console.log("item", (e as Error).message);
+  }
+}

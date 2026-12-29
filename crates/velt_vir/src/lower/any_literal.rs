@@ -122,7 +122,12 @@ impl FnLower<'_, '_> {
     }
 
     /// Has `ty`, or an object type it holds, a member [`Self::literal_members_fit`] checks?
-    fn checks_literals(&mut self, sources: &[TyId], ty: TyId, seen: &mut Vec<TyId>) -> bool {
+    pub(super) fn checks_literals(
+        &mut self,
+        sources: &[TyId],
+        ty: TyId,
+        seen: &mut Vec<TyId>,
+    ) -> bool {
         if seen.contains(&ty) {
             return false;
         }

@@ -242,7 +242,7 @@ pub(crate) fn erase(
     for (s, t) in views.unkept.iter_mut() {
         (*s, *t) = (e(*s), e(*t));
     }
-    for (s, t, _) in views.tested.iter_mut() {
+    for (s, t, _) in views.tested.iter_mut().chain(&mut views.walked) {
         (*s, *t) = (e(*s), e(*t));
     }
     for t in object_impls.views.uncopied.iter_mut() {

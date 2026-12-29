@@ -86,10 +86,11 @@ impl Ctx<'_> {
             && self.ty.nothing_of(self.view_core(t)).is_none()
     }
 
-    /// Is an object of one of the pairs `parts` a view, or are there none? What another noted and took
+    /// Is an object of one of the pairs `parts`, which a field of a view of `of` has, a view, or are there none? What another noted and took
     /// to fit is forgotten.
     pub(super) fn any_views_as(
         &mut self,
+        of: (TyId, TyId),
         parts: &[(TyId, TyId)],
         (uses, known, wide): (&Uses, &mut Known, bool),
         seen: &mut FxHashSet<(TyId, TyId)>,
@@ -102,6 +103,8 @@ impl Ctx<'_> {
                 continue;
             }
             known.tested.forget(noted);
+            // (Each had to be a view before.)
+            known.walked.rule(of);
             for pair in known.taken.drain(taken..) {
                 seen.remove(&pair);
             }

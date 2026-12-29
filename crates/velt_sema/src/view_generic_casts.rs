@@ -186,6 +186,7 @@ impl Ctx<'_> {
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
         // (Not of a record type of std's.)
+        let mut lacking = rustc_hash::FxHashSet::default();
         let of: Vec<Option<(TyId, bool, bool)>> = (sources.iter())
             .map(|&s| {
                 if self.declared_by_std(s) {
@@ -193,10 +194,12 @@ impl Ctx<'_> {
                 }
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps = self.class_of(s).is_some()
-                    || self.keeps_added(s)
-                    || dynamic.iter().all(|n| self.holds_key(s, n));
-                Some((s, tells, keeps))
+                let has =
+                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
+                if !has {
+                    lacking.insert(s);
+                }
+                Some((s, tells, has || self.keeps_added(s)))
             })
             .collect();
         let mut out = vec![];
@@ -211,8 +214,15 @@ impl Ctx<'_> {
                 let (s, tells, keeps) = (*of)?;
                 (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
             };
-            let pairs = may(self, t).into_iter().filter_map(|i| taken(&of[i]));
-            out.extend(pairs);
+            let first = out.len();
+            out.extend(may(self, t).into_iter().filter_map(|i| taken(&of[i])));
+            // (`view_refusal/walked.rs`.)
+            let any = deletes || dynamic.iter().any(|n| n.is_empty());
+            for &(s, t) in out[first..].iter().filter(|_| held) {
+                if any || lacking.contains(&s) {
+                    self.object_impls.views.newly.push((Some(s), t));
+                }
+            }
             // (Also where none of them may be a view: the place is one of a conversion all the same.)
             if of.iter().any(|of| taken(of).is_some()) {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);

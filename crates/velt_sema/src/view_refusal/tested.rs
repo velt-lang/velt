@@ -225,7 +225,8 @@ impl Ctx<'_> {
         let cast = |&(f, t): &(Option<TyId>, TyId)| t == to && f.is_none_or(|f| f == from);
         // (`const v: T = s` is one of an object given without a cast.)
         let given = |g: &(TyId, Span)| g.0 == to && g.1 != Span::DUMMY;
-        let cast = views.casts_from.iter().any(cast) || views.given.iter().any(given);
+        let named = views.casts_from.iter().any(cast);
+        let cast = named || views.given.iter().any(given);
         // What an array, a tuple or a record holds is seen there again; so may what a type parameter's
         // cast converts be, or a call through an `any` (`Views::given` at no place).
         let held = views.elements.contains(&to)
@@ -240,6 +241,7 @@ impl Ctx<'_> {
                 return false;
             }
         }
+        known.walked.tests = !named;
         if !cast {
             return true;
         }

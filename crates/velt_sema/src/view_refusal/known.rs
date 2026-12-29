@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::elsewhere::Elsewhere;
 use super::tested::Tested;
+use super::walked::Walked;
 use super::Uses;
 use crate::ctx::Ctx;
 use crate::hir::TyId;
@@ -38,6 +39,7 @@ pub(super) struct Known {
     pub(super) below: FxHashSet<TyId>,
     pub(super) within: Vec<(TyId, TyId)>,
     pub(super) tested: Tested,
+    pub(super) walked: Walked,
     /// The pairs found to be no view ([`Ctx::views_as`]), each with whether it may have fields of
     /// wider types and writes that are tested as they are made.
     pub(super) unfit: FxHashSet<(TyId, TyId, bool, bool)>,
@@ -78,6 +80,7 @@ impl Known {
             below: FxHashSet::default(),
             within: vec![],
             tested: Tested::default(),
+            walked: Walked::default(),
             unfit: FxHashSet::default(),
             taken: vec![],
             held_parts: FxHashMap::default(),

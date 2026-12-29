@@ -105,6 +105,7 @@ pub(super) use vtable::{VtableKey, SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use velt_sema::hir::TyId;
 
 use super::any_number::Numeric;
+use super::any_view::walk::Walk;
 use super::array_view::ViewPart;
 use super::{Cx, FnLower};
 use crate::vir::{self, Function, Operand, Place, Proj, Ty};
@@ -302,6 +303,8 @@ pub(crate) enum Glue {
     /// `AnyUnboxTryKept` in a slot of a write or a call through `any` (any_errors.rs
     /// `CastFail::written`): an array's or a record's view converts its values when they are read.
     AnyUnboxTryWritten,
+    /// As the glue it stands in for: a view that looks through its object (any_view/walk.rs).
+    AnyWalk(Walk),
     /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
     /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
     AnyElements,
@@ -454,6 +457,7 @@ impl Glue {
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
+            Glue::AnyWalk(of) => of.name(),
             Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
@@ -573,6 +577,7 @@ impl Glue {
             Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
                 (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
             }
+            Glue::AnyWalk(of) => of.glue().sig(),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
@@ -719,6 +724,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.cast_fail.written = g == Glue::AnyUnboxTryWritten;
                 lw.any_unbox_try_body(&args, ty)
             }
+            Glue::AnyWalk(of) => lw.any_walk_body(&args, of, ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
@@ -766,7 +772,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnboxTryWritten,
             Glue::AnyElements,
         ];
-        if tries.contains(&g) {
+        if tries.contains(&g) || matches!(g, Glue::AnyWalk(_)) {
             f.inline = vir::Inline::Never;
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object

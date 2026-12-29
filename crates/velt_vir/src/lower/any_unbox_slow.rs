@@ -52,18 +52,23 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
-            if self.cast_fail.miss.is_some() {
-                return self.any_unbox_try_miss(p, ty, out, done);
-            }
-            if self.routes_type_error() {
-                return self.any_unbox_try_call(p, ty, out, done);
-            }
-            if let Some(to) = self.cast_fail.msg.clone() {
-                return self.any_unbox_try_pass(p, ty, &to, out, done);
-            }
-            return self.any_unbox_rest_call(p, ty, out, done);
+            return self.any_unbox_rest_glue(p, ty, out, done);
         }
         self.any_unbox_rest_here(p, from, ty, out, done);
+    }
+
+    /// [`Self::any_unbox_rest`] by the glue, for whoever takes its `TypeError`.
+    pub(super) fn any_unbox_rest_glue(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        if self.cast_fail.miss.is_some() {
+            return self.any_unbox_try_miss(p, ty, out, done);
+        }
+        if self.routes_type_error() && self.throws_type_error_text() {
+            return self.any_unbox_try_call(p, ty, out, done);
+        }
+        if let Some(to) = self.cast_fail.msg.clone() {
+            return self.any_unbox_try_pass(p, ty, &to, out, done);
+        }
+        self.any_unbox_rest_call(p, ty, out, done);
     }
 
     /// Does the slow path of converting an `any` of type `from` to `ty` go through
@@ -90,6 +95,7 @@ impl FnLower<'_, '_> {
             true => Glue::AnyUnboxKept,
             false => Glue::AnyUnbox,
         };
+        let glue = self.unbox_glue(glue);
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
@@ -175,6 +181,7 @@ impl FnLower<'_, '_> {
             true => Glue::AnyUnboxTryKept,
             false => Glue::AnyUnboxTry,
         };
+        let glue = self.unbox_glue(glue);
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
@@ -359,6 +366,9 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
+        if std::mem::take(&mut self.cast_fail.walks) {
+            return self.any_view_walked(p, from, ty, out, done);
+        }
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         if self.cx.is_union(ty) {
             // No member's own descriptor (any_set.rs `any_unbox_union`): an object or array of
