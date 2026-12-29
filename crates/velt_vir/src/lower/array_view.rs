@@ -247,11 +247,15 @@ impl FnLower<'_, '_> {
         self.switch_to(ask);
     }
 
-    /// Is what an empty array of the view type `t` needs one call? Not where a `catch` of this function
-    /// takes a `TypeError` of it, nor in code shared by element types.
-    pub(super) fn view_called(&mut self, t: TyId) -> bool {
+    /// Is what an empty array of the view type `t` needs one call, that of `part`? Not where a `catch` of
+    /// this function takes a `TypeError` of it or an error of the view's code goes on from here (the call
+    /// gives none back), nor in code shared by element types.
+    pub(super) fn view_called(&mut self, part: ViewPart, t: TyId) -> bool {
         let e = self.elem_ty(t);
-        !self.in_view_glue && !self.cx.is_ph(e) && !(self.user_body && self.cast_error_caught())
+        !self.in_view_glue
+            && !self.cx.is_ph(e)
+            && !(self.user_body && self.cast_error_caught())
+            && !self.view_part_throws(part, e)
     }
 
     /// Whether the header at `hdr`, whose data pointer is `d`, is a view's: a view's header is
@@ -367,7 +371,7 @@ impl FnLower<'_, '_> {
         let here = self.addr(hdr.clone());
         self.assign(at.clone(), Rvalue::Use(here));
         let (yes, join) = (self.new_block(), self.new_block());
-        if matches!(sync, ViewSync::All) && self.view_called(t) {
+        if matches!(sync, ViewSync::All) && self.view_called(ViewPart::Whole, t) {
             self.view_asked(&hdr, join);
             let own = self.addr(hdr);
             self.view_call(ViewPart::Whole, vec![own], t, Some(at.clone()));
