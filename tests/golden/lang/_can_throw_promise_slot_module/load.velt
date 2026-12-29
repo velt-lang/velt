@@ -1,0 +1,19 @@
+export interface Load {
+  load(n: number): Promise<number>;
+}
+
+export class Quiet implements Load {
+  async load(n: number): Promise<number> {
+    return n + 1;
+  }
+}
+
+/** Knows of no class whose `load` throws before it has a promise. */
+export async function use(l: Load, n: number): Promise<string> {
+  try {
+    const p = l.load(n);
+    return "value " + (await p);
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}

@@ -7,7 +7,8 @@
 //! A prebuilt hook, an object's entry point, never tracks its caller (`prebuilt_hook`).
 //! A small one (at most `COPY_LIMIT` HIR nodes) gets an instance per direct
 //! call site (`Work::Tracked`), whose location is a compile-time constant; copies that small
-//! cost little and are inlined anyway. A larger one has one instance that takes the location
+//! cost little and are inlined anyway. A larger one, and one that is never inlined (`@cold`,
+//! `@noInline`: what it calls may be inlined into it, however few nodes it has), has one instance that takes the location
 //! as a hidden last parameter, as Rust passes it (`srcloc::ARG_LOC`), so a program does not
 //! get a copy of its whole call tree per call site (in debug builds every one does,
 //! `tracks_by_arg`); inside it, calls of caller-tracking functions pass that parameter on.
@@ -96,7 +97,7 @@ impl Cx<'_> {
     }
 
     /// Whether calls of `def` (caller-tracking) pass their location as a parameter: it is
-    /// larger than `COPY_LIMIT` (module docs).
+    /// larger than `COPY_LIMIT` or never inlined (module docs).
     /// Builds that share generic instances by shape (debug builds, `shapes.wanted`) pass every
     /// location as a parameter: a copy per call site is compiled again for each site and
     /// nothing inlines it there (8% of a generated application's VIR, #2707).
@@ -109,7 +110,15 @@ impl Cx<'_> {
             && (self.hir.entry_of(def).is_some()
                 || self.shapes.wanted
                 || self.entries
+                || self.kept_out_of_line(def)
                 || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
+    }
+
+    /// Whether `def` is marked `@cold` or `@noInline`: a copy per call site would be inlined
+    /// nowhere, and each is compiled with all that is inlined into it (`viewGetKey`, a key read
+    /// through a `Record` view: 112 copies of 3 kB in a page of components).
+    fn kept_out_of_line(&self, def: DefId) -> bool {
+        self.is_rare(def) || self.inline_of(def) == crate::vir::Inline::Never
     }
 }
 
@@ -159,7 +168,7 @@ fn untracked(name: &str) -> bool {
 /// executor's hooks are entry points only in a build that may link its object (`executor`,
 /// `Cx::executor_object`): in any other they track their callers as other std functions do.
 fn prebuilt_hook(name: &str, executor: bool) -> bool {
-    type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
+    type Names = std::sync::OnceLock<std::collections::HashSet<&'static str>>;
     static ALL: Names = std::sync::OnceLock::new();
     static OTHERS: Names = std::sync::OnceLock::new();
     use velt_common::std_hooks::{prebuilt, Hook, HOOKS};

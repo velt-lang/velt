@@ -285,6 +285,8 @@ impl FnCx<'_, '_> {
         let [arg] = args else {
             return self.arity_error("Array.isArray", 1, args, span);
         };
+        let caught = self.caught_named(arg, "`Array.isArray`", span);
+        let arg = caught.as_ref().unwrap_or(arg);
         let json = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Adt(d, _) if s.cx.is_json_value(*d));
         if let Some(t) = self.trial_type(arg) {
             let nullable = self.cx.ty.opt_payload(t);
@@ -758,7 +760,7 @@ impl FnCx<'_, '_> {
 }
 
 /// `e` without parentheses.
-pub(super) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+pub(in crate::body) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,

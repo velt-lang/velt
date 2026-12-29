@@ -108,14 +108,15 @@
 //! - `cold_calls`: then, the calls of a function to one callee that never returns (the
 //!   out-of-bounds report, a throw helper) become one call that the call sites jump to, so a
 //!   small function with many checks stays cheap enough for LLVM to inline.
+//! - `thrown_exits`: with it, the ways out with a callee's error that end the same become one.
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
 //! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
 //!   registers: what drops its fields and frees it is a function of its own.
 //! - `return_slots`: right before `null_exits`, a call whose result the function only returns
-//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
-//!   call a jump.
+//!   writes it to the function's own return slot instead of a temporary, also where the callee may
+//!   throw and its error is only passed on, so LLVM can make the call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -150,6 +151,7 @@ mod decided_tests;
 mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
+mod error_returns;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
@@ -180,6 +182,7 @@ mod str_hooks;
 mod struct_slots;
 mod switch_tables;
 mod thread_tags;
+mod thrown_exits;
 mod timings;
 mod visit;
 mod vtable_loads;
@@ -360,6 +363,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 false
             });
+            t.time("error_returns", || error_returns::run(program));
             let mut budget = inline::Budget::for_program(program);
             let mut specs = const_fields::Specializations::default();
             for round in 0..MAX_ROUNDS {
@@ -601,14 +605,25 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
             }
             let no_return = cold_calls::NoReturn::find(program);
+            let fill = thrown_exits::hook(program);
             let aggs = &program.aggs;
             let funcs = program.funcs.iter_mut().filter(|f| served.optimizes(f));
             each_function(funcs, t, |t, func| {
                 if t.time("cold_calls", || cold_calls::run(&no_return, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
-                if t.time("return_slots", || return_slots::run(func)) {
+                // Before the ways out are shared: a call whose error is only passed on needs none.
+                if t.time("return_slots", || return_slots::run(aggs, func)) {
                     t.time("dce", || dce::run(aggs, func));
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                    if t.time("return_slots", || return_slots::join_returns(func)) {
+                        t.time("dce", || dce::run(aggs, func));
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
+                    }
+                }
+                if fill.is_some_and(|f| t.time("thrown_exits", || thrown_exits::run(aggs, f, func)))
+                {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
                 false
             });

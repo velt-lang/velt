@@ -1,0 +1,138 @@
+// A promise may reject with an error that holds what the handler captured, also one in a field, an
+// array or an object in another: whoever takes the error out and changes that changes the request's
+// copy, where Node changes the shared object, so each is an error. The promise's type says nothing of
+// it. The objects around the promise are the request's own: `job.tries` may change.
+import { serve } from "http-server";
+
+class Box {
+  n: number = 0;
+}
+
+class Fail extends Error {
+  box: Box;
+  constructor(box: Box) {
+    super("fail");
+    this.box = box;
+  }
+  count(): void {
+    this.box.n += 1;
+  }
+}
+
+async function load(b: Box): Promise<void> {
+  throw new Fail(b);
+}
+
+class Job {
+  done: Promise<void>;
+  tries: number = 0;
+  constructor(done: Promise<void>) {
+    this.done = done;
+  }
+}
+
+class Batch {
+  job: Job;
+  constructor(job: Job) {
+    this.job = job;
+  }
+}
+
+function changes(e: unknown): void {
+  if (e instanceof Fail) {
+    e.box.n += 1;
+  }
+}
+
+async function byCatch(job: Job): Promise<void> {
+  job.tries += 1;
+  await job.done.catch((e) => {
+    changes(e);
+  });
+}
+
+async function byThen(job: Job): Promise<void> {
+  await job.done.then(
+    () => {},
+    (e) => {
+      changes(e);
+    },
+  );
+}
+
+async function bySettled(job: Job): Promise<void> {
+  const [r] = await Promise.allSettled([job.done]);
+  if (r.status === "rejected") {
+    changes(r.reason);
+  }
+}
+
+async function nested(batch: Batch): Promise<void> {
+  await byCatch(batch.job);
+}
+
+async function first(jobs: Job[]): Promise<void> {
+  await byCatch(jobs[0]);
+}
+
+async function byMethod(job: Job): Promise<void> {
+  await job.done.catch((e: any) => {
+    e.count();
+  });
+}
+
+async function onlyTries(job: Job): Promise<void> {
+  job.tries += 1;
+  await job.done.catch(() => {});
+}
+
+async function main() {
+  const b1 = new Box();
+  const s1 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const job = new Job(load(b1));
+    await job.done.catch((e) => {
+      changes(e);
+    });
+    return new Response("1");
+  });
+  const b2 = new Box();
+  const s2 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await byCatch(new Job(load(b2)));
+    return new Response("2");
+  });
+  const b3 = new Box();
+  const s3 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await byThen(new Job(load(b3)));
+    return new Response("3");
+  });
+  const b4 = new Box();
+  const s4 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await bySettled(new Job(load(b4)));
+    return new Response("4");
+  });
+  const b5 = new Box();
+  const s5 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await nested(new Batch(new Job(load(b5))));
+    return new Response("5");
+  });
+  const b6 = new Box();
+  const s6 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await first([new Job(load(b6))]);
+    return new Response("6");
+  });
+  const b7 = new Box();
+  const s7 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await byMethod(new Job(load(b7)));
+    return new Response("7");
+  });
+  const b8 = new Box();
+  const s8 = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await onlyTries(new Job(load(b8)));
+    return new Response("8");
+  });
+  for (const s of [s1, s2, s3, s4, s5, s6, s7, s8]) {
+    await s.shutdown();
+  }
+}
+
+await main();

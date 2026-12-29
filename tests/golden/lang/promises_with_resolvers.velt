@@ -28,7 +28,7 @@ async function doubler(calls: Channel<Call>) {
 }
 
 async function main() {
-  const twice = Promise.withResolvers<i64, Failed>();
+  const twice = Promise.withResolvers<i64>();
   twice.resolve(1);
   twice.resolve(2);
   twice.reject(new Failed("ignored"));
@@ -56,7 +56,7 @@ async function main() {
   calls.close();
   await server;
 
-  const failing: PromiseWithResolvers<string, Failed> = Promise.withResolvers();
+  const failing: PromiseWithResolvers<string> = Promise.withResolvers();
   const reject = failing.reject;
   spawn(async () => {
     reject(new Failed("no luck"));

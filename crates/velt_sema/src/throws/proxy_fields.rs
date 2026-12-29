@@ -45,9 +45,7 @@ impl Ctx<'_> {
     /// the checks so far found may rest on their errors, so the next check starts over.
     pub(crate) fn without_proxy_fields(&self) -> Option<super::FnTypeSeeds> {
         let s = &self.fn_sites;
-        let counted = s.proxy_fields || s.view_refusals;
-        let again = counted && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
-        if !again {
+        if !s.counts_proxy_fields() || crate::error_count(self) == 0 {
             return None;
         }
         let off = &s.seeds.proxy_fields_off_in;

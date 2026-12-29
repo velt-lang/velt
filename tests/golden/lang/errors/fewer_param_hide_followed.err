@@ -1,6 +1,3 @@
-fewer_param_hide_followed.velt:7:18: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
-fewer_param_hide_followed.velt:46:18: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
-fewer_param_hide_followed.velt:56:17: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
 fewer_param_hide_followed.velt:64:20: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
 fewer_param_hide_followed.velt:71:18: error: a `() => void` converts to `(f64, i64) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
 fewer_param_hide_followed.velt:91:10: error: a `() => T` converts to `(string) => T` by passing it only the first arguments, and this program makes a `() => T` from a function taking parameters `() => T` doesn't list

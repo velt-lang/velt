@@ -1,0 +1,72 @@
+// A view of a proxy that a pattern takes apart, a tuple, and a list within a list whose text is
+// written: an error of the trap goes to the nearest handler, from code that reads nothing else.
+
+let refuses = false;
+
+function guarded(of: any): any {
+  return new Proxy(of, {
+    get(target: any, key: any): any {
+      if (refuses) {
+        throw new RangeError("no read");
+      }
+      return target[key];
+    },
+  });
+}
+
+function byPattern(xs: number[]): number {
+  const [first, second] = xs;
+  return first + second;
+}
+
+function byLoop(list: number[][]): number {
+  let sum = 0;
+  for (const [n] of list) {
+    sum += n;
+  }
+  return sum;
+}
+
+function byField(x: { at: number[] }): number {
+  const {
+    at: [n],
+  } = x;
+  return n;
+}
+
+function second(pair: [number, string]): string {
+  return pair[1];
+}
+
+function bothOf(pair: [number, string]): string {
+  const [n, s] = pair;
+  return s + n;
+}
+
+function text(list: number[][]): string {
+  return `${list}`;
+}
+
+const numbers = guarded([1, 2]) as number[];
+const lists: number[][] = [[3], numbers];
+const pair = guarded([5, "five"]) as [number, string];
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("pattern", () => byPattern(numbers));
+  tried("own pattern", () => byPattern([7, 8]));
+  tried("loop", () => byLoop(lists));
+  tried("field", () => byField({ at: numbers }));
+  tried("tuple", () => second(pair));
+  tried("tuple's pattern", () => bothOf(pair));
+  tried("text", () => text(lists));
+  tried("own text", () => text([[1], [2, 3]]));
+}

@@ -7,7 +7,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use velt_vir::vir::{self, DebugTyId, LocalDebug, LocalDecl, Program, SrcLoc, Ty, STR_AGG};
 
 use super::fields::Split;
-use super::{allocate_locals, Storage};
+use super::{allocate_locals, even_out_slots, Storage};
 
 fn described(ty: Ty) -> LocalDecl {
     LocalDecl {
@@ -85,4 +85,29 @@ fn described_scalars_keep_registers_and_get_a_shadow() {
     )
     .unwrap();
     assert!(shadows.by_local.is_empty() && shadows.by_var.is_empty());
+}
+
+/// arm64 has no single instruction for a vector register at an odd word of the frame, where
+/// spills begin after an odd number of words of slots.
+#[test]
+fn slots_end_at_a_multiple_of_16_bytes() {
+    use ir::{StackSlotData, StackSlotKind::ExplicitSlot};
+    // (Sizes and alignment shifts, whether a word is added.)
+    for (slots, padded) in [
+        (vec![], false),
+        (vec![(8, 3)], true),
+        (vec![(16, 3)], false),
+        (vec![(24, 3)], true),
+        (vec![(24, 3), (1, 0)], false),
+        (vec![(8, 3), (16, 4)], false),
+        (vec![(8, 3), (24, 4)], true),
+    ] {
+        let mut func = ir::Function::new();
+        for &(size, shift) in &slots {
+            func.create_sized_stack_slot(StackSlotData::new(ExplicitSlot, size, shift));
+        }
+        even_out_slots(&mut func);
+        let more = func.sized_stack_slots.len() - slots.len();
+        assert_eq!(more, usize::from(padded), "{slots:?}");
+    }
 }

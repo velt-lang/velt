@@ -74,7 +74,7 @@ export async function walk(opts: Options, out: Channel<FileJob>): Promise<WalkSt
   if (pending.get() === 0) {
     dirs.close();
   }
-  const walkers: Promise<WalkStats, ChannelClosed>[] = [];
+  const walkers: Promise<WalkStats>[] = [];
   for (let i = 0; i < opts.threads; i++) {
     walkers.push(spawn(walkDirs(opts, dirs, pending, out)));
   }

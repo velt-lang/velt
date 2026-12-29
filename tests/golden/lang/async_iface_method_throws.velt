@@ -1,6 +1,6 @@
 // check: no leaks
 // #193: an interface method returning a promise reports its errors through the promise, like an
-// async function: `Promise<T> throws E` (or `Promise<T, E>`, or an inferred error) is what the
+// async function: `Promise<T> throws E` (or an inferred error) is what the
 // promise rejects with. A call through an interface value used to be typed as throwing at the
 // call and returning a promise that cannot reject, while the async implementation's promise
 // carried the error: the awaiting code misread the result (a crash).
@@ -14,7 +14,7 @@ interface Method {
 
 // The same, spelled with the error in the promise type.
 interface Spelled {
-  invoke(x: i64): Promise<string, E>;
+  invoke(x: i64): Promise<string>;
 }
 
 interface Loose {

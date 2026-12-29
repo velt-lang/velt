@@ -1595,30 +1595,36 @@ No runtime exports an exit.
 
 Where the last error was thrown on a thread and the report of an uncaught error are std's
 (std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
-static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
-a function's fingerprint, so `loc` is the call's own operand. A report starts with
-`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
-other thread wait until the process ends, so one report is printed; it appends the string at
-`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
-then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal`
-(std/lang/hooks/thrown_at.velt) on every target.
+static ` at <path>:<line>:<col>` string's address, or null, and where a call in user code threw
+`fillThrownAt(loc)`, which sets the call's place if none is set (std's throws record null); `velt
+dev` leaves that argument out of a function's fingerprint, so `loc` is the call's own operand. A
+report starts with `uncaughtReport()`, which returns on the first thread to report (and on it again)
+and makes any other thread wait until the process ends, so one report is printed; it appends the
+string at `thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush
+of stdout, then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal`
+(std/lang/hooks/thrown_at.velt) on every target. A `TypeError` of one of lowering's checks that no
+`catch` takes has no error object: `uncaughtFault(text)` reports it by its text (`TypeError: …`) the
+same way, also where the check is in code many places share (a conversion out of `any`, a write's
+slot), which has no location. The exit code is 1. That is said of the check, not of the program: a
+read in a called function that has no way to give the error back ends so too, though a `catch`
+stands around the call (#7702).
 
-A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
-a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
-(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
-thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
-the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
-blocked in a stdout write may hold the lock), and ends the process with `processExit(101)`; a
-panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
-shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
-message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
-Since the end is `processExit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
-debug runtime prints its `rc stats:` line, and its quarantine check runs.
-In a program that calls `catchUnwind` the panic
-calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
-catch is running; with a catch running it writes the line the same way, after a flush that waits
-for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
-an allocation they cannot make) print the same way and exit 101 from Rust.
+A panic (`panic(msg)`, and every check lowering emits that is no `TypeError`: an index out of range,
+a division by zero) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes
+stdout (`flush` is false only in the writer's own code; the flush waits about two seconds at most
+for a thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS,
+past the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another
+thread blocked in a stdout write may hold the lock), and ends the process with `processExit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol shows
+as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a message
+known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time. Since the
+end is `processExit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the debug runtime
+prints its `rc stats:` line, and its quarantine check runs. In a program that calls `catchUnwind`
+the panic calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit`
+where no catch is running; with a catch running it writes the line the same way, after a flush that
+waits for another thread's write about two seconds at most (`flushBounded`). The runtimes have no
+panic entry; their own failures (a Rust panic inside them, an allocation they cannot make) print the
+same way and exit 101 from Rust.
 
 Division by zero: lowering emits a check that panics with message `division by zero`.
 With source locations (`lower_with`), compiler-emitted panic messages end in

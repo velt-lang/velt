@@ -13,31 +13,31 @@ enum N {
 
 function f(k: number): void {
   if (k === 0) {
-    throw S.Off;
+    throw S.Off as any;
   }
   if (k === 1) {
-    throw "on";
+    throw "on" as any;
   }
   if (k === 2) {
-    throw "zz";
+    throw "zz" as any;
   }
   if (k === 3) {
-    throw S.On;
+    throw S.On as any;
   }
 }
 
 function g(k: number): void {
   if (k === 0) {
-    throw N.A;
+    throw N.A as any;
   }
   if (k === 1) {
-    throw 2;
+    throw 2 as any;
   }
   if (k === 2) {
-    throw 9;
+    throw 9 as any;
   }
   if (k === 3) {
-    throw N.B;
+    throw N.B as any;
   }
 }
 
@@ -45,7 +45,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: any) {
       console.log(
         e === "on",
         e !== "on",
@@ -63,7 +63,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       g(k);
-    } catch (e) {
+    } catch (e: any) {
       console.log(e === 2, e !== 2, e === 9, e === N.B, e !== N.B, e === N.A, 1 === e, e === 1.5);
     }
   }
@@ -72,7 +72,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: any) {
       switch (e) {
         case "on":
           console.log("on");
@@ -100,7 +100,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       g(k);
-    } catch (e) {
+    } catch (e: any) {
       switch (e) {
         case 2:
           console.log("two");
@@ -134,17 +134,17 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       await h(k);
-    } catch (e) {
+    } catch (e: any) {
       console.log(e === "on", e === S.On, e === 2, e === N.B, e == "on", e == 2);
     }
   }
-  await h(1).catch((e) => console.log(e === "on"));
+  await h(1).catch((e: any) => console.log(e === "on"));
 }
 {
   for (let k = 0; k < 4; k++) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: unknown) {
       const t: string = "on";
       const s: S = S.On;
       let u: S | string = k ? "on" : S.On;
@@ -164,7 +164,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: any) {
       if (e === "on") {
         console.log("same", e.length, typeof e);
       } else if (e === S.Off) {
@@ -185,7 +185,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       g(k);
-    } catch (e) {
+    } catch (e: any) {
       if (typeof e === "number") {
         console.log(e === 2, e === N.B, e + 1, e < 2, e > N.A);
       }
@@ -215,8 +215,8 @@ function g(k: number): void {
     }
   }
   try {
-    throw es[1].c;
-  } catch (e) {
+    throw (es[1].c) as any;
+  } catch (e: any) {
     console.log(e === "on", e === S.On);
   }
 }
@@ -224,7 +224,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: any) {
       switch (e) {
         case "on":
           console.log(e.length, e.toUpperCase());
@@ -241,7 +241,7 @@ function g(k: number): void {
   for (let k = 0; k < 4; k++) {
     try {
       g(k);
-    } catch (e) {
+    } catch (e: any) {
       switch (e) {
         case 2:
           console.log(e + 1);

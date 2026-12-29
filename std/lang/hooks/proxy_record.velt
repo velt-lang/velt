@@ -220,7 +220,15 @@ export function recordKeyStepProxy<V>(
 
 /** `r[k]` with a `string | symbol` key. */
 export function recordGetKeyProxy<V>(r: Record<string, V>, k: string | symbol): V | undefined {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewGetKey(share(r), share(k));
+  }
+  return r[RECORD_GET_KEYED](k);
+}
+
+@cold
+function viewGetKey<V>(r: Record<string, V>, k: string | symbol): V | undefined {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       return o[PROXY_GET](k, r) as (V | undefined);
@@ -231,7 +239,15 @@ export function recordGetKeyProxy<V>(r: Record<string, V>, k: string | symbol): 
 
 /** `r[k] = v` with a `string | symbol` key. */
 export function recordSetKeyProxy<V>(r: Record<string, V>, k: string | symbol, v: Owned<V>): void {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewSetKey(share(r), share(k), v);
+  }
+  return r[RECORD_SET_KEYED](k, v);
+}
+
+@cold
+function viewSetKey<V>(r: Record<string, V>, k: string | symbol, v: Owned<V>): void {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       if (!o[PROXY_SET](k, v, r)) {
@@ -240,7 +256,7 @@ export function recordSetKeyProxy<V>(r: Record<string, V>, k: string | symbol, v
       return;
     }
   }
-  r[RECORD_SET_KEYED](k, v);
+  return r[RECORD_SET_KEYED](k, v);
 }
 
 /** `recordSetKeyProxy` where a `catch` takes a `TypeError` (see `recordAssignProxyOrThrow`). */
@@ -249,7 +265,15 @@ export function recordSetKeyProxyOrThrow<V>(
   k: string | symbol,
   v: Owned<V>,
 ): void {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewSetKeyOrThrow(share(r), share(k), v);
+  }
+  return r[RECORD_SET_KEYED](k, v);
+}
+
+@cold
+function viewSetKeyOrThrow<V>(r: Record<string, V>, k: string | symbol, v: Owned<V>): void {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       if (!o[PROXY_SET](k, v, r)) {
@@ -258,7 +282,7 @@ export function recordSetKeyProxyOrThrow<V>(
       return;
     }
   }
-  r[RECORD_SET_KEYED](k, v);
+  return r[RECORD_SET_KEYED](k, v);
 }
 
 /**
@@ -288,7 +312,15 @@ function viewSetRefusable<V>(r: Record<string, V>, k: string, v: Owned<V>): void
 
 /** `delete r[k]` with a `string | symbol` key. */
 export function recordDeleteKeyProxy<V>(r: Record<string, V>, k: string | symbol): bool {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewDeleteKey(share(r), share(k));
+  }
+  return r[RECORD_DELETE_KEYED](k);
+}
+
+@cold
+function viewDeleteKey<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       return o[PROXY_DELETE](k);
@@ -299,7 +331,15 @@ export function recordDeleteKeyProxy<V>(r: Record<string, V>, k: string | symbol
 
 /** `recordDeleteKeyProxy` where a `catch` takes a `TypeError` (see `recordAssignProxyOrThrow`). */
 export function recordDeleteKeyProxyOrThrow<V>(r: Record<string, V>, k: string | symbol): bool {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewDeleteKeyOrThrow(share(r), share(k));
+  }
+  return r[RECORD_DELETE_KEYED](k);
+}
+
+@cold
+function viewDeleteKeyOrThrow<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       deleteOrThrow(o, k);
@@ -311,7 +351,15 @@ export function recordDeleteKeyProxyOrThrow<V>(r: Record<string, V>, k: string |
 
 /** `Object.hasOwn(r, k)` with a `string | symbol` key. */
 export function recordHasKeyProxy<V>(r: Record<string, V>, k: string | symbol): bool {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewHasKey(share(r), share(k));
+  }
+  return r[RECORD_HAS_KEYED](k);
+}
+
+@cold
+function viewHasKey<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       return o[PROXY_HAS_OWN](k);
@@ -322,7 +370,15 @@ export function recordHasKeyProxy<V>(r: Record<string, V>, k: string | symbol): 
 
 /** `k in r` with a `string | symbol` key. */
 export function recordInKeyProxy<V>(k: string | symbol, r: Record<string, V>): bool {
-  if (ofProxy(r) && r[RECORD_ACCESSOR](k) == null) {
+  if (recordViewIs(r)) {
+    return viewInKey(share(r), share(k));
+  }
+  return r[RECORD_IN_KEYED](k);
+}
+
+@cold
+function viewInKey<V>(r: Record<string, V>, k: string | symbol): bool {
+  if (recordViewProxy(r) && r[RECORD_ACCESSOR](k) == null) {
     const o: any = r;
     if (o instanceof Proxy) {
       return o[PROXY_HAS](k);

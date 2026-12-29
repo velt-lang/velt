@@ -9,7 +9,7 @@ import { AbortError } from "velt/task";
 
 /** The shared state of a teed body. */
 class Tee {
-  private source: AsyncIterator<u8[], IoError | AbortError>;
+  private source: AsyncIterator<u8[]>;
   /** The chunks each reader has not read yet, from `heads[side]` on. */
   private queues: u8[][][] = [[], []];
   private heads: i64[] = [0, 0];
@@ -20,7 +20,7 @@ class Tee {
   /** How many pulls have finished. */
   private pulled: i64 = 0;
 
-  constructor(source: AsyncIterator<u8[], IoError | AbortError>) {
+  constructor(source: AsyncIterator<u8[]>) {
     this.source = source;
   }
 
@@ -82,7 +82,7 @@ class Tee {
   }
 }
 
-async function* reader(t: Tee, side: i64): AsyncGenerator<u8[], IoError | AbortError> {
+async function* reader(t: Tee, side: i64): AsyncGenerator<u8[]> {
   while (true) {
     const chunk = await t.take(side);
     if (chunk == null) {
@@ -93,9 +93,7 @@ async function* reader(t: Tee, side: i64): AsyncGenerator<u8[], IoError | AbortE
 }
 
 /** Two readers of `chunks`, each of which gets every chunk. */
-export function tee(
-  chunks: AsyncIterator<u8[], IoError | AbortError>,
-): [AsyncIterator<u8[], IoError | AbortError>, AsyncIterator<u8[], IoError | AbortError>] {
+export function tee(chunks: AsyncIterator<u8[]>): [AsyncIterator<u8[]>, AsyncIterator<u8[]>] {
   const t = new Tee(chunks);
   return [reader(t, 0), reader(t, 1)];
 }

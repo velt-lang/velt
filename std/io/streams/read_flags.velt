@@ -33,7 +33,7 @@ export class ReadFlags {
 export function readFor<R>(
   c: ReadableStreamDefaultController<R>,
   resolve: (r: ReadableStreamReadResult<R>) => void,
-  reject: (e: unknown) => void,
+  reject: (e: any) => void,
   flags: ReadFlags,
 ) {
   if (c.state == ERRORED) {

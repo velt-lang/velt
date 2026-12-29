@@ -1,0 +1,37 @@
+// A promise in a field rejects with what the handler captured itself, which is no `Error`
+// (http_handler_changes_rejected): changing it there is an error.
+import { serve } from "http-server";
+
+class Box {
+  n: number = 0;
+}
+
+async function load(b: Box): Promise<void> {
+  throw b as unknown;
+}
+
+class Job {
+  done: Promise<void>;
+  constructor(done: Promise<void>) {
+    this.done = done;
+  }
+}
+
+async function settle(job: Job): Promise<void> {
+  await job.done.catch((e: unknown) => {
+    if (e instanceof Box) {
+      e.n += 1;
+    }
+  });
+}
+
+async function main() {
+  const box = new Box();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    await settle(new Job(load(box)));
+    return new Response("ok");
+  });
+  await server.shutdown();
+}
+
+await main();

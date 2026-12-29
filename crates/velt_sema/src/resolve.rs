@@ -325,6 +325,11 @@ impl Ctx<'_> {
         if name == crate::generated::UNION && self.in_generated_file(t.span) {
             return self.resolve_generated_union(t, args, env);
         }
+        if self.said_as_error(t.span) && env.params.iter().any(|p| p == name) {
+            if let Some(e) = self.common_error() {
+                return e;
+            }
+        }
         if let Some(i) = env.params.iter().rposition(|p| p == name) {
             if !args.is_empty() {
                 self.err(
@@ -519,7 +524,7 @@ impl Ctx<'_> {
             // `ReadonlyArray<T>` (and `readonly T[]`, parsed as it) is `T[]` for now: TypeScript's
             // checks that it is not written to are not made yet.
             "Array" | "ReadonlyArray" | "shared" | "Shared" => 1,
-            "Promise" if args.len() == 2 => 2,
+            "Promise" if args.len() == 2 && !crate::throws::common::common().types => 2,
             "Promise" => 1,
             "ReadonlyMap" => return Some(self.resolve_readonly_map(t, args, env)),
             "ReturnType" | "Parameters" => {
@@ -549,8 +554,14 @@ impl Ctx<'_> {
         let written = args;
         let args: Vec<TyId> = args.iter().map(|a| self.resolve_type(a, env)).collect();
         if args.len() != arity {
-            self.arity_error(name, arity, args.len(), t);
-            return Some(self.ty.error);
+            if !self.errors_left_out(name, arity, &args, t) {
+                self.arity_error(name, arity, args.len(), t);
+            }
+            // `Promise<T, E>` is `Promise<T>` from here on: what uses it is right.
+            return Some(match name == "Promise" && args.len() == 2 {
+                true => self.promise_site(args[0], t.span, env.module),
+                false => self.ty.error,
+            });
         }
         let k = match name {
             "Array" => TyKind::Array(args[0]),
@@ -589,10 +600,18 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn arity_error(&mut self, name: &str, want: usize, got: usize, t: &ast::TypeExpr) {
-        self.err(
+        let d = velt_common::Diagnostic::error(
             format!("type `{name}` takes {want} type argument(s) but {got} were supplied"),
             t.span,
         );
+        // An alias's type is resolved at each use, also in a body, whose reports are apart from those
+        // before it.
+        let told = |x: &velt_common::Diagnostic| {
+            x.message == d.message && x.labels.first().is_some_and(|l| l.span == t.span)
+        };
+        if !self.all_diags().any(told) {
+            self.error(d);
+        }
     }
 
     /// Does `item` name a type (an alias, class, struct, enum or interface)?
@@ -631,16 +650,25 @@ impl Ctx<'_> {
                 return self.ty.error;
             }
         };
-        let args = match decl {
+        let mut args = match decl {
             Some((module, gs)) => self.with_defaults(DefaultsOf::Def(d), module, gs, args),
             None => args,
         };
+        let std = decl.is_some_and(|(m, _)| self.scopes[m].is_std);
+        // By its own name: it may be imported under another, or be a namespace's.
+        let own = match &self.info[d.0 as usize] {
+            DefInfo::Adt(a) if std => a.name.clone(),
+            _ => name.to_string(),
+        };
+        if std && self.errors_left_out(&own, arity, &args, t) {
+            args.truncate(arity);
+        }
         if args.len() != arity {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
+        self.error_param_args(DefaultsOf::Def(d), &mut args);
         // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
-        let mut args = args;
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);
             if !self.check_record_key(args[0], t.span, None) {

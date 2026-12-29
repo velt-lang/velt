@@ -17,6 +17,7 @@ use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
 use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
+use super::rejected::can_reject;
 use super::replies::Question;
 use super::settled::{body, give_back};
 
@@ -342,9 +343,12 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         // not `ctx.depth`).
         E::Index { base, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
-            match direct {
-                true => Some((r, true)),
-                false => part_holds(cx, e.ty, r.ty, memo).map(|d| (r, d)),
+            if direct {
+                return Some((r, true));
+            }
+            match part_holds(cx, e.ty, r.ty, memo) {
+                Some(d) => Some((r, d)),
+                None => can_reject(cx, e.ty, r.ty, memo).then_some((r, false)),
             }
         }
         // A field of a new value, also when its type can hold the captured value, is a new value
@@ -362,7 +366,10 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             let held = match by_key {
                 true => can_hold(cx, e.ty, r.ty, memo).then_some(true),
                 false => part_holds(cx, e.ty, r.ty, memo),
-            }?;
+            };
+            let Some(held) = held else {
+                return can_reject(cx, e.ty, r.ty, memo).then_some((r, false));
+            };
             let own = match (field, memo.fed.as_ref()) {
                 (Some(f), Some(fed)) => !fed.contains(&f),
                 _ => false,

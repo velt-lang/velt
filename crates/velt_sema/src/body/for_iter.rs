@@ -311,7 +311,7 @@ impl FnCx<'_, '_> {
             ),
         };
         if e != self.cx.ty.never {
-            self.throw_src(ThrowSrc::Direct(e, p.iter_span));
+            self.throw_by_value(e, p.iter_span);
         }
         let value_i = match is_async {
             true => Intrinsic::AsyncGeneratorValue,

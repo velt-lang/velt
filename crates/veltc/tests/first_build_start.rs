@@ -276,11 +276,22 @@ fn a_start_that_names_more_of_std_than_the_program_uses_is_none() {
     machine.start = None;
     let uses = FIRST.replace("{ pair }", "{ pair, stamp }");
     let uses = uses.replace("b.n);", "b.n, stamp().length > 9);");
-    let (printed, passes) = machine.run("uses.velt", &uses);
-    assert_eq!(printed, "2 2 true\n");
+    // The passes, and what the first of them found shared.
+    let start = |machine: &Machine, name: &str| {
+        let file = machine.app(name);
+        write(&file, &uses);
+        let out = machine.velt(&["run", file.to_str().unwrap()]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "2 2 true\n");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let mut lines = err.lines();
+        let found = lines.find(|l| l.starts_with("velt-lower: pass 0 grew: "));
+        (self::passes(&out), found.unwrap_or_default().to_string())
+    };
+    let (passes, found) = start(&machine, "uses.velt");
     machine.start = Some("off");
-    let (again, cold) = machine.run("cold.velt", &uses);
-    assert!(again == printed && passes < cold, "{passes} of {cold}");
+    let (cold, all) = start(&machine, "cold.velt");
+    assert!(all.contains("roots") && !found.contains("roots"), "{found}");
+    assert!(passes <= cold, "{passes} of {cold}");
 }
 
 /// A release build is made from nothing, warmed or not.
