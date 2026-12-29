@@ -20,7 +20,7 @@ use crate::hir::{AdtKind, Def, DefId, LocalId, TyId, TyKind};
 pub(super) struct Stored {
     /// The value's node.
     pub value: usize,
-    /// Is it a store of the program's own, or of a function it calls?
+    /// May it store one of the program's functions ([`counts`])?
     counts: bool,
     name: Option<String>,
     /// The objects it may be stored in; `None`: any at all.
@@ -64,7 +64,7 @@ impl Stored {
 
 /// The program's stores in members of an `any`; `below`: the classes right below each.
 ///
-/// Not those in std's code that store none of the program's functions ([`no_function`]).
+/// Not those that store none of the program's functions ([`no_function`]).
 pub(super) fn stored(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) -> Vec<Stored> {
     (g.any_stores.iter())
         .map(|s| Stored {
@@ -79,7 +79,7 @@ pub(super) fn stored(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>) 
 /// May `s` be a store of one of the program's functions in a field of an object?
 fn counts(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, s: &AnyStore) -> bool {
     let of = outermost(g, s.at);
-    !in_std(cx, of) || !is_one_of(cx, of, IN_CLASSES) && !no_function(cx, g, below, s.value)
+    !is_one_of(cx, of, IN_CLASSES) && !no_function(cx, g, below, s.value)
 }
 
 /// Is `d` in std's code?
@@ -170,7 +170,7 @@ const TOLD_BY_CALLERS: &[(&str, &str)] = &[(
 /// field of an object.
 const IN_CLASSES: &[(&str, &str)] = &[("lang/proxy/class_descriptor", "classDescriptor")];
 
-/// Is the value stored in std's code none of the program's functions? Its sources are followed to
+/// Is the value stored none of the program's functions (`m[k] = 2`)? Its sources are followed to
 /// values that can't hold one, through the parameters of functions called by name alone, and of
 /// [`COMPILER_CALLS`], and the fields std reads it from: what is stored in one of that name anywhere.
 fn no_function(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) -> bool {

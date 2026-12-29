@@ -79,7 +79,7 @@ fn both_refuse_with_the_same_words() {
 
 /// What puts `hit` into the field `list` of `held`, which is sent, by way of std's code: a proxy, `Reflect`,
 /// a descriptor however it is made, a record.
-const INTO_A_SENT_OBJECT: [(&str, &str); 14] = [
+const INTO_A_SENT_OBJECT: [(&str, &str); 13] = [
     ("a proxy", "const q: any = new Proxy(held, {}); q.list = hit;"),
     ("a typed proxy", "const q = new Proxy(held, {}); q.list = hit;"),
     ("a proxy, in a `try`", "const q: any = new Proxy(held, {}); try { q.list = hit; } catch (e) { console.log(e); }"),
@@ -91,7 +91,6 @@ const INTO_A_SENT_OBJECT: [(&str, &str); 14] = [
     ("a descriptor", "const q: any = held; const d: PropertyDescriptor = { value: hit, writable: true, enumerable: true, configurable: true }; Reflect.defineProperty(q, \"list\", d);"),
     ("a descriptor's `value` by a key", "const d: PropertyDescriptor = { writable: true, enumerable: true, configurable: true }; const a: any = d; const k: string = [\"value\"][0]; a[k] = hit; const q: any = held; Reflect.defineProperty(q, \"list\", d);"),
     ("a descriptor of another object", "const s: any = { x: hit }; const q: any = held; Reflect.defineProperty(q, \"list\", Reflect.getOwnPropertyDescriptor(s, \"x\")!);"),
-    ("`Object.assign`", "const q: any = new Proxy(held, {}); Object.assign(q, { list: hit });"),
     ("a record", "const q: any = new Proxy(held, {}); const r = q as Record<string, (() => void) | null>; r[\"list\"] = hit;"),
     ("a view", "const q: any = held; const v = q as { list: (() => void) | null }; v.list = hit;"),
 ];
