@@ -21,6 +21,7 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     // By where links lead, each directory as it was first named: a linked package is one package.
     let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
+    let mut refused: Vec<(String, String)> = vec![];
     while let Some(dir) = todo.pop_front() {
         let manifest = manifest_of(&dir)?;
         let name = manifest.package.name.clone();
@@ -52,17 +53,29 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
         } else if manifest.has_native_code() && !allowed.contains(&name) {
             // The compiler refuses `declare c` in such a package, but a C library's code can run
             // without being called. `velt install` refuses it with more words.
-            return Err(format!(
-                "package `{name}` has native code, which runs with no safety net{}; allow it with `allowNative: [\"{name}\"]` in package.velt",
-                unchecked_note(&manifest)
-            ));
+            refused.push((name.clone(), unchecked_note(&manifest)));
         }
         let added = graph.add(&name, &dir, dependencies);
         configure(added, &manifest);
         added.with_std = with_std::tested(&name, &manifest.package.version, None, "");
         added.c_bundle = built_into(&dir, &manifest, target).map(CBundle::FromSource);
     }
-    Ok(graph)
+    if refused.is_empty() {
+        return Ok(graph);
+    }
+    let lines: Vec<String> = (refused.iter())
+        .map(|(name, note)| {
+            format!("package `{name}` has native code, which runs with no safety net{note}")
+        })
+        .collect();
+    let names: Vec<String> = (refused.iter())
+        .map(|(name, _)| format!("\"{name}\""))
+        .collect();
+    Err(format!(
+        "{}; allow it with `allowNative: [{}]` in package.velt",
+        lines.join("\n"),
+        names.join(", ")
+    ))
 }
 
 /// The manifest of the package in `dir`, a workspace's member with what the workspace says.
@@ -251,6 +264,22 @@ mod tests {
         let err = graph(&app(""), None).unwrap_err();
         assert!(err.contains("package `n` has native code"), "{err}");
         assert!(err.contains("C library `x` is not checked"), "{err}");
+        // Both are named at once, with one line that allows them.
+        package(tmp.path(), "m", "m", "");
+        std::fs::write(
+            tmp.path().join("m/package.velt"),
+            text.replace("\"n\"", "\"m\""),
+        )
+        .unwrap();
+        let both = package(
+            tmp.path(),
+            "both",
+            "both",
+            "n: { path: \"../n\" }, m: { path: \"../m\" }",
+        );
+        let err = graph(&both, None).unwrap_err();
+        assert!(err.contains("package `n` has native code"), "{err}");
+        assert!(err.contains("allowNative: [\"m\", \"n\"]"), "{err}");
         // Allowed from a repository is not allowed from a directory.
         let git = "{ name: \"n\", git: \"https://example.com/n\" }";
         assert!(graph(&app(git), None).is_err());
