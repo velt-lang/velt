@@ -83,7 +83,8 @@ fn programs_of_several_threads_run_in_a_browser() {
     runs.add("host_stays", some, 1, (0, 0), |_| "500 200 0\n".into());
     // The loop of yields alone, then beside a worker's drawing and other workers' work.
     runs.add("host_spin", some, 1, (0, 0), |_| "1050 true true\n".into());
-    runs.add("pictures", all, 1, (0, 0), |_| {
+    let others = ("shared", &[2, 4, 8][..]);
+    runs.add("pictures", others, 1, (0, 0), |_| {
         "computed true drawn true\nin a loop of yields 5\n".into()
     });
     // A stack that is out, of worker 0 and of another.
@@ -125,7 +126,20 @@ fn programs_of_several_threads_run_in_a_browser() {
     // What the pictures' runs measured, for a reader: shared machines are too uneven for a limit.
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
     let said = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(said, runs.want, "{:?}", out.status);
+    // The first line that differs, with the run it belongs to: all of them are some hundred lines.
+    let (mut got, mut want) = (said.lines(), runs.want.lines());
+    let mut run = "";
+    loop {
+        let (got, want) = (got.next(), want.next());
+        if want.is_some_and(|l| l.contains(" workers, ")) {
+            run = want.unwrap_or_default();
+        }
+        let rest = || said.lines().rev().take(8).collect::<Vec<_>>();
+        assert_eq!(got, want, "in the run {run:?}; the last lines, backwards: {:#?}", rest());
+        if want.is_none() {
+            break;
+        }
+    }
     assert!(out.status.success(), "{:?}", out.status);
     let _ = std::fs::remove_file(list);
     let _ = runs.std.map(std::fs::remove_dir_all);

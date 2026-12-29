@@ -26,10 +26,11 @@ const runs = readFileSync(process.argv[2], "utf8").trimEnd().split("\n").map((li
 });
 const name = (run) => `${basename(run.module, ".wasm")} on ${run.workers} workers, ${run.page}`;
 let at = 0;
+let soFar = "";
 let timer;
 const waits = () => {
   clearTimeout(timer);
-  timer = setTimeout(() => end(`${name(runs[at])}: no answer after ${MOST_MS / 1000} s`), MOST_MS);
+  timer = setTimeout(() => end(`${name(runs[at])}: no answer after ${MOST_MS / 1000} s; it printed:\n${soFar}`), MOST_MS);
 };
 
 const server = createServer((request, response) => {
@@ -39,6 +40,12 @@ const server = createServer((request, response) => {
     request.setEncoding("utf8");
     request.on("data", (text) => (body += text));
     request.on("end", () => {
+      if (path === "so-far") {
+        soFar = body;
+        response.end();
+        return;
+      }
+      soFar = "";
       const got = JSON.parse(body);
       console.log(`${name(runs[at])}, isolated ${got.isolated}: ${got.end}`);
       process.stdout.write(got.text);
