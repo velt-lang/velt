@@ -58,7 +58,7 @@ packages of the last install, so that a build opens them without resolving anyth
 | `fromSource` | `$VELT_NATIVE_FROM_SOURCE`, `""` when it isn't set |
 | `locked` | whether `--locked` accepts the lockfile as it is |
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
-| `inputs` | every manifest, the lockfile and the workspace file, each with its SHA-256 (`""` for one that wasn't there) |
+| `inputs` | every manifest, the lockfile, the workspace file and those of other workspaces whose members are path dependencies, each with its SHA-256 (`""` for one that wasn't there) |
 | `warnings` | what each command tells the user (a yanked version) |
 | `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
 | `trees` | every fetched tree: `kind`, `dir`, `checksum`, `fetchedAt` |

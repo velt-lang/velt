@@ -1,0 +1,131 @@
+// Path dependencies on members of a workspace that isn't the root's: their `"workspace"` is what their own
+// workspace says.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { GraphPackage, Installed } from "../../src/install/installed";
+import { LockedPackage } from "../../src/lock/locked_package";
+import { fails, makePackage, manifest, put } from "../registry/_packages";
+import { LOCKED, lockIn, packageOf, PLAIN, World } from "./_world";
+
+/** The workspace `lib` beside the app: `ui` uses its neighbour `low` and `util` from the registry. */
+class Beside extends World {
+  readonly lib: string;
+
+  constructor() {
+    super();
+    this.lib = join(this.root, "lib");
+    this.file(`members: ["ui", "low"], dependencies: { util: "1" }`);
+    makePackage(
+      "ui",
+      "0.1.0",
+      `dependencies: { low: "workspace", util: "workspace" }`,
+      join(this.lib, "ui"),
+    );
+    makePackage("low", "0.1.0", "", join(this.lib, "low"));
+    this.depends(`ui: { path: "../lib/ui" }`);
+  }
+
+  static async make(): Promise<Beside> {
+    const w = new Beside();
+    await w.publish("util", "1.0.0");
+    return w;
+  }
+
+  file(fields: string): void {
+    put(this.lib, WORKSPACE_FILE, `export const workspace: Workspace = { ${fields} };\n`);
+  }
+}
+
+function names(installed: Installed): string[] {
+  return installed.packages.map((p: GraphPackage): string => p.name);
+}
+
+/** `name source` of each package in the lockfile in `dir`. */
+function locked(dir: string): string[] {
+  return lockIn(dir).packages.map((p: LockedPackage): string => `${p.name} ${p.source}`);
+}
+
+describe("a path dependency that is a member of its own workspace", () => {
+  it("finds its neighbours and requirements through that workspace's file", async () => {
+    const w = await Beside.make();
+    const installed = await w.install();
+    expect(names(installed)).toEqual(["app", "low", "ui", "util"]);
+    expect(packageOf(installed, "ui").dependencies.get("low")).toBe(join(w.lib, "low"));
+    // The lock is the app's, and names them as any path.
+    expect(installed.lockRoot).toBe(w.app);
+    expect(locked(w.app)).toEqual(["low path+../lib/low", "ui path+../lib/ui", "util registry"]);
+    expect(installed.members).toEqual([]);
+    // A change of that workspace's file is seen.
+    expect(installed.manifests).toContain(join(w.lib, WORKSPACE_FILE));
+    expect((await w.install(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("follows what the workspace's file says now", async () => {
+    const w = await Beside.make();
+    await w.install();
+    await w.publish("util", "2.0.0");
+    w.file(`members: ["ui", "low"], dependencies: { util: "2" }`);
+    expect(await w.error(LOCKED)).toContain("velt.lock.json");
+    await w.install();
+    expect(w.locked("util")).toBe("2.0.0");
+  });
+
+  it("has one neighbour for the app, a second app and the member itself", async () => {
+    const w = await Beside.make();
+    w.depends(`low: { path: "../lib/low" }, ui: { path: "../lib/ui" }`);
+    expect(names(await w.install())).toEqual(["app", "low", "ui", "util"]);
+    const second = join(w.root, "second");
+    put(
+      second,
+      "package.velt",
+      manifest("second", "0.1.0", `dependencies: { ui: { path: "../lib/ui" } }`),
+    );
+    expect(names(await install(second, w.loc, PLAIN))).toEqual(["second", "low", "ui", "util"]);
+    expect(names(await install(join(w.lib, "ui"), w.loc, PLAIN))).toEqual(["ui", "low", "util"]);
+    expect((await w.install(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("works for an app that is a member of another workspace", async () => {
+    const w = await Beside.make();
+    const repo = join(w.root, "repo");
+    put(repo, WORKSPACE_FILE, `export const workspace: Workspace = { members: ["app"] };\n`);
+    const app = makePackage(
+      "inner",
+      "0.1.0",
+      `dependencies: { ui: { path: "../../lib/ui" } }`,
+      join(repo, "app"),
+    );
+    const installed = await install(app, w.loc, PLAIN);
+    expect(names(installed)).toEqual(["inner", "low", "ui", "util"]);
+    expect(installed.members).toEqual([app]);
+    expect(locked(repo)).toEqual([
+      "inner workspace+app",
+      "low path+../lib/low",
+      "ui path+../lib/ui",
+      "util registry",
+    ]);
+  });
+
+  it("is refused with what is wrong in its workspace, when it needs that", async () => {
+    const w = await Beside.make();
+    w.file(`members: ["low"]`);
+    expect(await w.error()).toContain("`ui` is not a member of a workspace");
+    w.file(`members: ["ui", "low", "gone"]`);
+    const error = await w.error();
+    expect(error).toContain("path dependency `ui` at `../lib/ui`");
+    expect(error).toContain("`gone` matches no package");
+    // `low` says all itself.
+    w.depends(`low: { path: "../lib/low" }`);
+    expect(names(await w.install())).toEqual(["app", "low"]);
+  });
+
+  it("must be the neighbour an app means too", async () => {
+    const w = await Beside.make();
+    w.local("low");
+    w.depends(`low: { path: "../low" }, ui: { path: "../lib/ui" }`);
+    expect(await fails(() => w.install())).toContain("`low`");
+  });
+});
