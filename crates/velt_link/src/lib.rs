@@ -314,6 +314,7 @@ fn small_link(
 ) {
     if cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && target == "x86_64-unknown-linux-gnu"
+        // Count only object files. The same runtime archive is available to every link.
         && debug_object_bytes.is_some_and(|size| size <= 3 * 1024 * 1024)
         && cpus().is_some_and(|n| n <= 4)
     {

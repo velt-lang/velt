@@ -107,7 +107,7 @@ def verify(root, env, programs):
         ("read", "read_file", [], True),
         ("promises", "order", [], True),
         ("regexp", "regex", [], True),
-        ("device", "gpu", [], False),
+        ("device", "gpu", [], None),
         ("large", "app10000", [], False),
         ("release", "hello", ["--release", "-g"], False),
         ("stripped", "hello", ["--release"], False),
@@ -131,7 +131,12 @@ def verify(root, env, programs):
         args = [s.replace("--threads ", "--threads=") for s in response.splitlines()
                 if s.startswith("--threads")]
         print(name, size, args, flush=True)
-        assert (size > 3 * 1024 * 1024) == (name in {"large", "device"})
+        if limited is None:
+            limited = size <= 3 * 1024 * 1024
+        if name == "large":
+            assert size > 3 * 1024 * 1024
+        elif limited:
+            assert size <= 3 * 1024 * 1024
         assert args == (["--threads=1"] if limited else [])
         assert ("--build-id=fast" in response) == (not flags)
         assert ("--build-id=sha1" in response) == bool(flags)

@@ -36,7 +36,10 @@ def row(root, env, src, out, count=False):
     if count:
         return int(re.search(r"icount (\d+)", p.stderr)[1])
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return wall, link, after.ru_nvcsw - before.ru_nvcsw, after.ru_nivcsw - before.ru_nivcsw
+    user = 1000 * (after.ru_utime - before.ru_utime)
+    system = 1000 * (after.ru_stime - before.ru_stime)
+    return (wall, link, after.ru_nvcsw - before.ru_nvcsw, after.ru_nivcsw - before.ru_nivcsw,
+            user, system, user + system, after.ru_minflt - before.ru_minflt)
 
 
 def interval(samples):
@@ -103,10 +106,20 @@ def main():
             for label in random.sample(list(sides), len(sides)):
                 env = sides[label]
                 out = Path(env["HOME"]) / name
+                if i == -2 and name in ("read_file", "regex", "order") and label not in ("old", "control"):
+                    probe = dict(env, VELT_STD_OBJECT_STATS="1", VELT_UNITS_SAY="1")
+                    p = sp.run([roots[label] / "bin/velt", "build", source, "-o", out],
+                               cwd=source.parent, env=probe, capture_output=True, text=True)
+                    assert p.returncode == 0 and "object found" in p.stderr, p.stderr
+                    assert "built whole-program" not in p.stderr
+                    print(label, name, "hooks found", p.stderr.count("object found"), flush=True)
+                    continue
                 times = row(roots[label], env, source, out)
                 if i >= 0:
                     rows[label].append(times)
-                if label in ("base", "one", "again"):
+                # The wrapper changes only the number of threads. Distinct toolchains
+                # can emit different build IDs, even with identical program code.
+                if "BEFORE" not in os.environ and label in ("base", "one", "again"):
                     binary = out.read_bytes()
                     if first is None:
                         first = binary
@@ -119,10 +132,11 @@ def main():
                     counts[label].append(row(roots[label], env, source, out, True))
         out = work / "one" / name
         objs = list(out.parent.glob(name + ".*o")) + list(out.with_suffix(".std").glob("*.o"))
-        print(name, sum(p.stat().st_size for p in objs), "identical", flush=True)
+        print(name, sum(p.stat().st_size for p in objs), "object bytes", flush=True)
         if "ICOUNT" in os.environ:
             print("instructions", {k: min(v) for k, v in counts.items()})
-        for k, stage in enumerate(("wall", "link", "voluntary", "involuntary")):
+        for k, stage in enumerate(("wall", "link", "voluntary", "involuntary",
+                                   "user", "system", "user+system", "minor faults")):
             stats = [f"{min(z):.2f}/{statistics.median(z):.2f}"
                      for xs in rows.values() for z in [[m[k] for m in xs]]]
             delta = [y[k] - (x[k] + z[k]) / 2
