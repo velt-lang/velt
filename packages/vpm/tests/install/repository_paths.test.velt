@@ -127,7 +127,7 @@ describe("a package two repositories bring", () => {
     w.depends(deps);
     const error = await w.error();
     expect(error).toContain(
-      "`util` is asked for from two sources (name `util` in this package's dependencies to choose one",
+      "(give `a` and `b` the same branch, tag or commit, or name `util` in this package's dependencies to choose one)",
     );
     expect(error).toContain(`(commit ${one.slice(0, 12)}), path util`);
     expect(error).toContain(`(commit ${two.slice(0, 12)}), path util`);

@@ -181,6 +181,26 @@ fn parts_of(k: &TyKind) -> Vec<TyId> {
     }
 }
 
+/// The name of an option of the nothing `n`.
+pub(super) fn option_name(n: Nothing) -> &'static str {
+    match n {
+        Nothing::Null => "Option",
+        Nothing::Undefined => "OptionU",
+        Nothing::Both => "OptionNU",
+    }
+}
+
+/// How an object type names its field `f`. `??` marks a presence field (`d?: T | null`), whose
+/// layout differs from `d?: T`'s although both read as `Option<T>`.
+pub(super) fn field_text(f: &velt_sema::hir::FieldDef) -> String {
+    let q = match (f.optional, f.presence) {
+        (_, true) => "??",
+        (true, false) => "?",
+        (false, false) => "",
+    };
+    format!("{}{q}", field_name(&f.name))
+}
+
 impl Graph<'_, '_> {
     fn node(&mut self, form: Form, parts: Vec<Id>) -> Id {
         let node = Node { form, parts };
@@ -261,12 +281,7 @@ impl Graph<'_, '_> {
             TyKind::Map(k, v) => self.args("Map", &[*k, *v], env),
             TyKind::Option(e, n) => {
                 // `T | null` keeps its key; `T | undefined` prints and writes JSON differently.
-                let name = match n {
-                    Nothing::Null => "Option",
-                    Nothing::Undefined => "OptionU",
-                    Nothing::Both => "OptionNU",
-                };
-                self.args(name, &[*e], env)
+                self.args(option_name(*n), &[*e], env)
             }
             TyKind::Result(a, b) => self.args("Result", &[*a, *b], env),
             TyKind::Promise(a, b) => self.args("Promise", &[*a, *b], env),
@@ -318,18 +333,7 @@ impl Graph<'_, '_> {
     fn body(&mut self, d: DefId, args: &[Id]) -> Id {
         match self.cx.hir.def(d) {
             Def::Adt(a) => {
-                let names = (a.fields.iter())
-                    .map(|f| {
-                        // `??` marks a presence field (`d?: T | null`), whose layout differs
-                        // from `d?: T`'s although both read as `Option<T>`.
-                        let q = match (f.optional, f.presence) {
-                            (_, true) => "??",
-                            (true, false) => "?",
-                            (false, false) => "",
-                        };
-                        format!("{}{q}", field_name(&f.name))
-                    })
-                    .collect();
+                let names = a.fields.iter().map(field_text).collect();
                 let parts = a.fields.iter().map(|f| self.ty(f.ty, args)).collect();
                 self.node(Form::Object(names), parts)
             }

@@ -1,0 +1,59 @@
+closure_by_any_of_sent_object.velt:214:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:216:5: but it is stored in a `PBox[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:31:3: it is stored in `box` of an `any` here
+closure_by_any_of_sent_object.velt:224:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:226:5: but it is stored in a `PDerived[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:223:5: it is stored in `derived` of an `any` here
+closure_by_any_of_sent_object.velt:232:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:234:5: but it is stored in a `Leaf[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:49:3: it is stored in `leaf` of an `any` here
+closure_by_any_of_sent_object.velt:241:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:243:5: but it is stored in a `PSecond[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:58:3: it is stored in `second` of an `any` here
+closure_by_any_of_sent_object.velt:251:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:253:5: but it is stored in a `PAssigned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:250:5: it is stored in `assigned` of an `any` here
+closure_by_any_of_sent_object.velt:264:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:266:5: but it is stored in a `PTurned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:263:5: it is stored in `turned` of an `any` here
+closure_by_any_of_sent_object.velt:273:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:275:5: but it is stored in a `PReturned[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:272:5: it is stored in `returned` of an `any` here
+closure_by_any_of_sent_object.velt:283:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:285:5: but it is stored in a `PField[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:282:5: it is stored in `field` of an `any` here
+closure_by_any_of_sent_object.velt:292:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:294:5: but it is stored in a `PElement[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:291:5: it is stored in `element` of an `any` here
+closure_by_any_of_sent_object.velt:312:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:314:5: but it is stored in a `PValue[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:320:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:322:5: but it is stored in a `PGeneric[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:123:3: it is stored in `generic` of an `any` here
+closure_by_any_of_sent_object.velt:331:9: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:334:5: but it is stored in a `PCaught[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:330:7: it is stored in `caught` of an `any` here
+closure_by_any_of_sent_object.velt:341:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:343:5: but it is stored in a `PEither[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:340:5: it is stored in `either` of an `any` here
+closure_by_any_of_sent_object.velt:351:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:353:5: but it is stored in a `PSlot[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:361:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:363:5: but it is stored in a `PCalled[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:369:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:371:5: but it is stored in a `PLater[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:169:3: it is stored in `later` of an `any` here
+closure_by_any_of_sent_object.velt:378:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:380:5: but it is stored in a `PBuilt[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:179:5: it is stored in `built` of an `any` here
+closure_by_any_of_sent_object.velt:387:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:389:5: but it is stored in a `PStat[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:396:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:399:5: but it is stored in a `Viewed[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:395:5: it is stored in `viewed` of an `any` here
+closure_by_any_of_sent_object.velt:407:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:409:5: but it is stored in a `PWritten[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:406:5: it is stored in `written` of an `any` here
+closure_by_any_of_sent_object.velt:302:9: error: this function can be called on another thread, and it changes `n`
+closure_by_any_of_sent_object.velt:305:5: but it is stored in a `PEach[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:301:7: it is stored in `each` of an `any` here

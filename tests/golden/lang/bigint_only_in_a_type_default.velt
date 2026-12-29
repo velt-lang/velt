@@ -1,0 +1,10 @@
+// `bigint` named nowhere but as the default of a type parameter: its class has to be there all the same.
+function found<T = bigint>(text: string): T | null {
+  console.log(text);
+  return null;
+}
+
+function main() {
+  const n = found("7");
+  console.log(n == null ? "none" : `${n * n}`);
+}

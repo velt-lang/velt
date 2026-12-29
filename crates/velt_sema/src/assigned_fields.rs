@@ -52,7 +52,7 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
 }
 
 /// The object types whose fields body `d` writes, sorted.
-fn assigned_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
+pub(crate) fn assigned_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
     let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
         return vec![];
     };

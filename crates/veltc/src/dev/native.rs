@@ -23,9 +23,9 @@ pub fn load_c_libraries_if(
     c_libs: &[String],
     holds: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let files = crate::native::c_dev_libraries(opts.packages.as_ref(), c_libs)?;
+    let (system, files) = crate::native::c_dev_libraries(opts.packages.as_ref(), c_libs)?;
     holds()?;
-    velt_codegen_cl::load_c_libraries(&crate::native::c_system_libraries(c_libs))?;
+    velt_codegen_cl::load_c_libraries(&system)?;
     velt_codegen_cl::load_c_library_files(&files)
 }
 

@@ -179,6 +179,12 @@ describe("a whole workspace's install", () => {
     expect(await fails(() => r.all())).toContain(
       "workspace member `b`: package `db` has native code",
     );
+    // Every member's at once.
+    r.member("a", "a", dep);
+    const both = await fails(() => r.all());
+    expect(both).toContain("workspace member `a`: package `db` has native code");
+    expect(both).toContain("workspace member `b`: package `db` has native code");
+    r.member("a", "a", dep, `allowNative: ["db"],`);
     // For `a` alone, its own list is the one that counts.
     await r.at("a");
     r.member("b", "b", dep, `allowNative: ["db"],`);
