@@ -45,6 +45,45 @@ fn program(specs: &[Spec]) -> Program {
     pb.finish()
 }
 
+#[test]
+fn repeated_direct_calls_share_one_import_from_another_unit() {
+    let make = |sites: usize, weight: usize, caller: usize| {
+        program(&[
+            spec("main", caller, &vec![1; sites]),
+            spec("helper", weight - 1, &[]),
+        ])
+    };
+    let plan = |p: &Program| crate::units::plan_placed(p, &[0, 1]);
+    for sites in 1..=3 {
+        assert!(plan(&make(sites, 41, 0)).units[0].imports.is_empty());
+    }
+    for sites in [4, 8] {
+        let mut p = make(sites, 64, 0);
+        let split = plan(&p);
+        assert_eq!(split.units[0].imports, [1]);
+        let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+        let ir =
+            crate::module::emit_unit(&p, &target, true, &split.units[0], &split.shared).unwrap();
+        let body = "define available_externally hidden void @\"helper\"(";
+        assert_eq!(ir.matches(body).count(), 1);
+        p.funcs[1].inline = Inline::Never;
+        assert!(plan(&p).units[0].imports.is_empty());
+        assert!(plan(&make(sites, 65, 0)).units[0].imports.is_empty());
+        assert!(plan(&make(sites, 64, 5000)).units[0].imports.is_empty());
+    }
+}
+
+#[test]
+fn sites_from_different_callers_do_not_add_up() {
+    let p = program(&[
+        spec("main", 0, &[1, 2, 2]),
+        spec("other", 0, &[2, 2]),
+        spec("helper", 58, &[]),
+    ]);
+    let split = crate::units::plan_placed(&p, &[0, 0, 1]);
+    assert!(split.units[0].imports.is_empty());
+}
+
 /// The unit defining each function.
 fn owners(plan: &Plan, n: usize) -> Vec<usize> {
     let mut owner = vec![usize::MAX; n];
