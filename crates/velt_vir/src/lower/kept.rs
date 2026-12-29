@@ -266,6 +266,7 @@ impl KeptLowering {
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();
+        cx.name_numbers = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();

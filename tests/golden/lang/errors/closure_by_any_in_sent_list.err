@@ -1,0 +1,35 @@
+closure_by_any_in_sent_list.velt:76:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:79:3: but it is stored in a `PList[]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:75:3: it is stored in `list` of an `any` here
+closure_by_any_in_sent_list.velt:84:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:88:3: but it is stored in a `PPushed[]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:83:3: it is stored in `pushed` of an `any` here
+closure_by_any_in_sent_list.velt:93:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:96:3: but it is stored in a `Set<PSet>`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:92:3: it is stored in `set` of an `any` here
+closure_by_any_in_sent_list.velt:101:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:104:3: but it is stored in a `Map<string, PMap>`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:100:3: it is stored in `map` of an `any` here
+closure_by_any_in_sent_list.velt:109:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:112:3: but it is stored in a `PNested[][]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:108:3: it is stored in `nested` of an `any` here
+closure_by_any_in_sent_list.velt:117:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:120:3: but it is stored in a `[f64, PTuple]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:116:3: it is stored in `tuple` of an `any` here
+closure_by_any_in_sent_list.velt:125:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:128:3: but it is stored in a `PSpread[]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:124:3: it is stored in `spread` of an `any` here
+closure_by_any_in_sent_list.velt:133:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:136:3: but it is stored in a `{ inner: PObject }`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:132:3: it is stored in `object` of an `any` here
+closure_by_any_in_sent_list.velt:141:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:144:3: but it is stored in a `PReturned[]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:140:3: it is stored in `returned` of an `any` here
+closure_by_any_in_sent_list.velt:149:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:153:3: but it is stored in a `BoxPField`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:148:3: it is stored in `field` of an `any` here
+closure_by_any_in_sent_list.velt:158:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:161:3: but it is stored in a `PMapped[]`, which is sent on a channel here
+closure_by_any_in_sent_list.velt:157:3: it is stored in `mapped` of an `any` here
+closure_by_any_in_sent_list.velt:167:7: error: this function can be called on another thread, and it changes `n`
+closure_by_any_in_sent_list.velt:171:3: but it is stored in a `PLoose[]`, which is sent on a channel here
