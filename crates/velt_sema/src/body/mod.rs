@@ -233,6 +233,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Its body, once it is asked for ([`Self::own_body`]).
+    pub held_body: std::cell::OnceCell<driver::DeclBody<'m>>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
     /// The variables and field paths it hands to code that may do so (`moved_elements`).
