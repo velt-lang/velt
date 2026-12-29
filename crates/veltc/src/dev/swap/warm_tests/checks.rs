@@ -512,3 +512,32 @@ function main() {
     let by_the_lock = matches!(&told, Reload::Refused(why) if why.contains("may use module state"));
     assert!(by_the_lock, "{told:?}");
 }
+
+/// The functions C calls are asked about as a lock's callbacks are: an edit that gives it another one asks
+/// the whole program.
+#[test]
+fn a_function_an_edit_gives_to_c_is_asked_about() {
+    let package = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"calls\", version: \"0.1.0\", native: { c: { c: { unchecked: true } } } };
+";
+    let src = "import { CFunction } from \"velt/ffi\";
+declare c(\"c\") function atexit(f: CFunction<() => void>): i32;
+let ended = 0;
+function last(): void { ended = Math.max(ended, 1); }
+function quiet(): void { Math.max(1, 2); }
+function give(): void {
+  // SAFETY: C calls it once, at the end.
+  unsafe { atexit(quiet) };
+}
+function main() {
+  last();
+  give();
+  console.log(ended);
+}
+";
+    let files = |src| [("main.velt", src), ("package.velt", package)];
+    let mut d = Differential::start(&files(src)).expect("the program builds");
+    let told = d.reload(&files(&src.replacen("atexit(quiet)", "atexit(last)", 1)));
+    let by_c = matches!(&told, Reload::Refused(why) if why.contains("may not use module state"));
+    assert!(by_c, "{told:?}");
+}
