@@ -1,0 +1,63 @@
+// A function an `any` puts into an object stays on its thread where another object is sent, also when
+// that has a field of the same name, and one that changes nothing may cross
+// (errors/closure_by_any_in_sent_list, errors/closure_by_any_of_sent_object).
+import { channel } from "velt/sync";
+
+class Other {
+  cb: ((s: string) => number) | null = null;
+}
+
+class Parcel {
+  work: (() => void) | null = null;
+}
+
+class Written {
+  work: (() => void) | null = null;
+}
+
+class Kept {
+  own: (() => void) | null = null;
+  work: (() => void) | null = null;
+}
+
+// Functions by a name made at run time.
+function put(o: any, key: string, f: () => void) {
+  o[key] = f;
+}
+
+// Nothing calls it.
+export function unused(o: any, key: string, f: () => void) {
+  o[key] = f;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+  const k = new Kept();
+  const kept: any = k;
+  kept.own = () => {
+    n += 1;
+  };
+  kept.work = () => {
+    n += 10;
+  };
+  const byName = new Kept();
+  put(byName, "own", () => {
+    n += 100;
+  });
+  const p = new Parcel();
+  const a: any = p;
+  a.work = () => {
+    console.log("crossed");
+  };
+  const w = new Written();
+  w.work = null;
+  console.log(channel<Parcel[]>(1).trySend([p]), channel<Written[]>(1).trySend([w]));
+  k.own!();
+  k.work!();
+  byName.own!();
+  console.log(n, o.cb("abc"));
+}
+
+main();
