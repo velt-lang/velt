@@ -726,6 +726,25 @@ mod tests {
     }
 
     #[test]
+    fn a_published_package_needs_a_record_of_its_constants() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut graph = PackageGraph::default();
+        graph.add("bind", tmp.path(), BTreeMap::new()).fetched = true;
+        let d = Decl {
+            def: 0,
+            name: "X".into(),
+            shape: int(32, true),
+            nullable: false,
+            span: Span::DUMMY,
+        };
+        let mut diags = Diagnostics::default();
+        let (out, _) = from_record(&graph.packages()[0], &[d], "x86_64-linux-gnu", &mut diags);
+        let messages: Vec<_> = diags.iter().map(|d| d.message.clone()).collect();
+        assert!(out.is_empty());
+        assert_eq!(messages, ["package `bind` declares C constants, but was published without a record of their values (c-headers.json)"]);
+    }
+
+    #[test]
     fn recorded_values_decode() {
         assert_eq!(
             to_hir(&CConstantValue::Int("-7".into())),
