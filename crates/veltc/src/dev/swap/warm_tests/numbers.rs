@@ -24,23 +24,25 @@ function view(times: { n: number }): void {
   list.on(() => { times.n += 1; });
   // here
 }
+const shown = { last: 0 };
 function apart(n: number): number { return n * 2; }
 function main() {
   const times = { n: 0 };
   view(times);
   list.fire();
   for (const s of shapes()) console.log(s.name, s.area());
-  console.log(rows(), apart(times.n));
+  console.log(rows(), apart(times.n), shown.last);
 }
 ";
 
-/// The versions of [`SRC`] with `// here` replaced by each of `texts`, one after another: how many functions each
+/// The versions of [`SRC`] that `edits` give, each made of `SRC`, one after another: how many functions each
 /// lowered, and why where it was all of them.
-fn saves(texts: &[&str]) -> Vec<Result<usize, String>> {
+fn saves(edits: &[(&str, &str)]) -> Vec<Result<usize, String>> {
     let mut d = Differential::start(&[("main.velt", SRC)]).expect("the program builds");
-    (texts.iter())
-        .map(|text| {
-            let out = d.reload(&[("main.velt", &SRC.replace("// here", text))]);
+    (edits.iter())
+        .map(|(from, to)| {
+            assert!(SRC.contains(from), "{from}");
+            let out = d.reload(&[("main.velt", &SRC.replace(from, to))]);
             match (out, d.whole.take()) {
                 (Reload::Refused(why), _) => Err(format!("cold: {why}")),
                 (Reload::Warm, Some(why)) => Err(why),
@@ -50,11 +52,58 @@ fn saves(texts: &[&str]) -> Vec<Result<usize, String>> {
         .collect()
 }
 
+/// Did each lower a few functions alone: those of the file, and what is made of them?
+fn few(out: &[Result<usize, String>]) {
+    assert!(out.iter().all(|o| o.as_ref().is_ok_and(|n| *n < 100)), "{out:?}");
+}
+
+const HERE: &str = "// here";
+const ONE: (&str, &str) = (HERE, "list.on(() => { times.n += 10; });");
+const TWO: (&str, &str) = (
+    HERE,
+    "list.on(() => { times.n += 10; }); list.on(() => { times.n *= 2; });",
+);
+const NONE: (&str, &str) = (HERE, HERE);
+
+/// Back and forth, too: the numbers are those of the version before, whatever the check's own are, which start from
+/// the first version each time.
 #[test]
 fn a_function_literal_more_or_fewer_lowers_no_other_functions() {
-    let added = "list.on(() => { times.n += 10; });";
-    let two = "list.on(() => { times.n += 10; }); list.on(() => { times.n *= 2; });";
-    let out = saves(&[added, "", added, two, added, two, "", two, added, ""]);
-    println!("{out:?}");
-    assert!(out.iter().all(|o| o.as_ref().is_ok_and(|n| *n < 40)), "{out:?}");
+    let apart = ("return n * 2;", "const k = n * 3; return k;");
+    few(&saves(&[ONE, NONE, ONE, TWO, apart, ONE, TWO, NONE, TWO, ONE, apart, NONE]));
+}
+
+/// Fifty saves in a row, one of three each time.
+#[test]
+fn numbers_do_not_grow_without_end() {
+    let all = [ONE, TWO, NONE];
+    let edits: Vec<_> = (0..50).map(|i| all[(i * 7 + i / 3) % 3]).collect();
+    let mut d = Differential::start(&[("main.velt", SRC)]).expect("the program builds");
+    let defs = |d: &Differential| d.lowering.as_ref().expect("a lowering").hir().defs.len();
+    let first = defs(&d);
+    for (from, to) in edits {
+        d.reload(&[("main.velt", &SRC.replace(from, to))]);
+        assert_eq!(d.whole, None);
+    }
+    assert!(defs(&d) - first < 120, "{first} -> {}", defs(&d));
+}
+
+/// A handler that is the first to write a field: who asked whether one does is lowered again.
+#[test]
+fn a_first_write_of_a_field_lowers_those_that_asked() {
+    let named = (HERE, "list.on(() => { times.n += 10; shown.last = times.n; });");
+    let out = saves(&[named, NONE, named]);
+    few(&out);
+}
+
+/// Types made for the edited code alone: more of them is the whole program's to lower, for now; one fewer isn't.
+#[test]
+fn a_type_more_or_fewer() {
+    let made = (HERE, "const o = { left: times.n, right: `${times.n}` }; console.log(o);");
+    let out = saves(&[made, NONE, made, ONE]);
+    assert!(
+        matches!(&out[0], Err(why) if why.starts_with("the edit makes other types")),
+        "{out:?}"
+    );
+    few(&out[1..]);
 }

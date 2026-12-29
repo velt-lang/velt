@@ -525,8 +525,10 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
-        if !self.told_as_before(facts) {
-            return Err("the edit tells lowering something new of the program".into());
+        if let Some(what) = self.told_since(facts) {
+            return Err(format!(
+                "the edit tells lowering something new of the program ({what})"
+            ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
