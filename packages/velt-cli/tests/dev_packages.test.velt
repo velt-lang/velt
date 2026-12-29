@@ -117,9 +117,13 @@ describe("velt dev", () => {
       expect(await dev.until("local", BUILD)).toContain("package.local.velt: dependencies.lib");
       await dev.until("started");
       local(s, "", "one");
-      expect(await dev.until("local")).toContain(
-        `package.local.velt appeared in ${s.dir}: looked at from the next start`,
-      );
+      type Said = { later: string[]; message: string };
+      const said = JSON.parse<Said>(await dev.until("local"));
+      // The compiler writes paths with `\\` on Windows.
+      const later = said.later.map((file: string): string => file.replaceAll("\\", "/"));
+      expect(later).toEqual([s.path("package.local.velt")]);
+      expect(said.message).toContain("package.local.velt appeared in");
+      expect(said.message).toContain(": looked at from the next start");
       await dev.until("swapped", BUILD);
       local(s, "app/", "../one");
       expect(await dev.until("restarted", BUILD)).toContain("the packages changed");

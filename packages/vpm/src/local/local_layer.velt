@@ -137,7 +137,11 @@ function layerAt(path: string, own: bool): LocalLayer throws VpmError {
   return { path, fields, fromSource: file.fromSource, own };
 }
 
-/** Whether `files` has `path`, which may be there by another name of its folder, as a link gives one. */
+/**
+ * Whether `files` has `path`, which may be there by another name of its folder, as a link gives one. The
+ * folders say it: each of `files` is called `package.local.velt`, as `velt dev` alone makes the list
+ * (crates/veltc/src/dev/local_files.rs), and only where no other file was chosen.
+ */
 function holds(files: string[], path: string): bool {
   return files.includes(path) ||
     files.some((file: string): bool => sameDirectory(dirname(file), dirname(path)));
