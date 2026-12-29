@@ -26,6 +26,11 @@ pub(crate) fn run_noted(program: &mut Program, notes: &[FnNotes]) -> Option<Vec<
 
 /// Remove the functions that aren't `live`; the new numbers if there are any.
 fn remove(program: &mut Program, live: Vec<bool>) -> Option<Vec<Option<FuncId>>> {
+    // What its body refers to would not be seen, and keep the old numbers.
+    let away = (program.funcs.iter().zip(&live)).find(|(f, &l)| l && f.is_packed());
+    if let Some((f, _)) = away {
+        panic!("ICE: {} is used and put away", f.symbol);
+    }
     if live.iter().all(|&l| l) {
         return None;
     }
@@ -87,7 +92,8 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
     live_by(program, &program.funcs[..])
 }
 
-fn live_by(program: &Program, notes: &(impl Noted + ?Sized)) -> Vec<bool> {
+/// [`live_functions`] by what each function refers to.
+pub(crate) fn live_by(program: &Program, notes: &(impl Noted + ?Sized)) -> Vec<bool> {
     let heap = crate::heap_calls::pairs(program);
     let exit = crate::heap_calls::exit_pair(program);
     let n = program.funcs.len();
@@ -131,6 +137,23 @@ mod tests {
     use crate::testkit::builder::*;
     use crate::testkit::validate::assert_valid;
     use velt_vir::vir::{Rvalue, Ty};
+
+    #[test]
+    #[should_panic(expected = "ICE: main is used and put away")]
+    fn a_used_function_is_not_put_away() {
+        let mut pb = ProgramBuilder::new();
+        for mut fb in [
+            FuncBuilder::internal("dead", &[], Ty::Unit),
+            FuncBuilder::export("main", &[], Ty::Unit),
+        ] {
+            let b = fb.block();
+            fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+            pb.add(fb.finish());
+        }
+        let mut p = pb.finish();
+        p.funcs[1].pack();
+        run(&mut p);
+    }
 
     #[test]
     fn removes_unreachable_and_renumbers() {
