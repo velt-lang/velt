@@ -8,7 +8,6 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
-use super::array_views::ArrayTraps;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::traps::Makes;
@@ -277,8 +276,9 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
-                        // it runs. (Not of one an earlier pass found to throw.)
-                        if sure {
+                        // it runs. (Not of one an earlier pass found to throw, nor of what a view
+                        // does with its original, which may be frozen.)
+                        if sure && !self.writes_original(f) {
                             for s in &mut found {
                                 if matches!(s, Source::Always) {
                                     *s = Source::Getter;
@@ -403,7 +403,10 @@ impl<'p, 't> Solver<'p, 't> {
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
         w.known = self.known.filter(|_| self.p.types.one_error.is_some());
-        w.arrays = self.traps.then_some(&self.viewed);
+        // (Lowering asks the same of a body: `FnLower::may_view`.)
+        let own = matches!(of, Node::Fn(d) | Node::Body(d) | Node::Steps(d) if matches!(self.p.def(d),
+            Def::Fn(f) if velt_common::own_arrays::has_own_arrays(&f.name)));
+        w.arrays = (self.view_faults() && !own).then_some(&self.viewed);
         w.records = Some(&self.records);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,
@@ -729,9 +732,7 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
-        if self.yes.contains(&Node::Getter) {
-            self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
-        }
+        self.out.arrays = self.view_faults();
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         // One that throws nothing isn't asked about.

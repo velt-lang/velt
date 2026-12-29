@@ -173,8 +173,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             held_targets: vec![],
             for_heads: vec![],
             loop_conds: 0,
+            called: 0,
             pinned_base: None,
             user_body: false,
+            own_arrays: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
@@ -656,6 +658,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {
         self.user_body = !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+        self.own_arrays = velt_common::own_arrays::has_own_arrays(&f.name);
         self.set_routes(f);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {

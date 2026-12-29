@@ -42,7 +42,12 @@ console.log(sum, o.size);
 
 #[test]
 fn a_class_only_compared_makes_no_array_a_view() {
-    let views = |rest: &str| vir_with(rest).contains("arrayViewSyncAt_T3f32");
+    // One of the functions of a view of an `f32[]`, whichever of them are not inlined.
+    let views = |rest: &str| {
+        let vir = vir_with(rest);
+        let mut fns = vir.lines().filter(|l| l.starts_with("fn#"));
+        fns.any(|l| l.contains("P11array__viewN") && l.contains("_T3f32("))
+    };
     for compared in [
         "console.log(o.constructor === Shape);",
         "console.log(o.constructor !== Shape);",

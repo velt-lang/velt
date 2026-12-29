@@ -20,7 +20,7 @@ use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::tls::TlsCall;
-use crate::vir::{Operand, Place, Proj, Ty};
+use crate::vir::{Local, Operand, Place, Proj, Terminator, Ty};
 
 /// What a cell check reports of a cell ([`FnLower::cell_check`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +92,14 @@ impl FnLower<'_, '_> {
             Some(read) => self.release_weak_cell_ptr(Operand::Copy(Place::local(l)), read),
             None => self.release_cell_ptr(Operand::Copy(Place::local(l)), ty),
         }
+    }
+
+    /// `Glue::CellRelease`, as drop glue: `p` is a slot holding the cell (std's deferred releases).
+    pub(super) fn cell_release_body(&mut self, p: Local, ty: hir::TyId) {
+        let slot = self.operand_place(Operand::Copy(Place::local(p)), Ty::Ptr);
+        let cell = Operand::Copy(proj(&slot, Proj::Deref(Ty::Ptr)));
+        self.release_cell_ptr(cell, ty);
+        self.terminate(Terminator::Return(super::unit()));
     }
 
     /// Release one reference to the cell `ptr` holding a value of type `ty`.

@@ -595,7 +595,7 @@ const one: P = { a: 1, b: \"x\" };
 const seen: { a?: number } = one;
 console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
 ";
-    let views = "hooksP11array__viewN15arrayViewSyncAt_T6string";
+    let views = "hooksP11array__viewN18arrayViewFlushFrom_T6string";
     assert_eq!(functions_of(two, views), 0);
     // What the test looks for is there in a program that has such a view.
     let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");

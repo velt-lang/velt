@@ -12,8 +12,8 @@ impl Solver<'_, '_> {
     pub(super) fn question(&mut self, t: TyId) -> bool {
         match *self.types.kind(t) {
             TyKind::Array(_) => {
-                if self.array_view_throws(t) && self.viewed.may(self.p, self.types, t) {
-                    self.edge(Node::Getter, Node::Value(t));
+                if self.view_faults() && self.viewed.may(self.p, self.types, t) {
+                    self.yes(Node::Value(t));
                 }
                 return true;
             }
@@ -24,8 +24,8 @@ impl Solver<'_, '_> {
                 if texts::by_object(self.p, self.types, x) {
                     self.edge(Node::Text, Node::Value(t));
                 }
-                if self.traps && texts::by_view(self.p, self.types, x, &self.viewed) {
-                    self.edge(Node::Getter, Node::Value(t));
+                if self.view_faults() && texts::by_view(self.p, self.types, x, &self.viewed) {
+                    self.yes(Node::Value(t));
                 }
                 return true;
             }

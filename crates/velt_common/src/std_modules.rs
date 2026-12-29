@@ -553,7 +553,7 @@ pub fn is_any_builtin(name: &str) -> bool {
 }
 
 /// Is `name` one of `modules`, or an item of one?
-fn names_one_of(modules: &[&str], name: &str) -> bool {
+pub(crate) fn names_one_of(modules: &[&str], name: &str) -> bool {
     let within = |rest: &str| rest.is_empty() || rest.starts_with("::");
     (modules.iter()).any(|m| name.strip_prefix(m).is_some_and(within))
 }

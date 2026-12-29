@@ -131,6 +131,11 @@ impl Cx<'_> {
             return;
         }
         self.facts.array_view_targets.insert(t);
+        // An edit may add the first write to a view, which goes to the `any`'s array: the program needn't
+        // start again for it.
+        if self.jit {
+            self.note_any_write(None);
+        }
         // Its elements' record members convert in std (union_record_view.rs).
         self.note_inner_records(e);
         // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):
@@ -190,6 +195,26 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// May an array of the type `t` that this body reads, writes or grows be a view?
+    pub(super) fn may_view(&self, t: TyId) -> bool {
+        !self.own_arrays && self.cx.array_view(t)
+    }
+
+    /// In a compiler with its checks on: the program stops where the array of the header at `hdr`, of
+    /// the type `t`, is a view in a body whose arrays none is ([`Self::may_view`]).
+    pub(super) fn check_own_array(&mut self, hdr: &Place, t: TyId) {
+        if !cfg!(debug_assertions) || !self.own_arrays || self.dead() || !self.cx.array_view(t) {
+            return;
+        }
+        let is = self.view_bits(hdr);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        self.panic_msg("ICE: a view where std has only arrays of its own (OWN_ARRAY_MODULES)");
+        self.terminate(vir::Terminator::Unreachable);
+        self.switch_to(no);
+    }
+
     /// The type `ArrayView<e>`.
     fn view_class(&mut self, e: TyId) -> TyId {
         let d = self.cx.std_hook(VIEW_CLASS);
@@ -508,7 +533,7 @@ impl FnLower<'_, '_> {
     /// About to write into the counted object of type `ty` whose pointer `p` holds, as part of
     /// an assignment target (rc.rs `write_barrier`, the lock set; a view's write-back).
     pub(super) fn target_barrier(&mut self, p: &Place, ty: TyId) {
-        let view = self.cx.array_view(ty) || self.cx.tuple_view(ty);
+        let view = self.may_view(ty) || self.cx.tuple_view(ty);
         if view && !self.read_target && !self.dead() {
             let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
             if let Some(w) = &mut self.view_writes {

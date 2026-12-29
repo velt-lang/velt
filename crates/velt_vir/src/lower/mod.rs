@@ -767,12 +767,12 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
-    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
-    loop_conds: u32,
+    loop_conds: u32, // How many the code is in (async_fn/suspend.rs `awaits_anew`).
+    called: usize,   // The address of the HIR expression that is being called (any_fn_props.rs).
     /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
-    /// The body of a function of a user module (not the standard library's).
-    user_body: bool,
+    user_body: bool, // Of a function of a user module, not of the standard library's.
+    own_arrays: bool, // Of one of std's whose arrays are no views (velt_common `own_arrays`).
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):

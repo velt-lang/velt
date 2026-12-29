@@ -1,0 +1,16 @@
+2
+caught TypeError: Cannot assign to read only property '0' of object '[object Array]'
+here true
+function true
+generic true
+finally
+finally true
+push true
+pop true
+sort true
+fill true
+reverse true
+splice true
+number true
+own went on
+1,2,6 [1,2] [1,"two",3]

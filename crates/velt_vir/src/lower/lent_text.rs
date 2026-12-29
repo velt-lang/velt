@@ -169,7 +169,7 @@ impl FnLower<'_, '_> {
             K::Index { base, .. } => {
                 let bty = self.sub(base.ty);
                 matches!(self.cx.kind(bty), TyKind::Array(_))
-                    && !self.cx.array_view(bty)
+                    && !self.may_view(bty)
                     && !self.scope_may_change_arrays(local)
                     && self.text_stays(local, base)
             }

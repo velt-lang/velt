@@ -8,7 +8,17 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::super::glue::Glue;
 use super::super::{ice, unit, FnLower, ScopeKind, Work};
-use crate::vir::{self, Callee, Operand, Place, Rvalue, Terminator};
+use crate::vir::{self, Callee, Operand, Place, Rvalue, Terminator, Ty};
+
+/// The name of `Glue::FromAnyTry` in symbols.
+pub(in crate::lower) fn try_name(view: bool, kept: bool) -> &'static str {
+    match (view, kept) {
+        (true, true) => "fromanytryviewkept",
+        (true, false) => "fromanytryview",
+        (false, true) => "fromanytrykept",
+        (false, false) => "fromanytry",
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `make_dyn` of `e` (of a type built from a placeholder, `cty`) as `ty`, in a shared
@@ -43,7 +53,8 @@ impl FnLower<'_, '_> {
     }
 
     /// `any_to` of `a` (an `any`) as `ty`, a type built from a placeholder, in a shared
-    /// instance: through `Glue::FromAny` of the concrete type.
+    /// instance: through `Glue::FromAny` of the concrete type, or `Glue::FromAnyTry`, whose error this
+    /// function throws.
     pub(in crate::lower) fn shape_any_to(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
         let from = self.sub(a.ty);
         if from != self.cx.any_ty() {
@@ -58,7 +69,12 @@ impl FnLower<'_, '_> {
         let src = self.copy_to_temp(v, fvt);
         let out = self.temp(vt);
         let args = vec![self.addr(Place::local(src)), self.addr(Place::local(out))];
-        let glue = match (self.cx.view_site(a.span), self.any_exact_args) {
+        let (view, kept) = (self.cx.view_site(a.span), self.any_exact_args);
+        if self.routes_type_error() && self.throws_type_error_text() {
+            self.shape_any_try(args, (view, kept), ty);
+            return self.own_value(Operand::Copy(Place::local(out)), ty);
+        }
+        let glue = match (view, kept) {
             (true, true) => Glue::FromAnyViewKept,
             (false, true) => Glue::FromAnyKept,
             (true, false) => Glue::FromAnyView,
@@ -67,6 +83,23 @@ impl FnLower<'_, '_> {
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         self.call(Callee::Func(f), args, None, false);
         self.own_value(Operand::Copy(Place::local(out)), ty)
+    }
+
+    /// The call of `Glue::FromAnyTry` of `ty` for `args`, and the throw of its error.
+    fn shape_any_try(&mut self, mut args: Vec<Operand>, (view, kept): (bool, bool), ty: TyId) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        args.push(self.addr(msg.clone()));
+        let glue = Glue::FromAnyTry { view, kept };
+        let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        let (yes, failed) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(ok), yes, failed);
+        self.switch_to(failed);
+        self.throw_type_error_text(msg);
+        self.switch_to(yes);
     }
 
     /// `Glue::ToAny` / `ToAnyParam` of `ty`: `make_dyn` after its operand is evaluated.
@@ -103,6 +136,18 @@ impl FnLower<'_, '_> {
         self.cx.shapes.std_glue = outer;
     }
 
+    /// `Glue::FromAnyTry` of `ty`: [`Self::glue_from_any_body`], which gives its error back.
+    pub(in crate::lower) fn glue_from_any_try_body(
+        &mut self,
+        args: &[vir::Local],
+        of: (TyId, Glue),
+    ) {
+        // The error leaves the function that asks: a view's values are looked at when they are read, as
+        // in `Glue::AnyUnboxTryLazy`, or a getter would run once more.
+        self.cast_fail.written = true;
+        self.giving_error_back(args[2], |lw| lw.glue_from_any_body(args[0], args[1], of));
+    }
+
     /// `Glue::FromAny` of `ty`: `any_to` of an `any` after it is evaluated.
     pub(in crate::lower) fn glue_from_any_body(
         &mut self,
@@ -119,9 +164,21 @@ impl FnLower<'_, '_> {
         let dest = self.deref_param(out, ty);
         self.push_scope(ScopeKind::Temps);
         let r = match glue {
-            Glue::FromAnyView => self.any_unbox_view(&p, any, ty),
-            Glue::FromAnyKept => self.any_unbox_written(&p, ty),
-            Glue::FromAnyViewKept => {
+            Glue::FromAnyView
+            | Glue::FromAnyTry {
+                view: true,
+                kept: false,
+            } => self.any_unbox_view(&p, any, ty),
+            Glue::FromAnyKept
+            | Glue::FromAnyTry {
+                view: false,
+                kept: true,
+            } => self.any_unbox_written(&p, ty),
+            Glue::FromAnyViewKept
+            | Glue::FromAnyTry {
+                view: true,
+                kept: true,
+            } => {
                 self.part_unkept(&p, ty);
                 self.any_unbox_view_kept(&p, ty)
             }
@@ -135,7 +192,11 @@ impl FnLower<'_, '_> {
             self.assign(dest, Rvalue::Use(r));
         }
         self.pop_scope();
-        self.terminate(Terminator::Return(unit()));
+        let r = match self.cast_fail.msg {
+            Some(_) => Operand::Const(vir::Const::Bool(true), Ty::Bool),
+            None => unit(),
+        };
+        self.terminate(Terminator::Return(r));
         self.cx.shapes.std_glue = outer;
     }
 

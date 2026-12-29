@@ -107,7 +107,7 @@ use velt_sema::hir::TyId;
 use super::any_number::Numeric;
 use super::array_view::ViewPart;
 use super::{Cx, FnLower};
-use crate::vir::{self, Function, Operand, Place, Proj, Ty};
+use crate::vir::{self, Function, Operand, Place, Ty};
 
 /// Kinds of per-type glue functions (see the module table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -337,6 +337,11 @@ pub(crate) enum Glue {
     FromAnyKept,
     /// Both of these.
     FromAnyViewKept,
+    /// These four with the message where they stop to a third address, as [`Glue::AnyUnboxTry`].
+    FromAnyTry {
+        view: bool,
+        kept: bool,
+    },
 }
 
 /// Vtable slots below 0 (interface/virtual methods use slots 0..n).
@@ -477,6 +482,7 @@ impl Glue {
             Glue::FromAnyView => "fromanyview",
             Glue::FromAnyKept => "fromanykept",
             Glue::FromAnyViewKept => "fromanyviewkept",
+            Glue::FromAnyTry { view, kept } => super::shape::try_name(view, kept),
         }
     }
 
@@ -512,6 +518,7 @@ impl Glue {
             | Glue::FromAnyView
             | Glue::FromAnyKept
             | Glue::FromAnyViewKept => (vec![Ptr, Ptr], Unit),
+            Glue::FromAnyTry { .. } => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::ObjClone
             | Glue::KeptCopy
             | Glue::DynClone
@@ -739,13 +746,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], (a(1), a(2)), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
-            Glue::CellRelease => {
-                // As drop glue: `p` is a slot holding the cell (std's deferred releases).
-                let slot = lw.operand_place(a(0), Ty::Ptr);
-                let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
-                lw.release_cell_ptr(cell, ty);
-                lw.terminate(vir::Terminator::Return(super::unit()));
-            }
+            Glue::CellRelease => lw.cell_release_body(args[0], ty),
             Glue::WatchLocked => lw.watch_locked_body(args[0], ty),
             Glue::EnvReplaced => lw.env_replaced_body(args[0]),
             Glue::MirrorDrop => {
@@ -756,6 +757,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
                 lw.glue_from_any_body(args[0], args[1], (ty, g))
             }
+            Glue::FromAnyTry { .. } => lw.glue_from_any_try_body(&args, (ty, g)),
         }
         let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
         // A tracked class's object drop that reaches its own class through its fields' types is
@@ -768,13 +770,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 && lw.cx.tracked_class(ty)
                 && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
-        // Out of line, so the drop glue that calls it inlines as it did without it.
-        if out_of_line {
-            f.inline = vir::Inline::Never;
-        }
-        // Its failures return to the caller rather than stop: inlined, its slow path would sit
-        // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
-        if g.fails_to_caller() {
+        // Out of line, so the drop glue that calls it inlines as it did without it. And one whose failures
+        // return to the caller rather than stop: inlined, its slow path would sit in the caller's hot
+        // code, as `AnyUnbox`'s doesn't (#4712).
+        if out_of_line || g.fails_to_caller() {
             f.inline = vir::Inline::Never;
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object

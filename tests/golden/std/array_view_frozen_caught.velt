@@ -1,0 +1,77 @@
+// What a view of an array refuses reaches the `catch` its function is called in: a write into a frozen
+// original, by index and by std's own methods, and (Velt's own check) an element that isn't of the
+// view's type. Each in a function of its own, in one of a generic type and in a callback, with no
+// `Proxy` in the program (velt_vir lower/can_throw/array_views.rs `view_faults`).
+const held: any = Object.freeze([1, 2] as any[]);
+const seen = held as u32[];
+const mixed: any = Object.freeze([1, "two", 3]);
+const numbers = mixed as number[];
+
+function tell(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "went on");
+  } catch (e) {
+    console.log(name, e instanceof TypeError);
+  }
+}
+
+function set(xs: u32[]): void {
+  xs[0] = 5;
+}
+
+function put<T>(xs: T[], x: T): void {
+  xs[0] = x;
+}
+
+function both(xs: u32[]): string {
+  try {
+    set(xs);
+  } finally {
+    console.log("finally");
+  }
+  return "no error";
+}
+
+try {
+  console.log(seen.length);
+  set(seen);
+  console.log("went on");
+} catch (e) {
+  console.log("caught", String(e));
+}
+tell("here", () => {
+  seen[1] = 7;
+});
+tell("function", () => set(seen));
+tell("generic", () => put(seen, 6));
+tell("finally", () => {
+  console.log(both(seen));
+});
+tell("push", () => {
+  seen.push(3);
+});
+tell("pop", () => {
+  seen.pop();
+});
+tell("sort", () => {
+  seen.sort((a, b) => (a < b ? 1 : -1));
+});
+tell("fill", () => {
+  seen.fill(0);
+});
+tell("reverse", () => {
+  seen.reverse();
+});
+tell("splice", () => {
+  seen.splice(0, 1);
+});
+tell("number", () => put(numbers, 4));
+// An array of the same type that is no view goes on as before.
+const own: u32[] = [3, 1, 2];
+tell("own", () => {
+  set(own);
+  put(own, 6);
+  own.sort((a, b) => (a < b ? -1 : 1));
+});
+console.log(own.join(), JSON.stringify(held), JSON.stringify(mixed));

@@ -32,9 +32,12 @@ impl FnLower<'_, '_> {
                 false => self.tuple_view_inline(hdr, t, &sync),
             };
         }
-        match self.cx.array_view(t) {
+        match self.may_view(t) {
             true => self.view_inline(hdr, t, sync),
-            false => hdr,
+            false => {
+                self.check_own_array(&hdr, t);
+                hdr
+            }
         }
     }
 

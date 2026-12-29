@@ -89,6 +89,7 @@ impl Facts {
             gen_frames
             frozen_arrays
             never_fns
+            bared_fns
         }
     }
 }

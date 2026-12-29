@@ -47,11 +47,6 @@ fn a_list_type_an_any_reaches_costs_a_bounded_amount() {
     assert!(each < 11_000, "{each} lines of VIR for a list type");
 
     // One of each of the view's functions for an element type, not one for each caller of it.
-    let named =
-        |l: &&str| l.starts_with("fn#") && l.contains("mirrorReaches_T") && l.contains("q3");
-    assert_eq!(
-        more.lines().filter(named).count(),
-        1,
-        "`mirrorReaches` of `L3`"
-    );
+    let named = |l: &&str| l.starts_with("fn#") && l.contains("mirrorCut_T") && l.contains("q3");
+    assert_eq!(more.lines().filter(named).count(), 1, "`mirrorCut` of `L3`");
 }
