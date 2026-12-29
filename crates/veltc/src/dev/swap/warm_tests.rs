@@ -26,6 +26,7 @@ mod plain_tuples;
 mod proxies;
 mod readers;
 mod same_types;
+mod std_methods;
 mod std_modules;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};

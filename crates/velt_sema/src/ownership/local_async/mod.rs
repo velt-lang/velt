@@ -66,7 +66,7 @@ mod containers;
 mod converts;
 mod dyn_fields;
 mod dynamic_classes;
-pub(crate) use dynamic_classes::find_dynamic_classes;
+pub(crate) use dynamic_classes::dynamic_classes;
 mod events;
 mod fed;
 mod fn_names;
@@ -189,8 +189,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     if cx.objects.static_tables.asks() {
-        let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
-        cx.note_dynamic_classes(held);
+        cx.find_static_tables(|cx| dynamic_classes::in_dynamic_values(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
