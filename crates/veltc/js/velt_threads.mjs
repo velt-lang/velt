@@ -236,8 +236,7 @@ async function workerMain(message, post, begun) {
   };
   const threadsHost = {
     count: () => count,
-    // Where this thread's stack ends; the first one's at the memory's start, which 0 would not say.
-    stack: () => rt.exports.velt_stack_low.value || STACK_SPARE,
+    stack: () => rt.exports.velt_stack_low.value,
     begin: (start, arg, stack, size) => post({ begin: { start, arg, stack, size } }),
     idle(word) {
       wanted = word;
@@ -276,7 +275,6 @@ async function workerMain(message, post, begun) {
     imports,
     trapped() {
       const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
-      // Below its end; the first thread's then wrapped below address 0.
       return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
     },
     ended: (code, error) =>
@@ -294,6 +292,9 @@ async function workerMain(message, post, begun) {
   const size = new DataView(memory.buffer).getUint32(velt_tls_start.value, true);
   if (main) {
     begins(velt_tls_first.value, size);
+    // A leaf may write 128 bytes below the pointer without moving it. Even at
+    // address zero leave room for that, so the guard trips before the write.
+    velt_stack_low.value = STACK_SPARE;
     post({ loaded: true });
     return enter(() => rt.exports.velt_start());
   }
