@@ -100,13 +100,12 @@ fn numbers_do_not_grow_without_end() {
 /// again, in a file no edit is in too.
 #[test]
 fn a_first_write_of_a_field_lowers_those_that_asked() {
-    let part = "export type Shown = { last: string; rows: number[]; first: number };
-export const shown: Shown = { last: \"a\", rows: [1, 2], first: 0 };
-export function change(n: number): number { shown.first = n; return n; }
+    let part = "export type Shown = { last: string; other: string; first: number };
+export const shown: Shown = { last: \"a\", other: \"b\", first: 0 };
+export function change(n: number): number { shown.first = n; shown.other = `${n}`; return n; }
 function told(text: string, n: number): string { return `${text} ${n}`; }
 export function tells(s: Shown, f: () => number): string {
-  const rest = s.rows;
-  return told(s.last, f()) + rest[f()] + s.rows[f()];
+  return told(s.last, f()) + told(s.other, f());
 }
 ";
     let main = |more: &str| {
@@ -122,13 +121,48 @@ function main() {{
 "
         )
     };
-    let write = "all.push(() => { shown.last = `${shown.first}`; shown.rows = [3, 4]; });";
+    let write = "all.push(() => { shown.last = `${shown.first}`; });";
     let mut d = Differential::start(&[("main.velt", &main("")), ("part.velt", part)])
         .expect("the program builds");
     for more in [write, "", write] {
         let out = d.reload(&[("main.velt", &main(more))]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
         assert_eq!(d.whole, None, "{more}");
+        let asked = d.again.iter().any(|f| f.contains("tells"));
+        assert!(asked || more.is_empty(), "{:?}", d.again);
+    }
+}
+
+/// The trace glue of a function type tells the closures made at it apart (glue/trace_env.rs), in a program that holds
+/// some in a weak map: one more, and it is lowered again, though no file it is of is edited.
+#[test]
+fn a_literal_held_weakly_lowers_the_glue_that_looks_into_it() {
+    let part = "export class Key { n = 0; other: Key | null = null; }
+const held = new WeakMap<Key, () => void>();
+export function hold(k: Key, f: () => void): void { held.set(k, f); }
+export function fire(k: Key): void { held.get(k)?.(); }
+";
+    let main = |more: &str| {
+        format!(
+            "import {{ fire, hold, Key }} from \"./part\";
+function main() {{
+  const k = new Key();
+  const seen = new Key();
+  hold(k, () => {{ seen.n += 1; }});
+  fire(k);
+  {more}
+  console.log(seen.n);
+}}
+"
+        )
+    };
+    let more = "const o = new Key(); hold(o, () => { seen.n += 10; }); fire(o);";
+    let mut d = Differential::start(&[("main.velt", &main("")), ("part.velt", part)])
+        .expect("the program builds");
+    for text in [more, "", more] {
+        let out = d.reload(&[("main.velt", &main(text))]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+        assert_eq!(d.whole, None, "{text}");
     }
 }
 
