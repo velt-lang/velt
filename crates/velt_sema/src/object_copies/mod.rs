@@ -71,6 +71,7 @@ use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
+pub(crate) use alike::Answers;
 mod derived;
 mod dynamic;
 use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
@@ -669,23 +670,33 @@ fn assigned<'w>(
 /// anonymous object type and that one's twin with a `number[]` (`Ctx::array_twins`).
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
-    if a == b || one_type(cx, a, b) {
+    if a == b || one_type(cx, a, b, None) {
         return true;
     }
     let (x, y) = (laid_out(cx, a), laid_out(cx, b));
-    x == y || (x, y) != (a, b) && one_type(cx, x, y)
+    x == y || (x, y) != (a, b) && one_type(cx, x, y, None)
 }
 
 /// [`related`] of `a` and `b`, which are laid out as `x` and `y` ([`laid_out`]): for a caller that
 /// asks many pairs.
-pub(crate) fn related_as(cx: &mut Ctx, (a, x): (TyId, TyId), (b, y): (TyId, TyId)) -> bool {
+pub(crate) fn related_as(
+    cx: &mut Ctx,
+    (a, x): (TyId, TyId),
+    (b, y): (TyId, TyId),
+    answers: &mut Answers,
+) -> bool {
     crate::check_work::add_related();
-    a == b || x == y || one_type(cx, a, b) || (x, y) != (a, b) && one_type(cx, x, y)
+    a == b
+        || x == y
+        || one_type(cx, a, b, Some(answers))
+        || (x, y) != (a, b) && one_type(cx, x, y, Some(answers))
 }
 
-fn one_type(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+fn one_type(cx: &mut Ctx, a: TyId, b: TyId, answers: Option<&mut Answers>) -> bool {
     !alike::other_names(cx, a, b)
-        && (cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b))
+        && (cx.canon(a) == cx.canon(b)
+            || cx.same_layout(a, b)
+            || alike::one_but_throws(cx, a, b, answers))
 }
 
 /// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous
