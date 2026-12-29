@@ -290,6 +290,7 @@ fn other_interfaces(
     };
     let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
     let mut left = running.changes(now);
+velt_common::mark("interfaces compared");
     left.retain(|c| !c.is_in(&edited));
     let Some(first) = left.first() else {
         return false;
@@ -325,6 +326,7 @@ fn lower_warm(
             }
         }
     }
+velt_common::mark("numbers");
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
     }

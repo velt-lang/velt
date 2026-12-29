@@ -170,8 +170,10 @@ impl Summary {
                 fns.entry(compared(&f.name)).or_default().push(hash);
             }
         }
+velt_common::mark("summary: functions");
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
         let facts = tables::facts(&mut h);
+velt_common::mark("summary: facts");
         Summary {
             fns,
             facts,

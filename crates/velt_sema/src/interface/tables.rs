@@ -116,6 +116,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         (code_written, code_writes_values),
         unset,
     ));
+velt_common::mark("facts: declarations");
     // An implementation stands for itself by its content: its index moves.
     let imp = |h: &mut Hashing, i: u32| -> u64 {
         let Some(hir::ImplDef {
@@ -171,6 +172,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     );
     let implementations = finish((all, ups, up_impls, ext, bounds, any));
 
+velt_common::mark("facts: implementations");
     let anon = (anon_shapes.iter())
         .map(|(fields, d)| {
             let fields: Vec<_> = (fields.iter())
@@ -215,6 +217,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extra,
     ));
 
+velt_common::mark("facts: type tables");
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();
     let state = module_state.as_ref().map(|m| {
@@ -243,6 +246,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|((f, args), g)| (h.name(*g).to_string(), finish((h.name(*f), h.tys(args)))))
         .collect();
 
+velt_common::mark("facts: state, reached, generated");
     let members = dyn_members.as_ref().map(|m| {
         let items = (m.iter())
             .map(|(d, members)| {
