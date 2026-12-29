@@ -32,7 +32,15 @@ fn say_all(cx: &mut Ctx, n: usize) {
     for i in 0..n {
         let Some((kind, _)) = cx.unit_sums.places.get(i) else { break };
         let walked = crate::body::lazy_std::walks(cx, DefId(i as u32));
-        t.push_str(&format!("{i} {kind} {}\n", u8::from(walked)));
+        let (name, how) = match &cx.info[i] {
+            DefInfo::Fn(f) => (f.name.clone(), "fn"),
+            DefInfo::Global(g) => (g.qual_name.clone(), "global"),
+            DefInfo::Adt(a) => (a.qual_name.clone(), match a.kind { AdtKind::Class => "class", AdtKind::Struct => "struct", _ => "object" }),
+            DefInfo::Enum(e) => (e.qual_name.clone(), "enum"),
+            DefInfo::Iface(f) => (f.qual_name.clone(), "iface"),
+        };
+        let loaded = crate::body::lazy_std::exists(cx, DefId(i as u32));
+        t.push_str(&format!("{i} {kind} {} {how} {} {name}\n", u8::from(walked), u8::from(loaded)));
     }
     std::fs::write(f, t).expect("the list");
 }
