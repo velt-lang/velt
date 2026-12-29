@@ -3,6 +3,7 @@ import { currentWorker } from "velt/task";
 // Calls until the stack of a worker is out, with a frame of about a kilobyte each. Below every
 // worker's stack lie blocks of the heap, which must stay as they are: the program ends.
 
+/** The worker; 100 more in a browser, whose engine allows fewer nested calls than node. */
 declare host("page") function asked(): f64;
 
 struct Row {
@@ -48,14 +49,14 @@ async function run(n: i64): Promise<bool> {
 }
 
 /** A walk of std's as deep: it comes to its end, or stops with the one error for that. */
-async function writes(): Promise<string> {
+async function writes(levels: i64): Promise<string> {
   let deep: any = { end: true };
-  for (let i = 0; i < 3000; i++) {
+  for (let i: i64 = 0; i < levels; i++) {
     deep = { next: deep };
   }
   try {
     const text = JSON.stringify(deep, (k: string, v: any): any => v);
-    return text.length > 3000 ? "written" : "short";
+    return (text.length as i64) > levels ? "written" : "short";
   } catch (e) {
     const out = e instanceof RangeError && e.message.startsWith("Maximum call stack size exceeded");
     return out ? "written" : `failed: ${e}`;
@@ -63,8 +64,10 @@ async function writes(): Promise<string> {
 }
 
 async function main() {
-  const worker = asked() as i64;
-  console.log(await spawn(run(100), { worker }), await spawn(writes(), { worker }));
+  const asks = asked() as i64;
+  const worker = asks % 100;
+  const levels: i64 = asks < 100 ? 3000 : 200;
+  console.log(await spawn(run(100), { worker }), await spawn(writes(levels), { worker }));
   await sleep(20);
   console.log(await spawn(run(1000000), { worker }));
 }
