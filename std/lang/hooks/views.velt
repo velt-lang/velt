@@ -43,8 +43,8 @@ const COLD = new Atomic<u32>(0);
 /**
  * Takes the table's lock. It is held for a lookup or a change of one entry, so a thread that
  * finds it held spins a while, then gives its core away until it is free (`#thread-yield`: the C
- * library's `sched_yield` or `SwitchToThread`; nothing on a JS host, which has one thread and no
- * C library, and so never finds it held).
+ * library's `sched_yield` or `SwitchToThread`; a short sleep in a WebAssembly program of several
+ * threads; nothing in one of one thread on a JS host, which never finds it held).
  */
 @inline("always")
 function lock(): void {

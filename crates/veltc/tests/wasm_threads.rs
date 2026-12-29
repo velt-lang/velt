@@ -368,6 +368,26 @@ fn a_stack_that_is_out_ends_the_program() {
     }
 }
 
+/// std's own deep walks stop before a worker's stack is out, for which it has to know where that is.
+#[test]
+fn std_knows_the_end_of_each_workers_stack() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the ends of stacks");
+        return;
+    }
+    let std = std_with("stack_probe", "stackEnds");
+    for flags in [&[][..], &["--release"]] {
+        let Some(module) = module_with("stack_ends", flags, Some(&std)) else {
+            return;
+        };
+        let out = run(&module, "velt_threads.mjs", 4);
+        let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said, "true true true true\n", "{flags:?}");
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+    let _ = std::fs::remove_dir_all(std);
+}
+
 /// The glue calls back into the program from a host function (a string's bytes), on what is left of
 /// the caller's stack: its end holds for that call too.
 #[test]
