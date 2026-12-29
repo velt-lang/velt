@@ -181,6 +181,8 @@ pub(super) fn link_stage(
     let t = Instant::now();
     let packages = opts.packages.as_ref();
     let native = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    super::c_sources::record(sess, t);
+    let t = Instant::now();
     let linked = crate::link::link_executable(
         target,
         objects,
