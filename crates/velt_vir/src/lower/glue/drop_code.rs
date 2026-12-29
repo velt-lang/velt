@@ -51,9 +51,20 @@ fn reaching<T: Copy + Eq + std::hash::Hash>(
     of.iter().copied().filter(|t| reach.contains(t)).collect()
 }
 
-/// The first function type of each key ([`Cx::cycle_key`]): all of a key hold the same closures, so the
-/// others do what it does, and the closures of the program are looked through once for a key.
-type FirstOfKey = FxHashMap<Option<CycleKey>, TyId>;
+/// What the types that hold the same have in common.
+#[derive(PartialEq, Eq, Hash)]
+enum Same {
+    /// The function types of a key ([`Cx::cycle_key`]): the closures of that key.
+    Fn(Option<CycleKey>),
+    /// The dynamic types: all that is made dynamic.
+    Dynamic,
+    /// The types of an interface: what implements it.
+    Iface(DefId),
+}
+
+/// The first type of each [`Same`]: the others do what it does, and the lists of the program are looked
+/// through once for all of them.
+type First = FxHashMap<Same, TyId>;
 
 impl Cx<'_> {
     /// Those of the types `of` whose drop may run code the program wrote.
@@ -65,7 +76,7 @@ impl Cx<'_> {
             Def::Fn(f) => f.is_generator && !f.name.starts_with(CANONICAL_PREFIX),
             _ => false,
         });
-        let mut first = FirstOfKey::default();
+        let mut first = First::default();
         reaching(of, |t| self.drop_holds(t, any, &mut first))
     }
 
@@ -83,7 +94,7 @@ impl Cx<'_> {
 
     /// The types whose values the drop of a `t` drops; `None` where it may run code of the program itself.
     /// `any`: the program has a type with a dispose, or a generator, whose `finally` its drop runs.
-    fn drop_holds(&mut self, t: TyId, any: bool, first: &mut FirstOfKey) -> Option<Vec<TyId>> {
+    fn drop_holds(&mut self, t: TyId, any: bool, first: &mut First) -> Option<Vec<TyId>> {
         if self.mentions_ph(t) {
             return None;
         }
@@ -105,22 +116,19 @@ impl Cx<'_> {
                     }
                 }
             }
-            TyKind::FnPtr { .. } => {
-                let key = self.cycle_key(t);
-                match first.get(&key) {
+            TyKind::FnPtr { .. } | TyKind::Dyn(..) => {
+                let same = match self.kind(t) {
+                    TyKind::Dyn(..) if self.is_dynamic(t) => Same::Dynamic,
+                    TyKind::Dyn(i, _) => Same::Iface(i),
+                    _ => Same::Fn(self.cycle_key(t)),
+                };
+                match first.get(&same) {
                     Some(&other) => held.push(other),
                     None => {
-                        held = self.env_types(&key);
-                        first.insert(key, t);
+                        held = self.held_by_all(&same);
+                        first.insert(same, t);
                     }
                 }
-            }
-            TyKind::Dyn(..) if self.is_dynamic(t) => {
-                held.extend(self.facts.dyn_held.iter().copied());
-            }
-            TyKind::Dyn(i, _) => {
-                let tables = self.facts.iface_impls.iter();
-                held.extend(tables.filter(|(d, ..)| *d == i).map(|&(_, _, t)| t));
             }
             // Its frame may hold anything.
             TyKind::Promise(..) if any => return None,
@@ -131,8 +139,19 @@ impl Cx<'_> {
         Some(held)
     }
 
-    /// The types the closures own that a function type of `key` may hold.
-    fn env_types(&mut self, key: &Option<CycleKey>) -> Vec<TyId> {
+    /// The types that a value of each type of `same` may hold.
+    fn held_by_all(&mut self, same: &Same) -> Vec<TyId> {
+        let key = match same {
+            Same::Fn(key) => key,
+            Same::Dynamic => return self.facts.dyn_held.iter().copied().collect(),
+            Same::Iface(i) => {
+                let tables = self.facts.iface_impls.iter();
+                return tables
+                    .filter(|(d, ..)| d == i)
+                    .map(|&(_, _, t)| t)
+                    .collect();
+            }
+        };
         let envs: Vec<(DefId, Vec<TyId>)> = (self.facts.closure_envs.iter())
             .filter(|(k, ..)| key.is_none() || k.is_none() || k == key)
             .map(|(_, d, targs)| (*d, targs.clone()))
