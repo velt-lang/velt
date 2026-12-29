@@ -11,7 +11,7 @@ export const pkg: Package = {
     "http-server": { path: "../../../packages/http-server" },
     "velt/db/sqlite": {
       git: "https://github.com/velt-lang/db",
-      rev: "710933472143c66cc68c2bcd1980f057b9cc6ea5",
+      rev: "d69647ce591bb65e88a03ceb1e10f996c3794230",
       path: "packages/sqlite",
     },
   },
