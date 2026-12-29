@@ -491,7 +491,7 @@ pub(super) fn lower_kept(
 
 /// The functions of a program for `velt dev` whose bodies stay as they are built, before the others'
 /// are put away: a small program is spared the work.
-const PACKS_AFTER: usize = 256;
+pub(super) const PACKS_AFTER: usize = 256;
 
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.

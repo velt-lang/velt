@@ -500,7 +500,9 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
-        packs_after: None,
+        // Release builds: what was checked is still there, and the optimizer reads every body only once
+        // it is gone.
+        packs_after: opts.release.then_some(warm::PACKS_AFTER),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -574,6 +576,11 @@ fn lower_checked(
         std::mem::forget(hir.take());
     } else {
         drop(hir);
+        memory::give_back();
+    }
+    if opts.release {
+        program.unpack();
+        // The blocks lowering put the functions in.
         memory::give_back();
     }
     if !line_info && !opts.report_numbers {
