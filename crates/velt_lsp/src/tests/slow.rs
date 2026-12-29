@@ -296,3 +296,45 @@ fn the_server_parses_on_its_own_threads() {
         slow = what == "slow";
     }
 }
+
+/// [`TestLoader`] that says `why` of every document with errors.
+struct WhyLoader;
+
+impl ProgramLoader for WhyLoader {
+    fn load(
+        &self,
+        root: &Path,
+        overlay: &HashMap<PathBuf, String>,
+        sm: &mut SourceMap,
+        diags: &mut Diagnostics,
+    ) -> Result<LoadedProgram, String> {
+        TestLoader.load(root, overlay, sm, diags)
+    }
+
+    fn about_errors(
+        &self,
+        _: &Path,
+        _: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let mut why = Diagnostic::warning("why", Span::new(modules[root].file, 0, 1));
+        why.severity = velt_common::Severity::Note;
+        Some(why)
+    }
+}
+
+/// What may be behind a document's errors stands above them, and not in one without any.
+#[test]
+fn what_is_behind_errors_comes_first() {
+    let mut client = Client::start_on(json!({ "capabilities": {} }), WhyLoader);
+    let doc = uri("why.velt");
+    client.open(&doc, "const n: number = \"s\";\n");
+    let found = client.diagnostics(&doc);
+    assert_eq!(messages(&found)[0], "why");
+    assert_eq!(found["diagnostics"][0]["severity"], 3);
+    assert_eq!(messages(&found).len(), 2);
+    client.change(&doc, 2, "const n: number = 1;\n");
+    assert_eq!(messages(&client.diagnostics(&doc)), Vec::<String>::new());
+    client.shutdown();
+}
