@@ -234,7 +234,13 @@ impl PendingKept {
         // module): a reload starts from these modules (`KeptCheck::reload_reparsed`).
         self.owned.input = Some(input);
         self.owned.sources = Some(sources);
-        self.owned.loads = loads;
+        self.owned.loads = loads.map(Box::new);
+        if let (true, Some(loads)) = (self.owned.before_passes, &self.owned.loads) {
+            // SAFETY: at a stable address, and dropped after the context (`Owned::drop`) and its
+            // copies, which read nothing through it once their reload is over.
+            let served = Some(unsafe { &*std::ptr::from_ref(loads.as_ref()) });
+            self.owned.ctx.for_reload.served = served;
+        }
         Ok(KeptCheck {
             copies: Copies::default(),
             owned: self.owned,
