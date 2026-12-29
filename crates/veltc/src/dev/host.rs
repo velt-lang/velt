@@ -61,7 +61,8 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let opts = match build_options(&args.build) {
+    let (given, build) = at_its_place(&args.build);
+    let opts = match build_options(&build) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -74,7 +75,13 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             return left(1);
         }
     };
-    pass_program_args(&opts.input, args);
+    if let Some(graph) = &opts.packages {
+        let dir = opts.input.parent().unwrap_or(&opts.input);
+        let own = vpm::manifest::find_package_root(dir).unwrap_or_else(|| dir.to_path_buf());
+        let all = graph.packages().iter().map(|p| p.root.clone());
+        velt_common::shown::uses(all.filter(|root| *root != own).collect(), own);
+    }
+    pass_program_args(given.as_deref().unwrap_or(&opts.input), args);
     let mut sess = Session::new();
     sess.show_details = args.build.timings;
     sess.verbose = args.build.verbose;
@@ -172,6 +179,20 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
 fn left(code: u8) -> ExitCode {
     crate::style::flush();
     ExitCode::from(code)
+}
+
+/// `build` with an input that is found from any directory: the program may change this process's, and each save
+/// is built here. And the input as it was given, by which it is still named.
+fn at_its_place(
+    build: &crate::cli::BuildArgs,
+) -> (Option<std::path::PathBuf>, crate::cli::BuildArgs) {
+    let mut build = build.clone();
+    let given = build.input.clone();
+    if let (Some(input), Ok(cwd)) = (&mut build.input, std::env::current_dir()) {
+        velt_common::shown::as_given(input, &cwd);
+        *input = vpm::relpath::absolute(input);
+    }
+    (given, build)
 }
 
 /// The program's arguments (`argv()`: the source file, then what follows it on the command

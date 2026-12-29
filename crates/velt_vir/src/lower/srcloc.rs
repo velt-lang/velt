@@ -112,7 +112,9 @@ impl LocMap {
         // root prefixes costs no call.
         let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
         for (_, f) in sm.files() {
-            let path = f.path.display().to_string().replace('\\', "/");
+            let path = velt_common::shown::shown(&f.path)
+                .to_string()
+                .replace('\\', "/");
             let in_std = std_root
                 .and_then(|r| {
                     f.path

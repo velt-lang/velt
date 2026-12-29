@@ -15,6 +15,7 @@ pub mod ice;
 pub mod own_collections;
 pub mod pure_std;
 mod room;
+pub mod shown;
 pub mod std_hooks;
 pub mod std_modules;
 
@@ -343,7 +344,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 format!(
                     "{}:{}:{}: {}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     sev,
@@ -357,7 +358,7 @@ impl Diagnostic {
                 let (line, col) = sm.line_col(l.span.file, l.span.lo);
                 out.push_str(&format!(
                     "\n  --> {}:{}:{}: {}",
-                    sm.get(l.span.file).path.display(),
+                    shown::shown(&sm.get(l.span.file).path),
                     line,
                     col,
                     l.message
