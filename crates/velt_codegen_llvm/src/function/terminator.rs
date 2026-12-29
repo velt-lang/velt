@@ -217,7 +217,7 @@ impl Emitter<'_> {
             self.line(format_args!("br label {next}"));
             return Ok(());
         }
-        let target = match self.simd_helper(callee, &params, ret) {
+        let target = match self.simd_helper(callee, &params, ret, &mut values) {
             Some(name) => name,
             None => match self.string_fast_path(callee, &params, ret, args) {
                 Some(name) => name,
@@ -412,7 +412,13 @@ impl Emitter<'_> {
 
     /// The module's inline helper for the SIMD extern `callee` (`simd::helper`, defining it).
     /// (Math operations are statements, `math_target`.)
-    fn simd_helper(&mut self, callee: &Callee, params: &[Ty], ret: Ty) -> Option<String> {
+    fn simd_helper(
+        &mut self,
+        callee: &Callee,
+        params: &[Ty],
+        ret: Ty,
+        values: &mut [String],
+    ) -> Option<String> {
         let Callee::Extern(id) = callee else {
             return None;
         };
@@ -423,6 +429,11 @@ impl Emitter<'_> {
         {
             if params != want_params || ret != want_ret {
                 return None;
+            }
+            if let Some(velt_vir::simd::SimdCall::Inst(op)) =
+                velt_vir::simd::SimdCall::of_symbol(symbol)
+            {
+                self.keep_after_check(op, &mut values[0]);
             }
             for d in definitions {
                 self.intrinsics.need(d);
@@ -447,6 +458,33 @@ impl Emitter<'_> {
             return Some(name);
         }
         None
+    }
+
+    /// LLVM may speculate a pure intrinsic, even moving a constant SHA instruction out of
+    /// a loop before the CPU check (#7936). Make its first operand depend on reaching this
+    /// block: empty side-effecting asm returns the very register it takes. No instruction,
+    /// memory clobber or extra call. A barrier without the data dependency would not do.
+    ///
+    /// Where the build or the function guarantees the feature, leave the instruction alone.
+    /// velt/arch operations already require such a function (verified in VIR), and calls
+    /// into one from another target stay calls (enters_gated).
+    fn keep_after_check(&mut self, op: velt_vir::simd::ExtOp, first: &mut String) {
+        let ext = op.ext();
+        if !crate::simd::has_ext(self.simd, ext)
+            || self.function.target.covers(ext)
+            || self.baseline_has(ext)
+        {
+            return;
+        }
+        let (ty, reg) = match (self.simd, op) {
+            (crate::simd::Arch::Sse2, _) => ("<16 x i8>", "x"),
+            (_, velt_vir::simd::ExtOp::Sha1H) => ("i32", "r"),
+            _ => ("<16 x i8>", "w"),
+        };
+        let value = self.inst(format_args!(
+            "call {ty} asm sideeffect \"\", \"={reg},0\"({first}) nounwind"
+        ));
+        *first = format!("{ty} {value}");
     }
 
     /// What to call for math operation `op` instead of its runtime function: an LLVM
