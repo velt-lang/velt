@@ -16,7 +16,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any::TAG_ARRAY_BIT;
+use super::any::{TAG_ARRAY_BIT, TAG_BUFFER_BIT};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
@@ -28,6 +28,7 @@ impl Cx<'_> {
             return 0;
         }
         match self.kind(ty) {
+            TyKind::Array(_) if self.types.is_byte_array(ty) => TAG_ARRAY_BIT | TAG_BUFFER_BIT,
             TyKind::Array(_) => TAG_ARRAY_BIT,
             _ => self.symbol_field_bits(ty),
         }
@@ -44,6 +45,21 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
+    /// The tag comes from the program's table. Asking for the byte array's table here
+    /// would itself pull Buffer methods into programs that never hold a Buffer.
+    pub(super) fn any_is_buffer(&mut self, a: &hir::Expr) -> Operand {
+        let t = self.sub(a.ty);
+        let v = self.expr(a);
+        if self.dead() {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        let (_, desc) = self.any_parts(v, t);
+        let word = self.any_tag_word(desc);
+        let bit = cint(TAG_BUFFER_BIT as i128, Ty::U64);
+        let has = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, word, bit));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, has, cint(0, Ty::U64)))
+    }
+
     /// [`any_to`](Self::any_to) of `a` = `AnyGet(x, "length")` to the float type `ty` (module
     /// docs), or `None` when `a` is not such a read.
     pub(super) fn any_length_read(&mut self, a: &hir::Expr, ty: TyId) -> Option<Operand> {
