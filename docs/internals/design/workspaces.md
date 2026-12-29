@@ -93,6 +93,9 @@ is an error. It is not a semver requirement, so it cannot be mistaken for one. A
 with a version or a `path` is an error with the fix `core: "workspace"`: there is one way to say
 it. A member keeps its own requirements for anything else; they join the one resolution. Members
 that depend on each other in a cycle are an error, since they are built in dependency order.
+`devDependencies` take `"workspace"` the same way. A cycle through one is allowed (`core`'s tests
+use `testkit`, which is built on `core`), so they have no part in the order; `--affected` follows
+them, as a change to `testkit` can break `core`'s tests.
 `"workspace"` in a package that no workspace lists is an error that says so.
 
 ### One resolution, one lock
@@ -140,6 +143,39 @@ One process per member, rather than one process for all, keeps every command's o
 working directory its own; the processes already share what matters, the build cache and the
 build stamps on disk.
 
+### Publishing members
+
+`velt publish --workspace` and `velt publish -p <glob>` publish members in dependency order
+(`packages/velt-cli/src/package/publish_members.velt`), to the workspace's registry. In a member's
+directory `velt publish` publishes that member; at the root, outside every member, it asks which.
+
+What goes out is a package that builds on its own (`publishedMember` in
+`packages/vpm/src/registry/published_manifest.velt`). In its `package.velt`, whose other text stays:
+
+| In the member | Published |
+|---|---|
+| `core: "workspace"`, a member | `core: "0.4.0"`, that member's version, which accepts compatible ones |
+| `json: "workspace"`, the workspace's | the `version` the workspace requires; none is an error |
+| no `velt`, `registry`, `registries` | the workspace's |
+| `devDependencies` | left out |
+
+- Every member is checked before the first one goes out, since a published version stays: its
+  dependencies all have a version, its exports import no dev dependency, and each member it is built
+  from, also through another, goes before it or is in the registry in that version with the sources and
+  settings it has here. One that changed without a new `version` is an error that names both: what was
+  tried here would not be what is installed. So is a `private: true` one, as nobody could install it.
+- `private: true` members are left out, with a note.
+- A version the registry has already is skipped with a note, and so the command can be run again after a
+  failure: it stops at the first member that fails, says which are published and which are left, and
+  goes on there the next time. A package whose libraries didn't all arrive gets the missing ones. When a
+  skipped member has changed since it was published, the note says so. A change is one of `src/`,
+  `native/` or what the manifest says of the build (`isAsPublished`), not of a license or a description,
+  of what the workspace writes in, or of a neighbour's version.
+- A member's prebuilt libraries (`native.targets`) are built for every target as for a single package,
+  and those of `native.prebuilt` are read from the member's release, which several machines can fill
+  (its `url` has the version in it). `--native-artifacts` and `--native-only` are for one member:
+  `velt publish -p <member> --native-artifacts <dir>`.
+
 ### Kept test results
 
 A test file's program that did not change since its tests passed, and that reaches nothing
@@ -169,6 +205,20 @@ discovery, the `"workspace"` and cycle checks in `check.rs`); the file is read b
 `vpm::manifest::read::read_workspace`. `Workspace::effective_manifest` gives each member's
 manifest as resolution and builds use it, with `"workspace"` replaced and the workspace's `velt`
 and `registry` filled in. `installWorkspace` (`packages/vpm`) installs every member into the one lock.
+
+A member can also be a path dependency of a package outside its workspace (`ui: { path: "../lib/ui" }`,
+in an app beside the workspace or in another one). Its `"workspace"` entries are then what its own
+`velt.workspace.velt` says; the lock, `registry`, `velt` and `allowNative` are the app's. That file is
+read only when the member's manifest has a `"workspace"`, so a member that needs none doesn't depend on
+its neighbours being in order. `MemberManifests` (`packages/vpm`) and `manifest_of`
+(`crates/vpm/src/local.rs`) are the two readers of this rule, and
+`packages/velt-cli/tests/readers/packages.test.velt` asks both the same questions.
+
+A git dependency (`ui: { git: "…", path: "packages/ui" }`) that is a member of a workspace in its
+repository finds the same through the workspace's file at its commit. Its neighbours are git packages of
+that commit (`rev`), each with an entry of its own in the lock. A package that has a `"workspace"` comes
+from a checkout of the whole commit, and so do the packages it names, so there is one checkout for all of
+them; a member without one is still checked out alone. A workspace file outside the checkout is never read.
 
 The workspace adds no cache of its own; it feeds the two that exist:
 
@@ -207,13 +257,6 @@ packages/core/velt.lock.json: a member of a workspace has no lockfile of its own
 
 ## Not yet implemented
 
-- **Publishing members.** `velt publish -p <glob>` / `--workspace` publishes members in
-  dependency order. The archive's `package.velt` gets `"workspace"` replaced by a requirement:
-  the member's version (`"0.4.0"`, which accepts compatible versions) or the workspace's
-  requirement, and the workspace's `velt` and `registry` written in, so the published package
-  builds on its own. A member whose version is already published is skipped with a note, so
-  `velt publish --workspace` can be rerun after a partial failure. Publishing a package with a
-  `"workspace"` dependency is an error until then.
 - **Adding dependencies to members.** `velt add -p <member>` adds to a member's manifest, and
   `velt add --workspace` to the workspace's `dependencies`.
 - **Editor support for the workspace file.** The language server treats `velt.workspace.velt`

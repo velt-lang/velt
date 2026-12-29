@@ -77,6 +77,62 @@ fn the_values_come_out_in_the_slots_order() {
     assert_eq!(there(&all), 0);
 }
 
+/// What a program keeps of a table: the values there are, and where each slot's is.
+#[test]
+fn the_values_of_their_own_come_out_without_the_common_one() {
+    const NONE: u32 = u32::MAX;
+    let all = Rc::new(());
+    let n = 3 * per_chunk::<Counted>();
+    let mut s = filled(&all, n);
+    for i in (0..n).filter(|i| i % 3 == 2) {
+        // SAFETY: an owned value is valid for the slots' type.
+        unsafe { s.set(i, (all.clone(), i)) };
+    }
+    // Written in place: each of its own once, with its number, and never the common one.
+    let mut seen = vec![];
+    for (i, x) in s.own_mut() {
+        assert_eq!(x.1, i);
+        x.1 += 1;
+        seen.push(i);
+    }
+    let own: Vec<usize> = (0..n).filter(|i| i % 3 != 1).collect();
+    assert_eq!(seen, own);
+    assert_eq!(s.get(1).unwrap().1, usize::MAX);
+    assert_eq!(there(&all), own.len() + 1);
+    let (values, at) = s.into_own(NONE);
+    // The common one is gone, no other.
+    assert_eq!(there(&all), own.len());
+    assert!(values.iter().map(|x| x.1).eq(own.iter().map(|i| i + 1)));
+    let at = at.unwrap();
+    assert_eq!(at.len(), n);
+    let read = |i: usize| (at[i] != NONE).then(|| values[at[i] as usize].1);
+    assert!((0..n).all(|i| read(i) == (i % 3 != 1).then_some(i + 1)));
+    drop(values);
+    assert_eq!(there(&all), 0);
+    // A table built in memory has no common value: every slot is one of its own.
+    let mut t = Slots::empty(0);
+    (0..5).for_each(|i| t.push((all.clone(), i)));
+    t.own_mut().for_each(|(i, x)| x.1 += i);
+    let (values, at) = t.into_own(NONE);
+    assert!(at.is_none() && values.iter().map(|x| x.1).eq([0, 2, 4, 6, 8]));
+    drop(values);
+    assert_eq!(there(&all), 0);
+}
+
+#[test]
+fn a_table_with_an_empty_slot_loses_nothing_when_it_is_taken() {
+    let all = Rc::new(());
+    let s = filled(&all, 9);
+    let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.into_own(0)));
+    assert!(taken.is_err());
+    assert_eq!(there(&all), 0, "each value is dropped once");
+    let mut s = filled(&all, 9);
+    let write = || s.own_mut().for_each(|(_, x)| x.1 = 0);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err());
+    drop(s);
+    assert_eq!(there(&all), 0);
+}
+
 /// A table's decoder fills slots while what it gave out before is still read.
 #[test]
 fn a_value_stays_where_it_is_while_others_are_filled() {

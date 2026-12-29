@@ -1,0 +1,50 @@
+// Reading the TLS end frees a place while the server is still waiting for the peer's end.
+import { connectTls, TcpStream } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "../_tls";
+import { bytes, Client } from "./_h2";
+
+async function open(port: number): Promise<Client> {
+  const stream = await connectTls(`127.0.0.1:${port}`, {
+    ca: TEST_CA,
+    serverName: "localhost",
+    alpn: ["h2"],
+  });
+  const c = new Client(stream);
+  expect(await stream.alpnProtocol()).toBe("h2");
+  await stream.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+  c.w.settings([]);
+  await c.flush();
+  return c;
+}
+
+describe("HTTP/2 over TLS with a connection limit", () => {
+  it("admits another client as soon as the first has read the end", async () => {
+    const server = await serveHttp(
+      { port: 0, tls: { cert: TEST_CERT, key: TEST_KEY }, maxConnections: 1 },
+      async (req: HttpRequest, res: HttpResponse) => {
+        res.send("ok");
+      },
+    );
+    const clients: Client[] = [];
+    try {
+      for (let i = 0; i < 3; i++) {
+        const c = await open(server.port);
+        clients.push(c);
+        // A short PING ends this connection with GOAWAY. Keep every client's side open.
+        c.frame(6, 0, 0, bytes("123"));
+        await c.flush();
+        expect(await c.until((f) => false)).toBe("GOAWAY 0 FRAME_SIZE_ERROR\nEOF");
+      }
+      // Every serving task has returned. Only the last socket can still be waiting.
+      await server.shutdown();
+      expect(TcpStream.lingering().length).toBe(1);
+    } finally {
+      for (const c of clients) {
+        c.close();
+      }
+      server.close();
+    }
+  });
+});

@@ -53,6 +53,7 @@ pub(super) fn parse_build(
             }
             "--target" => b.target = Some(take_value(inline.as_deref(), &mut it, flag)?),
             "--static" if cmd != "dev" => static_link = true,
+            "--threads" if cmd != "dev" => b.threads = true,
             "--host" if cmd == "build" => {
                 b.host = Some(take_value(inline.as_deref(), &mut it, flag)?)
             }
@@ -288,6 +289,16 @@ mod tests {
         let err = p(&["build", "--cpu", "a.velt"]).unwrap_err();
         assert!(err.contains("not the file `a.velt`"), "{err}");
         assert!(p(&["run", "--cpu=src/main.velt"]).is_err());
+        let b = build(&[
+            "build",
+            "a.velt",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--threads",
+        ]);
+        assert!(b.threads && !build(&["build", "a.velt"]).threads);
+        assert!(p(&["run", "--threads", "a.velt"]).is_ok());
+        assert!(p(&["dev", "--threads", "a.velt"]).is_err());
         let b = build(&["build", "a.velt", "--timings"]);
         assert!(b.timings && b.verbose, "--timings implies -v");
         match p(&["run", "--target", "wasm32-wasip1", "a.velt"]).unwrap() {

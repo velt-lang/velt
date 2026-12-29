@@ -177,7 +177,7 @@ impl FnLower<'_, '_> {
     /// Is `t` an array, one or-null, or a union with such a member, of elements that
     /// [`Self::part_unkept`] may stop? `seen`: the arrays on the way, one of which may hold itself
     /// (`type Tree = string | Tree[]`).
-    fn items_unkept(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
+    pub(super) fn items_unkept(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         self.part_members(t).into_iter().any(|m| {
             let TyKind::Array(e) = self.cx.kind(m) else {
                 return false;

@@ -137,3 +137,24 @@ describe("a changed member", () => {
     expect(memberOf(ws, "README.md")?.name ?? "-").toBe("-");
   });
 });
+
+describe("a member's dev dependencies", () => {
+  it("count for --affected, and not for the order", () => {
+    const root = temp();
+    put(root, "velt.workspace.velt", `export const workspace: Workspace = { members: ["*"] };\n`);
+    // `core`'s tests use `kit`, which is built on `core`.
+    for (const [name, fields] of [
+      ["core", `devDependencies: { kit: "workspace" }`],
+      ["kit", `dependencies: { core: "workspace" }`],
+    ]) {
+      put(
+        root,
+        `${name}/package.velt`,
+        `export const pkg: Package = { name: "${name}", version: "0.1.0", ${fields} };\n`,
+      );
+    }
+    const ws = Workspace.load(root);
+    expect(selected(ws, [])).toEqual(["core", "kit"]);
+    expect(usersOf(ws, "kit")).toEqual(["core", "kit"]);
+  });
+});

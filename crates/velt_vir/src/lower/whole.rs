@@ -339,13 +339,18 @@ impl<'h> Whole<'h> {
     }
 
     /// Every definition, by id.
-    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h [Def] {
+    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h velt_sema::hir::Defs {
         &self.0.defs
     }
 
     /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
     pub(super) fn is_object_entry(self, d: DefId) -> bool {
         velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Is class `d` in the program by its head alone (`velt_sema::hir::Defs::is_head`)?
+    pub(super) fn is_head(self, d: DefId) -> bool {
+        self.0.defs.is_head(d)
     }
 
     /// Does the program call functions of std's prebuilt object (`Program::entries`)?
@@ -532,6 +537,10 @@ impl<'h> Views<'h> {
         ListOf("view_tested", &self.0.tested)
     }
 
+    pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, (String, u32))> {
+        ListOf("view_walked", &self.0.walked)
+    }
+
     pub(super) fn strings(self) -> ListOf<'h, Span> {
         ListOf("view_strings", &self.0.strings)
     }
@@ -553,6 +562,7 @@ impl<'h> Views<'h> {
             "view_strings" => self.strings().ask(of),
             // (What it has is an answer of its own: any_set_tested.rs.)
             "view_tested" => <()>::unsay(of).map(|()| self.0.tested.is_empty().say()),
+            "view_walked" => self.walked().ask(of),
             "views_anywhere" => <()>::unsay(of).map(|()| self.0.anywhere.say()),
             _ => None,
         }

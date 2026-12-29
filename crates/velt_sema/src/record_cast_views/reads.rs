@@ -146,7 +146,7 @@ impl Casts<'_, '_> {
 
     /// May a value of type `t` be a record, or anything?
     fn may_be_record(&self, t: TyId) -> bool {
-        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let t = self.cx.present(t);
         self.cx.view_record(t).is_some()
             || self.cx.dynamic(t).is_some()
             || matches!(self.cx.ty.kind(t), TyKind::Param(_))

@@ -8,6 +8,11 @@
 //! checked: the next round assumes them (`crate::rounds`, `Assumed::deleted`). A `delete` from
 //! another object's type doesn't count, as an array of objects whose fields may be absent is no `R[]`
 //! as it is, and each read of one through a cast converts it.
+//!
+//! **Other values.** The same for a write through a type that such a literal is converted to, of a
+//! value its property can't hold: `v.u = "x"` of a `v: { u: number | string }` that is an `any` made as
+//! `{ u: 1 }`. The object is one in JavaScript, which holds both, so where it is seen again the property
+//! holds anything from the next round on (`view_refusal/tested.rs`).
 
 use rustc_hash::FxHashSet;
 
@@ -31,17 +36,13 @@ impl FnCx<'_, '_> {
     }
 
     /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
-    /// deleted (module docs)? Not one that holds anything or a function,
-    /// which can't be deleted yet.
+    /// deleted (module docs)? Not a function, which can't be deleted yet.
     fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
         let ty = &self.cx.ty;
         ty.opt_payload(t).is_none()
-            && !matches!(
-                ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..)
-            )
+            && !matches!(ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+            && (self.cx.dynamic(t).is_some() || !matches!(ty.kind(t), TyKind::Dyn(..)))
             && !ty.is_bottom(t)
-            && self.cx.dynamic(t).is_none()
             && self.deletes_member(&name.name)
     }
 
@@ -53,13 +54,27 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         dynamic: bool,
     ) -> (hir::Expr, ShapeField) {
+        let h = match self
+            .any_ty()
+            .filter(|_| dynamic && self.widens_member(&name.name))
+        {
+            Some(any) => self.coerce(h, any),
+            None => h,
+        };
         let mut field = ShapeField::plain(&name.name, h.ty);
         field.optional = dynamic && self.may_be_deleted(name, h.ty);
-        if !field.optional {
+        // (An absent one that holds anything reads as `undefined` by itself.)
+        if !field.optional || self.cx.dynamic(h.ty).is_some() {
             return (h, field);
         }
         let maybe = self.cx.ty.option_of(h.ty, hir::Nothing::Undefined);
         (self.coerce(h, maybe), field)
+    }
+
+    /// Does a property `name` of an object literal held as an `any` hold anything (module docs)?
+    pub(crate) fn widens_member(&self, name: &str) -> bool {
+        let names = &self.cx.object_impls.views.widened;
+        !names.is_empty() && !self.cx.scopes[self.module].is_std && names.iter().any(|n| n == name)
     }
 
     /// May a property `name` of an object literal held as an `any` be deleted (module docs)?
@@ -76,7 +91,9 @@ impl Ctx<'_> {
         let deleted = std::mem::take(&mut self.object_impls.views.deleted);
         let mut new: Vec<String> = vec![];
         for (t, name) in deleted {
-            if !assumed.deleted.contains(&name)
+            // (No name: a key known only at run time.)
+            if !name.is_empty()
+                && !assumed.deleted.contains(&name)
                 && !new.contains(&name)
                 && t.is_none_or(|t| self.converted_to(t))
             {
@@ -86,20 +103,28 @@ impl Ctx<'_> {
         if new.is_empty() {
             return false;
         }
-        let mut written = Properties::default();
-        for m in self.modules.iter().filter(|m| !m.is_std) {
-            visit::walk_module(&m.ast, &mut written);
-        }
-        new.retain(|n| written.0.contains(n.as_str()));
+        self.keep_literal_names(&mut new);
         assumed.deleted.extend(new.iter().cloned());
         assumed.deleted.sort();
         !new.is_empty()
     }
 
+    /// Leaves those of `names` that a property of one of the program's object literals has.
+    pub(crate) fn keep_literal_names(&self, names: &mut Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        let mut written = Properties::default();
+        for m in self.modules.iter().filter(|m| !m.is_std) {
+            visit::walk_module(&m.ast, &mut written);
+        }
+        names.retain(|n| written.0.contains(n.as_str()));
+    }
+
     /// Is a dynamic value converted to object type `t`, or to a type that holds one (`delete p.in.a` of
     /// `p = raw as P`)?
     fn converted_to(&mut self, t: TyId) -> bool {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let t = self.present(t);
         let views = &self.object_impls.views;
         let mut to: Vec<TyId> = views.targets.clone();
         to.extend(&views.members);
