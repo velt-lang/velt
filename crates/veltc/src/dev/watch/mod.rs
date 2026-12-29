@@ -278,8 +278,10 @@ impl Watcher {
         }
         self.dirs.retain(|d, _| wanted.contains(d));
         let dirs: Vec<Option<PathBuf>> = self.dirs.keys().map(|d| canonical(d)).collect();
-        let same = (self.resolved.as_ref())
-            .is_some_and(|r| r.dirs == dirs && r.files.iter().eq(self.files.keys()));
+        // (A link may lead elsewhere by a directory on its way, which nothing here is told of.)
+        let same = self.links.is_empty()
+            && (self.resolved.as_ref())
+                .is_some_and(|r| r.dirs == dirs && r.files.iter().eq(self.files.keys()));
         if !same {
             self.aliases = self
                 .files
@@ -332,6 +334,9 @@ impl Watcher {
     /// known, once: a change already seen is not another for the notifications after it.
     fn look(&mut self, path: &Path, old: Option<Stamp>, named: bool) -> bool {
         let new = stamp(path);
+        if (named || new != old) && links::is_link(path) {
+            self.resolved = None;
+        }
         if new == old {
             let ask = named && new.is_some() && self.contents.contains_key(path);
             if !ask || self.changed.contains(path) || self.as_read(path, new) {
@@ -341,10 +346,6 @@ impl Watcher {
             return true;
         }
         self.files.insert(path.to_path_buf(), new);
-        // It may lead to another file now, or be a link where it was none.
-        if new.is_none() || links::is_link(path) || self.links.has(path) {
-            self.resolved = None;
-        }
         if self.as_read(path, new) {
             self.changed.remove(path);
             return false;
