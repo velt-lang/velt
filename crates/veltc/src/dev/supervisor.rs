@@ -16,7 +16,8 @@
 //!   processes.
 //!
 //! Interrupted (Ctrl-C, SIGTERM, SIGHUP; console events on Windows), the supervisor stops the
-//! program the way a reload does, waits for it and exits with 128 + the signal (130 on Windows).
+//! program the way a reload does, waits for it and exits with 128 + the signal (130 on Windows). In JIT mode
+//! that is at once, also while a version is built; in `--exe` mode once the build under way is done.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,10 +29,11 @@ use crate::cli::{DevArgs, DevMode, Emit};
 use crate::commands::{build_options, failure_code, report};
 use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 
-use crate::dev::handover::reload::{request_reload, Reloaded};
+use crate::dev::handover::reload::Reloaded;
 use crate::dev::handover::{ReadFile, Stream};
 
 use super::ahead::Word;
+use super::asks::ask;
 use super::child::{Launch, Running};
 use super::handed::{self, HANDED_ENV, HANDS_ENV, TAKES_ENV};
 use super::handover::TELLS_WHO;
@@ -52,7 +54,7 @@ pub struct Supervisor {
     watcher: Watcher,
     running: Option<Running>,
     /// JIT mode: the running host's reload channel.
-    channel: Option<Stream>,
+    channel: Option<Arc<Stream>>,
     /// Environment every program version gets (the dev channel).
     env: Vec<(OsString, OsString)>,
     /// `--exe` mode: the version executables (set up by the first build).
@@ -281,11 +283,15 @@ impl Supervisor {
         };
         let reply = match &self.channel {
             Some(channel) => {
-                let changed = self.watcher.changed();
-                let mut program = None;
-                let reply = request_reload(channel, &changed, ahead, &mut program);
-                self.handed = program.filter(|_| !manifest_changed).map(handed::kept);
-                reply
+                let answer = match ask(channel, self.watcher.changed(), ahead) {
+                    Ok(answer) => answer,
+                    Err(code) => {
+                        self.discard(spare);
+                        self.exit(code)
+                    }
+                };
+                self.handed = (answer.program.filter(|_| !manifest_changed)).map(handed::kept);
+                answer.reply
             }
             None => return self.rebuild_jit(spare),
         };
@@ -429,7 +435,7 @@ impl Supervisor {
                     let _ = crate::dev::handover::reply_go(&built.stream);
                     self.running = Some(candidate);
                     self.started = Some(Instant::now());
-                    self.channel = Some(built.stream);
+                    self.channel = Some(Arc::new(built.stream));
                     return Outcome::Replaced(built.files);
                 }
                 // A quiet host printed nothing: build again where the diagnostics show (the
