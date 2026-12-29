@@ -500,6 +500,10 @@ fn assemble(
     let imported: Vec<bool> = (program.funcs.iter())
         .map(|f| f.linkage == vir::Linkage::Import)
         .collect();
+    let min_sites = std::env::var("TRIAL_MIN_SITES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(REPEATED_SITES);
     // A library unit imports no body of the root module's (`own_code`): an edit of the program
     // would change the library unit's module too.
     let own = own_code(program).unwrap_or_default();
@@ -530,7 +534,7 @@ fn assemble(
             for (&callee, &sites) in &refs[f].calls {
                 let limit = if split.get(callee).copied().flatten() == Some(u) {
                     SPLIT_IMPORT_WEIGHT
-                } else if sites >= REPEATED_SITES {
+                } else if sites >= min_sites {
                     REPEATED_IMPORT_WEIGHT
                 } else {
                     IMPORT_WEIGHT
