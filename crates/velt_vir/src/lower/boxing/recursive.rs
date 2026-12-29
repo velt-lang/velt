@@ -10,12 +10,9 @@ use crate::lower::whole::Whole;
 /// through fields stored inline: nested object types, nullable values, tuples and union
 /// payloads, not arrays, classes or other pointers.
 pub(super) fn recursive_objects(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.all_defs(o).len() as u32)
-        .map(DefId)
-        .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
-        .collect();
+    let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.kind == AdtKind::Anon);
+    let objects = hir.each_def(o).filter(|(_, d)| is(d)).map(|(d, _)| d);
     objects
-        .into_iter()
         .filter(|&d| {
             let mut seen = FxHashSet::default();
             fields_of(hir, d)

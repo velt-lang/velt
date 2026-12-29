@@ -49,9 +49,9 @@ impl Cx<'_> {
 
     /// The prelude's `Proxy` class, where the program has loaded it.
     pub(super) fn find_proxy_class(&self) -> Option<DefId> {
-        (0..self.hir.all_defs(super::record::between()).len() as u32)
-            .map(DefId)
-            .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY))
+        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_PROXY);
+        let mut all = self.hir.each_def(super::record::between());
+        all.find(|(_, d)| is(d)).map(|(d, _)| d)
     }
 
     /// The proxiable types implied by this pass's facts (rules 1 to 3 of #823's design), and

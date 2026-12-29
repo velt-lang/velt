@@ -426,9 +426,8 @@ impl super::Cx<'_> {
     fn find_prelude_error(&mut self, o: Overview<'_>) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.all_defs(o).len() as u32)
-                .map(hir::DefId)
-                .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
+            let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_ERROR);
+            hir.each_def(o).find(|(_, d)| is(d)).map(|(d, _)| d)
         })
     }
 }

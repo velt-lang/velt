@@ -343,6 +343,12 @@ impl<'h> Whole<'h> {
         &self.0.defs
     }
 
+    /// [`Self::all_defs`] with their ids: for a walk over all of them, which asks about none.
+    pub(super) fn each_def(self, o: Overview<'_>) -> impl Iterator<Item = (DefId, &'h Def)> {
+        let ids = (0..).map(DefId);
+        ids.zip(self.all_defs(o))
+    }
+
     /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
     pub(super) fn is_object_entry(self, d: DefId) -> bool {
         velt_sema::entries::is_entry(self.0, d)

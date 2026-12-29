@@ -187,9 +187,8 @@ pub(super) fn keeping_roots(hir: Whole<'_>, o: Overview<'_>) -> rustc_hash::FxHa
         classes: None,
         slots: rustc_hash::FxHashMap::default(),
     };
-    for i in 0..hir.all_defs(o).len() {
-        let d = DefId(i as u32);
-        let hir::Def::Adt(a) = hir.def(d) else {
+    for (d, def) in hir.each_def(o) {
+        let hir::Def::Adt(a) = def else {
             continue;
         };
         let Some(m) = a.dispose.filter(|_| a.kind == AdtKind::Class) else {

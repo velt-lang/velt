@@ -122,8 +122,18 @@ thread_local! {
     static RECORDER: RefCell<Recorder> = RefCell::default();
 }
 
+/// Has a lowering of this process been recorded? Every question looks here first, and nearly every
+/// compiler never records: a thread's own cells are read behind it.
+static EVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[inline(always)]
+fn ever() -> bool {
+    RECORDS && EVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Note what is asked from now on; `fields` are the places of the counted types' fields.
 pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
+    EVER.store(true, std::sync::atomic::Ordering::Relaxed);
     RECORDING.set(true);
     ON.set(true);
     RECORDER.with_borrow_mut(|r| {
@@ -155,7 +165,7 @@ pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
 /// Whether this lowering is recorded.
 #[inline(always)]
 pub(super) fn recording() -> bool {
-    RECORDS && RECORDING.get()
+    ever() && RECORDING.get()
 }
 
 pub(super) fn enter() {
@@ -222,7 +232,7 @@ impl Drop for Apart {
 /// Whether questions are noted now.
 #[inline(always)]
 pub(super) fn on() -> bool {
-    RECORDS && ON.get()
+    ever() && ON.get()
 }
 
 fn note(f: impl FnOnce(&mut Asked)) {
@@ -412,12 +422,12 @@ pub(super) fn stored_def(d: DefId, stored: bool) -> Said {
 pub(super) struct Pause(bool);
 
 pub(super) fn pause() -> Pause {
-    Pause(RECORDS && ON.replace(false))
+    Pause(ever() && ON.replace(false))
 }
 
 impl Drop for Pause {
     fn drop(&mut self) {
-        if RECORDS {
+        if ever() {
             ON.set(self.0);
         }
     }
