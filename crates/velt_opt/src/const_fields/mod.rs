@@ -37,19 +37,19 @@ pub(crate) fn run(program: &mut Program, specs: &mut Specializations, away: &mut
         if facts.is_empty() {
             continue;
         }
-        let taken_out = match whole {
-            Cow::Owned(whole) => Some(whole),
+        let packed = match whole {
+            Cow::Owned(whole) => Some(std::mem::replace(&mut program.funcs[fi], whole)),
             Cow::Borrowed(_) => None,
         };
-        let was_away = taken_out.is_some();
-        if let Some(whole) = taken_out {
-            program.funcs[fi] = whole;
+        let mut changes = fields::rewrite(&mut program.funcs[fi], &facts);
+        changes |= specs.redirect_calls(program, &ro, FuncId(fi as u32), &facts);
+        match packed {
+            Some(_) if changes => away.put(program, FuncId(fi as u32)),
+            // As it was: no need to write it again.
+            Some(packed) => program.funcs[fi] = packed,
+            None => {}
         }
-        changed |= fields::rewrite(&mut program.funcs[fi], &facts);
-        changed |= specs.redirect_calls(program, &ro, FuncId(fi as u32), &facts);
-        if was_away {
-            away.put(program, FuncId(fi as u32));
-        }
+        changed |= changes;
     }
     away.finish(program);
     changed

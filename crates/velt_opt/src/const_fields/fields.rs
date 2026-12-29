@@ -107,11 +107,12 @@ struct Observed<'a> {
 }
 
 impl Observed<'_> {
-    /// Whether fields may be known: every write is of a whole value or of a named field, and
-    /// every whole value is an aggregate rvalue or a copy.
+    /// Whether fields may be known: every write is of a whole value or of a named field, every
+    /// whole value is an aggregate rvalue or a copy, and its address is only taken into locals.
     fn may_know(&self) -> bool {
         !self.defs.is_empty()
             && !self.dirty.contains(&None)
+            && !self.pointers.contains(&None)
             && !self.defs.iter().any(|d| matches!(d, Def::Unknown))
     }
 
