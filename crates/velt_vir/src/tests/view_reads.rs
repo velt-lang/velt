@@ -54,23 +54,23 @@ fn a_view_that_may_be_a_proxys_throws() {
 }
 
 /// A view's helper can't hand an error on: it stands in where its hook throws nothing for the element's
-/// type, however many errors all functions share and whatever a proxy of another type throws.
+/// type, however many errors all functions share and whatever a proxy that is no list throws.
 #[test]
 fn the_helper_of_a_view_goes_by_its_element() {
-    let helpers = |src: &str, name: &str| {
-        let v = lower_src(src);
-        let end = format!("_V{}{name}", name.len());
-        let f = v.funcs.iter().find(|f| f.symbol.ends_with(&end));
-        let f = f.unwrap_or_else(|| panic!("no `{name}`"));
+    let nums = |proxy: &str| {
+        let v = lower_src(&SRC.replace("PROXY", proxy));
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with("_V4nums"));
         let of = |c: &&String| c.starts_with("_Gview");
-        super::frozen_uncaught::calls(&v, f)
+        super::frozen_uncaught::calls(&v, f.expect("no `nums`"))
             .iter()
             .filter(of)
             .count()
     };
-    let (without, with) = (SRC.replace("PROXY", ""), SRC.replace("PROXY", PROXY));
-    assert!(helpers(&without, "nums") > 0);
-    assert_eq!(helpers(&with, "nums"), helpers(&without, "nums"));
-    assert!(helpers(&without, "texts") > 0);
-    assert_eq!(helpers(&with, "texts"), 0);
+    let object = "const o: any = new Proxy({ a: 1 }, { get(o: any, k: any): any { throw new RangeError(\"trap\"); } });
+try { console.log(o.a); } catch (e) { console.log((e as Error).message); }
+";
+    assert!(nums("") > 0);
+    assert_eq!(nums(object), nums(""));
+    // (One of a list may be behind a list of numbers too.)
+    assert_eq!(nums(PROXY), 0);
 }
