@@ -1,0 +1,12 @@
+// velt/lang/hooks (internal): `#stack-bounds` in a WebAssembly program of several threads: the glue
+// gave each thread its stack.
+
+declare host("velt:threads") function stack(): u32;
+
+/** Whether this platform says where a thread's stack ends. */
+export const STACK_BOUNDS: bool = true;
+
+/** The lowest address of this thread's stack; 0: not known. */
+export function stackLowest(): usize {
+  return stack() as usize;
+}
