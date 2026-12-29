@@ -54,7 +54,7 @@ fn written_in(packages: &[GraphPackage], name: &str) -> &'static str {
         let root = &packages.first()?.root;
         let workspace = vpm::workspace::Workspace::find(root).ok()??;
         let member = workspace.member_at(root)?;
-        let dependency = member.manifest.dependencies.get(name)?;
+        let (_, dependency) = (member.manifest.own_dependencies()).find(|(n, _)| *n == name)?;
         Some(dependency.is_workspace())
     };
     match of_workspace() {

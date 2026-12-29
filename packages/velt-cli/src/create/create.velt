@@ -10,7 +10,15 @@ import { toolchainInfo } from "../toolchain/compiler";
 import { checkName as nameProblem, lastSegment, Version } from "registry-core";
 import { existsSync } from "velt/fs";
 import { basename, join } from "velt/path";
-import { absolute, below, findPackageRoot, isDirectory, pinFor, VpmError } from "vpm";
+import {
+  absolute,
+  below,
+  findPackageRoot,
+  isDirectory,
+  pinFor,
+  VpmError,
+  workspaceListing,
+} from "vpm";
 import { ScaffoldFile, writeFiles, Written } from "./scaffold";
 
 /** `velt new <name>`. */
@@ -100,7 +108,7 @@ export function createPackage(args: NewArgs, cwd: string): void throws VpmError 
       `\`${root}\` already exists (to turn an existing directory into a package, run \`velt init\` inside it)`,
     );
   }
-  writeFiles(root, filesFor(template, name), false);
+  writeFiles(root, filesFor(template, name, root), false);
   status("Created", `${kindOf(template)} package \`${name}\` (${template.name} template)`);
   next([`cd ${dir}`, ...template.next]);
 }
@@ -120,7 +128,7 @@ export function initPackage(args: InitArgs, cwd: string): void throws VpmError {
       `\`${cwd}\` is already inside package \`${around}\` (pass \`--force\` to create a nested package anyway)`,
     );
   }
-  const written = writeFiles(cwd, filesFor(template, name), force);
+  const written = writeFiles(cwd, filesFor(template, name, cwd), force);
   status(
     "Initialized",
     `${kindOf(template)} package \`${name}\` (${template.name} template) in ${cwd}`,
@@ -145,8 +153,13 @@ function addEditor(dir: string | null, cwd: string): void throws VpmError {
   sayKept(written);
 }
 
-function filesFor(template: Template, name: string): ScaffoldFile[] throws VpmError {
+/** The files of the package `name` in `root`. */
+function filesFor(template: Template, name: string, root: string): ScaffoldFile[] throws VpmError {
   const info = toolchainInfo();
+  // A member's `velt` is its workspace's.
+  if (workspaceListing(root) != null) {
+    return templateFiles(template, name, null, info.releaseTag);
+  }
   let pin = "";
   try {
     pin = pinFor(Version.parse(info.version));

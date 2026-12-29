@@ -24,12 +24,13 @@ velt cache std-snapshot --out <dir>                # packaging: a toolchain's li
 velt cache std-unit --out <dir>                    # packaging: a toolchain's lib/std-unit
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
-velt add   <pkg>[@<req>] [--path <dir>]
-velt add   <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
+velt add   [--dev] <pkg>[@<req>] [--path <dir>]   # --dev: to `devDependencies`
+velt add   [--dev] <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
 velt remove <pkg>                      # takes it out of package.velt and installs
 velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
+velt publish --workspace | -p <glob>...   # members of a workspace, dependencies first
 velt manifest [--json]
 velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
