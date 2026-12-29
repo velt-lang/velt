@@ -25,6 +25,8 @@ pub(in crate::ownership::local_async) struct AnyStore {
     /// The nodes of `v` and of `x`.
     pub value: usize,
     pub object: usize,
+    /// The function the store is in.
+    pub at: DefId,
 }
 
 /// An element of a container of dynamic values, read by the program (`xs[0]`, `m.get(k)`), which
@@ -172,6 +174,7 @@ impl Walk<'_, '_> {
                 key,
                 value: n,
                 object: callee,
+                at: self.d,
             });
             self.value(object, To::Node(callee, None));
             // A member of a member (`x.a.key = v`) is part of `x` too.
