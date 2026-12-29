@@ -30,7 +30,7 @@ import { releaseLibraries } from "../native/release";
 import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
-import { withPublishedManifest } from "./published_manifest";
+import { PublishedManifest, publishedManifest, withManifest } from "./published_manifest";
 import { checkRegistryName } from "./registry_name";
 import { INDEX_FILE, packageNames, readIndexFile } from "./registry_dir";
 import { lockRegistry } from "./registry_lock";
@@ -134,7 +134,7 @@ export function publishedRequirements(manifest: Manifest): Map<string, string> t
   for (const [dep, spec] of manifest.dependencies) {
     if (isWorkspace(spec)) {
       throw new VpmError(
-        `cannot publish \`${manifest.name}\`: dependency \`${dep}\` is \`"workspace"\`; publishing members of a workspace is not supported yet`,
+        `cannot publish \`${manifest.name}\`: dependency \`${dep}\` is \`"workspace"\`, but \`${manifest.name}\` is not a member of a workspace (no velt.workspace.velt above it lists it)`,
       );
     }
     const version = requirementOf(spec);
@@ -176,27 +176,47 @@ function checkNameIsFree(root: string, name: string): void throws VpmError {
 async function publishFiles(
   root: string,
   loc: Locations,
-  manifest: Manifest,
+  published: PublishedManifest,
   built: CheckedBundle[],
 ): Promise<IndexEntry> throws VpmError {
   if (loc.remote != null) {
-    return await publishUnlocked(root, loc, manifest, built);
+    return await publishUnlocked(root, loc, published, built);
   }
   const lock = await lockRegistry(loc.registry);
   try {
-    return await publishUnlocked(root, loc, manifest, built);
+    return await publishUnlocked(root, loc, published, built);
   } finally {
     lock.release();
   }
+}
+
+/** The files of the package at `root` as it is published, without the record of a release's libraries. */
+export function ownFiles(
+  root: string,
+  published: PublishedManifest,
+): ArchiveEntry[] throws VpmError {
+  const paths = listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE);
+  return withManifest(readFiles(root, paths), published.text);
+}
+
+/** The version of `manifest` in `loc`'s registry, or null when it isn't published. */
+export async function publishedVersion(
+  loc: Locations,
+  manifest: Manifest,
+): Promise<IndexEntry | null> throws VpmError {
+  const version = parsedVersion(manifest);
+  const index = await readIndex(loc, manifest.name);
+  return index?.versions.find((v: IndexEntry): bool => isVersion(v, version)) ?? null;
 }
 
 /** `publishFiles` with the lock of a directory registry held. */
 async function publishUnlocked(
   root: string,
   loc: Locations,
-  manifest: Manifest,
+  published: PublishedManifest,
   built: CheckedBundle[],
 ): Promise<IndexEntry> throws VpmError {
+  const { manifest } = published;
   const name = manifest.name;
   const version = parsedVersion(manifest);
   const requirements = publishedRequirements(manifest);
@@ -210,10 +230,7 @@ async function publishUnlocked(
     );
   }
   // Read once, so what is hashed is what is published. The checksums are this publish's own.
-  const files = withPublishedManifest(
-    root,
-    readFiles(root, listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE)),
-  );
+  const files = ownFiles(root, published);
   const release = manifest.native?.prebuilt ?? null;
   if (release != null) {
     const libraries = await releaseLibraries(loc, manifest, version, release);
@@ -257,7 +274,8 @@ function isVersion(entry: IndexEntry, version: Version): bool {
   }
 }
 
-function parsedVersion(manifest: Manifest): Version throws VpmError {
+/** The version of `manifest`. */
+export function parsedVersion(manifest: Manifest): Version throws VpmError {
   try {
     return Version.parse(manifest.version);
   } catch (e) {
@@ -340,9 +358,10 @@ export async function publish(
   checkPublic(manifest);
   checkRegistryName(manifest.name);
   const to = loc.forPackage(root, manifest).forName(manifest.name);
+  const published = publishedManifest(root);
   const checked = checkBundles(manifest, bundles);
   checkComplete(manifest, bundles);
-  const entry = await publishFiles(root, to, manifest, checked);
+  const entry = await publishFiles(root, to, published, checked);
   if (manifest.native?.prebuilt != null) {
     return entry;
   }

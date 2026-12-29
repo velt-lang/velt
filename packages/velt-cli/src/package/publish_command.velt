@@ -1,19 +1,22 @@
-// velt-cli: `velt publish`, the current package copied into a directory registry or uploaded to a
-// server, with a prebuilt library for every target its `native` promises, or with the checksums of those
-// its release has (`native.prebuilt`); without targets, whoever
-// installs the package builds its sources.
+// velt-cli: `velt publish`, the current package, or members of a workspace (`publish_members.velt`),
+// copied into a directory registry or uploaded to a server, with a prebuilt library for every target its
+// `native` promises, or with the checksums of those its release has (`native.prebuilt`); without
+// targets, whoever installs the package builds its sources.
 
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
+import { Selection, selectsNothing, takeSelection } from "../members/selection";
 import { status, warning } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
-import { isLicenseFile, Manifest } from "registry-core";
+import { isLicenseFile, Manifest, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
 import {
   addNative,
   below,
   Bundles,
   checkPublic,
+  findPackageRoot,
+  findWorkspaceRoot,
   isFile,
   listFiles,
   Locations,
@@ -23,8 +26,11 @@ import {
   publish,
   unpublishedLicenses,
   VpmError,
+  Workspace,
+  workspaceListing,
 } from "vpm";
 import { currentDirectory, currentPackage, warnUnusedRegistry } from "./current";
+import { checkAlone, membersToPublish, publishMembers } from "./publish_members";
 import { sendReadme } from "./readme";
 
 /** `velt publish`. */
@@ -33,11 +39,22 @@ export type PublishArgs = {
   artifacts: string | null;
   /** Add libraries to the version that is published already. */
   nativeOnly: bool;
+  /** With `nativeOnly`: build the ones that aren't there. */
+  build: bool;
+  /** The members of a workspace to publish; without one, the current package. */
+  selection: Selection;
 };
 
 export function parsePublish(args: string[]): PublishArgs throws UsageError {
-  const read = new ArgReader("publish", args);
-  const found: PublishArgs = { artifacts: null, nativeOnly: false };
+  const { selection, rest } = takeSelection(args);
+  if (selection.affected != null || selection.failFast) {
+    const flag = selection.affected != null ? "--affected" : "--fail-fast";
+    throw new UsageError(
+      `\`velt publish\` has no \`${flag}\`: with \`--workspace\` it publishes the members whose version the registry doesn't have, and stops at the first that fails`,
+    );
+  }
+  const read = new ArgReader("publish", rest);
+  const found: PublishArgs = { artifacts: null, nativeOnly: false, build: false, selection };
   while (read.next()) {
     if (read.flag == "--native-artifacts") {
       found.artifacts = read.value();
@@ -51,16 +68,73 @@ export function parsePublish(args: string[]): PublishArgs throws UsageError {
   return found;
 }
 
-export async function publishCommand(args: PublishArgs): Promise<void> throws VpmError {
+export async function publishCommand(
+  args: PublishArgs,
+): Promise<void> throws UsageError | VpmError {
+  const { selection, nativeOnly, artifacts } = args;
+  if (selectsNothing(selection)) {
+    const root = publishedPackage();
+    const workspace = workspaceListing(root) == null ? null : Workspace.find(root);
+    const member = workspace?.memberAt(root) ?? null;
+    if (workspace != null && member != null && !nativeOnly && !member.manifest.isPrivate) {
+      await checkAlone(workspace, member);
+    }
+    await publishOne(root, args);
+    return;
+  }
+  const { workspace, members } = membersToPublish(selection);
+  if (members.length == 1) {
+    if (!nativeOnly) {
+      await checkAlone(workspace, members[0]);
+    }
+    await publishOne(members[0].dir, args);
+    return;
+  }
+  if (nativeOnly || artifacts != null) {
+    throw new UsageError(
+      `\`${nativeOnly ? "--native-only" : "--native-artifacts"}\` is for the libraries of one package, and ${members.length} members are selected; name one with \`-p <member>\``,
+    );
+  }
+  await publishMembers(
+    workspace,
+    members,
+    checkImports,
+    async (root, onlyLibraries) => await publishOne(root, {
+      ...args,
+      nativeOnly: onlyLibraries,
+      build: onlyLibraries,
+    }),
+  );
+}
+
+/** The current package; at the root of a workspace, outside its members, the error says how to go on. */
+function publishedPackage(): string throws UsageError | VpmError {
+  const dir = currentDirectory();
+  const root = findPackageRoot(dir);
+  const workspace = findWorkspaceRoot(dir);
+  if (workspace != null && (root == null || workspace.startsWith(`${root}/`))) {
+    throw new UsageError(
+      `this is a workspace (\`${WORKSPACE_FILE}\`), so \`velt publish\` needs to know which members: \`--workspace\` for all of them, or \`-p <member>\``,
+    );
+  }
+  return currentPackage();
+}
+
+/** Throws when what the package at `root` exports needs a dev dependency. */
+async function checkImports(root: string): Promise<void> throws VpmError {
+  if (ownManifestAt(root).devDependencies.size > 0) {
+    await compilerDoes(["publishable"], root);
+  }
+}
+
+/** Publishes the package at `root`. */
+async function publishOne(root: string, args: PublishArgs): Promise<void> throws VpmError {
   const { nativeOnly } = args;
-  const root = currentPackage();
   const manifest = ownManifestAt(root);
   // Before anything is built for it.
   checkPublic(manifest);
   if (!nativeOnly) {
-    if (manifest.devDependencies.size > 0) {
-      await compilerDoes(["publishable"], root);
-    }
+    await checkImports(root);
     sayLicenses(root);
   }
   if (manifest.native != null && !nativeOnly) {
@@ -137,7 +211,7 @@ async function collectBundles(
       continue;
     }
     const built = join(join(root, "target/velt-native"), target);
-    if (args.nativeOnly && !isFile(join(built, META_FILE))) {
+    if (args.nativeOnly && !args.build && !isFile(join(built, META_FILE))) {
       continue;
     }
     // Does nothing when the library there is current.

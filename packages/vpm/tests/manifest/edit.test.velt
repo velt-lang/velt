@@ -3,7 +3,12 @@
 import { Dependency, readManifest } from "registry-core";
 import { describe, expect, it } from "velt/test";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
-import { withDependency, withoutDependency, withoutField } from "../../src/manifest/edit";
+import {
+  withDependency,
+  withField,
+  withoutDependency,
+  withoutField,
+} from "../../src/manifest/edit";
 import { thrown } from "../registry/_packages";
 
 const BASE: string = `import type { Package } from "velt/package";
@@ -186,5 +191,25 @@ describe("dev dependencies", () => {
       `export const pkg: Package = { name: "a",  version: "0.1.0" };`,
     );
     expect(withoutField(BASE, "devDependencies")).toBe(BASE);
+  });
+});
+
+describe("a field", () => {
+  it("goes last, on a line of its own where the end has one", () => {
+    const text = (
+      last: string,
+    ): string => `export const pkg: Package = {\n  name: "a",\n  version: "0.1.0"${last}\n};\n`;
+    const added = `export const pkg: Package = {\n  name: "a",\n  version: "0.1.0",\n  velt: "0.6",\n};\n`;
+    expect(withField(text(","), "velt", `"0.6"`)).toBe(added);
+    expect(withField(text(""), "velt", `"0.6"`)).toBe(added);
+    expect(withField(text(", // why"), "velt", `"0.6"`)).toBe(
+      added.replace(`",\n  velt`, `", // why\n  velt`),
+    );
+    const line = `export const pkg: Package = { name: "a", version: "0.1.0" };`;
+    const registries = withField(line, "registries", `{ acme: "https://x.example" }`);
+    expect(registries).toBe(
+      `export const pkg: Package = { name: "a", version: "0.1.0", registries: { acme: "https://x.example" } };`,
+    );
+    expect(readManifest(registries).registries.size).toBe(1);
   });
 });

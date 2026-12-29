@@ -243,6 +243,30 @@ export function withoutDependency(text: string, name: string): string throws Vpm
   return out;
 }
 
+/** The manifest `text` with the field `key`, which it doesn't have, last: `value` is a literal. */
+export function withField(text: string, key: string, value: string): string throws VpmError {
+  try {
+    const pkg = parseManifest(text);
+    const bytes = utf8Encode(text);
+    const close = pkg.span.hi - 1;
+    let at = close;
+    while (at > 0 && isBlank(bytes[at - 1])) {
+      at -= 1;
+    }
+    // On a line of its own where the `}` has one.
+    const ownLine = at > 0 && bytes[at - 1] == NEWLINE;
+    const property = `${key}: ${value}`;
+    const changes = insert(pkg, property);
+    changes[changes.length - 1] =
+      ownLine
+        ? { lo: at, hi: at, text: `  ${property},\n` }
+        : { lo: at, hi: close, text: ` ${property} ` };
+    return apply(text, changes);
+  } catch (e) {
+    throw new VpmError(`${MANIFEST_FILE}: ${(e as Error).message}`);
+  }
+}
+
 /** The manifest `text` without its field `key`, and the lines it had; as it is when it has none. */
 export function withoutField(text: string, key: string): string throws VpmError {
   try {

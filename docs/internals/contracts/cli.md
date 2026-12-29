@@ -30,6 +30,7 @@ velt remove <pkg>                      # takes it out of package.velt and instal
 velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
+velt publish --workspace | -p <glob>...   # members of a workspace, dependencies first
 velt manifest [--json]
 velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]

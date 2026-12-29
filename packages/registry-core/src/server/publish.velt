@@ -106,11 +106,10 @@ function requirements(m: Manifest): Map<string, string> {
       );
     }
     if (spec.simple == "workspace") {
-      // Publishing members, with `"workspace"` replaced by versions, is planned
-      // (docs/internals/design/workspaces.md "Not yet implemented").
+      // `velt publish` writes the version there.
       throw new Refusal(
         400,
-        `cannot publish \`${m.name}\`: dependency \`${dep}\` is \`"workspace"\`; publishing members of a workspace is not supported yet`,
+        `cannot publish \`${m.name}\`: dependency \`${dep}\` is \`"workspace"\`, which only its workspace knows; it needs a version`,
       );
     }
     const req = spec.simple ?? spec.version;

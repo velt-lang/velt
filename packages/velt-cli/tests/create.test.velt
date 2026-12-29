@@ -149,6 +149,19 @@ describe("velt init", () => {
     expect(await s.fails("w/sub", ["init"])).toContain("already inside package");
   });
 
+  it("leaves `velt` to the workspace that lists the package", async () => {
+    const s = await Sandbox.make();
+    s.write("velt.workspace.velt", `export const workspace: Workspace = { members: ["*", "!x"] };
+`);
+    await s.ok("", ["new", "m", "--lib"]);
+    await s.ok("", ["new", "x", "--lib"]);
+    expect(s.read("m/package.velt")).not.toContain("velt:");
+    expect(s.read("x/package.velt")).toContain("velt:");
+    mkdirSync(s.path("n"));
+    await s.ok("n", ["init"]);
+    await s.ok("", ["check", "--workspace"]);
+  });
+
   it("--editor adds only the files that are missing", async () => {
     const s = await Sandbox.make();
     await s.ok("", ["new", "app"]);
