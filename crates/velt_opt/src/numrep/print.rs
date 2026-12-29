@@ -89,6 +89,14 @@ const HOOK_PAIRS: [(&str, &str, bool, usize); 6] = [
     ),
 ];
 
+/// Is one of `funcs` a formatter of [`HOOK_PAIRS`] or a twin of one?
+pub(super) fn has_one(funcs: &[Function]) -> bool {
+    let bases: Vec<String> = (HOOK_PAIRS.iter())
+        .flat_map(|(float, twin, ..)| [float, twin].map(|n| velt_vir::mangle::mangle(n)))
+        .collect();
+    (funcs.iter()).any(|f| bases.iter().any(|b| f.symbol.starts_with(b.as_str())))
+}
+
 /// The formatters of `funcs`, each float one with the first twin of it that `funcs` has.
 pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
     let mut out: Vec<Formatter> = vec![];
@@ -128,7 +136,7 @@ pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
 
 /// The number a call of the float formatter `callee` prints (`None` for other callees).
 pub(super) fn number<'a>(env: &Env, callee: &Callee, args: &'a [Operand]) -> Option<&'a Operand> {
-    let p = env.formatters.iter().find(|p| p.float == *callee)?;
+    let p = env.names.formatters.iter().find(|p| p.float == *callee)?;
     args.get(p.at)
 }
 
@@ -139,7 +147,7 @@ pub(super) fn as_integer(env: &Env, func: &mut Function, bi: usize, f: Fact) -> 
     let Terminator::Call { callee, args, .. } = &func.blocks[bi].term else {
         return false;
     };
-    let Some(p) = env.formatters.iter().find(|p| p.float == *callee) else {
+    let Some(p) = env.names.formatters.iter().find(|p| p.float == *callee) else {
         return false;
     };
     let whole = f.integral && !f.nan && f.lo > -TWO_53 && f.hi < TWO_53;

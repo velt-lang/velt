@@ -328,7 +328,7 @@ impl Cx<'_> {
         };
         let id = match marked {
             Some(id) => {
-                self.statics[id.0 as usize] = table;
+                *self.static_mut(id) = table;
                 id
             }
             None => {

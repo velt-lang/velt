@@ -105,13 +105,14 @@ impl Cx<'_> {
             return;
         };
         let recs = &self.symbol_records.registered;
-        let table = &mut self.statics[t.0 as usize];
-        table.bytes = vec![0u8; 8 * (recs.len() + 1)];
-        table.relocs = recs
+        let bytes = vec![0u8; 8 * (recs.len() + 1)];
+        let relocs = recs
             .iter()
             .enumerate()
             .map(|(i, r)| (8 * i as u32, Const::Static(*r)))
             .collect();
+        let table = self.static_mut(t);
+        (table.bytes, table.relocs) = (bytes, relocs);
     }
 }
 

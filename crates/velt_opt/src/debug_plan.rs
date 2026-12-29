@@ -32,8 +32,9 @@ impl DebugPlan {
     pub fn new(program: &mut Program, t: &mut PassTimings) -> DebugPlan {
         let calls = t.time("inline", || inline::help(program)).calls;
         let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
-        let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
-        let env = env.owned();
+        let names = Cow::Owned(numrep::Names::of(&program.funcs));
+        let params = Cow::Owned(params);
+        let env = numrep::Env::with_params(&program.externs, names, &program.aggs, params).owned();
         let before = program.funcs.len();
         let heap = heap_calls::Plan::new(program);
         let mut plan = DebugPlan {

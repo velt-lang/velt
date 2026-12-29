@@ -137,7 +137,7 @@ impl Cx<'_> {
                 Const::Static(self.dict_for(*callee, ctargs))
             }
         };
-        let data = &mut self.statics[id.0 as usize];
+        let data = self.static_mut(id);
         // After the header and the entries before it (the header's one relocation is its text).
         let at = HEADER as usize + 8 * (data.relocs.len() - 1);
         data.bytes.resize(data.bytes.len().max(at + 8), 0);

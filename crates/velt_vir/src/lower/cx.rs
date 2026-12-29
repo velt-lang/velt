@@ -154,7 +154,9 @@ pub(super) struct Cx<'h> {
     /// parameters it only reads (boxing/tuples.rs).
     pub(super) cur_tuple_writes: Vec<TyId>,
     pub(super) cur_read_params: Vec<TyId>,
+    /// Written after they were made only through [`Self::static_mut`].
     pub(super) statics: Vec<StaticData>,
+    pub(super) given: super::kept::Given,
     /// The module state's descriptor, once a slot is used (module_state.rs).
     pub(super) module_desc: Option<StaticId>,
     /// The module state slots some code assigns as a whole, once asked (module_state.rs).

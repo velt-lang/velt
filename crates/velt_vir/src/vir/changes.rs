@@ -1,0 +1,77 @@
+//! What a version of a program that is kept changed of the one before it (`velt dev`'s saves).
+
+/// See the module docs. Whoever keeps something of the version before looks at these alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// The functions made again and the new ones, by index in order.
+    pub funcs: Vec<usize>,
+    /// Whether one of the others has another symbol.
+    pub renamed: bool,
+    /// The aggregates that are others, by index, of the `aggs_from` there were. Those after are new.
+    pub aggs: Vec<usize>,
+    pub aggs_from: usize,
+    /// The same of the statics.
+    pub statics: Vec<usize>,
+    pub statics_from: usize,
+}
+
+impl Changes {
+    /// What this and the version before it, which changed `before`, changed together.
+    pub fn after(self, before: Changes) -> Changes {
+        let both = |mut a: Vec<usize>, b: Vec<usize>| {
+            a.extend(b);
+            a.sort_unstable();
+            a.dedup();
+            a
+        };
+        let old = |mut of: Vec<usize>, from: usize| {
+            of.retain(|&i| i < from);
+            of
+        };
+        Changes {
+            funcs: both(before.funcs, self.funcs),
+            renamed: before.renamed || self.renamed,
+            aggs: old(both(before.aggs, self.aggs), before.aggs_from),
+            aggs_from: before.aggs_from,
+            statics: old(both(before.statics, self.statics), before.statics_from),
+            statics_from: before.statics_from,
+        }
+    }
+
+    /// The statics that are others or new, of a program that has `len`.
+    pub fn statics_now(&self, len: usize) -> impl Iterator<Item = usize> + '_ {
+        (self.statics.iter().copied()).chain(self.statics_from..len)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_versions_change_what_each_did() {
+        let first = Changes {
+            funcs: vec![2, 4],
+            renamed: false,
+            aggs: vec![],
+            aggs_from: 3,
+            statics: vec![1],
+            statics_from: 5,
+        };
+        // The second writes a static again that the first added.
+        let second = Changes {
+            funcs: vec![3, 4],
+            renamed: true,
+            aggs: vec![0],
+            aggs_from: 3,
+            statics: vec![0, 6],
+            statics_from: 7,
+        };
+        let both = second.after(first);
+        assert_eq!((&both.funcs[..], both.renamed), (&[2, 3, 4][..], true));
+        assert_eq!((both.aggs.clone(), both.aggs_from), (vec![0], 3));
+        assert_eq!((both.statics.clone(), both.statics_from), (vec![0, 1], 5));
+        let now: Vec<usize> = both.statics_now(8).collect();
+        assert_eq!(now, [0, 1, 5, 6, 7]);
+    }
+}

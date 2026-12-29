@@ -100,22 +100,49 @@ pub(crate) fn int32_helpers(funcs: &[Function]) -> Vec<bool> {
     instances_of(funcs, &INT32_HELPERS)
 }
 
-/// The program-wide names `numrep` recognizes.
-pub(crate) struct Env<'p> {
-    externs: Cow<'p, [ExternFn]>,
+/// The functions of a program `numrep` knows by their names.
+#[derive(Clone, Default)]
+pub(crate) struct Names {
     /// Per function: is it (an instance of) the prelude's `floatIndex`?
     float_index: Vec<bool>,
     /// Per function: is it (an instance of) std's `charCodeAtWide`, `s.charCodeAt(i)` past the
     /// inline ASCII path (`velt_vir` `lower/strings.rs`)?
     char_code_at: Vec<bool>,
+    /// Number formatters and their twins (`print`).
+    formatters: Vec<print::Formatter>,
+}
+
+impl Names {
+    pub fn of(funcs: &[Function]) -> Names {
+        Names {
+            float_index: instances_of(funcs, &FLOAT_INDEX),
+            char_code_at: instances_of(funcs, &[flow::CHAR_CODE_AT]),
+            formatters: print::pairs(funcs),
+        }
+    }
+
+    /// Those of `funcs`, whose first functions, which this is of, kept their names.
+    pub fn extend(&mut self, funcs: &[Function]) {
+        let new = funcs.get(self.float_index.len()..).unwrap_or_default();
+        self.float_index.extend(instances_of(new, &FLOAT_INDEX));
+        (self.char_code_at).extend(instances_of(new, &[flow::CHAR_CODE_AT]));
+        // A new function may be the twin of an old one.
+        if print::has_one(new) {
+            self.formatters = print::pairs(funcs);
+        }
+    }
+}
+
+/// The program-wide names `numrep` recognizes.
+pub(crate) struct Env<'p> {
+    externs: Cow<'p, [ExternFn]>,
+    names: Cow<'p, Names>,
     /// The arrays' aggregate: its field 1 is a length, below 2^53.
     array: Option<AggId>,
     /// Per aggregate, its field types: the type of a value read from a field.
     field_tys: std::sync::Arc<[Vec<Ty>]>,
     /// Facts about parameters that every call passes a constant (`params`).
-    params: params::ParamFacts,
-    /// Number formatters and their twins (`print`).
-    formatters: Vec<print::Formatter>,
+    params: Cow<'p, params::ParamFacts>,
 }
 
 impl<'p> Env<'p> {
@@ -127,18 +154,17 @@ impl<'p> Env<'p> {
         aggs: &[AggLayout],
         statics: &[StaticData],
     ) -> Env<'p> {
-        Env::with_params(externs, funcs, aggs, params::of(funcs, statics))
+        let params = Cow::Owned(params::of(funcs, statics));
+        Env::with_params(externs, Cow::Owned(Names::of(funcs)), aggs, params)
     }
 
-    /// [`Env::of`] with the parameter facts given (`params::merge`).
+    /// [`Env::of`] with the names and the parameter facts given (`params::merge`).
     pub fn with_params(
         externs: &'p [ExternFn],
-        funcs: &[Function],
+        names: Cow<'p, Names>,
         aggs: &[AggLayout],
-        params: params::ParamFacts,
+        params: Cow<'p, params::ParamFacts>,
     ) -> Env<'p> {
-        let float_index = instances_of(funcs, &FLOAT_INDEX);
-        let char_code_at = instances_of(funcs, &[flow::CHAR_CODE_AT]);
         let array = aggs
             .iter()
             .position(|a| a.name == velt_vir::ARRAY_AGG_NAME)
@@ -149,12 +175,10 @@ impl<'p> Env<'p> {
             .collect();
         Env {
             externs: Cow::Borrowed(externs),
-            float_index,
-            char_code_at,
+            names,
             array,
             field_tys,
             params,
-            formatters: print::pairs(funcs),
         }
     }
 
@@ -162,12 +186,10 @@ impl<'p> Env<'p> {
     pub fn owned(self) -> Env<'static> {
         Env {
             externs: Cow::Owned(self.externs.into_owned()),
-            float_index: self.float_index,
-            char_code_at: self.char_code_at,
+            names: Cow::Owned(self.names.into_owned()),
             array: self.array,
             field_tys: self.field_tys,
-            params: self.params,
-            formatters: self.formatters,
+            params: Cow::Owned(self.params.into_owned()),
         }
     }
 
@@ -178,7 +200,7 @@ impl<'p> Env<'p> {
 
     /// The twins calls of the formatters among `calls` may turn into.
     pub fn twins(&self, calls: &[&Callee]) -> Vec<velt_vir::vir::FuncId> {
-        let of = (self.formatters.iter()).filter(|p| calls.contains(&p.float()));
+        let of = (self.names.formatters.iter()).filter(|p| calls.contains(&p.float()));
         of.filter_map(print::Formatter::twin).collect()
     }
 
@@ -192,14 +214,14 @@ impl<'p> Env<'p> {
     /// program that links it calls that instead: `velt_vir::math::CHAR_CODE_AT_ENTRY`)?
     fn is_char_code_at(&self, callee: &Callee) -> bool {
         match callee {
-            Callee::Func(f) => self.char_code_at.get(f.0 as usize) == Some(&true),
+            Callee::Func(f) => self.names.char_code_at.get(f.0 as usize) == Some(&true),
             Callee::Extern(e) => self.symbol(*e) == velt_vir::math::CHAR_CODE_AT_ENTRY,
             Callee::Ptr(_) => false,
         }
     }
 
     fn is_float_index(&self, callee: &Callee) -> bool {
-        matches!(callee, Callee::Func(f) if self.float_index.get(f.0 as usize) == Some(&true))
+        matches!(callee, Callee::Func(f) if self.names.float_index.get(f.0 as usize) == Some(&true))
     }
 }
 

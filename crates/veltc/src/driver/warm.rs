@@ -398,8 +398,8 @@ pub(super) enum DevOpt {
     /// The whole program, for the debug pipeline to optimize and keep
     /// (`velt_opt::optimize_debug_kept`, `Session::debug_kept`).
     Whole,
-    /// Nothing: the last version's program with the spliced functions (these) optimized.
-    Done(Vec<usize>),
+    /// Nothing: the last version's program with the spliced functions optimized, and what it changed.
+    Done(vir::Changes),
 }
 
 /// What a reload leaves for after its answer, when nobody waits: the copy of the kept check for the
@@ -495,7 +495,7 @@ const PACKS_AFTER: usize = 256;
 
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.
-fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Vec<usize>), String> {
+fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, vir::Changes), String> {
     let (Some(mut program), Some(mut kept)) = (sess.dev_program.take(), sess.debug_kept.take())
     else {
         return Err("no program kept".into());

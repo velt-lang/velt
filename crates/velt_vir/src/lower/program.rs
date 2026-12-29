@@ -97,6 +97,7 @@ impl<'h> Cx<'h> {
             extern_map: FxHashMap::default(),
             c_shapes: Vec::new(),
             statics: vec![],
+            given: Default::default(),
             module_desc: None,
             static_atomics: FxHashMap::default(),
             slot_index: (hir.module_state().iter())
@@ -271,6 +272,7 @@ impl<'h> Cx<'h> {
         self.check_forms();
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
+        self.given.now(&self.aggs, &self.statics);
         vir::Program {
             aggs: self.aggs.clone(),
             funcs,

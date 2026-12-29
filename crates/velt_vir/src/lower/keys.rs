@@ -88,19 +88,23 @@ pub(super) fn shown_name(name: &str) -> &str {
 /// ambiguous.
 ///
 /// An imported function (vir.rs invariant 11) keeps its symbol, which the object defining it
-/// uses: on a clash, the program's own function is renamed.
-pub(super) fn disambiguate(funcs: &mut [Function]) {
+/// uses: on a clash, the program's own function is renamed. Which were, by index.
+pub(super) fn disambiguate(funcs: &mut [Function]) -> Vec<usize> {
+    let mut renamed = vec![];
     let mut seen: FxHashMap<String, u32> = FxHashMap::default();
     for f in funcs.iter().filter(|f| f.linkage == Linkage::Import) {
         seen.insert(f.symbol.clone(), 1);
     }
-    for f in funcs.iter_mut().filter(|f| f.linkage != Linkage::Import) {
+    let own = funcs.iter_mut().enumerate();
+    for (i, f) in own.filter(|(_, f)| f.linkage != Linkage::Import) {
         let n = seen.entry(f.symbol.clone()).or_insert(0);
         *n += 1;
         if *n > 1 {
             f.symbol = format!("{}$dup{n}", f.symbol);
+            renamed.push(i);
         }
     }
+    renamed
 }
 
 pub(super) fn int_key(i: IntTy) -> &'static str {

@@ -6,11 +6,9 @@
 //!
 //! [`classify`]: super::classify::classify
 
-use std::hash::{Hash, Hasher};
-
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
-use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId};
+use velt_vir::vir::{AggId, Changes, Const, Program, StaticData, StaticId};
 
 use super::classify::{self, Decision};
 use super::facts::{self, Facts, FunctionFacts};
@@ -21,10 +19,9 @@ pub(crate) struct Kept {
     names: Names,
     /// The key of each function, by index.
     keys: Vec<String>,
-    /// A hash of each aggregate and each static as the program has it, to see that they are the
-    /// ones the running version has.
-    aggs: Vec<u64>,
-    statics: Vec<u64>,
+    /// How many aggregates and statics there are.
+    aggs: usize,
+    statics: usize,
     /// How many functions and statics take each key's address ([`Facts::address_taken`]).
     addresses: FxHashMap<String, u32>,
     /// The functions each function refers to, by index ([`refs`]).
@@ -77,8 +74,8 @@ impl Kept {
         let mut kept = Kept {
             names: Canon::new(program, Mode::HotReload).into_names(),
             keys: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
-            aggs: program.aggs.iter().map(agg_hash).collect(),
-            statics: program.statics.iter().map(static_hash).collect(),
+            aggs: program.aggs.len(),
+            statics: program.statics.len(),
             addresses: FxHashMap::default(),
             refs: crate::bodies::each(&program.funcs, |f| refs(&f.whole())),
             pinned_users: FxHashMap::default(),
@@ -98,25 +95,28 @@ impl Kept {
         self.names.static_fingerprint(StaticId(i as u32))
     }
 
-    /// Compare `program`, whose functions other than `changed` are the running version's, with
-    /// that version, whose facts are `facts`. `None`: something this doesn't follow changed, and
+    /// Compare `program`, which is the running version but for `changed`, with that version, whose facts are `facts`. `None`: something this doesn't follow changed, and
     /// this is of no more use.
     pub fn change(
         &mut self,
         facts: &Facts,
         program: &Program,
-        changed: &[usize],
+        changed: &Changes,
     ) -> Option<Change> {
         let known = self.keys.len();
-        if program.funcs.len() < known || !self.same_tables(program) {
+        if program.funcs.len() < known || changed.renamed || !self.same_tables(program, changed) {
             return None;
         }
-        let mut at: Vec<usize> = changed.to_vec();
+        let mut at = changed.funcs.clone();
         at.extend(known..program.funcs.len());
         at.sort_unstable();
         at.dedup();
         // An index is one function's for good; its key could still get a repeated symbol's suffix.
-        if (self.keys.iter().zip(&program.funcs)).any(|(key, f)| f.symbol != *key) {
+        let other = |i: &usize| {
+            let key = self.keys.get(*i);
+            key.is_some_and(|key| program.funcs[*i].symbol != *key)
+        };
+        if at.iter().any(other) {
             return None;
         }
         let desc = facts.module_state.as_ref().map(|m| m.desc);
@@ -149,7 +149,7 @@ impl Kept {
         // Another reference, a new function or a new table: what is reached may be another.
         let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
         let others = program.funcs.len() > known
-            || program.statics.len() > self.statics.len()
+            || program.statics.len() > self.statics
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
         let refs_now = |i: usize| {
             let refs = match at.binary_search(&i) {
@@ -171,11 +171,12 @@ impl Kept {
     }
 
     /// Are the running version's aggregates and statics the first ones of `program`?
-    fn same_tables(&self, program: &Program) -> bool {
-        program.aggs.len() >= self.aggs.len()
-            && program.statics.len() >= self.statics.len()
-            && (self.aggs.iter().zip(&program.aggs)).all(|(h, a)| *h == agg_hash(a))
-            && (self.statics.iter().zip(&program.statics)).all(|(h, s)| *h == static_hash(s))
+    fn same_tables(&self, program: &Program, changed: &Changes) -> bool {
+        changed.aggs.is_empty()
+            && changed.statics.is_empty()
+            && (changed.aggs_from, changed.statics_from) == (self.aggs, self.statics)
+            && program.aggs.len() >= self.aggs
+            && program.statics.len() >= self.statics
     }
 
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
@@ -252,14 +253,12 @@ impl Kept {
         }
         self.names = change.names;
         let canon = Canon::resume(program, Mode::HotReload, std::mem::take(&mut self.names));
-        for (i, layout) in program.aggs.iter().enumerate().skip(self.aggs.len()) {
+        for (i, layout) in program.aggs.iter().enumerate().skip(self.aggs) {
             facts.add_layout(&canon, AggId(i as u32), layout);
-            self.aggs.push(agg_hash(layout));
         }
-        for (i, data) in program.statics.iter().enumerate().skip(self.statics.len()) {
+        for (i, data) in program.statics.iter().enumerate().skip(self.statics) {
             facts.add_static(program, &canon, StaticId(i as u32));
             self.count_static(program, data);
-            self.statics.push(static_hash(data));
             for (_, target) in &data.relocs {
                 if let Const::Func(f) = target {
                     facts
@@ -269,6 +268,7 @@ impl Kept {
             }
         }
         self.names = canon.into_names();
+        (self.aggs, self.statics) = (program.aggs.len(), program.statics.len());
         self.keys.resize(program.funcs.len(), String::new());
         self.refs.resize(program.funcs.len(), Box::default());
         if let Some(unused) = change.unused {
@@ -338,29 +338,6 @@ fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
     to.into()
 }
 
-fn agg_hash(layout: &AggLayout) -> u64 {
-    let mut h = FxHasher::default();
-    (&layout.name, layout.size, layout.align).hash(&mut h);
-    layout.fields.hash(&mut h);
-    h.finish()
-}
-
-fn static_hash(data: &StaticData) -> u64 {
-    let mut h = FxHasher::default();
-    (&data.bytes, data.align, data.mutable, data.address_free).hash(&mut h);
-    (&data.symbol, data.c_global, data.position).hash(&mut h);
-    for (at, target) in &data.relocs {
-        let (kind, id) = match target {
-            Const::Static(s) => (0, s.0),
-            Const::Func(f) => (1, f.0),
-            Const::Extern(e) => (2, e.0),
-            _ => (3, 0),
-        };
-        (at, kind, id).hash(&mut h);
-    }
-    h.finish()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +403,10 @@ mod tests {
                 changed.push(i);
             }
             let now = program(&refs);
+            let changed = Changes {
+                funcs: changed,
+                ..Changes::default()
+            };
             let change = (kept.change(&facts, &now, &changed)).expect("only functions changed");
             let whole = facts::unused(&now);
             let told = change.unused.as_ref().unwrap_or(&facts.unused);

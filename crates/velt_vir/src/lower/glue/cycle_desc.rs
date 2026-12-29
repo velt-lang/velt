@@ -402,7 +402,7 @@ impl super::super::Cx<'_> {
             relocs.push((at as u32, Const::Func(drop)));
             relocs.push((at as u32 + 8, Const::Func(trace)));
         }
-        let data = &mut self.statics[table.0 as usize];
+        let data = self.static_mut(table);
         data.bytes = bytes;
         data.relocs = relocs;
     }

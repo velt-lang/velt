@@ -198,7 +198,7 @@ impl Differential {
         };
         let whole = warm.splice_refused.take();
         let again = warm.dev_changed.take().unwrap_or_default();
-        self.again = (again.iter())
+        self.again = (again.funcs.iter())
             .map(|&i| program.funcs[i].symbol.clone())
             .collect();
         self.spliced += usize::from(whole.is_none());

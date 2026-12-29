@@ -163,6 +163,7 @@ impl Cx<'_> {
     /// `@align(n)`: layout `a` aligned to `n` where that is more than its own, and its size a
     /// multiple of it, so each element of an array starts on such a boundary.
     fn raise_align(&mut self, a: AggId, n: u32) {
+        self.given.agg_written(a);
         let l = &mut self.aggs[a.0 as usize];
         l.align = l.align.max(n);
         l.size = l.size.next_multiple_of(l.align);

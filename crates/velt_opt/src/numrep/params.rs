@@ -145,6 +145,34 @@ pub(crate) fn merge_rounded(
     out
 }
 
+/// Do the facts `params` hold for these calls of functions of `funcs` too? `Err`: a function of which
+/// one doesn't. Where they do, no other caller has to be asked: the facts held for all of them, and
+/// one that holds for every call may be used, also where an edit left calls that would give a
+/// narrower one.
+pub(crate) fn hold(params: &ParamFacts, funcs: &[Function], new: &Calls) -> Result<(), u32> {
+    let known = |id: u32| {
+        let f = funcs.get(id as usize)?;
+        Some((f, params.get(&f.symbol)?))
+    };
+    if let Some(&id) = new.taken.iter().find(|&&id| known(id).is_some()) {
+        return Err(id);
+    }
+    for (id, args) in &new.calls {
+        let Some((f, facts)) = known(*id) else {
+            continue;
+        };
+        let holds = |(k, fact): (usize, &Option<Fact>)| {
+            fact.is_none_or(|fact| {
+                (args.get(k).copied().flatten()).is_some_and(|new| fact.join(new) == fact)
+            })
+        };
+        if facts.len() != f.params.len() || !facts.iter().enumerate().all(holds) {
+            return Err(*id);
+        }
+    }
+    Ok(())
+}
+
 /// The fact of [`merge_rounded`] for `fact` of a parameter of type `ty`.
 fn rounded(fact: Fact, ty: Ty) -> Option<Fact> {
     if ty == Ty::Bool {

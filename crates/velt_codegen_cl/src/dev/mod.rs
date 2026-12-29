@@ -320,13 +320,12 @@ impl DevSession {
         self.reload_with(program, None, timings)
     }
 
-    /// [`Self::reload_timed`] of a version whose functions other than `changed` are the running
-    /// version's (`velt dev`'s spliced versions, verified by the caller): only those are compared
+    /// [`Self::reload_timed`] of a version that is the running one but for `changed` (`velt dev`'s spliced versions, verified by the caller): only those are compared
     /// and gathered again.
     pub fn reload_changed(
         &mut self,
         program: &vir::Program,
-        changed: &[usize],
+        changed: &vir::Changes,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         self.reload_with(program, Some(changed), timings)
@@ -346,7 +345,7 @@ impl DevSession {
     fn reload_kept(
         &mut self,
         program: &vir::Program,
-        changed: &[usize],
+        changed: &vir::Changes,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Option<Result<Reload, String>> {
         let mut kept = self.kept.take()?;
@@ -355,7 +354,7 @@ impl DevSession {
         let start = std::time::Instant::now();
         let mut change = kept.change(running, program, changed)?;
         if let Some(old) = &whole {
-            let new = Facts::update(old, program, changed);
+            let new = Facts::update(old, program, &changed.funcs);
             let decision = classify::classify(old, &new);
             assert_eq!(
                 change.decision, decision,
@@ -399,7 +398,7 @@ impl DevSession {
         }
         kept.apply(running, program, change);
         if let Some(old) = &whole {
-            let same = Facts::update(old, program, changed) == *running;
+            let same = Facts::update(old, program, &changed.funcs) == *running;
             assert!(same, "ICE: a kept comparison learns otherwise");
         }
         timings.push(("facts", start.elapsed()));
@@ -425,7 +424,7 @@ impl DevSession {
             }
         }
         let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-        self.move_positions(program, Some(changed), &compiled);
+        self.move_positions(program, Some(&changed.funcs), &compiled);
         self.tell(keys.len());
         self.kept = Some(kept);
         Some(Ok(Reload::Swapped {
@@ -436,7 +435,7 @@ impl DevSession {
     fn reload_with(
         &mut self,
         program: &vir::Program,
-        changed: Option<&[usize]>,
+        changed: Option<&vir::Changes>,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         if changed.is_none() {
@@ -464,7 +463,7 @@ impl DevSession {
         };
         let start = std::time::Instant::now();
         let facts = match changed {
-            Some(changed) => Facts::update(running, program, changed),
+            Some(changed) => Facts::update(running, program, &changed.funcs),
             None => Facts::of(program),
         };
         timings.push(("facts", start.elapsed()));
@@ -509,7 +508,7 @@ impl DevSession {
                     self.install(&part.program, coming, &statics, state, timings)?;
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-                self.move_positions(program, changed, &compiled);
+                self.move_positions(program, changed.map(|c| &c.funcs[..]), &compiled);
                 self.running = Some(facts);
                 self.tell(keys.len());
                 Ok(Reload::Swapped {

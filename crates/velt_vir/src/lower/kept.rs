@@ -26,8 +26,12 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+#[path = "given.rs"]
+mod given;
 #[path = "reread.rs"]
 mod reread;
+use given::Entries;
+pub(super) use given::Given;
 pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
@@ -70,17 +74,17 @@ pub struct Delta {
     pub funcs: Vec<(u32, vir::Function)>,
     /// The program's function count.
     pub len: usize,
-    pub aggs: Vec<vir::AggLayout>,
+    /// Of the types and statics what the last version hasn't.
+    tables: (Entries<vir::AggLayout>, Entries<vir::StaticData>),
     pub externs: Vec<vir::ExternFn>,
-    pub statics: Vec<vir::StaticData>,
     pub files: Vec<String>,
     pub debug_types: Vec<vir::DebugTy>,
 }
 
 impl Delta {
     /// Make `program` (the last version, its functions possibly optimized since) this version:
-    /// the indices of the functions it changed.
-    pub fn apply(self, program: &mut vir::Program) -> Vec<usize> {
+    /// what it changed.
+    pub fn apply(self, program: &mut vir::Program) -> vir::Changes {
         let placeholder = |i: usize| {
             vir::Function::new(
                 format!("#{i}"),
@@ -93,17 +97,25 @@ impl Delta {
             let i = program.funcs.len();
             program.funcs.push(placeholder(i));
         }
-        let changed: Vec<usize> = self.funcs.iter().map(|(i, _)| *i as usize).collect();
+        // Every other function's symbol is one of its own already.
+        let mut renamed = false;
+        let mut changed = Vec::with_capacity(self.funcs.len());
         for (i, f) in self.funcs {
-            program.funcs[i as usize] = f;
+            let was = &mut program.funcs[i as usize];
+            renamed |= was.symbol != f.symbol;
+            *was = f;
+            changed.push(i as usize);
         }
-        super::keys::disambiguate(&mut program.funcs);
-        program.aggs = self.aggs;
+        let mut changes = given::apply(program, self.tables);
+        if renamed {
+            let others = super::keys::disambiguate(&mut program.funcs);
+            changes.renamed = others.iter().any(|i| !changed.contains(i));
+        }
+        changes.funcs = changed;
         program.externs = self.externs;
-        program.statics = self.statics;
         program.files = self.files;
         program.debug_types = self.debug_types;
-        changed
+        changes
     }
 }
 
@@ -668,9 +680,8 @@ impl Cx<'_> {
         Delta {
             funcs: self.take_bodies(which.into_iter()),
             len: self.funcs.len(),
-            aggs: self.aggs.clone(),
+            tables: self.given.take(&self.aggs, &self.statics),
             externs: self.externs.clone(),
-            statics: self.statics.clone(),
             files: self
                 .locs
                 .as_ref()

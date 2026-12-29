@@ -88,6 +88,7 @@
 //!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
 //!     then can't find a count of 1, and the two cancel out.
 
+mod changes;
 pub mod codec;
 mod debug;
 mod display;
@@ -99,6 +100,7 @@ mod packed;
 mod place;
 mod print;
 mod trim;
+pub use changes::Changes;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
@@ -184,7 +186,7 @@ impl Ty {
 
 /// Memory layout of an aggregate. For enums, lowering emits one "view" aggregate per variant
 /// (tag + payload fields at their offsets) and uses `Proj::Cast` to reinterpret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AggLayout {
     /// Debug name, e.g. `string`, `Point`, `Shape::Circle`.
     pub name: String,
@@ -462,7 +464,7 @@ impl LocalDecl {
 }
 
 /// Read-only data (string literal bytes, vtables, …), or a word the program writes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StaticData {
     pub bytes: Vec<u8>,
     pub align: u32,

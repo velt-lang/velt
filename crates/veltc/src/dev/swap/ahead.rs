@@ -3,6 +3,8 @@
 //! with it and changes only some of its functions; the running program still has the version before
 //! it, and takes in what both changed.
 
+use velt_vir::vir::Changes;
+
 /// What the version kept last changed of the running one. By default they are the same.
 #[derive(Debug, Default)]
 pub struct Ahead(Option<Changed>);
@@ -10,8 +12,8 @@ pub struct Ahead(Option<Changed>);
 /// The functions of a version that differ from the running one's.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Changed {
-    /// By index in the program; `None`: any of them may.
-    pub functions: Option<Vec<usize>>,
+    /// `None`: any of them may.
+    pub functions: Option<Changes>,
     /// Those whose own text the user edited, by name.
     pub edited: Vec<String>,
 }
@@ -27,12 +29,7 @@ impl Ahead {
         let Some(before) = self.0.take() else {
             return next;
         };
-        next.functions = (before.functions.zip(next.functions)).map(|(mut all, more)| {
-            all.extend(more);
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        next.functions = (before.functions.zip(next.functions)).map(|(a, b)| b.after(a));
         let new = (before.edited.into_iter()).filter(|name| !next.edited.contains(name));
         let new: Vec<_> = new.collect();
         next.edited.extend(new);
@@ -51,7 +48,10 @@ mod tests {
 
     fn changed(functions: Option<&[usize]>, edited: &[&str]) -> Changed {
         Changed {
-            functions: functions.map(<[usize]>::to_vec),
+            functions: functions.map(|f| Changes {
+                funcs: f.to_vec(),
+                ..Changes::default()
+            }),
             edited: edited.iter().map(|s| s.to_string()).collect(),
         }
     }
