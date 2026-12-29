@@ -103,6 +103,9 @@ pub(super) fn note(cx: &mut Ctx) {
     let mut taken: Vec<TyId> = vec![];
     // The function types the program holds as `any`.
     let mut held: Vec<TyId> = vec![];
+    // The methods of object literals.
+    let literals = cx.written_literals(|m| uses.writes(m));
+    let mut methods: Vec<TyId> = vec![];
     while let Some(t) = work.pop() {
         if cx.has_type_params(t) || !seen.insert(t) {
             continue;
@@ -145,7 +148,17 @@ pub(super) fn note(cx: &mut Ctx) {
                 members(cx, *d, args, &uses, &mut taken, &mut work);
             }
             TyKind::Adt(..) => work.extend(cx.union_members(t).unwrap_or_default()),
+            TyKind::Dyn(iface, args) => {
+                cx.written_methods((*iface, args), &literals, &mut methods);
+                work.extend(args);
+            }
             _ => work.extend(crate::types::children(&k)),
+        }
+    }
+    // What such a write stores is a function the program holds as `any`.
+    if !held.is_empty() {
+        for t in methods {
+            cx.note_method_view(t);
         }
     }
     // In the order the types were made, which doesn't depend on the walk.

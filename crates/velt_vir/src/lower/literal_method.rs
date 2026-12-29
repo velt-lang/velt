@@ -13,10 +13,12 @@
 
 use velt_sema::hir::{DefId, DynMemberKind, FloatTy, TyId, TyKind};
 
+use super::any::TAG_FUNCTION;
+use super::any_member::ST_OK;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::FnLower;
-use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
+use super::{cint, FnLower};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook (velt_common `std_hooks.rs`).
 const LITERAL_METHOD: &str = velt_common::std_hook!(literal_method);
@@ -29,6 +31,66 @@ impl FnLower<'_, '_> {
             .filter(|m| m.kind == DynMemberKind::Method && fields.contains(&m.name))
             .map(|m| m.name)
             .collect()
+    }
+
+    /// In the `AnySet` slot of the object type `ty` (its value at `vp`), for its field `i` that holds a
+    /// method taking the object first: a function in the `any` at `*v` made such a method and stored
+    /// (velt_sema `dynamic_fn_views/method.rs`), and the slot's return; else on to what stores any other value.
+    pub(super) fn method_replaced(&mut self, v: vir::Local, (vp, ty): (&Place, TyId), i: u32) {
+        let fty = self.cx.member_ty(ty, i);
+        let Some(view) = self.cx.method_view(fty) else {
+            return;
+        };
+        // The function that takes any object is replaced with it.
+        let open = self.open_method(ty, i);
+        let open = open.map(|j| {
+            let t = self.cx.member_ty(ty, j);
+            (j, t, self.cx.method_view(t))
+        });
+        if matches!(open, Some((.., None))) {
+            return;
+        }
+        let any = self.cx.any_ty();
+        let held = self.any_out(v);
+        let desc = Operand::Copy(proj(&held, Proj::Field(1)));
+        let tag = self.any_tag_of(desc);
+        let want = cint(TAG_FUNCTION as i128, Ty::U64);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, want));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        if let Some((j, t, Some(view))) = open {
+            let f = self.share_value(Operand::Copy(held.clone()), any);
+            let avt = self.cx.ty(any);
+            let f = Place::local(self.copy_to_temp(f, avt));
+            self.store_method((vp, ty), (j, t), view, &f);
+        }
+        self.store_method((vp, ty), (i, fty), view, &held);
+        self.ret_status(ST_OK);
+        self.switch_to(no);
+    }
+
+    /// What `view` makes of the function in the `any` at `f`, which it takes, into field `i` of type `t`.
+    fn store_method(
+        &mut self,
+        (vp, ty): (&Place, TyId),
+        (i, t): (u32, TyId),
+        view: DefId,
+        f: &Place,
+    ) {
+        let arg = self.addr(f.clone());
+        let made = self.call_std_hook(view, vec![], vec![arg]);
+        let at = self.field_place(vp, ty, i);
+        self.any_replace(at, made, t);
+    }
+
+    /// The field with the function that takes any object as the `this` of the method in field `i` of
+    /// the object type `ty`, where sema stored one (`literal_receiver.rs`).
+    fn open_method(&self, ty: TyId, i: u32) -> Option<u32> {
+        let (d, _) = self.plain_adt(ty)?;
+        let fields = &self.cx.adt_def(d).fields;
+        let open = format!("#call {}", fields[i as usize].name);
+        fields.iter().position(|f| f.name == open).map(|j| j as u32)
     }
 
     /// In the `AnyGet` slot of the object type `ty` (its value at `data`), for its field `i` of
@@ -46,15 +108,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vp = self.any_value_place(data, ty);
-        // The function that takes any object, where sema stored one (`literal_receiver.rs`).
-        let open = match self.plain_adt(ty) {
-            Some((d, _)) => {
-                let fields = &self.cx.adt_def(d).fields;
-                let open = format!("#call {}", fields[i as usize].name);
-                fields.iter().position(|f| f.name == open)
-            }
-            None => None,
-        };
+        let open = self.open_method(ty, i);
         let fp = self.field_place(&vp, ty, i);
         // Its `length` and `name`, as the function itself gives them (fn_shapes.rs).
         let code = Operand::Copy(proj(&fp, Proj::Field(0)));
@@ -67,10 +121,7 @@ impl FnLower<'_, '_> {
         let st = self.cx.str_ty();
         self.any_box_into(s, st, &name);
         let (fp, fty) = match open {
-            Some(j) => (
-                self.field_place(&vp, ty, j as u32),
-                self.cx.member_ty(ty, j as u32),
-            ),
+            Some(j) => (self.field_place(&vp, ty, j), self.cx.member_ty(ty, j)),
             None => (fp, fty),
         };
         let f = self.share_value(Operand::Copy(fp), fty);

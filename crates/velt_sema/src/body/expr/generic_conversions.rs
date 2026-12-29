@@ -513,8 +513,10 @@ impl FnCx<'_, '_> {
         self.push_scope();
         let (ty, at) = (h.ty, h.span);
         // A dynamic value's local names it in a call's `TypeError` (`dynamic_as_fn`).
+        let method = std::mem::take(&mut self.dyn_fn.method);
         let held_name = match self.cx.generic_sig(ty) {
             Some(_) => HELD.to_string(),
+            None if method => super::dynamic_fn_views::method::HELD.to_string(),
             None => "the value converted to a function type".to_string(),
         };
         let l = self.new_local(&held_name, ty, false, at, crate::body::LocalKind::Temp);
@@ -580,7 +582,12 @@ impl FnCx<'_, '_> {
         });
         let mut value = make(self, &arrow, exp);
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
-        let wrapped = match self.dynamic_entry(&held, &value) {
+        // (Not a method's, whose first argument the function doesn't take.)
+        let entry = match method {
+            true => None,
+            false => self.dynamic_entry(&held, &value),
+        };
+        let wrapped = match entry {
             Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
             None => hir::FnWrapped::Local(l),
         };
