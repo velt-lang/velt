@@ -65,6 +65,7 @@ mod overlap;
 mod pattern_borrow;
 mod reads;
 mod reentrant;
+mod run_again;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -133,7 +134,7 @@ fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<Def
         value_params,
         replaced,
         written,
-        again: _,
+        ..
     } = tables;
     let disposes = Disposes::default();
     let captured = match two {

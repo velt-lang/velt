@@ -22,7 +22,8 @@ use crate::hir::{
 };
 use crate::visit_ref::{self, Visit};
 
-use super::fitting::run_by_call;
+use super::fitting::called_through;
+use super::run_again::{Graph, Runs};
 use super::stores::{primitive, runs_methods, Stores};
 use crate::ownership::evidence::closure_reassigns;
 use crate::ownership::fn_values::is_fn;
@@ -102,30 +103,26 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     if let Some(Item::Def(held)) = cx.std_def(HELD_PTR) {
         found.retain(|(_, _, t)| !matches!(cx.ty.kind(*t), TyKind::Adt(d, _) if *d == held));
     }
-    let mut other: FxHashMap<DefId, bool> = FxHashMap::default();
     let w = World {
         cx,
         stores,
         given: OnceCell::new(),
     };
-    found.retain(|(d, l, _)| {
-        let again = other.entry(*d);
-        *again.or_insert_with(|| runs(&w, vec![*d], *d)) && open_use(&w, *d, *l)
-    });
+    let graph = Graph::of(&w, found.iter().map(|(d, ..)| *d));
+    found.retain(|(d, l, _)| graph.again(*d) && open_use(&w, &graph, *d, *l));
     let mut out = Again::default();
     if found.is_empty() {
         return out;
     }
-    let parents = super::super::cells::enclosing_fns(cx);
+    let mut makers = Makers::default();
     // A rest entry runs on its closure's environment, and is made nowhere itself: it follows its
     // closure (`sync_hidden_entries`).
-    found.retain(|(d, ..)| parents.contains_key(d));
-    let threaded = crate::moves::async_captured(cx);
+    found.retain(|(d, ..)| makers.of(cx, *d).is_some());
     for (d, l, t) in found {
         // Runs on several threads have their own copies of it, wherever on the way in it is
         // captured by them.
         let (mut at, mut outer, mut one) = (d, l, super::super::cells::boxable_local(cx, d, l));
-        while let Some(&p) = parents.get(&at) {
+        while let Some((p, threaded)) = makers.of(cx, at) {
             let Some(Def::Fn(f)) = &cx.defs[at.0 as usize] else {
                 break;
             };
@@ -133,7 +130,7 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
                 break;
             };
             (at, outer) = (p, c.outer);
-            one &= !threaded.contains(&(at, outer));
+            one &= !threaded.contains(&outer);
         }
         if one {
             let to = match is_class(cx, t) && !closure_reassigns(cx, d, l, 0) {
@@ -146,6 +143,37 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     out
 }
 
+/// The functions that make closures, each read once, when one of its closures is asked about.
+#[derive(Default)]
+struct Makers(FxHashMap<DefId, Maker>);
+
+/// The closures a function makes, and which of its variables one that runs on another thread captures
+/// (`moves::async_captured_in`).
+struct Maker {
+    closures: FxHashSet<DefId>,
+    threaded: FxHashSet<LocalId>,
+}
+
+impl Makers {
+    /// The function whose body makes closure `d`, with its variables other threads have copies of.
+    fn of(&mut self, cx: &Ctx, d: DefId) -> Option<(DefId, &FxHashSet<LocalId>)> {
+        let p = *cx.kept_fns.parents.get(&d)?;
+        let maker = self.0.entry(p).or_insert_with(|| {
+            let mut closures = FxHashSet::default();
+            if let Some(Def::Fn(f)) = &cx.defs[p.0 as usize] {
+                visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                    if let E::Closure(c) = e.kind {
+                        closures.insert(c);
+                    }
+                });
+            }
+            let threaded = crate::moves::async_captured_in(cx, closures.iter().copied());
+            Maker { closures, threaded }
+        });
+        (maker.closures.contains(&d)).then_some((p, &maker.threaded))
+    }
+}
+
 /// Is a value of type `t` a class instance?
 fn is_class(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
@@ -155,9 +183,9 @@ fn is_class(cx: &Ctx, t: TyId) -> bool {
 }
 
 /// The program, and what its calls give the function params of its named functions.
-struct World<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    stores: &'a Stores,
+pub(super) struct World<'a, 'm> {
+    pub cx: &'a Ctx<'m>,
+    pub stores: &'a Stores,
     given: OnceCell<Given>,
 }
 
@@ -254,43 +282,17 @@ impl Visit for Given {
     }
 }
 
-/// May one of the functions `from` run closure `d`: is it among the functions their bodies call,
-/// theirs, and so on? A call of a function value runs one of the program's values that fits the
-/// type of the call ([`run_by_call`]). So `own.map((x) => f(x))` with `f: (r: Row) => number` runs no
-/// closure over a number, and `own.sort((a, b) => a - b)` only the one written there: a function
-/// with a name calls, through a param, what each call of it is given.
-fn runs(w: &World, from: Vec<DefId>, d: DefId) -> bool {
-    let (cx, stores) = (w.cx, w.stores);
-    let mut seen: FxHashSet<DefId> = from.iter().copied().collect();
-    let mut work = from;
-    while let Some(at) = work.pop() {
-        if !cx.runs_code.contains(&at) && !cx.reaches_writes.contains(&at) {
-            continue;
-        }
-        let (true, Some(Def::Fn(f))) = (stores.runs.contains_key(&at), &cx.defs[at.0 as usize])
-        else {
-            return true;
-        };
-        let mut calls = Calls::of(w, at, f, cx.fn_info(at).kind != FnKind::Closure);
-        visit_ref::block(&f.body.block, &mut calls);
-        if calls.other || calls.callees.contains(&d) {
-            return true;
-        }
-        work.extend(calls.callees.into_iter().filter(|c| seen.insert(*c)));
-    }
-    false
-}
-
 /// Is a use of variable `l` in closure `d` still open where `d` may run again? Not one that is
 /// over before: `l` as an argument of a call that runs no `d` (`seen.get(n)`, `seen.set(n, r)`,
 /// whose results are values of their own), a number read out of it, or another value for it. A
 /// cache is only used so.
-fn open_use(w: &World, d: DefId, l: LocalId) -> bool {
+fn open_use(w: &World, graph: &Graph, d: DefId, l: LocalId) -> bool {
     let Some(Def::Fn(f)) = &w.cx.defs[d.0 as usize] else {
         return true;
     };
     let mut uses = Uses {
         w,
+        graph,
         cx: w.cx,
         f,
         d,
@@ -304,6 +306,7 @@ fn open_use(w: &World, d: DefId, l: LocalId) -> bool {
 
 struct Uses<'a, 'm> {
     w: &'a World<'a, 'm>,
+    graph: &'a Graph,
     cx: &'a Ctx<'m>,
     f: &'a FnDef,
     d: DefId,
@@ -323,7 +326,7 @@ impl Uses<'_, '_> {
     fn runs(&self, e: &Expr) -> bool {
         let mut calls = Calls::of(self.w, self.d, self.f, false);
         visit_ref::expr(e, &mut calls);
-        calls.other || calls.callees.contains(&self.d) || runs(self.w, calls.callees, self.d)
+        calls.other || self.graph.back(self.d, &calls.callees)
     }
 }
 
@@ -359,20 +362,23 @@ impl Visit for Uses<'_, '_> {
     }
 }
 
-/// What a body runs: functions known where they are called, and whether anything else.
-struct Calls<'a, 'm> {
+/// What a body runs: functions known where they are called, function values by their type, and
+/// whether anything else. So `own.map((x) => f(x))` with `f: (r: Row) => number` runs no closure over a
+/// number, and `own.sort((a, b) => a - b)` only the one written there: a function with a name calls,
+/// through a param, what each call of it is given.
+pub(super) struct Calls<'a, 'm> {
     w: &'a World<'a, 'm>,
     cx: &'a Ctx<'m>,
     /// The function whose body it is.
     at: DefId,
     f: &'a FnDef,
     named: bool,
-    other: bool,
-    callees: Vec<DefId>,
+    pub other: bool,
+    pub callees: Vec<Runs>,
 }
 
 impl<'a, 'm> Calls<'a, 'm> {
-    fn of(w: &'a World<'a, 'm>, at: DefId, f: &'a FnDef, named: bool) -> Self {
+    pub fn of(w: &'a World<'a, 'm>, at: DefId, f: &'a FnDef, named: bool) -> Self {
         Calls {
             w,
             cx: w.cx,
@@ -405,13 +411,17 @@ impl<'a, 'm> Calls<'a, 'm> {
     /// The function value `e` is run: what the calls of a function give its param `e`, or one of
     /// those of the program that fit its type.
     fn value(&mut self, e: &Expr) {
-        match run_by_call(self.cx, self.w.stores, e) {
-            Some(fit) => {
-                let given = self.w.param_values(self.at, self.f, e);
-                self.callees.extend(given.unwrap_or(fit));
-            }
+        match called_through(self.cx, e) {
+            Some(t) => match self.w.param_values(self.at, self.f, e) {
+                Some(given) => self.run(given),
+                None => self.callees.push(Runs::Through(t)),
+            },
             None => self.other = true,
         }
+    }
+
+    fn run(&mut self, fns: impl IntoIterator<Item = DefId>) {
+        self.callees.extend(fns.into_iter().map(Runs::Fn));
     }
 
     /// The function values among `args`: a closure or function named there is a callee
@@ -433,9 +443,9 @@ impl Visit for Calls<'_, '_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             E::Await(_) => self.other = true,
-            E::Closure(d) | E::FnRef(d, _) => self.callees.push(*d),
+            E::Closure(d) | E::FnRef(d, _) => self.run([*d]),
             E::New { def, args, .. } => {
-                self.callees.extend(self.cx.adt(*def).and_then(|a| a.ctor));
+                self.run(self.cx.adt(*def).and_then(|a| a.ctor));
                 self.args(args);
             }
             E::Call {
@@ -444,7 +454,7 @@ impl Visit for Calls<'_, '_> {
             } => self.other |= args.iter().any(|a| runs_methods(self.cx, *i, a)),
             E::Call { callee, args } => {
                 match self.w.stores.callees(self.cx, callee, args) {
-                    Some(cs) => self.callees.extend(cs),
+                    Some(cs) => self.run(cs),
                     None => self.unknown(callee),
                 }
                 self.args(args);

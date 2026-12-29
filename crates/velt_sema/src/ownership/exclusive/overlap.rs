@@ -34,7 +34,7 @@ use super::keeps;
 use super::keeps_types::Args;
 use super::reads;
 use super::runs_code::{self, CodeWritten};
-use super::stores::{primitive, runs_methods, Stores};
+use super::stores::{primitive, runs_methods, Path, Stores};
 use super::uses::{Access, Collector, Place, Proj, Use};
 use super::ArgUses;
 use crate::ownership::soft::make_share;
@@ -58,6 +58,10 @@ pub(super) struct Replaced {
     below: FxHashMap<DefId, Vec<DefId>>,
     holds: RefCell<FxHashMap<TyId, bool>>,
 }
+
+/// Whether a function writes its `this`, the params it writes as a value, those it changes, and the
+/// paths it replaces, where they are known.
+pub(super) type Adds = (bool, Vec<TyId>, Vec<TyId>, Option<Vec<Path>>);
 
 /// The places such code replaces, by type.
 #[derive(Default, PartialEq)]
@@ -129,6 +133,25 @@ impl Replaced {
             below,
             holds: RefCell::default(),
         }
+    }
+
+    /// What function `d`, no hook, adds to these answers, where it may: it is a value of the
+    /// program, and replaces something of what it writes.
+    pub(super) fn added(cx: &Ctx, stores: &Stores, d: DefId) -> Option<Adds> {
+        let Some(crate::hir::Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let this = (cx.fn_info(d).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
+        let written = super::runs_code::params_written(cx, d, f);
+        let mut paths = stores.of_fn(d).map(<[Path]>::to_vec);
+        if stores.values.binary_search(&d).is_err()
+            || written.is_empty() && !this
+            || paths.as_ref().is_some_and(|p| p.is_empty())
+        {
+            return None;
+        }
+        paths.iter_mut().for_each(|p| p.sort_unstable());
+        Some((this, written, written_params(cx, d, f), paths))
     }
 
     /// May such code replace field `index` of a value of type `base` (an object on the way)?

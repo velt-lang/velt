@@ -627,3 +627,80 @@ function main() { console.log(page(\"p\"), presses); }
         assert_eq!(kept.over_the_whole_program(), None, "{to}");
     }
 }
+
+/// Two functions that call each other have their answers from one another as well: when the edit takes
+/// away where they began, neither may go on by the other's. (`above`: what the edit reaches is made
+/// again from nothing.)
+#[test]
+fn an_answer_that_went_in_a_circle_goes_with_its_beginning() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); }
+function ping(a: A, k: number): void { if (k > 0) pong(a, k - 1); a.c = new C(); }
+function pong(a: A, k: number): void { if (k > 0) ping(a, k - 1); console.log(a.c.n); }
+function far(a: A): void { pong(a, 3); }
+function main() { const a = new A(); const c = a.c; far(a); console.log(c.n, a.c.n); }
+";
+    series(
+        src,
+        &[
+            ("a.c = new C(); }", "console.log(k); }"),
+            ("console.log(a.c.n); }", "a.c = new C(); }"),
+            ("{ pong(a, 3); }", "{ console.log(a.c.n); }"),
+        ],
+    );
+}
+
+/// What a param is given on to: a function value, through two that call each other, and a method chosen
+/// at run time by its name.
+#[test]
+fn what_a_function_value_is_given_is_followed() {
+    let src = "class C { n: number = 1; }
+class A { c: C = new C(); }
+const change: (a: A) => void = Date.now() > 0 ? (a) => { a.c = new C(); } : (a) => { console.log(a.c.n); };
+function left(a: A, k: number): void { if (k > 0) right(a, k - 1); change(a); }
+function right(a: A, k: number): void { if (k > 0) left(a, k - 1); console.log(a.c.n); }
+interface Does { does(a: A): void; }
+class One implements Does { does(a: A): void { console.log(a.c.n + 1); } }
+class Two implements Does { does(a: A): void { console.log(a.c.n + 2); } }
+function by(d: Does, a: A): void { d.does(a); }
+function main() {
+  const a = new A();
+  const c = a.c;
+  right(a, 2);
+  const e = a.c;
+  by(Date.now() > 0 ? new One() : new Two(), a);
+  console.log(c.n, e.n, a.c.n);
+}
+";
+    series(
+        src,
+        &[
+            ("change(a); }", "console.log(k); }"),
+            ("console.log(a.c.n); }\ninterface", "change(a); }\ninterface"),
+            ("console.log(a.c.n + 1);", "change(a);"),
+            ("{ d.does(a); }", "{ console.log(a.c.n); }"),
+        ],
+    );
+}
+
+/// A closure that begins to call what may run it again, through a function value: its variable gets a
+/// cell, and loses it with the edit back.
+#[test]
+fn a_closure_that_begins_to_run_again_is_seen() {
+    let src = "class Row { n: number = 1; }
+let hook: ((k: number) => void) | null = null;
+function again(k: number): void { const h = hook; if (h !== null && k > 0) h(k - 1); }
+function make(): void {
+  let row = new Row();
+  hook = (k: number) => { const r = row; console.log(k); row = new Row(); row.n = r.n + 1; console.log(r.n, row.n); };
+}
+function main() { make(); again(1); again(3); }
+";
+    series(
+        src,
+        &[
+            ("console.log(k); row", "again(k); row"),
+            ("h(k - 1); }", "console.log(k); }"),
+        ],
+    );
+}

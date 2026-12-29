@@ -128,13 +128,18 @@ impl Kept {
         if self.is_unnamed_in(cx, &reach) {
             return Err("the edit reaches a hook or a generator".into());
         }
-        let fns = cx.unit_fns();
-        reach.extend(self.exclusive.around.iter().map(|d| outer(cx, *d)));
-        let reach: Vec<DefId> = (fns.into_iter())
-            .filter(|d| reach.contains(&outer(cx, *d)))
+        let fns: Vec<(DefId, DefId)> = (cx.unit_fns().into_iter())
+            .map(|d| (d, outer(cx, d)))
             .collect();
+        let among = |reach: &FxHashSet<DefId>| -> Vec<DefId> {
+            let of = fns.iter().filter(|(_, by)| reach.contains(by));
+            of.map(|(d, _)| *d).collect()
+        };
+        let above = among(&reach);
+        reach.extend(self.exclusive.around.iter().map(|d| outer(cx, *d)));
+        let reach = among(&reach);
         crate::timings::say(|| format!("kept: {} other, {} asked again", other.len(), reach.len()));
-        (self.exclusive.again(cx, other, &reach)).map_err(String::from)
+        (self.exclusive.again(cx, other, (&above, &reach))).map_err(String::from)
     }
 }
 

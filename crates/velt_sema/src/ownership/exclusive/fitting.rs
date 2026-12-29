@@ -7,20 +7,30 @@ use crate::hir::{DefId, Expr, TyId, TyKind};
 /// The function values of the program that a call of the function value `f` may run; `None`
 /// where they are not all known.
 pub(super) fn run_by_call(cx: &Ctx, stores: &Stores, f: &Expr) -> Option<Vec<DefId>> {
+    let called = called_through(cx, f)?;
+    stores.looked_around.set(true);
+    Some(fitting(cx, stores, called))
+}
+
+/// The function type a call of the function value `f` goes through; `None` where what it may run is not
+/// all known.
+pub(super) fn called_through(cx: &Ctx, f: &Expr) -> Option<TyId> {
     let mut t = f.ty;
     while let TyKind::Option(x, _) = cx.ty.kind(t) {
         t = *x;
     }
-    let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(t) else {
-        return None;
-    };
     // std checked before the program is known: the value may be any of its.
-    if cx.makes_unit() {
-        return None;
-    }
-    stores.looked_around.set(true);
+    let known = matches!(cx.ty.kind(t), TyKind::FnPtr { .. }) && !cx.makes_unit();
+    known.then_some(t)
+}
+
+/// The function values of the program that a call through the function type `t` may run.
+pub(super) fn fitting(cx: &Ctx, stores: &Stores, t: TyId) -> Vec<DefId> {
+    let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(t) else {
+        return vec![];
+    };
     let values = stores.values.iter().copied();
-    Some(values.filter(|v| fits(cx, *v, params, *ret)).collect())
+    values.filter(|v| fits(cx, *v, params, *ret)).collect()
 }
 
 /// May function value `v` of the program be the one a call through type `params => ret` runs?

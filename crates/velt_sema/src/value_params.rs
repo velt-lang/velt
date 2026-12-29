@@ -12,7 +12,10 @@
 //! Asked by the exclusivity check (`const`s, loops) and by lowering (`stable_borrow`); one scan of
 //! every body, then a walk up the callers from what changed.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+mod again;
+pub(crate) use again::Taken;
 
 use crate::replaced_holders::member;
 
@@ -30,6 +33,8 @@ pub struct ValueParams {
     /// Per method name, the params that may reach one in any method of that name, counted from
     /// the end (bit `k`: the `k`th from the last), as a closure's captures and `this` come first.
     methods: FxHashMap<String, u64>,
+    /// The names of the methods chosen at run time that a param is given on to.
+    chosen: FxHashSet<String>,
     /// The constructor `new` of each class called in a body runs.
     ctors: FxHashMap<DefId, DefId>,
     /// What each body does with its function's params, of those that do something: what the rest is
@@ -92,6 +97,11 @@ impl ValueParams {
             })
             .fold(0, |bits, i| bits | 1 << i)
     }
+}
+
+/// Is `name` a closure's, or of one a reload took out (`crate::kept`), which no call asks for?
+fn is_closure(name: &str) -> bool {
+    name.starts_with("{closure#") || name.starts_with("{taken out#")
 }
 
 /// What a call needs of the program, which the checker and lowering hold differently.
@@ -270,20 +280,6 @@ impl ValueParams {
     }
 }
 
-impl ValueParams {
-    /// Do the bodies `fns`, which are all closures of those among them, do with their params what they
-    /// did when these answers were made?
-    pub(crate) fn say_the_same<'a>(&self, fns: &[(DefId, &FnDef)], calls: &dyn Calls<'a>) -> bool {
-        let captures = captures(fns);
-        fns.iter().all(|&(d, f)| {
-            let was = self.parts.get(&d);
-            let now = part_of(d, f, calls, &captures);
-            self.params.get(&d) == Some(&f.params.len())
-                && was.map_or(now == Part::default(), |was| *was == now)
-        })
-    }
-}
-
 /// Each closure's captures, in the order of the params that hold them.
 fn captures(fns: &[(DefId, &FnDef)]) -> FxHashMap<DefId, Vec<LocalId>> {
     (fns.iter())
@@ -383,6 +379,7 @@ fn of_parts(fns: &[(DefId, &FnDef)], parts: FxHashMap<DefId, Part>) -> ValuePara
             }
         }
     }
+    let chosen = method_callers.keys().map(|n| n.to_string()).collect();
     let mut methods: FxHashMap<String, u64> = FxHashMap::default();
     for (d, bits) in &out {
         let (Some(name), Some(&count)) = (names.get(d), params.get(d)) else {
@@ -399,6 +396,7 @@ fn of_parts(fns: &[(DefId, &FnDef)], parts: FxHashMap<DefId, Part>) -> ValuePara
         bits: out,
         params,
         methods,
+        chosen,
         ctors,
         parts,
     }

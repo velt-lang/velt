@@ -17,6 +17,9 @@ pub(super) struct Tables {
     pub(super) written: runs_code::CodeWritten,
     /// The captures the closures that may be called again while they run got a cell for, or are counted.
     pub(super) again: reentrant::Again,
+    /// `Ctx::runs_code` and `Ctx::reaches_writes`.
+    pub(super) runs_code: FxHashSet<DefId>,
+    pub(super) reaches_writes: FxHashSet<DefId>,
 }
 
 impl Tables {
@@ -52,6 +55,8 @@ impl Tables {
             replaced,
             written,
             again,
+            runs_code: cx.runs_code.clone(),
+            reaches_writes: cx.reaches_writes.clone(),
         }
     }
 }
