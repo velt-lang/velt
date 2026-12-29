@@ -143,9 +143,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
-    /// The errors are those of a second check with another JSX runtime too (`jsx_runtime`), whose files
-    /// aren't this session's.
-    pub checked_twice: bool,
+    pub second_look: bool, // A second check for what errors come from (`jsx_runtime`).
+    pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).

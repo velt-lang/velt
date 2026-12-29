@@ -29,7 +29,7 @@ struct Unnamed {
 
 /// Looks at the errors the check of `loaded` gave `sess`.
 pub(super) fn settle(sess: &mut Session, opts: &BuildOptions, scope: &CheckScope, loaded: &Loaded) {
-    if sess.generator_build || !sess.has_errors() {
+    if sess.generator_build || sess.second_look || !sess.has_errors() {
         return;
     }
     let Some(graph) = opts.packages.as_ref() else {
@@ -60,26 +60,41 @@ pub(super) fn settle(sess: &mut Session, opts: &BuildOptions, scope: &CheckScope
     };
     let before = sess.diagnostics.len();
     let sm = &sess.sm;
-    (sess.diagnostics).retain(|d| !d.is_error() || left.contains(&d.render(sm)));
-    let gone = before - sess.diagnostics.len();
-    if gone > 0 {
-        sess.diagnostics.insert(0, said(&jsx, &name, gone));
+    let mut first = None;
+    (sess.diagnostics).retain(|d| {
+        let text = d.is_error().then(|| d.render(sm));
+        let gone = text.filter(|t| !left.contains(t));
+        let stays = gone.is_none();
+        first = first.take().or(gone);
+        stays
+    });
+    if let Some(first) = first {
+        let gone = before - sess.diagnostics.len();
+        let first = first.lines().next().unwrap_or_default();
+        sess.diagnostics.insert(0, said(&jsx, &name, gone, first));
         sess.checked_twice = true;
     }
 }
 
-fn said(jsx: &Unnamed, name: &str, gone: usize) -> Diagnostic {
-    let errors = if gone == 1 { "error" } else { "errors" };
+/// The error for `gone` ones that naming the runtime takes away. The `first` of them is told: a runtime
+/// that takes any props takes away a real mistake in JSX that is meant for `velt/jsx` too.
+fn said(jsx: &Unnamed, name: &str, gone: usize, first: &str) -> Diagnostic {
+    let not_shown = match gone {
+        1 => format!("this takes away one error: {first}"),
+        _ => format!("this takes away {gone} errors, which are not shown; the first: {first}"),
+    };
     let message = format!(
         "`{}` names no JSX runtime in its package.velt, so this is compiled for `velt/jsx`; its dependency `{name}` has one",
         jsx.package
     );
     Diagnostic::error(message, jsx.span)
         .with_note(format!(
-            "add `jsx: {{ importSource: \"{name}\" }}` to package.velt ({gone} {errors} that this takes away {} not shown)",
-            if gone == 1 { "is" } else { "are" }
+            "add `jsx: {{ importSource: \"{name}\" }}` to package.velt"
         ))
-        .with_note("for JSX that is meant for `velt/jsx`, add `jsx: { importSource: \"velt/jsx\" }`")
+        .with_note(not_shown)
+        .with_note(
+            "for JSX that is meant for `velt/jsx`, add `jsx: { importSource: \"velt/jsx\" }`",
+        )
 }
 
 fn errors_of(sess: &Session) -> HashSet<String> {
@@ -189,6 +204,8 @@ fn errors_with(
         ..scope.whole.as_deref().unwrap_or(scope).clone()
     };
     let mut sess = Session::new();
+    // The JSX of another package that names no runtime keeps its errors here: they are its own to tell.
+    sess.second_look = true;
     match recover::check_recovering(&mut sess, &opts, &scope) {
         Ok(()) | Err(super::BuildError::Diagnostics) => Some(errors_of(&sess)),
         Err(_) => None,
@@ -293,7 +310,7 @@ export function page(title: string) {
                 "{said}"
             );
             assert!(
-                said.contains("errors that this takes away are not shown"),
+                said.contains("errors, which are not shown; the first: "),
                 "{said}"
             );
             app.takes_runtime_from("ui");
@@ -348,6 +365,71 @@ export function page(title: string) {
             ("page.tsx", page),
         ];
         assert_eq!(app(&bad, false).errors(), ["mismatched types"]);
+    }
+
+    /// A runtime that takes any element with any props takes away a real mistake in JSX for `velt/jsx`:
+    /// the error tells it.
+    #[test]
+    fn a_mistake_that_the_other_runtime_accepts_is_told() {
+        let page = "export function page() {\n  return <p clas=\"x\">a</p>;\n}\n";
+        let main = "import { page } from \"./page\";\npage();\n";
+        let app = app(&[("main.velt", main), ("page.tsx", page)], false);
+        let any = RUNTIME.replace(
+            "interface IntrinsicElements { box: { label?: string; children?: any }; }",
+            "interface IntrinsicElements { [name: string]: any; }",
+        );
+        assert_ne!(any, RUNTIME);
+        std::fs::write(app.tmp.path().join("ui/src/jsx-runtime.ts"), any).unwrap();
+        let mut sess = Session::new();
+        let _ = check_with(&mut sess, &app.opts, &CheckScope::default());
+        let said = sess.render_diagnostics();
+        assert!(said.contains(HINT), "{said}");
+        let told = said
+            .lines()
+            .find(|l| l.contains("this takes away one error: "));
+        let told = told.unwrap_or_else(|| panic!("{said}"));
+        assert!(
+            told.contains("page.tsx:2:13: error: ") && told.contains("clas"),
+            "{told}"
+        );
+    }
+
+    /// Two packages that name no runtime: one is told, and the other's errors stay until it is mended.
+    #[test]
+    fn each_package_is_told_of_in_turn() {
+        let main = format!("import {{ card }} from \"card\";\ncard();\n{MAIN}");
+        let mut app = app(&[("main.velt", &*main), ("page.tsx", PAGE)], false);
+        let card = app.tmp.path().join("card");
+        std::fs::create_dir_all(card.join("src")).unwrap();
+        let text = "export function card() {\n  return <box label=\"c\" />;\n}\n";
+        std::fs::write(card.join("src/lib.tsx"), text).unwrap();
+        let (root, ui) = (app.tmp.path().join("app"), app.tmp.path().join("ui"));
+        let mut graph = vpm::PackageGraph::default();
+        let ui = ("ui".to_string(), ui);
+        let of_app = BTreeMap::from([ui.clone(), ("card".to_string(), card.clone())]);
+        graph.add("app", &root, of_app);
+        graph.add("ui", &ui.1, BTreeMap::new());
+        graph.add("card", &card, BTreeMap::from([ui]));
+        app.opts.packages = Some(graph);
+        let hints = |errors: &[String]| -> Vec<bool> {
+            errors
+                .iter()
+                .map(|e| e.contains("names no JSX runtime"))
+                .collect()
+        };
+        let first = app.errors();
+        assert!(hints(&first)[0], "{first:#?}");
+        assert!(
+            first.len() > 1 && !hints(&first)[1..].contains(&true),
+            "{first:#?}"
+        );
+        app.takes_runtime_from("ui");
+        let second = app.errors();
+        assert_eq!(second.len(), 1, "{second:#?}");
+        assert!(
+            second[0].starts_with("`card` names no JSX runtime"),
+            "{second:#?}"
+        );
     }
 
     /// The editor's line: at the document's JSX, no error, and only where a runtime isn't named.
