@@ -86,6 +86,55 @@ fn the_function_no_longer_keeps_its_argument() {
 }
 
 #[test]
+fn a_waiting_caller_still_needs_the_contract_of_a_removed_function() {
+    let dir = test_dir::TestDir::new();
+    let lib = dir.path().join("lib.velt");
+    let src = format!(
+        r#"import {{ readLineSync }} from "velt/process";
+{LIB}
+export function call(): void {{
+  const b = new Box();
+  console.log("entered");
+  readLineSync();
+  console.log(previous(), f(b));
+}}
+"#
+    );
+    std::fs::write(&lib, &src).unwrap();
+    std::fs::write(
+        dir.path().join("main.velt"),
+        "import { call } from \"./lib\";\nsetInterval(() => { call(); }, 50);\n",
+    )
+    .unwrap();
+    let (dev, _input) = Dev::waiting(dir.path(), &[("VELT_DEV_WARM", "off")]);
+    dev.wait_stdout(Mark::default(), "entered").unwrap();
+    let mark = dev.mark();
+    std::fs::write(
+        &lib,
+        src.replace("function f(", "function g(")
+            .replace("f(b)", "g(b)"),
+    )
+    .unwrap();
+    dev.wait_stderr(mark, "velt dev: hot-swapped").unwrap();
+    let mark = dev.mark();
+    std::fs::write(&lib, src.replace("return x.n;", "kept = x; return x.n;")).unwrap();
+    dev.wait_stderr_any(
+        mark,
+        &[
+            "velt dev: restarted",
+            "velt dev: hot-swapped",
+            "velt dev: build failed",
+        ],
+    )
+    .unwrap();
+    let log = dev.stderr_since(mark).join("\n");
+    assert!(
+        log.contains("velt dev: restarted (the signature of "),
+        "{log}"
+    );
+}
+
+#[test]
 fn a_closure_in_the_edited_file_keeps_the_other_argument() {
     let dir = test_dir::TestDir::new();
     let lib = dir.path().join("lib.velt");

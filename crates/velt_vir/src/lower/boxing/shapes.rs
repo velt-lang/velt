@@ -65,6 +65,10 @@ fn describe(name: &str, before: &Shape, after: &Shape) -> String {
     let (kind, full) = name.split_once(' ').unwrap_or(("", name));
     match kind {
         "fn" => return format!("the signature of {full} changed"),
+        "pass" => {
+            let shown = before.first().map_or(full, |(name, _)| name);
+            return format!("the signature of {shown} changed");
+        }
         "captures" => return format!("the captures of {full} changed"),
         "let" => return "the type of a module state slot changed".to_string(),
         "enum" => return format!("the members of {full} changed"),
@@ -94,7 +98,34 @@ impl Cx<'_> {
                 out.entry(name).or_default().push(shape);
             }
         }
-        Shapes(out)
+        let mut shapes = Shapes(out);
+        self.passing_shapes(None, |key, shape| {
+            shapes.0.insert(key, shape);
+        });
+        shapes
+    }
+
+    /// Only a lowered body has callers compiled to its passing convention.
+    /// Before it is needed, a declaration can have provisional modes. Use
+    /// the emitted symbol, including the instance and any calling adapter.
+    pub(super) fn passing_shapes(
+        &self,
+        built: Option<&rustc_hash::FxHashSet<usize>>,
+        mut record: impl FnMut(String, Vec<Shape>),
+    ) {
+        for (work, id) in &self.work_map {
+            let i = id.0 as usize;
+            if built.is_some_and(|ids| !ids.contains(&i)) {
+                continue;
+            }
+            let Some(d) = crate::lower::work_defs::work_def(work) else {
+                continue;
+            };
+            if let (Def::Fn(f), Some(code)) = (self.hir.def(d), self.funcs[i].as_ref()) {
+                let key = format!("pass {}", code.symbol);
+                record(key, vec![vec![(f.name.clone(), ownership(f))]]);
+            }
+        }
     }
 
     pub(super) fn shapes_of(&self, def: &Def) -> Vec<(String, Shape)> {
@@ -135,7 +166,7 @@ impl Cx<'_> {
                 let throws = own.map(|t| self.type_key(t)).unwrap_or_default();
                 let ret = self.type_key(f.ret);
                 let sig = format!("({}) => {ret} throws {throws}", params.join(", "));
-                let mut out = vec![(format!("fn {}", f.name), vec![(ownership(f), sig)])];
+                let mut out = vec![(format!("fn {}", f.name), vec![(String::new(), sig)])];
                 if !f.captures.is_empty() {
                     let local = |c: &velt_sema::hir::Capture| {
                         let l = f.body.locals.get(c.inner.0 as usize)?;

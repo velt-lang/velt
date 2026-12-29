@@ -8,6 +8,49 @@ use velt_sema::hir::Def;
 use super::{record, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
+    /// Cover functions first demanded on this save too. A body-only edit
+    /// normally keeps every mode, so leave the shared seed alone then.
+    pub(in crate::lower) fn refresh_passing(&mut self, cx: &Cx<'_>, built: &[usize]) {
+        let built = built.iter().copied().collect();
+        cx.passing_shapes(Some(&built), |key, shape| {
+            if self.shapes.0.get(&key) != Some(&shape) {
+                self.shapes.0.insert(key, shape);
+            }
+        });
+    }
+
+    /// A slot can go unused and return several saves later. Its earlier
+    /// callers can still be waiting. Only record modes from the running
+    /// version, never from a proposed save that might not take effect.
+    pub fn passing_change(
+        &self,
+        next: &CountedSeed,
+        retired: &mut std::collections::BTreeMap<String, String>,
+    ) -> Option<String> {
+        if Arc::ptr_eq(&self.0, &next.0) {
+            return None;
+        }
+        for (key, shape) in &self.shapes.0 {
+            if key.starts_with("pass ") && !next.shapes.0.contains_key(key) {
+                let Some((_, modes)) = shape.first().and_then(|s| s.first()) else {
+                    return Some("a previous argument list is unknown".into());
+                };
+                retired.insert(key.clone(), modes.clone());
+            }
+        }
+        for (key, old) in retired {
+            if let Some(new) = next.shapes.0.get(key) {
+                let Some((name, modes)) = new.first().and_then(|s| s.first()) else {
+                    return Some("a new argument list is unknown".into());
+                };
+                if modes != old {
+                    return Some(format!("the signature of {name} changed"));
+                }
+            }
+        }
+        None
+    }
+
     /// Only closures in the edited files can change their interface in a splice.
     /// Keep a record for new ones too, for the save after this one.
     pub(in crate::lower) fn refresh_closures(&mut self, cx: &Cx<'_>, names: &FxHashSet<String>) {

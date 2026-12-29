@@ -289,6 +289,7 @@ impl KeptLowering {
                 if !closures_changed.is_empty() {
                     self.seed.refresh_closures(cx, &closures_changed);
                 }
+                self.seed.refresh_passing(cx, &built);
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
