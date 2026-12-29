@@ -159,6 +159,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    chains grouped up to a fixed size, each group in the unit a hash of its first function's
    symbol picks, so a release build after an edit recompiles the units of the functions the edit
    changed (and of those that import their bodies) and takes the others from the build cache.
+   Once the units are planned the program's functions are put away in a compact form
+   (`vir::Function::pack`), and each unit takes out those it prints, so the optimized program isn't
+   kept beside the clang processes.
    Past the inliner's knee (64,000) an edit also changes what library functions inline, so more
    units are compiled again. Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's

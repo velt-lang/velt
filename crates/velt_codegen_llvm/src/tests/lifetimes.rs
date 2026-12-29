@@ -46,3 +46,45 @@ fn a_small_function_has_no_lifetimes() {
     let ir = crate::emit_ir(&texts(40), "x86_64-unknown-linux-gnu").unwrap();
     assert!(!ir.contains("llvm.lifetime"), "{ir}");
 }
+
+/// Texts that a called function writes through its out-pointer, in a loop: each lives from its call to
+/// the next one's, not on through the loop, also where that function's body is put away
+/// (`emit_objects_packing`). Its callers go by the name of its last parameter.
+#[test]
+fn a_packed_callee_s_out_pointer_is_known() {
+    let mut pb = ProgramBuilder::new();
+    let sink = pb.ext("use_text", &[Ptr], Unit, false);
+    let more = pb.ext("more", &[], Bool, false);
+    let mut callee = FuncBuilder::internal("fill", &[Ptr], Unit);
+    let b = callee.block();
+    callee.ret(b, Operand::Const(Const::Unit, Unit));
+    let mut callee = callee.finish();
+    callee.locals[0].name = Some("ret.out".into());
+    let callee = pb.add(callee);
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let (entry, first, end) = (fb.block(), fb.block(), fb.block());
+    fb.goto(entry, first);
+    let mut b = first;
+    for _ in 0..60 {
+        let (text, at) = (fb.local(Agg(STR_AGG)), fb.local(Ptr));
+        fb.assign(b, at, Rvalue::AddrOf(Place::local(text)));
+        b = fb.call(b, Callee::Func(callee), vec![copy_local(at)], None);
+        b = fb.call(b, Callee::Extern(sink), vec![copy_local(at)], None);
+    }
+    let again = fb.local(Bool);
+    b = fb.call(b, Callee::Extern(more), vec![], Some(again));
+    fb.branch(b, again, first, end);
+    fb.ret(end, int(0, I32));
+    pb.add(fb.finish());
+    let mut p = pb.finish();
+    let print = |p: &Program| {
+        let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+        crate::module::emit_module(p, &target, true).unwrap()
+    };
+    let whole = print(&p);
+    let ends = whole.matches("call void @llvm.lifetime.end.p0(").count();
+    assert_eq!(ends, 60, "{whole}");
+    let callee = p.funcs.iter_mut().find(|f| f.symbol == "fill");
+    callee.expect("it is there").pack();
+    assert_eq!(print(&p), whole);
+}
