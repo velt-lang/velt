@@ -153,7 +153,7 @@ describe("velt publish of a workspace's members", () => {
     const third = await s.ok("repo", ["publish", "--workspace"]);
     expect(published(third)).toEqual(["core"]);
     expect(third).toContain("Skipping `card` 0.1.0 (it is published already)");
-    expect(third).toContain("Skipping `ui` 0.3.0 (it is published already, with other contents");
+    expect(third).toContain("Skipping `ui` 0.3.0 (it is published already, and has changed since");
   });
 
   it("writes what the registry knows in place of the workspace", async () => {
@@ -178,7 +178,7 @@ describe("velt publish of a workspace's members", () => {
   it("refuses what nobody could install", async () => {
     const s = await repo();
     expect(await s.fails("repo/card", ["publish"])).toContain(
-      "it depends on the member `core`, whose version 0.4.1 is not in the registry",
+      "it is built from the member `core`, whose version 0.4.1 is not in the registry",
     );
     s.edit("repo/core/package.velt", `  devDependencies: { testkit: "workspace" },\n`, "");
     s.edit("repo/testkit/package.velt", `  dependencies: { core: "workspace" },\n`, "");
@@ -192,6 +192,43 @@ describe("velt publish of a workspace's members", () => {
       "its dependency `json` has no `version` in velt.workspace.velt",
     );
     expect(s.has(`${REGISTRY}/core/index.json`)).toBe(false);
+  });
+
+  it("doesn't publish a member that is built from what the registry doesn't have", async () => {
+    const s = await repo();
+    // `ui` hands on what `core` has, so `card` can use it without naming `core`.
+    s.edit(
+      "repo/ui/package.velt",
+      `"0.3.0",\n`,
+      `"0.3.0",\n  dependencies: { core: "workspace" },\n`,
+    );
+    s.write("repo/ui/src/lib.velt", `export * from "core";\n`);
+    s.edit("repo/card/package.velt", `core: "workspace", `, "");
+    s.write(
+      "repo/card/src/lib.velt",
+      `import { answer } from "ui";\n\nexport const x: number = answer();\n`,
+    );
+    await s.ok("repo", ["publish", "--workspace"]);
+    s.write("repo/core/src/more.velt", "export const more: number = 1;\n");
+    s.edit("repo/card/package.velt", "0.1.0", "0.2.0");
+    const changed =
+      "cannot publish `card`: it is built from the member `core`, which has changed since its version 0.4.1 was published; raise the `version` of `core` in core/package.velt";
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(changed);
+    expect(await s.fails("repo/card", ["publish"])).toContain(changed);
+    expect(s.has(`${REGISTRY}/card/0.2.0`)).toBe(false);
+    s.edit("repo/core/package.velt", "0.4.1", "0.4.2");
+    // Published in the version it has here, or before `card`.
+    expect(await s.fails("repo/card", ["publish"])).toContain("whose version 0.4.2 is not in");
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual(["core", "card"]);
+
+    // A license, a comment in the manifest or the workspace's `velt` is no such change.
+    s.write("repo/core/LICENSE", "MIT\n");
+    s.edit("repo/core/package.velt", `  name:`, `  // the core\n  name:`);
+    workspace(s, `velt: ">=0.1"`);
+    s.edit("repo/card/package.velt", "0.2.0", "0.3.0");
+    const last = await s.ok("repo", ["publish", "--workspace"]);
+    expect(published(last)).toEqual(["card"]);
+    expect(last).not.toContain("has changed since");
   });
 
   it("says which members it needs, and what isn't for several", async () => {

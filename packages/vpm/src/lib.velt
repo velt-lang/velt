@@ -125,7 +125,6 @@ export {
   addNative,
   Bundles,
   checkPublic,
-  isAsPublished,
   publish,
   publishedRequirements,
   publishedVersion,
@@ -148,6 +147,7 @@ export {
   nameDirectories,
   packageNames,
 } from "./registry/registry_dir";
+export { isAsPublished } from "./registry/as_published";
 export { promisedTargets } from "./registry/publish";
 export { lockRegistry, REGISTRY_LOCK } from "./registry/registry_lock";
 export { isOpenable } from "./login/sign_in";

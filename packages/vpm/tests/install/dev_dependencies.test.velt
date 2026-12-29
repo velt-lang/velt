@@ -68,6 +68,17 @@ describe("a package's dev dependencies", () => {
     expect(names(await w.install())).toEqual(["app", "db"]);
   });
 
+  it("are named as such where versions conflict", async () => {
+    const w = new World();
+    await w.publish("json", "1.0.0");
+    await w.publish("json", "2.0.0");
+    await w.publish("kit", "1.0.0", `dependencies: { json: "2" }`);
+    w.depends(`json: "1"`, `devDependencies: { kit: "1" }`);
+    const error = await w.error();
+    expect(error).toContain("\n  app 0.1.0 requires `json ^1`");
+    expect(error).toContain("\n  app 0.1.0 (devDependencies) → kit 1.0.0 requires `json ^2`");
+  });
+
   it("are left out of the published manifest", async () => {
     const w = new World();
     const dir = makePackage("lib", "1.0.0", `${DEV_GONE}, dependencies: { json: "1" }`);

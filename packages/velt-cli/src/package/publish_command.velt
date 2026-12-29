@@ -1,7 +1,7 @@
-// velt-cli: `velt publish`, the current package, or members of a workspace (`publish_members.velt`), copied into a directory registry or uploaded to a
-// server, with a prebuilt library for every target its `native` promises, or with the checksums of those
-// its release has (`native.prebuilt`); without targets, whoever
-// installs the package builds its sources.
+// velt-cli: `velt publish`, the current package, or members of a workspace (`publish_members.velt`),
+// copied into a directory registry or uploaded to a server, with a prebuilt library for every target its
+// `native` promises, or with the checksums of those its release has (`native.prebuilt`); without
+// targets, whoever installs the package builds its sources.
 
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
@@ -30,7 +30,7 @@ import {
   workspaceListing,
 } from "vpm";
 import { currentDirectory, currentPackage, warnUnusedRegistry } from "./current";
-import { checkNeighbours, membersToPublish, publishMembers } from "./publish_members";
+import { checkAlone, membersToPublish, publishMembers } from "./publish_members";
 import { sendReadme } from "./readme";
 
 /** `velt publish`. */
@@ -77,7 +77,7 @@ export async function publishCommand(
     const workspace = workspaceListing(root) == null ? null : Workspace.find(root);
     const member = workspace?.memberAt(root) ?? null;
     if (workspace != null && member != null && !nativeOnly && !member.manifest.isPrivate) {
-      await checkNeighbours(workspace, member, new Set());
+      await checkAlone(workspace, member);
     }
     await publishOne(root, args);
     return;
@@ -85,7 +85,7 @@ export async function publishCommand(
   const { workspace, members } = membersToPublish(selection);
   if (members.length == 1) {
     if (!nativeOnly) {
-      await checkNeighbours(workspace, members[0], new Set());
+      await checkAlone(workspace, members[0]);
     }
     await publishOne(members[0].dir, args);
     return;

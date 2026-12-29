@@ -191,7 +191,10 @@ async function publishFiles(
 }
 
 /** The files of the package at `root` as it is published, without the record of a release's libraries. */
-function ownFiles(root: string, published: PublishedManifest): ArchiveEntry[] throws VpmError {
+export function ownFiles(
+  root: string,
+  published: PublishedManifest,
+): ArchiveEntry[] throws VpmError {
   const paths = listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE);
   return withManifest(readFiles(root, paths), published.text);
 }
@@ -204,17 +207,6 @@ export async function publishedVersion(
   const version = parsedVersion(manifest);
   const index = await readIndex(loc, manifest.name);
   return index?.versions.find((v: IndexEntry): bool => isVersion(v, version)) ?? null;
-}
-
-/**
- * Whether the package at `root` has the contents that `entry` was published with. A neighbour in its
- * workspace that has a newer version since is no change. True also for one with native code, whose
- * published files are partly made when it is published.
- */
-export function isAsPublished(root: string, entry: IndexEntry): bool throws VpmError {
-  const published = publishedManifest(root, entry.dependencies);
-  return published.manifest.native != null ||
-    checksumOf(ownFiles(root, published)) == entry.checksum;
 }
 
 /** `publishFiles` with the lock of a directory registry held. */
@@ -282,7 +274,8 @@ function isVersion(entry: IndexEntry, version: Version): bool {
   }
 }
 
-function parsedVersion(manifest: Manifest): Version throws VpmError {
+/** The version of `manifest`. */
+export function parsedVersion(manifest: Manifest): Version throws VpmError {
   try {
     return Version.parse(manifest.version);
   } catch (e) {

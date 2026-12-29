@@ -6,7 +6,7 @@ import { UsageError } from "../args/usage_error";
 import { memberDependencies, selectMembers } from "../members/select";
 import { Selection } from "../members/selection";
 import { status } from "../terminal/style";
-import { IndexEntry, WORKSPACE_FILE } from "registry-core";
+import { IndexEntry, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
 import {
   findWorkspaceRoot,
   isAsPublished,
@@ -72,25 +72,62 @@ export function membersToPublish(selection: Selection): {
   return { workspace, members: publicMembers(workspace, selection) };
 }
 
+/** The members that `member` is built from, directly or not, the nearest first. */
+function builtFrom(workspace: Workspace, member: Member): Member[] {
+  const found: Member[] = [];
+  const open = [member];
+  for (let i: usize = 0; i < open.length; i++) {
+    for (const other of memberDependencies(workspace, open[i])) {
+      if (!found.some((m) => m.name == other.name)) {
+        found.push(other);
+        open.push(other);
+      }
+    }
+  }
+  return found;
+}
+
 /**
- * Throws when `member` depends on a member whose version isn't published, and won't be by then: `before`
- * are the names of those that are. Nobody could install it.
+ * Throws when `member` can't go out: something in its manifest is only its workspace's, or a member it is
+ * built from isn't in the registry as it is here, so that nobody could install or build what is
+ * published. `goingOut` are the names of those that are published before it.
  */
-export async function checkNeighbours(
+async function checkMember(
   workspace: Workspace,
   member: Member,
-  before: Set<string>,
+  goingOut: Set<string>,
 ): Promise<void> throws VpmError {
-  for (const other of memberDependencies(workspace, member)) {
-    if (before.has(other.name)) {
+  publishedRequirements(publishedMember(workspace, member).manifest);
+  for (const other of builtFrom(workspace, member)) {
+    if (goingOut.has(other.name)) {
       continue;
     }
+    const cannot = `cannot publish \`${member.name}\`: it is built from the member \`${other.name}\``;
     const to = registryFor(other);
-    if (await publishedVersion(to, other.manifest) == null) {
+    const entry = await publishedVersion(to, other.manifest);
+    if (entry == null && other.manifest.isPrivate) {
+      throw new VpmError(`${cannot}, which is \`private: true\`, so nobody could install it`);
+    }
+    if (entry == null) {
       throw new VpmError(
-        `cannot publish \`${member.name}\`: it depends on the member \`${other.name}\`, whose version ${other.manifest.version} is not in the registry \`${to.describe()}\`; publish it too (\`velt publish -p ${other.name} -p ${member.name}\`, or \`--workspace\`)`,
+        `${cannot}, whose version ${other.manifest.version} is not in the registry \`${to.describe()}\`; publish it too (\`velt publish -p ${other.name} -p ${member.name}\`, or \`--workspace\`)`,
       );
     }
+    if (!await isAsPublished(other.dir, to, entry)) {
+      throw new VpmError(
+        `${cannot}, which has changed since its version ${other.manifest.version} was published; raise the \`version\` of \`${other.name}\` in ${workspace.shown(other.dir)}/${MANIFEST_FILE} and publish it too`,
+      );
+    }
+  }
+}
+
+/** `checkMember` of the only member that is published, unless its version is there already. */
+export async function checkAlone(
+  workspace: Workspace,
+  member: Member,
+): Promise<void> throws VpmError {
+  if (await publishedVersion(registryFor(member), member.manifest) == null) {
+    await checkMember(workspace, member, new Set());
   }
 }
 
@@ -107,9 +144,9 @@ async function stepFor(member: Member, target: Locations): Promise<Step> throws 
     return { member, left: "libraries" };
   }
   const changed =
-    isAsPublished(member.dir, entry)
+    await isAsPublished(member.dir, target, entry)
       ? ""
-      : `, with other contents than are here now: raise its \`version\` to publish these`;
+      : `, and has changed since: raise its \`version\` to publish what is here`;
   status("Skipping", `${named(member)} (it is published already${changed})`);
   return { member, left: "nothing" };
 }
@@ -123,14 +160,13 @@ export async function publishMembers(
 ): Promise<void> throws VpmError {
   warnUnusedRegistry(registryFor(members[0]));
   const steps: Step[] = [];
-  const before = new Set<string>();
+  const goingOut = new Set<string>();
   for (const member of members) {
-    publishedRequirements(publishedMember(workspace, member).manifest);
-    await checkNeighbours(workspace, member, before);
-    before.add(member.name);
     const step = await stepFor(member, registryFor(member));
     if (step.left == "all") {
+      await checkMember(workspace, member, goingOut);
       await check(member.dir);
+      goingOut.add(member.name);
     }
     steps.push(step);
   }
