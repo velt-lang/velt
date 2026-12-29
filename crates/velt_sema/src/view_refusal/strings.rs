@@ -67,7 +67,7 @@ impl Body<'_, '_> {
             return None;
         }
         // A copy of its members is made of reads: `{ ...v }` of a string has its characters.
-        let copied = |&s: &TyId| cx.ty.opt_payload(s).unwrap_or(s) == t;
+        let copied = |&s: &TyId| cx.present(s) == t;
         if cx.object_impls.views.spreads.iter().any(copied) {
             return None;
         }

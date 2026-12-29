@@ -21,6 +21,9 @@ pub enum Question {
         dirs: Vec<PathBuf>,
         args: Vec<OsString>,
     },
+    /// `publishable`: whether what the package here exports imports only its `dependencies`; else
+    /// each import that doesn't, on stderr, and exit code 1.
+    Publishable,
     /// `playground glue`: the JavaScript that runs a module in the browser.
     PlaygroundGlue,
     /// `playground build <dir> [--release]`: `<dir>/main.velt` to `<dir>/main.wasm`.
@@ -46,6 +49,7 @@ pub(super) fn parse(sub: &str, args: Vec<String>) -> Result<Option<Question>, St
                 args: args.iter().map(OsString::from).collect(),
             }
         }
+        ("publishable", []) => Question::Publishable,
         ("playground", ["glue"]) => Question::PlaygroundGlue,
         ("playground", ["build", dir, rest @ ..]) if matches!(rest, [] | ["--release"]) => {
             Question::PlaygroundBuild {
@@ -53,7 +57,11 @@ pub(super) fn parse(sub: &str, args: Vec<String>) -> Result<Option<Question>, St
                 release: !rest.is_empty(),
             }
         }
-        ("toolchain-info" | "doctor" | "target-packs" | "unchanged-tests" | "playground", _) => {
+        (
+            "toolchain-info" | "doctor" | "target-packs" | "unchanged-tests" | "publishable"
+            | "playground",
+            _,
+        ) => {
             return Err(format!(
                 "unexpected arguments for the compiler's `{sub}`: `{}` (are `velt` and `veltc` \
                  from one toolchain?)",
@@ -97,6 +105,7 @@ mod tests {
                 args: vec!["test".into(), "--release".into()],
             }
         );
+        assert_eq!(ask(&["publishable"]), Question::Publishable);
         assert_eq!(ask(&["playground", "glue"]), Question::PlaygroundGlue);
         for (args, release) in [
             (&["playground", "build", "d"][..], false),
@@ -107,6 +116,7 @@ mod tests {
         }
         for bad in [
             &["doctor", "x"][..],
+            &["publishable", "x"],
             &["playground"],
             &["playground", "build", "d", "x"],
             &["unchanged-tests", "3", "a", "test"],

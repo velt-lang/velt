@@ -1,0 +1,55 @@
+// Closures that change what they captured, and a text sent on a channel. Both go through the same generic
+// functions, the program's and std's, and a text takes no closure to the other task.
+import { Channel, channel } from "velt/sync";
+
+class Row {
+  onPress: ((n: number) => void) | null = null;
+  constructor(public label: string) {}
+}
+
+function rows(): Row[] {
+  let last = 0;
+  let sum = 0;
+  const one = new Row("one");
+  one.onPress = (n) => {
+    last = n;
+  };
+  const two = new Row("two");
+  two.onPress = (n) => {
+    sum += n;
+    console.log(`two ${sum}`);
+  };
+  return [one, two];
+}
+
+async function made(): Promise<Row[]> {
+  return rows();
+}
+
+function same<T>(x: T): T {
+  return x;
+}
+
+async function read(c: Channel<string>): Promise<string> {
+  let all = "";
+  for (let i = 0; i < 3; i++) {
+    all += (await c.receive()) ?? "?";
+  }
+  return all;
+}
+
+async function main() {
+  const c = channel<string>(4);
+  const all = await spawn(made());
+  same(all[1]).onPress?.(2);
+  same(all[1].onPress)?.(3);
+  all.reduce((p, x) => x, all[0]).onPress?.(4);
+  (await Promise.resolve(all[1].onPress))?.(5);
+  const first = same("a");
+  const second = ["b", "c"].reduce((p, x) => p + x, "");
+  const third = await Promise.resolve("d");
+  await c.send(first);
+  await c.send(second);
+  await c.send(third);
+  console.log(await spawn(read(c)));
+}

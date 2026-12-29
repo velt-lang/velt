@@ -87,11 +87,11 @@ export function templateNamed(name: string): Template throws UsageError {
   return found;
 }
 
-/** The files of a package called `name`. `releaseTag` is the toolchain's, "" when it has none. */
+/** The files of a package called `name`; `pin` is its `velt` field, if it has one. `releaseTag` is the toolchain's, "" when it has none. */
 export function templateFiles(
   template: Template,
   name: string,
-  pin: string,
+  pin: string | null,
   releaseTag: string,
 ): ScaffoldFile[] throws VpmError {
   const files: ScaffoldFile[] = [

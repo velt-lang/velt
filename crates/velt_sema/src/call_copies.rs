@@ -111,7 +111,7 @@ pub(crate) fn run(p: &mut Program) {
             next,
             new: vec![],
         };
-        if let Def::Fn(f) = &mut p.defs[at] {
+        if let Some(Def::Fn(f)) = p.defs.get_mut(at) {
             if !std(f) {
                 visit::block(&mut f.body.block, &mut calls);
             }

@@ -320,7 +320,7 @@ function turnShared(e: usize, mode: u32): void {
  * `run`): other threads see this one's effects through module state, shared objects and the
  * process's end, not only when a task moves.
  * Ends at anything else (the locked step takes it), and on worker 0 once the root of `main` is
- * done (its loop looks at that between steps). Each poll counts as `after`'s; no watch: neither
+ * done (its loop looks at that between steps), or after each poll where a JS host drives it. Each poll counts as `after`'s; no watch: neither
  * task is fresh.
  */
 @inline("always")
@@ -342,6 +342,11 @@ function runLocal(e: usize, mode: u32, first: usize): void {
       return;
     }
     if (root !== 0 && (m.load32(root + t.T_FLAGS) & t.ROOT_DONE) !== 0) {
+      return;
+    }
+    // Worker 0 of a JS host: its turn looks after each step whether the host waits for it
+    // (sched_host.velt), and takes this task on again with no lock either.
+    if (pk.ZERO_ALONE && e === g) {
       return;
     }
     if (own) {
