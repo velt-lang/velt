@@ -170,6 +170,38 @@ fn a_body_edit_swaps_for_calls_and_function_values() {
     assert_eq!(reload(edit), (swapped(1), "2\n2\n7\n".into()));
 }
 
+/// The first version is made of bodies put away as of others, and its functions are checked as they
+/// are read: every one with a fault is named, and nothing is made.
+#[test]
+fn a_start_from_bodies_put_away_runs_and_checks_them() {
+    let load = |edit: &dyn Fn(&mut Program), packed: bool| {
+        let mut p = program(&V1);
+        edit(&mut p);
+        if packed {
+            p.funcs.iter_mut().for_each(Function::pack);
+        }
+        let mut session = DevSession::new(&stub_symbols());
+        let loaded = session.load(&p)?;
+        Ok(call_capturing(loaded.main()))
+    };
+    let faults = |p: &mut Program| {
+        for f in
+            (p.funcs.iter_mut()).filter(|f| f.symbol.starts_with("task$") || f.symbol == "answer")
+        {
+            f.blocks[0].term = Terminator::Return(Operand::Const(Const::Unit, Unit));
+        }
+    };
+    for packed in [false, true] {
+        assert_eq!(load(&|_| (), packed), Ok((0, "1\n1\n7\n".to_string())));
+        let said: String = load(&faults, packed).expect_err("two faults");
+        assert!(said.starts_with("invalid VIR:"), "{said}");
+        assert!(
+            said.contains("answer") && said.contains("task$poll"),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn a_new_function_swaps_in_even_when_every_id_shifts() {
     let edit = Edit { helper: true, ..V1 };

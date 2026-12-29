@@ -134,6 +134,9 @@ impl<'h> Cx<'h> {
             undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
+            noted: FxHashMap::default(),
+            packs_after: None,
+            packed: 0,
             work_map: FxHashMap::default(),
             queue: Default::default(),
             iface_glues: vec![],
@@ -273,11 +276,7 @@ impl<'h> Cx<'h> {
             funcs,
             externs: self.externs.clone(),
             statics: self.statics.clone(),
-            files: self
-                .locs
-                .as_ref()
-                .map(|m| m.files.clone())
-                .unwrap_or_default(),
+            files: (self.locs.as_ref()).map_or_else(Vec::new, |m| m.files.clone()),
             debug_types: self
                 .debug
                 .as_ref()
@@ -509,7 +508,7 @@ impl<'h> Cx<'h> {
         self.finish_fn_tuples(fid, outer_tuples);
         self.bind_unique_params(fid);
         super::lower_profile::leave(prof, &func);
-        self.funcs[fid.0 as usize] = Some(func);
+        self.built(fid, func);
         if let Some(log) = self.built_log.as_mut() {
             log.push(fid);
         }

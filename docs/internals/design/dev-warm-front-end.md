@@ -471,6 +471,15 @@ original and making the finishing steps leave it intact would save both. A clone
 takes 11–15 ms in a debug compiler. `velt dev -v` reports the kept check's size and the process's
 memory.
 
+A program's lowered functions are held as written bytes, not as lists: in a program of more than
+256 functions each body is encoded in one block as soon as it is lowered (`LowerOptions::packs_after`,
+`vir::Packed`), which takes far less room. What reads a body takes it out for that moment: `Function::whole`
+for a look at one, `Program::whole` for a program that is compared or printed, `with_body` for a
+pass that changes it. The parameters' locals stay beside the block, since a caller's code is made
+from them. A pass that walks `Function::blocks` of a function that `is_packed` sees none, so a new
+pass over a kept program asks for the whole one. The names of the program's types and functions,
+which are only compared between two versions, are kept as hashes (`lower/boxing/seed/known.rs`).
+
 ## Limitations
 
 - An edit that makes a body longer than its room (about a hundred lines more than it had) takes the

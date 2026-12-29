@@ -330,8 +330,8 @@ pub struct Function {
     /// `Agg` of its words (`CRet::Words`). `None` for every other function.
     pub c_abi: Option<CAbi>,
     /// The body put away small (`packed.rs`): `blocks` and `locs` are empty then, and `locals` are the
-    /// parameters'. Only a program that nobody changes any more has such functions, while its code is
-    /// generated; empty for every other.
+    /// parameters'. Only what `velt dev` keeps of a program has such functions, and a program whose code
+    /// is being generated and that nobody changes any more; empty for every other.
     pub packed: Packed,
 }
 

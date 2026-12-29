@@ -2,12 +2,13 @@
 //! functions a later version changes to what the whole run would make of them.
 
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use velt_vir::vir;
 
 use crate::PassTimings;
-use crate::{debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg};
+use crate::{heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg};
 
 /// What `velt dev` keeps of the debug pipeline's run over a program ([`optimize_debug_kept`]),
 /// to optimize only the functions a later version changes ([`optimize_debug_delta`]) to what
@@ -23,6 +24,30 @@ pub struct DebugKept {
     params: Arc<numrep::params::ParamFacts>,
     /// What else those are made of.
     rest: FactsRest,
+}
+
+impl DebugKept {
+    /// Puts away the bodies of `program`, which this is of ([`vir::Function::pack`]), but for those a
+    /// later version's functions take in: the helpers', the ones always inlined (into std's heap
+    /// hooks), and the start-up check's, whose calls are followed at every version. Stops, some
+    /// done, once `waiting` is set.
+    pub fn pack(&self, program: &mut vir::Program, waiting: &AtomicBool) {
+        let helper = |i: usize| self.helpers.get(i).copied().unwrap_or(false);
+        let mut funcs: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
+            .filter(|(i, f)| !f.blocks.is_empty() && !helper(*i))
+            .filter(|(_, f)| f.inline != vir::Inline::Always && !f.baseline)
+            .map(|(_, f)| f)
+            .collect();
+        parallel::for_each(
+            &mut funcs,
+            || (),
+            |(), f| {
+                if !waiting.load(Ordering::Relaxed) {
+                    f.pack();
+                }
+            },
+        );
+    }
 }
 
 /// What the parameter facts are made of besides the calls (`numrep::params::merge`).
@@ -72,15 +97,11 @@ pub fn optimize_debug_kept(
     t: &mut PassTimings,
     running: &mut crate::DevParams,
 ) -> DebugKept {
-    let helpers = debug_inlined(&program.funcs);
-    let helper_bodies = (helpers.iter().enumerate())
-        .filter(|(_, h)| **h)
-        .map(|(i, _)| (i, program.funcs[i].clone()))
-        .collect();
-    if helpers.contains(&true) {
-        t.time("inline", || inline::run_helpers(program, &helpers));
-    }
-    let calls: Vec<_> = program.funcs.iter().map(numrep::params::calls_of).collect();
+    let inline::Helped {
+        helpers,
+        bodies: helper_bodies,
+        calls,
+    } = t.time("inline", || inline::help(program));
     let params = running.include_running(numrep::params::merge_rounded(
         &program.funcs,
         &program.statics,
@@ -121,7 +142,7 @@ fn debug_passes(
     // Each function on its own, on every core: the passes read only `env` and the aggregates.
     // A pass's time is then the sum over the threads.
     let mut bodies: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
-        .filter(|(i, f)| wanted[*i] && !f.blocks.is_empty())
+        .filter(|(i, f)| wanted[*i] && f.has_body())
         .map(|(_, f)| f)
         .collect();
     let aggs = &program.aggs;
@@ -132,7 +153,9 @@ fn debug_passes(
                 numrep_cleanup(aggs, func, t);
             }
         };
-        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
+        func.with_body(|mut func| {
+            velt_common::ice::noting(&mut func, narrow, |f| velt_vir::working_on("optimizing", f));
+        });
     });
     per_thread.iter().for_each(|thread| t.add(thread));
 }
