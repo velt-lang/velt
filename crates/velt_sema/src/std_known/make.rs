@@ -3,15 +3,17 @@
 use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use super::file::{
     Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, PLAIN, SKIPS, SKIPS_BEYOND, SLOT,
 };
+use super::given::Given;
 use super::{modes_text, tag, Made};
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnKind, ThrowSrc};
+use crate::defs::{DeclaredThrows, DefInfo, FnKind, ThrowSrc};
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Stmt, StmtKind, TyId, TyKind,
+    self, AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Stmt, StmtKind, TyId, TyKind,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -50,6 +52,15 @@ struct Seen {
     wide: bool,
     /// The modules of what it runs, and of what that runs.
     ran: Modules,
+    /// The function values it is given, and gives.
+    given: Given,
+}
+
+impl Seen {
+    /// Is which code runs in it a program's to say, or its caller's?
+    fn guessed(&self) -> bool {
+        self.open || self.given.calls()
+    }
 }
 
 /// A set of modules, a bit each.
@@ -161,18 +172,23 @@ fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsC
         open: cx.throw_groups().group_of(d).is_some() || operators.contains(&d),
         ..Seen::default()
     };
-    let mut todo = cx.fn_info(d).throw_srcs.clone();
+    // Calls through a function value, which the walk of the body sees too.
+    let mut through = vec![];
+    let own = cx.fn_info(d).throw_srcs.clone();
+    let mut todo: Vec<(ThrowSrc, bool)> = own.into_iter().map(|s| (s, true)).collect();
     let mut expanded: FxHashSet<DefId> = FxHashSet::default();
-    while let Some(src) = todo.pop() {
+    while let Some((src, own)) = todo.pop() {
         match src {
             // An error that is no plain class (one of a type parameter's) depends on the call.
             ThrowSrc::Direct(t, _) => s.open |= class_names(cx, Some(t)).is_none(),
             ThrowSrc::Call(g, ..) => s.runs.push(g),
             ThrowSrc::Defaults(c, args, at) => {
                 if expanded.insert(c) {
-                    todo.extend(crate::throws::defaults_srcs(cx, c, &args, at));
+                    let srcs = crate::throws::defaults_srcs(cx, c, &args, at);
+                    todo.extend(srcs.into_iter().map(|s| (s, false)));
                 }
             }
+            ThrowSrc::Indirect(_, _, at) | ThrowSrc::Through(_, at) if own => through.push(at),
             ThrowSrc::Slot { .. }
             | ThrowSrc::Indirect(..)
             | ThrowSrc::Through(..)
@@ -180,12 +196,19 @@ fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsC
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+        s.given = Given::of(cx, d, f);
         let mut body = Body {
             s: &mut s,
             cx,
+            f,
             wide: &mut holds.wide,
+            calls: FxHashSet::default(),
         };
         visit_ref::block(&f.body.block, &mut body);
+        let calls = body.calls;
+        s.open |= through.iter().any(|at| !calls.contains(at));
+    } else {
+        s.open |= !through.is_empty();
     }
     for &g in &s.runs {
         let owner = cx.try_fn(g).filter(|f| f.kind == FnKind::Method);
@@ -214,12 +237,16 @@ fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsC
 struct Body<'a, 'm> {
     s: &'a mut Seen,
     cx: &'a Ctx<'m>,
+    f: &'a hir::FnDef,
     /// [`is_wide`] of the types looked at.
     wide: &'a mut FxHashMap<TyId, bool>,
+    /// Where it calls function values.
+    calls: FxHashSet<Span>,
 }
 
 impl Visit for Body<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
+        self.s.given.stmt(s, self.f);
         if let StmtKind::ForOf { iter, .. } = &s.kind {
             // Anything else is walked by its iterator, which may be the program's.
             let own = matches!(
@@ -236,8 +263,15 @@ impl Visit for Body<'_, '_> {
             self.s.wide = *(self.wide.entry(e.ty)).or_insert_with(|| is_wide(cx, e.ty));
         }
         match &e.kind {
-            E::Call { callee, .. } => match callee {
-                Callee::Def(g, _) => self.s.runs.push(*g),
+            E::Call { callee, args } => match callee {
+                Callee::Def(g, _) => {
+                    self.s.runs.push(*g);
+                    self.s.given.gives(*g, args);
+                }
+                Callee::Indirect(x) => {
+                    self.calls.insert(e.span);
+                    self.s.open |= self.s.given.call(x);
+                }
                 Callee::Intrinsic(i) => {
                     use Intrinsic as I;
                     // A task, or whatever function an `any` holds (what that throws is a
@@ -254,7 +288,11 @@ impl Visit for Body<'_, '_> {
                 }
                 _ => self.s.open = true,
             },
-            E::Closure(g) => self.s.runs.push(*g),
+            // (One that is named is called where it is given, or by who has it.)
+            E::Closure(g) | E::FnRef(g, _) => {
+                self.s.runs.push(*g);
+                self.s.given.makes(*g);
+            }
             // A promise made elsewhere may be the program's.
             E::Await(x) => {
                 let direct = matches!(
@@ -306,7 +344,7 @@ fn run_beyond_imports(
         }
     }
     let mut ran: FxHashMap<usize, Modules> = FxHashMap::default();
-    for (d, s) in seen.iter().filter(|(_, s)| !s.open) {
+    for (d, s) in seen.iter().filter(|(_, s)| !s.guessed()) {
         ran.entry(cx.fn_info(*d).module).or_default().add(&s.ran);
     }
     (ran.into_iter())
@@ -330,8 +368,13 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
     loop {
         let mut grew = false;
         for d in fns {
-            // A `throws` clause of the callee's says what it throws, whatever it runs.
-            let says = |g: &DefId| cx.try_fn(*g).is_some_and(|f| f.declared_throws.is_some());
+            // A `throws` clause of the callee's says what it throws, whatever it runs. (A closure
+            // without one has the one error type, which says nothing: `live_walk::walk_code`.)
+            let says = |g: &DefId| {
+                let said =
+                    |c: &DeclaredThrows| c.written.is_some() || c.ty != cx.ty.table.one_error;
+                (cx.try_fn(*g).and_then(|f| f.declared_throws.as_ref())).is_some_and(said)
+            };
             let runs = seen[d].runs.clone();
             let open = |g: &DefId| !says(g) && seen.get(g).is_some_and(|s| s.open);
             let (open, starts, wide) = (
@@ -350,9 +393,19 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
             for s in runs.iter().filter_map(|g| seen.get(g)) {
                 ran.add(&s.ran);
             }
+            let mut given = std::mem::take(&mut seen.get_mut(d).expect("ICE: seen").given);
+            let before = given.size();
+            let of = |g: DefId| {
+                seen.get(&g)
+                    .filter(|_| g != *d && !says(&g))
+                    .map(|s| &s.given)
+            };
+            let open = given.spread(*d, &runs, of) || open;
+            grew |= given.size() != before;
             let Some(s) = seen.get_mut(d) else {
                 continue;
             };
+            s.given = given;
             grew |= s.ran.add(&ran);
             grew |= open && !s.open || starts && !s.starts || !classes.is_empty();
             grew |= wide && !s.wide;
@@ -381,7 +434,7 @@ fn function(
     let throws = cx.fn_throws(d);
     let throws = made.set(class_names(cx, throws)?)?;
     let (s, w) = (seen.get(&d)?, within.get(&d)?);
-    let classes = match s.open {
+    let classes = match s.guessed() {
         true => vec![],
         false => (s.classes.iter())
             .filter_map(|&c| qualified(cx, c))
@@ -390,7 +443,7 @@ fn function(
     let classes = made.set(classes)?;
     let f = cx.fn_info(d);
     let modes = u16::try_from(made.names.id(modes_text(f))).ok()?;
-    let flags = |s: &Seen, closed: u16, skips: u16| match (s.open, s.looks || s.starts) {
+    let flags = |s: &Seen, closed: u16, skips: u16| match (s.guessed(), s.looks || s.starts) {
         (true, _) => 0,
         (false, true) => closed,
         (false, false) => closed | skips,

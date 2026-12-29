@@ -3,7 +3,7 @@
 import { Suite } from "velt/test/suite";
 
 /** A test or hook callback, run as an `async` one. */
-export type Body = () => Promise<void, unknown>;
+export type Body = () => Promise<void>;
 
 /** A test to run: its full name, its body and its suite. */
 export class Case {

@@ -187,7 +187,7 @@ export class Installed<T> {
    * pinned to that worker that reaches the worker's copy of module state. The tasks it spawns stay
    * on that worker, with the same copies.
    */
-  spawnOn<R, E>(worker: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
+  spawnOn<R>(worker: i64, run: (value: T) => Promise<R>): Promise<R> {
     return spawn(start(this.id, run), { worker: this.next(worker) });
   }
 
@@ -196,7 +196,7 @@ export class Installed<T> {
    * arguments are (a copy, or moved). A `run` that captures nothing (a declared function) then
    * starts each task with what it needs, without a closure made for each.
    */
-  spawnWith<A, R, E>(worker: i64, arg: A, run: (value: T, arg: A) => Promise<R, E>): Promise<R, E> {
+  spawnWith<A, R>(worker: i64, arg: A, run: (value: T, arg: A) => Promise<R>): Promise<R> {
     return spawn(startWith(this.id, arg, run), { worker: this.next(worker) });
   }
 
@@ -249,15 +249,15 @@ async function clear(id: i64): Promise<void> {
 }
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
-async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R> throws E {
+async function start<T, R>(id: i64, run: (value: T) => Promise<R>): Promise<R> {
   return await run(Kept.value<T>(installed.list[id]));
 }
 
 /** The task of `Installed.spawnWith`: `run` with this worker's copy of value `id`, and `arg`. */
-async function startWith<T, A, R, E>(
+async function startWith<T, A, R>(
   id: i64,
   arg: A,
-  run: (value: T, arg: A) => Promise<R, E>,
-): Promise<R> throws E {
+  run: (value: T, arg: A) => Promise<R>,
+): Promise<R> {
   return await run(Kept.value<T>(installed.list[id]), arg);
 }

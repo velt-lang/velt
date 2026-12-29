@@ -25,8 +25,7 @@
 //! function's.
 //!
 //! **Positions.** A literal of another length moves what follows it in the body: every position
-//! in the old body is paired with the new body's, which the finished body then gets. A position is
-//! also in the names of hidden locals (`<chain@1204>`).
+//! in the old body is paired with the new body's, also in the names of hidden locals (`<chain@1204>`).
 
 use rustc_hash::FxHashMap;
 
@@ -514,8 +513,8 @@ impl LiteralEdit {
         if p.fn_shapes.keys().any(|s| moved(s) != *s) {
             p.fn_shapes = (p.fn_shapes.drain()).map(|(s, x)| (moved(&s), x)).collect();
         }
-        if p.super_calls.iter().any(|s| moved(s) != *s) {
-            p.super_calls = p.super_calls.iter().map(moved).collect();
+        for places in [&mut p.super_calls, &mut p.throwing_ops, &mut p.tested_reads] {
+            *places = places.iter().map(moved).collect();
         }
         let orders = p.literal_orders.iter_mut().map(|(s, _)| s);
         let arrows = p.arrow_defaults.iter_mut().map(|(s, ..)| s);
@@ -531,7 +530,8 @@ impl LiteralEdit {
         // Where a closure changes what it captured, which an error at run time says.
         let changes = p.closure_changes.values_mut().flat_map(|(_, all)| all);
         let changes = changes.map(|(_, s)| s);
-        let casts = &mut p.object_views.casts;
+        let casts = p.object_views.casts.iter_mut();
+        let casts = casts.chain(&mut p.object_views.strings);
         for s in orders.chain(arrows).chain(casts).chain(changes) {
             *s = moved(s);
         }

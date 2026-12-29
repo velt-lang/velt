@@ -1,0 +1,50 @@
+// A function held as `any` converts to a function type whatever it throws, also one that returns a
+// promise or whose `throws` names another class (the clause only tells the reader): what it throws
+// when it is called reaches the `catch` around the call.
+class LookupError extends Error {}
+
+type Strict = (key: string) => number throws TypeError;
+type Fetch = (key: string) => Promise<number>;
+
+const lookup: any = (key: string): number => {
+  if (key === "one") {
+    return 1;
+  }
+  throw new LookupError(`no ${key}`);
+};
+const fetched: any = (key: string): Promise<number> => {
+  if (key === "one") {
+    return Promise.resolve(1);
+  }
+  if (key === "two") {
+    return Promise.reject(new LookupError("later"));
+  }
+  throw new LookupError(`no ${key}`);
+};
+
+function use(g: Strict, key: string): number {
+  try {
+    return g(key);
+  } catch (e) {
+    console.log("caught", e instanceof LookupError, e.message);
+    return -1;
+  }
+}
+
+async function main(): Promise<void> {
+  const f: Strict = lookup;
+  console.log(use(f, "one"), use(lookup, "k"));
+  const p = fetched as Fetch;
+  console.log(typeof p, await p("one"));
+  for (const key of ["two", "three"]) {
+    try {
+      const made = p(key);
+      console.log("made", key);
+      await made;
+    } catch (e) {
+      console.log("caught", e.message);
+    }
+  }
+}
+
+main();

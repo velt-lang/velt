@@ -30,7 +30,7 @@ export function take(outer: u64): u64 {
 }
 
 /** Never called: `take` gives no handle. */
-export function settled(h: u64): Promise<bool> {
+export function settled(h: u64): usize {
   panic("ICE: catchPanic asked a promise's outcome on WebAssembly, where none catches panics");
 }
 
@@ -47,7 +47,7 @@ export const INLINE_DONE: u8 = 0;
 export const INLINE_PANICKED: u8 = 1;
 
 /** Never called: `take` gives no `NONE` here, so `catchPanic` never asks to poll a body itself. */
-export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
+export function inlineNode<T>(p: Promise<T>): Promise<T> {
   panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
 }
 
@@ -57,11 +57,11 @@ export function inlineHandle(): u64 {
 }
 
 /** Never called (`inlineNode`). */
-export function inline(h: u64): Promise<u8> {
+export function inline(h: u64): usize {
   panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
 }
 
 /** Never called (`inlineNode`). */
-export function inlineFirst(h: u64, after: () => void): Promise<u8> {
+export function inlineFirst(h: u64, after: () => void): usize {
   panic("ICE: catchPanic asked to poll its body itself on WebAssembly");
 }

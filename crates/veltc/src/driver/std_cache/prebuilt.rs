@@ -703,7 +703,7 @@ pub(in crate::driver) fn link(
         return Ok(());
     }
     if let Some(missing) = (prebuilt::calls_out())
-        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .map(|h| velt_vir::mangle::mangle(h.qualified()))
         .find(|s| {
             !(program.funcs.iter()).any(|f| &f.symbol == s && f.linkage != vir::Linkage::Internal)
         })

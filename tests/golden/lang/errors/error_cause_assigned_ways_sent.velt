@@ -1,0 +1,109 @@
+// Ways to assign an error's `cause` but the plain one of error_cause_set_sent.velt: an async closure that
+// changes what it captured can't go to another task in it.
+import { Channel, channel } from "velt/sync";
+
+class Refused extends Error {
+  code = "R1";
+}
+
+class Kept extends Error {
+  async keep(held: unknown, line: Channel<Error>): Promise<void> {
+    super.cause = held;
+    await line.send(this as Error);
+  }
+}
+
+class Counted extends Error {
+  sets = 0;
+
+  override get cause(): unknown {
+    return super.cause;
+  }
+
+  override set cause(v: unknown) {
+    this.sets++;
+    super.cause = v;
+  }
+}
+
+function give(e: Error, cause: unknown): void {
+  e.cause = cause;
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function byPattern(e: Refused, line: Channel<Error>): Promise<number> {
+  let byPatternN = 0;
+  const held = async () => {
+    await tick();
+    byPatternN++;
+  };
+  [e.cause] = [held];
+  await line.send(e);
+  return byPatternN;
+}
+
+async function whereMissing(e: Refused, line: Channel<Error>): Promise<number> {
+  let whereMissingN = 0;
+  const held = async () => {
+    await tick();
+    whereMissingN++;
+  };
+  e.cause ??= held;
+  await line.send(e);
+  return whereMissingN;
+}
+
+async function ofBase(e: Refused, line: Channel<Error>): Promise<number> {
+  let ofBaseN = 0;
+  const held = async () => {
+    await tick();
+    ofBaseN++;
+  };
+  give(e, held);
+  await line.send(e);
+  return ofBaseN;
+}
+
+async function bySuper(e: Refused, line: Channel<Error>): Promise<number> {
+  let bySuperN = 0;
+  const held = async () => {
+    await tick();
+    bySuperN++;
+  };
+  await new Kept("m").keep(held, line);
+  await line.send(e);
+  return bySuperN;
+}
+
+async function byOverride(e: Refused, line: Channel<Error>): Promise<number> {
+  let byOverrideN = 0;
+  const held = async () => {
+    await tick();
+    byOverrideN++;
+  };
+  const own = new Counted("m");
+  own.cause = held;
+  await line.send(own);
+  await line.send(e);
+  return byOverrideN;
+}
+
+async function main() {
+  const line = channel<Error>(20);
+  const e = new Refused("m");
+  try {
+    throw e;
+  } catch (caught) {
+    console.log((caught as Refused).code);
+  }
+  console.log(await byPattern(e, line));
+  console.log(await whereMissing(e, line));
+  console.log(await ofBase(e, line));
+  console.log(await bySuper(e, line));
+  console.log(await byOverride(e, line));
+}
+
+main();

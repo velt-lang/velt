@@ -1,0 +1,8 @@
+// The `finally` around a call of an `undefined` runs before the error is reported: at a module's top
+// level (#7066).
+const o: any = undefined;
+try {
+  o();
+} finally {
+  console.log("finally");
+}

@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{TyId, TyKind, TyTable};
+use crate::hir::{DefId, TyId, TyKind, TyTable};
 use crate::types::int_name;
 
 /// How a type definition is displayed.
@@ -31,10 +31,13 @@ pub(crate) struct Names {
     pub alias_decls: Vec<String>,
     /// Every deferred form written outside an alias, as written (`TyOp::Inline`).
     pub inline_forms: Vec<String>,
+    /// What functions are shown to throw where that is not their error type
+    /// (`effects::shown_errors`).
+    pub errors: FxHashMap<DefId, Option<TyId>>,
 }
 
 impl Names {
-    pub fn capture(cx: &Ctx) -> Names {
+    pub fn capture(cx: &Ctx, errors: FxHashMap<DefId, Option<TyId>>) -> Names {
         let defs = cx.info.iter().map(type_name).collect();
         Names {
             table: cx.ty.table.clone(),
@@ -48,6 +51,16 @@ impl Names {
             inline_forms: (cx.type_level.inline.forms.iter())
                 .map(|f| f.shown.clone())
                 .collect(),
+            errors,
+        }
+    }
+
+    /// What function `d`, whose error type is `own`, is shown to throw: nothing where that is the one
+    /// type every function has and nobody looked further.
+    pub fn thrown(&self, d: DefId, own: Option<TyId>) -> Option<TyId> {
+        match self.errors.get(&d) {
+            Some(t) => *t,
+            None => own.filter(|t| self.table.one_error != Some(*t)),
         }
     }
 
@@ -94,7 +107,10 @@ impl Names {
             TyKind::Tuple(ts) => format!("[{}]", list(ts)),
             TyKind::Option(x, n) => format!("{}{}", self.show(*x, param), n.suffix()),
             TyKind::Result(a, b) => with_args("Result", &[*a, *b]),
-            TyKind::Promise(x, e) if matches!(self.table.kind(*e), TyKind::Never) => {
+            TyKind::Promise(x, e)
+                if matches!(self.table.kind(*e), TyKind::Never)
+                    || self.table.one_error == Some(*e) =>
+            {
                 with_args("Promise", &[*x])
             }
             TyKind::Promise(x, e) => with_args("Promise", &[*x, *e]),
@@ -150,12 +166,13 @@ impl Names {
                     .collect();
                 let th = match self.table.kind(*throws) {
                     TyKind::Never => String::new(),
+                    _ if self.table.one_error == Some(*throws) => String::new(),
                     _ => format!(" throws {}", self.show(*throws, param)),
                 };
                 format!("({}) => {}{th}", ps.join(", "), self.show(*ret, param))
             }
             TyKind::Adt(d, args) | TyKind::Dyn(d, args) => match &self.defs[d.0 as usize] {
-                TypeName::Named(n) => with_args(n, args),
+                TypeName::Named(n) => with_args(n, self.table.written_args(*d, args)),
                 TypeName::Anon(fields) => {
                     let inner = |i: u32| {
                         args.get(i as usize)

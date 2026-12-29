@@ -118,7 +118,7 @@ fn the_table_s_prebuilt_entries() {
         assert!(scalar(&h.sig), "{}", h.name);
         assert_eq!(of_symbol(&symbol(h)), Some(i));
         assert!(
-            super::super::ON_DEMAND_MODULES.contains(&h.module().as_str())
+            super::super::ON_DEMAND_MODULES.contains(&h.module())
                 || object_of(h.module_entry, true) == EXECUTOR
                 || TLS_MODULES.contains(&h.module_entry)
                 || h.module_entry == REGEX,
@@ -146,7 +146,7 @@ fn calls_out_are_always_live_hooks_that_cross() {
             h.name
         );
         assert!(
-            !super::super::ON_DEMAND_MODULES.contains(&h.module().as_str()),
+            !super::super::ON_DEMAND_MODULES.contains(&h.module()),
             "{}: {} is loaded on demand",
             h.name,
             h.module()
@@ -326,7 +326,7 @@ fn an_object_is_compiled_with_every_fact_it_reads() {
 fn private_modules_name_their_module() {
     for (entry, list) in PRIVATE {
         let (_, h) = of_module(entry).next().expect("a prebuilt module");
-        assert!(list.contains(&h.module().as_str()), "{entry}");
+        assert!(list.contains(&h.module()), "{entry}");
     }
 }
 
@@ -341,7 +341,7 @@ fn process_statics_have_symbols() {
         match h.sig {
             Sig::ProcessStatic => {
                 assert_eq!(named, Some(i), "{}", h.name);
-                assert!(process_static(&h.qualified()).is_some_and(|p| p.name == h.name));
+                assert!(process_static(h.qualified()).is_some_and(|p| p.name == h.name));
             }
             _ => assert_eq!(named, None, "{}", h.name),
         }

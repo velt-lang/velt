@@ -52,7 +52,7 @@ async function nested(): Promise<string> {
   return "no panic";
 }
 
-async function report(name: string, body: () => Promise<string, Error>) {
+async function report(name: string, body: () => Promise<string>) {
   try {
     console.log(name, await catchPanic(body));
   } catch (e) {

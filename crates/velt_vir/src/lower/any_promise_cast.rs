@@ -94,7 +94,7 @@ impl FnLower<'_, '_> {
     /// type `ty`): a typed `Promise<T>` that `v` holds (the commonest) is awaited itself, as
     /// before the cast converted, with no wrapper; anything else is cast (`any_to_promise`) and
     /// that awaited. Both take the same turns: a wrapper polls the promise it holds itself.
-    /// `None` when the cast is no such cast, or the cast's type is the held one's.
+    /// `None` when the cast is no such cast.
     pub(in crate::lower) fn await_any_promise_cast(
         &mut self,
         inner: &hir::Expr,
@@ -116,8 +116,7 @@ impl FnLower<'_, '_> {
         let never = self.cx.intern(TyKind::Never);
         let plain = self.cx.intern(TyKind::Promise(t, never));
         let plain = self.cx.canon(plain);
-        if plain == ty
-            || !self.cx.is_dynamic(from)
+        if !self.cx.is_dynamic(from)
             || self.cx.mentions_ph(ty)
             || !self.cx.executor_loaded()
             || matches!(a.kind, hir::ExprKind::ToDyn { .. })
@@ -252,7 +251,7 @@ impl FnLower<'_, '_> {
             super::ice("a promise cast to a type that is no promise")
         };
         let from_slot = self.cx.promise_slot(from);
-        let TyKind::Result(unknown, _) = self.cx.kind(from_slot) else {
+        let TyKind::Result(unknown, reason) = self.cx.kind(from_slot) else {
             super::ice("a promise awaited through `any` that can't reject")
         };
         let fv = self.cx.ty(from_slot);
@@ -274,6 +273,12 @@ impl FnLower<'_, '_> {
         let err = self.cx.view(from_slot, 1);
         let e = Operand::Copy(proj(&proj(&inner, Proj::Cast(err)), Proj::Field(1)));
         match self.cx.promise_error(to) {
+            // With one error type the reason is of that type already.
+            Some(e2) if !self.cx.is_dynamic(reason) => {
+                let r = self.widen_error(e, reason, e2);
+                self.write_slot(r, (e2, true), to, out);
+                self.goto(done);
+            }
             Some(e2) => self.narrow_settled(e, unknown, (e2, true), to, out, done),
             None => {
                 // A type that can't reject (`Promise<T, never>` written so, or a field's or

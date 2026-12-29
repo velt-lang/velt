@@ -1,0 +1,79 @@
+// A caught value kept in a variable of type `Error | null` or `Error | undefined` is the value that was
+// thrown again where it becomes an `unknown` or `any`, as one of type `Error` is.
+import { thrower } from "./_thrown_from_ts";
+
+function caught(x: any): Error {
+  try {
+    thrower(x);
+  } catch (e) {
+    return e;
+  }
+  return new Error("nothing thrown");
+}
+
+function orNull(x: any): Error | null {
+  try {
+    thrower(x);
+  } catch (e) {
+    return e;
+  }
+  return null;
+}
+
+function orUndefined(x: any): Error | undefined {
+  return x === undefined ? undefined : caught(x);
+}
+
+function show(what: string, u: unknown): void {
+  console.log(what, typeof u, u === "a");
+}
+
+function rest(...xs: unknown[]): void {
+  for (const x of xs) {
+    show("rest", x);
+  }
+}
+
+class Box {
+  e?: Error;
+}
+
+function main() {
+  const u: unknown = orNull("a");
+  show("or null", u);
+  const v: any = orUndefined("a");
+  show("or undefined", v);
+  const m = new Map<string, Error>();
+  m.set("k", caught("a"));
+  show("get", m.get("k"));
+  show("get none", m.get("z"));
+  const xs = [caught("a")];
+  show("find", xs.find((x) => true));
+  show("at", xs.at(0));
+  show("pop", xs.pop());
+  show("pop none", xs.pop());
+  const b = new Box();
+  show("field none", b.e);
+  b.e = caught("a");
+  show("field", b.e);
+  rest(orNull("a"), 5);
+  const last = orNull("a");
+  const o: any = { cause: last, inner: { last } };
+  show("literal", o.cause);
+  show("nested literal", o.inner.last);
+  const made: any = { cause: orNull("a") };
+  show("call in a literal", made.cause);
+  const list: any = [last, 1];
+  show("element", list[0]);
+  show("cause", new Error("w", { cause: last }).cause);
+  show("either", xs.length == 0 ? last : 5);
+  show("or else", last ?? 5);
+  const f: () => unknown = () => orNull("a");
+  show("returned", f());
+  show("undefined itself", orUndefined(undefined));
+  const real = new TypeError("real");
+  const same: unknown = orNull(real);
+  console.log(same === real);
+}
+
+main();

@@ -66,7 +66,7 @@ function movedNote(p: OlderPackage, moved: string, file: string, first: string |
  * have moved since: an older release's may be one that this velt can't install at all. `releaseTag` is
  * this velt's, "" for one that is no release.
  */
-export function withMoved(why: VpmError, roots: string[], releaseTag: string): VpmError {
+export function withMoved(why: Error, roots: string[], releaseTag: string): Error {
   // Nothing was changed, the `velt` field neither: by it a plain `velt add` may be an older velt's.
   const first = `velt +${releaseTag.slice(1)} update`;
   const notes: string[] = [];
@@ -160,7 +160,7 @@ export class ReleaseTags {
   }
 
   /** Puts the manifests back as they were, since `why`, which is thrown. */
-  undo(why: VpmError): never throws VpmError {
+  undo(why: Error): never {
     let left = "";
     for (const m of this.manifests) {
       try {

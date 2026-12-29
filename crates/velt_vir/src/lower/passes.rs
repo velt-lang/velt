@@ -61,6 +61,7 @@ struct Handed {
     reassigned_slots: Option<super::module_state::Reassigned>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    calm: Option<Option<Box<super::can_throw::Calm>>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
 }
 
@@ -77,6 +78,7 @@ impl Handed {
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
             can_throw: cx.can_throw.take(),
+            calm: cx.calm.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
         }
     }
@@ -84,6 +86,7 @@ impl Handed {
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
     fn give(self, cx: &mut Cx) -> Option<std::rc::Rc<srcloc::LocMap>> {
+        cx.calm = self.calm;
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
@@ -91,8 +94,6 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
-        cx.can_throw = self.can_throw;
-        cx.counted_missed = self.counted_missed;
         self.locs
     }
 }
@@ -248,7 +249,13 @@ fn lower_passes<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
-        // Before the first question of the pass: both of these ask what can throw.
+        // Before anything asks what throws: instances that share a body have one answer.
+        cx.shapes.wanted = shape::wanted(opts.shapes);
+        // Types are asked for from here on, which depend on what throws.
+        cx.counted_missed = std::mem::take(&mut handed.counted_missed);
+        let seed = opts.counted_seed.filter(|_| pass == 0);
+        let standing = seed.map(|s| cx.seeded_standing(s));
+        cx.take_can_throw(handed.can_throw.take(), standing);
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.check_can_throw();
         cx.find_rejecting();
@@ -281,7 +288,6 @@ fn lower_passes<'h>(
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
-        cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
@@ -396,6 +402,13 @@ fn lower_passes<'h>(
                 pass,
                 &format!("asked before the program's closures were known: {e:?}"),
             );
+            record::stop();
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        if next == counted && cx.stands_otherwise(&next) {
+            again(pass, "a proxy may stand in for others than the seed said");
             record::stop();
             handed = Handed::take(&mut cx);
             types = cx.types;

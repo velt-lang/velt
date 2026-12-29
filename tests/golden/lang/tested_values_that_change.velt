@@ -1,0 +1,76 @@
+// A value a test found to be a string or a number is read as one without an error; where a closure
+// changes the variable in between, the read fails and the nearest handler takes the error.
+
+function ofConst(v: unknown): number {
+  if (typeof v === "string") {
+    return v.length;
+  }
+  return typeof v === "number" ? v : -1;
+}
+
+function ofLet(from: any): number {
+  let v = from;
+  let rounds = 0;
+  while (typeof v === "string") {
+    rounds += v.length;
+    v = v === "ab" ? "a" : 7;
+  }
+  return rounds + v;
+}
+
+function changed(from: any, to: any): number {
+  let v = from;
+  const change = (): void => {
+    v = to;
+  };
+  if (typeof v === "string") {
+    change();
+    return (v as string).length;
+  }
+  return 0;
+}
+
+class Held {
+  v: any;
+
+  constructor(v: any) {
+    this.v = v;
+  }
+
+  change(to: any): void {
+    this.v = to;
+  }
+}
+
+function ofField(held: Held, to: any): number {
+  if (typeof held.v === "string") {
+    held.change(to);
+    return (held.v as string).length;
+  }
+  return 0;
+}
+
+function later(v: unknown): () => number {
+  if (typeof v === "string") {
+    return () => v.length;
+  }
+  return () => 0;
+}
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name);
+  }
+}
+
+tried("const", () => ofConst("abc"));
+tried("number", () => ofConst(4));
+tried("neither", () => ofConst(true));
+tried("let", () => ofLet("ab"));
+tried("changed to a string", () => changed("a", "bcd"));
+tried("field, to a string", () => ofField(new Held("a"), "bcd"));
+tried("later", later("four"));
+tried("flat", () => [1, 2].flatMap((n) => [n, n * 2]).join());
+tried("flat of one", () => [1, 2].flatMap((n) => n).join());

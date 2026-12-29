@@ -39,7 +39,12 @@ const STARTED_ANEW: &[&str] = &[
 /// Does it not matter what `list` holds?
 fn started_anew(list: &str) -> bool {
     // `throws::FnSites::reseed`: what the check of a program finds, for the round it is in.
-    let of_a_round = ["fn_sites.found.", "fn_sites.seeds.", "fn_sites.solved"];
+    let of_a_round = [
+        "fn_sites.found.",
+        "fn_sites.seeds.",
+        "fn_sites.solved",
+        "fn_sites.indirect",
+    ];
     STARTED_ANEW.contains(&list) || of_a_round.iter().any(|at| list.starts_with(at))
 }
 

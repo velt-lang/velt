@@ -299,9 +299,13 @@ impl<'a> Parser<'a> {
     }
 
     /// `catch (e: unknown)` / `catch (e: any)`: TypeScript allows only these annotations on the
-    /// catch binding (else TS1196). They are dropped: the binding has the caught value's type.
-    fn catch_annotation(&mut self) -> PResult<()> {
+    /// catch binding (else TS1196). With one, and in a TypeScript file,
+    /// the binding is the thrown value itself (`Module::value_catches`).
+    fn catch_annotation(&mut self, binding: velt_common::Span) -> PResult<()> {
         if !self.eat(Tok::Colon) {
+            if self.typescript {
+                self.value_catches.push((binding, true));
+            }
             return Ok(());
         }
         let ty = self.parse_type()?;
@@ -313,6 +317,8 @@ impl<'a> Parser<'a> {
                 ty.span,
             );
         }
+        let any = matches!(&ty.kind, TypeExprKind::Named { path, .. } if path[0].name == "any");
+        self.value_catches.push((binding, any));
         Ok(())
     }
 
@@ -322,7 +328,7 @@ impl<'a> Parser<'a> {
         let catch = if self.eat_kw(Kw::Catch) {
             let binding = if self.eat(Tok::LParen) {
                 let p = self.parse_binding_pattern()?;
-                self.catch_annotation()?;
+                self.catch_annotation(p.span)?;
                 self.expect(Tok::RParen)?;
                 Some(p)
             } else {

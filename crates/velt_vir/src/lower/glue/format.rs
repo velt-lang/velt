@@ -42,7 +42,7 @@ pub(in crate::lower) const HIDDEN: i128 = 0x4000_0000;
 const HIDDEN_DEPTH: i128 = 4;
 
 /// Node's depth of a `console.log` argument.
-fn top_depth() -> Operand {
+pub(super) fn top_depth() -> Operand {
     cint(0, Ty::U32)
 }
 

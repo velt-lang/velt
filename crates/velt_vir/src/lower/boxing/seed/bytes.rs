@@ -103,6 +103,7 @@ fn proxies(out: &mut Out, seed: &ProxySeed) {
         anywhere,
         roots,
         types,
+        shapes,
         traced,
         hooks,
     } = seed;
@@ -110,6 +111,7 @@ fn proxies(out: &mut Out, seed: &ProxySeed) {
     [roots, types, traced]
         .iter()
         .for_each(|s| texts(out, s.iter()));
+    chunks::list(out, shapes.iter(), |out, names| texts(out, names.iter()));
     chunks::list(out, hooks.words().iter(), |out, w| chunks::number(out, *w));
 }
 
@@ -119,6 +121,7 @@ fn read_proxies(c: &mut Chunks) -> Option<ProxySeed> {
         roots: read_set(c)?,
         types: read_set(c)?,
         traced: read_set(c)?,
+        shapes: c.list(|c| c.list(Chunks::text))?.into_iter().collect(),
         hooks: HookSet::from_words(c.list(Chunks::number)?)?,
     })
 }

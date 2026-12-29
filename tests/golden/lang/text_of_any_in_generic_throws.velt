@@ -1,0 +1,19 @@
+// `String(x)` of a type parameter's `x`, called for an `any`: what its `toString` throws is caught
+// where it is written.
+function writeText<T>(x: T) {
+  try {
+    console.log(String(x));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+writeText<any>({
+  toString(): string {
+    throw new Error("raised");
+  },
+});
+writeText<any>({
+  toString(): string {
+    return "its own text";
+  },
+});

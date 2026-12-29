@@ -11,7 +11,7 @@ struct User {
   score: f64;
 }
 
-async function worker(base: string, n: i64): Promise<i64, IoError | AbortError> {
+async function worker(base: string, n: i64): Promise<i64> throws IoError | AbortError {
   let total = 0;
   for (let i = 0; i < n; i++) {
     const r = await fetch(`${base}/small`);
@@ -32,9 +32,9 @@ async function main() {
   }
   if (which == "all" || which == "conc") {
     const t = performance.now();
-    const ps: Promise<i64, IoError | AbortError>[] = [];
+    const ps: Promise<i64>[] = [];
     for (let i = 0; i < 100; i++) {
-      const p: Promise<i64, IoError | AbortError> = spawn(worker(base, 1000));
+      const p: Promise<i64> = spawn(worker(base, 1000));
       ps.push(p);
     }
     const rs = await Promise.all<i64, IoError | AbortError>(ps);
