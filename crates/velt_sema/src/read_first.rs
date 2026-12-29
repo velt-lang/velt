@@ -35,22 +35,24 @@ fn is_own(cx: &Ctx, w: &Write) -> bool {
 }
 
 /// Does the program read one of the members `names` first, as far as its bodies are checked?
-pub(crate) fn reads_one(cx: &Ctx, names: &FxHashSet<String>) -> bool {
+pub(crate) fn reads_one(cx: &mut Ctx, names: &FxHashSet<String>) -> bool {
     let first = &cx.method_facts.call_first;
     if !names.iter().any(|n| first.contains(n)) {
         return false;
     }
     let one = |n: &str| n.is_empty() || names.contains(n);
     let mut writes = cx.object_copies.writes.iter();
-    writes.any(|w| one(&w.name) && is_own(cx, w))
-        || Places::of(cx).writes.iter().any(|(n, _)| one(n))
+    if writes.any(|w| one(&w.name) && is_own(cx, w)) {
+        return true;
+    }
+    cx.own_places().writes.iter().any(|(n, _)| one(n))
 }
 
 /// Notes the names of those members that the program writes, once its bodies are checked, with when.
 pub(crate) fn note_written(cx: &mut Ctx, writes: &[Write]) {
     let (mut run, mut outside) = (BTreeSet::new(), BTreeSet::new());
     if !cx.method_facts.call_first.is_empty() {
-        let places = Places::of(cx);
+        let places = cx.own_places();
         let own = writes.iter().filter(|w| is_own(cx, w));
         let own = own.map(|w| (w.name.as_str(), w.span));
         let written = places.writes.iter().map(|(n, at)| (n.as_str(), *at));
@@ -69,11 +71,13 @@ pub(crate) fn note_written(cx: &mut Ctx, writes: &[Write]) {
     cx.method_facts.written_outside = outside;
 }
 
-/// Where the program's own code runs, as far as it matters for a write there.
+/// Where the program's own code runs, as far as it matters for a write there. One walk of the program's
+/// syntax, made when it is first asked for and kept with the check's other answers of the source
+/// (`crate::source_facts`).
 #[derive(Default)]
-struct Places<'a> {
-    /// The functions that hold a module's own statements (`crate::module_scripts`).
-    outside: Vec<&'a ast::FnDecl>,
+pub(crate) struct Places {
+    /// The bodies of the functions that hold a module's own statements (`crate::module_scripts`).
+    outside: FxHashSet<Span>,
     /// The bodies of functions, the values of a class's fields, and the arguments of calls.
     run: Vec<Span>,
     /// The fields a constructor's own statements assign to `this`.
@@ -83,11 +87,12 @@ struct Places<'a> {
     writes: Vec<(String, Span)>,
 }
 
-impl<'a> Places<'a> {
-    fn of(cx: &'a Ctx) -> Places<'a> {
+impl Places {
+    pub(crate) fn of(cx: &Ctx) -> Places {
         let mut places = Places::default();
         for m in cx.modules.iter().filter(|m| !m.is_std) {
-            places.outside.extend(crate::module_scripts::script_fns(m));
+            let own = crate::module_scripts::script_fns(m).into_iter();
+            places.outside.extend(own.map(|f| f.body.span));
             visit::walk_module(&m.ast, &mut places);
         }
         places
@@ -109,11 +114,11 @@ const DEFINERS: [(&str, bool); 4] = [
     ("assign", false),
 ];
 
-impl<'a> Places<'a> {
+impl Places {
     /// The members that `target` of an assignment names, also within a pattern (`[o.m, x] = …`).
-    fn targets(&mut self, target: &'a ast::Expr) {
-        struct Members<'p, 'a>(&'p mut Places<'a>);
-        impl<'a> visit::Visit<'a> for Members<'_, 'a> {
+    fn targets(&mut self, target: &ast::Expr) {
+        struct Members<'p>(&'p mut Places);
+        impl<'a> visit::Visit<'a> for Members<'_> {
             fn expr(&mut self, e: &'a ast::Expr) {
                 match &e.kind {
                     ast::ExprKind::Member { prop, .. } => {
@@ -132,7 +137,7 @@ impl<'a> Places<'a> {
     }
 
     /// The members a call of `Object.defineProperty` and its like gives an object.
-    fn defined(&mut self, callee: &ast::Expr, args: &'a [ast::Expr], at: Span) {
+    fn defined(&mut self, callee: &ast::Expr, args: &[ast::Expr], at: Span) {
         let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
             return;
         };
@@ -160,7 +165,7 @@ impl<'a> Places<'a> {
     }
 
     /// The code in the pattern of a parameter, which runs with the function.
-    fn pattern(&mut self, p: Option<&'a ast::Pattern>) {
+    fn pattern(&mut self, p: Option<&ast::Pattern>) {
         if let Some(p) = p {
             self.run.push(p.span);
             visit::walk_pattern(p, self);
@@ -168,7 +173,7 @@ impl<'a> Places<'a> {
     }
 }
 
-impl<'a> visit::Visit<'a> for Places<'a> {
+impl<'a> visit::Visit<'a> for Places {
     fn item(&mut self, item: &'a ast::Item) {
         let (ast::ItemKind::Class(t) | ast::ItemKind::Struct(t)) = &item.kind else {
             return;
@@ -191,7 +196,7 @@ impl<'a> visit::Visit<'a> for Places<'a> {
     }
 
     fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
-        if self.outside.iter().any(|f| std::ptr::eq(&f.sig, sig)) {
+        if self.outside.contains(&body.span) {
             return;
         }
         self.run.push(body.span);

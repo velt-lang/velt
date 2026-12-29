@@ -128,12 +128,18 @@ pub(super) fn demand(cx: &mut Ctx) -> bool {
 }
 
 /// Can the program read a method using `this` of a literal it puts into an `any` as a value?
-fn wanted(cx: &Ctx) -> bool {
+fn wanted(cx: &mut Ctx) -> bool {
     let names = &cx.lazy.literal_this_names;
     let facts = &cx.method_facts;
-    !names.is_empty()
-        && (cx.prelude_adt("Proxy").is_some()
-            || facts.computed_calls()
-            || names.iter().any(|n| facts.read_names.contains(n))
-            || crate::read_first::reads_one(cx, names))
+    if names.is_empty() {
+        return false;
+    }
+    if cx.prelude_adt("Proxy").is_some()
+        || facts.computed_calls()
+        || names.iter().any(|n| facts.read_names.contains(n))
+    {
+        return true;
+    }
+    let names = names.clone();
+    crate::read_first::reads_one(cx, &names)
 }
