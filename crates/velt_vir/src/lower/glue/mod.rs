@@ -271,6 +271,8 @@ pub(crate) enum Glue {
     /// `(err: ptr)`, never returning: report the owned error and exit with 1.
     /// A pointer error is passed by value, any other error by address.
     Uncaught,
+    /// Report and release the error of `main`, then return for the program's cleanup.
+    ReportMain,
     /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
     /// takes no error (attempt.rs `catch_unwind`).
     CallPlain,
@@ -448,6 +450,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::ReportMain => "reportmain",
             Glue::CallPlain => "callplain",
             Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
@@ -585,7 +588,9 @@ impl Glue {
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
-            Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught | Glue::ReportMain | Glue::CallPlain => {
+                (vec![Ptr], Unit)
+            }
             Glue::JsText => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool, Ptr], U8),
         }
@@ -717,6 +722,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::ReportMain => lw.report_main_body(args[0], ty),
             Glue::CallPlain => lw.call_plain_body(args[0], ty),
             Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
@@ -758,29 +764,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         }
         let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
-        // A tracked class's object drop that reaches its own class through its fields' types is
-        // out of line too: the drop glue of the array of its children then inlines into the
-        // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)
-        // stays inlinable, so an object that never escapes needs no allocation at all
+        // Keep recursive drops out of line so the children's array drop can inline
+        // (bench/showcase/tsx/render.velt). Other drops may inline to elide allocations
         // (bench/proxy/proxy_forward_receiver.velt).
         let out_of_line = matches!(g, Glue::AnyArrayLoop)
             || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
                 && lw.cx.tracked_class(ty)
                 && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
-        // Out of line, so the drop glue that calls it inlines as it did without it.
-        if out_of_line {
+        // Keep the slow path of a conversion that can fail out of the caller (#4712).
+        if out_of_line || g.fails_to_caller() {
             f.inline = vir::Inline::Never;
         }
-        // Its failures return to the caller rather than stop: inlined, its slow path would sit
-        // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
-        if g.fails_to_caller() {
-            f.inline = vir::Inline::Never;
-        }
-        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
-        // with kept keys alone (#5360), for a key named as an inherited member (#6516), and for an array
-        // that is a view, beside the loops over plain ones.
-        // So is the report of an error nothing catches: every place one may arrive calls it.
+        // Separate proxies (#5711), kept keys (#5360), inherited names (#6516),
+        // views and uncaught errors from the common path.
         if matches!(
             g,
             Glue::SpreadCopy
@@ -789,6 +786,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
+                | Glue::ReportMain
                 | Glue::View(_)
         ) {
             f.inline = vir::Inline::Never;
