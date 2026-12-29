@@ -130,10 +130,8 @@ pub(crate) struct Views {
     pub unfit: Vec<String>,
     /// The fields that an accepted pair's view converts as it is made (`view_refusal/walked.rs`), and
     /// the types, and the pairs, that only a rule noted there asks about.
-    pub walked: Vec<(TyId, TyId, String)>,
+    pub walked: Vec<(TyId, TyId, (String, u32))>,
     pub newly: Vec<(Option<TyId>, TyId)>,
-    /// Those of `widened` that a literal gives an `any` itself.
-    pub own_anys: Vec<String>,
     /// A round before found them (`Assumed::view_tests`): each such write counts as one that throws
     /// (`FnCx::tested_write_src`).
     pub tests: Vec<String>,
@@ -263,7 +261,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, walked, newly, own_anys, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, widened, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, any_writes, adding_writes, write_backs, casts, getters, accepted, tested, unfit, walked, newly, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that

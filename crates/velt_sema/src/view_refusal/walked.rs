@@ -2,7 +2,7 @@
 //! may have a value there that the view's type doesn't allow (`{ row: x }` of an `x: any`, at
 //! `{ row: Row }`). A read of the view finds it, past the `catch` around the cast. Where the program had
 //! a copy instead, the cast converted each field and threw. So a pair that is a view only by one of
-//! the rules noted here converts those fields too ([`ObjectViews::walked`], velt_vir `view_walk.rs`):
+//! the rules noted here converts those fields too ([`ObjectViews::walked`], velt_vir `any_view/walk.rs`):
 //! what a cast tells its `catch` stays the same. Any other view reads its object as it always did.
 //!
 //! [`ObjectViews::walked`]: crate::hir::ObjectViews::walked
@@ -10,11 +10,16 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::known::Pairs;
-use super::Fit;
+use super::{Fit, Known, Uses};
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, TyId, TyKind};
 
 type Pair = (TyId, TyId);
+
+/// The name of a field, and the kinds of values that pass there ([`ObjectViews::walked`]).
+///
+/// [`ObjectViews::walked`]: crate::hir::ObjectViews::walked
+type Field = (String, u32);
 
 /// What a look at one pair notes of it and of the pairs within, and what came of all.
 #[derive(Default)]
@@ -22,7 +27,7 @@ pub(super) struct Walked {
     /// The pairs that one of the rules made fit.
     ruled: FxHashSet<Pair>,
     /// The fields that may hold what the view's don't, by pair.
-    unsure: FxHashMap<Pair, Vec<String>>,
+    unsure: FxHashMap<Pair, Vec<Field>>,
     /// The fields that hold an object of a pair.
     held: Vec<(Pair, String, Pair)>,
     /// Writes are tested in this look ([`super::tested::Tested::on`]) by one of the rules.
@@ -31,8 +36,7 @@ pub(super) struct Walked {
     pub(super) asked: FxHashSet<Pair>,
     /// The accepted pairs that are views without them, and the others with their fields.
     plain: FxHashSet<Pair>,
-    new: FxHashSet<Pair>,
-    found: Vec<(TyId, TyId, String)>,
+    found: Vec<(TyId, TyId, Field)>,
 }
 
 impl Walked {
@@ -62,45 +66,44 @@ impl Walked {
         new.retain(|p| seen.contains(p));
         self.held
             .retain(|(p, _, part)| seen.contains(p) && seen.contains(part));
-        loop {
-            let before = new.len();
-            for (pair, _, part) in &self.held {
-                if new.contains(part) {
-                    new.insert(*pair);
-                }
-            }
-            if new.len() == before {
-                break;
-            }
+        // Each pair that holds one, once.
+        let mut holders: FxHashMap<Pair, Vec<Pair>> = FxHashMap::default();
+        for (pair, _, part) in &self.held {
+            holders.entry(*part).or_default().push(*pair);
+        }
+        let mut work: Vec<Pair> = new.iter().copied().collect();
+        while let Some(part) = work.pop() {
+            let of = holders.remove(&part).unwrap_or_default();
+            work.extend(of.into_iter().filter(|pair| new.insert(*pair)));
         }
         for pair in seen {
             if !new.contains(pair) {
                 self.plain.insert(*pair);
                 continue;
             }
-            self.new.insert(*pair);
             let own = self.unsure.remove(pair).unwrap_or_default();
             self.found
-                .extend(own.into_iter().map(|name| (pair.0, pair.1, name)));
+                .extend(own.into_iter().map(|field| (pair.0, pair.1, field)));
         }
         for (pair, name, part) in self.held.drain(..) {
             if new.contains(&pair) && new.contains(&part) {
-                self.found.push((pair.0, pair.1, name));
+                self.found.push((pair.0, pair.1, (name, 0)));
             }
         }
         new.contains(&top)
     }
 
     /// The fields to convert, once every pair is looked at.
-    pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
+    pub(super) fn all(mut self) -> Vec<(TyId, TyId, Field)> {
         let plain = std::mem::take(&mut self.plain);
-        crate::timings::say(|| {
-            let new = self.new.difference(&plain).count();
-            format!("views: {new} pairs only by a new rule")
-        });
         self.found.retain(|(s, t, _)| !plain.contains(&(*s, *t)));
         self.found.sort_unstable();
-        self.found.dedup();
+        // One noted twice passes what either says.
+        self.found.dedup_by(|b, a| {
+            let same = (a.0, a.1, &a.2 .0) == (b.0, b.1, &b.2 .0);
+            a.2 .1 |= if same { b.2 .1 } else { 0 };
+            same
+        });
         self.found
     }
 }
@@ -108,8 +111,8 @@ impl Walked {
 impl Ctx<'_> {
     /// Notes what a read of field `name` of a view of `pair` may find: the object's is of type `have`.
     pub(super) fn note_unsure(
-        &self,
-        walked: &mut Walked,
+        &mut self,
+        (uses, known): (&Uses, &mut Known),
         pair: Pair,
         (name, have, fit): (&str, TyId, &Fit),
     ) {
@@ -119,23 +122,73 @@ impl Ctx<'_> {
             _ => &[],
         };
         for &(h, w) in parts {
-            walked.holds(pair, name, (self.view_core(h), self.view_core(w)));
+            known
+                .walked
+                .holds(pair, name, (self.view_core(h), self.view_core(w)));
         }
         let lacks = matches!(fit, Fit::Missing { required: true, .. });
-        // (Not one that is only given room for what a view writes, `crate::deleted_props`: its value fits.)
-        let views = &self.object_impls.views;
-        let room = views.widened.iter().any(|n| n == name)
-            && !views.own_anys.iter().any(|n| n == name)
-            && self.dynamic(self.view_core(have)).is_some()
-            && self.is_literal_shape(pair.0);
-        if room {
-            return;
-        }
         let anything = !matches!(fit, Fit::Same) && self.dynamic(self.view_core(have)).is_some();
         if lacks || anything || matches!(fit, Fit::Wide(_)) {
-            let names = walked.unsure.entry(pair).or_default();
-            names.push(name.to_string());
+            let passes = match lacks {
+                true => 0,
+                false => self.written_kinds(pair, name, uses, known),
+            };
+            let names = known.walked.unsure.entry(pair).or_default();
+            names.push((name.to_string(), passes));
         }
+    }
+
+    /// The kinds of values that the program leaves in field `name` of a view's object, a literal's that is
+    /// given room for them (`crate::deleted_props`), through the other types it is seen at. A copy never
+    /// had them.
+    fn written_kinds(
+        &mut self,
+        (from, to): Pair,
+        name: &str,
+        uses: &Uses,
+        known: &mut Known,
+    ) -> u32 {
+        let room = self.object_impls.views.widened.iter().any(|n| n == name);
+        if !room || !self.is_literal_shape(from) {
+            return 0;
+        }
+        let mut field = |cx: &mut Ctx, t: TyId| {
+            let fields = known.fields_of(cx, t)?;
+            fields.iter().find(|f| f.0 == name).map(|f| f.1)
+        };
+        let want = field(self, to);
+        let mut deleted = self.object_impls.views.deleted.iter();
+        let mut passes = u32::from(deleted.any(|d| d.1.is_empty() || d.1 == name));
+        for w in uses.writes_of(name) {
+            let Some(at) = w.at.filter(|&at| at != to && !w.delete) else {
+                continue;
+            };
+            let value = w.value.filter(|&v| self.dynamic(v).is_none());
+            let Some(t) = value.or_else(|| field(self, at)) else {
+                continue;
+            };
+            if want.is_some_and(|w| self.one_type(self.view_core(t), self.view_core(w))) {
+                continue;
+            }
+            let nothing = self.ty.nothing_of(t);
+            passes |= u32::from(nothing.is_some_and(|n| n.has_undefined()));
+            passes |= u32::from(nothing.is_some_and(|n| n.has_null())) << 1;
+            let core = self.view_core(t);
+            for m in self.union_members(core).unwrap_or_else(|| vec![core]) {
+                let kinds = [
+                    "undefined",
+                    "null",
+                    "boolean",
+                    "number",
+                    "string",
+                    "symbol",
+                    "function",
+                ];
+                let kind = self.typeof_tag(m);
+                passes |= 1 << kinds.iter().position(|k| *k == kind).unwrap_or(7);
+            }
+        }
+        passes
     }
 
     /// Is `t` the type of an object literal, by its fields alone?

@@ -9,6 +9,7 @@
 //! through once in a conversion, by the memo that a copy has. One with a live view is too: what its
 //! fields hold may be another value since.
 
+use rustc_hash::FxHashMap;
 use velt_sema::hir::{TyId, TyKind};
 
 use crate::lower::any::TAG_UNDEFINED;
@@ -63,54 +64,38 @@ impl Walk {
 }
 
 impl Cx<'_> {
-    /// The object types whose views at `ty` look through the object (`ObjectViews::walked`).
-    fn walked_sources(&mut self, ty: TyId) -> Vec<TyId> {
-        let mut of: Vec<TyId> = self.walked_fields(ty).into_iter().map(|f| f.0).collect();
-        of.dedup();
-        of
-    }
-
-    /// May an object of type `ty` hold one of its type, by the types of its fields?
-    fn holds_itself(&mut self, ty: TyId) -> bool {
-        record::answer("holds_itself", ty, |_| {
-            let mut seen: Vec<TyId> = vec![];
-            let mut work = self.part_types(ty);
-            while let Some(t) = work.pop() {
-                if t == ty {
-                    return true;
-                }
-                if !seen.contains(&t) {
-                    seen.push(t);
-                    match self.kind(t) {
-                        TyKind::Array(e) | TyKind::Shared(e) => work.push(e),
-                        TyKind::Map(k, v) => work.extend([k, v]),
-                        _ => work.extend(self.part_types(t)),
-                    }
-                }
-            }
-            false
-        })
-    }
-
-    /// Those types, each with a field that is looked at, in order.
-    fn walked_fields(&mut self, ty: TyId) -> Vec<(TyId, String)> {
-        let walked = self.hir.object_views().walked();
-        if walked.is_empty() {
+    /// The object types whose views at `ty` look through the object, each with those fields, and the
+    /// kinds of values that pass there (`ObjectViews::walked`).
+    fn walked_fields(&mut self, ty: TyId) -> Vec<(TyId, Vec<(String, u32)>)> {
+        if self.hir.object_views().walked().is_empty() {
             return vec![];
         }
         record::answer("walked_fields", ty, |o| {
-            let ty = self.canon(ty);
-            let mut out: Vec<(TyId, String)> = (walked.all(o).iter())
-                .map(|(s, t, name)| (self.canon(*s), self.canon(*t), name))
-                .filter(|w| w.1 == ty)
-                .map(|w| (w.0, w.2.clone()))
-                .collect();
-            out.sort_unstable();
-            out.dedup();
-            out
+            if self.walked.is_none() {
+                let mut of = WalkedFields::default();
+                for (s, t, field) in self.hir.object_views().walked().all(o) {
+                    let (s, t) = (self.canon(*s), self.canon(*t));
+                    let fields = of.entry(t).or_default().entry(s).or_default();
+                    if !fields.contains(field) {
+                        fields.push(field.clone());
+                    }
+                }
+                self.walked = Some(of);
+            }
+            let (ty, walked) = (self.canon(ty), self.walked.as_ref());
+            let of = walked.and_then(|w| w.get(&ty)).into_iter().flatten();
+            of.map(|(s, f)| (*s, f.clone())).collect()
         })
     }
+
+    fn walked_sources(&mut self, ty: TyId) -> Vec<TyId> {
+        self.walked_fields(ty).into_iter().map(|f| f.0).collect()
+    }
 }
+
+/// By the view's type and the object's, the fields ([`Cx::walked_fields`]).
+pub(in crate::lower) type WalkedFields =
+    FxHashMap<TyId, std::collections::BTreeMap<TyId, Vec<(String, u32)>>>;
 
 impl FnLower<'_, '_> {
     /// An object the `any` at `p` (owned) holds, of a type with a pair of `core`, as a view of it
@@ -124,9 +109,11 @@ impl FnLower<'_, '_> {
         made: BlockId,
     ) {
         let sources = self.view_sources(core);
+        // (Sorted. An instance held as a base class is one of that: the others come first.)
         let walked = self.cx.walked_sources(core);
-        let (walked, plain): (Vec<TyId>, Vec<TyId>) =
-            sources.iter().partition(|&s| walked.contains(s));
+        let (walked, plain): (Vec<TyId>, Vec<TyId>) = sources
+            .iter()
+            .partition(|s| walked.binary_search(s).is_ok());
         for (of, walks) in [(plain, false), (walked, true)] {
             self.for_view_sources(p, &of, |lw| {
                 let not = lw.literal_members_fit(p, &sources, core).map(|fits| {
@@ -260,14 +247,10 @@ impl FnLower<'_, '_> {
         let owed = self.owe_drop(out.clone(), ty);
         self.stop_if_stack_out(ty);
         let routes = std::mem::replace(&mut self.proxy_routes, false);
-        let fields = self.cx.walked_fields(ty);
-        for of in self.cx.walked_sources(ty) {
-            let names: Vec<&String> = (fields.iter().filter(|f| f.0 == of))
-                .map(|f| &f.1)
-                .collect();
+        for (of, fields) in self.cx.walked_fields(ty) {
             self.for_view_sources(&object, &[of], |lw| {
-                for name in &names {
-                    lw.look_at_field(&object, ty, name);
+                for (name, passes) in &fields {
+                    lw.look_at_field(&object, ty, (name, *passes));
                 }
             });
         }
@@ -307,14 +290,15 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
             return;
         }
-        let walked = self.cx.walked_sources(core);
-        let mut sources = self.view_sources(core);
+        let sources = self.view_sources(core);
         if self.checks_literals(&sources, core, &mut vec![]) {
             return;
         }
-        sources.retain(|s| !walked.contains(s));
+        let walked = self.cx.walked_sources(core);
+        let mut plain = sources;
+        plain.retain(|s| walked.binary_search(s).is_err());
         let any = self.cx.any_ty();
-        self.for_view_sources(p, &sources, |lw| {
+        self.for_view_sources(p, &plain, |lw| {
             lw.drop_glue(p.clone(), any);
             lw.goto(next);
             let after = lw.new_block();
@@ -322,9 +306,43 @@ impl FnLower<'_, '_> {
         });
     }
 
+    /// Does a look through an object at `ty` look through others, which several may hold, or itself?
+    fn walks_within(&mut self, ty: TyId) -> bool {
+        let fields: Vec<_> = self
+            .cx
+            .walked_fields(ty)
+            .into_iter()
+            .flat_map(|f| f.1)
+            .collect();
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return false;
+        };
+        let all = &self.cx.adt_def(d).fields;
+        let at = |f: &(String, u32)| all.iter().position(|a| a.name == f.0);
+        let at: Vec<usize> = fields.iter().filter_map(at).collect();
+        at.into_iter().any(|i| {
+            let mut work = vec![self.cx.member_ty(ty, i as u32)];
+            while let Some(t) = work.pop() {
+                match self.cx.kind(t) {
+                    TyKind::Option(t, _) | TyKind::Array(t) => work.push(t),
+                    _ if self.cx.is_union(t) => {
+                        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+                            continue;
+                        };
+                        let n = self.cx.enum_def(d).variants.len() as u32;
+                        (0..n).for_each(|v| work.extend(self.cx.variant_tys(t, v)));
+                    }
+                    _ if !self.cx.walked_sources(t).is_empty() => return true,
+                    _ => {}
+                }
+            }
+            false
+        })
+    }
+
     /// On to `done` where the object at `object` was looked through as a `ty` in this conversion.
     fn when_walked(&mut self, object: &Place, ty: TyId, done: BlockId) {
-        let Some(memo) = self.any_memo.filter(|_| self.cx.holds_itself(ty)) else {
+        let Some(memo) = self.any_memo.filter(|_| self.walks_within(ty)) else {
             return;
         };
         let at = self.as_usize(Operand::Copy(Place::local(memo)));
@@ -344,8 +362,9 @@ impl FnLower<'_, '_> {
     }
 
     /// The value of field `name` of the object at `object`, converted as a read of a view at `ty`
-    /// converts it, and dropped.
-    fn look_at_field(&mut self, object: &Place, ty: TyId, name: &str) {
+    /// converts it, and dropped; not one of the
+    /// kinds `passes` (a bit each, by its `TAG_*`).
+    fn look_at_field(&mut self, object: &Place, ty: TyId, (name, passes): (&str, u32)) {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
@@ -354,6 +373,7 @@ impl FnLower<'_, '_> {
             return;
         };
         let optional = fields[i].optional || fields[i].cell;
+        let passes = passes | (u32::from(optional) << TAG_UNDEFINED);
         let fty = match self.cx.cell_field(ty, i as u32) {
             Some((_, value)) => value,
             None => self.cx.member_ty(ty, i as u32),
@@ -370,16 +390,21 @@ impl FnLower<'_, '_> {
         let (data, desc) = (proj(object, Proj::Field(0)), proj(object, Proj::Field(1)));
         self.any_get_name(&Operand::Copy(data), &Operand::Copy(desc), name, (ka, ta));
         let next = self.new_block();
-        if optional {
-            let t = self.any_tag_of(Operand::Copy(proj(&tmp, Proj::Field(1))));
-            let undef = cint(TAG_UNDEFINED as i128, Ty::U64);
-            let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, t, undef));
-            let (absent, there) = (self.new_block(), self.new_block());
-            self.branch(missing, absent, there);
-            self.switch_to(absent);
+        if passes != 0 {
+            let tag = self.any_tag_of(Operand::Copy(proj(&tmp, Proj::Field(1))));
+            let (pass, look) = (self.new_block(), self.new_block());
+            for k in (0..8).filter(|k| passes & (1 << k) != 0) {
+                let kind = Rvalue::Binary(BinOp::Eq, tag.clone(), cint(k, Ty::U64));
+                let is = self.rvalue_temp(Ty::Bool, kind);
+                let other = self.new_block();
+                self.branch(is, pass, other);
+                self.switch_to(other);
+            }
+            self.goto(look);
+            self.switch_to(pass);
             self.drop_glue(tmp.clone(), any);
             self.goto(next);
-            self.switch_to(there);
+            self.switch_to(look);
         }
         self.unless_viewed(&tmp, fty, next);
         let v = match self.keeps_members {

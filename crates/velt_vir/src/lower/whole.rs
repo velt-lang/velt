@@ -532,7 +532,7 @@ impl<'h> Views<'h> {
         ListOf("view_tested", &self.0.tested)
     }
 
-    pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, String)> {
+    pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, (String, u32))> {
         ListOf("view_walked", &self.0.walked)
     }
 

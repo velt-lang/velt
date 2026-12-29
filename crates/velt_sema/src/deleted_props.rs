@@ -54,14 +54,10 @@ impl FnCx<'_, '_> {
         h: hir::Expr,
         dynamic: bool,
     ) -> (hir::Expr, ShapeField) {
-        let widens = dynamic && self.widens_member(&name.name);
-        if widens && self.cx.dynamic(h.ty).is_some() {
-            let own = &mut self.cx.object_impls.views.own_anys;
-            if !own.contains(&name.name) {
-                own.push(name.name.clone());
-            }
-        }
-        let h = match self.any_ty().filter(|_| widens) {
+        let h = match self
+            .any_ty()
+            .filter(|_| dynamic && self.widens_member(&name.name))
+        {
             Some(any) => self.coerce(h, any),
             None => h,
         };

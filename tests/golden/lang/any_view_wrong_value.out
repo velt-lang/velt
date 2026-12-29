@@ -13,3 +13,6 @@ cast cast 4
 list written 4
 item 4
 item the value is not a number (it is a string)
+new
+typed the value is not a number (it is a string)
+later the value is not a number (it is a string)

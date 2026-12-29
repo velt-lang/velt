@@ -530,7 +530,7 @@ impl Ctx<'_> {
                 }
                 known.walked.rule((from, to));
             }
-            self.note_unsure(&mut known.walked, (from, to), (name, *have, fit));
+            self.note_unsure((uses, &mut *known), (from, to), (name, *have, fit));
             let part = match fit {
                 // A dynamic field that always is there is not deleted.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {

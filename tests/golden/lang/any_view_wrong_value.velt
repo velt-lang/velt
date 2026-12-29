@@ -58,3 +58,18 @@ for (const i of [0, 1]) {
     console.log("item", (e as Error).message);
   }
 }
+
+// The program writes another type to a `row` of its own: a value of that type passes, no other does.
+type AsRow = { row: number | string };
+function widen(): void {
+  const box: any = { row: 1 };
+  const b = box as AsRow;
+  b.row = "new";
+  console.log(box.row);
+}
+if (part.more === 1) widen();
+const typed: { row: any; list: Row[]; me: Deep | null } = { row: text, list: [], me: null };
+write("typed", typed);
+const later: any = { row: { name: "x", n: 1 }, list: [], me: null };
+later.row = text;
+write("later", later);
