@@ -235,6 +235,36 @@ function main() {
     );
 }
 
+/// A constant that only the inference finds taken over (`keep` keeps what it is given, by its body) is
+/// kept in the module state from there on. It is in a reload too, where the functions that name it
+/// aren't asked again; an edit of one asks the whole program.
+#[test]
+fn a_constant_the_inference_keeps_is_kept_in_a_reload() {
+    let src = "type Item = { n: number };
+const N = { a: { n: 1 }, b: { n: 2 } };
+const store: Item[] = [];
+function keep(q: Item): void { store.push(q); }
+function pass(q: Item): void { keep(q); }
+function fill(): void { pass(N.a); }
+function apart(n: number): number { return n * 2; }
+function main() {
+  fill();
+  fill();
+  console.log(store.length, apart(store[0].n));
+}
+";
+    let named = "a function that names a constant the inference keeps";
+    let edits = [
+        ("return n * 2;", "return n * 3;"),
+        ("fill();\n  fill();", "fill();\n  fill();\n  fill();"),
+        ("pass(N.a);", "pass(N.b);"),
+        ("pass(N.a);", "pass(N.a); console.log(1);"),
+    ];
+    let said = asked(src, &edits);
+    let said: Vec<Option<&str>> = said.iter().map(Option::as_deref).collect();
+    assert_eq!(said, [None, None, Some(named), Some(named)]);
+}
+
 /// A closure in a call that is an error is in no body, and made all the same: the modes of the edited
 /// function alone are not asked for, and the reload refuses the edit for its error.
 #[test]
