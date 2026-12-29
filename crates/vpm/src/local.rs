@@ -37,7 +37,9 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
         };
         let base = manifest_base(&dir, &root);
         let mut dependencies = BTreeMap::new();
-        for (dependency, spec) in &manifest.dependencies {
+        // The root's tests and tools are built here; nobody else's are.
+        let dev = (manifest.dev_dependencies.iter()).filter(|_| dir == root);
+        for (dependency, spec) in manifest.dependencies.iter().chain(dev) {
             let at = directory_of(&name, dependency, spec, &base)?;
             let at = named.entry(real(&at)).or_insert(at).clone();
             todo.push_back(at.clone());
@@ -260,6 +262,37 @@ mod tests {
         assert!(err.contains("`gone` matches no package"), "{err}");
         package(tmp.path(), "ws/ui", "ui", "low: { path: \"../low\" }");
         graph(&app, None).unwrap();
+    }
+
+    #[test]
+    fn only_the_roots_dev_dependencies_are_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The closing braces are `package`'s.
+        let app = package(
+            tmp.path(),
+            "app",
+            "app",
+            "lib: { path: \"../lib\" } }, devDependencies: { kit: { path: \"../kit\" }",
+        );
+        let dev = " }, devDependencies: { gone: { path: \"../gone\" }";
+        package(tmp.path(), "lib", "lib", dev);
+        package(
+            tmp.path(),
+            "kit",
+            "kit",
+            &format!("app: {{ path: \"../app\" }}{dev}"),
+        );
+        let graph = graph(&app, None).unwrap();
+        let names: Vec<&str> = graph.packages().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["app", "lib", "kit"]);
+        assert!(graph.packages()[0].dependencies.contains_key("kit"));
+        assert!(graph.packages()[0].dev_dependencies.contains("kit"));
+        let lib = tmp.path().join("lib/src/lib.velt");
+        let why = graph.dependency_root(&lib, "gone").unwrap_err();
+        assert!(
+            why.starts_with("`gone` is a dev dependency of `lib`"),
+            "{why}"
+        );
     }
 
     #[test]

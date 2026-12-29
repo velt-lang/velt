@@ -93,6 +93,8 @@ class Decoder {
         m.registries = decodeRegistries(this.p, v);
       } else if (key == "dependencies") {
         m.dependencies = decodeDependencies(this.p, v);
+      } else if (key == "devDependencies") {
+        m.devDependencies = decodeDependencies(this.p, v, key);
       } else if (key == "paths") {
         m.paths = this.paths(v);
       } else if (key == "imports") {
@@ -135,6 +137,7 @@ class Decoder {
         "a package with a scoped name (`@scope/name`) cannot have `native` code yet",
       );
     }
+    this.checkDev(m);
     const unknown = m.workers?.checked.find((n): bool => !m.dependencies.has(n));
     if (unknown != undefined) {
       this.p.problems.push(
@@ -142,6 +145,19 @@ class Decoder {
       );
     }
     return m;
+  }
+
+  /** `devDependencies` has no name of `dependencies`, and not the package's own. */
+  private checkDev(m: Manifest): void {
+    for (const name of m.devDependencies.keys()) {
+      if (m.dependencies.has(name)) {
+        this.p.problems.push(
+          `\`${name}\` is in \`dependencies\` and in \`devDependencies\`: a dependency the package itself imports is in \`dependencies\` alone`,
+        );
+      } else if (name == m.name) {
+        this.p.problems.push(`\`${name}\` is this package: it can't depend on itself`);
+      }
+    }
   }
 
   private keywords(v: Data): string[] {

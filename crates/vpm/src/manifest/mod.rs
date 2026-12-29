@@ -98,6 +98,10 @@ pub struct Manifest {
     /// `dependencies`, keyed by package name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, Dependency>,
+    /// `devDependencies`: what only the package's own tests, benches and tools import. Nobody who
+    /// depends on the package gets them. No name is in both lists.
+    #[serde(skip)]
+    pub dev_dependencies: BTreeMap<String, Dependency>,
     /// `paths`: import specifier pattern → module path relative to the package root
     /// (`"@app/*" = "src/*"`, see [`crate::paths`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -391,6 +395,11 @@ impl Manifest {
     /// The `tsCompat` folders of the package rooted at `root`, as paths under it.
     pub fn ts_compat_dirs(&self, root: &Path) -> Vec<PathBuf> {
         self.ts_compat.iter().map(|dir| root.join(dir)).collect()
+    }
+
+    /// Every dependency the package itself is built with: `dependencies`, then `devDependencies`.
+    pub fn own_dependencies(&self) -> impl Iterator<Item = (&String, &Dependency)> {
+        self.dependencies.iter().chain(&self.dev_dependencies)
     }
 
     /// The package version as a parsed semver version (validated on parse).

@@ -269,7 +269,7 @@ export class Provider {
       }
     }
     dependencies.sort((a, b) => compareUtf8(a.name, b.name));
-    return { version, source, dependencies, root: false };
+    return { version, source, dependencies, devDependencies: [], root: false };
   }
 
   async #index(name: string): Promise<Published[] | null> throws VpmError {

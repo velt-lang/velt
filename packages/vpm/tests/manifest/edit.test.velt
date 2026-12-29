@@ -3,7 +3,7 @@
 import { Dependency, readManifest } from "registry-core";
 import { describe, expect, it } from "velt/test";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
-import { withDependency, withoutDependency } from "../../src/manifest/edit";
+import { withDependency, withoutDependency, withoutField } from "../../src/manifest/edit";
 import { thrown } from "../registry/_packages";
 
 const BASE: string = `import type { Package } from "velt/package";
@@ -78,7 +78,7 @@ describe("removing a dependency", () => {
       }
     };
     expect(refusal(having(`{ a: "1", "x/b": "2" }`))).toBe(
-      "`json` is not in the `dependencies` of package.velt, which has `a`, `x/b`",
+      "`json` is not in the `dependencies` or `devDependencies` of package.velt, which has `a`, `x/b`",
     );
     expect(refusal(BASE)).toContain("which has none");
   });
@@ -154,5 +154,37 @@ describe("adding a dependency", () => {
     // A quote in a path ends no string.
     const out = withDependency(BASE, "x", { ...NO_FIELDS, path: `../a", b: "c\\` });
     expect(readManifest(out).dependencies.get("x")?.path).toBe(`../a", b: "c\\`);
+  });
+});
+
+describe("dev dependencies", () => {
+  const lists = (text: string): string => {
+    const { dependencies, devDependencies } = readManifest(text);
+    return `${[...dependencies.keys()].join(" ")}/${[...devDependencies.keys()].join(" ")}`;
+  };
+
+  it("are added to a list of their own, and a name is in one of the two", () => {
+    const kit = withDependency(BASE, "kit", version("1"), "devDependencies");
+    expect(lists(kit)).toBe("/kit");
+    const both = withDependency(kit, "json", version("1"));
+    expect(lists(both)).toBe("json/kit");
+    expect(lists(withDependency(both, "json", version("2"), "devDependencies"))).toBe("/kit json");
+    const moved = withDependency(both, "kit", version("1"));
+    expect(lists(moved)).toBe("json kit/");
+    expect(moved).not.toContain("devDependencies");
+    expect(lists(withoutDependency(both, "kit"))).toBe("json/");
+    expect(lists(withoutDependency(both, "json"))).toBe("/kit");
+  });
+
+  it("go with their lines, and leave the rest", () => {
+    const text = `export const pkg: Package = {\n  name: "a",\n  // tests\n  devDependencies: {\n    kit: "1",\n  },\r\n  version: "0.1.0",\n};\n`;
+    expect(withoutField(text, "devDependencies")).toBe(
+      `export const pkg: Package = {\n  name: "a",\n  // tests\n  version: "0.1.0",\n};\n`,
+    );
+    const line = `export const pkg: Package = { name: "a", devDependencies: { kit: "1" }, version: "0.1.0" };`;
+    expect(withoutField(line, "devDependencies")).toBe(
+      `export const pkg: Package = { name: "a",  version: "0.1.0" };`,
+    );
+    expect(withoutField(BASE, "devDependencies")).toBe(BASE);
   });
 });

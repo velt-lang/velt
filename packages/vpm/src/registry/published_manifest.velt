@@ -1,0 +1,33 @@
+// vpm: the `package.velt` that goes into a published package. It says what whoever installs the package
+// needs, so the package's own `devDependencies` are left out.
+
+import { ArchiveEntry, MANIFEST_FILE } from "registry-core";
+import { utf8Encode } from "velt/encoding";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { withoutField } from "../manifest/edit";
+import { VpmError } from "../vpm_error";
+
+/** The text of the `package.velt` that the package at `root` is published with. */
+export function publishedText(root: string): string throws VpmError {
+  const path = join(root, MANIFEST_FILE);
+  let text = "";
+  try {
+    text = readFileSync(path);
+  } catch (e) {
+    throw new VpmError(`cannot read \`${path}\`: ${(e as Error).message}`);
+  }
+  return withoutField(text, "devDependencies");
+}
+
+/** `files` of the package at `root` with the manifest it is published with. */
+export function withPublishedManifest(
+  root: string,
+  files: ArchiveEntry[],
+): ArchiveEntry[] throws VpmError {
+  const bytes = utf8Encode(publishedText(root));
+  return files.map(
+    (file: ArchiveEntry): ArchiveEntry =>
+      file.path == MANIFEST_FILE ? { path: file.path, bytes } : file,
+  );
+}

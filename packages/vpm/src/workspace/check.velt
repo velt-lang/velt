@@ -81,21 +81,39 @@ export function checkMembers(workspace: Workspace, report: Report): void {
     checkField(workspace, m, "velt", m.manifest.toolchain != null, report);
     checkField(workspace, m, "registry", m.manifest.registry != null, report);
     checkField(workspace, m, "registries", m.manifest.registries.size > 0, report);
-    for (const [name, dep] of m.manifest.dependencies) {
-      let problem = "";
-      if (isWorkspace(dep)) {
-        if (!names.has(name) && !workspace.file.dependencies.has(name)) {
-          problem = unknown(workspace, name, names);
-        }
-      } else if (names.has(name)) {
-        problem = `\`${name}\` is a member of this workspace; write \`${name}: "workspace"\``;
-      }
-      if (problem != "") {
-        report.at(fileOf(workspace, m), m.text, locate(m.data, ["dependencies"], name), problem);
-      }
-    }
+    checkDependencies(workspace, m, "dependencies", names, report);
+    checkDependencies(workspace, m, "devDependencies", names, report);
   }
   checkCircle(workspace, names, report);
+}
+
+/** Each entry of `field` of `member` says `"workspace"` when it has to, and only then. */
+function checkDependencies(
+  workspace: Workspace,
+  member: Member,
+  field: string,
+  names: Map<string, Member>,
+  report: Report,
+): void {
+  const { dependencies, devDependencies } = member.manifest;
+  for (const [name, dep] of field == "dependencies" ? dependencies : devDependencies) {
+    let problem = "";
+    if (isWorkspace(dep)) {
+      if (!names.has(name) && !workspace.file.dependencies.has(name)) {
+        problem = unknown(workspace, name, names);
+      }
+    } else if (names.has(name)) {
+      problem = `\`${name}\` is a member of this workspace; write \`${name}: "workspace"\``;
+    }
+    if (problem != "") {
+      report.at(
+        fileOf(workspace, member),
+        member.text,
+        locate(member.data, [field], name),
+        problem,
+      );
+    }
+  }
 }
 
 /** `field` of `member`, which has it when `given`, is the workspace's to set. */
@@ -150,7 +168,10 @@ function editDistance(a: string, b: string): f64 {
   return row[to.length];
 }
 
-/** Members that depend on each other in a circle can't be built one after the other. */
+/**
+ * Members that depend on each other in a circle can't be built one after the other. One through
+ * `devDependencies` is none: `core`'s tests may use a `testkit` that is built on `core`.
+ */
 function checkCircle(workspace: Workspace, names: Map<string, Member>, report: Report): void {
   const sorted = [...names.keys()];
   sorted.sort(compareUtf8);

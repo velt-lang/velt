@@ -45,7 +45,15 @@ function check(source: Source, fields: string, dir: string | null): string {
   return thrown(() => {
     checkNative(
       { manifest: manifestAt(root), dir: root, dependencies: ["lib"] },
-      [{ name: "lib", version: Version.parse("1.0.0"), source, dependencies: [] }],
+      [
+        {
+          name: "lib",
+          version: Version.parse("1.0.0"),
+          source,
+          dependencies: [],
+          devDependencies: [],
+        },
+      ],
       dirs,
     );
   });
@@ -83,7 +91,15 @@ describe("native code", () => {
     const run = (dir: string): string => thrown(() => {
       checkNative(
         { manifest: manifestAt(root), dir: root, dependencies: [] },
-        [{ name: "app", version: Version.parse("1.0.0"), source: PATH, dependencies: [] }],
+        [
+          {
+            name: "app",
+            version: Version.parse("1.0.0"),
+            source: PATH,
+            dependencies: [],
+            devDependencies: [],
+          },
+        ],
         new Map([["app", dir]]),
       );
     });

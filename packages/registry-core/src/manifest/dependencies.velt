@@ -1,4 +1,5 @@
-// registry-core (internal): `dependencies` of `package.velt` and `velt.workspace.velt`
+// registry-core (internal): `dependencies` and `devDependencies` of `package.velt`, and `dependencies`
+// of `velt.workspace.velt`
 // (crates/vpm/src/manifest/read.rs `dependencies`).
 
 import { checkDependencyName } from "../names";
@@ -52,10 +53,14 @@ function detailed(p: Problems, value: Data, dep: Dependency): void {
   }
 }
 
-/** The dependencies by name, in the order written. */
-export function decodeDependencies(p: Problems, v: Data): Map<string, Dependency> {
+/** The dependencies by name, in the order written; `field` is the key they are at. */
+export function decodeDependencies(
+  p: Problems,
+  v: Data,
+  field: string = "dependencies",
+): Map<string, Dependency> {
   const out: Map<string, Dependency> = new Map();
-  if (!p.object(v, "`dependencies`")) {
+  if (!p.object(v, `\`${field}\``)) {
     return out;
   }
   for (let i = 0; i < v.keys.length; i++) {

@@ -20,13 +20,15 @@ import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
 import { MemberManifests } from "../workspace/member_manifests";
 import { Source } from "./resolution";
-import { Named, sameArchive, Want, wantsOf } from "./want";
+import { devWantsOf, Named, sameArchive, Want, wantsOf } from "./want";
 
 /** One version that could be selected. */
 export type Candidate = {
   version: Version;
   source: Source;
   dependencies: Named[];
+  /** Those only its own tests and tools need: a workspace member's. */
+  devDependencies: Named[];
   /** Whether the root controls the manifest that names `dependencies` (`Asked.root`). */
   root: bool;
 };
@@ -58,8 +60,8 @@ function innerPath(path: string, root: string, why: string): string | null throw
 }
 
 /**
- * The package `name` in the directory `dir`, whose manifest `known` is when it has been read; `manifests`
- * reads it otherwise.
+ * The package `name` in the directory `dir`, whose manifest `known` is when it is a member of the
+ * workspace that is installed; `manifests` reads it otherwise.
  */
 export function pathCandidate(
   name: string,
@@ -85,6 +87,7 @@ export function pathCandidate(
     version: versionOf(manifest),
     source: { kind: "path", dir },
     dependencies: wantsOf(manifest, manifestBase(dir, rootDir), true),
+    devDependencies: known == null ? [] : devWantsOf(manifest, manifestBase(dir, rootDir)),
     root: true,
   };
 }
@@ -163,7 +166,10 @@ export function gitCandidate(
   if (!isFile(join(dir, MANIFEST_FILE))) {
     const { version, npm } = npmCandidate(name, spec, dir, commit);
     const source: Source = { kind: "git", spec, commit, checksum, sparse, dir, npm };
-    return { candidate: { version, source, dependencies: [], root: false }, warnings: [] };
+    return {
+      candidate: { version, source, dependencies: [], devDependencies: [], root: false },
+      warnings: [],
+    };
   }
   const manifest = manifestAt(dir);
   if (manifest.name != name) {
@@ -183,7 +189,13 @@ export function gitCandidate(
   const npm = new Map<string, string>();
   const source: Source = { kind: "git", spec, commit, checksum, sparse, dir, npm };
   return {
-    candidate: { version: versionOf(manifest), source, dependencies, root: false },
+    candidate: {
+      version: versionOf(manifest),
+      source,
+      dependencies,
+      devDependencies: [],
+      root: false,
+    },
     warnings: linkWarnings(root, spec.url, sub, platform() == "win32"),
   };
 }
@@ -225,6 +237,7 @@ export async function urlCandidate(
       version: versionOf(manifest),
       source: { kind: "url", spec, checksum, dir },
       dependencies,
+      devDependencies: [],
       root: false,
     },
     warnings: urlLinkWarnings(loc, spec, dir, platform() == "win32"),

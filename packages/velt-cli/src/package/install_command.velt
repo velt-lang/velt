@@ -9,6 +9,7 @@ import {
   addDependency,
   addUrl,
   Dependency,
+  DependencyField,
   findPackageRoot,
   findWorkspaceRoot,
   install,
@@ -49,16 +50,20 @@ export function parseInstall(args: string[]): bool throws UsageError {
 
 /** What `velt add` adds: a package by its name, or the archive at a URL. */
 export type AddArgs =
-  | { kind: "name"; name: string; version: string | null; path: string | null }
-  | { kind: "url"; url: string; path: string | null };
+  | { kind: "name"; name: string; version: string | null; path: string | null; dev: bool }
+  | { kind: "url"; url: string; path: string | null; dev: bool };
 
 export function parseAdd(args: string[]): AddArgs throws UsageError {
   const read = new ArgReader("add", args);
   let spec: string | null = null;
   let path: string | null = null;
+  let dev = false;
   while (read.next()) {
     if (read.flag == "--path") {
       path = read.value();
+    } else if (read.flag == "--dev") {
+      read.plain();
+      dev = true;
     } else if (read.flag == "" && spec == null) {
       spec = read.text;
     } else {
@@ -79,18 +84,18 @@ export function parseAdd(args: string[]): AddArgs throws UsageError {
         `\`velt add\` takes the https URL of a release archive, not a \`${scheme}://\` one (a git repository is a \`git\` dependency in package.velt)`,
       );
     }
-    return { kind: "url", url: spec, path };
+    return { kind: "url", url: spec, path, dev };
   }
   // A scoped name starts with an `@` of its own.
   const at = spec.indexOf("@", 1);
   if (at < 0) {
-    return { kind: "name", name: spec, version: null, path };
+    return { kind: "name", name: spec, version: null, path, dev };
   }
   const version = spec.slice((at as i64) + 1);
   if (version == "") {
     throw new UsageError(`missing version requirement after \`@\` in \`${spec}\``);
   }
-  return { kind: "name", name: spec.slice(0, at as i64), version, path };
+  return { kind: "name", name: spec.slice(0, at as i64), version, path, dev };
 }
 
 /** The scheme of a text that starts as a URL does (`scheme://`), or null. */
@@ -174,21 +179,27 @@ export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
   const root = currentPackage();
   const loc = registryOf(root);
   const how = options(false, false);
+  const field = args.dev ? "devDependencies" : "dependencies";
   if (args.kind == "url") {
-    await addArchive(root, args.url, args.path, loc, how);
+    await addArchive(root, args.url, args.path, loc, how, field);
     return;
   }
   const { name, path } = args;
   const version = args.version ?? (path == null ? await latestVersion(loc, name, how) : null);
   const dep: Dependency =
     path == null ? { ...NO_FIELDS, simple: version } : { ...NO_FIELDS, version, path };
-  const installed = await addDependency(root, name, dep, loc, how, format);
+  const installed = await addDependency(root, name, dep, loc, how, format, field);
   recordAdded(root, installed, loc, how);
   sayWarnings(installed);
   const what =
     version == null ? `path ${path}` : path == null ? version : `${version} (path ${path})`;
-  status("Adding", `\`${name}\` ${what}`);
+  status("Adding", `\`${name}\` ${what}${addedTo(field)}`);
   sayNative(installed, how.target);
+}
+
+/** What to say of the list a dependency went to. */
+function addedTo(field: DependencyField): string {
+  return field == "devDependencies" ? " to `devDependencies`" : "";
 }
 
 /** `velt remove`'s package. */
@@ -229,11 +240,12 @@ async function addArchive(
   path: string | null,
   loc: Locations,
   how: InstallOptions,
+  field: DependencyField,
 ): Promise<void> throws VpmError {
-  const { name, spec, installed } = await addUrl(root, url, path, loc, how, format);
+  const { name, spec, installed } = await addUrl(root, url, path, loc, how, format, field);
   recordAdded(root, installed, loc, how);
   sayWarnings(installed);
-  status("Adding", `\`${name}\` from ${spec.url}`);
+  status("Adding", `\`${name}\` from ${spec.url}${addedTo(field)}`);
   const strip = spec.strip == 0 ? "" : `, strip ${spec.strip}`;
   const at = spec.subdir == null ? "" : `, path ${spec.subdir}`;
   status("Pinned", `sha256 ${spec.sha256}${strip}${at}`);
