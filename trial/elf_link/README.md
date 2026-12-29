@@ -37,3 +37,23 @@ timeout -k 10 900 taskset -c 0-3 python3 "$HERE/measure.py" clock 41
 ```
 
 Each side has a separate warmed home. The harness checks the unit, scheduler object, output and five live edits separately. A and C give the control. The CSV files report a randomized order within each round after discarding one warm-up. CPU and fault counts are from wait4, including children. The clock uses wall time too. Run on a quiet machine or keep the load and the two controls beside the measurements. The linker's own executable, the launcher and the program being built use the same settings on all sides.
+
+## Sharing the hook table
+
+For the guided PIE from 295b3ac18a, use the unstripped executable named `pie`. The table addresses and row size in rel-groups.py are specific to this build. It checks matching pointer offsets, row strings and stored bytes before following the pointers into the signature data. Page counts use 4 KiB pages and can overlap across groups.
+
+```sh
+readelf -rW pie > pie.rels
+nm -nS -C --defined-only pie > pie.nm
+python3 "$HERE/rel-groups.py"
+```
+
+For the before and after comparison, keep both compilers position independent. Build each from its own checkout and target directory with CARGO_INCREMENTAL=0, CARGO_PROFILE_RELEASE_LTO=off, CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 and CARGO_PROFILE_RELEASE_OPT_LEVEL=1. Use the same launcher and std, and make the kit and cache files with each side's own tools. As above, c is a copy of a. STARTUP_ONLY measures the compiler and launcher versions and a hello check, allowing the two builds to have different git hashes.
+
+```sh
+python3 "$HERE/hook-inspect.py" a/bin/veltc b/bin/veltc
+export STARTUP_ONLY=1
+timeout -k 10 900 taskset -c 0-3 python3 "$HERE/measure.py" prep
+timeout -k 10 900 taskset -c 0-3 python3 "$HERE/measure.py" count 3
+timeout -k 10 900 taskset -c 0-3 python3 "$HERE/measure.py" clock 41
+```

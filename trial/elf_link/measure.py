@@ -8,6 +8,9 @@ from pathlib import Path
 D=Path.cwd()
 QUIET=Path(os.environ.get('QUIET_FILE', D/'QUIET'))
 variants='acb'
+startup_only=os.environ.get('STARTUP_ONLY')=='1'
+cases=['direct','version','hello']
+if not startup_only: cases.append('readFile')
 for sub in ['work','logs','tmp',*['home'+k for k in variants]]:
     (D/sub).mkdir(exist_ok=True)
 os.chdir(D/'work')
@@ -55,7 +58,7 @@ def run(mode,n):
     with (D/(mode+'.csv')).open('w') as f:
         writer=csv.writer(f)
         writer.writerow(['case','side','turn','load1','ms','cpu','sys','minor','major','rss','inst'])
-        for name in ['direct','version','hello','readFile']:
+        for name in cases:
             series={k:[] for k in variants}
             for i in range(-1,n):
                 for k in rng.sample(variants,len(variants)):
@@ -73,11 +76,17 @@ def prepare():
     Path('file.txt').write_text('hi')
     for k in variants:
         call(k,'warm','', 'prep')
-        for n in ('direct','version','hello','readFile'):
+        for n in cases:
             call(k,n,'proof-'+k,'proof')
-        print('warm, unit, scheduler object, output',k,flush=True)
-    for n in ['direct','version']:
-        assert len({(D/'logs'/f'{k}.{n}.proof.log').read_bytes() for k in variants})==1
+        print('warmed and verified',k,flush=True)
+    versions=set()
+    for k in variants:
+        direct,launcher=[(D/'logs'/f'{k}.{n}.proof.log').read_bytes() for n in ('direct','version')]
+        assert direct and direct==launcher
+        if startup_only:
+            direct=re.sub(rb'\([0-9a-f]{10} ',b'(',direct)
+        versions.add(direct)
+    assert len(versions)==1,versions
 def dev(k):
     env=setup(k)
     env.update(VELT_DEV_VERIFY='1',VELT_DEV_WARM='1')
