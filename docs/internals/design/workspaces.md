@@ -170,6 +170,14 @@ discovery, the `"workspace"` and cycle checks in `check.rs`); the file is read b
 manifest as resolution and builds use it, with `"workspace"` replaced and the workspace's `velt`
 and `registry` filled in. `installWorkspace` (`packages/vpm`) installs every member into the one lock.
 
+A member can also be a path dependency of a package outside its workspace (`ui: { path: "../lib/ui" }`,
+in an app beside the workspace or in another one). Its `"workspace"` entries are then what its own
+`velt.workspace.velt` says; the lock, `registry`, `velt` and `allowNative` are the app's. That file is
+read only when the member's manifest has a `"workspace"`, so a member that needs none doesn't depend on
+its neighbours being in order. `MemberManifests` (`packages/vpm`) and `manifest_of`
+(`crates/vpm/src/local.rs`) are the two readers of this rule, and
+`packages/velt-cli/tests/readers/packages.test.velt` asks both the same questions.
+
 The workspace adds no cache of its own; it feeds the two that exist:
 
 1. **The build stamp** (`crates/veltc/src/driver/stamp.rs`): a build whose inputs did not change

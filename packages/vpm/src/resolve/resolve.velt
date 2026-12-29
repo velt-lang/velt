@@ -166,7 +166,8 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   const inStd = [...provider.std.dropped];
   inStd.sort(compareUtf8);
   const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
-  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused };
+  const workspaceFiles = provider.members.files;
+  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused, workspaceFiles };
 }
 
 /** Where `source` is, for messages. */
