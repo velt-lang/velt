@@ -329,6 +329,7 @@ impl Reader<'_> {
             },
             toolchain: None,
             dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -394,7 +395,10 @@ impl Reader<'_> {
                     }
                 }
                 "registries" => manifest.registries = self.registries(v),
-                "dependencies" => manifest.dependencies = self.dependencies(v),
+                "dependencies" => manifest.dependencies = self.dependencies(v, "dependencies"),
+                "devDependencies" => {
+                    manifest.dev_dependencies = self.dependencies(v, "devDependencies");
+                }
                 "paths" => manifest.paths = self.paths(v),
                 "imports" => manifest.imports = self.imports(v, true),
                 "hostModules" => manifest.host_modules = self.host_modules(v),
@@ -422,6 +426,7 @@ impl Reader<'_> {
                 value.span,
             );
         }
+        self.dev_dependencies(value, &manifest);
         if let Some(w) = &manifest.workers {
             let unknown = w
                 .checked
@@ -478,55 +483,6 @@ impl Reader<'_> {
             words.push(word.clone());
         }
         words
-    }
-
-    fn dependencies(&mut self, value: &Value) -> BTreeMap<String, Dependency> {
-        let mut out = BTreeMap::new();
-        for (key, v) in self.object(value, "`dependencies`").unwrap_or_default() {
-            self.check(check_dependency_name(&key.name), key.span);
-            let dep = match &v.kind {
-                ValueKind::Str(req) => Dependency::Version(req.clone()),
-                ValueKind::Object(fields) => {
-                    let mut detailed = DetailedDependency::default();
-                    for (k, fv) in fields {
-                        if k.name == "strip" {
-                            detailed.strip = self.small_integer(fv, "strip");
-                            continue;
-                        }
-                        let slot = match k.name.as_str() {
-                            "version" => &mut detailed.version,
-                            "path" => &mut detailed.path,
-                            "git" => &mut detailed.git,
-                            "branch" => &mut detailed.branch,
-                            "tag" => &mut detailed.tag,
-                            "rev" => &mut detailed.rev,
-                            "url" => &mut detailed.url,
-                            "sha256" => &mut detailed.sha256,
-                            _ => {
-                                self.unknown_key(k, schema::DEPENDENCY);
-                                continue;
-                            }
-                        };
-                        *slot = self.string(fv, &k.name).map(str::to_string);
-                    }
-                    Dependency::Detailed(detailed)
-                }
-                other => {
-                    self.error(
-                        format!(
-                            "dependency `{}` must be a version requirement or an object, not {}",
-                            key.name,
-                            other.describe()
-                        ),
-                        v.span,
-                    );
-                    continue;
-                }
-            };
-            self.check(check_dependency(&key.name, &dep), v.span);
-            out.insert(key.name.clone(), dep);
-        }
-        out
     }
 
     fn paths(&mut self, value: &Value) -> BTreeMap<String, String> {
@@ -778,6 +734,7 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 mod allow_native;
 mod build;
 mod c_platforms;
+mod dependencies;
 mod host;
 mod host_modules;
 mod imports;

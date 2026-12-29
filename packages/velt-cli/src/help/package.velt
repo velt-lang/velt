@@ -58,7 +58,7 @@ export function addHelp(): CommandHelp {
   return {
     name: "add",
     summary: "Add a dependency to package.velt and install it",
-    usage: ["add <pkg>[@<req>] [--path <dir>]", "add <url> [--path <dir>]"],
+    usage: ["add [--dev] <pkg>[@<req>] [--path <dir>]", "add [--dev] <url> [--path <dir>]"],
     about:
       "Without a version requirement, uses the latest published version. With a URL of a " +
       "release archive (.tar.gz or .zip), downloads it once and writes its sha256; the " +
@@ -69,11 +69,17 @@ export function addHelp(): CommandHelp {
         "a local package instead of a registry one; with a URL, the package's directory in the " +
           "archive",
       ],
+      [
+        "--dev",
+        "to `devDependencies`: for the package's own tests, benches and tools, which whoever uses " +
+          "the package doesn't get",
+      ],
     ],
     examples: [
       ["velt add json", "latest version from the registry"],
       ["velt add json@^1.2", "a version requirement"],
       ["velt add util --path ../util", "a package in a local directory"],
+      ["velt add --dev testkit", "a package that only the tests import"],
       [
         "velt add https://example.com/x/releases/download/v1/x-1.0.tar.gz",
         "a release archive, pinned by its sha256",
@@ -89,7 +95,8 @@ export function removeHelp(): CommandHelp {
     summary: "Take a dependency out of package.velt and install",
     usage: ["remove <pkg>"],
     about:
-      "Everything else in package.velt stays as it is, comments too. The package leaves " +
+      "From `dependencies` or `devDependencies`, whichever has it. Everything else in package.velt " +
+      "stays as it is, comments too. The package leaves " +
       "velt.lock.json, with what only it needed; imports of it are yours to change.",
     options: [],
     examples: [["velt remove json", "the package no longer depends on json"]],

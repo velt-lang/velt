@@ -148,3 +148,27 @@ fn find_root_is_the_nearest_workspace_file() {
     assert_eq!(find_root(&a.join("src")), Some(e.root.clone()));
     assert_eq!(find_root(e.root.parent().unwrap()), None);
 }
+
+#[test]
+fn dev_dependencies_of_members() {
+    let e = env(r#"{ members: ["*"], dependencies: { json: "1.2" } }"#);
+    // `core`'s tests use `kit`, which is built on `core`: no cycle.
+    let dev = r#"devDependencies: { kit: "workspace", json: "workspace" }"#;
+    write_package(&e.root.join("core"), "core", dev);
+    e.member("kit", "kit", r#"core: "workspace""#);
+    let ws = Workspace::load(&e.root).unwrap();
+    let core = ws.effective_manifest(ws.member("core").unwrap());
+    let kit = core.dev_dependencies["kit"].path().map(PathBuf::from);
+    assert_eq!(kit, Some(e.root.join("kit")));
+    assert_eq!(core.dev_dependencies["json"].version(), Some("1.2"));
+    write_package(
+        &e.root.join("core"),
+        "core",
+        r#"devDependencies: { kit: "1", jsno: "workspace" }"#,
+    );
+    let err = Workspace::load(&e.root).unwrap_err();
+    let errors: Vec<&str> = err.lines().collect();
+    assert_eq!(errors.len(), 2, "{err}");
+    assert!(errors[0].contains("(did you mean `json`?)"), "{err}");
+    assert!(errors[1].contains("write `kit: \"workspace\"`"), "{err}");
+}

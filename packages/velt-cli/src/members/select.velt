@@ -1,14 +1,24 @@
 // velt-cli (internal): the members a selection names, in the order they can be built.
 
-import { lastSegment } from "registry-core";
+import { Dependency, lastSegment } from "registry-core";
 import { isWorkspace, Member, segmentMatches, VpmError, Workspace } from "vpm";
 import { affectedMembers } from "./affected";
 import { Selection } from "./selection";
 
-/** The members that `member` depends on. */
+/** The members that `member` is built from. */
 export function memberDependencies(workspace: Workspace, member: Member): Member[] {
+  return membersIn(workspace, member.manifest.dependencies);
+}
+
+/** The members that `member` needs, for its tests and tools too: some may need `member` in turn. */
+export function membersUsed(workspace: Workspace, member: Member): Member[] {
+  const { dependencies, devDependencies } = member.manifest;
+  return [...membersIn(workspace, dependencies), ...membersIn(workspace, devDependencies)];
+}
+
+function membersIn(workspace: Workspace, dependencies: Map<string, Dependency>): Member[] {
   const found: Member[] = [];
-  for (const [name, dep] of member.manifest.dependencies) {
+  for (const [name, dep] of dependencies) {
     const other = isWorkspace(dep) ? workspace.member(name) : null;
     if (other != null) {
       found.push(other);

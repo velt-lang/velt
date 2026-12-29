@@ -149,6 +149,31 @@ const QUESTIONS: Question[] = [
     at: null,
   },
   {
+    what: "a dependency with dev dependencies that aren't there",
+    answer: "ui on low",
+    change: (s) => library(
+      s,
+      "lib/ui",
+      "ui",
+      `dependencies: { low: "workspace" }, devDependencies: { gone: { path: "../gone" } }`,
+      `"ui on " + low`,
+      `import { said as low } from "low";`,
+    ),
+    at: null,
+  },
+  {
+    what: "a dev dependency of the app that is built on the app",
+    answer: "ui on low",
+    change: (s) => {
+      s.write(
+        "app/package.velt",
+        `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { ui: { path: "../lib/ui" } }, devDependencies: { kit: { path: "../kit" } } };\n`,
+      );
+      library(s, "kit", "kit", `dependencies: { app: { path: "../app" } }`, `"kit"`);
+    },
+    at: null,
+  },
+  {
     what: "the nearer of two workspaces",
     answer: "ui on low",
     change: (s) => workspace(s, "", `members: ["app"]`),

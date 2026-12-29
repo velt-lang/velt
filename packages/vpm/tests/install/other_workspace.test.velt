@@ -122,6 +122,17 @@ describe("a path dependency that is a member of its own workspace", () => {
     expect(names(await w.install())).toEqual(["app", "low"]);
   });
 
+  it("keeps its dev dependencies to itself", async () => {
+    const w = await Beside.make();
+    makePackage(
+      "ui",
+      "0.1.0",
+      `dependencies: { low: "workspace" }, devDependencies: { util: "workspace", kit: { path: "../../kit" } }`,
+      join(w.lib, "ui"),
+    );
+    expect(names(await w.install())).toEqual(["app", "low", "ui"]);
+  });
+
   it("must be the neighbour an app means too", async () => {
     const w = await Beside.make();
     w.local("low");

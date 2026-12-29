@@ -2,6 +2,7 @@
 //! registry deps) its root directory and the directories of its direct dependencies. The module
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
+mod dev;
 mod stored;
 
 use std::collections::BTreeMap;
@@ -15,8 +16,13 @@ pub struct GraphPackage {
     pub name: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
-    /// Dependency name → that dependency's package root.
+    /// Dependency name → that dependency's package root. Of the root package also its
+    /// `devDependencies`, which nobody else's build has.
     pub dependencies: BTreeMap<String, PathBuf>,
+    /// The names in the package's `devDependencies`, and the npm packages only they provide.
+    pub dev_dependencies: std::collections::BTreeSet<String>,
+    /// The package's `entry`, relative to its root.
+    pub entry: String,
     /// The package's `paths` import aliases (`crate::paths`).
     pub paths: BTreeMap<String, String>,
     /// The package's conditional imports (`crate::imports`).
@@ -158,6 +164,8 @@ impl PackageGraph {
             name: name.to_string(),
             root: root.to_path_buf(),
             dependencies,
+            dev_dependencies: Default::default(),
+            entry: crate::manifest::DEFAULT_ENTRY.to_string(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -382,7 +390,7 @@ impl PackageGraph {
         self.enclosing_package(importer)
             .and_then(|p| p.dependencies.get(name))
             .cloned()
-            .ok_or_else(|| not_provided(name))
+            .ok_or_else(|| self.not_provided_to(importer, name))
     }
 }
 
