@@ -94,6 +94,12 @@ pub(super) fn pays(
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
+    if let (true, Some(why)) = (loaded.stopped, note.not_for_large()) {
+        velt_sema::units_say(format_args!(
+            "checked whole, which costs less: it has over {LARGE_PROGRAM} bytes of source and {why}"
+        ));
+        return false;
+    }
     let not_for_large = || match scope.check_only {
         true => note.not_for_large(),
         false => note.clone().asking_checks(opts).not_for_large(),
@@ -217,13 +223,25 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
         && !has(&["get message("])
 }
 
-/// The bytes of the program's source files and its packages', but for those the measurements above
-/// had: the server's and the databases' drivers, whose checks take few rounds.
+/// Does the source of the package `name` count for the size of a program? Not of those the measurements
+/// above had: the server's and the databases' drivers, whose checks take few rounds.
+pub(super) fn counts(name: &str) -> bool {
+    name != "http-server" && !name.starts_with("velt/db/")
+}
+
+/// The bytes of the program's source files and its packages' ([`counts`]), as they were written: without
+/// the room `velt dev` makes for edits.
 fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let measured = |p: &String| p == "http-server" || p.starts_with("velt/db/");
-    let own =
-        (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(measured));
-    own.map(|m| sess.sm.get(m.file).text().len()).sum()
+    let own = (loaded.modules.iter())
+        .filter(|m| !m.is_std && m.package.as_ref().is_none_or(|p| counts(p)));
+    own.map(|m| sess.sm.get(m.file).written().len()).sum()
+}
+
+/// How much of the program's source tells that it goes whole, where that is told by nothing else: a load for
+/// the unit needs no more of it.
+pub(super) fn stops_above(note: &Note) -> Option<usize> {
+    let whole = !all_std::always() && note.not_for_large().is_some();
+    whole.then_some(LARGE_PROGRAM)
 }
 
 /// Is it more than [`LARGE_PROGRAM`]?
