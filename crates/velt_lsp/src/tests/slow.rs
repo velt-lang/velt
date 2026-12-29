@@ -38,6 +38,7 @@ impl ProgramLoader for SlowLoader {
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        _: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
         let file = modules[root].file;
         let text = sm.get(file).src.clone();
@@ -166,6 +167,50 @@ fn what_a_job_found_stays_while_it_is_edited() {
     client.shutdown();
 }
 
+/// [`TestLoader`] with a job for a document that says `ask`, which reports that word.
+struct AskLoader;
+
+impl ProgramLoader for AskLoader {
+    fn load(
+        &self,
+        root: &Path,
+        overlay: &HashMap<PathBuf, String>,
+        sm: &mut SourceMap,
+        diags: &mut Diagnostics,
+    ) -> Result<LoadedProgram, String> {
+        TestLoader.load(root, overlay, sm, diags)
+    }
+
+    fn slow_diagnostics(
+        &self,
+        _: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+        _: &[velt_sema::generated::Asked],
+    ) -> Option<SlowJob> {
+        let file = modules[root].file;
+        let at = sm.get(file).src.find("ask")? as u32;
+        let error = Diagnostic::error("asked!", Span::new(file, at, at + 3));
+        Some(Box::new(move || vec![error]))
+    }
+}
+
+/// What a job found goes when the document's next check has none.
+#[test]
+fn what_a_job_found_goes_with_the_need_for_one() {
+    let mut client = Client::start_on(json!({ "capabilities": {} }), AskLoader);
+    let doc = uri("slow_asks.velt");
+    let text = "function main() {\n  \"ask\";\n}\n";
+    client.open(&doc, text);
+    assert_eq!(messages(&client.diagnostics(&doc)), [""; 0]);
+    assert_eq!(messages(&client.diagnostics(&doc)), ["asked!"]);
+    client.change(&doc, 2, &text.replace("ask", "a sk"));
+    assert_eq!(messages(&client.diagnostics(&doc)), ["asked!"]);
+    assert_eq!(messages(&client.diagnostics(&doc)), [""; 0]);
+    client.shutdown();
+}
+
 /// A comment typed while a job runs doesn't end it, and what it finds is where its text is then.
 #[test]
 fn a_comment_does_not_end_a_job() {
@@ -226,6 +271,7 @@ impl ProgramLoader for ParseLoader {
         _: &SourceMap,
         _: &[SourceModule],
         _: usize,
+        _: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
         let seen = self.0.lock().unwrap().clone();
         Some(Box::new(move || {
