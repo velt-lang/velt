@@ -9,6 +9,7 @@
 //! it was built from, and zig runs again only when that changes. A Rust `crate` library goes into
 //! the same bundle, built by cargo ([`super::crate_build`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,7 +18,8 @@ use velt_toolchain::zig;
 
 use crate::manifest::{CLibraryConfig, Manifest, C_SOURCES_DIR};
 use crate::native::{
-    c_library_files, c_library_name, CLibraryFiles, NativeLib, NativeMeta, NativeOrigin, META_FILE,
+    c_library_files, c_library_name, together, CLibraryFiles, NativeLib, NativeMeta, NativeOrigin,
+    META_FILE,
 };
 
 mod apple_sdk;
@@ -103,22 +105,17 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     }
     let tmp = req.out.with_extension("tmp");
     clean(&tmp)?;
-    let mut c = std::collections::BTreeMap::new();
     let built = (|| {
-        for (lib, config) in req.manifest.c_source_libraries() {
-            let tool = Tool {
-                zig: &zig,
-                cache: &cache,
-                target: zig_target,
-                velt_h: req.velt_h,
-            };
-            let files = match &config.crate_dir {
-                Some(dir) => super::crate_build::build_library(&req, lib, dir, &tool, &tmp),
-                None => build_library(&req, lib, config, &tool, &tmp),
-            }
-            .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
-            c.insert(lib.clone(), files);
-        }
+        let tool = Tool {
+            zig: &zig,
+            cache: &cache,
+            target: zig_target,
+            velt_h: req.velt_h,
+        };
+        let c = build_libraries(&req, &tool, &tmp).map_err(|(lib, e)| match lib {
+            Some(lib) => format!("package `{name}`, C library `{lib}`: {e}"),
+            None => format!("package `{name}`: {e}"),
+        })?;
         let meta = NativeMeta {
             package: name.clone(),
             version: req.manifest.package.version.clone(),
@@ -219,6 +216,10 @@ fn key(
     if !req.target.contains("windows") && compiles_c(req.manifest) {
         add(STRIP.as_bytes());
     }
+    // Only for several, so the key of a package with one library stays what it was.
+    if req.manifest.c_source_libraries().count() > 1 {
+        add(b"linked together");
+    }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
@@ -291,6 +292,22 @@ pub(super) struct Tool<'a> {
 }
 
 impl Tool<'_> {
+    /// zig itself, absolute: what runs it has other directories.
+    pub(super) fn zig_path(&self) -> PathBuf {
+        crate::relpath::plain(&crate::relpath::absolute(self.zig))
+    }
+
+    /// The target as zig names it.
+    pub(super) fn target_name(&self) -> &str {
+        self.target
+    }
+
+    /// The variables that keep zig's caches in one place.
+    pub(super) fn caches(&self) -> [(&'static str, PathBuf); 2] {
+        let cache = crate::relpath::plain(&crate::relpath::absolute(self.cache));
+        ["ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"].map(|name| (name, cache.clone()))
+    }
+
     /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
     /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
     pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
@@ -303,8 +320,7 @@ impl Tool<'_> {
             .current_dir(crate::relpath::plain(dir))
             .env_remove("CPATH")
             .env_remove("C_INCLUDE_PATH")
-            .env("ZIG_GLOBAL_CACHE_DIR", self.cache)
-            .env("ZIG_LOCAL_CACHE_DIR", self.cache)
+            .envs(self.caches())
             .env("SOURCE_DATE_EPOCH", "0")
             .output()
             .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
@@ -320,17 +336,74 @@ impl Tool<'_> {
     }
 }
 
-/// Compile `library`'s sources for the target, and put the libraries of `lib` in the bundle
-/// directory `bundle`.
-fn build_library(
+/// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
+/// the crates built, and each C library is linked after the libraries of the package it calls
+/// ([`together`]). An error has the library it is of.
+fn build_libraries(
+    req: &CBuildRequest,
+    tool: &Tool,
+    bundle: &Path,
+) -> Result<BTreeMap<String, CLibraryFiles>, (Option<String>, String)> {
+    let of = |lib: &str| {
+        let lib = lib.to_string();
+        |e: String| (Some(lib), e)
+    };
+    let mut files = BTreeMap::new();
+    let mut symbols = BTreeMap::new();
+    let mut crates = BTreeSet::new();
+    let several = req.manifest.c_source_libraries().count() > 1;
+    for (lib, config) in req.manifest.c_source_libraries() {
+        if config.crate_dir.is_some() {
+            continue;
+        }
+        let (made, objects) = compile_library(req, lib, config, tool, bundle).map_err(of(lib))?;
+        files.insert(lib.clone(), made);
+        if several {
+            let read = together::of_objects(objects.iter()).map_err(of(lib))?;
+            symbols.insert(lib.clone(), read);
+        }
+    }
+    for (lib, config) in req.manifest.c_source_libraries() {
+        let Some(dir) = &config.crate_dir else {
+            continue;
+        };
+        let made = super::crate_build::build_library(req, lib, dir, tool, bundle)
+            .map_err(|e| together::explain_crate(&e, lib, &symbols).unwrap_or(e))
+            .map_err(of(lib))?;
+        crates.insert(lib.clone());
+        if several {
+            let shared = bundle.join(&made.shared);
+            let read = together::of_shared(&shared).map_err(of(lib))?;
+            symbols.insert(lib.clone(), read);
+        }
+        files.insert(lib.clone(), made);
+    }
+    let order = match several {
+        true => together::order(&symbols, &crates).map_err(|e| (None, e))?,
+        false => files.keys().map(|l| (l.clone(), Vec::new())).collect(),
+    };
+    for (lib, calls) in order.iter().filter(|(lib, _)| !crates.contains(lib)) {
+        let calls: Vec<&CLibraryFiles> = calls.iter().map(|c| &files[c]).collect();
+        link_shared(req, lib, (&files[lib], &calls), tool, bundle).map_err(of(lib))?;
+    }
+    clean(&bundle.join(OBJECTS)).map_err(|e| (None, e))?;
+    Ok(files)
+}
+
+/// Where a library's objects are while its bundle is built.
+const OBJECTS: &str = "objects";
+
+/// Compile `library`'s sources for the target, and put the static library of `lib` in the bundle
+/// directory `bundle`: the files it is to have, and its objects.
+fn compile_library(
     req: &CBuildRequest,
     lib: &str,
     library: &CLibraryConfig,
     tool: &Tool,
     bundle: &Path,
-) -> Result<CLibraryFiles, String> {
+) -> Result<(CLibraryFiles, Vec<PathBuf>), String> {
     let config = &library.for_target(req.target);
-    let objects = bundle.join("objects").join(lib);
+    let objects = bundle.join(OBJECTS).join(lib);
     let mkdir = |d: &Path| {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot create `{}`: {e}", d.display()))
     };
@@ -360,11 +433,8 @@ fn build_library(
         args.extend(names.iter().cloned());
         tool.run(&objects, &args)?;
     }
-    let lib_links = (lib, links.as_slice());
-    link_shared(req, lib_links, &files, &names, tool, bundle, &objects)?;
-    std::fs::remove_dir_all(bundle.join("objects"))
-        .map_err(|e| format!("cannot clean `{}`: {e}", objects.display()))?;
-    Ok(files)
+    let objects = names.iter().map(|n| objects.join(n)).collect();
+    Ok((files, objects))
 }
 
 /// `n.o`: a source's object, by its place in `sources` (two sources can share a file name).
@@ -527,18 +597,21 @@ pub fn defines_args(defines: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// Link the objects `names` of `lib` into its shared library, with the system libraries it `links`
-/// on Windows. A library's name is its own on every target: the executable records it, not this
-/// machine's path.
+/// Link the objects of `lib` into its shared library, with the system libraries it `links` on
+/// Windows and the libraries of the package it `calls`, which are found beside it. A library's name
+/// is its own on every target: the executable records it, not this machine's path.
 fn link_shared(
     req: &CBuildRequest,
-    (lib, links): (&str, &[String]),
-    files: &CLibraryFiles,
-    names: &[String],
+    lib: &str,
+    (files, calls): (&CLibraryFiles, &[&CLibraryFiles]),
     tool: &Tool,
     bundle: &Path,
-    objects: &Path,
 ) -> Result<(), String> {
+    let library = (req.manifest.c_source_libraries()).find(|(name, _)| *name == lib);
+    let (_, library) = library.ok_or("ICE: a library that isn't the package's")?;
+    let links = library.links_for(req.target);
+    let sources = library.for_target(req.target).sources.len();
+    let objects = &bundle.join(OBJECTS).join(lib);
     let shared = bundle.join(&files.shared);
     let file = shared
         .file_name()
@@ -549,7 +622,11 @@ fn link_shared(
         .map(|s| s.to_string())
         .collect();
     args.extend(["-o".to_string(), absolute(&shared)?]);
-    args.extend(names.iter().cloned());
+    args.extend((0..sources).map(object_name));
+    for called in calls {
+        let file = called.import_lib.as_ref().unwrap_or(&called.shared);
+        args.push(absolute(&bundle.join(file))?);
+    }
     args.push(STRIP.to_string());
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));
@@ -557,6 +634,9 @@ fn link_shared(
         // to call: Apple's linker refuses an undefined symbol in a shared library unless told to
         // leave it to the loader, which finds it in the executable when the library loads.
         args.push("-Wl,-undefined,dynamic_lookup".to_string());
+        if !calls.is_empty() {
+            args.push("-Wl,-rpath,@loader_path".to_string());
+        }
     } else if let Some(import) = &files.import_lib {
         // Every function of the library, as elsewhere, without `__declspec(dllexport)`. clang
         // records zig's random temporary path in a Windows object whatever `-g0` says, so only
@@ -576,6 +656,9 @@ fn link_shared(
         args.extend(links.iter().map(|l| format!("-l{l}")));
     } else {
         args.extend([format!("-Wl,-soname,{file}"), "-lm".to_string()]);
+        if !calls.is_empty() {
+            args.push("-Wl,-rpath,$ORIGIN".to_string());
+        }
     }
     tool.run(objects, &args)?;
     if let Some(import) = &files.import_lib {
