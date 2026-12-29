@@ -21,6 +21,7 @@ use velt_common::ice::caught;
 
 use super::fresh::may_read;
 use super::marks::Change;
+use super::says_same::{all_along, Moved};
 use super::Server;
 use crate::analysis::{self, Analysis};
 use crate::line_index::LineIndex;
@@ -61,8 +62,12 @@ struct Running {
     uri: Url,
     seen: u64,
     stop: Token,
+    /// The number of the document's text, as long as that says the same as the one it began with.
+    edition: u64,
     /// Files that changed since and that it may have read.
     unsure: Vec<PathBuf>,
+    /// Those that say the same since.
+    moved: Vec<Moved>,
 }
 
 /// A request that waits for the check of `uri`.
@@ -132,6 +137,17 @@ impl Checks {
         running.map(|r| (&r.uri, r.seen))
     }
 
+    /// The document `uri` has a new text, `edition`, that says the same: what the check that runs finds is
+    /// moved along when it comes.
+    pub(super) fn moved(&mut self, uri: &Url, edition: u64, moved: Moved) {
+        if let Some(r) = &mut self.running {
+            r.moved.push(moved);
+            if r.uri == *uri {
+                r.edition = edition;
+            }
+        }
+    }
+
     /// Nobody waits for the check that runs any more: it ends as soon as it can.
     pub(super) fn give_up(&self) {
         if let Some(r) = &self.running {
@@ -185,13 +201,15 @@ impl Server<'_> {
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
                 stop: Token::default(),
             };
-            let (seen, stop) = (job.seen, job.stop.clone());
+            let (seen, edition, stop) = (job.seen, job.edition, job.stop.clone());
             if self.checks.jobs.send(job).is_ok() {
                 self.checks.running = Some(Running {
                     uri,
                     seen,
                     stop,
+                    edition,
                     unsure: vec![],
+                    moved: vec![],
                 });
             }
         }
@@ -205,11 +223,13 @@ impl Server<'_> {
             uri,
             edition,
             seen,
-            found,
+            mut found,
         } = checked;
-        let unsure = run.map_or(vec![], |r| r.unsure);
-        let read_older = match &found {
-            Found::Analysis(a) => unsure.iter().any(|p| may_read(a, p)),
+        let (unsure, moved, edition) = run.map_or((vec![], vec![], edition), |r| {
+            (r.unsure, r.moved, r.edition)
+        });
+        let read_older = match &mut found {
+            Found::Analysis(a) => unsure.iter().any(|p| may_read(a, p)) || !all_along(&moved, a),
             Found::Crash => false,
             Found::GivenUp => true,
         };
