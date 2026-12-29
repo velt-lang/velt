@@ -36,8 +36,17 @@ pub fn first_for_target(target: &str) {
     );
 }
 
-/// The bundle of `package` for `target`: published, or built here.
-fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> {
+/// Is a library of `c_libs` built from `sources`?
+pub fn are_built(c_libs: &[String]) -> bool {
+    c_libs.iter().any(|l| l.starts_with(BUNDLED))
+}
+
+/// The bundle of `package` for `target`: published, or built here unless it is told to `stop`.
+pub(super) fn bundle_of(
+    package: &GraphPackage,
+    target: &str,
+    stop: &c_build::Stop,
+) -> Result<NativeLib, String> {
     match &package.c_bundle {
         Some(CBundle::Prebuilt(lib)) => Ok((**lib).clone()),
         Some(CBundle::FromSource(out)) => {
@@ -63,6 +72,7 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
                     }
                 },
                 first_for_target: &|| first_for_target(target),
+                stop,
             })
         }
         None => Err(format!(
@@ -79,6 +89,8 @@ fn bundled(
     target: &str,
 ) -> Result<Vec<(PathBuf, CLibraryFiles)>, String> {
     let mut out = Vec::new();
+    // This thread waits.
+    c_build::leave_cores(0);
     // Each package's bundle once, with all its libraries, however many of them are named.
     let mut bundles: Vec<(&str, NativeLib)> = Vec::new();
     for named in c_libs.iter().filter_map(|l| l.strip_prefix(BUNDLED)) {
@@ -92,7 +104,11 @@ fn bundled(
             ));
         };
         if !bundles.iter().any(|(p, _)| *p == package) {
-            bundles.push((package, bundle_of(found, target)?));
+            // Built beside the check, mostly. Asked for again: a source may have changed since.
+            if let Some(CBundle::FromSource(out)) = &found.c_bundle {
+                super::ahead::finish(out)?;
+            }
+            bundles.push((package, bundle_of(found, target, &Default::default())?));
         }
         let lib = bundles
             .iter()
