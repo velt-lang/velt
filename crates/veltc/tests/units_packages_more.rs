@@ -122,6 +122,14 @@ fn a_package_reaches_the_static_members_of_a_value_s_class() {
     check_programs("statics", &[("reached", why)]);
 }
 
+/// The program and the package only compare the class of a value; another package gives it away, and is
+/// checked with the program then.
+#[test]
+fn a_package_that_only_compares_the_class_of_a_value_stays_in_the_unit() {
+    check_programs("statics_compared", &[("compared", None)]);
+    refuse_programs("statics_given", &["given"]);
+}
+
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {

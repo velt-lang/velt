@@ -7,7 +7,7 @@
 //! part, and after an atomic operation that can bring an address from another thread, this one
 //! compares the word with what it knows of the size itself, and asks the engine if that is less.
 
-use velt_vir::atomic::{AtomicCall, Order, Rmw};
+use velt_vir::atomic::{AtomicCall, Order};
 
 use super::Emitter;
 
@@ -78,14 +78,15 @@ const DECLARED: &[&str] = &[
 ];
 
 /// Can `call` bring an address from another thread, or order what follows after another thread's
-/// writes? Not a store, an addition to a counter whose order is of no matter, or what only gives
-/// a lock or a count away: the fence before a value's last owner takes it apart is one of the others.
+/// writes? Whatever gives back the word it found can, in any order: a word may be an address with a
+/// bit more, or a counter whose old value nobody looks at, and which it is doesn't show here. Not a
+/// store, nor a fence that only releases.
 fn receives(call: AtomicCall) -> bool {
-    let acquires = |order| matches!(order, Order::Acquire | Order::AcqRel | Order::SeqCst);
     match call {
-        AtomicCall::Load { .. } | AtomicCall::Cas { .. } => true,
-        AtomicCall::Rmw { op: Rmw::Xchg, .. } => true,
-        AtomicCall::Rmw { order, .. } | AtomicCall::Fence(order) => acquires(order),
+        AtomicCall::Load { .. } | AtomicCall::Rmw { .. } | AtomicCall::Cas { .. } => true,
+        AtomicCall::Fence(order) => {
+            matches!(order, Order::Acquire | Order::AcqRel | Order::SeqCst)
+        }
         AtomicCall::Store { .. } | AtomicCall::SpinHint => false,
     }
 }

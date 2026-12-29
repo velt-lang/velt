@@ -6,10 +6,13 @@
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), or `failed\n` (the new version did not
 //!   build); then one line per source file the build read, and an empty line; after `failed` one line
-//!   more, the diagnostics as JSON.
+//!   more, the diagnostics as JSON. Before it builds, one
+//!   line says whether the next host may start beside it ([`Word`]).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
+
+use crate::dev::ahead::Word;
 
 use super::{expect_line, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
 
@@ -53,6 +56,11 @@ pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
     }
 }
 
+/// Host side: say whether the next host may start meanwhile.
+pub fn say_ahead(stream: &Stream, word: &Word) -> io::Result<()> {
+    (&*stream).write_all(word.line().as_bytes())
+}
+
 /// Host side: answer a reload request.
 pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
     let (head, files) = match reply {
@@ -72,8 +80,13 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
 }
 
 /// Supervisor side: ask the host on `stream` to take the current sources, of which `changed` were
-/// seen to change; blocks until it has.
-pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reloaded> {
+/// seen to change; blocks until it has. `ahead` is given the host's word on a version
+/// built ahead, before the answer.
+pub fn request_reload(
+    stream: &Stream,
+    changed: &[PathBuf],
+    mut ahead: impl FnMut(Word),
+) -> io::Result<Reloaded> {
     let mut request = String::from("reload\n");
     for path in changed {
         let path = path.to_string_lossy();
@@ -88,11 +101,16 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
     request.push('\n');
     (&*stream).write_all(request.as_bytes())?;
     let mut reader = BufReader::new(stream.take(MAX_REPORT));
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    let head = line.trim_end().to_string();
+    let head = loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        match Word::read(line.trim_end()) {
+            Some(word) => ahead(word),
+            None => break line.trim_end().to_string(),
+        }
+    };
     let files = super::read_files(&mut reader)?;
     if let Some(n) = head.strip_prefix("swapped ") {
         let functions = n
@@ -117,6 +135,13 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
 mod tests {
     use super::super::{report_build, Server};
     use super::*;
+
+    fn word() -> Word {
+        Word {
+            likely: true,
+            refused: Some("the program has C code".into()),
+        }
+    }
 
     fn changed() -> Vec<PathBuf> {
         vec!["/a/b c.velt".into(), "/a/main.velt".into()]
@@ -152,6 +177,9 @@ mod tests {
             ];
             for reply in &replies {
                 assert_eq!(wait_reload(&stream).unwrap(), changed());
+                if matches!(reply, Reloaded::Restart { .. }) {
+                    say_ahead(&stream, &word()).unwrap();
+                }
                 reply_reload(&stream, reply).unwrap();
             }
             // The supervisor hangs up: the host's wait ends with an error.
@@ -164,19 +192,28 @@ mod tests {
             functions: 3,
             files: files.clone(),
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), swapped);
+        let mut told = 0;
+        let mut request = || {
+            request_reload(&s, &changed(), |w| {
+                assert_eq!(w, word());
+                told += 1;
+            })
+            .unwrap()
+        };
+        assert_eq!(request(), swapped);
         let restart = Reloaded::Restart {
             reason: "Point gained a field".into(),
             files: vec![],
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), restart);
+        assert_eq!(request(), restart);
         assert_eq!(
-            request_reload(&s, &changed()).unwrap(),
+            request(),
             Reloaded::Failed {
                 files,
                 diagnostics: "[2]".into()
             }
         );
+        assert_eq!(told, 1);
         drop(s);
         host.join().unwrap();
     }

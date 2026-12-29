@@ -1,0 +1,38 @@
+// check: no leaks
+// Elements of arrays that may be views, read under a `RwLock`'s read, where counts of references have
+// rules of their own: objects and strings of a plain array and of a view of another one, kept, printed
+// and dropped, after which every array still has them.
+type Item = { name: string; n: number };
+
+class Box {
+  items: Item[];
+  constructor(items: Item[]) {
+    this.items = items;
+  }
+}
+
+const lock = shared(new RwLock<Box>(new Box([{ name: "own", n: 1 }, { name: "two", n: 2 }])));
+const rows: any = [{ name: "row " + String(1), n: 10, more: true }, { name: "row " + String(2), n: 20, more: false }];
+const words: any = ["a" + String(1), "b" + String(2)];
+
+function read(rows: any, words: any, at: number): string {
+  return lock.read((b) => {
+    const seen = rows as Item[];
+    const texts = words as string[];
+    let out = "";
+    for (let i = 0; i < seen.length; i++) {
+      const row = seen[i];
+      out += `${row.name} ${row.n} ${b.items[i].name} ${texts[i]};`;
+    }
+    const last = seen[at];
+    const first = b.items[0].name + texts[at];
+    return `${out} ${last.name} ${first} ${seen[0].name + seen[1].name}`;
+  });
+}
+for (let k = 0; k < 3; k++) {
+  console.log(read(rows, words, k % 2));
+}
+lock.write((b) => {
+  b.items.push({ name: "three", n: 3 });
+});
+console.log(lock.read((b) => b.items.map((i) => i.name).join()), rows[0].name, words.join());

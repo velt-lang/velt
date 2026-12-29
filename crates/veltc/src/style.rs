@@ -129,8 +129,12 @@ pub fn error(msg: &str) {
     ));
 }
 
-/// Print `warning: <msg>` to stderr, in one write ([`line`]).
+/// Print `warning: <msg>` to stderr, in one write ([`line`]). A version that `velt dev` builds ahead says it
+/// once it runs ([`crate::dev::ahead`]).
 pub fn warning(msg: &str) {
+    if crate::dev::ahead::holds(msg) {
+        return;
+    }
     line(format_args!(
         "{} {msg}",
         paint(Stream::Stderr, Style::Warning, "warning:")

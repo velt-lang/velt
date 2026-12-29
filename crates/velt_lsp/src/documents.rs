@@ -13,24 +13,31 @@ pub struct Document {
     pub text: String,
     /// Client version of `text`.
     pub version: i32,
+    /// The number of `text` among all texts of all documents: a client's versions begin again with a
+    /// document that is closed and opened.
+    pub edition: u64,
 }
 
 /// All open documents by URI.
 #[derive(Default)]
 pub struct Documents {
     docs: HashMap<Url, Document>,
+    editions: u64,
 }
 
 impl Documents {
     /// Open (or reopen) `uri` with `text`.
     pub fn open(&mut self, uri: Url, text: String, version: i32) {
         let path = uri_to_path(&uri);
+        self.editions += 1;
+        let edition = self.editions;
         self.docs.insert(
             uri,
             Document {
                 path,
                 text,
                 version,
+                edition,
             },
         );
     }
@@ -38,6 +45,8 @@ impl Documents {
     /// Replace the text of an open document; ignored for unknown URIs.
     pub fn change(&mut self, uri: &Url, text: String, version: i32) {
         if let Some(doc) = self.docs.get_mut(uri) {
+            self.editions += 1;
+            doc.edition = self.editions;
             doc.text = text;
             doc.version = version;
         }
