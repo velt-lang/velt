@@ -480,7 +480,7 @@ pub(super) fn lower_kept(
         return Ok(None);
     };
     let lower_opts = velt_vir::LowerOptions {
-        packs_after: Some(sess.packs_after.unwrap_or(PACKS_AFTER)),
+        packs_after: Some(sess.packs_after.unwrap_or(super::one_go::PACKS_AFTER)),
         ..*lower_opts
     };
     let (p, seed, kept) = velt_vir::KeptLowering::lower(program, &lower_opts)?;
@@ -488,10 +488,6 @@ pub(super) fn lower_kept(
     sess.kept_lowering = Some(kept.with_interfaces(sess.interfaces.clone()));
     Ok(Some((p, DevOpt::Whole)))
 }
-
-/// The functions of a program for `velt dev` whose bodies stay as they are built, before the others'
-/// are put away: a small program is spared the work.
-const PACKS_AFTER: usize = 256;
 
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.

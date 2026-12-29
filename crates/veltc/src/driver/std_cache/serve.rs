@@ -64,6 +64,10 @@ pub(in crate::driver) fn serve(
     if made.as_ref().is_some_and(HashSet::is_empty) {
         return vec![];
     }
+    match fill || stats() {
+        true => program.unpack(),
+        false => select::take_out_bodies(program, DEPTH),
+    }
     let helpers = velt_opt::debug_inlined(&program.funcs);
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {

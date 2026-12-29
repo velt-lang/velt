@@ -239,8 +239,8 @@ pub struct Session {
     pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
-    /// After how many functions a kept lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
-    /// where a test asks for another number than `warm`'s.
+    /// After how many functions lowering puts bodies away, where a test asks for another number than
+    /// [`one_go::PACKS_AFTER`].
     pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
@@ -500,7 +500,7 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
-        packs_after: None,
+        packs_after: (sess.one_go).then(|| sess.packs_after.unwrap_or(one_go::PACKS_AFTER)),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {

@@ -133,7 +133,18 @@ impl Program {
     }
 
     pub fn unpack(&mut self) {
-        self.funcs.iter_mut().for_each(Function::unpack);
+        self.unpack_those(|_| true);
+    }
+
+    /// Takes out the bodies of the functions `of` says yes to.
+    pub fn unpack_those(&mut self, of: impl Fn(&Function) -> bool + Sync) {
+        let mut packed: Vec<&mut Function> =
+            self.funcs.iter_mut().filter(|f| f.is_packed()).collect();
+        crate::parallel::each_mut(&mut packed, |f| {
+            if of(f) {
+                f.unpack();
+            }
+        });
     }
 
     /// The program with every body.

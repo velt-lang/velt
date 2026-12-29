@@ -707,3 +707,33 @@ fn every_function_never_served_exists() {
         );
     }
 }
+
+/// What the keys of std's functions are made of is the same with the bodies put away and taken out
+/// as far as [`take_out_bodies`] does: a large function of the program stays away, one so small
+/// that std's callers are compiled with it doesn't.
+#[test]
+fn bodies_put_away_are_taken_out_as_far_as_the_keys_go() {
+    let of_the_program = |stmts, calls: &[u32]| {
+        let mut f = func("f", stmts, calls, None);
+        f.symbol = velt_vir::mangle::mangle(&format!("main::f{stmts}"));
+        f
+    };
+    let whole = program(
+        vec![
+            func("large", 80, &[1, 2], None),
+            of_the_program(2, &[3]),
+            of_the_program(70, &[4]),
+            of_the_program(3, &[]),
+            of_the_program(4, &[]),
+        ],
+        vec![],
+    );
+    let mut away = whole.clone();
+    away.funcs.iter_mut().for_each(Function::pack);
+    take_out_bodies(&mut away, Depth::Small);
+    let packed: Vec<bool> = away.funcs.iter().map(Function::is_packed).collect();
+    assert_eq!(packed, [false, false, false, false, true]);
+    assert_eq!(inlinable(&away, 0, Depth::Small), [0, 1, 3]);
+    assert_eq!(inlinable(&whole, 0, Depth::Small), [0, 1, 3]);
+    assert_eq!(cands(&away), cands(&whole));
+}

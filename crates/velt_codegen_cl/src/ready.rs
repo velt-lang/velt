@@ -180,9 +180,10 @@ pub fn compile_functions(
     let compile = |builder_ctx: &mut FunctionBuilderContext, g: usize| {
         let mut funcs = Vec::with_capacity(size);
         for (k, &at) in groups[g].iter().enumerate() {
-            let Some(func) = bodies.take(g * size + k) else {
+            let Some(mut func) = bodies.take(g * size + k) else {
                 return Err(format!("ICE: the code of function #{} is gone", at.0));
             };
+            func.unpack();
             funcs.push((at, func));
         }
         // Those an earlier build compiled leave here.

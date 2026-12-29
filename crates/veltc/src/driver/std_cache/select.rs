@@ -312,6 +312,25 @@ pub(super) fn reasons(
     by
 }
 
+/// Takes out every body the cache's keys may be made of (`vir::Packed`): std's, and those of the
+/// functions std's are compiled with ([`inlinable`]).
+pub(super) fn take_out_bodies(program: &mut vir::Program, depth: Depth) {
+    program.unpack_those(is_std);
+    let std = |(i, f): (usize, &vir::Function)| (!f.blocks.is_empty()).then_some(i);
+    let mut todo: Vec<usize> = program.funcs.iter().enumerate().filter_map(std).collect();
+    while let Some(i) = todo.pop() {
+        for c in referenced(&program.funcs[i]) {
+            let f = &mut program.funcs[c];
+            if f.is_packed() && f.linkage == Linkage::Internal {
+                f.unpack();
+                if inlines(f, depth) {
+                    todo.push(c);
+                }
+            }
+        }
+    }
+}
+
 /// Function `i` and every function compiled into it at `depth` ([`inlines`]) that it reaches
 /// through such functions: what its code compiled on its own may inline. In a deterministic
 /// order, `i` first.

@@ -25,6 +25,21 @@ fn jobs_from(var: Option<&str>, cores: impl FnOnce() -> usize) -> usize {
     }
 }
 
+/// `work` on each of `items`, on every core.
+pub fn each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
+    let size = items.len().div_ceil(jobs()).max(64);
+    let mut parts = items.chunks_mut(size);
+    let first = parts.next();
+    std::thread::scope(|threads| {
+        for part in parts {
+            let run = || part.iter_mut().for_each(&work);
+            let builder = std::thread::Builder::new().stack_size(WORKER_STACK_BYTES);
+            (builder.spawn_scoped(threads, run)).expect("ICE: a compiler thread can't start");
+        }
+        first.into_iter().flatten().for_each(&work);
+    });
+}
+
 /// `work(first index, chunk)` over `items` in chunks of `chunk` items, on up to `jobs` threads
 /// (the calling thread among them); the results in the chunks' order. Fewer than `min_items`
 /// items run on the calling thread alone. A worker's panic is re-raised with its own payload.

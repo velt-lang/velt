@@ -23,6 +23,11 @@ use compare::Compare;
 use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
 use crate::backend::Backend;
 
+/// The functions of a program whose bodies stay as they are built, before the others' are put away
+/// (`velt_vir::LowerOptions::packs_after`), in builds that read them one by one: a small program is
+/// spared the work.
+pub(super) const PACKS_AFTER: usize = 256;
+
 /// Whether a build goes this way: one with Cranelift whose optimized program nobody else reads.
 pub(super) fn applies(sess: &Session, opts: &BuildOptions) -> bool {
     !opts.release
@@ -249,5 +254,38 @@ mod tests {
         let (object, _) =
             velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![]).unwrap();
         assert!(object == wanted);
+    }
+
+    /// The object is the same whether the bodies are put away while the program is built or not.
+    #[test]
+    fn a_program_put_away_gives_the_same_object() {
+        let source = "class P {\n  constructor(public name: string, public n: number) {}\n}\n\
+                      async function later(ps: P[]): Promise<string> {\n  \
+                      const m = new Map<string, P>();\n  for (const p of ps) m.set(p.name, p);\n  \
+                      await Promise.resolve();\n  const x: any = ps[0];\n  \
+                      return JSON.stringify([...m.keys()].sort()) + x.name;\n}\n\
+                      async function main() {\n  try {\n    \
+                      console.log(await later([new P(\"b\", 1), new P(\"a\", 2)]));\n  \
+                      } catch (e) {\n    console.log(`${e}`);\n  }\n}\n";
+        let opts = BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source.into()),
+            ..Default::default()
+        };
+        let object = |after: usize| {
+            let mut sess = Session::new();
+            (sess.one_go, sess.packs_after) = (true, Some(after));
+            let built = compile(&mut sess, &opts);
+            let mut program = built.unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
+            let cg = velt_codegen_cl::CodegenOptions {
+                target: opts.target(),
+                optimize: false,
+                cpu: None,
+            };
+            let ready = sess.ready.take().expect("compiled");
+            velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![]).unwrap()
+        };
+        let [whole, away] = [usize::MAX, 0].map(|after| object(after).0);
+        assert!(whole == away);
     }
 }
