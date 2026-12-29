@@ -70,6 +70,16 @@ pub(crate) fn in_unnoted(cx: &Ctx) -> bool {
     cx.lazy.unnoted.is_some() && cx.lazy.unnoted == cx.checking.last().copied()
 }
 
+/// Only a failed assertion needs the separate throw helper. Other implicit
+/// TypeErrors (for example a symbol in a join) still use the ordinary path.
+pub(super) fn assertion(cx: &mut Ctx, w: &mut super::Walk) -> bool {
+    if !std::mem::take(&mut w.asserts) {
+        return false;
+    }
+    super::constructs::mark_hook(cx, velt_common::std_hooks::hook_index::assertion_failed);
+    true
+}
+
 /// What `throw new TypeError(message)` makes live, for the one lowering writes where a type assertion of
 /// the program fails, where a symbol is joined ([`joins_symbols`]) or where a record has no text
 /// ([`has_bare_records`]; velt_vir `throw_type_error`): the program may have no other error.
