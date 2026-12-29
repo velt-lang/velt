@@ -215,7 +215,7 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
     let word: u32 = 0;
     const s = tb.enter(h);
     // Another worker may have closed it since the read: what was read is the caller's all the same,
-    // as `read`'s.
+    // as `read`'s. The bytes kept from the read before went with the stream.
     if (s !== 0) {
       carried = m.ld32(s + io.S_CARRY_LEN);
       word = m.ld32(s + io.S_CARRY);
@@ -250,11 +250,12 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
         m.st32(c + io.S_CARRY, word);
         m.st32(c + io.S_CARRY_LEN, keep as u32);
         tb.leave(c);
+        arrayTruncate(bytes, from);
+        if (bytes.length === 0) {
+          continue;
+        }
       }
-      arrayTruncate(bytes, from);
-      if (bytes.length === 0) {
-        continue;
-      }
+      // Closed: there is no next read to keep it for, and it shows as U+FFFD, as at the end.
     }
     return value(utf8DecodeLossy(bytes));
   }
