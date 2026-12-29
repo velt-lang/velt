@@ -90,3 +90,17 @@ export function notToFollow(root: string, file: string): string | null {
   }
   return rights.open && lettersCount ? "other users of this machine may write to it" : null;
 }
+
+/**
+ * Whether `file`, which a search from the folder `start` upward found, is of another user than the one who
+ * runs velt, the administrator and the owner of `start`. Who may write to what isn't looked at. On Windows
+ * it never is.
+ */
+export function isOfAnother(start: string, file: string): bool {
+  if (platform() == "win32") {
+    return false;
+  }
+  // `stat` follows links, so `start` counts as the folder it leads to.
+  const owner = rightsOf(file)?.owner;
+  return owner != null && owner != 0 && owner != rightsOf(start)?.owner && owner != userNumber();
+}
