@@ -8,7 +8,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicProcessIdList,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
@@ -16,8 +16,31 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
+
+/// The file name of process `pid`'s program; `None` once it has exited, `?` where it isn't told.
+fn program(pid: u32) -> Option<String> {
+    // SAFETY: plain call; the handle (if any) is owned below.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        let gone =
+            std::io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32);
+        return (!gone).then(|| "?".into());
+    }
+    // SAFETY: a valid handle that nothing else owns.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: `path` has room for `len` characters, which the call sets to how many it wrote.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut len)
+    };
+    let path = String::from_utf16_lossy(&path[..len as usize]);
+    let name = path.rsplit('\\').next().filter(|_| ok != 0);
+    Some(name.unwrap_or("?").into())
+}
 
 /// How long the processes of a terminated job may take to exit.
 const EXIT_LIMIT: Duration = Duration::from_secs(60);
@@ -99,6 +122,39 @@ impl Job {
             if !opened {
                 std::thread::sleep(Duration::from_millis(1));
             }
+        }
+    }
+
+    /// The programs in the job that haven't exited, by process id and file name. Windows' own
+    /// `conhost.exe` is none of them: each program that is started with a console of its own, as a test
+    /// starts `velt dev` where there is no terminal (`no_window::command`), has one as its child, in its
+    /// job, until it ends.
+    pub fn programs(&self) -> Vec<(u32, String)> {
+        let ids = self.process_ids().expect("the job can be asked");
+        (ids.into_iter())
+            .filter_map(|id| Some((id as u32, program(id as u32)?)))
+            .filter(|(_, name)| !name.eq_ignore_ascii_case("conhost.exe"))
+            .collect()
+    }
+
+    /// Every process in the job for a person to read, `conhost.exe` too: its id, its parent's, its
+    /// name and command line, as Windows lists them.
+    pub fn described(&self) -> String {
+        let ids = self.process_ids().unwrap_or_default();
+        let ids: Vec<String> = ids.iter().map(|id| format!("ProcessId={id}")).collect();
+        let list = format!(
+            "Get-CimInstance Win32_Process -Filter '{}' | ForEach-Object {{ \"$($_.ProcessId) of $($_.ParentProcessId): $($_.Name): $($_.CommandLine)\" }}",
+            ids.join(" or ")
+        );
+        let said = crate::no_window::command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &list])
+            .output();
+        match said {
+            Ok(o) => {
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr)
+            }
+            Err(e) => format!("{ids:?}, and no list of them: {e}"),
         }
     }
 

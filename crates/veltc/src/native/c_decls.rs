@@ -319,7 +319,7 @@ fn library_links(
 }
 
 /// The C library `def` declares a function or a variable of, and where.
-fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
+pub(super) fn c_library_of(def: &hir::Def) -> Option<(&str, Span)> {
     match def {
         hir::Def::ExternFn(f) => f.c.as_ref().map(|c| (c.library.as_str(), f.span)),
         hir::Def::Global(g) => g.c_global.as_ref().map(|c| (c.library.as_str(), g.span)),

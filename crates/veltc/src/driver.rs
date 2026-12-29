@@ -40,7 +40,7 @@ pub(crate) mod units_background;
 pub(crate) mod units_dir;
 pub(crate) mod units_key;
 mod units_lowering;
-mod units_memory;
+pub(crate) mod units_memory;
 mod units_net;
 mod units_pay;
 mod units_power;
@@ -294,6 +294,8 @@ pub struct Session {
     pub c_constants: crate::native::CConstants,
     /// The `generator_inputs` of the two above.
     pub c_inputs: Vec<String>,
+    /// The program or a package of it declares C functions or variables (`native::has_c`); set by the check.
+    pub has_c: bool,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,

@@ -1,8 +1,9 @@
 //! The completion request: import help first (inside `import { … }` and module specifiers), then
 //! the names and members at the cursor, extended by auto-import where a name is being typed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lsp_types::{
     CompletionItem, CompletionList, CompletionResponse, TextDocumentPositionParams, Url,
@@ -10,11 +11,12 @@ use lsp_types::{
 use serde_json::Value;
 
 use super::Server;
-use crate::analysis::Analysis;
 use crate::completion;
 use crate::documents::Documents;
-use crate::imports::exports::{self, Export};
+use crate::imports::{exports::Export, ImportHelp};
 use crate::line_index::LineIndex;
+use crate::manifest::is_manifest;
+use crate::ProgramLoader;
 
 /// Words after which the word being typed declares a name (no auto-import there).
 const DECLARING: &[&str] = &[
@@ -52,8 +54,8 @@ impl Server<'_> {
         trigger: Option<&str>,
     ) -> Option<CompletionResponse> {
         let uri = &pos.text_document.uri;
-        self.analysis(uri)?;
-        let analysis = self.analyses.get(uri)?;
+        self.imports.open_texts(&self.docs);
+        let analysis = self.analyses.fresh(uri)?;
         let doc = self.docs.get(uri)?.path.clone();
         let text = analysis.text();
         let offset = (LineIndex::new(text).offset(pos.position) as usize).min(text.len());
@@ -76,10 +78,10 @@ impl Server<'_> {
             return Some(CompletionResponse::Array(found.items));
         };
         let in_scope: HashSet<String> = found.items.iter().map(|i| i.label.clone()).collect();
-        let open = open_exports(&self.analyses, &self.docs, uri, &doc);
+        let open = open_exports(&mut self.imports, self.loader, &self.docs, &doc);
         let mut package = self.disk_symbols.exports(&self.roots, &doc);
         package.retain(|(path, _)| !open.iter().any(|(p, _)| p == path));
-        package.extend(open.iter().map(|(p, e)| (p.as_path(), e.as_slice())));
+        package.extend(open.iter().map(|(p, e)| (p.as_path(), &e[..])));
         let (auto, capped) =
             self.imports
                 .auto_imports(analysis, self.loader, &doc, &package, prefix, &in_scope);
@@ -101,17 +103,18 @@ impl Server<'_> {
         uri: &lsp_types::Url,
         (lo, hi): (u32, u32),
     ) -> Vec<crate::code_actions::Fix> {
-        let (Some(analysis), Some(doc)) = (self.analyses.get(uri), self.docs.get(uri)) else {
+        let (Some(analysis), Some(doc)) = (self.analyses.fresh(uri), self.docs.get(uri)) else {
             return vec![];
         };
         if !crate::imports::has_unknown_names(analysis, lo, hi) {
             return vec![];
         }
         let doc = doc.path.clone();
-        let open = open_exports(&self.analyses, &self.docs, uri, &doc);
+        self.imports.open_texts(&self.docs);
+        let open = open_exports(&mut self.imports, self.loader, &self.docs, &doc);
         let mut package: Vec<(&Path, &[Export])> = self.disk_symbols.exports(&self.roots, &doc);
         package.retain(|(path, _)| !open.iter().any(|(p, _)| p == path));
-        package.extend(open.iter().map(|(p, e)| (p.as_path(), e.as_slice())));
+        package.extend(open.iter().map(|(p, e)| (p.as_path(), &e[..])));
         self.imports
             .fixes(analysis, self.loader, &doc, &package, (lo, hi))
     }
@@ -140,27 +143,18 @@ fn declares(before: &str) -> bool {
 }
 
 /// The exports of the other open documents of `doc`'s package (outside a package: of the other
-/// open documents outside packages), from their latest analysis: unsaved edits count.
+/// open documents outside packages), as their texts are now: unsaved edits count.
 fn open_exports(
-    analyses: &HashMap<Url, Analysis>,
+    imports: &mut ImportHelp,
+    loader: &dyn ProgramLoader,
     docs: &Documents,
-    uri: &Url,
     doc: &Path,
-) -> Vec<(PathBuf, Vec<Export>)> {
-    let package = doc.parent().and_then(vpm::manifest::find_package_root);
-    analyses
-        .iter()
-        .filter(|(other, _)| *other != uri)
-        .filter_map(|(other, analysis)| {
-            let path = &docs.get(other)?.path;
-            let same = path.parent().and_then(vpm::manifest::find_package_root) == package;
-            same.then(|| {
-                let exports = crate::index::module_items(analysis, analysis.root, true)
-                    .iter()
-                    .map(|d| exports::of_decl(analysis, d))
-                    .collect();
-                (path.clone(), exports)
-            })
-        })
+) -> Vec<(PathBuf, Arc<Vec<Export>>)> {
+    let package = |path: &Path| path.parent().and_then(vpm::manifest::find_package_root);
+    let own = package(doc);
+    (docs.uris().iter())
+        .filter_map(|uri| Some(&docs.get(uri)?.path))
+        .filter(|path| *path != doc && !is_manifest(path) && package(path) == own)
+        .map(|path| (path.clone(), imports.exports_of(loader, path)))
         .collect()
 }
