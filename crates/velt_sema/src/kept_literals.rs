@@ -74,8 +74,8 @@ pub(crate) struct Version {
     pub bodies: Bodies,
     /// Its diagnostics, where they aren't the kept check's.
     pub said: Option<velt_common::Diagnostics>,
-    /// The std modules that were loaded for it when its bodies were checked, in order: they say which definition a
-    /// number past the kept check's is.
+    /// The std modules that were loaded for it, besides the kept check's, when its bodies were checked, in order:
+    /// they say which definition a number past the kept check's is.
     pub loads: Vec<usize>,
 }
 

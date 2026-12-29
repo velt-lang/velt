@@ -30,7 +30,7 @@ const DATE: &str = "shown.push(new Date(0).toISOString());";
 const REGEXP: &str = "if (/b+/.test(s)) shown.push(s.replace(/b/g, \"c\"));";
 const JSON: &str = "shown.push(JSON.stringify({ n, s }));";
 /// Its module makes the object when the program starts.
-const NAVIGATOR: &str = "shown.push(String(navigator.hardwareConcurrency > 0));";
+const STORAGE: &str = "shown.push(String(sessionStorage.length));";
 
 fn started() -> Differential {
     Differential::start(&[("main.velt", SRC), ("other.velt", OTHER)]).expect("it builds")
@@ -84,7 +84,7 @@ fn a_module_whose_classes_extend_others_is_loaded_by_a_cold_check() {
 /// The state every version shares has no place for it.
 #[test]
 fn a_module_with_state_of_its_own_is_loaded_by_a_cold_check() {
-    let why = saved(&mut started(), &with(NAVIGATOR)).expect_err(NAVIGATOR);
+    let why = saved(&mut started(), &with(STORAGE)).expect_err(STORAGE);
     assert!(why.contains("module state"), "{why}");
 }
 

@@ -638,7 +638,7 @@ impl KeptCheck {
             crate::timings::record("kept: bodies again", again.elapsed());
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
-            let loads = cx.loads_added.clone();
+            let loads = cx.loads_added[kept.loads_added.len()..].to_vec();
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
                 let said = last.said.as_ref().unwrap_or(kept_said);
                 if cx.diags.len() != from || kept_literals::said_in(said, &were) {

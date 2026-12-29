@@ -102,10 +102,13 @@ function later(): Promise<number> {
 fn a_body_edit_reaching_std_code_first_reloads_warm() {
     for (src, from, to) in FIRST_STD_USES {
         let out = edit(src, from, to);
-        assert!(
-            out.iter().all(|r| matches!(r, Reload::Warm)),
-            "{from}: {out:?}"
-        );
+        // (What `main` throws is found from what it calls: it is another function where the sort may throw.)
+        let throws = to.contains("sort");
+        let warm = |r: &Reload| match r {
+            Reload::Warm => !throws,
+            Reload::Refused(why) => throws && why == "the edit changes main",
+        };
+        assert!(out.iter().all(warm), "{from}: {out:?}");
     }
 }
 

@@ -383,7 +383,7 @@ fn checks() -> bool {
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`). Of `scopes`, which an import's names change
 /// (`crate::kept_imports`), it asks whether a module is std's.
-const UNREAD: [&str; 27] = [
+const UNREAD: [&str; 28] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -411,6 +411,7 @@ const UNREAD: [&str; 27] = [
     "throwing_ops",
     "union_views",
     "union_written",
+    "widening_values",
 ];
 
 /// Every table beside the definitions, by name, as a number for what it holds; none where nothing is
