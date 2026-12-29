@@ -182,3 +182,63 @@ fn an_import_that_changes_more_is_checked_cold() {
         );
     }
 }
+
+/// A constant that is the imported name under another one, and names a method: what the class has is decided
+/// outside the bodies.
+#[test]
+fn a_constant_of_the_name_that_names_a_method_is_checked_cold() {
+    let keys = "export const One: unique symbol = Symbol(\"one\");\nexport const Two: unique symbol = Symbol(\"two\");\n";
+    let main = "import { One as Key, Two } from \"./keys\";\nconst KEY = Key;\n\
+                class C { [KEY](): number { return 1; } }\n\
+                function main() { const c: any = new C(); console.log(typeof c[Two], typeof c[Key]); }\n";
+    let files = [("main.velt", main), ("keys.velt", keys)];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let text = main.replace("{ One as Key, Two }", "{ Two as Key, Two }");
+    let out = d.reload(&[("main.velt", &text)]);
+    assert!(matches!(&out, Reload::Refused(_)), "{out:?}");
+}
+
+/// The program's own JSX runtime, which its tags call without naming it: an import of the runtime's that is
+/// another function now under its name, and a component more in the file with the tags.
+#[test]
+fn an_import_of_the_programs_own_jsx_runtime() {
+    let of_case = |file: &str| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/reload/text_between_tags/1/"
+        );
+        std::fs::read_to_string(format!("{path}{file}")).expect("the case is there")
+    };
+    let marks = "export function plain(s: string): string { return s; }\nexport function loud(s: string): string { return s + \"!\"; }\n";
+    let parts = "import { Element } from \"./jsx-runtime\";\nexport function One(p: { n: number }): Element { return new Element(`one ${p.n}`); }\n\
+                 export function Two(p: { n: number }): Element { return new Element(`two ${p.n}`); }\n";
+    let main = "// @jsxImportSource .\nimport { Element } from \"./jsx-runtime\";\nimport { One } from \"./parts\";\n\
+                function page(): Element {\n  return <p>Hello <One n={1} /></p>;\n}\nfunction main() { console.log(page().html); }\n";
+    let runtime = of_case("jsx-runtime.velt")
+        .replacen(
+            "export type Child",
+            "import { plain as mark } from \"./marks\";\nexport type Child",
+            1,
+        )
+        .replacen("${text(children)}</", "${mark(text(children))}</", 1);
+    assert!(runtime.contains("{mark(text("), "the runtime calls it");
+    let files = [
+        ("main.velt", main),
+        ("jsx-runtime.velt", &*runtime),
+        ("marks.velt", marks),
+        ("parts.velt", parts),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let loud = runtime.replacen("plain as mark", "loud as mark", 1);
+    let two =
+        (main.replacen("{ One }", "{ One, Two }", 1)).replacen("</p>", "<Two n={2} /></p>", 1);
+    for (file, text) in [
+        ("jsx-runtime.velt", &*loud),
+        ("main.velt", &*two),
+        ("jsx-runtime.velt", &*runtime),
+        ("main.velt", main),
+    ] {
+        let out = d.reload(&[(file, text)]);
+        assert!(matches!(out, Reload::Warm), "{file}: {out:?}");
+    }
+}
