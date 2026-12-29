@@ -32,6 +32,7 @@ import {
   TYPED_ARRAY_PUT,
   VIEW_EMPTY_TEXT,
   VIEW_SIZE,
+  VIEW_UINT8,
 } from "velt/lang/hooks/keys";
 import { copyBytes, setBytes } from "velt/lang/bytes/copy";
 import { inline, isExactClass, speciesNew } from "velt/lang/intrinsics";
@@ -719,6 +720,10 @@ export class Uint8Array extends TypedArray implements Iterable<number> {
       byteOffset: this.off as u64,
       bufferLength: bytes,
     };
+  }
+
+  override [VIEW_UINT8](): bool {
+    return true;
   }
 
   /**

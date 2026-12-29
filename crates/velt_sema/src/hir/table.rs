@@ -173,6 +173,11 @@ impl TyTable {
         &self.kinds[id.0 as usize]
     }
 
+    /// The array whose dynamic table has Buffer's tag and methods. A Uint8Array is a class.
+    pub fn is_byte_array(&self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::Array(e) if matches!(self.kind(*e), TyKind::Int(super::IntTy::U8)))
+    }
+
     /// Lookup without inserting.
     pub fn get(&self, kind: &TyKind) -> Option<TyId> {
         self.map.get(kind).copied()

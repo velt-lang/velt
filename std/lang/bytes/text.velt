@@ -2,7 +2,7 @@
 // UTF-8 (lone surrogates replaced), ASCII lowercasing and comparing bytes with a string (the
 // other encodings are in encodings.velt).
 
-import { strByteAt, strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics";
+import { strByteAt, strByteLen, strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_load(from: u8[], at: u64): u8x16;
@@ -109,14 +109,19 @@ export function received(n: number): string {
 }
 
 /**
- * `write` of `s` (`n` bytes, not fitting) into `d` from `offset` (at most `d.length`, which the
- * caller checked): as many whole characters as fit, lone surrogates as U+FFFD.
+ * Write as many whole characters of `s` as fit from `offset`, up to `limit` bytes, lone
+ * surrogates as U+FFFD.
  */
-export function writeText(d: u8[], s: string, offset: usize, n: usize): usize {
-  let k = n;
-  if (k > d.length - offset) {
+export function writeText(d: u8[], s: string, offset: usize, limit: usize): usize {
+  if (offset >= d.length) {
+    return 0;
+  }
+  const room = d.length - offset;
+  const count = limit < room ? limit : room;
+  let k = strByteLen(s);
+  if (k > count) {
     // Back to the start of the character that does not fit (continuation bytes are 10xxxxxx).
-    k = d.length - offset;
+    k = count;
     while (k > 0 && (strByteAt(s, k as u64) & 0xc0) == 0x80) {
       k--;
     }

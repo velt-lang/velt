@@ -1,0 +1,10 @@
+function take<T>(a: any): T {
+  return a as T;
+}
+
+function relay<U>(a: any): U[] {
+  return take<U[]>(a);
+}
+
+const a: any = [104, 105];
+console.log(relay<u8>(a)[0], a.toString());
