@@ -33,6 +33,7 @@ mod fields;
 mod fn_fields;
 mod intrinsic;
 mod spawned;
+mod twins;
 mod untyped;
 mod wire;
 
@@ -162,6 +163,10 @@ pub(super) struct Graph {
     /// The fields of a dynamic type that std's generic code fills in the objects it gives
     /// (`super::from_std`), each with whether it is an error a promise rejected with.
     pub std_fields: FxHashMap<(DefId, u32), bool>,
+    /// Per node of std's code that a value of unknown origin flows into: the fields of variables it is
+    /// read from (`attributes.value`: the variable's node and the field's); none where something else
+    /// is too.
+    pub std_reads: FxHashMap<usize, Option<Vec<(usize, usize)>>>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
@@ -283,6 +288,7 @@ const STORE: To = To::Flag(STORED, None);
 pub(super) fn build(cx: &Ctx) -> Graph {
     let mut g = Graph::default();
     let dead = super::rest_branches::dead_closures(cx);
+    let twins = twins::only_for_twins(cx);
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
         if dead.contains(&d) {
@@ -308,7 +314,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         // A std body that isn't live never runs (`body::lazy_std::is_live`): one checked with its
         // module, which no live code calls, would otherwise feed the graph values nothing makes
         // (#2952: the settlers of a `runExecutor` no `new Promise` reaches).
-        if std && !crate::body::lazy_std::is_live(cx, d) {
+        if std && (twins.contains(&d) || !crate::body::lazy_std::is_live(cx, d)) {
             if info.kind == crate::defs::FnKind::Closure {
                 g.skipped.push(d);
             }
@@ -406,6 +412,21 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                if self.std {
+                    let of = match &e.kind {
+                        E::Field { base, .. } => match base.kind {
+                            E::Local(l, _) => Some(self.local(l, base.ty)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let field = of.zip(self.dyn_place(e));
+                    let of = self.g.std_reads.entry(m).or_insert_with(|| Some(vec![]));
+                    match (field, &mut *of) {
+                        (Some(n), Some(fields)) => fields.push(n),
+                        _ => *of = None,
+                    }
+                }
                 if !self.literal(e) {
                     self.g.not_literal.insert(m);
                 }

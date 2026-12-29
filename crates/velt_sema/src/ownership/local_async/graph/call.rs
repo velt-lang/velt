@@ -6,7 +6,7 @@
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Lit, LocalId};
 
 use super::super::call_sites::Indirect;
 use super::{Node, To, Walk, STORE, STORED};
@@ -38,6 +38,7 @@ impl Walk<'_, '_> {
                     self.g.insts.entry(*g).or_default().push(site);
                 }
                 self.callbacks(*g, args);
+                self.put_in_record(*g, args);
                 if let (true, [x]) = (gives_argument(self.cx, *g), args) {
                     return self.value(x, to);
                 }
@@ -132,6 +133,32 @@ impl Walk<'_, '_> {
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),
         }
+    }
+
+    /// Notes a function the program puts in a record (`r[k] = f`, `{ [k]: f }`), with its name where it is
+    /// known: a record may be a view of an object (`FnFields::in_records`).
+    fn put_in_record(&mut self, g: DefId, args: &[Expr]) {
+        let name = match &self.cx.defs[g.0 as usize] {
+            Some(Def::Fn(f)) if !self.std => crate::record_traps::record_method(&f.name),
+            _ => None,
+        };
+        let is_put = name.is_some_and(|n| {
+            let n = n.trim_start_matches("\u{FFFF}Symbol(");
+            n.starts_with("recordSet") || n.starts_with("recordExtend")
+        });
+        let (true, [_, rest @ .., v]) = (is_put, args) else {
+            return;
+        };
+        if !super::super::types::carries_fn(self.cx, v.ty) {
+            return;
+        }
+        let name = rest.first().and_then(|k| match &k.kind {
+            E::Lit(Lit::Str(s)) => Some(s.to_string()),
+            _ => None,
+        });
+        let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), v.ty);
+        self.value(v, To::Node(n, None));
+        self.g.fn_fields.in_records.push((name, n));
     }
 
     /// The arguments of a direct call of `callee` (a function, or a constructor whose first

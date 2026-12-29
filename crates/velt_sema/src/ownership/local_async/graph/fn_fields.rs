@@ -47,6 +47,14 @@ pub(in crate::ownership::local_async) struct FnFields {
     classes_seen: bool,
     /// What is stored in a member of an `any`, which may be a field.
     by_any: Vec<Stored>,
+    /// The names of the fields of a function type, or of a dynamic one, of the object types dynamic
+    /// values are taken as: such a value is the object itself, of a class or not, so what is stored in
+    /// the field of that name is in the object's own. With the node of a dynamic one.
+    viewed: FxHashMap<String, Option<usize>>,
+    /// What the program puts in a record, by the name where it is known: a store in each field of that
+    /// name once a dynamic value is taken as a record (`records_viewed`).
+    pub(super) in_records: Vec<(Option<String>, usize)>,
+    records_viewed: bool,
     /// The types dynamic values are taken as, with the function doing so.
     pub(super) converted: Vec<(DefId, TyId)>,
 }
@@ -62,8 +70,9 @@ pub(in crate::ownership::local_async) fn fn_field_key(
         return None;
     };
     let f = a.fields.get(index as usize)?;
-    // A number names an element, which `o[0] = f` on an `any` stores without a name.
-    let named = !f.name.starts_with(|c: char| c.is_ascii_digit());
+    // A number names an element, which `o[0] = f` or `o[-1] = f` on an `any` stores without a name.
+    let number = f.name.strip_prefix('-').unwrap_or(&f.name);
+    let named = !number.starts_with(|c: char| c.is_ascii_digit());
     if !named || !types::fn_like(cx, f.ty) || types::mentions_param(cx, f.ty) {
         return None;
     }
@@ -92,12 +101,17 @@ impl FnFields {
     /// name through any type. A field with no node of its own holds what is stored in it through an
     /// `any` (one that has a node gets that too: [`finish`]).
     pub(in crate::ownership::local_async) fn nodes_of(&self, key: &FieldKey) -> Vec<usize> {
-        let mut out: Vec<usize> = match key {
-            _ if !self.classes_seen => self.nodes.get(key).copied().into_iter().collect(),
-            FieldKey::Class(_, name) => [key, &FieldKey::Name(name.clone())]
+        let by_class_and_name = |name: &String| -> Vec<usize> {
+            [key, &FieldKey::Name(name.clone())]
                 .into_iter()
                 .filter_map(|k| self.nodes.get(k).copied())
-                .collect(),
+                .chain(self.viewed.get(name).copied().flatten())
+                .collect()
+        };
+        let mut out: Vec<usize> = match key {
+            FieldKey::Class(_, name) if self.viewed.contains_key(name) => by_class_and_name(name),
+            _ if !self.classes_seen => self.nodes.get(key).copied().into_iter().collect(),
+            FieldKey::Class(_, name) => by_class_and_name(name),
             FieldKey::Name(name) => (self.nodes.iter())
                 .filter(|(k, _)| k.name() == name)
                 .map(|(_, &n)| n)
@@ -313,11 +327,17 @@ pub(in crate::ownership::local_async) fn finish(
         return;
     }
     outside_bodies(cx, g);
+    views(cx, g, below);
     made_from_dynamic(cx, g, below);
     if g.fn_fields.all_open {
         return;
     }
     g.fn_fields.by_any = any_stores::stored(cx, g, below);
+    if g.fn_fields.records_viewed {
+        let puts = g.fn_fields.in_records.iter().cloned();
+        let puts: Vec<Stored> = puts.map(|(name, v)| Stored::in_any(name, v)).collect();
+        g.fn_fields.by_any.extend(puts);
+    }
     // What is stored in a member of an `any` may be stored in each field of that name.
     let keys: Vec<(FieldKey, usize)> = (g.fn_fields.nodes.iter())
         .map(|(k, &n)| (k.clone(), n))
@@ -389,6 +409,36 @@ pub(super) fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
         && !g.held.referenced.contains(d)
         && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f))
             if f.self_ty.is_none() && f.params.iter().any(|p| p.local == *l))
+}
+
+/// What the program takes a dynamic value as is the object itself: notes the names of the fields of
+/// object types ([`FnFields::viewed`]), and whether one is a record.
+fn views(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<DefId>>) {
+    let of_program = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.scopes[f.module].is_std);
+    let converted = g.fn_fields.converted.iter().filter(|c| of_program(c.0));
+    let converted: Vec<(DefId, TyId)> = converted.copied().collect();
+    let mut roots = vec![];
+    for (d, ty) in converted {
+        let of = super::super::instances(cx, g, d, ty);
+        roots.extend(of.into_iter().map(|t| (t, Why::at(Span::default()))));
+    }
+    let (mut seen, mut fns) = (FxHashMap::default(), FxHashMap::default());
+    let mut held = types::Dynamic::with_fn_fields();
+    types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, &mut held);
+    let names = held
+        .fn_fields
+        .into_iter()
+        .filter_map(|(key, ..)| match key {
+            FieldKey::Name(name) => Some(name),
+            FieldKey::Class(..) => None,
+        });
+    let dynamic = held.fields.into_iter().map(|(name, _)| name);
+    for name in names.chain(dynamic) {
+        let node = g.dyn_fields.get(&FieldKey::Name(name.clone())).copied();
+        g.fn_fields.viewed.insert(name, node);
+    }
+    let record = |t: &TyId| crate::body::lazy_std::record_args(cx, *t).is_some();
+    g.fn_fields.records_viewed = seen.keys().any(record);
 }
 
 /// An object made from a dynamic value (`x as Options`, with `x: any`) holds what that value did:

@@ -1,0 +1,137 @@
+//! `velt check` and `velt build` say the same of a function that an `any` puts into an object another
+//! task gets (velt_sema `graph/any_stores.rs`). A build has std's functions for the compiler as well
+//! (`anySetKeyOrThrow`, a proxy's `set`), which store what they are handed in an object they are
+//! handed: a check doesn't have them, and one that isn't in `COMPILER_CALLS` there would be a store in
+//! any object in a build alone.
+
+mod no_window;
+mod test_dir;
+
+use std::path::Path;
+
+/// `velt <command> main.velt` in `dir`: did it pass, and its errors.
+fn velt(command: &str, dir: &Path) -> (bool, String) {
+    let mut velt = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    velt.arg(command).arg("main.velt").current_dir(dir);
+    if command == "build" {
+        velt.args(["--emit=vir"]);
+    }
+    let out = velt.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), said)
+}
+
+/// A program that sends a list of `Parcel`s, whose field `work` a store in a `Kept` by a name not known
+/// doesn't reach, with `also` beside it.
+fn program(also: &str) -> String {
+    format!(
+        "import {{ channel }} from \"velt/sync\";
+class Parcel {{ work: (() => void) | null = null; }}
+class Kept {{ own: (() => void) | null = null; }}
+function put(o: any, k: string, f: () => void): void {{ o[k] = f; }}
+function main(): void {{
+  let n = 0;
+  const p = new Parcel();
+  const k = new Kept();
+  put(k, \"own\", () => {{ n += 1; }});
+  const b: any = p;
+  b.work = () => {{ console.log(\"x\"); }};
+  {also}
+  k.own!();
+  console.log(channel<Parcel[]>(1).trySend([p]), n);
+}}
+main();
+"
+    )
+}
+
+#[test]
+fn a_store_std_makes_for_the_compiler_is_no_other_store() {
+    let key = "const m: any = { z: 1 }; const s: any = Symbol.for(\"s\"); m[s] = 2;";
+    for (what, also) in [
+        ("nothing", ""),
+        ("a key of any type", key),
+        ("the same in a `try`", "const m: any = { z: 1 }; const s: any = \"z\"; try { m[s] = 2; } catch (e) { console.log(e); }"),
+        ("`Reflect.set`", "const q: any = { z: 1 }; console.log(Reflect.set(q, \"z\", 2));"),
+        ("a proxy", "const q = new Proxy({ z: 1 }, {}); q.z = 3; console.log(q.z);"),
+        ("a proxy as an `any`", "const q: any = new Proxy({ z: 1 }, {}); q.z = 3; console.log(q.z);"),
+        ("a view", "const a: any = { z: 1 }; const v = a as { z: number }; v.z = 3; console.log(v.z);"),
+    ] {
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), program(also)).unwrap();
+        for command in ["check", "build"] {
+            let (ok, said) = velt(command, dir.path());
+            assert!(ok, "{command}, {what}: {said}");
+        }
+    }
+}
+
+#[test]
+fn both_refuse_with_the_same_words() {
+    let dir = test_dir::TestDir::new();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/lang/errors/closure_by_any_key_in_sent_list.velt");
+    std::fs::copy(golden, dir.path().join("main.velt")).unwrap();
+    let (checked, built) = (velt("check", dir.path()), velt("build", dir.path()));
+    assert!(!checked.0 && !built.0, "{}{}", checked.1, built.1);
+    assert_eq!(checked.1, built.1);
+}
+
+/// What puts `hit` into the field `list` of `held`, which is sent, by way of std's code: a proxy, `Reflect`,
+/// a descriptor however it is made, a record.
+const INTO_A_SENT_OBJECT: [(&str, &str); 14] = [
+    ("a proxy", "const q: any = new Proxy(held, {}); q.list = hit;"),
+    ("a typed proxy", "const q = new Proxy(held, {}); q.list = hit;"),
+    ("a proxy, in a `try`", "const q: any = new Proxy(held, {}); try { q.list = hit; } catch (e) { console.log(e); }"),
+    ("a proxy, by a key", "const q: any = new Proxy(held, {}); const k: any = \"list\"; q[k] = hit;"),
+    ("a proxy in a parameter", "const put = (o: any, k: string, f: () => void): void => { o[k] = f; }; put({}, \"z\", () => {}); put(new Proxy(held, {}), \"list\", hit);"),
+    ("a receiver", "const q: any = {}; Reflect.set(q, \"list\", hit, held);"),
+    ("a receiver that is a proxy", "const q: any = new Proxy(held, {}); Reflect.set({}, \"list\", hit, q);"),
+    ("`Reflect.set` as a value", "const q: any = new Proxy(held, {}); const set: any = Reflect.set; set(q, \"list\", hit);"),
+    ("a descriptor", "const q: any = held; const d: PropertyDescriptor = { value: hit, writable: true, enumerable: true, configurable: true }; Reflect.defineProperty(q, \"list\", d);"),
+    ("a descriptor's `value` by a key", "const d: PropertyDescriptor = { writable: true, enumerable: true, configurable: true }; const a: any = d; const k: string = [\"value\"][0]; a[k] = hit; const q: any = held; Reflect.defineProperty(q, \"list\", d);"),
+    ("a descriptor of another object", "const s: any = { x: hit }; const q: any = held; Reflect.defineProperty(q, \"list\", Reflect.getOwnPropertyDescriptor(s, \"x\")!);"),
+    ("`Object.assign`", "const q: any = new Proxy(held, {}); Object.assign(q, { list: hit });"),
+    ("a record", "const q: any = new Proxy(held, {}); const r = q as Record<string, (() => void) | null>; r[\"list\"] = hit;"),
+    ("a view", "const q: any = held; const v = q as { list: (() => void) | null }; v.list = hit;"),
+];
+
+#[test]
+fn a_store_by_way_of_std_reaches_the_object() {
+    let program = |put: &str| {
+        format!(
+            "import {{ channel }} from \"velt/sync\";
+class Other {{ cb: ((s: string) => number) | null = null; }}
+class Held {{ list: (() => void) | null = null; }}
+function main(): void {{
+  let n = 0;
+  const o = new Other();
+  o.cb = (s) => s.length;
+  const hit = (): void => {{ n += 1; }};
+  const held = new Held();
+  {put}
+  console.log(channel<Held[]>(1).trySend([held]), n);
+}}
+main();
+"
+        )
+    };
+    let missed = |(what, put): &(&str, &str)| {
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), program(put)).unwrap();
+        let refused = |command: &&str| {
+            let (ok, said) = velt(command, dir.path());
+            !ok && said.contains("this function can be called on another thread")
+        };
+        let missed = ["check", "build"].into_iter().filter(|c| !refused(c));
+        missed.map(|c| format!("{c}, {what}")).collect::<Vec<_>>()
+    };
+    let missed: Vec<String> = std::thread::scope(|s| {
+        let parts = INTO_A_SENT_OBJECT.chunks(4);
+        let parts: Vec<_> = parts
+            .map(|part| s.spawn(move || part.iter().flat_map(missed).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
+    assert!(missed.is_empty(), "accepted: {missed:?}");
+}

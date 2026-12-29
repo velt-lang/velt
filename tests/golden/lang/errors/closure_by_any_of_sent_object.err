@@ -50,6 +50,7 @@ closure_by_any_of_sent_object.velt:387:7: error: this function can be called on 
 closure_by_any_of_sent_object.velt:389:5: but it is stored in a `PStat[]`, which is sent on a channel here
 closure_by_any_of_sent_object.velt:396:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:399:5: but it is stored in a `Viewed[]`, which is sent on a channel here
+closure_by_any_of_sent_object.velt:395:5: it is stored in `viewed` of an `any` here
 closure_by_any_of_sent_object.velt:407:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:409:5: but it is stored in a `PWritten[]`, which is sent on a channel here
 closure_by_any_of_sent_object.velt:406:5: it is stored in `written` of an `any` here

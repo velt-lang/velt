@@ -264,7 +264,8 @@ fn fix(kind: Kind, t: &str, init: Option<&str>) -> String {
 pub(super) type InAny = (Span, Option<String>, bool);
 
 /// Where the program stores closure `c` in a field of an `any`, if it does: the store in what
-/// crosses, as `flags` tell, or else the one that may be in any object. `None` where several are.
+/// crosses, as `flags` tell, or else the one that may be in any object, or else the only one there is.
+/// `None` where several are.
 pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> {
     let lit = *g.ids.get(&Node::Lit(c))?;
     let holds = |n: usize| {
@@ -279,12 +280,13 @@ pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> 
         }
         false
     };
-    let stores = |crosses: bool| {
+    let stores = |which: Stores| {
         let found = (g.any_stores.iter().enumerate()).filter_map(|(k, s)| {
             let any = g.fn_fields.in_any_object(k);
-            let fits = match crosses {
-                true => flags[s.value] & CROSSES != 0,
-                false => any,
+            let fits = match which {
+                Stores::Crossing => flags[s.value] & CROSSES != 0,
+                Stores::InAny => any,
+                Stores::All => true,
             };
             let Node::UntypedCallee(call) = g.nodes[s.object] else {
                 return None;
@@ -295,11 +297,20 @@ pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> 
         });
         found.collect::<Vec<InAny>>()
     };
-    let mut found = stores(true);
-    if found.is_empty() {
-        found = stores(false);
-    }
+    let ways = [Stores::Crossing, Stores::InAny, Stores::All];
+    let mut found = (ways.into_iter().map(stores)).find(|found| !found.is_empty())?;
     (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Which of the stores of a closure [`stored_in_any`] asks for.
+#[derive(Clone, Copy)]
+enum Stores {
+    /// Those whose value crosses.
+    Crossing,
+    /// Those that may be in any object.
+    InAny,
+    /// Every one: the closure crosses by its type, as the field it is in may hold what isn't known.
+    All,
 }
 
 /// The field of a function type of a class that a value of type `t` holds (`Parcel.work` of a `Parcel[]`),
