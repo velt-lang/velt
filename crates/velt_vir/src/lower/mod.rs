@@ -771,8 +771,8 @@ struct FnLower<'c, 'h> {
     loop_conds: u32,
     /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
-    /// The body of a function of a user module (not the standard library's).
-    user_body: bool,
+    user_body: bool, // Of a function of a user module, not of the standard library's.
+    own_arrays: bool, // Of one of std's whose arrays are no views (velt_common `own_arrays`).
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):

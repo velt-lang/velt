@@ -122,7 +122,7 @@ impl Scan<'_, '_> {
             self.source(Source::Text);
         }
         if (self.arrays).is_some_and(|v| by_view(p, types, t, v)) {
-            self.source(Source::Getter);
+            self.source(Source::Always);
         }
     }
 }
@@ -132,7 +132,7 @@ impl CanThrow {
     pub(super) fn text(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
         refused(p, types, t)
             || self.texts && by_object(p, types, t)
-            || self.arrays.some() && by_view(p, types, t, &self.standing.arrays)
+            || self.arrays && by_view(p, types, t, &self.standing.arrays)
     }
 }
 

@@ -12,7 +12,7 @@
 //! function's own (fn_shapes.rs), the other built-in members of functions (`call`, ...) are not
 //! supported yet, and another key is `undefined`, as in Node. Writing `name` or `length` (read-only
 //! in JavaScript) is not supported either. In a program without writes through `any` no function
-//! has properties, and the slots are the ones they were before.
+//! has properties: a key that isn't the function's own is `undefined` there too.
 //!
 //! A property `Object.defineProperty` made (std's `addedDefine`, which writes a descriptor to the
 //! function through `any`) keeps its attributes in the table: a read of an accessor calls its
@@ -184,6 +184,18 @@ impl FnLower<'_, '_> {
         self.store(out.clone(), v);
         self.ret_status(ST_OK);
         self.switch_to(absent);
+        self.fn_get_own_only(data, key, out, ty);
+    }
+
+    /// The end of the `AnyGet` slot body of a function type, and all of it in a program where no
+    /// function has properties: what the function has itself, and `undefined` for another key.
+    pub(super) fn fn_get_own_only(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        out: &Place,
+        ty: TyId,
+    ) {
         self.fn_own_get(data, key, out, ty);
         // What every function has from JavaScript itself or `Function.prototype`, not
         // supported through `any` yet.

@@ -67,7 +67,7 @@ impl FnLower<'_, '_> {
         let k = self.temp(Ty::U64);
         self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
         // Whether the array is a view, tested once: the loop holds a reference to it.
-        let view = self.cx.array_view(aty).then(|| {
+        let view = self.may_view(aty).then(|| {
             let payload = self.cx.payload_ty(aty);
             let hdr = proj(&arr, Proj::Deref(payload));
             let is = self.view_tagged(&hdr);

@@ -73,8 +73,6 @@ pub(super) struct Scan<'p, 'v> {
     pub sure: bool,
     /// Does it make a proxy, and one whose handler std writes ([`handler_by_std`])?
     pub makes: Makes,
-    /// The constants that hold an object that is no array.
-    pub no_arrays: FxHashSet<LocalId>,
     /// The body's variables, where it is a function's.
     pub locals: &'p [LocalDef],
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
@@ -130,7 +128,6 @@ impl<'p> Scan<'p, '_> {
             asks_accessors: false,
             sure: false,
             makes: Makes::default(),
-            no_arrays: FxHashSet::default(),
             locals: &[],
             loose_eq: None,
             arrays: None,
@@ -237,9 +234,6 @@ impl<'p> Scan<'p, '_> {
                 if let Some(e) = init {
                     self.kept(e);
                     self.value(e);
-                    if let S::Let { local, .. } = s {
-                        self.declared(*local, e);
-                    }
                 }
             }
             S::LetPat { pat, init } => {
@@ -362,7 +356,7 @@ impl<'p> Scan<'p, '_> {
                     if let Some(c) = a.ctor {
                         // (Of a class of the program's that has none of its own too.)
                         if matches!(self.p.def(c), Def::Fn(f) if is_proxy_ctor(&f.name)) {
-                            self.makes_proxy(args.first(), false);
+                            self.makes_proxy(false);
                         }
                         // An inherited one has the base's arguments: asked for any.
                         let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
@@ -401,8 +395,8 @@ impl<'p> Scan<'p, '_> {
         tested.iter().any(|(_, _, f)| Some(f.as_str()) == name)
     }
 
-    /// What an operation on a value of type `t` may run, if that may be an array or a tuple that is a
-    /// view of a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
+    /// What an operation on a value of type `t` may throw, if that may be an array or a tuple that is a
+    /// view ([`Scan::arrays`], `Solver::view_faults`). Of an array each instance says, by its elements.
     fn viewed_array(&self, t: TyId) -> Option<Source> {
         let viewed = self.arrays?;
         let types = &self.p.types;
@@ -412,7 +406,7 @@ impl<'p> Scan<'p, '_> {
         }
         Some(match types.kind(t) {
             TyKind::Array(_) => Source::Viewed(t),
-            _ => Source::Getter,
+            _ => Source::Always,
         })
     }
 
@@ -569,10 +563,10 @@ impl<'p> Scan<'p, '_> {
                 self.arguments(self.p.def(*d), args);
                 if let Def::Fn(f) = self.p.def(*d) {
                     if handler_by_std(&f.name) {
-                        self.makes_proxy(args.first(), true);
+                        self.makes_proxy(true);
                     } else if is_proxy_ctor(&f.name) {
                         // (Of a class of its own: after `this`.)
-                        self.makes_proxy(args.get(1), false);
+                        self.makes_proxy(false);
                     }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
                     let refuses = args

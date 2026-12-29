@@ -173,6 +173,10 @@ impl Cx<'_> {
         o: Overview<'_>,
         f: impl FnOnce(&mut Calm) -> T,
     ) -> Option<T> {
+        // (An operation on an array that may be a view may fail: `Solver::view_faults`.)
+        if !self.standing.arrays.is_empty() {
+            return None;
+        }
         let p = self.hir.program(o);
         let missed = &self.counted_missed;
         let calm = (self.calm).get_or_insert_with(|| Calm::new(p, missed).map(Box::new));

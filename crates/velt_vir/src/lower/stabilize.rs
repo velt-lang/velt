@@ -561,7 +561,7 @@ impl FnLower<'_, '_> {
             // which moves the mirror's buffer (array_view.rs).
             K::Index { base, index, .. } => {
                 let bty = self.sub(base.ty);
-                !self.cx.array_view(bty) && self.runs_no_code(base) && self.runs_no_code(index)
+                !self.may_view(bty) && self.runs_no_code(base) && self.runs_no_code(index)
             }
             _ => false,
         }

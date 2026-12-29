@@ -71,7 +71,7 @@ impl FnLower<'_, '_> {
     /// run by it: no proxy's trap, and no view, which reads the array it is of?
     fn reads_alike(&mut self, e: &hir::Expr) -> bool {
         let t = self.sub(e.ty);
-        if matches!(self.cx.kind(t), TyKind::Array(_)) && self.cx.array_view(t) {
+        if matches!(self.cx.kind(t), TyKind::Array(_)) && self.may_view(t) {
             return false;
         }
         match &e.kind {
