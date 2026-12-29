@@ -44,6 +44,7 @@
 //! captures of a closure argument), and `Borrow` parameters may alias each other but never a
 //! `BorrowMut` or `Owned` one.
 
+pub(crate) mod again;
 mod captures;
 mod changed;
 mod conflict;
@@ -69,6 +70,7 @@ pub(crate) use runs_code::code_written;
 mod share_value_reads;
 mod stored;
 mod stores;
+mod tables;
 mod this_alias;
 mod uses;
 
@@ -99,6 +101,7 @@ const LENT_NOTE: &str = "the function value this call gets runs while the call r
     replacer may read the value being written, not change it); change them before or after \
     the call";
 use groups::alias_groups;
+use tables::{captured_names, captures_two, Tables};
 use uses::{Access, Aliases, Collector, Place, Proj, Use};
 
 use super::closure_names::Closures;
@@ -112,32 +115,36 @@ pub(super) fn cursor_param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> Fx
 
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
+    let tables = Tables::of(cx, &fns);
+    let two = captures_two(cx, &fns);
+    check_fns(cx, &fns, &tables, two);
+}
+
+/// Checks the functions `fns`, in which each closure is with the function that makes it. `two`:
+/// [`captures_two`] of the program. Those whose check asked about function values or hooks it doesn't
+/// name ([`stores::Stores::looked_around`]).
+fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<DefId> {
     // Which closure a local names, for the closures and functions used as values of the
     // program (`Checker::relaxed_callee`): built once, when the first of them is checked, while
     // every body is in place.
     let mut closures: Option<Closures> = None;
-    let stores = stores::param_stores(cx);
-    let again = reentrant::captures(cx, &stores, &fns);
-    super::cells::box_captures(cx, again.cells);
-    super::cells::count_captures(cx, &again.counted);
-    let replaced = overlap::Replaced::of(cx, &stores);
+    let Tables {
+        stores,
+        value_params,
+        replaced,
+        written,
+        again: _,
+    } = tables;
     let disposes = Disposes::default();
-    let written = runs_code::borrowed_code_written(cx);
-    let value_params = {
-        let cx = &*cx;
-        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
-        // `param_stores`), asked before a definition is read (reading decodes it).
-        let walked = crate::body::lazy_std::walked(cx, cx.defs.len());
-        let fns = walked.into_iter().filter_map(|i| match &cx.defs[i] {
-            Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
-            _ => None,
-        });
-        crate::value_params::compute(fns, &let_borrow::Checking(cx))
+    let captured = match two {
+        true => captured_names(cx, fns, value_params, stores),
+        false => FxHashMap::default(),
     };
-    let captured = captured_names(cx, &fns, &value_params, &stores);
-    for d in fns {
+    let mut around = vec![];
+    for &d in fns {
+        stores.looked_around.set(false);
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
-            closures = Some(Closures::of(cx));
+            closures = Some(Closures::of(cx, fns));
         }
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -172,8 +179,8 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             locals: &f.body.locals,
             aliases: &aliases,
             held: &held,
-            value_params: &value_params,
-            stores: &stores,
+            value_params,
+            stores,
             params: &groups,
             names: false,
         };
@@ -189,11 +196,11 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             at: (d, &f.captures),
             closures: closures.as_ref(),
             held: &held,
-            value_params: &value_params,
-            stores: &stores,
-            replaced: &replaced,
+            value_params,
+            stores,
+            replaced,
             disposes: &disposes,
-            written: &written,
+            written,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -225,59 +232,11 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         for (c, outer, counted) in shares {
             share_capture(cx, c, outer, counted);
         }
-    }
-}
-
-/// [`uses::captured_names`] of the program's closures. One in a class's field initializer or a
-/// `static` block is made by no function: the walk starts at it.
-fn captured_names(
-    cx: &Ctx,
-    fns: &[DefId],
-    value_params: &crate::value_params::ValueParams,
-    stores: &stores::Stores,
-) -> FxHashMap<DefId, Aliases> {
-    let mut out = FxHashMap::default();
-    let by_ref = |c: &&Capture| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut);
-    let closure = |d: DefId| cx.fn_info(d).kind == FnKind::Closure;
-    let two = fns.iter().any(|&d| {
-        closure(d)
-            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().filter(by_ref).count() > 1)
-    });
-    if !two {
-        return out;
-    }
-    let (outer, made): (Vec<DefId>, Vec<DefId>) = fns.iter().partition(|&&d| !closure(d));
-    let walk = |from: Vec<DefId>, out: &mut FxHashMap<DefId, Aliases>| {
-        let mut inside = FxHashSet::default();
-        for d in from {
-            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-                continue;
-            };
-            let col = Collector {
-                cx,
-                locals: &f.body.locals,
-                aliases: &Aliases::default(),
-                held: &FxHashMap::default(),
-                value_params,
-                stores,
-                params: &FxHashMap::default(),
-                names: false,
-            };
-            uses::captured_names(&col, &f.body.block, out, &mut inside);
+        if stores.looked_around.get() {
+            around.push(d);
         }
-        inside
-    };
-    let reached = walk(outer, &mut out);
-    let left: Vec<DefId> = made.into_iter().filter(|d| !reached.contains(d)).collect();
-    if !left.is_empty() {
-        // Each of these alone knows nothing of what is around it: only the outermost count.
-        let inner = walk(left.clone(), &mut FxHashMap::default());
-        walk(
-            left.into_iter().filter(|d| !inner.contains(d)).collect(),
-            &mut out,
-        );
     }
-    out
+    around
 }
 
 /// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
@@ -332,6 +291,15 @@ fn aliasing_params(cx: &mut Ctx, d: DefId, f: &FnDef) -> Aliases {
         out.insert(l, Place { root, proj: vec![] });
     }
     out
+}
+
+/// The methods of `a` that run without a call that names them.
+pub(crate) fn hooks_of(a: &crate::defs::AdtInfo) -> Vec<DefId> {
+    use crate::collect::{ASYNC_DISPOSE, DISPOSE};
+    (runs_code::hook_names().chain([DISPOSE, ASYNC_DISPOSE, "clone"]))
+        .filter_map(|m| a.methods.get(m))
+        .map(|m| m.def)
+        .collect()
 }
 
 /// Is `d` a closure or a function used as a value?
