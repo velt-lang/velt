@@ -1,0 +1,46 @@
+// vpm (internal): the manifests of packages a path leads to, which may be members of a workspace of
+// their own.
+
+import { Manifest, WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { manifestBase } from "../files/real";
+import { isWorkspace } from "../manifest/dependencies";
+import { manifestAt } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceListing } from "./find";
+import { Workspace } from "./workspace";
+
+/**
+ * Reads the manifests of path packages, each `"workspace"` in one replaced by what the package's own
+ * workspace says. The compiler without a package manager reads them by the same rule
+ * (`manifest_of` in crates/vpm/src/local.rs).
+ */
+export class MemberManifests {
+  #workspaces: Map<string, Workspace> = new Map();
+
+  /** The files of the workspaces that said what a `"workspace"` is. */
+  get files(): string[] {
+    return [...this.#workspaces.keys()].map((root: string): string => join(root, WORKSPACE_FILE));
+  }
+
+  /**
+   * The manifest of the package in `dir`, for a build of `rootDir`. Its workspace is read only when the
+   * manifest needs it: a package that says all itself doesn't depend on its neighbours being in order.
+   */
+  at(dir: string, rootDir: string): Manifest throws VpmError {
+    const manifest = manifestAt(dir);
+    if (![...manifest.dependencies.values()].some(isWorkspace)) {
+      return manifest;
+    }
+    // A link (npm's `node_modules/x`) is no member; what it leads to may be.
+    const own = manifestBase(dir, rootDir);
+    const root = findWorkspaceRoot(own);
+    if (root == null || workspaceListing(own) == null) {
+      return manifest;
+    }
+    const workspace = this.#workspaces.get(root) ?? Workspace.load(root);
+    this.#workspaces.set(root, workspace);
+    const member = workspace.memberAt(own);
+    return member == null ? manifest : workspace.effectiveManifest(member);
+  }
+}

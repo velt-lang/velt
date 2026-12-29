@@ -11,10 +11,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use lsp_types::Url;
-use velt_common::SourceMap;
 
 use super::{Server, DEBOUNCE};
-use crate::analysis::{self, Analysis};
+use crate::analysis::{self, resolved, Analysis};
 use crate::{documents, manifest};
 
 /// The changes so far, and the latest analysis of each open document.
@@ -64,6 +63,12 @@ impl Analyses {
         self.is_fresh(uri, *seen).then_some(analysis)
     }
 
+    /// [`Self::fresh`], to move it to a text that says the same ([`super::says_same`]).
+    pub(super) fn fresh_mut(&mut self, uri: &Url) -> Option<&mut Analysis> {
+        self.fresh(uri)?;
+        self.kept.get_mut(uri).map(|(analysis, _)| analysis)
+    }
+
     /// `analysis`, which began with change `seen`, is the latest of `uri`.
     pub(super) fn keep(&mut self, uri: &Url, analysis: Analysis, seen: u64) {
         self.kept.insert(uri.clone(), (analysis, seen));
@@ -101,8 +106,23 @@ impl Server<'_> {
         self.analyses.matters.insert(uri.clone(), latest);
         self.pending.insert(uri.clone(), due);
         if let Some(what) = what {
-            self.matters_to(&path, what, due + DEBOUNCE);
+            self.matters_to(&path, what, Some(due + DEBOUNCE));
         }
+        self.end_stale();
+    }
+
+    /// The document `uri` has a new text with a grammar error, which has been said. No check is made of it,
+    /// nor of who reads it, until one is asked for ([`Server::take_request`]).
+    pub(super) fn broken(&mut self, uri: &Url) {
+        self.analyses.latest += 1;
+        let latest = self.analyses.latest;
+        self.analyses.matters.insert(uri.clone(), latest);
+        self.pending.remove(uri);
+        if self.is_waited_for(uri) {
+            self.pending.insert(uri.clone(), Instant::now());
+        }
+        self.matters_to(&documents::uri_to_path(uri), What::Text, None);
+        self.end_stale();
     }
 
     /// The file at `path` changed on disk, or a document that stood for it was closed.
@@ -113,30 +133,40 @@ impl Server<'_> {
             return;
         }
         self.analyses.latest += 1;
-        self.matters_to(path, what, Instant::now() + DEBOUNCE);
+        self.matters_to(path, what, Some(Instant::now() + DEBOUNCE));
+        self.end_stale();
     }
 
     /// Something every open document may depend on changed: a manifest, or a folder.
     pub(super) fn all_changed(&mut self) {
         self.analyses.latest += 1;
-        self.matters_to(Path::new(""), What::Existence, Instant::now() + DEBOUNCE);
+        self.matters_to(
+            Path::new(""),
+            What::Existence,
+            Some(Instant::now() + DEBOUNCE),
+        );
+        self.end_stale();
     }
 
     /// Notes for each open document whether the latest change, of the file at `path`, may matter to it,
-    /// and has those checked when `due`, or as soon as they are to be anyway.
-    fn matters_to(&mut self, path: &Path, what: What, due: Instant) {
+    /// and has those checked when `due` (`None`: when they are asked about), or as soon as they are to be
+    /// anyway.
+    fn matters_to(&mut self, path: &Path, what: What, due: Option<Instant>) {
         for uri in self.docs.uris() {
             let known = self.analyses.fresh(&uri);
             let may = match known {
-                // It didn't find something, which may be this.
-                Some(a) => what == What::Existence || !a.loaded_cleanly || reads(&a.sm, path),
+                // It may have looked for it and not found it.
+                Some(a) => what == What::Existence || may_read(a, path),
                 // What the check that runs, or is to come, reads isn't known.
-                None => true,
+                None => what == What::Existence || !self.looks_later(&uri, path),
             };
             if may {
                 let latest = self.analyses.latest;
                 self.analyses.matters.insert(uri.clone(), latest);
-                self.pending.entry(uri).or_insert(due);
+                // (One with a grammar error is checked when it is asked about.)
+                if let Some(due) = due.filter(|_| !self.is_broken(&uri)) {
+                    self.pending.entry(uri).or_insert(due);
+                }
             }
         }
     }
@@ -159,10 +189,18 @@ impl Server<'_> {
     }
 }
 
-/// Did a program read the file at `path`? By its name alone: the same file may be written in two ways.
-fn reads(sm: &SourceMap, path: &Path) -> bool {
-    let name = path.file_name();
-    sm.files().any(|(_, f)| f.path.file_name() == name)
+/// May the program of `analysis` have read the file at `path`? Either may have come to it through a link,
+/// or spelled it otherwise.
+pub(super) fn may_read(analysis: &Analysis, path: &Path) -> bool {
+    let is = |p: &Path| analysis.sm.files().any(|(_, f)| f.path == p);
+    let name = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
+    !analysis.loaded_whole
+        || is(path)
+        || match resolved(path) {
+            Some(real) => is(&real) || analysis.linked().contains(&real),
+            // Nothing is known of its folder: by its name alone.
+            None => (analysis.sm.files()).any(|(_, f)| name(&f.path) == name(path)),
+        }
 }
 
 /// How the text a document has, or had, differs from the file at `path`: what that is to who reads the
@@ -175,5 +213,31 @@ pub(super) fn beside_disk(path: &Path, text: &str) -> Option<What> {
     match std::fs::read_to_string(path) {
         Ok(on_disk) => (on_disk != text).then_some(What::Text),
         Err(_) => Some(What::Existence),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A change is told of by any name the file has, and the program may have read it by any other.
+    #[test]
+    fn a_link_is_the_file_it_leads_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        for name in ["dep.velt", "other.velt"] {
+            std::fs::write(file(name), "").unwrap();
+        }
+        for name in ["alias.velt", "second.velt"] {
+            std::os::unix::fs::symlink(file("dep.velt"), file(name)).unwrap();
+        }
+        for read in ["dep.velt", "alias.velt", "second.velt"] {
+            let mut analysis = analysis::parsed(&file(read), "");
+            analysis.loaded_whole = true;
+            for changed in ["dep.velt", "alias.velt", "second.velt"] {
+                assert!(may_read(&analysis, &file(changed)), "{read}, {changed}");
+            }
+            assert!(!may_read(&analysis, &file("other.velt")), "{read}");
+        }
     }
 }

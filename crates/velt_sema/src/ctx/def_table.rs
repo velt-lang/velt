@@ -20,6 +20,8 @@ use std::rc::Rc;
 use super::slots::Slots;
 use crate::any_iface_sites::{Key, Scan};
 
+mod lent;
+
 /// A `Vec<T>` indexed by `DefId` number, with a frozen prefix, whose entries may be decoded on
 /// first use from a unit kept on disk ([`Lazy`]).
 #[derive(Clone)]
@@ -39,6 +41,10 @@ pub(crate) struct DefTable<T> {
     /// `T::clone`, of a table that is shared.
     /// Without its type, as `slots::Free` keeps its own: the table stays covariant.
     clone_entry: Option<unsafe fn(*const (), *mut ())>,
+    /// The shared entries lent now ([`DefTable::lend`]): a table's own would be missing meanwhile, so
+    /// a pass that asks for one goes by another answer in a reload than in a whole check.
+    #[cfg(debug_assertions)]
+    lent: RefCell<Vec<u32>>,
 }
 
 /// What `any_iface_sites` reads out of each body of a table: empty past its end, and for an entry
@@ -175,6 +181,8 @@ impl<T> Default for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }
@@ -191,6 +199,8 @@ impl<T> DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 
@@ -205,6 +215,11 @@ impl<T> DefTable<T> {
 
     #[cold]
     fn decode(&self, i: usize) -> &T {
+        #[cfg(debug_assertions)]
+        assert!(
+            !self.lent.borrow().contains(&(i as u32)),
+            "ICE: definition {i} asked for while it is lent"
+        );
         if let Some(x) = self.under(i) {
             return x;
         }
@@ -555,6 +570,8 @@ impl<T> From<Vec<T>> for DefTable<T> {
             kept: Default::default(),
             under: None,
             clone_entry: None,
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
         }
     }
 }

@@ -15,16 +15,20 @@ use crate::hir::{
     PatKind, UseMode,
 };
 use crate::visit;
+use crate::visit_ref;
 
 use super::soft;
 
 pub(crate) fn validate_moves(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     for d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let mut errors = vec![];
+        // The places to share, by their turn in the walk: the body is changed after it, and only then
+        // is it one of its own where copies of the table share it.
+        let mut shares = vec![];
         let mut copied_captures = vec![];
         let kinds = cx.fn_info(d).local_kinds.clone();
         let fixed = cx.has_fixed_modes(d);
@@ -32,20 +36,11 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
         let shared = match super::creates_no_closure(cx, d) {
             true => FxHashMap::default(),
-            false => shared_captures_in(cx, &mut f.body.block),
+            false => shared_captures_in(cx, &f.body.block),
         };
-        keep_moved_constants(cx, &mut f.body.block, &soft);
+        keep_moved_constants(cx, &f.body.block, &soft);
         let borrowed = borrowed_names(&f.body.block);
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
-        // The block is walked and changed while the validator reads the rest of `f` (its locals
-        // and parameters, never the block): taken out rather than copied, a copy of every
-        // function's body costing about 1% of sema.
-        let empty = crate::hir::Block {
-            stmts: vec![],
-            value: None,
-            span: f.body.block.span,
-        };
-        let mut block = std::mem::replace(&mut f.body.block, empty);
         let v = Validator {
             cx,
             d,
@@ -57,7 +52,10 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             shared: &shared,
             borrowed: &borrowed,
         };
-        visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
+        let mut turn = 0;
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+            let at = turn;
+            turn += 1;
             if soft.contains(&e.span) && soft::is_moved_place(e) {
                 // A `using` variable keeps its value until the end of its block (except for its
                 // `await using` cleanup call, which carries the declared name's span), also when
@@ -65,7 +63,7 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
                 if let Some(l) = super::shares::whole_local(e) {
                     let using = kinds.get(l.0 as usize) == Some(&LocalKind::Using);
                     if using && e.span != f.body.locals[l.0 as usize].span {
-                        return soft::make_share(e);
+                        return shares.push(at);
                     }
                 }
                 let mut invalid = vec![];
@@ -86,7 +84,7 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
                         // run on another thread too: each call's state owns a copy of what the
                         // closure captured (velt_vir async_fn/ctor.rs), so two reads of a
                         // capture in one call are one object, as in JS (#1504).
-                        None => soft::make_share(e),
+                        None => shares.push(at),
                     }
                     return;
                 }
@@ -100,21 +98,43 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             v.check(e, &mut errors)
         });
         cx.diags.extend(errors);
-        f.body.block = block;
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
+        share_places(cx, d, &shares);
         for (c, pinned) in copied_captures {
             super::shares::share_captures(cx, c, &pinned);
         }
     }
 }
 
+/// Makes shares of the places of function `d` whose turns in a walk of its body are `shares`, in order.
+fn share_places(cx: &mut Ctx, d: DefId, shares: &[usize]) {
+    if shares.is_empty() {
+        return;
+    }
+    let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] else {
+        return;
+    };
+    let (mut turn, mut shared) = (0, false);
+    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        // The place itself, now inside its share: it had its turn.
+        if std::mem::take(&mut shared) {
+            return;
+        }
+        if shares.binary_search(&turn).is_ok() {
+            soft::make_share(e);
+            shared = true;
+        }
+        turn += 1;
+    });
+}
+
 /// A part moved out of a module constant (`return K.inner`, `const a = K.inner`): the constant is
 /// the one object the module state keeps (`crate::kept_consts::keep`), and lowering shares the
 /// part from it, as Node refers to it. A soft move shares a part of a new evaluation of the
 /// constant otherwise, which only shows for a part with identity (an object, an array).
-fn keep_moved_constants(cx: &mut Ctx, b: &mut crate::hir::Block, soft: &FxHashSet<Span>) {
+fn keep_moved_constants(cx: &mut Ctx, b: &crate::hir::Block, soft: &FxHashSet<Span>) {
     let mut roots = vec![];
-    visit::exprs_mut(b, &mut |e: &mut Expr| {
+    visit_ref::exprs(b, &mut |e: &Expr| {
         if soft.contains(&e.span) && !crate::body::pure_init::mutable_identity(cx, e.ty) {
             return;
         }
@@ -150,9 +170,9 @@ fn keep_moved_constants(cx: &mut Ctx, b: &mut crate::hir::Block, soft: &FxHashSe
 }
 
 /// The shared captures (`super::shares::shared_captures`) of every closure created in `b`.
-fn shared_captures_in(cx: &mut Ctx, b: &mut crate::hir::Block) -> FxHashMap<DefId, Vec<LocalId>> {
+fn shared_captures_in(cx: &mut Ctx, b: &crate::hir::Block) -> FxHashMap<DefId, Vec<LocalId>> {
     let mut closures = vec![];
-    visit::exprs_mut(b, &mut |e: &mut Expr| {
+    visit_ref::exprs(b, &mut |e: &Expr| {
         if let E::Closure(c) = e.kind {
             closures.push(c);
         }

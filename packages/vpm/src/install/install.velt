@@ -192,7 +192,10 @@ async function finish(
     pin: job.pin,
     members: job.members,
     // A change in any member's manifest can change the one resolution.
-    manifests: localManifests(root, [...resolution.packages.values()]),
+    manifests: [
+      ...localManifests(root, [...resolution.packages.values()]),
+      ...resolution.workspaceFiles,
+    ],
   };
 }
 
