@@ -104,7 +104,7 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
-pub use packed::Packed;
+pub use packed::{Packed, Packer};
 pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

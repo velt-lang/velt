@@ -249,7 +249,8 @@ fn reads_once_what_inlined_callees_read() {
     assert!(crate::inline::run(
         &mut after,
         &mut budget,
-        crate::Served::default()
+        crate::Served::default(),
+        None
     ));
     assert_valid(&after);
     assert_eq!(run_main(&after, 7), expected);
