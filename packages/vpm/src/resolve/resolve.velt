@@ -18,7 +18,14 @@ import { Unreachable } from "../registry/unreachable";
 import { asVpmError, VpmError } from "../vpm_error";
 import { Candidate } from "./candidate";
 import { Provider } from "./provider";
-import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
+import {
+  conflict,
+  describeWant,
+  overriddenVersion,
+  Selected,
+  twoCommits,
+  twoSources,
+} from "./report";
 import { Override, Resolution, ResolvedPackage, Source, Yanked } from "./resolution";
 import { StdModules } from "./std_modules";
 import { acceptsVersion, Asked, devWantsOf, Named, sameSource, wantsOf } from "./want";
@@ -77,12 +84,16 @@ function select(
   return { selected, pending: [...state.pending, ...asks] };
 }
 
-/** `sel`, which is selected for `asked` too; the error when it can't be. */
-function alsoFor(sel: Selected, asked: Asked): Selected throws VpmError {
+/** `sel`, one of `selected`, which is selected for `asked` too; the error when it can't be. */
+function alsoFor(
+  selected: Map<string, Selected>,
+  sel: Selected,
+  asked: Asked,
+): Selected throws VpmError {
   if (!sameSource(sel.pkg.source, asked.want)) {
     const rootChose = sel.by.some((r: Asked): bool => r.root);
     if (!rootChose || asked.root) {
-      throw twoSources(asked, sel);
+      throw twoCommits(asked, sel, selected) ?? twoSources(asked, sel);
     }
     if (!acceptsVersion(asked.want, sel.pkg)) {
       throw overriddenVersion(asked, sel);
@@ -107,7 +118,7 @@ async function solve(
     const [asked] = pending.splice(root < 0 ? 0 : root, 1);
     const sel = selected.get(asked.name);
     if (sel != null) {
-      selected.set(asked.name, alsoFor(sel, asked));
+      selected.set(asked.name, alsoFor(selected, sel, asked));
       continue;
     }
     const candidates = await provider.candidates(asked);
@@ -187,7 +198,17 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   inStd.sort(compareUtf8);
   const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
   const workspaceFiles = provider.members.files;
-  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused, workspaceFiles };
+  return {
+    rootDependencies,
+    packages,
+    yanked,
+    warnings,
+    overrides,
+    inStd,
+    unused,
+    workspaceFiles,
+    notes: provider.checkouts.notes,
+  };
 }
 
 /** Where `source` is, for messages. */

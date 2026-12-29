@@ -214,6 +214,12 @@ its neighbours being in order. `MemberManifests` (`packages/vpm`) and `manifest_
 (`crates/vpm/src/local.rs`) are the two readers of this rule, and
 `packages/velt-cli/tests/readers/packages.test.velt` asks both the same questions.
 
+A git dependency (`ui: { git: "…", path: "packages/ui" }`) that is a member of a workspace in its
+repository finds the same through the workspace's file at its commit. Its neighbours are git packages of
+that commit (`rev`), each with an entry of its own in the lock. A package that has a `"workspace"` comes
+from a checkout of the whole commit, and so do the packages it names, so there is one checkout for all of
+them; a member without one is still checked out alone. A workspace file outside the checkout is never read.
+
 The workspace adds no cache of its own; it feeds the two that exist:
 
 1. **The build stamp** (`crates/veltc/src/driver/stamp.rs`): a build whose inputs did not change

@@ -8,9 +8,8 @@ import { join } from "velt/path";
 import { isFile } from "../files/kind";
 import { fromHost, relative } from "../files/paths";
 import { manifestBase } from "../files/real";
-import { checkout, linkWarnings, resolveRef } from "../git/checkout";
+import { linkWarnings, resolveRef } from "../git/checkout";
 import { GitSpec } from "../git/git_spec";
-import { treeChecksum } from "../git/tree";
 import { LockedPackage } from "../lock/locked_package";
 import { manifestAt } from "../manifest/manifest_at";
 import { cutNote, NpmPackage, npmPackagesAt } from "../npm/provided";
@@ -18,9 +17,11 @@ import { Locations } from "../registry/locations";
 import { archiveRoot, checkoutUrl, urlLinkWarnings } from "../url/url_checkout";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
-import { MemberManifests } from "../workspace/member_manifests";
+import { MemberManifests, usesWorkspace } from "../workspace/member_manifests";
 import { Source } from "./resolution";
-import { devWantsOf, Named, sameArchive, Want, wantsOf } from "./want";
+import { Checkouts } from "./checkouts";
+import { packagesNote } from "./packages_note";
+import { devWantsOf, GitWant, Named, sameArchive, Want, wantsOf } from "./want";
 
 /** One version that could be selected. */
 export type Candidate = {
@@ -114,13 +115,15 @@ function npmCandidate(name: string, spec: GitSpec, dir: string, commit: string):
     found = provided.byName;
     cut = provided.cut;
   } catch (e) {
-    throw new VpmError(`\`${sub}\` of ${spec.url} at commit ${commit.slice(0, 12)} ${e.message}`);
+    throw new VpmError(
+      `\`${sub}\` of ${spec.url} at commit ${commit.slice(0, 12)} ${e.message}${packagesNote(spec, dir, name)}`,
+    );
   }
   const own = found.get(name);
   if (own == null) {
     const names = [...found.keys()].join(", ");
     throw new VpmError(
-      `\`${sub}\` of ${spec.url} provides no npm package named \`${name}\` (it has ${names})${cutNote(cut)}`,
+      `\`${sub}\` of ${spec.url} provides no npm package named \`${name}\` (it has ${names})${cutNote(cut)}${packagesNote(spec, dir, name)}`,
     );
   }
   const npm = new Map<string, string>();
@@ -135,28 +138,40 @@ function npmCandidate(name: string, spec: GitSpec, dir: string, commit: string):
 }
 
 /**
- * The package `name` of the repository `spec`: at the commit `locked` records for the same spec (asking
- * nobody), else at the one its reference names now, checked out into the cache. A new entry with a
- * `path` checks out that directory alone; a locked one is checked out as its source says, which is
- * what its checksum covers.
+ * The package `name` that `want` asks for: at the commit `locked` records for the same spec (asking
+ * nobody), else at `other`, else at the one its reference names now, checked out into the cache. A new entry with a
+ * `path` checks out that directory alone, or the whole commit when the package finds others through
+ * their workspace; a locked one is checked out as its source says, which is what its checksum covers.
  */
 export function gitCandidate(
-  loc: Locations,
   name: string,
-  spec: GitSpec,
+  want: GitWant,
   locked: LockedPackage | null,
+  other: string | null,
+  checkouts: Checkouts,
 ): Fetched throws VpmError {
+  const spec = want.spec;
   const known = locked == null ? null : GitSpec.parseLocked(locked.source);
   const pinned = known != null && known.spec.equals(spec) ? known : null;
-  const commit = pinned?.commit ?? resolveRef(spec);
-  const sparse = pinned?.sparse ?? (spec.subdir != null);
-  const root = checkout(loc, spec.url, commit, sparse ? spec.subdir : null);
+  const commit = pinned?.commit ?? other ?? resolveRef(spec);
+  let sparse = pinned?.sparse ?? (spec.subdir != null && !want.whole);
   const sub = spec.subdir;
-  const dir = sub == null ? root : join(root, sub);
-  if (!inside(dir, root)) {
-    throw new VpmError(`\`${sub ?? "."}\` leads out of the repository (through a symbolic link)`);
+  const checkedOut = (): { root: string; dir: string } throws VpmError => {
+    const root = checkouts.of(name, spec.url, commit, sparse ? sub : null, !sparse && sub != null);
+    const dir = sub == null ? root : join(root, sub);
+    if (!inside(dir, root)) {
+      throw new VpmError(`\`${sub ?? "."}\` leads out of the repository (through a symbolic link)`);
+    }
+    return { root, dir };
+  };
+  let { root, dir } = checkedOut();
+  if (sparse && isFile(join(dir, MANIFEST_FILE)) && usesWorkspace(manifestAt(dir))) {
+    // One checkout for the package, its workspace's file and its neighbours. No lock has such a package
+    // from a checkout of its directory alone.
+    sparse = false;
+    ({ root, dir } = checkedOut());
   }
-  const checksum = treeChecksum(root);
+  const checksum = checkouts.checksum(root);
   const expected = pinned == null ? null : (locked?.checksum ?? null);
   if (expected != null && checksum != expected) {
     throw new VpmError(
@@ -171,7 +186,14 @@ export function gitCandidate(
       warnings: [],
     };
   }
-  const manifest = manifestAt(dir);
+  const whole = want.whole || usesWorkspace(manifestAt(dir));
+  let manifest: Manifest;
+  try {
+    manifest = checkouts.manifests.at(dir, root, root);
+  } catch (e) {
+    const note = "the repository has submodules, whose files aren't fetched";
+    throw isFile(join(root, ".gitmodules")) ? new VpmError(`${e.message}\n${note}`) : e;
+  }
   if (manifest.name != name) {
     throw new VpmError(`the package at \`${sub ?? "."}\` of ${spec.url} is \`${manifest.name}\``);
   }
@@ -183,7 +205,7 @@ export function gitCandidate(
     // Another package of the same commit, locked and verified as part of it.
     const why = `its dependency \`${dep.name}\` has a \`path\` that leads out of the repository`;
     const sibling = new GitSpec(spec.url, "rev", commit, innerPath(want.dir, root, why));
-    const same: Want = { kind: "git", spec: sibling, req: want.req };
+    const same: Want = { kind: "git", spec: sibling, req: want.req, whole };
     return { name: dep.name, want: same };
   });
   const npm = new Map<string, string>();

@@ -92,4 +92,6 @@ export type Resolution = {
   unused: string[];
   /** The files of the other workspaces that members of theirs were resolved with. */
   workspaceFiles: string[];
+  /** What `velt install` tells the user of the git checkouts it fetched. */
+  notes: string[];
 };
