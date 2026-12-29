@@ -200,10 +200,16 @@ export function settleLock(
   return changed;
 }
 
-/** One note per package whose root entry replaced what other packages ask for. */
-export function overrideNotes(resolution: Resolution): string[] {
+/**
+ * One note per package whose root entry replaced what other packages ask for; not for those of `local`, which
+ * a local file takes from elsewhere.
+ */
+export function overrideNotes(resolution: Resolution, local: Set<string> = new Set()): string[] {
   const notes: string[] = [];
   for (const [name, replaced] of resolution.overrides) {
+    if (local.has(name)) {
+      continue;
+    }
     const asked = replaced.map((o: Override): string => `\`${o.by}\` asks for ${o.wanted}`);
     notes.push(
       `\`${name}\` comes from this package's own entry, which overrides what other packages ask for: ${asked.join("; ")}`,

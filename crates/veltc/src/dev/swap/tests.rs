@@ -252,8 +252,10 @@ fn running(source: &str) -> (DevSession, super::Carried) {
     let carried = super::Carried {
         c: false,
         seed: sess.counted_seed.take(),
+        params: sess.dev_params.clone(),
         own: None,
         interfaces: None,
+        retired: Default::default(),
         kept: None,
         kept_own: None,
         kept_files: None,

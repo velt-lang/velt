@@ -111,9 +111,9 @@ impl FnCx<'_, '_> {
         for (k, arg) in args[2..].iter().enumerate() {
             match &arg.kind {
                 ast::ExprKind::Lit(ast::Lit::Int { value, .. })
-                    if *value < 2 * u128::from(lanes) =>
+                    if value.get() < 2 * u128::from(lanes) =>
                 {
-                    mask[k] = *value as u8;
+                    mask[k] = value.get() as u8;
                 }
                 // Too large, or negative (`-1` is a literal too, below every lane).
                 _ if negated_int(arg)

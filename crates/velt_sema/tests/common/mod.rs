@@ -129,14 +129,14 @@ pub fn ex(kind: ExprKind) -> Expr {
 
 pub fn int(v: u128) -> Expr {
     ex(ExprKind::Lit(Lit::Int {
-        value: v,
+        value: velt_common::U128::new(v),
         suffix: None,
     }))
 }
 
 pub fn int_s(v: u128, suffix: &str) -> Expr {
     ex(ExprKind::Lit(Lit::Int {
-        value: v,
+        value: velt_common::U128::new(v),
         suffix: Some(suffix.into()),
     }))
 }
@@ -265,7 +265,7 @@ pub fn log(args: Vec<Expr>) -> Expr {
 pub fn cast(e: Expr, t: &str) -> Expr {
     ex(ExprKind::Cast {
         expr: Box::new(e),
-        ty: ty(t),
+        ty: Box::new(ty(t)),
     })
 }
 
@@ -293,15 +293,15 @@ fn decl(kind: VarKind, name: &str, t: Option<&str>, init: Option<Expr>) -> Stmt 
         kind: PatternKind::Ident(ident(name)),
         span: D,
     };
-    st(StmtKind::Var(VarDecl {
+    st(StmtKind::Var(Box::new(VarDecl {
         kind,
         pattern,
-        ty: t.map(ty),
+        ty: t.map(ty).map(Box::new),
         init,
         span: D,
         c_const: false,
         c_global: None,
-    }))
+    })))
 }
 
 pub fn let_(name: &str, init: Expr) -> Stmt {
@@ -342,7 +342,7 @@ pub fn block_s(stmts: Vec<Stmt>) -> Stmt {
 
 pub fn if_(c: Expr, then: Vec<Stmt>, els: Option<Stmt>) -> Stmt {
     st(StmtKind::If {
-        cond: c,
+        cond: Box::new(c),
         then: blk(then),
         els: els.map(Box::new),
     })
@@ -350,7 +350,7 @@ pub fn if_(c: Expr, then: Vec<Stmt>, els: Option<Stmt>) -> Stmt {
 
 pub fn while_(c: Expr, body: Vec<Stmt>) -> Stmt {
     st(StmtKind::While {
-        cond: c,
+        cond: Box::new(c),
         body: blk(body),
     })
 }
@@ -358,15 +358,15 @@ pub fn while_(c: Expr, body: Vec<Stmt>) -> Stmt {
 pub fn do_while(body: Vec<Stmt>, c: Expr) -> Stmt {
     st(StmtKind::DoWhile {
         body: blk(body),
-        cond: c,
+        cond: Box::new(c),
     })
 }
 
 pub fn for_(init: Option<Stmt>, c: Option<Expr>, update: Option<Expr>, body: Vec<Stmt>) -> Stmt {
     st(StmtKind::For {
         init: init.map(Box::new),
-        cond: c,
-        update,
+        cond: c.map(Box::new),
+        update: update.map(Box::new),
         body: blk(body),
     })
 }

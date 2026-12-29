@@ -36,7 +36,7 @@ import { PLAYGROUND_PORT, playgroundCommand } from "./tools/playground_command";
 import { closest } from "./args/suggest";
 import { none } from "./args/arg_reader";
 import { wantsHelp } from "./args/wants_help";
-import { ManifestRefused } from "vpm";
+import { ManifestRefused, NO_LOCAL } from "vpm";
 
 /** Runs `velt <args>` and gives the exit code: 0, 1 for a failure, 2 for a command line it can't read. */
 export async function runCommandLine(args: string[]): Promise<i32> {
@@ -116,7 +116,7 @@ async function run(name: string, args: string[]): Promise<i32> {
       return 0;
     case "update":
       none("update", args);
-      await installCommand(false, true);
+      await installCommand({ locked: false, local: NO_LOCAL }, true);
       await warmPackages();
       return 0;
     case "publish":

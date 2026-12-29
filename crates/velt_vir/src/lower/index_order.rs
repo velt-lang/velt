@@ -429,6 +429,18 @@ struct Assigns {
     any_key: bool,
 }
 
+/// What a program's [`AssignedFields`] were.
+pub(super) struct Named {
+    fields: FxHashSet<(hir::DefId, u32)>,
+    any_key: bool,
+}
+
+impl Named {
+    pub(super) fn names(&self, at: (hir::DefId, u32)) -> bool {
+        self.any_key || self.fields.contains(&at)
+    }
+}
+
 /// The same fields, whoever assigns them.
 impl PartialEq for AssignedFields {
     fn eq(&self, other: &AssignedFields) -> bool {
@@ -448,21 +460,29 @@ impl AssignedFields {
         out
     }
 
-    /// Of the program at hand, in which only the definitions `again` may do something else: are
-    /// they the same?
+    /// Of the program at hand, in which only the definitions `again` may do something else: what they were,
+    /// unless they are the same.
     pub(super) fn read_again(
         &mut self,
         (hir, o): (Whole<'_>, Overview<'_>),
         again: &[hir::DefId],
-    ) -> bool {
+    ) -> Option<Named> {
         let was: Vec<_> = again.iter().map(|d| self.by.remove(d)).collect();
         self.read((hir, o), again.iter().copied());
         if (again.iter().zip(&was)).all(|(d, was)| self.by.get(d) == was.as_ref()) {
-            return true;
+            return None;
         }
-        let (fields, any_key) = (std::mem::take(&mut self.fields), self.any_key);
+        let was = Named {
+            fields: std::mem::take(&mut self.fields),
+            any_key: self.any_key,
+        };
         self.sum_up();
-        fields == self.fields && any_key == self.any_key
+        (was.fields != self.fields || was.any_key != self.any_key).then_some(was)
+    }
+
+    /// Does an assignment name field `at`?
+    pub(super) fn names(&self, at: (hir::DefId, u32)) -> bool {
+        self.any_key || self.fields.contains(&at)
     }
 
     fn sum_up(&mut self) {
@@ -543,10 +563,11 @@ pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
 impl super::Cx<'_> {
     /// Does an assignment of the program name field `index` of `d`?
     pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
+        self.note_reader(super::kept::About::Assigned(d, index));
         super::record::answer("field_assigned", (d, index), |o| {
             let hir = self.hir;
             let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir, o));
-            af.any_key || af.fields.contains(&(d, index))
+            af.names((d, index))
         })
     }
 }

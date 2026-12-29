@@ -54,7 +54,7 @@ pub(super) fn suffix(lit: &ast::Lit, span: Span, cx: &mut Cx) {
         ast::Lit::Int {
             value,
             suffix: Some(suffix),
-        } => (Value::Int(*value), suffix),
+        } => (Value::Int(value.get()), suffix),
         ast::Lit::Float {
             value,
             suffix: Some(suffix),

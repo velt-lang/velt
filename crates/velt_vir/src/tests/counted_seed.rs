@@ -777,7 +777,8 @@ fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
 /// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
 const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
 class Holder { held: any = null; n: number = 1; }
-function hold(h: Holder): number { h.held = h; return h.n; }
+let last: Holder | null = null;
+function hold(h: Holder): number { last = h; h.held = h; return h.n; }
 function main() {
   const t = new Tree();
   const kid = new Tree();
@@ -786,6 +787,7 @@ function main() {
   const h = new Holder();
   const g = h;
   console.log(t.kids.length, hold(h), g.n);
+  console.log(last === h);
 }
 ";
 
@@ -794,6 +796,7 @@ function main() {
 /// as the old did.
 #[test]
 fn a_class_that_was_cycle_capable_stays_so() {
+    // Both versions keep h in last. Only the cycle changes, not who keeps the argument.
     let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
     let holder = |src: &str| {
         let (_, seed, _) = lower(src, None);

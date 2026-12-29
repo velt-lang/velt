@@ -15,8 +15,9 @@
 //!   A `velt check` keeps to the unit while it takes up to twice the rounds of a whole one
 //!   ([`checks`]).
 //! - A large program ([`LARGE_PROGRAM`]) has the most to lose: a build or check of it goes by the
-//!   unit only where the last whole one is known to have taken few rounds. One of many rounds never
-//!   meets the unit, and the first is whole.
+//!   unit only where the last whole one is known to have taken few rounds, and only while it takes
+//!   no more rounds by the unit than whole. One of many rounds never meets the unit, and the first is
+//!   whole.
 //!
 //! The two ways load std differently, so which it is to be is guessed before the load: by the note,
 //! else by the root file's text ([`names_much`]). A program nothing is known of that was loaded for the
@@ -65,17 +66,24 @@ fn many_modules(check_only: bool, loaded: &Loaded) -> bool {
 /// 0.8 % more by the unit with 24 components, 2.4 % less with 12 and 6.7 % less with 3.
 const MOST_ROUNDS: usize = 3;
 
-/// How many whole builds after one by the unit that took too many rounds the unit is tried again.
+/// How many whole builds after one by the unit that took too many rounds the unit is tried again. Not
+/// for a large program, whose functions are compiled anew each time it changes its way (1.8 MB of
+/// source: 14.1 s for a build after an edit in place of 7.6): it is tried again when the rounds of a
+/// whole one say that it is another, and by another compiler ([`Note::of_compiler`]).
 const TRY_AGAIN: usize = 20;
 
 /// The bytes of a program's source, with its packages' ([`own_size`]), above which it goes by the
-/// unit only after a whole build or check of at most [`MOST_ROUNDS`] rounds.
+/// unit only after a whole build or check of at most [`MOST_ROUNDS`] rounds, and not where it takes more
+/// rounds so than whole: each looks at all of that source, which soon costs more than the unit saves.
+/// Checks after an edit, whole and by the unit, in seconds: of 1.8 MB in 1 and 2 rounds 3.84 and 5.08; of
+/// 220 KB in 1 round either way 0.44 and 0.38, of 62 KB 0.25 and 0.21.
 const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build or check of `loaded` in `scope` cost less from std's unit than whole (module docs)?
 /// `for_unit`: it was loaded for the unit. `VELT_UNITS_SAY` tells why not.
 pub(super) fn pays(
     sess: &Session,
+    opts: &BuildOptions,
     scope: &CheckScope,
     note: &Note,
     loaded: &Loaded,
@@ -86,11 +94,21 @@ pub(super) fn pays(
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
+    if let (true, Some(why)) = (loaded.stopped, note.not_for_large()) {
+        velt_sema::units_say(format_args!(
+            "checked whole, which costs less: it has over {LARGE_PROGRAM} bytes of source and {why}"
+        ));
+        return false;
+    }
+    let not_for_large = || match scope.check_only {
+        true => note.not_for_large(),
+        false => note.clone().asking_checks(opts).not_for_large(),
+    };
     let why = if let Some(why) = little(scope, note, loaded, for_unit) {
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
-    } else if let (true, Some(why)) = (size > LARGE_PROGRAM, note.not_for_large()) {
+    } else if let Some(why) = (size > LARGE_PROGRAM).then(not_for_large).flatten() {
         format!("it has {size} bytes of source and {why}")
     } else {
         velt_sema::units_say(format_args!(
@@ -205,13 +223,25 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
         && !has(&["get message("])
 }
 
-/// The bytes of the program's source files and its packages', but for those the measurements above
-/// had: the server's and the databases' drivers, whose checks take few rounds.
+/// Does the source of the package `name` count for the size of a program? Not of those the measurements
+/// above had: the server's and the databases' drivers, whose checks take few rounds.
+pub(super) fn counts(name: &str) -> bool {
+    name != "http-server" && !name.starts_with("velt/db/")
+}
+
+/// The bytes of the program's source files and its packages' ([`counts`]), as they were written: without
+/// the room `velt dev` makes for edits.
 fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let measured = |p: &String| p == "http-server" || p.starts_with("velt/db/");
-    let own =
-        (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(measured));
-    own.map(|m| sess.sm.get(m.file).text().len()).sum()
+    let own = (loaded.modules.iter())
+        .filter(|m| !m.is_std && m.package.as_ref().is_none_or(|p| counts(p)));
+    own.map(|m| sess.sm.get(m.file).written().len()).sum()
+}
+
+/// How much of the program's source tells that it goes whole, where that is told by nothing else: a load for
+/// the unit needs no more of it.
+pub(super) fn stops_above(note: &Note) -> Option<usize> {
+    let whole = !all_std::always() && note.not_for_large().is_some();
+    whole.then_some(LARGE_PROGRAM)
 }
 
 /// Is it more than [`LARGE_PROGRAM`]?
@@ -225,7 +255,7 @@ const KIND: &str = "rounds";
 /// What the builds of a program leave for its next one, where that tells it something: a file for
 /// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole>
 /// <whole checks> <first load> <rounds of the last whole one> <std used>` with `-` for what isn't
-/// known, and for checks the key of std's unit and what [`Checks`] has. Another edit reads an old
+/// known, for checks the key of std's unit and what [`Checks`] has, and for a large program `by=<compiler>`. Another edit reads an old
 /// one, and one cut short tells something wrong: either costs one build the dearer way. A check of
 /// another compiler, or with another std, takes none of [`Checks`] ([`Note::of_std`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -248,6 +278,10 @@ pub(super) struct Note {
     std: Option<u64>,
     /// Of the program's checks, which use none of the first three.
     checks: Checks,
+    /// Of a large program: the compiler that took the rounds `unit` and `checks` have by the unit.
+    by: Option<u64>,
+    /// Of a build, not in its file: the rounds by the unit that keep the program's `velt check`s from it.
+    checked: Option<usize>,
 }
 
 impl Note {
@@ -260,7 +294,24 @@ impl Note {
             cache.used_own(&path);
             Some(note)
         };
-        read().unwrap_or_default()
+        let note = read().unwrap_or_default();
+        match scope.check_only {
+            true => note,
+            false => note.of_compiler(compiler()),
+        }
+    }
+
+    /// The note of a large program's builds with what its `velt check`s know, whatever std they were of.
+    fn asking_checks(self, opts: &BuildOptions) -> Note {
+        let path = crate::build_cache::cache().and_then(|c| Note::path(c, opts, true));
+        let text = path.and_then(|p| std::fs::read_to_string(p).ok());
+        let checks = text.and_then(|t| Note::parse(&t)).unwrap_or_default();
+        self.with_checks(&checks, compiler())
+    }
+
+    fn with_checks(mut self, checks: &Note, now: u64) -> Note {
+        self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
+        self
     }
 
     fn path(
@@ -276,7 +327,12 @@ impl Note {
     }
 
     fn parse(text: &str) -> Option<Note> {
-        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut words: Vec<&str> = text.split_whitespace().collect();
+        let by = match words.last().and_then(|w| w.strip_prefix("by=")) {
+            Some(by) => Some(by.parse().ok()?),
+            None => None,
+        };
+        words.truncate(words.len() - usize::from(by.is_some()));
         let (&[unit, whole, since, first, last, used], checks) = words.split_first_chunk()?;
         let (std, checks) = match checks {
             [] => (None, Checks::default()),
@@ -304,6 +360,8 @@ impl Note {
             },
             std,
             checks,
+            by,
+            checked: None,
         })
     }
 
@@ -312,6 +370,15 @@ impl Note {
         if self.std != std {
             (self.std, self.checks, self.last) = (std, Checks::default(), None);
             self.used = self.used.filter(|u| !u.by_unit);
+        }
+        self
+    }
+
+    /// The note for builds by the compiler `now`: how many rounds the unit took another, which a large
+    /// program would keep to, isn't its.
+    fn of_compiler(mut self, now: u64) -> Note {
+        if self.by.is_some_and(|by| by != now) {
+            (self.unit, self.whole, self.since, self.by) = (None, None, 0, None);
         }
         self
     }
@@ -332,8 +399,9 @@ impl Note {
             _ => String::new(),
         };
         format!(
-            "{unit} {whole} {} {first} {last} {used}{checks}\n",
-            self.since
+            "{unit} {whole} {} {first} {last} {used}{checks}{}\n",
+            self.since,
+            self.by.map_or(String::new(), |by| format!(" by={by}")),
         )
     }
 
@@ -354,13 +422,19 @@ impl Note {
     }
 
     /// Why a large program doesn't go by the unit for what is known of its whole checks, if so.
+    /// (Whether a `velt check` takes more rounds by the unit [`Checks`] tells, and a build that hasn't
+    /// tried it takes that for its own. An older velt noted no compiler with its rounds: they are another's.)
     fn not_for_large(&self) -> Option<String> {
-        match self.last {
-            None => Some("no whole build or check before".to_string()),
-            Some(r) if r > MOST_ROUNDS => Some(format!(
+        let own = self.unit.filter(|_| self.by.is_some());
+        match (self.last, own.or(self.checked)) {
+            (None, _) => Some("no whole build or check before".to_string()),
+            (Some(r), _) if r > MOST_ROUNDS => Some(format!(
                 "its last whole check took {r} rounds, more than {MOST_ROUNDS}"
             )),
-            Some(_) => None,
+            (Some(r), Some(unit)) if unit > r => Some(format!(
+                "its last check by the unit took {unit} rounds, more than the {r} of a whole one"
+            )),
+            (Some(_), _) => None,
         }
     }
 
@@ -368,12 +442,14 @@ impl Note {
     /// different numbers for one program, so a whole check takes back what one by the unit said only
     /// when it takes fewer than the first whole check after it did: the program is another then. One
     /// whose whole check takes a single round can't show that, so after [`TRY_AGAIN`] whole checks
-    /// the unit is asked once more.
-    fn after(&self, by_unit: bool, rounds: usize) -> Note {
+    /// the unit is asked once more. Not for a large program, of which `large` is the compiler at work: it keeps
+    /// to what the unit took this compiler, and to nothing an older velt left.
+    fn after(&self, by_unit: bool, rounds: usize, large: Option<u64>) -> Note {
         let since = self.since + 1;
-        let (unit, whole, since) = match (by_unit, self.unit, self.whole) {
+        let known = self.unit.filter(|_| large.is_none() || self.by.is_some());
+        let (unit, whole, since) = match (by_unit, known, self.whole) {
             (true, ..) => (Some(rounds), None, 0),
-            (false, Some(_), _) if since >= TRY_AGAIN => (None, None, 0),
+            (false, Some(_), _) if since >= TRY_AGAIN && large.is_none() => (None, None, 0),
             (false, Some(unit), None) => (Some(unit), Some(rounds), since),
             (false, Some(unit), Some(before)) if rounds >= before => {
                 (Some(unit), Some(before), since)
@@ -384,9 +460,17 @@ impl Note {
             unit,
             whole,
             since,
+            by: large.filter(|_| unit.is_some()),
+            checked: self.checked,
             ..Note::default()
         }
     }
+}
+
+/// The compiler at work, as a note has it.
+fn compiler() -> u64 {
+    let [a, b, c, d, e, f, g, h, ..] = crate::build_cache::compiler_identity().0;
+    u64::from_le_bytes([a, b, c, d, e, f, g, h])
 }
 
 /// What this process's checks have counted: rounds, and bodies of std's functions looked at.
@@ -495,6 +579,11 @@ impl Rounds {
         };
         (asked && !sess.generator_build).then(|| {
             let (note, text) = (note(), root_text(opts));
+            let large = is_large(sess, loaded);
+            let note = match large && !scope.check_only {
+                true => note.asking_checks(opts),
+                false => note,
+            };
             Rounds {
                 check_only: scope.check_only,
                 by_unit: scope.units,
@@ -508,7 +597,7 @@ impl Rounds {
                     bodies::uses_much(scope.check_only, loaded),
                     bodies::names_much(scope.check_only, &text),
                 ),
-                large: is_large(sess, loaded),
+                large,
             }
         })
     }
@@ -588,13 +677,15 @@ impl Rounds {
         let Some(path) = Note::path(cache, opts, self.check_only) else {
             return;
         };
+        let large = self.large.then(compiler);
         let mut note = match self.check_only {
-            false => self.note.after(self.by_unit, rounds),
+            false => self.note.after(self.by_unit, rounds, large),
             // The unit isn't asked, so the check tells nothing of the two ways.
             true if self.little => self.note.clone(),
             true => Note {
                 std: self.note.std,
-                checks: self.note.checks.after(self.by_unit, rounds),
+                checks: self.note.checks.after(self.by_unit, rounds, self.large),
+                by: large,
                 ..Note::default()
             },
         };
@@ -609,7 +700,7 @@ impl Rounds {
             None => self.little,
         };
         // The load the next one wants.
-        let next = !little && (self.by_unit || !self.large || note.not_for_large().is_none());
+        let next = !little && (!self.large || note.not_for_large().is_none());
         note.first = (next != self.guessed).then_some(next);
         if note == self.note {
             return;

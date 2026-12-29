@@ -174,7 +174,7 @@ mod numrep;
 mod parallel;
 mod range_versions;
 mod return_slots;
-mod scc;
+use velt_vir::scc;
 mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
@@ -197,7 +197,7 @@ pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
-pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use numrep::{dev::DevParams, Unnarrowed, Why as UnnarrowedWhy};
 pub use timings::PassTimings;
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`OptLevel::None`]):

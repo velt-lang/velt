@@ -335,7 +335,7 @@ impl<'e> CursorLoop<'e> {
             each.insert(0, self.stmt(ast::StmtKind::Expr(stored)));
         }
         let mut lp = self.stmt(ast::StmtKind::While {
-            cond,
+            cond: Box::new(cond),
             body: self.block(each),
         });
         if let Some(l) = p.label {
@@ -382,7 +382,7 @@ impl<'e> CursorLoop<'e> {
     }
 
     fn var(&self, kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr) -> ast::Stmt {
-        self.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -390,7 +390,7 @@ impl<'e> CursorLoop<'e> {
             span: self.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     fn expr(&self, kind: ast::ExprKind) -> ast::Expr {

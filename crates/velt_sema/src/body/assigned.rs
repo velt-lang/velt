@@ -244,10 +244,10 @@ impl<'a> Walk<'a, '_> {
             E::Arrow { params, body, .. } => {
                 let mut names = vec![];
                 for p in params {
-                    param_names(&p.name, p.pattern.as_ref(), &mut names);
+                    param_names(&p.name, p.pattern.as_deref(), &mut names);
                 }
                 let mut defaults: Vec<&'a ast::Expr> =
-                    params.iter().filter_map(|p| p.default.as_ref()).collect();
+                    params.iter().filter_map(|p| p.default.as_deref()).collect();
                 for p in params.iter().filter_map(|p| p.pattern.as_ref()) {
                     pattern_defaults(p, &mut defaults);
                 }
@@ -274,10 +274,10 @@ impl<'a> Walk<'a, '_> {
         let params = &f.sig.params;
         let mut names = vec![];
         for p in params {
-            param_names(&p.name, p.pattern.as_ref(), &mut names);
+            param_names(&p.name, p.pattern.as_deref(), &mut names);
         }
         let mut defaults: Vec<&'a ast::Expr> =
-            params.iter().filter_map(|p| p.default.as_ref()).collect();
+            params.iter().filter_map(|p| p.default.as_deref()).collect();
         for p in params.iter().filter_map(|p| p.pattern.as_ref()) {
             pattern_defaults(p, &mut defaults);
         }

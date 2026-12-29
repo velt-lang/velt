@@ -373,7 +373,7 @@ fn int_lit(value: u128, span: Span) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Lit(ast::Lit::Int {
-            value,
+            value: velt_common::U128::new(value),
             suffix: None,
         }),
         span,
@@ -401,7 +401,7 @@ fn as_number(e: &ast::Expr) -> ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Cast {
             expr: Box::new(e.clone()),
-            ty: ast::TypeExpr {
+            ty: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![ast::Ident {
                         name: "number".to_string(),
@@ -410,7 +410,7 @@ fn as_number(e: &ast::Expr) -> ast::Expr {
                     args: vec![],
                 },
                 span: e.span,
-            },
+            }),
         },
         span: e.span,
     }
@@ -517,7 +517,7 @@ fn index_only(f: &ast::Expr) -> Option<ast::Expr> {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
             type_params: type_params.clone(),
-            params: vec![index.clone()],
+            params: vec![index.clone()].into(),
             ret: ret.clone(),
             throws: throws.clone(),
             body: body.clone(),
