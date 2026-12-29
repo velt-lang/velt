@@ -348,6 +348,19 @@ pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
     copy
 }
 
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
+}
+
 /// What a lowering for `velt dev` ([`lower_kept`]) leaves to the optimizer.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum DevOpt {
@@ -446,7 +459,13 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
     let changed = delta.apply(&mut program);
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_debug_delta(&mut program, &mut kept, &changed, &mut passes)?;
+    velt_opt::optimize_debug_delta(
+        &mut program,
+        &mut kept,
+        &changed,
+        &mut passes,
+        &mut sess.dev_params,
+    )?;
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
     sess.debug_kept = Some(kept);
@@ -461,7 +480,11 @@ pub(super) fn optimize_kept(
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    sess.debug_kept = Some(velt_opt::optimize_debug_kept(program, &mut passes));
+    sess.debug_kept = Some(velt_opt::optimize_debug_kept(
+        program,
+        &mut passes,
+        &mut sess.dev_params,
+    ));
     let verify_start = Instant::now();
     let verified = velt_vir::verify(program);
     let mut steps = passes.entries().to_vec();
