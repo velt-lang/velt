@@ -61,8 +61,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let (given, build) = at_its_place(&args.build);
-    let opts = match build_options(&build) {
+    let opts = match at_its_place(&args.build).and_then(|build| build_options(&build)) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -81,7 +80,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         let all = graph.packages().iter().map(|p| p.root.clone());
         velt_common::shown::uses(all.filter(|root| *root != own).collect(), own);
     }
-    pass_program_args(given.as_deref().unwrap_or(&opts.input), args);
+    pass_program_args(args.build.input.as_deref().unwrap_or(&opts.input), args);
     let mut sess = Session::new();
     sess.show_details = args.build.timings;
     sess.verbose = args.build.verbose;
@@ -181,18 +180,24 @@ fn left(code: u8) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// Where `input` is, for a process that may go to another directory: what the system opens for it here. (A `..`
+/// after a link leads elsewhere than its text says, and on Windows `C:main.velt` is no path from this directory
+/// alone, so it is the system's to say.)
+pub(super) fn place(input: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let place = std::path::absolute(input);
+    place.map_err(|e| format!("cannot tell where `{}` is: {e}", input.display()))
+}
+
 /// `build` with an input that is found from any directory: the program may change this process's, and each save
-/// is built here. And the input as it was given, by which it is still named.
-fn at_its_place(
-    build: &crate::cli::BuildArgs,
-) -> (Option<std::path::PathBuf>, crate::cli::BuildArgs) {
+/// is built here. It is still named as it was given.
+fn at_its_place(build: &crate::cli::BuildArgs) -> Result<crate::cli::BuildArgs, String> {
     let mut build = build.clone();
-    let given = build.input.clone();
-    if let (Some(input), Ok(cwd)) = (&mut build.input, std::env::current_dir()) {
+    if let Some(input) = &mut build.input {
+        let cwd = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
         velt_common::shown::as_given(input, &cwd);
-        *input = vpm::relpath::absolute(input);
+        *input = place(input)?;
     }
-    (given, build)
+    Ok(build)
 }
 
 /// The program's arguments (`argv()`: the source file, then what follows it on the command

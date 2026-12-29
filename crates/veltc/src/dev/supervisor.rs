@@ -712,7 +712,8 @@ fn watched_input(args: &DevArgs) -> Option<PathBuf> {
     let input = args.build.input.as_deref()?;
     Some(match args.mode {
         DevMode::Exe => input.to_path_buf(),
-        DevMode::Jit | DevMode::Host => vpm::relpath::absolute(input),
+        // (Where that can't be told the host says so.)
+        DevMode::Jit | DevMode::Host => super::host::place(input).unwrap_or(input.to_path_buf()),
     })
 }
 

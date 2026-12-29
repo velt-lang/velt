@@ -6,11 +6,9 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-/// A directory, and what stands for it in a name.
-struct From {
-    dir: PathBuf,
-    given: PathBuf,
-}
+/// Directories, and what stands for each in a name: the one the input was given in, and the one its leading `..`
+/// lead to, by which a file beside it may be known without them.
+struct From([(PathBuf, PathBuf); 2]);
 
 static FROM: OnceLock<From> = OnceLock::new();
 
@@ -64,12 +62,10 @@ fn is_of_a_package(path: &Path, others: &[PathBuf], own: &Path) -> bool {
 }
 
 fn named<'a>(from: Option<&'a From>, path: &'a Path) -> Shown<'a> {
-    let rest = from.and_then(|from| Some((from, path.strip_prefix(&from.dir).ok()?)));
-    match rest {
-        Some((from, rest)) => Shown {
-            given: &from.given,
-            rest,
-        },
+    let dirs = from.iter().flat_map(|from| &from.0);
+    let mut rest = dirs.filter_map(|(dir, given)| Some((given, path.strip_prefix(dir).ok()?)));
+    match rest.next() {
+        Some((given, rest)) => Shown { given, rest },
         None => Shown {
             given: Path::new(""),
             rest: path,
@@ -87,10 +83,9 @@ impl From {
             .filter(|c| !matches!(c, Component::CurDir))
             .take_while(up)
             .count();
-        Some(From {
-            dir: cwd.ancestors().nth(ups)?.to_path_buf(),
-            given: std::iter::repeat_n("..", ups).collect(),
-        })
+        let up = cwd.ancestors().nth(ups)?.to_path_buf();
+        let given = std::iter::repeat_n("..", ups).collect();
+        Some(From([(cwd.to_path_buf(), PathBuf::new()), (up, given)]))
     }
 }
 
@@ -130,6 +125,8 @@ mod tests {
             name("../../m.velt", &up(2).join("b/a.velt")),
             "../../b/a.velt"
         );
+        assert_eq!(name("a/../m.velt", &cwd.join("a/../m.velt")), "a/../m.velt");
+        assert_eq!(name("../m.velt", &cwd.join("../m.velt")), "../m.velt");
         // Where it isn't below that directory, and of a program given by an absolute path.
         let other = up(1).join("lib/a.velt");
         let absolute = other.display().to_string().replace('\\', "/");
