@@ -516,9 +516,10 @@ describe("readWorkspaceFile", () => {
 
   it("reads every field", () => {
     const ws = readWorkspaceFile(
-      `export const workspace: Workspace = { members: ["packages/*", "!packages/old", "."], velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" } } };`,
+      `export const workspace: Workspace = { members: ["packages/*", "!packages/old", "."], version: "0.7.0", velt: "0.2", registry: "https://r.example.com", dependencies: { json: "1.2", util: { path: "vendor/util" } } };`,
     );
     expect(ws.members).toEqual(["packages/*", "!packages/old", "."]);
+    expect(ws.version).toBe("0.7.0");
     expect(ws.toolchain).toBe("0.2");
     expect(ws.registry).toBe("https://r.example.com");
     expect(ws.dependencies.get("json")?.simple).toBe("1.2");
@@ -553,6 +554,10 @@ describe("readWorkspaceFile", () => {
       "unknown key `memebers` in the manifest",
     );
     expect(workspace(`{ members: ["a"], velt: "x y" }`)).toContain("not a version requirement");
+    expect(workspace(`{ members: ["a"], version: "0.7" }`)).toContain("is not a semver version");
+    expect(workspace(`{ members: ["a"], version: "workspace" }`)).toContain(
+      "version `workspace` is not a semver version",
+    );
     expect(workspace(`{ members: ["a"], registry: "x" }`)).not.toBe("accepted");
     expect(workspace(`{ members: ["a"], dependencies: { json: "workspace" } }`)).toBe(
       "`json: \"workspace\"` is for members; here, write the requirement itself",

@@ -2,11 +2,12 @@
 // (`crates/velt_toolchain/src/cli.rs`): it reads packages itself, and leaves the network to the package
 // manager. stdout is the answer, or with a failed exit the error's message; stderr is for the user.
 
-import { ArgReader } from "../args/arg_reader";
+import { ArgReader, none } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { currentPackage } from "../package/current";
 import { locatedMistake } from "../package/refused_manifest";
 import { withMoved } from "../package/release_tags";
+import { inheritedLocal } from "./local_option";
 import { stdDirectory, toolchainInfo } from "../toolchain/compiler";
 import { searchJson } from "registry-core";
 import {
@@ -15,6 +16,7 @@ import {
   Installed,
   InstallOptions,
   Locations,
+  localView,
   ManifestRefused,
   readIndex,
   search,
@@ -52,6 +54,11 @@ async function answer(what: string, args: string[]): Promise<void> throws UsageE
       break;
     case "search":
       console.log(searchJson(await search(Locations.fromEnv(), only(what, args), EDITOR_LIMITS)));
+      break;
+    case "local":
+      none(what, args);
+      const view = localView(currentPackage(), inheritedLocal());
+      console.log(JSON.stringify(view));
       break;
     case "zig":
       const version = only(what, args);
@@ -96,7 +103,14 @@ async function recordInstall(args: string[]): Promise<void> throws UsageError | 
   const loc = Locations.fromEnv();
   const { version: toolchain, releaseTag } = toolchainInfo();
   const std = stdDirectory();
-  const how: InstallOptions = { locked, update: false, target, toolchain, std };
+  const how: InstallOptions = {
+    locked,
+    update: false,
+    target,
+    toolchain,
+    std,
+    local: inheritedLocal(),
+  };
   let installed: Installed;
   try {
     installed = await install(root, loc, how);

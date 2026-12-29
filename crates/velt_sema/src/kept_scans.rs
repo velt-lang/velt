@@ -114,7 +114,7 @@ where
     let new: Vec<&(usize, &SourceModule, K)> = (work.iter().zip(&out))
         .filter_map(|(w, o)| o.is_none().then_some(w))
         .collect();
-    let answers = crate::par::map(&new, weight(&new), |w| Arc::new(f(w)));
+    let answers = crate::par::scan(&new, weight(&new), |w| Arc::new(f(w)));
     KEPT.with(|k| {
         let mut k = k.borrow_mut();
         let Some(scans) = k.as_mut() else { return };

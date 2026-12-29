@@ -7,7 +7,7 @@ import { decodeAllowNative } from "./allow_native";
 import { decodeDependencies } from "./dependencies";
 import { decodeLint } from "./lint_config";
 import { hasSources } from "./native_config";
-import { Manifest } from "./manifest";
+import { INHERITED_VERSION, Manifest } from "./manifest";
 import { Problems } from "./problems";
 import { decodeRegistries } from "./registries";
 import { ManifestError } from "./manifest_error";
@@ -36,8 +36,8 @@ import { checkName, splitScoped } from "../names";
 class Decoder {
   p: Problems = new Problems();
 
-  /** The manifest of `value`, `pkg`'s data. */
-  manifest(value: Data): Manifest {
+  /** The manifest of `value`, `pkg`'s data; `part`: of some of its fields, which need others. */
+  manifest(value: Data, part: bool = false): Manifest {
     const m = new Manifest();
     if (!this.p.object(value, "the manifest")) {
       return m;
@@ -58,7 +58,8 @@ class Decoder {
         version = true;
         const s = this.p.string(v, "version");
         if (s != null) {
-          this.p.check(checkVersion(s));
+          // The reader of a package's directory puts the workspace's number in its place.
+          this.p.check(s == INHERITED_VERSION ? null : checkVersion(s));
           m.version = s;
         }
       } else if (key == "velt") {
@@ -82,11 +83,7 @@ class Decoder {
           m.entry = s;
         }
       } else if (key == "private") {
-        if (v.kind == DataKind.Bool) {
-          m.isPrivate = v.bool;
-        } else {
-          this.p.problems.push(`\`private\` must be a boolean, not ${v.describe()}`);
-        }
+        m.isPrivate = this.flag(v, "private") ?? false;
       } else if (key == "registry") {
         const s = this.p.string(v, "registry");
         if (s != null) {
@@ -97,6 +94,8 @@ class Decoder {
         m.registries = decodeRegistries(this.p, v);
       } else if (key == "dependencies") {
         m.dependencies = decodeDependencies(this.p, v);
+      } else if (key == "devDependencies") {
+        m.devDependencies = decodeDependencies(this.p, v, key);
       } else if (key == "paths") {
         m.paths = this.paths(v);
       } else if (key == "imports") {
@@ -127,6 +126,9 @@ class Decoder {
         this.p.unknown(key);
       }
     }
+    if (part) {
+      return m;
+    }
     if (!name) {
       this.p.problems.push("the manifest is missing `name`");
     }
@@ -139,6 +141,7 @@ class Decoder {
         "a package with a scoped name (`@scope/name`) cannot have `native` code yet",
       );
     }
+    this.checkDev(m);
     const unknown = m.workers?.checked.find((n): bool => !m.dependencies.has(n));
     if (unknown != undefined) {
       this.p.problems.push(
@@ -146,6 +149,19 @@ class Decoder {
       );
     }
     return m;
+  }
+
+  /** `devDependencies` has no name of `dependencies`, and not the package's own. */
+  private checkDev(m: Manifest): void {
+    for (const name of m.devDependencies.keys()) {
+      if (m.dependencies.has(name)) {
+        this.p.problems.push(
+          `\`${name}\` is in \`dependencies\` and in \`devDependencies\`: a dependency the package itself imports is in \`dependencies\` alone`,
+        );
+      } else if (name == m.name) {
+        this.p.problems.push(`\`${name}\` is this package: it can't depend on itself`);
+      }
+    }
   }
 
   private keywords(v: Data): string[] {
@@ -262,16 +278,42 @@ class Decoder {
     }
     m.build = true;
     for (let i = 0; i < v.keys.length; i++) {
-      if (v.keys[i] != "cpu") {
-        this.p.unknown(v.keys[i]);
-        continue;
-      }
-      const s = this.p.string(v.items[i], "cpu");
-      if (s != null) {
-        this.p.check(checkCpu(s));
-        m.cpu = s;
+      const key = v.keys[i];
+      if (key == "cpu") {
+        const s = this.p.string(v.items[i], "cpu");
+        if (s != null) {
+          this.p.check(checkCpu(s));
+          m.cpu = s;
+        }
+      } else if (key == "wasm") {
+        this.wasm(v.items[i], m);
+      } else {
+        this.p.unknown(key);
       }
     }
+  }
+
+  private wasm(v: Data, m: Manifest): void {
+    if (!this.p.object(v, "`build.wasm`")) {
+      return;
+    }
+    m.wasm = true;
+    for (let i = 0; i < v.keys.length; i++) {
+      if (v.keys[i] == "threads") {
+        m.wasmThreads = this.flag(v.items[i], "build.wasm.threads");
+      } else {
+        this.p.unknown(v.keys[i]);
+      }
+    }
+  }
+
+  /** The boolean `v` of key `key`, or null with a problem noted. */
+  private flag(v: Data, key: string): bool | null {
+    if (v.kind == DataKind.Bool) {
+      return v.bool;
+    }
+    this.p.problems.push(`\`${key}\` must be a boolean, not ${v.describe()}`);
+    return null;
   }
 }
 
@@ -280,8 +322,20 @@ class Decoder {
  * when vpm would refuse it.
  */
 export function readManifest(src: string): Manifest {
+  return decodeManifest(parseManifest(src));
+}
+
+/** What is wrong with `fields`, some of a manifest's, each looked at alone. */
+export function checkPart(fields: Data): string[] {
   const decoder = new Decoder();
-  const m = decoder.manifest(parseManifest(src));
+  decoder.manifest(fields, true);
+  return decoder.p.problems;
+}
+
+/** The manifest with the data `data`; throws `ManifestError` as `readManifest`. */
+export function decodeManifest(data: Data): Manifest {
+  const decoder = new Decoder();
+  const m = decoder.manifest(data);
   if (decoder.p.problems.length > 0) {
     throw new ManifestError(decoder.p.problems.join("\n"));
   }

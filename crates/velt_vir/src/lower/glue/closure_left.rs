@@ -76,8 +76,9 @@ struct Changed {
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The descriptor of closure `def`, if a transfer watches it: it changes something, by itself or
     /// (an async one) perhaps through a closure it captured. `ring`: for a copy of one that may lead
-    /// back to itself, of which only the variables' cells are asked about: the object it captured and
-    /// the environment hold each other, so they always look held.
+    /// back to itself, of which only the variables' cells are reported: the object it captured and
+    /// the environment hold each other, so they always look held. The environment is asked about all the
+    /// same (std's `V_WITNESS`): where nothing else holds the two, they don't hold the cells either.
     pub(super) fn watched(
         &mut self,
         def: DefId,
@@ -338,6 +339,8 @@ impl Cx<'_> {
         self.statics.push(StaticData {
             bytes: key.0.clone(),
             align: 8,
+            // Read by whoever is given it, and no type's table, though it names their glue.
+            address_free: true,
             relocs,
             ..Default::default()
         });

@@ -304,6 +304,18 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let outer = self.picked_member;
+        let h = self.object_lit_in(props, exp, span);
+        self.picked_member = outer;
+        h
+    }
+
+    fn object_lit_in(
+        &mut self,
+        props: &[ast::ObjectProp],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         self.instance_spreads(props);
         // A literal with getters where a union with a view is expected: the view (union_view.rs).
         if let Some(h) = self.union_view_literal(props, exp, span) {
@@ -327,6 +339,7 @@ impl FnCx<'_, '_> {
             Some(own) => Ok(Some(own)),
             None => self.union_literal_member(props, exp),
         };
+        self.picked_member |= !matches!(member, Ok(None));
         let exp = match member {
             Ok(Some(d)) if self.cx.dynamic(d).is_some() => {
                 let h = self.object_lit(props, None, span);
@@ -396,7 +409,10 @@ impl FnCx<'_, '_> {
             if super::spread::has_spread(props) {
                 return self.spread_object(props, Some((d, slots)), None, span);
             }
-            return self.fill_struct(d, slots, &hints, props, None, span);
+            let before = self.cx.diags.len();
+            let h = self.fill_struct(d, slots, &hints, props, None, span);
+            self.settle_literal(d, props, span, before);
+            return h;
         }
         if self.reserved_keys(props) {
             return self.error_expr(span);
@@ -437,6 +453,12 @@ impl FnCx<'_, '_> {
         // type after erasure, and its literals' orders must not decide this one's (#1593).
         self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.cx.object_impls.views.made.push(ty);
+            for ((_, value), h) in ps.iter().zip(&hs) {
+                value.iter().for_each(|v| self.note_made(v, h.ty));
+            }
+        }
         let kind = H::AdtLit {
             def,
             type_args,

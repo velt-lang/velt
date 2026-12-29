@@ -23,6 +23,15 @@ impl TyMemo {
         self.0[at] = answer;
     }
 
+    /// Every answer of `other`, over those here.
+    pub(super) fn insert_all(&mut self, other: TyMemo) {
+        for (i, answer) in other.0.into_iter().enumerate() {
+            if answer != NONE {
+                self.insert(TyId(i as u32), answer);
+            }
+        }
+    }
+
     /// [`insert`](Self::insert) unless `t` has an answer.
     pub(super) fn insert_new(&mut self, t: TyId, answer: TyId) {
         if self.get(t).is_none() {

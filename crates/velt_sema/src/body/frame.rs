@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// Its `const`s whose type is the one written for their value (`body::written_values`),
+    /// with where that is.
+    pub written_consts: rustc_hash::FxHashMap<LocalId, Vec<velt_common::Span>>,
     /// The `let`s declared without a value (`let x;`): read before an assignment they are
     /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
     pub unset_lets: rustc_hash::FxHashSet<LocalId>,
@@ -504,6 +507,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            written_consts: Default::default(),
             unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],

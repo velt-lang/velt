@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, read_into, written, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 17] = [
+const PROGRAMS: [(&str, &str); 19] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -144,6 +144,13 @@ console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
     (
         "json_second",
         "console.log(JSON.stringify([\"a\"]), JSON.stringify([[1, 2], [3]]));\n",
+    ),
+    // `replace` gives a method a closure literal, and calls the version of the method made for it,
+    // by a name with the closure's number: the program's first number here, and a later one there.
+    ("replace", "console.log(\"a&b\".replace(/&/g, \"+\"));\n"),
+    (
+        "replace_later",
+        "function same(a: unknown, b: unknown): boolean { return a === b; }\ntype Base = { href?: string };\nconst b: Base = { href: \"x\" + 1 };\nfunction text(o: Record<string, string | undefined>): string { return Object.entries(o).join().replace(/x/g, \"+\"); }\nconsole.log(text(b as Record<string, string | undefined>), same(b, b));\n",
     ),
 ];
 

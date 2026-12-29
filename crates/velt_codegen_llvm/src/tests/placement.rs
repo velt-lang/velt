@@ -11,6 +11,7 @@ struct Spec {
     name: String,
     stmts: usize,
     calls: Vec<usize>,
+    number: bool,
 }
 
 fn spec(name: &str, stmts: usize, calls: &[usize]) -> Spec {
@@ -18,10 +19,18 @@ fn spec(name: &str, stmts: usize, calls: &[usize]) -> Spec {
         name: name.into(),
         stmts,
         calls: calls.to_vec(),
+        number: false,
     }
 }
 
-/// A program of unit-returning functions; the first is the exported `velt_main`.
+fn numeric(stmts: usize, calls: &[usize]) -> Spec {
+    Spec {
+        number: true,
+        ..spec("helper", stmts, calls)
+    }
+}
+
+/// A program whose first function is the exported `velt_main`.
 fn program(specs: &[Spec]) -> Program {
     let mut pb = ProgramBuilder::new();
     let ids: Vec<FuncId> = specs.iter().map(|_| pb.reserve()).collect();
@@ -29,7 +38,7 @@ fn program(specs: &[Spec]) -> Program {
         let mut fb = if i == 0 {
             FuncBuilder::export("velt_main", &[], Unit)
         } else {
-            FuncBuilder::internal(&s.name, &[], Unit)
+            FuncBuilder::internal(&s.name, &[], if s.number { I64 } else { Unit })
         };
         let mut b = fb.block();
         let x = fb.local(I64);
@@ -37,12 +46,90 @@ fn program(specs: &[Spec]) -> Program {
             fb.assign(b, x, Rvalue::Use(int(k as i128, I64)));
         }
         for &c in &s.calls {
-            b = fb.call(b, Callee::Func(ids[c]), vec![], None);
+            b = fb.call(
+                b,
+                Callee::Func(ids[c]),
+                vec![],
+                specs[c].number.then_some(x),
+            );
         }
-        fb.ret(b, Operand::Const(Const::Unit, Unit));
+        fb.ret(
+            b,
+            if s.number {
+                copy_local(x)
+            } else {
+                Operand::Const(Const::Unit, Unit)
+            },
+        );
         pb.set(ids[i], fb.finish());
     }
     pb.finish()
+}
+
+#[test]
+fn repeated_direct_calls_share_one_import_from_another_unit() {
+    let make = |sites: usize, weight: usize, caller: usize| {
+        program(&[
+            spec("main", caller, &vec![1; sites]),
+            numeric(weight - 1, &[]),
+        ])
+    };
+    let plan = |p: &Program| crate::units::plan_placed(p, &[0, 1]);
+    for sites in 1..=3 {
+        assert!(plan(&make(sites, 41, 0)).units[0].imports.is_empty());
+    }
+    for sites in [4, 8] {
+        let mut p = make(sites, 64, 0);
+        let split = plan(&p);
+        assert_eq!(split.units[0].imports, [1]);
+        let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+        let ir =
+            crate::module::emit_unit(&p, &target, true, &split.units[0], &split.shared).unwrap();
+        let body = "define available_externally hidden i64 @\"helper\"(";
+        assert_eq!(ir.matches(body).count(), 1);
+        p.funcs[1].inline = Inline::Never;
+        assert!(plan(&p).units[0].imports.is_empty());
+        assert!(plan(&make(sites, 65, 0)).units[0].imports.is_empty());
+        assert!(plan(&make(sites, 64, 5000)).units[0].imports.is_empty());
+    }
+}
+
+#[test]
+fn sites_from_different_callers_do_not_add_up() {
+    let p = program(&[
+        spec("main", 0, &[1, 2, 2]),
+        spec("other", 0, &[2, 2]),
+        numeric(58, &[]),
+    ]);
+    let split = crate::units::plan_placed(&p, &[0, 0, 1]);
+    assert!(split.units[0].imports.is_empty());
+}
+
+#[test]
+fn repeated_imports_leave_out_object_copies_and_calls_that_return() {
+    let make = |stops: bool| {
+        let mut p = program(&[
+            spec("main", 0, &[2; 4]),
+            spec("report", 0, &[]),
+            numeric(43, &[1, 1]),
+        ]);
+        if stops {
+            p.funcs[2].blocks.last_mut().unwrap().term = Terminator::Unreachable;
+        }
+        p
+    };
+    let plan = |p: &Program| crate::units::plan_placed(p, &[0, 1, 1]);
+    assert_eq!(plan(&make(true)).units[0].imports, [2]);
+    assert!(plan(&make(false)).units[0].imports.is_empty());
+    let mut cycle = make(true);
+    if let Terminator::Call { next, .. } = &mut cycle.funcs[2].blocks[1].term {
+        *next = BlockId(0);
+    }
+    assert!(plan(&cycle).units[0].imports.is_empty());
+    let copies = program(&[spec("main", 0, &[1; 4]), spec("copy", 43, &[])]);
+    assert!(crate::units::plan_placed(&copies, &[0, 1]).units[0]
+        .imports
+        .is_empty());
 }
 
 /// The unit defining each function.

@@ -20,7 +20,7 @@ import {
   packArchive,
 } from "../archive";
 import { ArchiveError } from "../archive_error";
-import { Manifest } from "../manifest/manifest";
+import { INHERITED_VERSION, Manifest } from "../manifest/manifest";
 import { readManifest } from "../manifest/decode";
 import { ManifestError } from "../manifest/manifest_error";
 import { librariesOf } from "../native/native_libraries";
@@ -95,6 +95,17 @@ function manifestOf(entries: ArchiveEntry[]): Manifest {
   throw new Refusal(400, `the archive has no ${MANIFEST_FILE}`);
 }
 
+// Refuses a version that only the workspace of the package knows.
+function checkOwnVersion(m: Manifest): void {
+  if (m.version == INHERITED_VERSION) {
+    // `velt publish` writes the version there.
+    throw new Refusal(
+      400,
+      `cannot publish \`${m.name}\`: its \`version\` is \`"${INHERITED_VERSION}"\`, which only its workspace knows; it needs a version`,
+    );
+  }
+}
+
 // The dependencies as the index records them (name → requirement): registry packages only.
 function requirements(m: Manifest): Map<string, string> {
   const out: Map<string, string> = new Map();
@@ -106,11 +117,10 @@ function requirements(m: Manifest): Map<string, string> {
       );
     }
     if (spec.simple == "workspace") {
-      // Publishing members, with `"workspace"` replaced by versions, is planned
-      // (docs/internals/design/workspaces.md "Not yet implemented").
+      // `velt publish` writes the version there.
       throw new Refusal(
         400,
-        `cannot publish \`${m.name}\`: dependency \`${dep}\` is \`"workspace"\`; publishing members of a workspace is not supported yet`,
+        `cannot publish \`${m.name}\`: dependency \`${dep}\` is \`"workspace"\`, which only its workspace knows; it needs a version`,
       );
     }
     const req = spec.simple ?? spec.version;
@@ -204,6 +214,7 @@ function checkedUpload(
 ): [ArchiveEntry[], string, Manifest] {
   const [entries, sum] = checkedEntries(body, req.headers.get("x-velt-checksum"), limits);
   const m = manifestOf(entries);
+  checkOwnVersion(m);
   if (m.name != name || Version.parse(m.version).toString() != version) {
     throw new Refusal(400, `the archive is \`${m.name}\` ${m.version}, not \`${name}\` ${version}`);
   }

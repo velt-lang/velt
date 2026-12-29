@@ -160,3 +160,28 @@ fn includes_are_part_of_a_remembered_check_s_key() {
     assert_ne!(one, key(&["native/other".to_string()]));
     assert_eq!(one, key(&["native/inc".to_string()]));
 }
+
+/// Without a record, a git package's declarations are checked here, a crate's written header only where
+/// its libraries may be built; a registry package's never are (its error: `record.rs`, `constants.rs`).
+#[test]
+fn only_a_git_package_without_a_record_is_checked_here() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut graph = PackageGraph::default();
+    let package = graph.add("bind", tmp.path(), BTreeMap::new());
+    assert!(checked_here(package), "one's own");
+    package.fetched = true;
+    assert!(!checked_here(package), "a registry's");
+    package.checkout = true;
+    assert!(checked_here(package), "a git repository's");
+    let library = vpm::manifest::CLibraryConfig {
+        crate_dir: Some("native/own".into()),
+        ..Default::default()
+    };
+    package.c_libraries.insert("own".into(), library);
+    assert!(!checked_here(package), "its crate runs nothing unasked");
+    let built = vpm::graph::CBundle::FromSource(tmp.path().join("bundle"));
+    package.c_bundle = Some(built);
+    assert!(checked_here(package), "its crate is built here");
+    std::fs::write(tmp.path().join(vpm::c_headers::FILE), "{}").unwrap();
+    assert!(!checked_here(package), "it has a record");
+}

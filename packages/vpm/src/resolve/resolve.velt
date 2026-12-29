@@ -17,14 +17,48 @@ import { Locations } from "../registry/locations";
 import { Unreachable } from "../registry/unreachable";
 import { asVpmError, VpmError } from "../vpm_error";
 import { Candidate } from "./candidate";
+import { LocalOverrides } from "../local/local_overrides";
 import { Provider } from "./provider";
-import { conflict, describeWant, overriddenVersion, Selected, twoSources } from "./report";
+import {
+  conflict,
+  describeWant,
+  overriddenVersion,
+  Selected,
+  twoCommits,
+  twoSources,
+} from "./report";
 import { Override, Resolution, ResolvedPackage, Source, Yanked } from "./resolution";
 import { StdModules } from "./std_modules";
-import { acceptsVersion, Asked, Named, sameSource, wantsOf } from "./want";
+import { acceptsVersion, Asked, devWantsOf, Named, sameSource, wantsOf } from "./want";
 
 /** What is selected so far, and what is still to be looked at. */
 type State = { selected: Map<string, Selected>; pending: Asked[] };
+
+/**
+ * What the last package of `chain` asks for in its lists: `dependencies`, and `dev`, which messages tell
+ * apart. `root` as in `Asked`.
+ */
+function askedBy(
+  dependencies: Named[],
+  dev: Named[],
+  chain: string[],
+  by: string,
+  root: bool,
+): Asked[] {
+  const last = (chain.length as i64) - 1;
+  const devChain = [...chain.slice(0, last), `${chain[last as usize]} (devDependencies)`];
+  const ask = (d: Named, chain: string[]): Asked => ({
+    name: d.name,
+    want: d.want,
+    chain,
+    by,
+    root,
+  });
+  return [
+    ...dependencies.map((d: Named): Asked => ask(d, chain)),
+    ...dev.map((d: Named): Asked => ask(d, devChain)),
+  ];
+}
 
 /** `state` with `candidate` selected for `asked`, and its dependencies to look at. */
 function select(
@@ -35,15 +69,8 @@ function select(
 ): State throws VpmError {
   const chain = [...asked.chain, `${asked.name} ${candidate.version.toString()}`];
   const dependencies = std.without(candidate.dependencies, asked.name);
-  const asks = dependencies.map(
-    (d: Named): Asked => ({
-      name: d.name,
-      want: d.want,
-      chain,
-      by: asked.name,
-      root: candidate.root,
-    }),
-  );
+  const devDependencies = std.without(candidate.devDependencies, asked.name);
+  const asks = askedBy(dependencies, devDependencies, chain, asked.name, candidate.root);
   const selected = new Map(state.selected);
   selected.set(asked.name, {
     pkg: {
@@ -51,18 +78,23 @@ function select(
       version: candidate.version,
       source: candidate.source,
       dependencies: dependencies.map((d: Named): string => d.name),
+      devDependencies: devDependencies.map((d: Named): string => d.name),
     },
     by: [asked],
   });
   return { selected, pending: [...state.pending, ...asks] };
 }
 
-/** `sel`, which is selected for `asked` too; the error when it can't be. */
-function alsoFor(sel: Selected, asked: Asked): Selected throws VpmError {
+/** `sel`, one of `selected`, which is selected for `asked` too; the error when it can't be. */
+function alsoFor(
+  selected: Map<string, Selected>,
+  sel: Selected,
+  asked: Asked,
+): Selected throws VpmError {
   if (!sameSource(sel.pkg.source, asked.want)) {
     const rootChose = sel.by.some((r: Asked): bool => r.root);
     if (!rootChose || asked.root) {
-      throw twoSources(asked, sel);
+      throw twoCommits(asked, sel, selected) ?? twoSources(asked, sel);
     }
     if (!acceptsVersion(asked.want, sel.pkg)) {
       throw overriddenVersion(asked, sel);
@@ -84,10 +116,11 @@ async function solve(
     // The root's own first, so each of its entries is selected before another package's requirement
     // of the same name.
     const root = pending.findIndex((r: Asked): bool => r.root);
-    const [asked] = pending.splice(root < 0 ? 0 : root, 1);
+    const [next] = pending.splice(root < 0 ? 0 : root, 1);
+    const asked = provider.led(next);
     const sel = selected.get(asked.name);
     if (sel != null) {
-      selected.set(asked.name, alsoFor(sel, asked));
+      selected.set(asked.name, alsoFor(selected, sel, asked));
       continue;
     }
     const candidates = await provider.candidates(asked);
@@ -166,7 +199,18 @@ async function resolution(asked: Asked[], provider: Provider): Promise<Resolutio
   const inStd = [...provider.std.dropped];
   inStd.sort(compareUtf8);
   const unused = inStd.filter((name: string): bool => provider.std.unused.has(name));
-  return { rootDependencies, packages, yanked, warnings, overrides, inStd, unused };
+  const workspaceFiles = provider.members.files;
+  return {
+    rootDependencies,
+    packages,
+    yanked,
+    warnings,
+    overrides,
+    inStd,
+    unused,
+    workspaceFiles,
+    notes: provider.checkouts.notes,
+  };
 }
 
 /** Where `source` is, for messages. */
@@ -217,6 +261,7 @@ export async function resolve(
   prefer: Lockfile | null,
   target: string | null,
   std: string | null = null,
+  local: LocalOverrides = new LocalOverrides([], null, []),
 ): Promise<Resolution> throws VpmError {
   const chain = [`${manifest.name} ${manifest.version}`];
   const provider = new Provider(
@@ -226,12 +271,19 @@ export async function resolve(
     new Map(),
     target,
     new StdModules(std, [manifest.name]),
+    local,
   );
-  const asked = provider.std
-    .without(wantsOf(manifest, rootDir, true), manifest.name)
-    .map(
-      (d: Named): Asked => ({ name: d.name, want: d.want, chain, by: manifest.name, root: true }),
-    );
+  const without = (all: Named[]): Named[] throws VpmError => provider.std.without(
+    all,
+    manifest.name,
+  );
+  const asked = askedBy(
+    without(wantsOf(manifest, rootDir, true)),
+    without(devWantsOf(manifest, rootDir)),
+    chain,
+    manifest.name,
+    true,
+  );
   const found = await resolution(asked, provider);
   refuseRootName(rootDir, manifest.name, found);
   return found;
@@ -249,6 +301,7 @@ export async function resolveMembers(
   prefer: Lockfile | null,
   target: string | null,
   std: string | null = null,
+  local: LocalOverrides = new LocalOverrides([], null, []),
 ): Promise<Resolution> throws VpmError {
   const asked: Asked[] = [];
   for (const [dir, manifest] of members) {
@@ -261,6 +314,14 @@ export async function resolveMembers(
     });
   }
   const own = asked.map((a: Asked): string => a.name);
-  const provider = new Provider(loc, rootDir, prefer, members, target, new StdModules(std, own));
+  const provider = new Provider(
+    loc,
+    rootDir,
+    prefer,
+    members,
+    target,
+    new StdModules(std, own),
+    local,
+  );
   return await resolution(asked, provider);
 }

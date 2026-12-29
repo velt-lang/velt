@@ -10,6 +10,9 @@ import { NativeConfig } from "./native_config";
 import { Variant } from "./variant";
 import { WorkersConfig } from "./workers";
 
+/** What a workspace's member has for its `version` when it is the workspace's. */
+export const INHERITED_VERSION: string = "workspace";
+
 /** A JSON string, as `serde_json` writes one. */
 function quote(s: string): string {
   let out = "\"";
@@ -118,6 +121,38 @@ function allowNativeJson(a: AllowNative): string {
   return url != null ? `{"name":${quote(a.name)},"url":${quote(url)}}` : quote(a.name);
 }
 
+function dependenciesJson(dependencies: Map<string, Dependency>): string {
+  const deps: string[] = [];
+  for (const [name, d] of dependencies) {
+    if (d.simple != null) {
+      deps.push(`${quote(name)}:${quote(d.simple)}`);
+      continue;
+    }
+    const fields: string[] = [];
+    const pairs: [string, string | null][] = [
+      ["version", d.version],
+      ["path", d.path],
+      ["git", d.git],
+      ["branch", d.branch],
+      ["tag", d.tag],
+      ["rev", d.rev],
+      ["url", d.url],
+      ["sha256", d.sha256],
+    ];
+    for (const [k, v] of pairs) {
+      if (v != null) {
+        fields.push(`${quote(k)}:${quote(v)}`);
+      }
+    }
+    const strip = d.strip;
+    if (strip != null) {
+      fields.push(`"strip":${strip}`);
+    }
+    deps.push(`${quote(name)}:{${fields.join(",")}}`);
+  }
+  return `{${deps.join(",")}}`;
+}
+
 /** A package's manifest. */
 export class Manifest {
   name: string = "";
@@ -132,6 +167,8 @@ export class Manifest {
   /** The registry of every package under a root, by root. */
   registries: Map<string, string> = new Map();
   dependencies: Map<string, Dependency> = new Map();
+  /** What only the package's own tests, benches and tools import; nobody who depends on it gets them. */
+  devDependencies: Map<string, Dependency> = new Map();
   paths: Map<string, string> = new Map();
   imports: Map<string, Variant[]> = new Map();
   hostModules: Map<string, string> = new Map();
@@ -146,9 +183,12 @@ export class Manifest {
   nativeThreads: Map<string, i32> = new Map();
   tsCompat: string[] = [];
   lint: LintConfig | null = null;
-  /** `build` was given; `cpu` is its one field. */
+  /** `build` was given; its fields are `cpu` and `wasm`. */
   build: bool = false;
   cpu: string | null = null;
+  /** `build.wasm` was given, and its `threads`. */
+  wasm: bool = false;
+  wasmThreads: bool | null = null;
   workers: WorkersConfig | null = null;
 
   /** The JSON of `velt manifest --json`. */
@@ -173,35 +213,10 @@ export class Manifest {
     if (this.registries.size > 0) {
       out.push(`"registries":${stringMap(this.registries)}`);
     }
-    const deps: string[] = [];
-    for (const [name, d] of this.dependencies) {
-      if (d.simple != null) {
-        deps.push(`${quote(name)}:${quote(d.simple)}`);
-        continue;
-      }
-      const fields: string[] = [];
-      const pairs: [string, string | null][] = [
-        ["version", d.version],
-        ["path", d.path],
-        ["git", d.git],
-        ["branch", d.branch],
-        ["tag", d.tag],
-        ["rev", d.rev],
-        ["url", d.url],
-        ["sha256", d.sha256],
-      ];
-      for (const [k, v] of pairs) {
-        if (v != null) {
-          fields.push(`${quote(k)}:${quote(v)}`);
-        }
-      }
-      const strip = d.strip;
-      if (strip != null) {
-        fields.push(`"strip":${strip}`);
-      }
-      deps.push(`${quote(name)}:{${fields.join(",")}}`);
+    out.push(`"dependencies":${dependenciesJson(this.dependencies)}`);
+    if (this.devDependencies.size > 0) {
+      out.push(`"devDependencies":${dependenciesJson(this.devDependencies)}`);
     }
-    out.push(`"dependencies":{${deps.join(",")}}`);
     out.push(`"paths":${stringMap(this.paths)}`);
     if (this.imports.size > 0) {
       const imports: string[] = [];
@@ -257,7 +272,15 @@ export class Manifest {
     }
     if (this.build) {
       const cpu = this.cpu;
-      out.push(cpu != null ? `"build":{"cpu":${quote(cpu)}}` : `"build":{}`);
+      const fields: string[] = [];
+      if (cpu != null) {
+        fields.push(`"cpu":${quote(cpu)}`);
+      }
+      if (this.wasm) {
+        const threads = this.wasmThreads;
+        fields.push(threads != null ? `"wasm":{"threads":${threads}}` : `"wasm":{}`);
+      }
+      out.push(`"build":{${fields.join(",")}}`);
     }
     const workers = this.workers;
     if (workers != null) {

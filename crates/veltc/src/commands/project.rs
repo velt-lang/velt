@@ -15,6 +15,8 @@ pub struct Project {
     pub manifest: Manifest,
     /// Installed dependency graph (root package first).
     pub graph: PackageGraph,
+    /// The `package.local.velt` files that changed it.
+    pub local_files: Vec<PathBuf>,
 }
 
 impl Project {
@@ -37,10 +39,15 @@ impl Project {
     /// Installs the package enclosing `start` before a build that opens it again: what every open warns of
     /// is left to that one.
     pub fn settle(start: &Path, locked: bool, target: &str) -> Result<(), String> {
+        Project::settled(start, locked, target).map(drop)
+    }
+
+    /// The package enclosing `start`, installed first if it has to be, with nothing said.
+    pub fn settled(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
         let target = Some(target);
         match vpm::manifest::find_package_root(start) {
-            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(drop),
-            None => Ok(()),
+            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(Some),
+            None => Ok(None),
         }
     }
 
@@ -90,8 +97,12 @@ impl Project {
             None => vpm::record::Opened {
                 graph: vpm::local::graph(&root, opts.target)?,
                 warnings: vec![],
+                local: Default::default(),
             },
         };
+        if let Some(line) = opened.local.line.as_ref().filter(|_| warns) {
+            crate::style::line(format_args!("note: {line}"));
+        }
         for warning in &opened.warnings {
             crate::style::warning(warning);
         }
@@ -106,8 +117,9 @@ impl Project {
         }
         Ok(Project {
             root,
-            manifest,
+            manifest: opened.local.manifest.unwrap_or(manifest),
             graph: opened.graph,
+            local_files: opened.local.files,
         })
     }
 
@@ -210,6 +222,7 @@ fn velt_files(dir: &Path) -> Vec<String> {
 /// probably meant (the same name with `.velt`, a similarly named file, or the package inside a
 /// directory).
 pub fn check_input_file(file: &Path) -> Result<(), String> {
+    use velt_common::shown::shown;
     if file.is_file() {
         return Ok(());
     }
@@ -217,17 +230,17 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
         let hint = if file.join(vpm::manifest::MANIFEST_FILE).is_file() {
             format!(
                 "it is a package: run `velt build`/`velt run` without a file inside `{}`",
-                file.display()
+                shown(file)
             )
         } else {
             "name a `.velt`, `.ts` or `.tsx` file".to_string()
         };
-        return Err(format!("`{}` is a directory ({hint})", file.display()));
+        return Err(format!("`{}` is a directory ({hint})", shown(file)));
     }
-    let mut msg = format!("`{}` does not exist", file.display());
+    let mut msg = format!("`{}` does not exist", shown(file));
     let with_ext = file.with_extension("velt");
     if file.extension().is_none() && with_ext.is_file() {
-        msg.push_str(&format!("; did you mean `{}`?", with_ext.display()));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&with_ext)));
         return Err(msg);
     }
     let dir = file
@@ -241,10 +254,7 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
     let files = velt_files(dir);
     let candidates: Vec<&str> = files.iter().map(String::as_str).collect();
     if let Some(similar) = crate::cli::suggest::closest(&name, &candidates) {
-        msg.push_str(&format!(
-            "; did you mean `{}`?",
-            dir.join(similar).display()
-        ));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&dir.join(similar))));
     }
     Err(msg)
 }

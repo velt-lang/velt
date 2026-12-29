@@ -77,6 +77,47 @@ fn closures_that_differ_in_a_literal_and_change_places_build_cold() {
     }
 }
 
+/// The views of an app with closures that come and go: what the check of an edited body leaves of one that is gone
+/// is nobody's function, and says nothing of the rest of the program.
+#[test]
+fn a_views_handler_that_comes_or_goes_reloads_warm() {
+    let app = "import { component, Card } from \"kit\";
+type Model = (() => boolean) | { value: boolean };
+function Press(props: { onPress: () => void; children?: string }) { props.onPress(); return <span>{props.children ?? \"\"}</span>; }
+function Switch(props: { model: Model; children?: string }) { return <span>{props.children ?? \"\"}</span>; }
+function Side(props: { page: number; onOpen: (n: number) => void; children?: ReturnType<typeof Card> }) { props.onOpen(props.page); return <div>{props.children ?? null}</div>; }
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  return () => {
+    return <div><Side page={3} onOpen={(n) => { count.value = n; }}><Switch model={() => count.value > 2}>Dark</Switch></Side><p>{count.value} clicks</p></div>;
+  };
+});
+export const Links = component(({ signal, name }) => {
+  const seen = signal(5);
+  return () => <span class={name}>Links: {seen.value}</span>;
+});
+class Knot { n = 1; }
+type Kid = boolean | string | i64 | f64 | Knot | null | undefined;
+function told(f: any): boolean { const g = f as () => Kid | Kid[] | (Kid | Kid[])[]; return g() === null; }
+export function last(xs: number[]): number { return told(() => \"1\") ? 0 : xs[2]; }
+";
+    let mut d = super::bodies::gallery(app);
+    let with = app.replacen(
+        "<p>{count",
+        "<Press onPress={() => { count.value += 1; }}>Turn</Press><p>{count",
+        1,
+    );
+    let first = app.replacen(
+        "<div><Side",
+        "<div><Press onPress={() => { count.value += 1; }}>Turn</Press><Side",
+        1,
+    );
+    for text in [with.as_str(), first.as_str(), app] {
+        let out = d.reload(&[("buttons.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}: {text}");
+    }
+}
+
 /// A function literal that takes one more capture or parameter, given to a function of another file whose
 /// caller keeps a part of what the literal gets: a reload goes warm with the cold program or refuses.
 #[test]
@@ -118,14 +159,14 @@ function main() { console.log(run(1)); }
 }
 
 /// The `<toString>` of a class whose own takes a parameter is made by the passes after the bodies' check,
-/// so its number is another's once a closure is added. Lowered code that calls it is not kept.
+/// so its number is another's once a closure is added, which lowered code calls it by: it has it back.
 #[test]
-fn a_closure_that_takes_the_number_of_a_lowered_function_lowers_whole() {
+fn a_function_whose_number_a_closure_takes_has_it_back() {
     let main = "class P { toString(radix?: number): string { return `p${radix ?? 0}`; } }
 function text(p: P): string { const l: P[] = [p]; return `${l}` + l.join(); }
 function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(text(new P()), run([1])); }
@@ -137,11 +178,7 @@ function main() { console.log(text(new P()), run([1])); }
     );
     let out = d.reload(&[("main.velt", &added)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let whole = d.whole.clone().unwrap_or_default();
-    assert!(
-        whole.contains("a function made after the bodies"),
-        "{whole}"
-    );
+    assert_eq!(d.whole, None);
 }
 
 /// Two classes of one name, in two functions or two files, of which the second alone is lowered: the
@@ -157,7 +194,7 @@ fn classes_of_one_name_are_told_apart_when_their_numbers_move() {
     let second = "const l: P[] = [new P()]; return `${l}` + l.join();";
     let rest = "function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(first(), second(), run([1])); }
@@ -181,10 +218,6 @@ function main() { console.log(first(), second(), run([1])); }
         );
         let out = d.reload(&[("main.velt", &added)]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
-        let whole = d.whole.clone().unwrap_or_default();
-        assert!(
-            whole.contains("a function made after the bodies"),
-            "{whole}"
-        );
+        assert_eq!(d.whole, None);
     }
 }

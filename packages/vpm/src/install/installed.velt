@@ -1,6 +1,8 @@
 // vpm: what an install is asked for, and what it gives: the packages of a build and their directories.
 
 import { Manifest } from "registry-core";
+import { LocalInForce } from "../local/in_force";
+import { LocalChoice } from "../local/local_layer";
 import { Lockfile } from "../lock/lockfile";
 
 /** How an install treats the lockfile, and what it is for. */
@@ -18,9 +20,14 @@ export type InstallOptions = {
    * when it is left out.
    */
   std?: string;
+  /**
+   * Which `package.local.velt` files count, those that are found when it is left out; with `locked` and
+   * `update`, which are about what is committed, none.
+   */
+  local?: LocalChoice;
 };
 
-/** The package others are dependencies of. */
+/** The package others are dependencies of; its `dependencies` are also those of its tests and tools. */
 export type RootPackage = { manifest: Manifest; dir: string; dependencies: string[] };
 
 /** One package of a build. Its settings are in its manifest. */
@@ -32,6 +39,8 @@ export type GraphPackage = {
   dependencies: Map<string, string>;
   /** npm package → its directory, for those its git dependencies provide. */
   npm: Map<string, string>;
+  /** Those of `npm` that only its dev dependencies provide. */
+  devNpm: string[];
   /** Whether it comes from a registry or a repository, not from this machine. */
   fetched: bool;
   /** Whether it is a commit's checkout: the whole tree is there, its C headers too. */
@@ -69,6 +78,17 @@ export type Installed = {
   pin: string | null;
   /** The directories of the workspace's members; none outside a workspace. */
   members: string[];
-  /** The manifests on this machine that the result depends on, as absolute paths. */
+  /**
+   * The manifests on this machine that the result depends on, and the files of other workspaces, as
+   * absolute paths.
+   */
   manifests: string[];
+  /** What local files changed, or null. */
+  local: LocalInForce | null;
+  /** The line that says so, or that `--locked` left one out. */
+  localLine: string | null;
+  /** Where a local file is looked for: one that appears makes the result out of date. */
+  localPlaces: string[];
+  /** Whether there is a local file, used or not: without one every choice of them gives this result. */
+  localFound: bool;
 };

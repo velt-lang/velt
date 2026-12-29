@@ -196,17 +196,46 @@ fn a_refused_program_is_the_program_without_views() {
     }
 }
 
-/// The functions called by the glue converting an `any` to the type `R` of the other conversions,
-/// in a program that makes a view elsewhere, are those without views; the glue of the view's own
+/// Conversions to the type `R` of values an array, a record, a call through `any` and a promise hold,
+/// beside a view, which the program only reads.
+const ONLY_READ: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper }
+interface R { x?: number; q: number }
+async function main(): Promise<void> {
+  const o = { h: { isServer: true, ctx: { url: \"/\" } }, pz: 1 };
+  const u: unknown = o;
+  const c = u as P;
+  c.h.isServer = false;
+  console.log(o.h.isServer);
+  const l: unknown = [{ x: 1, q: 2 }];
+  console.log((l as R[])[0].x);
+  const byKey: unknown = { a: { x: 1, q: 2 } };
+  console.log((byKey as Record<string, R>)[\"a\"].x);
+  const f: any = (a: R) => console.log(a.x);
+  f({ x: 1, q: 2 });
+  const p: any = Promise.resolve({ x: 1, q: 2 });
+  const a: R = await p;
+  console.log(a.x);
+}
+main();
+";
+
+/// The functions called by the glue converting an `any` to the type `R` of a program that makes a view
+/// elsewhere and only reads its `R`s are those without views; the glue of the view's own
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
 /// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
 /// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
-/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them. And std's code for
+/// views may throw at a read of a member, so each such read has a way out for that.
+///
+/// Where the program writes to an `R` that came out of an array or a record, each is the object there
+/// (#7852): the same glue makes views (`object_view_sites`, whose writes were lost in a copy before).
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
     let ordered = |f: &str| {
         f.contains("arrayViewSync")
             || f.starts_with("_Gdrop_12string_5b_5d")
+            || f.starts_with("_Guncaught_")
             || f.ends_with("strEquals")
     };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
@@ -225,8 +254,8 @@ fn other_conversions_are_those_of_a_program_without_views() {
             .collect()
     };
     let (with, without) = (
-        vir_of("object_view_sites", true),
-        vir_of("object_view_sites", false),
+        vir_of_source("only read", ONLY_READ, true),
+        vir_of_source("only read", ONLY_READ, false),
     );
     assert!(with.contains("proxyView") && !without.contains("proxyView"));
     let other = |head: &str| head.contains("x_3f") && !head.contains("isServer");
@@ -239,6 +268,12 @@ fn other_conversions_are_those_of_a_program_without_views() {
     );
     let viewed = |head: &str| head.contains("isServer");
     assert_ne!(glue(&with, viewed), glue(&without, viewed));
+    let written = |views: bool| glue(&vir_of("object_view_sites", views), other);
+    assert_ne!(
+        written(true),
+        written(false),
+        "a copy of an `R` that is written to"
+    );
 }
 
 /// Plain objects written as text beside a view (#4795): only a view goes through `any`, after a
@@ -531,6 +566,137 @@ fn a_view_alone_compiles_no_trap() {
     let vir = vir_of_source("proxied", &proxied, true);
     for t in traps {
         assert!(vir.contains(t), "{t} not in a program that makes a proxy");
+    }
+}
+
+/// What the programs of [`DELETED_THEN_SEEN`] begin with.
+const DELETES: &str = "interface Q {
+  h: { on: boolean; at?: { url: string } };
+  x?: number;
+}
+type O = { h: { on: boolean; at: { url: string } }; x: number };
+const made = (): O => ({ h: { on: true, at: { url: \"/\" } }, x: 1 });
+class Inner { on = true; }
+class Other { on = true; off(): void { this.on = false; } }
+interface Whole { h: Inner; x?: number }
+interface Part { h: { on: boolean }; x?: number }
+const kept: O[] = [];
+function keep(o: O): void {
+  kept.push(o);
+}
+function shown(o: O): string {
+  return JSON.stringify(o);
+}
+";
+
+/// A field that an object always has, deleted through a cast, or an inner object written to, and then a
+/// look at the object: its name, what JavaScript says, and the code.
+const DELETED_THEN_SEEN: &[(&str, &str, &str)] = &[
+    (
+        "another name",
+        "undefined true",
+        "const o = made(); const other = o; const c = o as unknown as Q; delete c.x; return `${other.x} ${o.h.on}`;",
+    ),
+    (
+        "the same name",
+        "undefined true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${o.x} ${o.h.on}`;",
+    ),
+    (
+        "given before",
+        "undefined true",
+        "const o = made(); keep(o); const c = o as unknown as Q; delete c.x; return `${kept[0]!.x} ${o.h.on}`;",
+    ),
+    (
+        "a closure",
+        "undefined true",
+        "const o = made(); const read = () => `${o.x} ${o.h.on}`; const c = o as unknown as Q; delete c.x; return read();",
+    ),
+    (
+        "as text",
+        "{\"h\":{\"on\":true,\"at\":{\"url\":\"/\"}}} /",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${JSON.stringify(o)} ${o.h.at.url}`;",
+    ),
+    (
+        "as text, elsewhere",
+        "{\"h\":{\"on\":true,\"at\":{\"url\":\"/\"}}} /",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${shown(o)} ${o.h.at.url}`;",
+    ),
+    (
+        "its keys",
+        "h true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${Object.keys(o).join()} ${o.h.on}`;",
+    ),
+    (
+        "a parameter",
+        "undefined true",
+        "const o = made(); const off = (p: unknown) => { const c = p as Q; delete c.x; }; off(o); return `${o.x} ${o.h.on}`;",
+    ),
+    (
+        "an inner object",
+        "false false",
+        "const o = made(); const c = o as unknown as Q; c.h.on = false; return `${o.h.on} ${c.h.on}`;",
+    ),
+    (
+        "an inner object by another name",
+        "false true",
+        "const o = made(); const h = o.h; const c = o as unknown as Q; c.h.on = false; return `${h.on} ${o.h.at.url === \"/\"}`;",
+    ),
+    (
+        "an inner object replaced",
+        "false false",
+        "const o = made(); const c = o as unknown as Q; c.h = { on: false }; return `${o.h.on} ${c.h.on}`;",
+    ),
+    (
+        "only the cast",
+        "undefined true",
+        "const o = made(); const c = o as unknown as Q; delete c.x; return `${c.x} ${o.h.on}`;",
+    ),
+    (
+        "an instance within, beside another class",
+        "false false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Whole; \
+         const other = new Other(); other.off(); c.h.on = false; delete c.x; \
+         return `${o.h.on} ${c.h.on} ${other.on}`;",
+    ),
+    (
+        "an instance within, written to by its own name",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; delete c.x; \
+         o.h.on = false; return `${c.h.on} ${o.h.on}`;",
+    ),
+    (
+        "an instance within, seen as an object",
+        "false false",
+        "const o = { h: new Inner(), x: 1 }; const c = o as unknown as Part; c.h.on = false; \
+         delete c.x; return `${o.h.on} ${c.h.on}`;",
+    ),
+];
+
+/// Such a cast is a copy only where no later look tells: else it is the object, which either says what
+/// JavaScript says or ends the program, as it can't lose the field. Never another answer.
+#[test]
+fn a_look_after_a_delete_through_a_cast_says_what_javascript_says_or_stops() {
+    let run = |body: &str| {
+        let dir = test_dir::TestDir::new();
+        let src = format!("{DELETES}function run(): string {{ {body} }}\nconsole.log(run());\n");
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["run", "main.velt"]).current_dir(dir.path());
+        let out = cmd.output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim().replace("\r\n", "\n");
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    for (name, right, body) in DELETED_THEN_SEEN {
+        let (ran, out, err) = run(body);
+        let stopped = !ran && out.is_empty() && err.contains("TypeError: ");
+        assert!(stopped || ran && out == *right, "{name}: {out:?} {err}");
+        // Nothing else has these.
+        let must = matches!(
+            *name,
+            "only the cast" | "an inner object" | "an instance within, beside another class"
+        );
+        assert!(!must || ran, "{name} stopped: {err}");
     }
 }
 

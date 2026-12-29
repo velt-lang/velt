@@ -29,6 +29,13 @@ impl<T: Eq + Hash> Notes<T> {
     }
 }
 
+impl<T: Eq + Hash> Notes<T> {
+    /// Forgets the facts that `keep` doesn't hold of: a reload's program no longer has what they name.
+    pub(super) fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+        self.0.retain(keep);
+    }
+}
+
 impl<T: Eq + Hash + Say> Notes<T> {
     pub(super) fn insert(&mut self, t: T) -> bool {
         told_field(self, || t.say());
@@ -126,6 +133,15 @@ impl<K: Eq + Hash + Say, V: Say> Table<K, V> {
     pub(super) fn insert(&mut self, k: K, v: V) {
         told_field(self, || (&k, &v).say());
         self.0.insert(k, v);
+    }
+}
+
+impl<K: Eq + Hash, V: PartialEq> Table<K, V> {
+    /// Are the facts those of `other`, but for the keys `new`?
+    pub(super) fn same_but(&self, other: &Self, new: impl Fn(&K) -> bool) -> bool {
+        let old = |t: &Self| t.0.keys().filter(|k| !new(k)).count();
+        let mut mine = self.0.iter().filter(|(k, _)| !new(k));
+        old(self) == old(other) && mine.all(|(k, v)| other.0.get(k) == Some(v))
     }
 }
 

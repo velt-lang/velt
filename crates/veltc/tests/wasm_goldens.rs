@@ -23,6 +23,7 @@ mod browser_lists;
 mod executor_object;
 mod golden_marks;
 mod no_window;
+mod threads_module;
 mod wasm_fs;
 mod wasm_tools;
 mod work_dir;
@@ -42,6 +43,9 @@ mod panic_line;
 /// Standard output under WASI: std's writer.
 #[path = "wasm_goldens/stdout.rs"]
 mod stdout;
+/// Programs of several threads in a browser.
+#[path = "wasm_goldens/threads_in_a_browser.rs"]
+mod threads_in_a_browser;
 /// The std goldens run on wasm32-wasip1.
 #[path = "wasm_goldens/wasi_std.rs"]
 mod wasi_std;
@@ -812,6 +816,8 @@ fn async_host_functions_under_node() {
             ("uncaught", host(), None, read("uncaught.out")),
             ("sync_main", host(), None, read("sync_main.out")),
             ("stuck", host(), None, read("stuck.out")),
+            ("spin", host(), None, read("spin.out")),
+            ("still", host(), Some("still"), read("still.out")),
             ("many", Some(dir.join("many.mjs")), None, read("many.out")),
             ("order", None, None, order.clone()),
             ("spawn_yield", None, None, read("spawn_yield.out")),

@@ -2,6 +2,7 @@
 //! registry deps) its root directory and the directories of its direct dependencies. The module
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
+mod dev;
 mod stored;
 
 use std::collections::BTreeMap;
@@ -15,8 +16,13 @@ pub struct GraphPackage {
     pub name: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
-    /// Dependency name → that dependency's package root.
+    /// Dependency name → that dependency's package root. Of the root package also its
+    /// `devDependencies`, which nobody else's build has.
     pub dependencies: BTreeMap<String, PathBuf>,
+    /// The names in the package's `devDependencies`, and the npm packages only they provide.
+    pub dev_dependencies: std::collections::BTreeSet<String>,
+    /// The package's `entry`, relative to its root.
+    pub entry: String,
     /// The package's `paths` import aliases (`crate::paths`).
     pub paths: BTreeMap<String, String>,
     /// The package's conditional imports (`crate::imports`).
@@ -88,6 +94,8 @@ pub struct PackageGraph {
     allow_native: Option<(PathBuf, Vec<String>)>,
     /// The fetched trees (git, url) of the graph's packages, for [`PackageGraph::verify_fetched`].
     fetched: Vec<crate::tree_stamp::Fetched>,
+    /// Which `package.local.velt` files were asked for, where there are any ("" else).
+    local_choice: String,
 }
 
 /// Canonical form of `p`; for a path that does not exist (yet), its deepest existing ancestor is
@@ -136,6 +144,16 @@ impl PackageGraph {
         self.fetched = fetched;
     }
 
+    pub(crate) fn set_local_choice(&mut self, choice: &str) {
+        self.local_choice = choice.to_string();
+    }
+
+    /// Which `package.local.velt` files the graph was made with, where there are any: the same files on
+    /// disk make another graph with another choice.
+    pub fn local_choice(&self) -> &str {
+        &self.local_choice
+    }
+
     /// `Err` unless every fetched tree of the graph still has its locked checksum, each file's
     /// metadata compared: what a build runs once it is no longer a no-op, before it compiles
     /// (`crate::tree_stamp`). A no-op build needs none of it.
@@ -158,6 +176,8 @@ impl PackageGraph {
             name: name.to_string(),
             root: root.to_path_buf(),
             dependencies,
+            dev_dependencies: Default::default(),
+            entry: crate::manifest::DEFAULT_ENTRY.to_string(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -226,6 +246,13 @@ impl PackageGraph {
         } else {
             format!("./{rel}")
         })
+    }
+
+    /// Has the package in `root` take its JSX runtime from `source`, as if its `jsx.importSource` said so.
+    pub fn set_jsx_import_source(&mut self, root: &Path, source: &str) {
+        for package in self.packages.iter_mut().filter(|p| p.root == root) {
+            package.jsx_import_source = Some(source.to_string());
+        }
     }
 
     /// The build-time constants of the build: the root package's (the first added) `define`.
@@ -382,7 +409,7 @@ impl PackageGraph {
         self.enclosing_package(importer)
             .and_then(|p| p.dependencies.get(name))
             .cloned()
-            .ok_or_else(|| not_provided(name))
+            .ok_or_else(|| self.not_provided_to(importer, name))
     }
 }
 

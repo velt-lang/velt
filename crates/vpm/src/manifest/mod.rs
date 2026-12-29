@@ -59,6 +59,9 @@ pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
+/// File name of a file beside or above a manifest whose fields go before its own on this machine. The
+/// package manager reads and merges it (`packages/vpm/src/local/`).
+pub const LOCAL_FILE: &str = "package.local.velt";
 /// The manifest's former name: still found, to report how to migrate it ([`legacy`]).
 pub const LEGACY_MANIFEST_FILE: &str = "velt.toml";
 /// The manifest's name before sources moved to `.velt` (#2419): renaming it is all a package needs.
@@ -72,6 +75,9 @@ pub const SRC_DIR: &str = "src";
 /// The requirement of a dependency that a workspace provides: the member of that name, or the
 /// workspace's own requirement for it ([`crate::workspace`]).
 pub const WORKSPACE_REQUIREMENT: &str = "workspace";
+
+/// What a workspace's member has for its `version` when it is the workspace's.
+pub const INHERITED_VERSION: &str = "workspace";
 
 /// A parsed and validated manifest. The serde attributes describe the legacy `velt.toml` layout
 /// ([`legacy`]); `package.velt` is decoded by [`read`].
@@ -98,6 +104,10 @@ pub struct Manifest {
     /// `dependencies`, keyed by package name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, Dependency>,
+    /// `devDependencies`: what only the package's own tests, benches and tools import. Nobody who
+    /// depends on the package gets them. No name is in both lists.
+    #[serde(skip)]
+    pub dev_dependencies: BTreeMap<String, Dependency>,
     /// `paths`: import specifier pattern → module path relative to the package root
     /// (`"@app/*" = "src/*"`, see [`crate::paths`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -179,6 +189,27 @@ pub struct BuildConfig {
     /// `$VELT_CPU`, take precedence). Checked here for its spelling, by the build for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu: Option<String>,
+    /// `wasm`: how the program is built for WebAssembly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<WasmConfig>,
+}
+
+/// The `build.wasm` object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WasmConfig {
+    /// `threads: true`: several threads in a browser, as `velt build --threads` (`None`: not
+    /// written).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<bool>,
+}
+
+impl Manifest {
+    /// `build.wasm.threads`: the package's program runs on several threads in a browser.
+    pub fn wasm_threads(&self) -> bool {
+        let wasm = self.build.as_ref().and_then(|b| b.wasm.as_ref());
+        wasm.and_then(|w| w.threads).unwrap_or(false)
+    }
 }
 
 /// The `jsx` object (docs/internals/contracts/jsx.md "Choosing the provider").
@@ -212,7 +243,8 @@ pub struct Package {
     /// Package name: lowercase words of letters and digits joined by single `-` or `_`
     /// ([`is_valid_package_name`]).
     pub name: String,
-    /// Semver version (validated).
+    /// Semver version (validated). [`INHERITED_VERSION`] where the text alone was read: a reader of the
+    /// package's directory puts the workspace's in its place.
     pub version: String,
     /// One line about the package, for `velt search` and registry listings.
     #[serde(default)]
@@ -321,7 +353,12 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", path.display()))?;
-        let manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        let mut manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        if manifest.package.version == INHERITED_VERSION {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            manifest.package.version = crate::workspace::member_version(dir)
+                .map_err(|e| render(path, &src, &vec![read::at_version(FileId(0), &src, e)]))?;
+        }
         // `workers` names files of the package: each must be one (#5224).
         if manifest.workers.is_some() {
             let root = path.parent().unwrap_or(Path::new(""));
@@ -370,6 +407,11 @@ impl Manifest {
     /// The `tsCompat` folders of the package rooted at `root`, as paths under it.
     pub fn ts_compat_dirs(&self, root: &Path) -> Vec<PathBuf> {
         self.ts_compat.iter().map(|dir| root.join(dir)).collect()
+    }
+
+    /// Every dependency the package itself is built with: `dependencies`, then `devDependencies`.
+    pub fn own_dependencies(&self) -> impl Iterator<Item = (&String, &Dependency)> {
+        self.dependencies.iter().chain(&self.dev_dependencies)
     }
 
     /// The package version as a parsed semver version (validated on parse).
@@ -466,6 +508,14 @@ fn check_keyword(word: &str) -> Result<(), String> {
         Err(format!(
             "keyword `{word}` must be lowercase letters, digits and `-`, starting with a letter or digit (at most {MAX_KEYWORD} characters)"
         ))
+    }
+}
+
+/// The message names the value, not the field: callers prefix it.
+fn check_own_version(version: &str) -> Result<(), String> {
+    match version {
+        INHERITED_VERSION => Ok(()),
+        _ => check_version(version),
     }
 }
 

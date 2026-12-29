@@ -207,13 +207,13 @@ export class GitSpec {
     return `${this.url}${at}${dir == null ? "" : `, path ${dir}`}`;
   }
 
+  /** Whether `other` follows the same commit: one repository and one reference. */
+  follows(other: GitSpec): bool {
+    return this.url == other.url && this.kind == other.kind && this.ref == other.ref;
+  }
+
   /** Whether `other` names the same source. */
   equals(other: GitSpec): bool {
-    return (
-      this.url == other.url &&
-      this.kind == other.kind &&
-      this.ref == other.ref &&
-      this.subdir == other.subdir
-    );
+    return this.follows(other) && this.subdir == other.subdir;
   }
 }
