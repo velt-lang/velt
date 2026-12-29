@@ -113,10 +113,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
     // In a check by units, std's code the program has (`lazy_std::walks`): no other std
     // function is called, and one not here may replace anything.
     crate::body::lazy_std::prepare_walk(cx);
-    for i in 0..cx.defs.len() {
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
-            continue;
-        }
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         if !matches!(cx.defs[i], Some(Def::Fn(_))) {
             continue;
         }

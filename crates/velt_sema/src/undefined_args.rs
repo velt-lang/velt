@@ -76,11 +76,9 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     // By type: is it in `ty_uses`? No type is made while the bodies are read.
     let mut seen_tys = vec![false; cx.ty.table.len()];
-    for i in 0..cx.defs.len() {
+    let code = crate::body::lazy_std::walked(cx, cx.defs.len());
+    for &i in &code {
         let d = DefId(i as u32);
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
         let (own, body) = match cx.defs.get(i) {
             Some(Some(Def::Fn(f))) => fn_facts(cx, f, &mut uses, &mut ty_uses, &mut seen_tys),
             _ => match cx.adt(d) {
@@ -158,9 +156,9 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
             stack.extend(children(&k));
         }
     }
-    let apart: FxHashSet<DefId> = (0..cx.defs.len() as u32)
-        .map(DefId)
-        .filter(|&d| crate::body::lazy_std::walks(cx, d) && keeps_null_apart(cx, d))
+    let apart: FxHashSet<DefId> = (code.into_iter())
+        .map(|i| DefId(i as u32))
+        .filter(|&d| keeps_null_apart(cx, d))
         .collect();
     propagate(&mut masks, &edges, &apart);
     for (t, span) in ty_uses {

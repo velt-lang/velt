@@ -420,8 +420,8 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
     let tys = walk.ids.tys;
     // A finished unit's are not read (reading one of its definitions decodes it).
-    let keep = |d: DefId| d.0 >= unit_base;
-    crate::inst_sites::for_each_init_of(tys, &cx.info, true, &keep, &mut |_, d, e| {
+    let own: Vec<usize> = (unit_base as usize..cx.info.len()).collect();
+    crate::inst_sites::for_each_init_of(tys, &cx.info, true, &own, &mut |_, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         walk.expr(u, news, seen, e, 0);
     });

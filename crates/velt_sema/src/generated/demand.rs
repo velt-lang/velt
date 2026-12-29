@@ -422,11 +422,8 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
     let kept = kept_calls::Kept::of(cx, generated);
     // Those of the defaults of the program's fields.
     let mut own_fields = vec![];
-    for (i, done) in done.iter_mut().enumerate().take(cx.info.len()) {
-        let d = DefId(i as u32);
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
+    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        let (d, done) = (DefId(i as u32), &mut done[i]);
         let before = fields.len();
         match kept.field_calls(cx, d) {
             Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),

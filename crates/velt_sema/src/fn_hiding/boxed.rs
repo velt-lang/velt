@@ -36,8 +36,8 @@ pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
         crate::visit_ref::exprs(&f.body.block, &mut |e| note(d, std, e));
     }
     // The initializers of fields, static ones, and the module's variables and constants.
-    let walks = |d: DefId| lazy_std::walks(cx_now, d);
-    crate::inst_sites::for_each_init_of(&cx_now.ty, &cx_now.info, true, &walks, &mut |_, d, e| {
+    let code = lazy_std::walked(cx_now, cx_now.info.len());
+    crate::inst_sites::for_each_init_of(&cx_now.ty, &cx_now.info, true, &code, &mut |_, d, e| {
         note(d, cx_now.declared_in_std(d), e)
     });
     // The types first, then what they hold: a `T` holds the functions its instantiations are.

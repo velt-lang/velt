@@ -49,7 +49,10 @@ const LIMIT: &str = "this type is nested too deeply to tell whether a struct's f
 pub(crate) fn check_instantiations(cx: &mut Ctx) {
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
     let n = cx.ty.table.len() as u32;
-    for i in 0..n {
+    // A finished unit's types were looked at with it; a debug build looks again.
+    let of_unit = cx.units_walk.unit.types;
+    let from = if cfg!(debug_assertions) { 0 } else { of_unit };
+    for i in from..n {
         let t = TyId(i);
         let TyKind::Adt(d, args) = cx.ty.kind(t).clone() else {
             continue;
@@ -79,6 +82,11 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
             if !holds_tuple(cx, ty, 0) {
                 continue;
             }
+            debug_assert!(
+                i >= of_unit,
+                "ICE: a unit was finished with `{}`",
+                cx.display(t)
+            );
             reported.insert((d, field.clone()));
             let span = match field_span {
                 Span::DUMMY => def_span,

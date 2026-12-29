@@ -113,20 +113,17 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
     crate::body::lazy_std::prepare_walk(cx);
     let mut bodies: FxHashMap<DefId, Body> = FxHashMap::default();
     let mut direct: Vec<DefId> = vec![];
-    for i in 0..cx.defs.len() {
+    let code = crate::body::lazy_std::walked(cx, cx.info.len());
+    for &i in &code {
         let d = DefId(i as u32);
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
-        if let Some(Def::Fn(f)) = &cx.defs[i] {
+        if let Some(Some(Def::Fn(f))) = cx.defs.get(i) {
             let b = bodies.entry(d).or_default();
             crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
                 visit(&cx.ty, e, b, &mut direct)
             });
         }
     }
-    let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
-    crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, &walks, &mut |tys, d, e| {
+    crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, &code, &mut |tys, d, e| {
         visit(tys, e, bodies.entry(d).or_default(), &mut direct)
     });
     let mut roots: Vec<TyId> = vec![];

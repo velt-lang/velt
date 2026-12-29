@@ -108,18 +108,22 @@ fn collect_with(
     // In a check by units, std's code the program has (`lazy_std::walks`): the rest instantiates
     // nothing for the program, as std lazy std doesn't load.
     crate::body::lazy_std::prepare_walk(cx);
-    let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
     // Those asked for by name may be of std's code that only a package's code the program doesn't
     // reach calls (`generated::demand`).
-    let wanted = |d: DefId| only.map_or_else(|| walks(d), |u| u.contains(&d));
+    let mut wanted: Vec<usize> = match only {
+        Some(only) => only.iter().map(|d| d.0 as usize).collect(),
+        None => crate::body::lazy_std::walked(cx, cx.info.len()),
+    };
+    wanted.retain(|&i| i >= from);
+    wanted.sort_unstable();
     type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
     let mut converts = cx.type_level.converts.clone();
     converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
     let tys = &cx.ty;
-    // Asked before the definition is read: reading one of a unit's decodes it.
-    for i in (from..cx.defs.len()).filter(|&i| wanted(DefId(i as u32))) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+    // No other definition is read: reading one of a unit's decodes it.
+    for &i in &wanted {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(i) else {
             continue;
         };
         let mut u = Uses::default();
@@ -149,8 +153,7 @@ fn collect_with(
         out.push((DefId(i as u32), u, news));
     }
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
-    let keep = |d: DefId| d.0 as usize >= from && wanted(d);
-    for_each_init_of(&cx.ty, &cx.info, globals, &keep, &mut |tys, d, e| {
+    for_each_init_of(&cx.ty, &cx.info, globals, &wanted, &mut |tys, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         add_site(tys, u, news, seen, e, 0, types);
         if !converts.is_empty() {
@@ -159,8 +162,8 @@ fn collect_with(
     });
     // A module constant's initializer: lowering evaluates it where it is read
     // (`hir::GlobalDef::init`), in whichever function reads it, so it is a unit of its own.
-    for i in (from..cx.info.len()).filter(|&i| wanted(DefId(i as u32))) {
-        let DefInfo::Global(g) = &cx.info[i] else {
+    for &i in &wanted {
+        let Some(DefInfo::Global(g)) = cx.info.get(i) else {
             continue;
         };
         let Some(init) = g.init.as_ref() else {
@@ -386,21 +389,24 @@ pub(crate) fn for_each_init(
     globals: bool,
     f: &mut dyn FnMut(&Types, DefId, &Expr),
 ) {
-    for_each_init_of(tys, infos, globals, &|_| true, f);
+    let all: Vec<usize> = (0..infos.len()).collect();
+    for_each_init_of(tys, infos, globals, &all, f);
 }
 
-/// [`for_each_init`] of the definitions `keep` holds, asked before each is read (reading one of
-/// a unit's decodes it).
+/// [`for_each_init`] of the definitions `of`, in order; no other is read (reading one of a unit's
+/// decodes it).
 pub(crate) fn for_each_init_of(
     tys: &Types,
     infos: &crate::ctx::DefTable<DefInfo>,
     globals: bool,
-    keep: &dyn Fn(DefId) -> bool,
+    of: &[usize],
     f: &mut dyn FnMut(&Types, DefId, &Expr),
 ) {
-    for i in (0..infos.len()).filter(|&i| keep(DefId(i as u32))) {
+    for &i in of {
         let d = DefId(i as u32);
-        let info = &infos[i];
+        let Some(info) = infos.get(i) else {
+            continue;
+        };
         if !globals && matches!(info, DefInfo::Global(_)) {
             continue;
         }

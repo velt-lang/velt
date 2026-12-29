@@ -311,15 +311,17 @@ const STORE: To = To::Flag(STORED, None);
 pub(super) fn build(cx: &Ctx) -> Graph {
     let mut g = Graph::default();
     let dead = super::rest_branches::dead_closures(cx);
-    for i in 0..cx.defs.len() {
+    // In a check by units, std's code the program has: reading another definition decodes it.
+    let mut all = crate::body::lazy_std::walked(cx, cx.defs.len());
+    if !dead.is_empty() {
+        all.extend(dead.iter().map(|d| d.0 as usize));
+        all.sort_unstable();
+        all.dedup();
+    }
+    for i in all {
         let d = DefId(i as u32);
         if dead.contains(&d) {
             g.skipped.push(d);
-            continue;
-        }
-        // In a check by units, std's code the program has (`lazy_std::walks`), asked before
-        // the definition is read: reading decodes it.
-        if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
         let Some(Def::Fn(f)) = &cx.defs[i] else {

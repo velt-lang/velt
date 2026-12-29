@@ -325,22 +325,21 @@ pub(super) fn borrowed_locals(
     f: &FnDef,
     is: impl Fn(crate::hir::TyId) -> bool,
 ) -> FxHashSet<LocalId> {
-    let kinds = &cx.fn_info(d).local_kinds;
+    let is = |l: LocalId| is(f.body.locals[l.0 as usize].ty);
+    // Asked last: reading the record of a unit's function decodes it.
+    let param = |l: LocalId| cx.fn_info(d).local_kinds.get(l.0 as usize) == Some(&LocalKind::Param);
     let borrowed = |m: PassMode| matches!(m, PassMode::Borrow | PassMode::BorrowMut);
     let params = f
         .params
         .iter()
-        .filter(|p| kinds.get(p.local.0 as usize) == Some(&LocalKind::Param) && borrowed(p.mode))
+        .filter(|p| borrowed(p.mode) && is(p.local) && param(p.local))
         .map(|p| p.local);
     let caps = f
         .captures
         .iter()
-        .filter(|c| borrowed(c.mode))
+        .filter(|c| borrowed(c.mode) && is(c.inner))
         .map(|c| c.inner);
-    params
-        .chain(caps)
-        .filter(|l| is(f.body.locals[l.0 as usize].ty))
-        .collect()
+    params.chain(caps).collect()
 }
 
 /// May the callee of a call keep its arguments? A function value or interface method can

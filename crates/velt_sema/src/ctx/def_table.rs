@@ -201,6 +201,11 @@ impl<T> DefTable<T> {
         self.fill(i)
     }
 
+    /// Entry `i` where it is there without decoding it.
+    pub(crate) fn held(&self, i: usize) -> Option<&T> {
+        self.items.get(i).or_else(|| self.under(i))
+    }
+
     /// Entry `i` of the part all copies share.
     fn under(&self, i: usize) -> Option<&T> {
         let mut at = self.under.as_deref();

@@ -32,7 +32,7 @@ use crate::hir::{
     Capture, Def, DefId, LocalDef, LocalId, Pat, PatKind, Stmt, StmtKind, TyId, TyKind, UseMode,
 };
 use loops::LoopFlow;
-use per_fn::{check_fn, FnInput, Tables};
+use per_fn::{check_fn, FnInput, PerLocal, Tables};
 use state::{join, Flow, MoveKind, State};
 
 struct Moves<'a> {
@@ -157,29 +157,23 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let never = cx.ty.never;
     let t = &cx.ty;
     let plain = [t.unit, t.bool_, t.i32, t.i64, t.u64, t.usize, t.f64];
-    // A finished unit's are not read (reading one of its definitions decodes it).
-    let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
-        .map(|i| match cx.of_unit(DefId(i as u32)).then(|| &cx.defs[i]) {
-            Some(Some(Def::Fn(f))) => f.body.locals.iter().map(|l| l.ty).collect(),
-            _ => vec![],
-        })
-        .collect();
-    let copy: Vec<Vec<bool>> = local_tys
-        .iter()
-        .map(|tys| tys.iter().map(|&t| cx.is_copy(t)).collect())
-        .collect();
-    let promise: Vec<Vec<bool>> = local_tys
-        .iter()
-        .map(|tys| {
-            tys.iter()
-                .map(|&t| matches!(cx.ty.kind(t), TyKind::Promise(..)))
-                .collect()
-        })
-        .collect();
-    let shared: Vec<Vec<bool>> = local_tys
-        .into_iter()
-        .map(|tys| tys.into_iter().map(|t| cx.is_shared_value(t)).collect())
-        .collect();
+    // Per function of the unit and local of it (a finished unit's are not read: reading one of its
+    // definitions decodes it).
+    let (mut copy, mut promise, mut shared) = (
+        PerLocal::default(),
+        PerLocal::default(),
+        PerLocal::default(),
+    );
+    for &i in &unit {
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
+        let tys: Vec<TyId> = f.body.locals.iter().map(|l| l.ty).collect();
+        copy.insert(i, tys.iter().map(|&t| cx.is_copy(t)).collect());
+        let holds = |&t: &TyId| matches!(cx.ty.kind(t), TyKind::Promise(..));
+        promise.insert(i, tys.iter().map(holds).collect());
+        shared.insert(i, tys.iter().map(|&t| cx.is_shared_value(t)).collect());
+    }
     let mut assigned = Assigned::default();
     let writers = writers(cx, &escaping, &mut assigned);
     let (kept, keeps) = kept::kept_captures(cx, &escaping, &captures);

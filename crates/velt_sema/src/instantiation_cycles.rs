@@ -144,9 +144,8 @@ type Sites = Vec<(DefId, Vec<(Site, Span, u64)>)>;
 /// Each site comes with its guard bits ([`Sites`]).
 fn collect(cx: &mut Ctx) -> Sites {
     let mut out = vec![];
-    // In a check by units, std's code the program has (`lazy_std::walks`): a cycle through the
-    // rest of std alone was looked for in std's unit. Asked before a body is read (reading one
-    // of a unit's decodes it).
+    // In a check by units, std's code the program has (`lazy_std::walked`): a cycle through the
+    // rest of std alone was looked for in std's unit, and reading a body of a unit decodes it.
     crate::body::lazy_std::prepare_walk(cx);
     // Glue calls members only when the program uses members of an `any`.
     let glue = cx.any.filter(|a| a.members);
@@ -159,10 +158,7 @@ fn collect(cx: &mut Ctx) -> Sites {
         TyKind::Param(p) => Some(*p),
         _ => None,
     };
-    for i in 0..cx.defs.len() {
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
-            continue;
-        }
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

@@ -296,7 +296,7 @@ fn check_renaming(
                     cx.units_stage = units::Stage::Std;
                     install(&mut cx);
                     units::remap_module_facts(&mut cx, &|m| o.in_std(m));
-                    cx.unit_base = cx.defs.len() as u32;
+                    units::ended(&mut cx);
                     order = Some(o);
                     Some(cx)
                 }
@@ -341,7 +341,7 @@ fn check_renaming(
                             cx.units_stage = units::Stage::Std;
                             install(&mut cx);
                             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
-                            cx.unit_base = cx.defs.len() as u32;
+                            units::ended(&mut cx);
                             cx
                         }
                     }),

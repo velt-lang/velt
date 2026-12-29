@@ -335,16 +335,16 @@ fn field_keys(cx: &Ctx, parent: TyId, index: u32, ty: TyId) -> Option<(FieldKey,
 /// passing an argument there that names no function (a type parameter's value can hold one)
 /// may run any function value.
 fn fn_slots(cx: &Ctx) -> Vec<Option<Box<[bool]>>> {
-    use crate::body::lazy_std::walks;
-    (0..cx.defs.len())
-        // Asked before the definition is read: reading one of std's unit decodes it.
-        .map(|i| match walks(cx, DefId(i as u32)).then(|| &cx.defs[i]) {
-            Some(Some(Def::Fn(f))) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
-                Some(f.params.iter().map(|p| fn_or_null(cx, p.ty)).collect())
+    let mut slots = vec![None; cx.defs.len()];
+    // Reading another definition of std's unit decodes it.
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        if let Some(Def::Fn(f)) = &cx.defs[i] {
+            if f.params.iter().any(|p| fn_or_null(cx, p.ty)) {
+                slots[i] = Some(f.params.iter().map(|p| fn_or_null(cx, p.ty)).collect());
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    slots
 }
 
 fn slot_of(slots: &[Option<Box<[bool]>>], d: DefId) -> Option<&[bool]> {
@@ -486,13 +486,10 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut candidates: Vec<Candidate> = Vec::new();
     // Each body is read in place (a finished unit's, in a check by units, is never written).
     let rd: &Ctx = cx;
-    for (i, slot) in fns.iter_mut().enumerate() {
-        let cx = rd;
-        // In a check by units, std's code the program has (`lazy_std::walks`): the rest never
-        // runs for it, and reading it decodes it.
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
-            continue;
-        }
+    // In a check by units, std's code the program has: the rest never runs for it, and reading it
+    // decodes it.
+    for i in crate::body::lazy_std::walked(rd, rd.defs.len()) {
+        let (cx, slot) = (rd, &mut fns[i]);
         let Some(Def::Fn(f)) = cx.defs.get(i).and_then(|d| d.as_ref()) else {
             continue;
         };

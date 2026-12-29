@@ -94,7 +94,15 @@ impl<'m> Ctx<'m> {
     }
 
     pub fn adt(&self, d: DefId) -> Option<&AdtInfo<'m>> {
-        match &self.info[d.0 as usize] {
+        let i = d.0 as usize;
+        // One of a unit's of another kind, told by its summary: reading it would decode it.
+        if self.info.held(i).is_none() && self.units_stage == crate::units::Stage::App {
+            let kind = self.unit_sums.places.get(i).map(|(kind, _)| kind);
+            if kind.is_some_and(|k| k != crate::units::kind::ADT) {
+                return None;
+            }
+        }
+        match &self.info[i] {
             DefInfo::Adt(a) => Some(a),
             _ => None,
         }
@@ -248,6 +256,7 @@ impl Ctx<'_> {
     pub(crate) fn of_unit_package(&self, d: DefId) -> bool {
         self.units_stage == crate::units::Stage::App
             && d.0 < self.unit_base
+            && !self.units_walk.unit.std_only
             && (self.unit_sums.places.get(d.0 as usize))
                 .and_then(|(_, m)| self.modules.get(m as usize))
                 .is_some_and(|m| !m.is_std)

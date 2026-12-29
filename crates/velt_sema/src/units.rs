@@ -547,7 +547,27 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     let assigned = crate::assigned_fields::of_unit(cx);
     cx.unit_sums.assigned = codec::lazy_value::LazyValue::ready(assigned);
     codec::unit::clear_memos(cx);
+    ended(cx);
+}
+
+/// What a finished unit holds, for the check that goes on from it ([`ended`]).
+#[derive(Clone, Default)]
+pub(crate) struct UnitEnd {
+    /// How many types it has.
+    pub(crate) types: u32,
+    /// All of its definitions are std's: no package is in it.
+    pub(crate) std_only: bool,
+}
+
+/// All there is in `cx` is a finished unit's, what follows the program's.
+pub(crate) fn ended(cx: &mut Ctx) {
     cx.unit_base = cx.defs.len() as u32;
+    let of_package = |(_, m): (u8, u32)| cx.modules.get(m as usize).is_some_and(|m| !m.is_std);
+    cx.units_walk.unit = UnitEnd {
+        types: cx.ty.table.len() as u32,
+        std_only: cx.unit_sums.places.len() == cx.defs.len()
+            && !cx.unit_sums.places.iter().any(of_package),
+    };
 }
 
 /// The stubs of std's functions with a body ([`Ctx::std_stubs`]), with the throws std's check

@@ -21,6 +21,9 @@ pub(super) struct FnInput<'a> {
     pub(super) written: Writes,
 }
 
+/// Per function (its definition's index), something of each of its locals.
+pub(super) type PerLocal = FxHashMap<usize, Vec<bool>>;
+
 /// The tables of the whole program every function's check reads.
 pub(super) struct Tables<'a> {
     pub(super) captures: &'a FxHashMap<DefId, Vec<Capture>>,
@@ -31,9 +34,9 @@ pub(super) struct Tables<'a> {
     pub(super) cells: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
     pub(super) async_captured: &'a FxHashSet<(DefId, LocalId)>,
-    pub(super) shared: &'a [Vec<bool>],
-    pub(super) copy: &'a [Vec<bool>],
-    pub(super) promise: &'a [Vec<bool>],
+    pub(super) shared: &'a PerLocal,
+    pub(super) copy: &'a PerLocal,
+    pub(super) promise: &'a PerLocal,
     pub(super) never: TyId,
     pub(super) plain: [TyId; 7],
 }
@@ -64,9 +67,9 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         open: vec![],
         ahead: FxHashSet::default(),
         never: t.never,
-        boxable: t.shared[i]
+        boxable: t.shared[&i]
             .iter()
-            .zip(&t.copy[i])
+            .zip(&t.copy[&i])
             .enumerate()
             .map(|(l, (s, c))| (*s || *c) && !t.async_captured.contains(&(def, LocalId(l as u32))))
             .collect(),
@@ -74,9 +77,9 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
             .map(|l| t.async_captured.contains(&(def, LocalId(l as u32))))
             .collect(),
         nested: vec![],
-        shared: t.shared[i].clone(),
-        copy: t.copy[i].clone(),
-        promise: t.promise[i].clone(),
+        shared: t.shared[&i].clone(),
+        copy: t.copy[&i].clone(),
+        promise: t.promise[&i].clone(),
         writers: t.writers,
         kept: t.kept,
         generators: t.generators,

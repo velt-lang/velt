@@ -656,6 +656,8 @@ pub(in crate::body::lazy_std) type ByKind = [Vec<(u32, u32)>; 8];
 pub(crate) struct UnitsWalk {
     /// The program's own types, for what the unit's bodies asked of them (`units::asked`).
     pub(crate) own: crate::units::asked::OwnTypes,
+    /// What the finished unit holds.
+    pub(crate) unit: crate::units::UnitEnd,
     /// Its state: the next walk goes on from it over the definitions added since, instead of
     /// walking again from the roots.
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
