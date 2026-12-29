@@ -428,3 +428,31 @@ fn a_large_object_type_that_reaches_itself_gets_a_name() {
     let found = changes(&with("number"), &with("string"));
     assert!(found.contains(&changed_fn("wrap")), "{found:?}");
 }
+
+/// What is left of a closure that is gone has a name with its number in it, which depends on all definitions made
+/// before it: it is compared by the function it was in and by what it is.
+#[test]
+fn a_leftover_of_a_closure_is_compared_without_its_number() {
+    let with = |left: &str, gives: &str| {
+        let src = format!("function f(n: i64): {gives} {{ throw new Error(`${{n}}`); }} function main() {{ f(1); }}");
+        let mut p = ok_src(&src);
+        let is_f =
+            |d: &&mut Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
+        let Some(Def::Fn(f)) = p.defs.iter_mut().find(is_f) else {
+            panic!("no f");
+        };
+        f.name = left.to_string();
+        Summary::of(&p)
+    };
+    let was = with("g::{taken out#7}", "i64");
+    assert_eq!(was.changes(&with("g::{taken out#9}", "i64")), vec![]);
+    let changed = [changed_fn("g::{taken out}")];
+    assert_eq!(was.changes(&with("g::{taken out#7}", "string")), changed);
+    let other = was.changes(&with("h::{taken out#7}", "i64"));
+    assert_eq!(
+        other,
+        [changed_fn("g::{taken out}"), changed_fn("h::{taken out}")]
+    );
+    // One of a function that was edited is that function's.
+    assert!(changed[0].is_in(&["g"]) && !changed[0].is_in(&["h"]));
+}

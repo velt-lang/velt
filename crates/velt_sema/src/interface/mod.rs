@@ -66,14 +66,39 @@ impl Change {
         let Change::Fn(name) = self else {
             return false;
         };
-        name.find("::{closure#")
-            .is_some_and(|at| fns.iter().any(|f| is_named(&name[..at], f)))
+        let outer = outer(name);
+        outer != name && fns.iter().any(|f| is_named(outer, f))
     }
 
     /// Is it the interface of one of `fns` or of a closure of one?
     pub fn is_in(&self, fns: &[&str]) -> bool {
         let own = |name: &str| fns.iter().any(|f| is_named(name, f));
         self.is_in_closure_of(fns) || matches!(self, Change::Fn(name) if own(name))
+    }
+}
+
+const CLOSURE: &str = "::{closure#";
+/// What is left of a closure that is gone: a definition without code that nothing refers to
+/// (`body/recheck.rs`).
+const TAKEN_OUT: &str = "::{taken out";
+
+/// The name of closure `name`, definition `d`, once it is gone: one of the function it was in, and no other
+/// definition's.
+pub(crate) fn taken_out(name: &str, d: DefId) -> String {
+    format!("{}{TAKEN_OUT}#{}}}", outer(name), d.0)
+}
+
+/// The function that `name` is in, if it is a closure's or what is left of one; else `name`.
+fn outer(name: &str) -> &str {
+    let at = name.find(CLOSURE).or_else(|| name.find(TAKEN_OUT));
+    &name[..at.unwrap_or(name.len())]
+}
+
+/// `name` as two checks have it: which number a definition has depends on all that were made before it.
+fn compared(name: &str) -> String {
+    match name.find(TAKEN_OUT) {
+        Some(at) => format!("{}{TAKEN_OUT}}}", &name[..at]),
+        None => name.to_string(),
     }
 }
 
@@ -106,7 +131,7 @@ impl Summary {
                 unchecked.insert(f.name.clone());
             } else {
                 let hash = h.function(id, f);
-                fns.entry(f.name.clone()).or_default().push(hash);
+                fns.entry(compared(&f.name)).or_default().push(hash);
             }
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
@@ -127,13 +152,9 @@ impl Summary {
             .map(|(a, _)| Change::Fact(a.0))
             .collect();
         // A closure of an unchecked function has no definition in that version.
-        let outer = |name: &str| -> String {
-            let at = name.find("::{closure#").unwrap_or(name.len());
-            name[..at].to_string()
-        };
         let reached = |name: &String| {
             let outer = outer(name);
-            self.unchecked.contains(&outer) || newer.unchecked.contains(&outer)
+            self.unchecked.contains(outer) || newer.unchecked.contains(outer)
         };
         // Std functions are named by their module's path, `std/…::name`.
         let loaded = |name: &String| name.starts_with("std/");
