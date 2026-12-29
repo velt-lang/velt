@@ -23,8 +23,8 @@ impl Tree {
     /// Kills `child`, which this was made for and which hasn't been waited for, and all below it, and
     /// waits for its end.
     pub(crate) fn kill(&self, child: &mut Child) {
-        #[cfg(unix)]
-        unix::kill_below(child.id());
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        below::kill(child.id());
         #[cfg(windows)]
         if let Some(job) = &self.job {
             job.end();
@@ -69,8 +69,8 @@ mod windows {
     }
 }
 
-#[cfg(unix)]
-mod unix {
+#[cfg(target_os = "linux")]
+mod below {
     use std::time::{Duration, Instant};
 
     use libc::pid_t;
@@ -82,7 +82,7 @@ mod unix {
     /// Kills all below `top`, a child that hasn't been waited for. Each is stopped before it is asked for
     /// its own: a process that runs could start another that nobody sees, or wait for one, whose id is
     /// another's then. `top` is left stopped.
-    pub(super) fn kill_below(top: u32) {
+    pub(super) fn kill(top: u32) {
         let Ok(top) = pid_t::try_from(top) else {
             return;
         };
@@ -134,7 +134,6 @@ mod unix {
     }
 
     /// Does a thread of `pid` run, or may it?
-    #[cfg(target_os = "linux")]
     fn runs(pid: pid_t) -> bool {
         let threads = std::fs::read_dir(format!("/proc/{pid}/task"));
         let mut threads = threads.into_iter().flatten().flatten();
@@ -146,90 +145,120 @@ mod unix {
     }
 
     /// The processes whose parent is `of`.
-    #[cfg(target_os = "linux")]
     pub(super) fn children(of: pid_t) -> Vec<pid_t> {
         let dirs = std::fs::read_dir("/proc").into_iter().flatten().flatten();
         let pids = dirs.filter_map(|d| d.file_name().to_str()?.parse().ok());
         pids.filter(|&pid| parent(pid) == Some(of)).collect()
     }
 
-    #[cfg(target_os = "linux")]
     fn parent(pid: pid_t) -> Option<pid_t> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         field(&stat, 1)?.parse().ok()
     }
 
     /// Field `n` of a `stat` file after the name: the state, the parent, …
-    #[cfg(target_os = "linux")]
     fn field(stat: &str, n: usize) -> Option<&str> {
         // `pid (name) state parent …`: the name may have any character.
         let (_, after) = stat.rsplit_once(')')?;
         after.split_whitespace().nth(n)
     }
+}
 
-    #[cfg(target_vendor = "apple")]
-    fn runs(pid: pid_t) -> bool {
-        let stopped = |p: libc::proc_bsdinfo| p.pbi_status == libc::SSTOP;
-        // Stopped, it may still have a thread in the kernel, which goes on to the end of its call.
-        // SAFETY: structures of numbers, for which all zeros is a value.
-        let threads = || unsafe { info::<libc::proc_taskinfo>(pid, libc::PROC_PIDTASKINFO) };
-        match about(pid) {
-            Some(p) if p.pbi_status == libc::SZOMB => false,
-            Some(p) => !stopped(p) || threads().is_some_and(|t| t.pti_numrunning > 0),
-            None => false,
+/// macOS keeps the parent a process was started by, also once that one is gone, by numbers it never
+/// gives out again. So there none has to be stopped to be sure of what is below it.
+#[cfg(target_vendor = "apple")]
+mod below {
+    use std::time::{Duration, Instant};
+
+    use libc::{c_int, pid_t};
+
+    /// How long one that was killed may take to be gone.
+    const GOES: Duration = Duration::from_secs(1);
+
+    /// `struct proc_uniqidentifierinfo` of XNU's `bsd/sys/proc_info.h`, which `libc` doesn't have.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Unique {
+        uuid: [u8; 16],
+        id: u64,
+        started_by: u64,
+        rest: [u64; 3],
+    }
+
+    const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
+
+    /// Kills `top`, a child that hasn't been waited for, and all below it.
+    pub(super) fn kill(top: u32) {
+        let Ok(top) = pid_t::try_from(top) else {
+            return;
+        };
+        let Some(first) = unique(top) else {
+            return;
+        };
+        end(top);
+        let mut all = vec![(top, first.id)];
+        loop {
+            // One that was in the kernel when it was killed may still start the one it was starting.
+            let since = Instant::now();
+            while all.iter().any(|&(pid, id)| is(pid, id)) && since.elapsed() < GOES {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            let known = all.len();
+            for pid in pids() {
+                let Some(p) = unique(pid) else { continue };
+                let has = |id: u64| all.iter().any(|&(_, known)| known == id);
+                if has(p.started_by) && !has(p.id) {
+                    end(pid);
+                    all.push((pid, p.id));
+                }
+            }
+            if all.len() == known {
+                return;
+            }
         }
     }
 
-    #[cfg(target_vendor = "apple")]
-    fn parent(pid: pid_t) -> Option<pid_t> {
-        about(pid)?.pbi_ppid.try_into().ok()
+    fn end(pid: pid_t) {
+        // SAFETY: a plain signal, to a child of ours or a process just seen to be started by one below it.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 
-    /// What the system knows of `pid`; `None` for one that is gone, or that nobody waited for yet.
-    #[cfg(target_vendor = "apple")]
-    fn about(pid: pid_t) -> Option<libc::proc_bsdinfo> {
-        // SAFETY: a structure of numbers, for which all zeros is a value.
-        unsafe { info(pid, libc::PROC_PIDTBSDINFO) }
+    fn is(pid: pid_t, id: u64) -> bool {
+        unique(pid).is_some_and(|p| p.id == id)
     }
 
-    /// The structure `flavor` asks for, of process `pid`.
-    ///
-    /// # Safety
-    /// `T` is that structure, and all zeros is a value of it.
-    #[cfg(target_vendor = "apple")]
-    unsafe fn info<T>(pid: pid_t, flavor: libc::c_int) -> Option<T> {
-        // SAFETY: the caller's.
-        let mut info: T = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<T>() as libc::c_int;
-        // SAFETY: it writes no more than `size` bytes to `info`.
-        let n = unsafe { libc::proc_pidinfo(pid, flavor, 0, (&raw mut info).cast(), size) };
+    /// The numbers of `pid` and of the one that started it; `None` for one that is gone.
+    fn unique(pid: pid_t) -> Option<Unique> {
+        let mut info = Unique {
+            uuid: [0; 16],
+            id: 0,
+            started_by: 0,
+            rest: [0; 3],
+        };
+        let size = std::mem::size_of::<Unique>() as c_int;
+        // SAFETY: it writes no more than `size` bytes to `info`, a structure of numbers.
+        let n = unsafe {
+            let to = (&raw mut info).cast();
+            libc::proc_pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO, 0, to, size)
+        };
         (n == size).then_some(info)
     }
 
-    #[cfg(target_vendor = "apple")]
-    pub(super) fn children(of: pid_t) -> Vec<pid_t> {
-        let mut pids: Vec<pid_t> = vec![0; 4096];
-        let room = std::mem::size_of_val(&pids[..]) as libc::c_int;
-        // SAFETY: it writes no more than `room` bytes of process ids to `pids`.
-        let n = unsafe { libc::proc_listchildpids(of, pids.as_mut_ptr().cast(), room) };
-        pids.truncate(usize::try_from(n).unwrap_or(0));
-        pids.retain(|&pid| pid > 0);
-        pids
-    }
-
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-    fn runs(_: pid_t) -> bool {
-        false
-    }
-
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-    fn parent(_: pid_t) -> Option<pid_t> {
-        None
-    }
-
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-    pub(super) fn children(_: pid_t) -> Vec<pid_t> {
-        vec![]
+    /// All processes.
+    fn pids() -> Vec<pid_t> {
+        let mut room = 1024;
+        loop {
+            let mut pids: Vec<pid_t> = vec![0; room];
+            let size = std::mem::size_of_val(&pids[..]) as c_int;
+            // SAFETY: it writes no more than `size` bytes of process ids to `pids`.
+            let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+            let n = usize::try_from(n).unwrap_or(0);
+            if n < room {
+                pids.truncate(n);
+                return pids;
+            }
+            room *= 2;
+        }
     }
 }
 
@@ -317,8 +346,7 @@ mod tests {
     }
 
     /// Once `stop` is back, the processes below stay the ones they are: none is started, and none is
-    /// waited for, whose id another could get. (Not so on macOS, where a process that has ended is no
-    /// longer among them.)
+    /// waited for, whose id another could get.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_stopped_one_keeps_those_below_it() {
@@ -328,13 +356,13 @@ mod tests {
         let pid = child.id().try_into().unwrap();
         let mut changed = vec![];
         for round in 0..1000 {
-            assert!(super::unix::stop(pid));
-            let below = super::unix::children(pid);
+            assert!(super::below::stop(pid));
+            let below = super::below::children(pid);
             std::thread::sleep(Duration::from_micros(500));
-            if super::unix::children(pid) != below {
+            if super::below::children(pid) != below {
                 changed.push(round);
             }
-            super::unix::signal(pid, libc::SIGCONT);
+            super::below::signal(pid, libc::SIGCONT);
             std::thread::sleep(Duration::from_micros(round % 700));
         }
         tree.kill(&mut child);
