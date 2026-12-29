@@ -35,6 +35,7 @@ pub(crate) mod locked;
 mod many;
 mod mutation;
 mod patch;
+pub(crate) mod reach;
 mod shares;
 mod soft;
 pub(crate) use soft::make_share;
