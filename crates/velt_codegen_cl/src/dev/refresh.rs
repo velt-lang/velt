@@ -216,7 +216,7 @@ impl Record {
 /// which may have done anything when they ran, is in angle brackets.
 pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
     let hooks = StateHooks::new();
-    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, f));
+    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, &f.whole()));
     // The descriptor's names, NUL-terminated, in slot order.
     let names = desc
         .and_then(|d| program.statics.get(d.0 as usize))

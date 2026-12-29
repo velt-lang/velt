@@ -236,7 +236,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (_, func, at) = defined[i];
         let body = bodies.take(i);
-        let func = body.as_ref().unwrap_or(func);
+        let func = &*body.as_ref().unwrap_or(func).whole();
         let extent = kept.and_then(|k| k.extent(at));
         let compiled = compile_function(target_of(func), &with, at, extent, func, builder_ctx)?;
         Ok(Outcome::Compiled(Box::new(compiled)))

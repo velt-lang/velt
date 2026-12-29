@@ -230,6 +230,9 @@ pub struct Session {
     pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
+    /// After how many functions a kept lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
+    /// where a test asks for another number than `warm`'s.
+    pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
     /// What a call in an earlier version of this process may still pass.
@@ -517,6 +520,7 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
+        packs_after: None,
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -594,8 +598,7 @@ fn lower_checked(
     }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
-        program.files.clear();
-        program.funcs.iter_mut().for_each(|f| f.locs.clear());
+        program.clear_places();
     }
     sess.record("lower", t);
 
@@ -648,8 +651,7 @@ fn lower_checked(
     if opts.report_numbers {
         sess.reports.push(crate::numbers_report::render(&program));
         if !line_info {
-            program.files.clear();
-            program.funcs.iter_mut().for_each(|f| f.locs.clear());
+            program.clear_places();
         }
     }
     Ok(program)

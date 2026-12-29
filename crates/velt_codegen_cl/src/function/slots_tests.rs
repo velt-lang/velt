@@ -437,6 +437,18 @@ fn an_out_pointer_call_in_a_loop_writes_the_whole_local() {
     assert_eq!(count, 1);
 }
 
+/// A caller's temporaries share a slot whether the body of what it calls is put away or not.
+#[test]
+fn a_body_put_away_leaves_its_callers_slots() {
+    let f = call_results(20, MK, true);
+    let slots = |p: &vir::Program| plan(p, &f, &memory(&f), &|_| false).unwrap().slots.len();
+    let whole = program();
+    let mut packed = whole.clone();
+    packed.funcs.iter_mut().for_each(vir::Function::pack);
+    assert!(packed.funcs[0].is_packed());
+    assert_eq!([&whole, &packed].map(slots), [1; 2]);
+}
+
 #[test]
 fn a_borrowed_pointer_argument_in_a_loop_reads_the_local() {
     // t = … before the loop; loop { p = &t; take(p); read t; u = …; read u }: take only reads

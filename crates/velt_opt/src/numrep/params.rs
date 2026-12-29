@@ -20,7 +20,8 @@ pub(crate) fn of(funcs: &[Function], statics: &[StaticData]) -> ParamFacts {
 }
 
 /// One function's part of [`of`]: the functions whose address it takes, and per function it
-/// calls the join of its calls' argument facts (`None`: a non-constant), in the order met.
+/// calls the join of its calls' argument facts (`None`: a non-constant; the list empty where every
+/// one is, as most are), in the order met.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Calls {
     taken: Vec<u32>,
@@ -28,10 +29,19 @@ pub(crate) struct Calls {
 }
 
 /// The join of two calls' argument facts.
-fn join(old: Vec<Option<Fact>>, new: impl Iterator<Item = Option<Fact>>) -> Vec<Option<Fact>> {
-    (old.into_iter().zip(new))
-        .map(|(a, b)| a.zip(b).map(|(a, b)| a.join(b)))
-        .collect()
+fn join(
+    old: &[Option<Fact>],
+    new: impl Iterator<Item = Option<Fact>> + Clone,
+) -> Vec<Option<Fact>> {
+    listed((old.iter().copied().zip(new)).map(|(a, b)| a.zip(b).map(|(a, b)| a.join(b))))
+}
+
+/// `facts` as [`Calls`] lists them.
+fn listed(facts: impl Iterator<Item = Option<Fact>> + Clone) -> Vec<Option<Fact>> {
+    match facts.clone().any(|f| f.is_some()) {
+        true => facts.collect(),
+        false => vec![],
+    }
 }
 
 /// What `f` contributes to [`of`].
@@ -60,11 +70,13 @@ pub(crate) fn calls_of(f: &Function) -> Calls {
                 Operand::Copy(_) => None,
             });
             match out.calls.iter_mut().find(|(c, _)| *c == id.0) {
-                Some((_, old)) => *old = join(std::mem::take(old), facts),
-                None => out.calls.push((id.0, facts.collect())),
+                Some((_, old)) => *old = join(old, facts),
+                None => out.calls.push((id.0, listed(facts))),
             }
         }
     }
+    out.taken.shrink_to_fit();
+    out.calls.shrink_to_fit();
     out
 }
 
@@ -94,7 +106,7 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
             };
             *slot = Some(match slot.take() {
                 None => facts.clone(),
-                Some(old) => join(old, facts.iter().copied()),
+                Some(old) => join(&old, facts.iter().copied()),
             });
         }
     }

@@ -95,6 +95,7 @@ fn func(blocks: &[(Vec<Do>, Vec<u32>)]) -> Function {
         stops_unwind: false,
         called_by_name: false,
         c_abi: None,
+        packed: Default::default(),
     }
 }
 

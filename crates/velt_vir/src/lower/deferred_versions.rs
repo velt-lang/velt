@@ -212,12 +212,13 @@ impl Cx<'_> {
             f.locals = locals;
             f.blocks = blocks;
             f.locs = locs;
+            f.packed = Default::default();
+            let slot = &mut self.funcs[fid.0 as usize];
+            let mut func = slot.take().unwrap_or_else(|| ice("a deferred body taken"));
             if self.is_shared_inst(fid) {
-                let slot = &mut self.funcs[fid.0 as usize];
-                let mut func = slot.take().unwrap_or_else(|| ice("a shared body taken"));
                 self.shape_rewrite(fid, &mut func);
-                self.funcs[fid.0 as usize] = Some(func);
             }
+            self.built(fid, func);
             super::record::leave(fid);
         }
     }

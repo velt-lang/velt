@@ -118,7 +118,8 @@ use consts::{any_constant, call_args, keeps_nested, Consts};
 pub(crate) use error_exits::is_result;
 use error_exits::{cost_without_errors, only_throws};
 use helpers::GENERATED_STD;
-pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
+pub(crate) use helpers::{help, Helped};
+pub(crate) use helpers::{run_helpers_into, run_helpers_where, std_forwarders};
 use statics::passes_static;
 
 use rustc_hash::{FxHashMap, FxHashSet};

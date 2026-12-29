@@ -431,6 +431,7 @@ mod tests {
             stops_unwind: false,
             called_by_name: false,
             c_abi: None,
+            packed: Default::default(),
         }
     }
 

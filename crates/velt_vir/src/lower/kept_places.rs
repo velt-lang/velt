@@ -17,7 +17,11 @@ pub(super) struct Places {
 impl Places {
     /// The function numbered `i` is `f` now.
     pub(super) fn insert(&mut self, i: u32, f: &vir::Function) {
-        let now = files_of(f);
+        self.insert_from(i, files_of(f));
+    }
+
+    /// [`Self::insert`] of a function with code from the files `now`.
+    pub(super) fn insert_from(&mut self, i: u32, now: Vec<u32>) {
         let before = self.files.insert(i, now.clone()).unwrap_or_default();
         for file in before.iter().filter(|file| !now.contains(file)) {
             if let Some(functions) = self.functions.get_mut(file) {
@@ -40,7 +44,7 @@ impl Places {
 
 /// The files the statements of `f` are from: its own, and that of a value evaluated where it is
 /// used (`export const on = { a: () => 1 }`, a default).
-fn files_of(f: &vir::Function) -> Vec<u32> {
+pub(in crate::lower) fn files_of(f: &vir::Function) -> Vec<u32> {
     let mut files: Vec<u32> = (f.locs.iter().flatten().flatten())
         .map(|l| l.file)
         .collect();

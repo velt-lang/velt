@@ -105,6 +105,7 @@ impl Differential {
             let mut sess = Session::new();
             sess.keep_check = true;
             sess.keep_lowering = true;
+            sess.packs_after = Some(0);
             sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             sess.closures_before = Some(Default::default());
@@ -124,10 +125,10 @@ impl Differential {
             eprintln!("no check kept: {}", files[0].1.lines().next().unwrap_or(""));
             return None;
         };
-        let last = sess.debug_kept.take().map(|k| (built, k));
+        let mut last = sess.debug_kept.take().map(|k| (built, k));
         // What the dev loop does before it waits for a save: a reload then has a copy and the
-        // passes' answers.
-        driver::between_saves(Some(&mut kept), None, &Default::default());
+        // passes' answers, and most bodies are put away.
+        driver::between_saves(Some(&mut kept), None, last.as_mut(), &Default::default());
         Some(Differential {
             base: Snapshot::of_build(&sess, &opts.input),
             cold_files: driver::copy_files(&sess.sm),
@@ -212,10 +213,11 @@ impl Differential {
         // The reload after this one takes the copy made between saves; the first made its own.
         // Asked for by a thread with little stack, as a program's main thread may have.
         let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
+        let last = self.last.as_mut();
         std::thread::scope(|s| {
             (std::thread::Builder::new().stack_size(256 << 10))
                 .spawn_scoped(s, || {
-                    driver::between_saves(kept, lowering, &Default::default())
+                    driver::between_saves(kept, lowering, last, &Default::default())
                 })
                 .expect("a thread")
                 .join()
@@ -225,6 +227,7 @@ impl Differential {
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
+        cold.packs_after = Some(0);
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
@@ -235,11 +238,17 @@ impl Differential {
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
+        let built = built.whole().into_owned();
         let warm_diags = warm.render_diagnostics();
         assert_eq!(
             warm_diags, diags,
             "{files:?}: the warm diagnostics, then the cold ones"
         );
+        assert!(
+            program.funcs.iter().any(|f| f.is_packed()),
+            "most bodies were put away"
+        );
+        let program = program.whole().into_owned();
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
         let (warm_lines, cold_lines) = (lines(&program), lines(&built));

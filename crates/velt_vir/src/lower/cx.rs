@@ -217,6 +217,11 @@ pub(super) struct Cx<'h> {
     pub(super) value_ids: FxHashMap<TyId, u64>,
     /// Slots are filled as the worklist is processed.
     pub(super) funcs: Vec<Option<Function>>,
+    /// What is noted of those whose bodies are put away or handed over (noted.rs).
+    pub(super) noted: FxHashMap<FuncId, super::noted::Noted>,
+    /// `LowerOptions::packs_after`, and how many functions the pass has built.
+    pub(super) packs_after: Option<usize>,
+    pub(super) packed: usize,
     pub(super) work_map: FxHashMap<Work, FuncId>,
     pub(super) queue: VecDeque<(FuncId, Work)>,
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and

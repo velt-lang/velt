@@ -138,6 +138,8 @@ impl Parts {
             stops_unwind,
             called_by_name,
             c_abi,
+            // (`velt dev` alone puts bodies away.)
+            packed: _,
         } = func;
         let flags = [
             is_poll,

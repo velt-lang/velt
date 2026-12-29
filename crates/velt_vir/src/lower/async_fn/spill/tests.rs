@@ -45,6 +45,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         stops_unwind: false,
         called_by_name: false,
         c_abi: None,
+        packed: Default::default(),
     }
 }
 

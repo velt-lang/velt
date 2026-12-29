@@ -73,6 +73,7 @@ fn mark_from(
         }
         visit(program, FuncId(i as u32));
         program.funcs[i].baseline = true;
+        program.funcs[i].unpack();
         let notes = program.funcs[..].notes(FuncId(i as u32));
         let reached = notes.functions().map(|f| f.0 as usize);
         todo.extend(reached.filter(|&j| !seen[j]));

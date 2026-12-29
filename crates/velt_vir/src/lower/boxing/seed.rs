@@ -58,11 +58,12 @@ mod change;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
 mod begins;
+mod known;
 mod made;
 mod names;
 mod proxies;
@@ -168,7 +169,7 @@ pub struct Counted {
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
-    pub(crate) known: FxHashSet<String>,
+    pub(crate) known: known::Known,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
 }
@@ -567,16 +568,13 @@ impl Cx<'_> {
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
     /// in an earlier pass around one of its shape placeholders are left out: no value has them.
-    fn known_names(&self) -> FxHashSet<String> {
+    fn known_names(&self) -> known::Known {
         let (stale, o) = (self.stale_ph_types(), record::between());
-        let mut known: FxHashSet<String> = (0..self.types.len())
+        let types = (0..self.types.len())
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
-            .map(|i| self.type_key(TyId(i as u32)))
-            .collect();
-        known.extend(
-            (0..self.hir.all_defs(o).len()).filter_map(|i| self.plain_def_name(DefId(i as u32))),
-        );
-        known
+            .map(|i| self.type_key(TyId(i as u32)));
+        let defs = 0..self.hir.all_defs(o).len();
+        known::Known::of(types.chain(defs.filter_map(|i| self.plain_def_name(DefId(i as u32)))))
     }
 
     /// `b` with what `seed` names that this program has added: the counted types the first

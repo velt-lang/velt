@@ -32,11 +32,11 @@ impl Whole {
     pub fn of(program: &Program) -> Whole {
         let canon = Canon::new(program, Mode::Link);
         let unused = unused(program);
-        let used = program.funcs.iter().filter(|f| !unused.contains(&f.symbol));
-        Whole(
-            used.map(|f| (f.symbol.clone(), whole(program, &canon, f)))
-                .collect(),
-        )
+        let of = crate::bodies::each(&program.funcs, |f| {
+            let used = !unused.contains(&f.symbol);
+            used.then(|| (f.symbol.clone(), whole(program, &canon, &f.whole())))
+        });
+        Whole(of.into_iter().flatten().collect())
     }
 
     /// The functions, by symbol, that differ in `other` or that only one of the two has; in order.

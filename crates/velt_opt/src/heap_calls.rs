@@ -77,11 +77,28 @@ fn exit_calls(program: &mut Program, of: &[FuncId]) -> bool {
     let Some((exit, check)) = exit_pair(program) else {
         return false;
     };
-    let mut changed = false;
-    for &i in of.iter().filter(|&&i| i != check) {
-        changed |= exit_calls_in(&mut program.funcs[i.0 as usize], (exit, check));
-    }
-    changed
+    each_of(program, of, |i, f| {
+        i != check && exit_calls_in(f, (exit, check))
+    })
+    .contains(&true)
+}
+
+/// `work` over each of the functions `of` with its body, on every core; what it said, in no order.
+fn each_of<R: Send>(
+    program: &mut Program,
+    of: &[FuncId],
+    work: impl Fn(FuncId, &mut Function) -> R + Sync,
+) -> Vec<R> {
+    let mut wanted = vec![false; program.funcs.len()];
+    of.iter().for_each(|f| wanted[f.0 as usize] = true);
+    let mut funcs: Vec<(FuncId, &mut Function)> = ((0u32..).map(FuncId))
+        .zip(&mut program.funcs)
+        .filter(|(i, f)| wanted[i.0 as usize] && f.has_body())
+        .collect();
+    let said = crate::parallel::for_each(&mut funcs, Vec::new, |out, (i, f)| {
+        out.push(f.with_body(|f| work(*i, f)));
+    });
+    said.into_iter().flatten().collect()
 }
 
 /// [`exit_calls`] in one function that isn't `heapExit`.
@@ -142,31 +159,37 @@ pub(crate) fn run_in(program: &mut Program, speed: bool, of: &[FuncId]) -> bool 
         .collect();
     let before = program.funcs.len() as u32;
     // The wrappers the calls need, made first (they call the hooks, not the externs).
-    let mut wrappers = Wrappers::default();
-    for f in &callers {
-        for b in &program.funcs[f.0 as usize].blocks {
-            if let Some((e, hook)) = paired(&pairs, &b.term) {
-                match wrapped(&program.externs[e.0 as usize], &b.term) {
-                    Some(ALLOC_WRAPPER) if wrappers.alloc.is_none() => {
-                        wrappers.alloc = Some((e, hook));
-                    }
-                    Some(REALLOC_WRAPPER) if wrappers.realloc.is_none() => {
-                        wrappers.realloc = Some((e, hook));
-                    }
-                    _ => {}
-                }
+    let externs = std::mem::take(&mut program.externs);
+    let found = each_of(program, &callers, |_, f| {
+        let mut found = Wrappers::default();
+        for b in &f.blocks {
+            let Some((e, hook)) = paired(&pairs, &b.term) else {
+                continue;
+            };
+            match wrapped(&externs[e.0 as usize], &b.term) {
+                Some(ALLOC_WRAPPER) => found.alloc = Some((e, hook)),
+                Some(REALLOC_WRAPPER) => found.realloc = Some((e, hook)),
+                _ => {}
             }
         }
+        found
+    });
+    program.externs = externs;
+    let mut wrappers = Wrappers::default();
+    for found in found {
+        wrappers.alloc = wrappers.alloc.or(found.alloc);
+        wrappers.realloc = wrappers.realloc.or(found.realloc);
     }
     let alloc = wrappers
         .alloc
         .map(|(e, h)| wrapper_of(program, e, h, ALLOC_WRAPPER));
     let realloc = (wrappers.realloc).map(|(e, h)| wrapper_of(program, e, h, REALLOC_WRAPPER));
-    let mut changed = false;
-    for f in &callers {
-        let func = &mut program.funcs[f.0 as usize];
-        changed |= hook_calls_in(func, &program.externs, &pairs, (alloc, realloc));
-    }
+    let externs = std::mem::take(&mut program.externs);
+    let changed = each_of(program, &callers, |_, f| {
+        hook_calls_in(f, &externs, &pairs, (alloc, realloc))
+    })
+    .contains(&true);
+    program.externs = externs;
     if !speed {
         let own = (hooks.iter().copied().chain(alloc).chain(realloc))
             .filter(|f| f.0 >= before || of.contains(f));
@@ -298,6 +321,7 @@ const FLATTEN_LEVELS: usize = 8;
 /// function std splits the hook into.
 fn flatten(program: &mut Program, f: FuncId) {
     let at = f.0 as usize;
+    program.funcs[at].unpack();
     let mut changed = false;
     for _ in 0..FLATTEN_LEVELS {
         let bodies: FxHashMap<usize, Function> = (program.funcs[at].blocks.iter())
@@ -309,7 +333,7 @@ fn flatten(program: &mut Program, f: FuncId) {
                 _ => None,
             })
             .filter(|&c| c != at && program.funcs[c].inline == Inline::Always)
-            .map(|c| (c, program.funcs[c].clone()))
+            .map(|c| (c, program.funcs[c].whole().into_owned()))
             .collect();
         if bodies.values().all(|g| g.blocks.is_empty()) {
             break;

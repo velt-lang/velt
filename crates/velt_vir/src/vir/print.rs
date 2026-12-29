@@ -55,6 +55,7 @@ impl fmt::Display for Program {
             writeln!(f, "extern#{i} {sym}({params}) -> {}{nr}{host}", e.ret)?;
         }
         for (i, func) in self.funcs.iter().enumerate() {
+            let func = &*func.whole();
             let link = match func.linkage {
                 Linkage::Export => "export",
                 Linkage::Internal => "internal",

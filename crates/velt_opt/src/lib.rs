@@ -269,6 +269,8 @@ impl<'s> Served<'s> {
 /// the others: after functions were made declarations once optimized (veltc's std cache), what
 /// only they called. Returns whether any were removed.
 pub fn remove_unused_functions(program: &mut vir::Program) -> bool {
+    // Every body names functions by numbers, which change.
+    program.unpack();
     dead_funcs::run(program)
 }
 
