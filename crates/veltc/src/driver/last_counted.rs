@@ -105,7 +105,8 @@ impl Entry {
 /// Where the last build of a program left its counted types, and what they were.
 pub(super) struct LastCounted {
     key: Key,
-    last: Entry,
+    /// Of a later version of a running program, read only to be replaced ([`LastCounted::keep`]).
+    last: Option<Entry>,
     /// What to start from where `last` isn't fit to.
     starter: Option<CountedSeed>,
     /// It is of a version of a running program, which starts from the version before.
@@ -227,21 +228,23 @@ impl LastCounted {
         };
         let version = sess.dev_start == DevStart::Next;
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
-            Ok("off") => (Entry::default(), None),
+            Ok("off") => (Some(Entry::default()), None),
             Ok(package) => {
                 let mut starters =
                     (STARTS.iter()).filter_map(|s| starter_of(cache, &target, package, *s));
                 let starter = starters.find(|s| s.names_no_more(program));
-                (Entry::default(), starter)
+                (Some(Entry::default()), starter)
             }
+            // It starts from the version before, and most are spliced and leave nothing.
+            Err(_) if version => (None, None),
             Err(_) => {
                 let last = entry(cache, &key).unwrap_or_default();
-                let first = !last.is_fit() && !version;
+                let first = !last.is_fit();
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
                 let package = || starter_for(cache, &target, program);
                 let starter = build.or_else(|| first.then(package).flatten());
-                (last, starter)
+                (Some(last), starter)
             }
         };
         Some(LastCounted {
@@ -254,10 +257,10 @@ impl LastCounted {
 
     /// The types to start from; `None` for a build from nothing.
     pub(super) fn seed(&self) -> Option<&CountedSeed> {
-        match self.last.is_fit() {
+        match self.last.as_ref().filter(|l| l.is_fit()) {
             _ if self.version => None,
-            true => Some(&self.last.seed),
-            false => self.starter.as_ref(),
+            Some(last) => Some(&last.seed),
+            None => self.starter.as_ref(),
         }
     }
 
@@ -265,10 +268,18 @@ impl LastCounted {
     pub(super) fn keep(&self, seed: CountedSeed) {
         if let Some(cache) = build_cache::cache() {
             // One that started from another's entry, or from nothing, is the first of its own.
-            let first = !self.version && !self.last.is_fit();
+            let found;
+            let last = match &self.last {
+                Some(last) => last,
+                None => {
+                    found = entry(cache, &self.key).unwrap_or_default();
+                    &found
+                }
+            };
+            let first = !self.version && !last.is_fit();
             let next = match first {
                 true => Entry::first(seed),
-                false => self.last.next(seed),
+                false => last.next(seed),
             };
             let text = next.to_text();
             cache.replace_key(KIND, &self.key, text.as_bytes());

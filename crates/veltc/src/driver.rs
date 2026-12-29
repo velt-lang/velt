@@ -572,7 +572,8 @@ fn lower_checked(
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     if sess.ends {
         std::mem::forget(hir.take());
-    } else {
+    } else if !matches!(dev_opt, Some(warm::DevOpt::Done(_))) {
+        // (A save frees little, and gives that back once the new code runs: `warm::between_saves`.)
         drop(hir);
         memory::give_back();
     }
