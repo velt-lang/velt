@@ -201,6 +201,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
             | Intrinsic::AnyDelete
             | Intrinsic::AnySet
             | Intrinsic::AnySetIndex
+            | Intrinsic::AnyIsBuffer
             | Intrinsic::AnyIsList
             | Intrinsic::AnyRecordSymbols
             | Intrinsic::AnySymbolField

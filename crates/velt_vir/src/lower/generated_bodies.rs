@@ -76,7 +76,9 @@ impl Cx<'_> {
             // the instances' own may not be (a generic object type at its arguments).
             let hir = self.hir;
             let entries: Vec<_> = record::table(|o| {
-                (hir.generated().all(o))
+                let mut all: Vec<_> = hir.generated().all(o).collect();
+                all.sort_unstable_by_key(|(_, body)| body.0);
+                (all.into_iter())
                     .map(|((g, targs), body)| {
                         let targs = targs.iter().map(|t| self.canon(*t)).collect();
                         ((*g, targs), *body)

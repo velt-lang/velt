@@ -97,17 +97,26 @@ describe("thread names", () => {
     }
     // A thread that ended after the listing has no `comm` any more: it is left out.
     expect(commOf("999999999")).toBe(null);
+    // The monitor names itself. Its thread can exist before its name shows up in comm.
+    // Count one listing at a time, stopping at the first one with a monitor (even two).
+    const start = performance.now();
     let monitors = 0;
     let workers = 0;
-    for (const tid of fs.readDirSync("/proc/self/task")) {
-      const comm = commOf(tid);
-      if (comm === null) {
-        continue;
+    while (true) {
+      workers = 0;
+      for (const tid of fs.readDirSync("/proc/self/task")) {
+        const comm = commOf(tid);
+        if (comm === null) {
+          continue;
+        }
+        if (comm === "velt-monitor") {
+          monitors++;
+        } else if (comm.startsWith("velt-worker-")) {
+          workers++;
+        }
       }
-      if (comm === "velt-monitor") {
-        monitors++;
-      } else if (comm.startsWith("velt-worker-")) {
-        workers++;
+      if (monitors !== 0 || performance.now() - start >= 10000) {
+        break;
       }
     }
     expect(monitors).toBe(1);
