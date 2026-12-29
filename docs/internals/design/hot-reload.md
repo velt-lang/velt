@@ -122,7 +122,10 @@ a function's parameter, result and error types, who keeps each argument, and wha
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
 its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
-restarts the program, even when only a function body changed. A new method, class or function and
+restarts the program, even when only a function body changed. This check is by the symbol of
+each function that got code. A declaration alone can have provisional argument modes. If a
+function goes away and returns, callers from before it went away may still reach its slot.
+A new method, class or function and
 another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
 

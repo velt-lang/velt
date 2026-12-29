@@ -403,6 +403,7 @@ function twice(n: number): number { return n * 2; }
             params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: None,
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(driver::copy_files(&sess.sm)),

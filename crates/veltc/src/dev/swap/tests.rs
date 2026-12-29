@@ -255,6 +255,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         params: sess.dev_params.clone(),
         own: None,
         interfaces: None,
+        retired: Default::default(),
         kept: None,
         kept_own: None,
         kept_files: None,
