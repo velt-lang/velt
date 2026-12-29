@@ -22,7 +22,7 @@
 //! - a project whose manifest, lockfile or workspace file changed at or near the run's start: the
 //!   graph was resolved before the stamp was made, so one changed in between would be stamped
 //!   against the graph read from what it was before; the next run, when the file is settled, keeps
-//!   it ([`project_settled`]).
+//!   it (`stamp::project_settled`).
 //!
 //! `--fix`, `--perf`, the package's lints, `--ts-compat`, `--std`, `--verbose` and
 //! `--no-generators` run as they do without this, and so does a check with a `VELT_*` variable that
@@ -172,7 +172,7 @@ impl Asked {
         if quick && !keeps_all() {
             return;
         }
-        if !project_settled(project, began) {
+        if !stamp::project_settled(project, began) {
             return;
         }
         let Some(cache) = crate::build_cache::cache().filter(|_| inputs_known(sess, opts)) else {
@@ -181,21 +181,6 @@ impl Asked {
         let text = stamp::check_text(&self.key, &sess.sm, seen, &sess.generator_inputs);
         cache.replace_key(KIND, &self.key, &render(&text, answer));
     }
-}
-
-/// Were the project files (manifests, lockfile, workspace) all settled before the run began: each
-/// read's modification time older than `began` by the build cache's margin? One changed at or after
-/// the start may have changed between resolve() reading it and here, with the graph then built from
-/// what it was before, so the answer isn't kept; the next run, when it is settled, keeps it. (A file
-/// replaced by one with an older time, `mv`, is the limit a modification-time stamp has.)
-fn project_settled(project: &Seen, began: SystemTime) -> bool {
-    /// FAT's 2 s, the coarsest time a file system keeps (`vpm::probe::is_settled`).
-    const MARGIN: u128 = 2_000_000_000;
-    let Ok(began) = began.duration_since(SystemTime::UNIX_EPOCH) else {
-        return false;
-    };
-    let began = began.as_nanos();
-    (project.read.values()).all(|r| r.stat.is_some_and(|(_, time)| time + MARGIN < began))
 }
 
 /// Are the inputs of a check of `opts` that ended with `sess`'s diagnostics all known (module docs)?

@@ -226,6 +226,7 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
@@ -306,6 +307,7 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
         (dir, opts, session, carried)

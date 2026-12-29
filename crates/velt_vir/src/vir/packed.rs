@@ -92,6 +92,15 @@ impl Packed {
         }
     }
 
+    pub(super) fn noting(self, calls: Option<CallNotes>) -> Packed {
+        let calls = calls.map(Box::new);
+        Packed { calls, ..self }
+    }
+
+    pub(super) fn blocks(&self) -> usize {
+        self.blocks as usize
+    }
+
     /// What was noted of the body, if anything.
     pub fn calls(&self) -> Option<&CallNotes> {
         self.calls.as_deref()
@@ -121,7 +130,7 @@ impl Function {
         self.packed.calls = calls;
     }
 
-    fn param_locals(&self) -> Vec<LocalDecl> {
+    pub(super) fn param_locals(&self) -> Vec<LocalDecl> {
         self.locals[..self.params.len().min(self.locals.len())].to_vec()
     }
 

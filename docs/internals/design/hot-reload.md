@@ -371,6 +371,31 @@ the time of the code alone, not of the front end.
 - **Not handed over**: a program that changed its directory or the variables the compiler
   reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
 
+**A version kept on disk** (`crates/veltc/src/dev/kept_start.rs`). The version that runs is written for the next
+start of `velt dev`, which runs it when nothing changed: the front end's work, most of a start, is not done again.
+The bytes are those of a version that is handed over, with each function's body as `Function::pack` keeps it, so
+none is read before its code is made; and from there on all is as above, the check behind the program too.
+
+- **When it is written**: behind the program, as soon as a version that this process built runs; after a save once
+  nobody has saved for 30 s; and once a version that was handed over is checked. On a thread of its own, which on
+  Linux stands back for others.
+- **How**: into a file beside its place, which is then renamed. A process that is killed leaves the old file, the
+  new one or none. The version has a checksum, and so has what stands before it. A file that isn't whole is
+  removed.
+- **Where**: in the build cache (`dev-start`), one file for a program, named by its input. All of them take a
+  quarter of the cache's limit at most; the oldest go first.
+- **When it is run**: its key is this start's (the compiler, std's place and import map, the packages as they are resolved, the options, the directory,
+  the `VELT_*` variables but `VELT_DEV_*`, and those a C compiler reads); what the build looked at is as it was
+  (where imports were looked for, manifests, lockfiles, the workspace, std's files by size and time, what generators
+  and C headers were read: a build's stamp); and every source file holds what was read of it.
+- **An edited program is built**, as ever: the version before the edit is never shown.
+- **Its warnings** are written with it and said again.
+- **Not kept**: a version with std's hooks compiled in while their library is being linked (the next start has it);
+  one whose manifest, lockfile or workspace had changed less than 2 s before its start, as after an install (the
+  packages may be those from before; the next start's is kept);
+  what is not handed over either (above). `VELT_DEV_KEEP=off` keeps none and runs none; `-v` says what was kept, and
+  why a version that is there isn't run.
+
 Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in
 the new one. There the next host may start beside the
 running one, ahead of its answer. The running one says before it builds whether one may, and whether
