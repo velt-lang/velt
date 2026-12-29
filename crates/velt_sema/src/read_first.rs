@@ -29,33 +29,44 @@ pub(crate) fn may_run_code(e: &ast::Expr) -> bool {
     }
 }
 
-/// Is `w` a write of the program's own code to a member that a call reads first, if its name is that or
-/// known only at run time?
-fn replaces(cx: &Ctx, w: &Write) -> bool {
-    (w.name.is_empty() || cx.method_facts.call_first.contains(&w.name))
-        && !(cx.modules.iter()).any(|m| m.is_std && m.file == w.span.file)
+/// Is `w` a write of the program's own code?
+fn is_own(cx: &Ctx, w: &Write) -> bool {
+    !(cx.modules.iter()).any(|m| m.is_std && m.file == w.span.file)
 }
 
 /// Does the program read one of the members `names` first, as far as its bodies are checked?
 pub(crate) fn reads_one(cx: &Ctx, names: &FxHashSet<String>) -> bool {
     let first = &cx.method_facts.call_first;
+    if !names.iter().any(|n| first.contains(n)) {
+        return false;
+    }
+    let one = |n: &str| n.is_empty() || names.contains(n);
     let mut writes = cx.object_copies.writes.iter();
-    names.iter().any(|n| first.contains(n))
-        && writes.any(|w| (w.name.is_empty() || names.contains(&w.name)) && replaces(cx, w))
+    writes.any(|w| one(&w.name) && is_own(cx, w))
+        || Places::of(cx).writes.iter().any(|(n, _)| one(n))
 }
 
 /// Notes the names of those members that the program writes, once its bodies are checked, with when.
 pub(crate) fn note_written(cx: &mut Ctx, writes: &[Write]) {
-    let writes: Vec<&Write> = writes.iter().filter(|w| replaces(cx, w)).collect();
-    let mut outside = writes.clone();
-    if !writes.is_empty() {
+    let (mut run, mut outside) = (BTreeSet::new(), BTreeSet::new());
+    if !cx.method_facts.call_first.is_empty() {
         let places = Places::of(cx);
-        outside.retain(|w| !places.runs(w.span));
-        let made = |w: &&&Write| !places.made.contains(&w.span);
-        let run = writes.iter().filter(made).filter(|w| places.runs(w.span));
-        cx.method_facts.written = run.map(|w| w.name.clone()).collect();
+        let own = writes.iter().filter(|w| is_own(cx, w));
+        let own = own.map(|w| (w.name.as_str(), w.span));
+        let written = places.writes.iter().map(|(n, at)| (n.as_str(), *at));
+        for (name, at) in own.chain(written) {
+            let read = name.is_empty() || cx.method_facts.call_first.contains(name);
+            if !read || places.made.contains(&at) {
+                continue;
+            }
+            match places.runs(at) {
+                true => run.insert(name.to_string()),
+                false => outside.insert(name.to_string()),
+            };
+        }
     }
-    cx.method_facts.written_outside = outside.iter().map(|w| w.name.clone()).collect();
+    cx.method_facts.written = run;
+    cx.method_facts.written_outside = outside;
 }
 
 /// Where the program's own code runs, as far as it matters for a write there.
@@ -67,6 +78,9 @@ struct Places<'a> {
     run: Vec<Span>,
     /// The fields a constructor's own statements assign to `this`.
     made: FxHashSet<Span>,
+    /// The members the code writes by name, of a value of any type (a class's field and a static one are no
+    /// [`Write`]), and those it defines (`Object.defineProperty`); empty for a name not written there.
+    writes: Vec<(String, Span)>,
 }
 
 impl<'a> Places<'a> {
@@ -83,6 +97,74 @@ impl<'a> Places<'a> {
     fn runs(&self, at: Span) -> bool {
         let holds = |s: &Span| s.file == at.file && s.lo <= at.lo && at.hi <= s.hi;
         self.run.iter().any(holds)
+    }
+}
+
+/// The functions that give an object members, each with the argument that names them: a key, or an object
+/// with the members.
+const DEFINERS: [(&str, bool); 4] = [
+    ("defineProperty", true),
+    ("set", true),
+    ("defineProperties", false),
+    ("assign", false),
+];
+
+impl<'a> Places<'a> {
+    /// The members that `target` of an assignment names, also within a pattern (`[o.m, x] = …`).
+    fn targets(&mut self, target: &'a ast::Expr) {
+        struct Members<'p, 'a>(&'p mut Places<'a>);
+        impl<'a> visit::Visit<'a> for Members<'_, 'a> {
+            fn expr(&mut self, e: &'a ast::Expr) {
+                match &e.kind {
+                    ast::ExprKind::Member { prop, .. } => {
+                        self.0.writes.push((prop.name.to_string(), prop.span));
+                    }
+                    ast::ExprKind::Index { index, .. } => {
+                        if let ast::ExprKind::Lit(ast::Lit::Str(name)) = &index.kind {
+                            self.0.writes.push((name.to_string(), e.span));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        visit::walk_expr(target, &mut Members(self));
+    }
+
+    /// The members a call of `Object.defineProperty` and its like gives an object.
+    fn defined(&mut self, callee: &ast::Expr, args: &'a [ast::Expr], at: Span) {
+        let ast::ExprKind::Member { object, prop, .. } = &callee.kind else {
+            return;
+        };
+        let of = |name: &str| matches!(&object.kind, ast::ExprKind::Ident(n) if n.name == name);
+        let definer = DEFINERS.iter().find(|d| d.0 == prop.name);
+        let Some((_, key)) = definer.filter(|_| of("Object") || of("Reflect")) else {
+            return;
+        };
+        for a in args.iter().skip(1).take(if *key { 1 } else { usize::MAX }) {
+            match &a.kind {
+                ast::ExprKind::Lit(ast::Lit::Str(name)) if *key => {
+                    self.writes.push((name.to_string(), at));
+                }
+                ast::ExprKind::Object(props) if !*key => {
+                    self.writes.extend(props.iter().map(|p| match p {
+                        ast::ObjectProp::KeyValue(n, _) | ast::ObjectProp::Shorthand(n) => {
+                            (n.name.to_string(), at)
+                        }
+                        _ => (String::new(), at),
+                    }));
+                }
+                _ => self.writes.push((String::new(), at)),
+            }
+        }
+    }
+
+    /// The code in the pattern of a parameter, which runs with the function.
+    fn pattern(&mut self, p: Option<&'a ast::Pattern>) {
+        if let Some(p) = p {
+            self.run.push(p.span);
+            visit::walk_pattern(p, self);
+        }
     }
 }
 
@@ -115,14 +197,39 @@ impl<'a> visit::Visit<'a> for Places<'a> {
         self.run.push(body.span);
         let values = sig.params.iter().filter_map(|p| p.default.as_ref());
         self.run.extend(values.map(|v| v.span));
+        for p in &sig.params {
+            self.pattern(p.pattern.as_ref());
+        }
+    }
+
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        visit::walk_pattern(&v.pattern, self);
+    }
+
+    fn stmt(&mut self, s: &'a ast::Stmt) {
+        if let ast::StmtKind::ForOf { pattern, .. } = &s.kind {
+            visit::walk_pattern(pattern, self);
+        }
     }
 
     fn expr(&mut self, e: &'a ast::Expr) {
         match &e.kind {
-            ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => self.run.push(e.span),
-            ast::ExprKind::Call { args, .. } | ast::ExprKind::New { args, .. } => {
-                self.run.extend(args.iter().map(|a| a.span));
+            ast::ExprKind::Arrow { params, .. } => {
+                self.run.push(e.span);
+                for p in params {
+                    self.pattern(p.pattern.as_ref());
+                    if let Some(value) = &p.default {
+                        visit::walk_expr(value, self);
+                    }
+                }
             }
+            ast::ExprKind::Function(_) => self.run.push(e.span),
+            ast::ExprKind::Call { callee, args, .. } => {
+                self.run.extend(args.iter().map(|a| a.span));
+                self.defined(callee, args, e.span);
+            }
+            ast::ExprKind::New { args, .. } => self.run.extend(args.iter().map(|a| a.span)),
+            ast::ExprKind::Assign { target, .. } => self.targets(target),
             _ => {}
         }
     }

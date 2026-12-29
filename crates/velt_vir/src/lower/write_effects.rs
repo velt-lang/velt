@@ -626,7 +626,12 @@ impl FnLower<'_, '_> {
             let fields = &self.cx.adt_def(d).fields;
             fields.get(i as usize).is_none_or(|f| f.name == name)
         };
-        w.all || w.any_field || w.fields.iter().any(named)
+        // A static field of a class is a variable of the module (`C.m`).
+        let is_static = |d: &hir::DefId| match hir.def(*d) {
+            hir::Def::Global(g) => g.name.rsplit_once('.').is_some_and(|(_, f)| f == name),
+            _ => true,
+        };
+        w.all || w.any_field || w.fields.iter().any(named) || w.globals.iter().any(is_static)
     }
 
     /// `const f = () => …`: calls of `f` run that closure (`variable_writes`).

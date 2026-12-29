@@ -49,6 +49,24 @@ fn a_member_is_read_first_only_where_an_argument_may_tell() {
             format!("function put(k: string): void {{ o[k] = {f}; }}\nput(\"m\");"),
             Some(Runs),
         ),
+        // By a value's own type: a class's field, a static one; and defined.
+        (
+            format!("{class} constructor() {{ this.m = {f}; }} }}\nconst x = new Made();\nfunction put(): void {{ x.m = {f}; }}\nput();"),
+            Some(Runs),
+        ),
+        (
+            format!("class S {{ static m = {f}; }}\nfunction put(): void {{ S.m = {f}; }}\nput();"),
+            Some(Runs),
+        ),
+        (
+            format!("function put(): void {{ Object.defineProperty(o, \"m\", {{ value: {f} }}); }}\nput();"),
+            Some(Runs),
+        ),
+        // In a parameter's pattern.
+        (
+            format!("function a({{ n = (o.m = {f}, 1) }}: {{ n?: number }}): number {{ return n; }}\na({{}});"),
+            Some(Runs),
+        ),
         // Code that gives the member.
         (
             "const g: any = { get m(): any { return null; } };".into(),
