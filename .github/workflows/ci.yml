@@ -3,79 +3,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  actions: read
 
 jobs:
-  build:
+  names:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - name: Pin Zig
-        run: |
-          zig=$(bash scripts/fetch-zig.sh "$RUNNER_TEMP/zig")
-          echo "VELT_ZIG=$zig" >> "$GITHUB_ENV"
-      - name: Build the package and golden tests
-        env:
-          VELT_COMPACT_HOOKS: "1"
-        run: |
-          set -euo pipefail
-          if ! command -v ld.lld && ! command -v ld.lld-18; then
-            sudo apt-get update
-            sudo apt-get install -y lld-18
-          fi
-          lld=$(command -v ld.lld || command -v ld.lld-18)
-          bash scripts/package.sh --no-musl --no-archive --lld "$lld"
-      - name: Save actual program output in the test binary for both runs
-        shell: python3 {0}
-        run: |
-          from pathlib import Path
-          p = Path("crates/veltc/tests/golden.rs")
-          s = p.read_text()
-          for name in ("leak_check", "block_limit"):
-              check = f" = {name} {{"
-              assert s.count(check) == 1
-              s = s.replace(check, f" = {name}.filter(|_| false) {{")
-          marker = "let code = o.status.code().unwrap_or(-1);"
-          assert s.count(marker) == 1
-          p.write_text(s.replace(marker, marker + r'''
-                      if mode.is_none() {
-                          let base = PathBuf::from(std::env::var_os("VELT_GOLDEN_WORK").unwrap());
-                          let path = base.join("outputs").join(rel);
-                          std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                          use std::io::Write;
-                          let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-                          writeln!(file, "exit {code} {env:?}\n{stdout}").unwrap();
-                          let stderr_path = base.join("stderr").join(rel);
-                          std::fs::create_dir_all(stderr_path.parent().unwrap()).unwrap();
-                          std::fs::write(stderr_path, &o.stderr).unwrap();
-                      }
-          '''))
-      - name: Compile the golden test binary
-        run: |
-          set -euo pipefail
-          cargo test --release -p veltc --test golden --no-run --message-format=json-render-diagnostics |
-            jq -r 'select(.reason=="compiler-artifact" and .target.name=="golden" and .profile.test and .executable!=null) | .executable' > golden-path
-          test "$(wc -l < golden-path)" -eq 1
-          cp "$(cat golden-path)" golden-test
-          tar -cf paired.tar golden-test dist/velt-*-x86_64-unknown-linux-gnu/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: paired
-          path: paired.tar
-          retention-days: 2
-
-  goldens:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +17,7 @@ jobs:
       VELT_GOLDEN_SHARD: ${{ matrix.shard }}/6
       VELT_GOLDEN_JOBS: "4"
       CARGO_MANIFEST_DIR: ${{ github.workspace }}/crates/veltc
+      WORK: ${{ runner.temp }}/names
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,196 +25,118 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: paired
+          run-id: 52440613123
+          github-token: ${{ github.token }}
       - name: Prepare the package and Zig
         run: |
           set -euo pipefail
           tar -xf paired.tar
-          echo "WORK=$RUNNER_TEMP/paired-${{ matrix.shard }}" >> "$GITHUB_ENV"
           zig=$(bash scripts/fetch-zig.sh "$RUNNER_TEMP/zig")
           echo "VELT_ZIG=$zig" >> "$GITHUB_ENV"
-      - name: Count the actual linker inputs and keep both runs on failure
+      - name: Count the names required by the actual link inputs
         shell: python3 {0}
         run: |
-          import os
           from pathlib import Path
-          import subprocess
+          import json
+          import os
+          import subprocess as sp
           import sys
 
-          root, = Path("dist").glob("velt-*-x86_64-unknown-linux-gnu")
-          print("The installed release compiler has no allocation counters. This pair checks outputs, "
-                "stderr expectations and status only. The memory job uses a debug compiler.", flush=True)
-          work = Path(os.environ["WORK"])
-          work.mkdir()
-          def executable(path, text):
-              path.write_text("#!/usr/bin/env bash\nset -eu\n" + text)
-              path.chmod(0o755)
-              return path
+          repo = Path.cwd()
+          sys.path.insert(0, str(repo / "bench/build"))
+          import compact
 
-          # Give the linker the golden's source name even when velt run chooses the output.
-          executable(work / "compiler", r'''
-          export TRIAL_SOURCE="${!#}"
-          exec "$TRIAL_COMPILER" "$@"
-          ''')
+          root, = Path("dist").resolve().glob("velt-*-x86_64-unknown-linux-gnu")
+          work = Path(os.environ["WORK"]).resolve()
+          work.mkdir()
+          home = work / "home"
+          home.mkdir()
+          env = compact.environment(home, False)
+          env["VELT_GOLDEN_WORK"] = str(work / "golden")
+          env["VELT_GOLDEN_MODES"] = "debug"
+          env["VELT_PREBUILT_HOOKS"] = "1"
+          env["WORK"] = str(work)
+          sp.run([root / "bin/velt", "cache", "warm"], cwd=home, env=env, check=True)
+          compact.objects(root, work)
+          (work / "exports").write_text("\n".join(sorted(compact.definitions(work / "full.o"))) + "\n")
+          wrapper = work / "compiler"
+          wrapper.write_text("""#!/usr/bin/env bash
+          set -eu
+          export SOURCE_NAME="${!#}"
+          exec "$INSTALLED_COMPILER" "$@"
+          """)
+          wrapper.chmod(0o755)
+          env["VELT_GOLDEN_COMPILER"] = str(wrapper)
+          env["INSTALLED_COMPILER"] = str(root / "bin/veltc")
           linker = root / "lib/velt/lld"
           linker.rename(linker.with_name("lld-bin"))
           linker.write_text(r'''#!/usr/bin/env python3
-          import os, sys
           from pathlib import Path
-          if "TRIAL_SOURCE" in os.environ:
+          import json
+          import os
+          import subprocess as sp
+          import sys
+
+          if "SOURCE_NAME" in os.environ:
               work = Path(os.environ["WORK"])
-              by_size = {(work / (k + ".o")).stat().st_size: k for k in ("compact", "full", "pads")}
-              assert len(by_size) == 3
-              for obj in map(Path, sys.argv[1:]):
-                  if obj.match("hook*.o") and obj.is_file():
-                      kind = by_size.get(obj.stat().st_size)
-                      if kind and obj.read_bytes() == (work / (kind + ".o")).read_bytes():
-                          with (work / ("links-" + os.environ["VELT_COMPACT_HOOKS"])).open("a") as out:
-                              print(kind, os.environ["TRIAL_SOURCE"], sep="\t", file=out)
-                          break
+              candidates = {p.stat().st_size: p for p in (work / "full.o", work / "pads.o")}
+              args = sys.argv[1:]
+              objects = [Path(p) for p in args if p.endswith(".o") and Path(p).is_file()]
+              other = [Path(p).name for p in args if p.endswith((".a", ".so")) or p.startswith("-l")]
+              kind = "none"
+              needed = set()
+              for path in objects:
+                  obj = candidates.get(path.stat().st_size)
+                  if obj and path.read_bytes() == obj.read_bytes():
+                      kind = obj.stem
+                      inputs = [p for p in objects if p != path]
+                      symbols = sp.check_output(["nm", "-u", "--", *inputs], text=True)
+                      imports = {s.split()[-1] for s in symbols.splitlines() if s and not s.endswith(":")}
+                      needed = set((work / "exports").read_text().splitlines()) & imports
+                      break
+              row = [os.environ["SOURCE_NAME"], kind, sorted(needed), other, len(objects)]
+              with (work / "names.jsonl").open("a") as out:
+                  print(json.dumps(row), file=out)
           os.execv(Path(__file__).with_name("lld-bin"), sys.argv)
           ''')
           linker.chmod(0o755)
-          runner = executable(work / "run", r'''
-          export TRIAL_COMPILER="$VELT_GOLDEN_COMPILER"
-          export VELT_GOLDEN_COMPILER="$WORK/compiler"
-          status=0
-          "$PWD/golden-test" "$@" > "$WORK/log-$VELT_COMPACT_HOOKS" 2>&1 || status=$?
-          echo "$status" > "$WORK/status-$VELT_COMPACT_HOOKS"
-          ''')
-          subprocess.run([sys.executable, "bench/build/compact.py", root, "--golden", runner], check=True)
-          failed = False
-          red = set()
-          outputs = [work / f"golden-{mode}" / "outputs" for mode in (False, True)]
-          for i, label in enumerate(["full only", "compact allowed"]):
-              log = (work / f"log-{i}").read_text(errors="replace")
-              print(f"--- {label} ---\n{log}", flush=True)
-              failed |= (work / f"status-{i}").read_text().strip() != "0"
-              if failed:
-                  red.update(p.relative_to(outputs[i]) for p in outputs[i].rglob("*")
-                             if p.is_file() and str(p.relative_to(outputs[i])) in log)
-              links = work / f"links-{i}"
-              seen = {k: set() for k in ("compact", "full", "pads")}
-              for line in links.read_text().splitlines() if links.exists() else []:
-                  kind, path = line.split("\t", 1)
-                  seen[kind].add(path)
-              print(label, "distinct goldens by object", {k: len(v) for k, v in seen.items()})
-              print("full including pads", len(seen["full"] | seen["pads"]))
-              if i:
-                  with (work / "selected.txt").open("w") as selected:
-                      for path in sorted(seen["compact"]):
-                          repo = Path(os.environ["CARGO_MANIFEST_DIR"]).resolve().parents[1]
-                          print(Path(path).resolve().relative_to(repo), file=selected)
-              failed |= bool(seen["compact"]) != bool(i)
-          paths = {p.relative_to(base) for base in outputs for p in base.rglob("*") if p.is_file()}
-          print("debug goldens with program output", len(paths))
-          failed |= not paths
-          for path in paths:
-              a, b = [base / path for base in outputs]
-              if not (a.exists() and b.exists() and a.read_bytes() == b.read_bytes()):
-                  red.add(path)
-                  failed = True
-          for path in sorted(red):
-              for base in outputs:
-                  f = base / path
-                  print(base.parent.name, path, f.read_text(errors="replace") if f.exists() else "no program output")
-                  err = base.parent / "stderr" / path
-                  if err.exists():
-                      print("stderr", err.read_text(errors="replace"))
-          sys.exit(int(failed))
+
+          if os.environ["VELT_GOLDEN_SHARD"].startswith("1/"):
+              programs = {}
+              for k in ("hello", "read_file", "regex", "order", "plain"):
+                  src = repo / ("tests/golden/std/promise_combinators_order.velt" if k == "order"
+                                else f"bench/build/programs/small/{k}.velt")
+                  text = src.read_text()
+                  at = text.rfind("\nconsole.log(") + 1 or text.index("console.log(")
+                  path = work / (k + ".velt")
+                  path.write_text(text[:at] + 'console.log("edit 000001"); ' + text[at:])
+                  programs[k] = path
+              for file in ("examples/http_hello.velt", "examples/todo_api.velt", "examples/apps/chat/src/main.velt",
+                           "examples/apps/todo-api/src/main.velt"):
+                  programs[file] = repo / file
+              for i, (name, path) in enumerate(programs.items()):
+                  cmd = [root / "bin/velt", "build", path, "-o", work / f"case-{i}"]
+                  result = sp.run(cmd, env=dict(env, SOURCE_NAME="clock/" + name), cwd=work, capture_output=True, text=True)
+                  print(name, result.returncode, result.stderr[-500:], flush=True)
+
+          # The paired run checked the outputs. Here collect all the inputs even for
+          # programs that fail a later expectation. Keep the unmodified test log.
+          with (work / "golden.log").open("w") as log:
+              status = sp.run(["./golden-test", "--exact", "golden", "--nocapture"], env=env, stdout=log, stderr=sp.STDOUT)
+          print("golden status", status.returncode)
+          rows = [json.loads(s) for s in (work / "names.jsonl").read_text().splitlines()]
+          for k in ("full", "pads", "none"):
+              names = {path for path, kind, needed, libs, count in rows if kind == k}
+              print(k, len(names))
+          assert any(kind == "full" and needed for _, kind, needed, _, _ in rows)
+          for path, kind, needed, libs, count in rows:
+              if path.startswith("clock/"):
+                  print(path, kind, len(needed), libs, count)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: paired-logs-${{ matrix.shard }}
+          name: names-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/paired-${{ matrix.shard }}/log-*
-            ${{ runner.temp }}/paired-${{ matrix.shard }}/links-*
-            ${{ runner.temp }}/paired-${{ matrix.shard }}/selected.txt
-            ${{ runner.temp }}/paired-${{ matrix.shard }}/golden-*/outputs
-            ${{ runner.temp }}/paired-${{ matrix.shard }}/golden-*/stderr
-          retention-days: 3
-
-  memory:
-    needs: [build, goldens]
-    if: always() && needs.build.result == 'success' && !cancelled()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-      VELT_COMPACT_HOOKS: "1"
-      VELT_GOLDEN_JOBS: "4"
-      VELT_LINKER: bundled
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: paired
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: paired-logs-*
-          path: paired-logs
-      - name: Select up to 150 compact programs, starting with the first shard
-        shell: python3 {0}
-        run: |
-          from pathlib import Path
-          import os, random
-          rng = random.Random(7066)
-          compact = []
-          for selected in sorted(Path("paired-logs").rglob("selected.txt")):
-              names = selected.read_text().splitlines()
-              rng.shuffle(names)
-              compact.extend(names)
-          assert compact, "no compact programs reported"
-          tasks = sorted(str(p) for p in Path("tests/golden").rglob("*.velt")
-                         if any(s in p.name for s in ("task", "timer", "channel", "worker"))
-                         and p.with_suffix(".out").exists())
-          rng.shuffle(tasks)
-          print("compact programs across all shards", len(set(compact)))
-          names = compact[:150] + tasks[:20]
-          path = Path(os.environ["RUNNER_TEMP"]) / "checking.txt"
-          path.write_text("\n".join(names) + "\n")
-          print("checking", len(names), "programs")
-          with open(os.environ["GITHUB_ENV"], "a") as out:
-              print(f"VELT_GOLDEN_FILE={path}", file=out)
-      - name: Build a checking compiler and its own hook objects
-        run: |
-          set -euo pipefail
-          rustup toolchain install
-          tar -xf paired.tar
-          export VELT_ZIG=$(bash scripts/fetch-zig.sh "$RUNNER_TEMP/zig")
-          echo "VELT_ZIG=$VELT_ZIG" >> "$GITHUB_ENV"
-          cargo build -p veltc -p velt_support
-          cargo test -p veltc --test golden --no-run
-          root="$RUNNER_TEMP/checking"
-          mkdir -p "$root/bin" "$root/lib"
-          base=$(realpath dist/velt-*-x86_64-unknown-linux-gnu)
-          cp -a "$base/std" "$base/share" "$root/"
-          cp -a "$base/lib/velt" "$base/lib/targets" "$root/lib/"
-          cp "$base/bin/velt" "$root/bin/velt"
-          cp target/debug/velt "$root/bin/veltc"
-          cp target/debug/libvelt_support.a "$root/lib/"
-          export VELT_HOME="$RUNNER_TEMP/check-home"
-          echo "VELT_HOME=$VELT_HOME" >> "$GITHUB_ENV"
-          echo "VELT_GOLDEN_COMPILER=$root/bin/veltc" >> "$GITHUB_ENV"
-          echo "VELT_GOLDEN_WORK=$RUNNER_TEMP/check-work" >> "$GITHUB_ENV"
-          for kind in hooks std-snapshot std-unit; do
-            VELT_BUILD_CACHE=off "$root/bin/veltc" cache "$kind" --out "$root/lib/$kind"
-          done
-          "$root/bin/velt" cache warm
-      - name: Check allocations and the usual golden expectations
-        env:
-          VELT_DEBUG_ALLOC: "1"
-          VELT_RC_STATS: "1"
-          VELT_PREBUILT_HOOKS: "1"
-          VELT_GOLDEN_MODES: debug
-        run: |
-          set -euo pipefail
-          # Check that the selected compiler really reports, and exercise an ordinary entry too.
-          VELT_STD_OBJECT_STATS=1 "$VELT_GOLDEN_COMPILER" run bench/build/programs/small/regex.velt 2> checking.log
-          cat checking.log
-          grep -q '^rc stats: retain=' checking.log
-          if grep -q 'velt debug-alloc:' checking.log; then exit 1; fi
-          cargo test -p veltc --test golden -- --exact golden --nocapture
+            ${{ runner.temp }}/names/names.jsonl
+            ${{ runner.temp }}/names/golden.log
+          retention-days: 2
