@@ -23,8 +23,12 @@ async function take(port: number): Promise<TcpStream> {
   return conn;
 }
 
-/** How many bytes the process grows by for each of 400 connections taken over and quiet. */
-async function heldByEach(): Promise<number> {
+// Three windows of 144 pairs plus 64 to warm up still fit under 1,024 descriptors.
+// At the limit one window grows by 576 KiB, more than a 512 KiB allocator page.
+const WINDOW = 144;
+
+/** Growth per quiet connection, keeping every earlier connection open. */
+async function heldByEach(): Promise<number[]> {
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
     if (!isUpgradeRequest(req, "quiet")) {
       return new Response("plain");
@@ -34,33 +38,59 @@ async function heldByEach(): Promise<number> {
     return up.response;
   });
   const open: TcpStream[] = [];
-  // The first ones also fill the allocator's pages.
-  for (let i = 0; i < 100; i++) {
+  const samples: number[] = [];
+  for (let i = 0; i < 64; i++) {
     open.push(await take(server.port));
   }
-  const before = process.memoryUsage().heapUsed as number;
-  for (let i = 0; i < 400; i++) {
-    open.push(await take(server.port));
+  let before = process.memoryUsage().heapUsed as number;
+  for (let w = 0; w < 3; w++) {
+    for (let i = 0; i < WINDOW; i++) {
+      open.push(await take(server.port));
+    }
+    const after = process.memoryUsage().heapUsed as number;
+    samples.push((after - before) / WINDOW);
+    before = after;
   }
-  const each = ((process.memoryUsage().heapUsed as number) - before) / 400;
   for (const conn of open) {
     conn.close();
   }
   await server.shutdown();
-  return each;
+  return samples;
 }
 
 describe("a quiet connection taken over from HTTP", () => {
   it("keeps no buffer for responses", async () => {
-    // The checking allocator keeps the last 64 MiB freed, so the process grows by what each
-    // connection gave back too: this program measures again without it.
-    if (process.env.VELT_DEBUG_ALLOC == "1") {
-      const env = new Map([["VELT_DEBUG_ALLOC", "0"]]);
+    // Keep both ends on one worker. A new worker brings its own stack and heap,
+    // and the checking allocator keeps up to 64 MiB of freed blocks.
+    if (
+      process.env.VELT_DEBUG_ALLOC == "1" ||
+      process.env.VELT_THREADS != "1" ||
+      process.env.VELT_RESCUE != "0"
+    ) {
+      const env = new Map([
+        ["VELT_DEBUG_ALLOC", "0"],
+        ["VELT_THREADS", "1"],
+        ["VELT_RESCUE", "0"],
+      ]);
       const plain = await exec(process.argv[0], args(), { env });
       // A test program ends with 0 also when a test failed: its line says how it went.
-      expect(plain.stdout + plain.stderr).toContain(" ok a quiet connection");
+      const report = plain.stdout + plain.stderr;
+      if (!report.includes("ok a quiet connection")) {
+        throw new Error(report);
+      }
       return;
     }
-    expect(await heldByEach()).toBeLessThan(4096);
+    // The OS counts whole pages. One jump in committed memory can affect a
+    // window, but a buffer held by every connection grows all three.
+    const windows = await heldByEach();
+    const median = windows.slice().sort((a, b) => a - b)[1];
+    if (!(median < 4096)) {
+      throw new Error(
+        "expected a median below 4096 bytes per quiet connection, got " +
+          median +
+          " from windows of " +
+          windows.join(", "),
+      );
+    }
   });
 });
