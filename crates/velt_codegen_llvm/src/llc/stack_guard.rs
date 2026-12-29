@@ -22,6 +22,9 @@
 /// The WebAssembly global with the lowest address of the thread's stack.
 pub(crate) const LOW: &str = "velt_stack_low";
 
+/// The linker's stack pointer, as a module that doesn't have it yet declares it.
+const POINTER: &str = "@__stack_pointer = external addrspace(1) global i32";
+
 /// `ir`, a module of LLVM text, with the check in every function that has a frame.
 pub(super) fn guarded(ir: &str) -> String {
     let mut out = String::with_capacity(ir.len() + ir.len() / 16);
@@ -35,9 +38,10 @@ pub(super) fn guarded(ir: &str) -> String {
             out.push_str("}\n");
         }
     }
-    // Last: a module's target comes before its globals.
-    if !ir.contains("@__stack_pointer = ") {
-        out.push_str("@__stack_pointer = external addrspace(1) global i32\n");
+    // Last: a module's target comes before its globals. (A program's text may hold these letters too.)
+    if !ir.lines().any(|l| l.starts_with("@__stack_pointer = ")) {
+        out.push_str(POINTER);
+        out.push('\n');
     }
     out
 }
@@ -171,7 +175,16 @@ mod tests {
             "define %a %b %velt.seen store %c %velt.seen define define %velt.seen call define \
                     %velt.seen %b";
         assert_eq!(kinds.join(" "), want, "{out}");
-        assert_eq!(out.matches("@__stack_pointer = ").count(), 1);
+        assert_eq!(out.lines().filter(|l| *l == POINTER).count(), 1);
         assert_eq!(out.lines().filter(|l| *l == "}").count(), 4);
+    }
+    /// The declaration is there once, whatever the program's own text says.
+    #[test]
+    fn the_stack_pointer_is_declared_where_no_line_does() {
+        let text = "@s = constant [20 x i8] c\"@__stack_pointer = \\00\"\n";
+        let f = "define void @f() {\n  %a = alloca i64, align 8\n  ret void\n}\n";
+        let declared = |ir: &str| guarded(ir).lines().filter(|l| *l == POINTER).count();
+        assert_eq!(declared(&format!("{text}\n{f}")), 1);
+        assert_eq!(declared(&format!("{POINTER}\n{text}\n{f}")), 1);
     }
 }

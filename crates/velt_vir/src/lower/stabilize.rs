@@ -14,6 +14,9 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
+#[path = "plain_array_arg.rs"]
+mod plain_array_arg;
+
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;

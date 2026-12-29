@@ -5,7 +5,7 @@ use velt_sema::hir::TyId;
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::super::operand::proj;
 use super::super::{cint, ice, FnLower};
-use super::ViewFlush;
+use super::{ViewFlush, ViewPart};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -25,8 +25,17 @@ impl FnLower<'_, '_> {
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let pp = self.operand_place(bx, Ty::Ptr);
-        let (is, v) = self.array_view_of_hdr(&proj(&pp, Proj::Deref(payload)));
+        let hdr = proj(&pp, Proj::Deref(payload));
         let (yes, join) = (self.new_block(), self.new_block());
+        if matches!(what, ViewFlush::All) && self.view_called(t) {
+            self.view_asked(&hdr, join);
+            let own = self.addr(hdr);
+            self.view_call(ViewPart::Flush, vec![own], t, None);
+            self.goto(join);
+            return self.switch_to(join);
+        }
+        self.unless_filled(&hdr, join);
+        let (is, v) = self.array_view_of_hdr(&hdr);
         self.branch(is, yes, join);
         self.switch_to(yes);
         let view = || ty::ArrayView::arg(v.clone());

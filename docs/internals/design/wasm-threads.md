@@ -95,8 +95,9 @@ an address knows a size of the memory that covers it.**
 - A growth writes the new size to one word, `velt_memory_pages`, before the thread that grew can give
   out an address in the new part. The word only grows.
 - After each atomic operation that can bring an address from another thread, the thread compares that
-  word with `memory.size`, its own note, and grows by 0 if its own is less. That is every atomic
-  load, exchange and compare-exchange, and the other operations and fences that acquire.
+  word with `memory.size`, its own note, and grows by 0 if its own is less. That is every one
+  that gives back a word, in any order (the word may be an address with a tag), and every fence that
+  acquires.
 
 It holds by induction. An address reaches a thread through an atomic operation (a lock's, a queue's, a
 channel's, or the fence before a value's last owner takes it apart) on a word it already may touch.
@@ -242,7 +243,7 @@ Chromium 159 (V8 15.9), 4 cores, Linux; `bench/wasm_threads/` has the programs a
 - **The look at the memory's size** is two loads and a compare after an atomic operation. JSON of 4,000
   objects takes 60.8 ms with it and 60.9 without, a tree walked by recursion 22.7 and 23.9 ms, and a
   program of nothing but channels and locks the same on 1, 4 and 8 workers within its spread of 8 %.
-  It adds 73 KB to the Mandelbrot program, 8 KB compressed; the size above is from before it.
+  It adds 74 KB to the Mandelbrot program, 8 KB compressed; the size above is from before it.
 - **A build for one thread**, native or WebAssembly, generates the same code as without this
   feature: the variants are separate files, which it doesn't load.
 

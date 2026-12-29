@@ -119,6 +119,16 @@ pub fn first_source_below(dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// How the source file at `path` is parsed, by its name: the one place for a program's load and for the
+/// editor, which parses a text before it is loaded.
+pub fn parse_options(path: &Path) -> velt_syntax::ParseOptions<'static> {
+    velt_syntax::ParseOptions {
+        plain_ts: is_plain_ts(path),
+        tsx: path.extension().is_some_and(|e| e == "tsx"),
+        defines: None,
+    }
+}
+
 /// Whether `path` is a TypeScript file without JSX (`.ts`): JSX is allowed only in `.tsx` (and
 /// `.velt`) files, as in TypeScript.
 pub fn is_plain_ts(path: &Path) -> bool {

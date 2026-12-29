@@ -61,8 +61,12 @@ const PAGE_STATES: u64 = 4096;
 const ROOM = new Atomic<u64>(0);
 const ROOM_END = new Atomic<u64>(0);
 const ROOM_LOCK = new Atomic<bool>(false);
-/** The page of the sentence. */
+/**
+ * The page of the sentences: the counts' (`report`), and `FAILURE` bytes in that of a failure, which
+ * another thread may say meanwhile.
+ */
 const REPORT = new Atomic<u64>(0);
+const FAILURE: u64 = 1024;
 
 const MADE = new Atomic<u64>(0);
 const BACK = new Atomic<u64>(0);
@@ -291,7 +295,7 @@ export function report(blocks: u64, returns: u64): void {
 @noInline
 function fail(what: string, p: u64, size: u64, at: u64): never {
   while (SAID.exchange(true)) {}
-  const buf = REPORT.load();
+  const buf = REPORT.load() + FAILURE;
   let n = put(buf, 0, "velt heap: ");
   n = put(buf, n, what);
   n = put(buf, n, " (block 0x");

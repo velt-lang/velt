@@ -47,7 +47,7 @@ async function run(n: i64): Promise<bool> {
   return down(n, page(1.0)).a.a > 0.0;
 }
 
-/** A walk of std's as deep: it stops with an error the program can catch. */
+/** A walk of std's as deep: it comes to its end, or stops with the one error for that. */
 async function writes(): Promise<string> {
   let deep: any = { end: true };
   for (let i = 0; i < 3000; i++) {
@@ -57,7 +57,8 @@ async function writes(): Promise<string> {
     const text = JSON.stringify(deep, (k: string, v: any): any => v);
     return text.length > 3000 ? "written" : "short";
   } catch (e) {
-    return "written";
+    const out = e instanceof RangeError && e.message.startsWith("Maximum call stack size exceeded");
+    return out ? "written" : `failed: ${e}`;
   }
 }
 

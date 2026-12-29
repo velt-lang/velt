@@ -43,6 +43,7 @@ static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static VIEW_PAIRS: AtomicU64 = AtomicU64::new(0);
+static GENERIC_CAST_WALKS: AtomicU64 = AtomicU64::new(0);
 static TAG_WALKS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
@@ -231,6 +232,11 @@ pub(crate) fn add_source_list() {
     add(&SOURCE_LISTS, 1);
 }
 
+/// The program was walked for the types its generic code casts to (`Ctx::instantiated_view_targets`).
+pub(crate) fn add_generic_cast_walk() {
+    add(&GENERIC_CAST_WALKS, 1);
+}
+
 /// Adds `n` pairs of an object type and a type it may be a view at that were looked at
 /// (`view_refusal`).
 pub(crate) fn add_view_pairs(n: usize) {
@@ -398,6 +404,9 @@ pub struct CheckWork {
     /// Pairs of an object type and a type it may be a view at that were looked at
     /// (`view_refusal`).
     pub view_pairs: u64,
+    /// Walks over the program for the types its generic code casts to
+    /// (`Ctx::instantiated_view_targets`).
+    pub generic_cast_walks: u64,
     /// Modules looked through for a `[Symbol.toStringTag]` (`Ctx::writes_string_tag`).
     pub tag_walks: u64,
     /// Remembered trials run, not counting those answered from memory (`trial_memo`).
@@ -487,6 +496,7 @@ pub fn check_work() -> CheckWork {
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         view_pairs: VIEW_PAIRS.load(Ordering::Relaxed),
+        generic_cast_walks: GENERIC_CAST_WALKS.load(Ordering::Relaxed),
         tag_walks: TAG_WALKS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),

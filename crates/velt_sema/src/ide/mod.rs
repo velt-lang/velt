@@ -81,13 +81,14 @@ pub fn check_for_ide(
     root: usize,
     load: Option<&crate::LoadFn>,
 ) -> Analysis {
+    use velt_common::give_up;
+    let token = give_up::token();
     std::thread::scope(|s| {
+        let check = || check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET);
         let spawned = std::thread::Builder::new()
             .name("velt-sema-ide".into())
             .stack_size(crate::SEMA_STACK_BYTES)
-            .spawn_scoped(s, || {
-                check_on_current_thread(modules, root, load, crate::SEMA_STACK_BUDGET)
-            });
+            .spawn_scoped(s, move || give_up::go_on(token, check));
         match spawned {
             Ok(handle) => handle
                 .join()
