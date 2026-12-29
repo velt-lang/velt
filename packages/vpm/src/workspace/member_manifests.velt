@@ -1,0 +1,65 @@
+// vpm (internal): the manifests of packages a path leads to, which may be members of a workspace of
+// their own.
+
+import { Manifest, WORKSPACE_FILE } from "registry-core";
+import { join } from "velt/path";
+import { parentOf } from "../files/paths";
+import { manifestBase } from "../files/real";
+import { isWorkspace } from "../manifest/dependencies";
+import { manifestAt, writtenManifestAt } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceListing } from "./find";
+import { inheritsVersion, isBelow } from "./member_version";
+import { Workspace } from "./workspace";
+
+/** Whether `manifest`, as it is written, leaves its version or a dependency to the workspace. */
+export function usesWorkspace(manifest: Manifest): bool {
+  return inheritsVersion(manifest) || [...manifest.dependencies.values()].some(isWorkspace);
+}
+
+/**
+ * Reads the manifests of path packages, each `"workspace"` in one replaced by what the package's own
+ * workspace says. The compiler without a package manager reads them by the same rule
+ * (`manifest_of` in crates/vpm/src/local.rs).
+ */
+export class MemberManifests {
+  #workspaces: Map<string, Workspace> = new Map();
+
+  // Where a workspace's file was looked for, for the packages that needed one.
+  #files: Set<string> = new Set();
+
+  /**
+   * The files of the workspaces that said what a `"workspace"` is, and the places nearer to a package
+   * where there was none: one that appears there would say it instead.
+   */
+  get files(): string[] {
+    return [...this.#files];
+  }
+
+  /**
+   * The manifest of the package in `dir`, for a build of `rootDir`. Its workspace is read only when the
+   * manifest needs it: a package that says all itself doesn't depend on its neighbours being in order.
+   * A workspace outside the directory `within`, a repository's checkout, says nothing.
+   */
+  at(dir: string, rootDir: string, within: string | null = null): Manifest throws VpmError {
+    const manifest = writtenManifestAt(dir);
+    if (!usesWorkspace(manifest)) {
+      return manifest;
+    }
+    // A link (npm's `node_modules/x`) is no member; what it leads to may be.
+    const own = manifestBase(dir, rootDir);
+    const root = findWorkspaceRoot(own);
+    if (
+      root == null || (within != null && !isBelow(root, within)) || workspaceListing(own) == null
+    ) {
+      return manifestAt(dir, within);
+    }
+    for (let at: string | null = own; at != null; at = at == root ? null : parentOf(at)) {
+      this.#files.add(join(at, WORKSPACE_FILE));
+    }
+    const workspace = this.#workspaces.get(root) ?? Workspace.load(root);
+    this.#workspaces.set(root, workspace);
+    const member = workspace.memberAt(own);
+    return member == null ? manifestAt(dir, within) : workspace.effectiveManifest(member);
+  }
+}

@@ -1,0 +1,27 @@
+// An object that the program casts and then reads one of its inner fields of: nothing tells the cast
+// from a copy, so what the object itself can't do (lose a field that it always has) is done to the
+// value the cast gives, as in JavaScript.
+interface Helper {
+  isServer: boolean;
+  ctx?: { url: string };
+}
+interface Q {
+  h: Helper;
+  x?: number;
+}
+function deleted(): void {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, x: 1 };
+  const c = o as unknown as Q;
+  delete c.x;
+  console.log(Object.keys(c), "x" in c, o.h.isServer, o.h.ctx.url);
+}
+deleted();
+
+// Another object cast to the same type, which is seen again: it is the one that is written to.
+function written(): void {
+  const o = { h: { isServer: true, ctx: { url: "/" } }, n: 1 };
+  const c = o as unknown as Q;
+  c.x = 2;
+  console.log(Object.keys(o), c.x, o.h.isServer);
+}
+written();

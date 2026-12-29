@@ -1,0 +1,20 @@
+// A registry of handlers keeps its functions where it is, though another object is seen as a record and an
+// object with a field of a handler's name is sent (closure_by_any_kept).
+import { channel } from "velt/sync";
+class Held { list: (() => void) | null = null; }
+class Registry {
+  handlers: Record<string, () => void> = {};
+  on(name: string, f: () => void): void { this.handlers[name] = f; }
+  run(name: string): void { this.handlers[name]?.(); }
+}
+function count(x: any): number { return Object.keys(x as Record<string, unknown>).length; }
+function main() {
+  let n = 0;
+  const reg = new Registry();
+  reg.on("list", () => { n += 1; });
+  const held = new Held();
+  held.list = () => { console.log("x"); };
+  reg.run("list");
+  console.log(channel<Held[]>(1).trySend([held]), n, count({ a: 1, b: 2 }));
+}
+main();

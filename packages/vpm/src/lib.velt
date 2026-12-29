@@ -70,13 +70,24 @@ export {
   parentOf,
   relative,
 } from "./files/paths";
+export { gitIn } from "./git/run_git";
 export { HttpError } from "./http/http_error";
 export { HttpLimits } from "./http/limits";
 export { HttpResponse, request, RequestOptions } from "./http/request";
 export { download } from "./url/download";
 export { UrlSpec } from "./url/url_spec";
 export { Dependency } from "registry-core";
+export { changedBy, localView, stillLed } from "./local/in_force";
+export {
+  AUTO_LOCAL,
+  LocalChoice,
+  localChoiceText,
+  localPlaces,
+  NO_LOCAL,
+  parseLocalChoice,
+} from "./local/local_layer";
 export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
+export { DependencyField } from "./manifest/edit";
 export { DATABASES, OlderPackage, ReleaseTags, withReleaseTags } from "./manifest/own_packages";
 export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_at";
 export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";
@@ -120,7 +131,19 @@ export {
   tokenFor,
 } from "./registry/credentials";
 export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
-export { addNative, Bundles, checkPublic, publish } from "./registry/publish";
+export {
+  addNative,
+  Bundles,
+  checkPublic,
+  publish,
+  publishedRequirements,
+  publishedVersion,
+} from "./registry/publish";
+export {
+  PublishedManifest,
+  publishedManifest,
+  publishedMember,
+} from "./registry/published_manifest";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles, unpublishedLicenses } from "./cache/contents";
 export { placeFiles } from "./files/place";
@@ -134,6 +157,7 @@ export {
   nameDirectories,
   packageNames,
 } from "./registry/registry_dir";
+export { isAsPublished } from "./registry/as_published";
 export { promisedTargets } from "./registry/publish";
 export { lockRegistry, REGISTRY_LOCK } from "./registry/registry_lock";
 export { isOpenable } from "./login/sign_in";

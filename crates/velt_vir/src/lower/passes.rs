@@ -63,6 +63,8 @@ struct Handed {
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     calm: Option<Option<Box<super::can_throw::Calm>>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
+    /// In `velt dev`, whose later passes leave out code (`Cx::slot_lists`).
+    slot_lists: Vec<(super::glue::SlotKey, Vec<Vec<hir::TyId>>)>,
 }
 
 impl Handed {
@@ -80,6 +82,7 @@ impl Handed {
             can_throw: cx.can_throw.take(),
             calm: cx.calm.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
+            slot_lists: cx.slot_lists(),
         }
     }
 
@@ -94,6 +97,7 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
+        cx.take_slot_lists(self.slot_lists);
         self.locs
     }
 }
@@ -190,7 +194,8 @@ fn start_after(
 }
 
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
-/// `velt dev` reload lowers edited functions into it).
+/// `velt dev` reload lowers edited functions into it). Only a reload asks for both the
+/// seed and the context, so only then can the context give up its bodies.
 pub(super) fn lower_program_kept<'h>(
     hir: &'h hir::Program,
     opts: &LowerOptions,
@@ -222,6 +227,13 @@ fn lower_passes<'h>(
     let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;
+    // Whether a pass leaves out the module constants nothing reads (module_state/unread.rs). In `velt dev`
+    // not until one has found what they count: an edit that reads one for the first time would count
+    // it then, which no running program can take in. A start from what an earlier one counted has that.
+    let known = opts
+        .counted_seed
+        .is_some_and(|s| !s.is_empty() && !s.borrowed);
+    let mut leaves_out = !opts.jit || known;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -260,7 +272,7 @@ fn lower_passes<'h>(
         cx.check_can_throw();
         cx.find_rejecting();
         cx.lay.endless = Some(endless.clone());
-        cx.find_answered_shapes(&endless);
+        cx.open_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
@@ -300,6 +312,7 @@ fn lower_passes<'h>(
             seeded = !seed.is_empty();
             cx.borrowed_start = seeded && seed.borrowed;
             counted = cx.with_seed(counted, seed);
+            cx.check_tables(&counted);
             cx.boxing = counted.clone();
         }
         // Not where the pass computes which types can form cycles: what a record's glue shares while
@@ -319,8 +332,16 @@ fn lower_passes<'h>(
             None => record::off(),
         }
         // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
-        if !keep && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none() {
-            cx.find_silent_slots();
+        let leaves = (!keep || cx.jit) && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none();
+        match leaves_out {
+            _ if !leaves => {}
+            true => {
+                cx.find_silent_slots();
+                if let Some(seed) = opts.counted_seed {
+                    cx.need_slots(&seed.slots);
+                }
+            }
+            false => cx.note_read_slots(),
         }
         cx.seed_functions();
         cx.drain(false);
@@ -389,6 +410,15 @@ fn lower_passes<'h>(
             keep::report(&mut cx, &asked);
             asked_before.push(cx.said_by_functions(asked));
         }
+        if next == counted && leaves && !leaves_out && cx.may_leave_out() {
+            leaves_out = true;
+            again(pass, "without the constants nothing reads");
+            record::stop();
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        leaves_out = true;
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
             may_sketch = false;
@@ -531,25 +561,27 @@ fn lower_passes<'h>(
                     start: start_after(&mut cx, &next, last),
                 },
             };
-            let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
             let wrong_guess = steps_guessed && cx.observes_steps();
+            // For the pass that one of the reasons below asks for.
+            let types_now = (wrong_guess || !no_await_steps).then(|| cx.types.clone());
+            let kept_types = || types_now.unwrap_or_else(|| ice("a pass more without its types"));
             let only_inline_all = (cx.sched_observers.iter())
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
             let entry_poll =
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
-                true => (cx.finish_copy(), Some(cx)),
+                true => (cx.finish_kept(want_seed), Some(cx)),
                 false => (cx.finish(), None),
             };
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -558,7 +590,7 @@ fn lower_passes<'h>(
                 // Lower again without the steps: the program then has no step code at all.
                 again(pass, "nothing observes its await steps");
                 no_await_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -572,7 +604,7 @@ fn lower_passes<'h>(
                 // Lower again without the entry's steps.
                 again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;

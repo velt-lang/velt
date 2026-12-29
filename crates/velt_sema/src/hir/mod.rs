@@ -30,6 +30,7 @@
 mod adt;
 mod const_array;
 mod decorators;
+mod defs;
 mod extern_fn;
 mod fields;
 mod fresh;
@@ -40,6 +41,7 @@ mod local_def;
 mod modes;
 mod module_state;
 mod nothing;
+pub(crate) mod numbers;
 mod numeric;
 mod object_views;
 mod ops;
@@ -57,6 +59,8 @@ use velt_common::Span;
 pub use adt::{AdtDef, AdtKind};
 pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
+pub use defs::Defs;
+pub(crate) use defs::ABSENT;
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
 pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
@@ -67,6 +71,7 @@ pub use local_def::LocalDef;
 pub use modes::{failed_assertion, failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
+pub use numbers::NewNumbers;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
@@ -168,7 +173,7 @@ pub enum Entry {
 pub struct Program {
     pub types: TyTable,
     /// Indexed by `DefId`.
-    pub defs: Vec<Def>,
+    pub defs: Defs,
     /// The user's `main` (M1: `function main(): void | i32`; M3: may be async). `None` only for
     /// a library root checked with `require_main: false` (`velt check`); lowering needs `Some`.
     pub entry: Option<DefId>,

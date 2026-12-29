@@ -34,6 +34,7 @@ mod roles;
 mod told;
 mod trampoline;
 mod version;
+mod widening;
 
 pub use alike::Whole;
 
@@ -69,6 +70,8 @@ pub struct DevSession {
     runtime: Vec<(String, usize)>,
     /// Swappable functions by key: slot and trampoline address.
     slots: FxHashMap<String, (Slot, usize)>,
+    /// Old slots whose code may assume a narrower set of arguments (#7979).
+    widening: FxHashSet<String>,
     /// Pinned functions by key: their newest code.
     pinned: FxHashMap<String, usize>,
     running: Option<Facts>,
@@ -101,6 +104,8 @@ pub struct DevSession {
     notes: Option<notes::Notes>,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
+    /// The slots of the running version whose initializers do nothing ([`refresh`]).
+    left_out: FxHashSet<u32>,
     /// The process's memory when a value in the block was first replaced, and now
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
@@ -128,25 +133,7 @@ enum State {
     New,
 }
 
-/// The order in which a version's slots are switched to its code (function indices; a store
-/// releases the ones before it). New keys first: only new code calls them, and once an existing
-/// slot points to new code, running threads may call a new key through it at once (#880: a new
-/// function's empty slot crashed a request that ran its new caller). Then the functions the
-/// version's own module state descriptor points at (`desc_funcs`: its `init`, `drop` and
-/// `rest`), which the descriptor reaches through their slots: a request that runs a new user of
-/// the block before them makes the new block, and the runtime initializes it once, with the
-/// code those slots hold (#2811: the old initializers, so a changed initial value was lost for
-/// good). The other existing keys last.
-pub(crate) fn store_order(trampolines: &[Option<usize>], desc_funcs: &[usize]) -> Vec<usize> {
-    let all = 0..trampolines.len();
-    let new = all.clone().filter(|&i| trampolines[i].is_some());
-    let desc = desc_funcs
-        .iter()
-        .copied()
-        .filter(|&i| trampolines.get(i) == Some(&None));
-    let rest = all.filter(|i| trampolines[*i].is_none() && !desc_funcs.contains(i));
-    new.chain(desc).chain(rest).collect()
-}
+pub(crate) use widening::store_order;
 
 /// Does static `i` of `program` point, itself or through the statics it points at, at a pinned
 /// function in `define`? An earlier version's copy points at that one's code.
@@ -256,6 +243,7 @@ impl DevSession {
                 .map(|(n, p)| (n.to_string(), *p as usize))
                 .collect(),
             slots: FxHashMap::default(),
+            widening: FxHashSet::default(),
             pinned: FxHashMap::default(),
             running: None,
             kept: None,
@@ -268,6 +256,7 @@ impl DevSession {
             record: None,
             notes: None,
             again: vec![],
+            left_out: FxHashSet::default(),
             replaced_from: None,
             memory: None,
             edited: vec![],
@@ -319,8 +308,9 @@ impl DevSession {
         let all: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
         let facts = Facts::of(program);
         let statics = Statics::of(&facts, Some);
-        let code = self.install(program, &all, true, &statics, State::New, timings)?;
+        let code = self.install(program, &all, None, &statics, State::New, timings)?;
         self.running = Some(facts);
+        self.left_out = refresh::left_out(program);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
         Ok(JitProgram { main })
     }
@@ -396,8 +386,20 @@ impl DevSession {
         let running = self.running.as_mut()?;
         let defined = change.indices(running, &keys);
         let part = (!keys.is_empty()).then(|| part::of(program, &defined));
+        let mut first = vec![];
         // Before the facts become this version's: one that isn't taken in is not what runs.
         if let Some(part) = &part {
+            let new_desc = !matches!(state, State::Kept);
+            first = match widening::order(
+                &self.widening,
+                &part.program,
+                defined.len(),
+                new_desc,
+                |k| self.slots.contains_key(k),
+            ) {
+                Ok(order) => order,
+                Err(why) => return Some(Ok(Reload::Restart(why))),
+            };
             let known = |s: &str| {
                 self.runtime.iter().any(|(name, _)| name == s)
                     || program.funcs.iter().any(|f| f.symbol == s)
@@ -426,7 +428,14 @@ impl DevSession {
             };
             timings.push(("part", start.elapsed()));
             let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-            let done = self.install(&part.program, &define, false, &statics, state, timings);
+            let done = self.install(
+                &part.program,
+                &define,
+                Some(first),
+                &statics,
+                state,
+                timings,
+            );
             if let Err(e) = done {
                 self.adrift = true;
                 return Some(Err(e));
@@ -489,6 +498,8 @@ impl DevSession {
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },
                 };
+                // State::New also covers programs without any module state.
+                let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
                 // Nothing compiled (e.g. only comments changed): no new module either.
                 if !keys.is_empty() {
                     let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
@@ -498,10 +509,27 @@ impl DevSession {
                         .map(|(i, _)| i)
                         .collect();
                     let part = part::of(program, &defined);
+                    let first = match widening::order(
+                        &self.widening,
+                        &part.program,
+                        defined.len(),
+                        new_desc,
+                        |k| self.slots.contains_key(k),
+                    ) {
+                        Ok(order) => order,
+                        Err(why) => return Ok(Reload::Restart(why)),
+                    };
                     let own = |i: usize| part.statics.get(&i).copied();
                     let statics = Statics::of(&facts, own);
                     timings.push(("part", start.elapsed()));
-                    self.install(&part.program, &define, false, &statics, state, timings)?;
+                    self.install(
+                        &part.program,
+                        &define,
+                        Some(first),
+                        &statics,
+                        state,
+                        timings,
+                    )?;
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
@@ -521,11 +549,12 @@ impl DevSession {
         &mut self,
         program: &vir::Program,
         define: &FxHashSet<&str>,
-        first: bool,
+        widened: Option<Vec<usize>>,
         statics: &Statics,
         state: State,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Vec<Option<usize>>, String> {
+        let first = widened.is_none();
         let (names, new_slots) = self.names(program, define);
         let mut imports = self.imports(program, &names)?;
         imports.extend(self.tls_key_slots(program));
@@ -620,11 +649,17 @@ impl DevSession {
             _ => {}
         }
         // Slots last: from here on, calls reach the new code.
-        let desc_funcs = own_desc.map_or_else(Vec::new, |d| descriptor_functions(program, d));
-        for i in store_order(&version.trampolines, &desc_funcs) {
+        // Widening with a new descriptor was refused before compilation.
+        let priority = own_desc.map_or_else(
+            || widened.unwrap_or_default(),
+            |d| descriptor_functions(program, d),
+        );
+        let order = store_order(&version.trampolines, &priority);
+        for i in order {
             let func = &program.funcs[i];
             if let (Some(code), Some((slot, _))) = (version.code[i], self.slots.get(&func.symbol)) {
                 slot.set(code as *const u8);
+                self.widening.remove(&func.symbol);
             }
         }
         let code = version.code.clone();

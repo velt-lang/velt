@@ -229,6 +229,12 @@ impl ValueParams {
             .collect();
         let captures = captures(&edited);
         let mut other = false;
+        // One that is gone has no caller left.
+        for d in again.iter().filter(|d| matches!(hir.def(**d), Def::Absent)) {
+            self.params.remove(d);
+            self.bits.remove(d);
+            other |= self.parts.remove(d).is_some();
+        }
         let mut params = vec![];
         for &(d, f) in &edited {
             let part = part_of(d, f, &Lowered(hir), &captures);
@@ -261,6 +267,20 @@ impl ValueParams {
             .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
             && now.methods == self.methods
             && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c))
+    }
+}
+
+impl ValueParams {
+    /// Do the bodies `fns`, which are all closures of those among them, do with their params what they
+    /// did when these answers were made?
+    pub(crate) fn say_the_same<'a>(&self, fns: &[(DefId, &FnDef)], calls: &dyn Calls<'a>) -> bool {
+        let captures = captures(fns);
+        fns.iter().all(|&(d, f)| {
+            let was = self.parts.get(&d);
+            let now = part_of(d, f, calls, &captures);
+            self.params.get(&d) == Some(&f.params.len())
+                && was.map_or(now == Part::default(), |was| *was == now)
+        })
     }
 }
 

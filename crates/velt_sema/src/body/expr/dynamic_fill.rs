@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
         if self.cx.modules[self.module].is_std {
             return;
         }
-        let core = self.cx.ty.opt_payload(exp).unwrap_or(exp);
+        let core = self.cx.present(exp);
         let mut types = self.cx.union_members(core).unwrap_or_default();
         types.push(core);
         types.retain(|&t| match self.cx.ty.kind(t) {

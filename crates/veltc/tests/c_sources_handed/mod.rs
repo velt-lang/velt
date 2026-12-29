@@ -26,7 +26,7 @@ fn a_program_with_c_code_is_handed_over() {
         let text = format!("import {{ answer }} from \"tiny\";\nasync function main() {{\n  console.log(\"{says}\", answer());\n  await sleep(1000000000);\n}}\n");
         std::fs::write(app.join("main.velt"), text).unwrap();
     };
-    let home = dir.path().join("home");
+    let home = home_with_the_c_runtime(dir.path());
     let mut loads = vec![];
     for hands in ["off", "on"] {
         std::fs::write(&mark, "").unwrap();

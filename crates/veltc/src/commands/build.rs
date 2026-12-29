@@ -60,21 +60,23 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
             return ExitCode::from(1);
         }
     }
-    let (exe, script) = match build_with_input(args, false, true) {
-        Ok((Artifact::Executable(p), input)) => {
-            (vpm::relpath::absolute(&p), vpm::relpath::absolute(&input))
-        }
+    let (exe, script, target) = match build_with_input(args, false, true) {
+        Ok((Artifact::Executable(p), input, target)) => (
+            vpm::relpath::absolute(&p),
+            vpm::relpath::absolute(&input),
+            target,
+        ),
         // `VELT_VIR_KEY=1`: the key of what would run (`driver::vir_key`), and nothing runs.
-        Ok((Artifact::Vir(key), _)) => {
+        Ok((Artifact::Vir(key), ..)) => {
             print!("{key}");
             return ExitCode::SUCCESS;
         }
-        Ok((other, _)) => unreachable!("ICE: run built {other:?}"),
+        Ok((other, ..)) => unreachable!("ICE: run built {other:?}"),
         Err(code) => return code,
     };
-    let command = match args.target.as_deref().filter(|t| super::wasm::is_wasm(t)) {
-        Some(target) => super::wasm::runner(target, &exe, prog_args),
-        None => {
+    let command = match super::wasm::is_wasm(&target) {
+        true => super::wasm::runner(&target, &exe, prog_args),
+        false => {
             let mut cmd = std::process::Command::new(&exe);
             cmd.args(prog_args);
             cmd.env(SCRIPT_VAR, &script);
@@ -142,17 +144,18 @@ fn build(args: &BuildArgs) -> Result<Artifact, ExitCode> {
     let args = discarded.as_ref().map_or(args, |(_, args)| args);
     // `velt cache warm` builds as `velt run` does, without running anything.
     let off = std::env::var("VELT_DEBUG_VARS").is_ok_and(|v| crate::build_cache::is_off(&v));
-    build_with_input(args, !off, false).map(|(artifact, _)| artifact)
+    build_with_input(args, !off, false).map(|(artifact, ..)| artifact)
 }
 
-/// [`build`], also returning the entry source file (a package's entry when no file was given).
+/// [`build`], also returning the entry source file (a package's entry when no file was given) and
+/// the target built for, which package.velt may have changed (`wasm::thread_target`).
 /// `debug_vars`: describe variables for debuggers (`BuildOptions::debug_vars`); `runs_here`: the
 /// program runs on this machine right away (`velt run`: [`super::cpu::for_running_here`]).
 fn build_with_input(
     args: &BuildArgs,
     debug_vars: bool,
     runs_here: bool,
-) -> Result<(Artifact, std::path::PathBuf), ExitCode> {
+) -> Result<(Artifact, std::path::PathBuf, String), ExitCode> {
     let checked = match &args.input {
         Some(file) => super::project::check_input_file(file),
         None => Ok(()),
@@ -186,7 +189,7 @@ fn build_with_input(
             host.package
         ));
     }
-    Ok((artifact, opts.input.clone()))
+    Ok((artifact, opts.input.clone(), opts.target()))
 }
 
 /// What a linked program needs beside it: the JavaScript glue of a WebAssembly module, and the
@@ -301,8 +304,9 @@ pub fn failure_code(err: &BuildError) -> ExitCode {
 }
 
 /// Resolve `args` into build options: the file (inside its package, if any) or the current
-/// package's entry, the backend, the CPU (`--cpu`, `$VELT_CPU`, the package's `build.cpu`) and
-/// the default output.
+/// package's entry, the backend, the CPU (`--cpu`, `$VELT_CPU`, the package's `build.cpu`), the
+/// threads of a browser build (`--threads`, the package's `build.wasm.threads`) and the default
+/// output.
 pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
     if let Some(target) = &args.target {
         super::wasm::refuse_wasi_threads(target)?;
@@ -337,6 +341,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         ..Default::default()
     };
     let config_cpu;
+    let threads;
     match &args.input {
         Some(file) => {
             let dir = file
@@ -360,6 +365,8 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
                 opts.host = Some(host);
             }
             config_cpu = project.as_ref().and_then(Project::build_cpu);
+            threads = super::wasm::thread_target(args, project.as_ref())?;
+            say_local_release(args.release, project.as_ref());
             opts.packages = project.map(|p| p.graph);
             opts.input = file.clone();
         }
@@ -388,6 +395,8 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             }
             opts.input = project.entry()?;
             config_cpu = project.build_cpu();
+            threads = super::wasm::thread_target(args, Some(&project))?;
+            say_local_release(args.release, Some(&project));
             if let (Some(host), Emit::Exe) = (&opts.host, args.emit) {
                 let base = project.target_dir();
                 opts.output = Some(super::host::module_path(
@@ -405,6 +414,9 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             }
             opts.packages = Some(project.graph);
         }
+    }
+    if threads.is_some() {
+        opts.target = threads;
     }
     let env = super::cpu::env_cpu();
     opts.cpu = super::cpu::resolve_cpu(
@@ -447,6 +459,15 @@ pub fn exit_code(st: std::process::ExitStatus) -> i32 {
         }
     }
     1
+}
+
+/// A release build is seldom meant to have what is only on this machine.
+fn say_local_release(release: bool, project: Option<&Project>) {
+    if release && project.is_some_and(|p| !p.local_files.is_empty()) {
+        crate::style::warning(
+            "this release build has what package.local.velt says (`--local none` leaves it out)",
+        );
+    }
 }
 
 #[cfg(test)]

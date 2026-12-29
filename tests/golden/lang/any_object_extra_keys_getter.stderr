@@ -1,1 +1,1 @@
-TypeError: Cannot set property kind of an object converted from `any`: the object it was converted from has an accessor of that name
+TypeError: Cannot set property kind of #<C> which has only a getter

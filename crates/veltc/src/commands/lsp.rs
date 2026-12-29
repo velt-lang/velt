@@ -7,11 +7,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{Diagnostic, Diagnostics, SourceMap};
 use velt_lsp::{LoadedProgram, ModuleEntry, ProgramLoader, SlowJob};
 use velt_sema::SourceModule;
 use vpm::{OpenOptions, PackageGraph};
 
+use crate::generate::clean::{self, Clean};
 use velt_loader as loader;
 
 #[path = "lsp_packages.rs"]
@@ -28,32 +29,41 @@ pub fn lsp_command() -> Result<(), String> {
 }
 
 /// [`ProgramLoader`] over [`loader::load_program`]. A package's dependency graph is installed like
-/// the first `velt build` does, and again whenever its saved `package.velt` changes (so editing the
-/// dependencies needs no server restart).
+/// the first `velt build` does, and again whenever its saved `package.velt` or a
+/// `package.local.velt` for it changes (so editing the dependencies needs no server restart).
 #[derive(Default)]
 pub struct CliLoader {
     /// Package root → what was installed for it.
     packages: Mutex<HashMap<PathBuf, Installed>>,
     /// The std root's public modules, listed once.
     std_modules: Mutex<Option<(PathBuf, Vec<ModuleEntry>)>>,
+    /// The generated code known to be right.
+    clean: Clean,
 }
 
-/// A package as installed from one state of its manifest.
+/// A package as installed from one state of its manifest and its local files.
 struct Installed {
-    /// The manifest it was installed from.
-    stamp: ManifestStamp,
+    /// The files it was installed from.
+    stamp: Vec<ManifestStamp>,
     /// Its graph (`None`: not installable, package imports fail).
     graph: Option<Arc<PackageGraph>>,
     /// The modules of its dependencies, listed on first use.
     dependency_modules: Option<Arc<Vec<ModuleEntry>>>,
 }
 
-/// When `package.velt` was last written, and its size: what tells a saved change apart.
+/// When a file was last written, and its size: what tells a saved change apart (`None`: it isn't there).
 type ManifestStamp = Option<(std::time::SystemTime, u64)>;
 
-fn manifest_stamp(root: &Path) -> ManifestStamp {
-    let meta = std::fs::metadata(root.join(vpm::manifest::MANIFEST_FILE)).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+/// The stamps of the package's `package.velt` and of every `package.local.velt` there can be for it, which
+/// is in its folder or above.
+fn manifest_stamp(root: &Path) -> Vec<ManifestStamp> {
+    let stamp = |file: PathBuf| {
+        let meta = std::fs::metadata(file).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    };
+    let own = root.join(vpm::manifest::MANIFEST_FILE);
+    let locals = root.ancestors().map(|d| d.join(vpm::manifest::LOCAL_FILE));
+    std::iter::once(own).chain(locals).map(stamp).collect()
 }
 
 impl CliLoader {
@@ -225,17 +235,53 @@ impl ProgramLoader for CliLoader {
         true
     }
 
+    fn about_errors(
+        &self,
+        path: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let graph = self.installed_graph(path)?;
+        crate::driver::jsx_runtime::note(sm, &graph, modules, root)
+    }
+
     fn slow_diagnostics(
         &self,
         path: &Path,
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        asked: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
+        if asked.is_empty() {
+            return None;
+        }
+        let keys = clean::keys(sm, modules, asked);
+        let known = keys.as_ref().is_some_and(|k| self.clean.has(k));
+        let says = std::env::var_os("VELT_SEMA_TIMINGS").is_some();
+        let name = path.file_name().unwrap_or_default().display().to_string();
+        let say = move |what: &str| {
+            if says {
+                eprintln!("velt-lsp: generators for {name}: {what}");
+            }
+        };
+        say(if known { "known" } else { "asked" });
+        if known {
+            return None;
+        }
         // The package `load` installed for it, if any (a std file has none).
         let graph = self.installed_graph(path);
         let program = crate::generate::editor::Program::copy(sm, modules, root, graph)?;
-        Some(Box::new(move || program.generator_diagnostics()))
+        let clean = self.clean.clone();
+        Some(Box::new(move || {
+            let (found, read) = program.generator_diagnostics();
+            if let (Some(read), Some(keys)) = (read, keys) {
+                clean.note(keys, read);
+                say("right");
+            }
+            found
+        }))
     }
 }
 

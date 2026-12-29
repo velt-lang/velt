@@ -1,0 +1,20 @@
+wrong the value is not a number (it is a string)
+right written 2.5
+its object 4 1
+within the value is not a number (it is a string)
+missing the value is not a Row (it is undefined)
+optional the value is not a string (it is a number)
+optional written 4
+round written 4
+true
+round, wrong the value is not a number (it is a string)
+cast the value is not a number (it is a string)
+cast cast 4
+list written 4
+item 4
+item the value is not a number (it is a string)
+new
+typed the value is not a number (it is a string)
+later the value is not a number (it is a string)
+null written 4
+nested ["a",["b"]]

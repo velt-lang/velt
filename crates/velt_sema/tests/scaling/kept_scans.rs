@@ -207,3 +207,59 @@ fn what_closures_call_is_walked_once() {
         "no function is walked"
     );
 }
+
+/// The pairs of frozen objects have different keys, but each comparison
+/// encounters the same two nested types. They differ only at the leaf.
+#[test]
+fn frozen_peers_compare_a_shared_part_once() {
+    let load = |n: usize| {
+        let mut src = String::new();
+        for (side, leaf) in [("A", "number"), ("B", "string")] {
+            src += &format!("type {side}0 = {{ leaf: {leaf} }};\n");
+            for i in 1..=n {
+                src += &format!("type {side}{i} = {{ next: {side}{} }};\n", i - 1);
+            }
+        }
+        for i in 0..n {
+            src += &format!(
+                "function freeze{i}(a: {{ k{i}: A{n} }}, b: {{ k{i}: B{n} }}): boolean {{\n\
+                 Object.freeze(a);\nreturn Object.isFrozen(a);\n}}\n"
+            );
+        }
+        src += "function main() {}\n";
+        load_src(&src)
+    };
+    let pairs = || [check_work().alike_pairs];
+    assert_linear_counted(&[6, 24], load, ["nested pairs"], pairs, 1.5);
+}
+
+/// A write through an array conversion asks about the calls through I.
+/// More methods and more calls should cost one index of the definitions.
+#[test]
+fn element_flow_looks_up_interface_methods_together() {
+    let load = |n: usize| {
+        let mut names = String::new();
+        let mut methods = String::new();
+        let mut calls = String::new();
+        for i in 0..n {
+            names += &format!("  take{i}(r: Row): void;\n");
+            methods += &format!("  take{i}(r: Row): void {{ r.n = {i}; }}\n");
+            calls += &format!("  o.take{i}(rows[0]);\n");
+        }
+        load_src(&format!(
+            "type Row = {{ n: number }};\ninterface I {{\n{names}}}\n\
+             class C implements I {{\n{methods}}}\n\
+             function take(o: I, a: any): void {{\n  const rows = a as Row[];\n{calls}}}\n\
+             function main() {{ take(new C(), [{{ n: 0 }}]); }}\n"
+        ))
+    };
+    let _serial = serial();
+    let steps = || [check_work().element_flow_steps];
+    let work = |n| counted_work(&load(n), &steps)[0];
+    let (few, many) = (work(12), work(72));
+    eprintln!("element flow: {few} steps for 12 methods, {many} for 72");
+    assert!(few > 0, "the program asked nothing of the flow");
+    // A scan per call looks almost linear while std dwarfs both programs.
+    // Count the marginal steps instead: over 11,000 per added call then.
+    assert!(many <= few + 60 * 1_000, "{few} steps grew to {many}");
+}

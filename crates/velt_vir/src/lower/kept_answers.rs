@@ -72,7 +72,7 @@
 //! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
 //!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
-//!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
+//!   `anon`, `answered_shapes`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
@@ -86,7 +86,7 @@
 //!   `adopt_boxes`, `vtables`, `slot_tables`, `generic_slots`, `drop_memo`, `fields_of`, `foreign`).
 //! - `prelude_proxy`, `view_fn`, `std_fns`, `prelude_error`, `prelude_type_error`,
 //!   `tla_marks`, `ffi_hooks`: std's definitions. (`prelude_defs`, the prelude's definitions by
-//!   name, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
+//!   name, `name_numbers`, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
@@ -116,7 +116,9 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
 use super::super::record::between;
-use super::super::{async_fn, clone_ring, key_order, quiet, replaceable, write_effects, Cx};
+use super::super::{
+    async_fn, clone_ring, index_order, key_order, quiet, replaceable, write_effects, Cx,
+};
 use crate::vir;
 
 /// What [`Cx::forget_answers`] took out.
@@ -148,6 +150,9 @@ struct Whole {
     captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
     fn_writes: Option<write_effects::FnWrites>,
+    /// Where it is another.
+    fields_named: Option<index_order::Named>,
+    field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
     refs: RefsMemo,
 }
@@ -171,6 +176,14 @@ pub(in crate::lower) enum About {
     Stores(u32),
     /// `Cx::fn_writes_of` this function.
     Writes(DefId, bool),
+    /// `Cx::place_names_field` of this field.
+    Assigned(DefId, u32),
+    /// `Cx::field_written_as` of a field of this type.
+    Written(TyId, u32, bool),
+    /// `Cx::referring_closures` of this function type.
+    Traced(TyId),
+    /// `Cx::loose_may_write` of one.
+    LooseWrites(TyId, u32),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
 }
@@ -183,6 +196,22 @@ impl Cx<'_> {
         if self.glue_slots.keep_all {
             let reader = self.glue_slots.being_built();
             self.readers.entry(about).or_default().insert(reader);
+        }
+    }
+
+    /// [`Self::note_reader`] of an answer that others are made of, which any function may read later.
+    pub(in crate::lower) fn note_read_by_all(&mut self, about: About) {
+        if self.glue_slots.keep_all {
+            self.readers.entry(about).or_default().insert(None);
+        }
+    }
+
+    /// The answer `about` a field's writes, by those there are now.
+    fn writes_answer(&mut self, about: About) -> Option<bool> {
+        match about {
+            About::Written(t, i, moves) => Some(self.find_field_written(t, i, moves)),
+            About::LooseWrites(t, i) => Some(self.find_loose_write(t, i)),
+            _ => None,
         }
     }
 
@@ -265,6 +294,8 @@ impl Cx<'_> {
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes.take(),
+            fields_named: self.fields_named.take(),
+            field_writes: self.writes_were.take(),
             callee_stores: match same_callees {
                 true => FxHashMap::default(),
                 false => std::mem::take(&mut self.callee_stores),
@@ -414,6 +445,24 @@ impl Cx<'_> {
                 changed.push(About::Stores(callee));
             }
         }
+        if let (Some(was), Some(now)) = (was.fields_named, &self.assigned_fields) {
+            let asked = self.readers.keys().copied();
+            changed.extend(asked.filter(|about| match about {
+                About::Assigned(d, i) => was.names((*d, *i)) != now.names((*d, *i)),
+                _ => false,
+            }));
+        }
+        if let Some(was) = was.field_writes {
+            let asked: Vec<About> = self.readers.keys().copied().collect();
+            let now = self.field_writes.replace(was);
+            let before: Vec<_> = asked.iter().map(|a| self.writes_answer(*a)).collect();
+            self.field_writes = now;
+            for (about, was) in asked.into_iter().zip(before) {
+                if self.writes_answer(about) != was {
+                    changed.push(about);
+                }
+            }
+        }
         let bodies = self.readers.keys().filter(|about| match about {
             About::Body(d) => edited(hir.program(between()), files, *d),
             _ => false,
@@ -426,6 +475,11 @@ impl Cx<'_> {
                     let d = match about {
                         About::Stores(callee) => self.callees[callee as usize].0,
                         About::Writes(d, _) | About::Body(d) => d,
+                        // Asked apart (kept.rs `trace_again`).
+                        About::Traced(_) => continue,
+                        About::Assigned(..) | About::Written(..) | About::LooseWrites(..) => {
+                            return differs("which fields code writes");
+                        }
                     };
                     let name = self.fn_def(d).name.clone();
                     return differs(&format!("what `{name}` stores"));

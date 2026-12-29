@@ -53,6 +53,7 @@
 mod ambient;
 mod case;
 mod conditional;
+mod dev_imports;
 mod edit_room;
 mod globals;
 mod import_meta;
@@ -81,12 +82,15 @@ mod wanted;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+use velt_common::shown::shown;
 use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use dev_imports::unpublishable;
 pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
+pub use jsx::first_jsx;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
@@ -165,7 +169,7 @@ pub fn load_program(
         Some(src) => src.clone(),
         None => loader
             .read(root)
-            .map_err(|e| format!("cannot read `{}`: {e}", root.display()))?,
+            .map_err(|e| format!("cannot read `{}`: {e}", shown(root)))?,
     };
     let dir = root.parent().unwrap_or(Path::new("")).to_path_buf();
     let origin = Origin::Root(dir);
@@ -201,6 +205,7 @@ pub fn load_program(
     if !opts.demand_std {
         more::load_up_front(&mut loader, &mut queue);
     }
+    loader.check_dev_imports();
     loader.check_variants();
     loader.check_ambients();
     loader.declare_global_types();
@@ -254,6 +259,8 @@ struct Loader<'a, 'o> {
     clashes: HashMap<String, Result<(), locate::LocateError>>,
     /// The dependencies already warned about for an npm package they win over (#2619).
     shadowed: std::collections::HashSet<String>,
+    /// The imports of dev dependencies so far ([`dev_imports`]).
+    dev_imports: Vec<dev_imports::DevImport>,
     /// npm packages found so far ([`vpm::npm`]).
     npm: vpm::npm::NpmResolver,
     /// Build-time constants and ambient declarations ([`ambient`]).
@@ -310,7 +317,7 @@ impl Loader<'_, '_> {
             }
             Err(e) => {
                 self.diags.push(Diagnostic::error(
-                    format!("cannot read prelude `{}`: {e}", file.display()),
+                    format!("cannot read prelude `{}`: {e}", shown(file)),
                     Span::DUMMY,
                 ));
                 None
@@ -467,11 +474,7 @@ impl Loader<'_, '_> {
                     }
                     Err(e) => {
                         let span = Span::new(self.sm.add(file, String::new()), 0, 0);
-                        self.error(
-                            format!("cannot read `{}`: {e}", file.display()),
-                            vec![],
-                            span,
-                        );
+                        self.error(format!("cannot read `{}`: {e}", shown(file)), vec![], span);
                     }
                 }
                 return;
@@ -641,6 +644,9 @@ impl Loader<'_, '_> {
             Some(file) => ModuleRef::Relative { file },
             None => {
                 let in_std = matches!(from, Origin::Std(_));
+                if !in_std {
+                    self.note_dev_import(index, &importer, spec, span);
+                }
                 let classified = packages::classify(spec, &importer, in_std, self.opts.packages);
                 if let (true, Ok(ModuleRef::Package { name, .. })) =
                     (classified.declared, &classified.module)
@@ -716,7 +722,10 @@ impl Loader<'_, '_> {
             Ok(s) => s,
             Err(e) => {
                 return self.error(
-                    format!("cannot read module `{spec}` (`{}`): {e}", file.display()),
+                    format!(
+                        "cannot read module `{spec}` (`{}`): {e}",
+                        velt_common::shown::shown(&file)
+                    ),
                     vec![],
                     span,
                 )

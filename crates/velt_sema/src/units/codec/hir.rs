@@ -6,9 +6,25 @@
 //! duplicate is an unreachable pattern, which the build denies); tag 0 of every recursive enum is
 //! a variant whose fields decode from zeros without recursing.
 
-use super::{enums, structs};
+use super::{enums as codec_enums, structs as codec_structs};
+use crate::hir::numbers::{numbered_enums, numbered_structs};
 use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
+
+/// The lists below say what a type is saved by, and where it holds numbers (`crate::hir::numbers`).
+macro_rules! structs {
+    ($($list:tt)*) => {
+        codec_structs! { $($list)* }
+        numbered_structs! { $($list)* }
+    };
+}
+
+macro_rules! enums {
+    ($($list:tt)*) => {
+        codec_enums! { $($list)* }
+        numbered_enums! { $($list)* }
+    };
+}
 
 structs! {
     // Definitions.

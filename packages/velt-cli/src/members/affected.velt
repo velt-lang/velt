@@ -3,9 +3,8 @@
 // them all.
 
 import { WORKSPACE_FILE } from "registry-core";
-import { execSync } from "velt/process/child";
-import { LOCK_FILE, Member, VpmError, Workspace } from "vpm";
-import { memberDependencies } from "./select";
+import { gitIn, LOCK_FILE, Member, VpmError, Workspace } from "vpm";
+import { membersUsed } from "./select";
 
 /** The names of the members a change since `base` affects; null: since the upstream branch's. */
 export function affectedMembers(
@@ -29,14 +28,17 @@ export function affectedMembers(
   return withDependents(workspace, touched);
 }
 
-/** The names of `members` and of every member that depends on one of them, directly or not. */
+/**
+ * The names of `members` and of every member that depends on one of them, directly or not; for its tests
+ * and tools alone too.
+ */
 export function withDependents(workspace: Workspace, members: Member[]): Set<string> {
   const found = new Set<string>(members.map((m) => m.name));
   let grew = true;
   while (grew) {
     grew = false;
     for (const member of workspace.members) {
-      const uses = memberDependencies(workspace, member).some((d) => found.has(d.name));
+      const uses = membersUsed(workspace, member).some((d) => found.has(d.name));
       if (uses && !found.has(member.name)) {
         found.add(member.name);
         grew = true;
@@ -89,10 +91,9 @@ function split(text: string, mark: string): string[] {
 }
 
 function git(dir: string, args: string[]): string throws VpmError {
-  const env = new Map([["GIT_TERMINAL_PROMPT", "0"]]);
   let stderr = "";
   try {
-    const ran = execSync("git", ["-C", dir, ...args], { env });
+    const ran = gitIn(dir, args);
     if (ran.ok) {
       return ran.stdout;
     }

@@ -1,0 +1,36 @@
+// A write through a type of a value that the field of a class's instance can't hold stops with a
+// `TypeError`, wherever the instance was found: it is one object with the instance, and no copy that
+// takes a write nobody else sees (#7852). A program that writes no such value goes on.
+class Row {
+  u = 1;
+}
+type Wide = { u: number | string };
+const said = (what: string, run: () => void) => {
+  try {
+    run();
+    console.log(what, "went on");
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+};
+const row: any = new Row();
+said("cast", () => {
+  const v = row as Wide;
+  v.u = "x";
+});
+said("array", () => {
+  const list: any = [row];
+  const v = (list as Wide[])[0];
+  v.u = "x";
+});
+said("record", () => {
+  const held: any = { row };
+  const v = (held as Record<string, Wide>)["row"]!;
+  v.u = "x";
+});
+said("fits", () => {
+  const list: any = [row];
+  const v = (list as Wide[])[0];
+  v.u = 2;
+});
+console.log(row.u);

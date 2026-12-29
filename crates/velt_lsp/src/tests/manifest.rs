@@ -71,6 +71,7 @@ fn completion_and_hover_come_from_the_schema() {
             "private",
             "registry",
             "registries",
+            "devDependencies",
             "paths",
             "imports",
             "hostModules",
@@ -113,4 +114,35 @@ fn a_quote_triggers_nothing_in_a_program() {
     let items = client.request("textDocument/completion", params);
     assert_eq!(items, json!([]));
     client.shutdown();
+}
+
+/// A member's `version: "workspace"` is right where its workspace has one, and marked where it hasn't.
+#[test]
+fn the_version_of_a_member_may_be_its_workspace_s() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("velt.workspace.velt");
+    let workspace = |fields: &str| {
+        let text =
+            format!("export const workspace: Workspace = {{ members: [\"a\"], {fields} }};\n");
+        std::fs::write(&file, text).unwrap();
+    };
+    std::fs::create_dir(tmp.path().join("a")).unwrap();
+    let text = "export const pkg: Package = {\n  name: \"a\",\n  version: \"workspace\",\n};\n";
+    workspace("version: \"0.7.0\"");
+    let mut client = Client::start();
+    let doc = lsp_types::Url::from_file_path(tmp.path().join("a/package.velt")).unwrap();
+    client.open(&doc, text);
+    assert_eq!(messages(&client.diagnostics(&doc)), [] as [String; 0]);
+    workspace("");
+    client.change(&doc, 2, &format!("{text}// once more\n"));
+    let found = client.diagnostics(&doc);
+    let said = messages(&found);
+    assert!(
+        said.len() == 1 && said[0].contains("has no `version`"),
+        "{said:?}"
+    );
+    assert_eq!(
+        found["diagnostics"][0]["range"]["start"],
+        json!({ "line": 2, "character": 12 })
+    );
 }

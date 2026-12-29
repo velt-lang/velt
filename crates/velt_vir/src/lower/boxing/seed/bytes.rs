@@ -10,6 +10,7 @@ use velt_common::std_hooks::HookSet;
 use velt_sema::hir::Nothing;
 
 use super::super::shapes::Shapes;
+use super::tables::TableName;
 use super::text::{plain_letter, plain_of};
 use super::traced::{KeyName, TracedSeed};
 use super::{Counted, CountedSeed, Made, ProxySeed};
@@ -48,10 +49,6 @@ fn read_flag(c: &mut Chunks) -> Option<bool> {
 
 fn read_set(c: &mut Chunks) -> Option<BTreeSet<String>> {
     Some(c.list(Chunks::text)?.into_iter().collect())
-}
-
-fn small(c: &mut Chunks) -> Option<u32> {
-    u32::try_from(c.number()?).ok()
 }
 
 /// What a made type is, as a letter and what goes with it.
@@ -204,6 +201,8 @@ impl CountedSeed {
             unseeded_defs,
             unseeded_flags,
             keeping,
+            slots,
+            lists,
             known,
             shapes,
         } = &**self;
@@ -212,7 +211,7 @@ impl CountedSeed {
             sets(out, s);
         }
         sets(out, in_cells);
-        for s in [any_call_keys, any_write_keys, modules, keeping] {
+        for s in [any_call_keys, any_write_keys, modules, keeping, slots] {
             texts(out, s.iter());
         }
         for f in [own_flags, unseeded_flags, asks] {
@@ -234,10 +233,16 @@ impl CountedSeed {
             made(out, what);
             texts(out, parts.iter());
         });
-        chunks::list(out, iface_tables.iter(), |out, (iface, index, ty)| {
+        chunks::list(out, iface_tables.iter(), |out, t| {
+            text(out, &t.iface);
+            texts(out, t.args.iter());
+            text(out, &t.ty);
+        });
+        chunks::list(out, lists.iter(), |out, (iface, args, method, lists)| {
             text(out, iface);
-            chunks::number(out, u64::from(*index));
-            text(out, ty);
+            texts(out, args.iter());
+            text(out, method);
+            chunks::list(out, lists.iter(), |out, l| texts(out, l.iter()));
         });
         chunks::list(out, proxied.iter(), proxies);
         chunks::list(out, all_traced.iter(), traced);
@@ -250,6 +255,10 @@ impl CountedSeed {
                     text(out, said);
                 });
             });
+        });
+        chunks::list(out, shapes.1.iter(), |out, (symbol, modes)| {
+            text(out, symbol);
+            text(out, modes);
         });
         std::mem::take(out)
     }
@@ -272,6 +281,7 @@ impl CountedSeed {
             any_write_keys: read_set(c)?,
             modules: read_set(c)?,
             keeping: read_set(c)?,
+            slots: read_set(c)?,
             flags: c.list(read_flag)?,
             unseeded_flags: c.list(read_flag)?,
             asks: c.list(read_flag)?,
@@ -283,14 +293,27 @@ impl CountedSeed {
             started: read_flag(c)?,
             borrowed: read_flag(c)?,
             made: c.list(|c| Some((c.text()?, read_made(c)?, c.list(Chunks::text)?)))?,
-            iface_tables: c.list(|c| Some((c.text()?, small(c)?, c.text()?)))?,
+            iface_tables: {
+                let tables = c.list(|c| {
+                    let (iface, args) = (c.text()?, c.list(Chunks::text)?);
+                    let ty = c.text()?;
+                    Some(TableName { iface, args, ty })
+                });
+                tables?.into_iter().collect()
+            },
+            lists: c.list(|c| {
+                let (iface, args) = (c.text()?, c.list(Chunks::text)?);
+                Some((iface, args, c.text()?, c.list(|c| c.list(Chunks::text))?))
+            })?,
             proxies: c.list(read_proxies)?.pop(),
             traced: c.list(read_traced)?.pop(),
             known: c.list(Chunks::text)?.into_iter().collect(),
             shapes: {
                 let part = |c: &mut Chunks| Some((c.text()?, c.text()?));
                 let shapes = c.list(|c| Some((c.text()?, c.list(|c| c.list(part))?)))?;
-                Shapes(shapes.into_iter().collect())
+                let modes =
+                    c.list(|c| Some((c.text()?.into_boxed_str(), c.text()?.into_boxed_str())))?;
+                Shapes(shapes.into_iter().collect(), modes.into_iter().collect())
             },
         };
         c.0.is_empty().then(|| CountedSeed(Arc::new(seed)))

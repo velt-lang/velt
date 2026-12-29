@@ -7,6 +7,7 @@ import {
   CPU,
   DEBUG_INFO,
   FAIL_FAST,
+  LOCAL,
   LOCKED,
   MEMBER,
   NO_GENERATORS,
@@ -15,6 +16,7 @@ import {
   REPORT,
   STATIC,
   TARGET,
+  THREADS,
   TIMINGS,
   VERBOSE,
   WORKSPACE,
@@ -27,7 +29,7 @@ export function buildHelp(): CommandHelp {
     summary: "Compile a file or the current package",
     usage: [
       "build [<file.velt>] [-o <out>] [--release] [-g] [--target <triple> | --host " +
-        "<package>] [--static] [--cpu <name>] [--backend <name>] [--emit <kind>] [--locked] [--json] [-v] " +
+        "<package>] [--threads] [--static] [--cpu <name>] [--backend <name>] [--emit <kind>] [--locked] [--json] [-v] " +
         "[--timings] [--report numbers]",
       "build (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<build " +
         "options>]",
@@ -48,6 +50,7 @@ export function buildHelp(): CommandHelp {
       RELEASE,
       DEBUG_INFO,
       TARGET,
+      THREADS,
       STATIC,
       [
         "--host <package>",
@@ -58,6 +61,7 @@ export function buildHelp(): CommandHelp {
       BACKEND,
       ["--emit <kind>", "vir | llvm (print VIR / LLVM IR and stop) | obj (object file only) | exe"],
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       [
         "--json",
@@ -86,9 +90,9 @@ export function runHelp(): CommandHelp {
     name: "run",
     summary: "Build and run a file or the current package",
     usage: [
-      "run [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
+      "run [--release] [-g] [--target <triple> [--threads]] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
         "[-v] <file.velt> [<program args>...]",
-      "run [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
+      "run [--release] [-g] [--target <triple> [--threads]] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
         "[-v] [-- <program args>...]",
       "run -p <member> [<run options>]",
     ],
@@ -100,10 +104,12 @@ export function runHelp(): CommandHelp {
       RELEASE,
       DEBUG_INFO,
       TARGET,
+      THREADS,
       STATIC,
       CPU,
       BACKEND,
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       VERBOSE,
     ],
@@ -175,6 +181,7 @@ export function checkHelp(): CommandHelp {
           "has (default: the host)",
       ],
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       VERBOSE,
     ],
@@ -216,6 +223,7 @@ export function devHelp(): CommandHelp {
       CPU,
       BACKEND,
       LOCKED,
+      LOCAL,
       VERBOSE,
       TIMINGS,
     ],
@@ -257,6 +265,7 @@ export function testHelp(): CommandHelp {
       ["--release", "build the tests optimized"],
       CPU,
       LOCKED,
+      LOCAL,
       ["--watch", "rerun on every change"],
       ["--jobs <n>, -j <n>", "run <n> test files at once (default: one per core)"],
       ["--no-run", "build the test programs without running them, and print their paths"],
@@ -342,9 +351,12 @@ export function lspHelp(): CommandHelp {
   return {
     name: "lsp",
     summary: "Language server on stdin/stdout (for editors)",
-    usage: ["lsp [--stdio]"],
+    usage: ["lsp [--stdio] [--local <file>|none]"],
     about: "",
-    options: [["--stdio", "accepted for editor compatibility (stdio is the only transport)"]],
+    options: [
+      ["--stdio", "accepted for editor compatibility (stdio is the only transport)"],
+      LOCAL,
+    ],
     examples: [["velt lsp", "started by the VS Code extension"]],
   };
 }

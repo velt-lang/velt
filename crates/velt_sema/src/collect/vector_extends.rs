@@ -37,8 +37,9 @@ pub(super) fn check(cx: &mut Ctx, from: super::Added) {
         let path = cx.modules[cx.fn_info(m.def).module].path.clone();
         match cx.loads {
             Some(l) => l.kept.refuse_served(&path),
-            // Only a check that loads in the middle of it adds modules (`collect_added`).
-            None => panic!("ICE: std module `{path}` added to a check that loads nothing"),
+            // A reload, which has the modules its first check loaded (`Ctx::demand_std`): an edited
+            // body looked the method up that this one now has. The whole path checks it again.
+            None => cx.std_missed = true,
         }
         return;
     }

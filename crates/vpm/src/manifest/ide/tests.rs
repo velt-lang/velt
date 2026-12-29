@@ -11,7 +11,7 @@ fn at(src: &str) -> (String, u32) {
 /// The labels completed at `|` in `HEAD` + `body`.
 fn labels(body: &str) -> Vec<String> {
     let (text, offset) = at(&format!("{HEAD}{body}"));
-    completions(&text, offset)
+    completions(&text, offset, false)
         .into_iter()
         .map(|c| c.label)
         .collect()
@@ -31,6 +31,7 @@ fn top_level_keys_not_yet_written() {
             "registry",
             "registries",
             "dependencies",
+            "devDependencies",
             "paths",
             "imports",
             "hostModules",
@@ -58,7 +59,7 @@ fn top_level_keys_not_yet_written() {
 #[test]
 fn a_key_completion_inserts_a_value_placeholder() {
     let (text, offset) = at(&format!("{HEAD}{{ name: \"a\", ver| }}"));
-    let c = completions(&text, offset)
+    let c = completions(&text, offset, false)
         .into_iter()
         .find(|c| c.label == "version")
         .unwrap();
@@ -101,7 +102,7 @@ fn values_from_fixed_sets() {
     );
     // Inside a string, only the contents are replaced.
     let (text, offset) = at(&format!("{HEAD}{{ native: {{ targets: [\"aarch|\"] }} }}"));
-    let c = &completions(&text, offset)[0];
+    let c = &completions(&text, offset, false)[0];
     assert_eq!(
         &text[c.replace.start as usize..c.replace.end as usize],
         "aarch"
@@ -116,9 +117,9 @@ fn values_from_fixed_sets() {
 fn nothing_outside_the_manifest_object() {
     let (text, offset) =
         at("import type { | } from \"velt/package\";\nexport const pkg: Package = {};");
-    assert!(completions(&text, offset).is_empty());
+    assert!(completions(&text, offset, false).is_empty());
     let (text, offset) = at(&format!("{HEAD}{{ name: \"a\" }};\n|"));
-    assert!(completions(&text, offset).is_empty());
+    assert!(completions(&text, offset, false).is_empty());
     // Comments and strings with braces do not confuse the scan.
     assert_eq!(
         labels("{ /* { */ name: \"{\", // }\n version: \"1\", jsx: { | } }"),
@@ -141,7 +142,7 @@ fn hover_explains_known_keys() {
     let (text, offset) = at(&format!(
         "{HEAD}{{ name: \"a\", nat|ive: {{ targets: [] }} }}"
     ));
-    let h = hover(&text, offset).unwrap();
+    let h = hover(&text, offset, false).unwrap();
     assert!(
         h.markdown.starts_with("```velt\nnative?: Native\n```\n"),
         "{}",
@@ -152,12 +153,12 @@ fn hover_explains_known_keys() {
         "native"
     );
     let (text, offset) = at(&format!("{HEAD}{{ na|me: \"a\" }}"));
-    assert!(hover(&text, offset)
+    assert!(hover(&text, offset, false)
         .unwrap()
         .markdown
         .contains("name: string"));
     let (text, offset) = at(&format!("{HEAD}{{ native: {{ ta|rgets: [] }} }}"));
-    assert!(hover(&text, offset)
+    assert!(hover(&text, offset, false)
         .unwrap()
         .markdown
         .contains("targets?: string[]"));
@@ -168,6 +169,32 @@ fn hover_explains_known_keys() {
         "{ nmae|: \"a\" }",
     ] {
         let (text, offset) = at(&format!("{HEAD}{body}"));
-        assert_eq!(hover(&text, offset), None, "{body}");
+        assert_eq!(hover(&text, offset, false), None, "{body}");
     }
+}
+
+#[test]
+fn a_local_file_is_completed_without_what_it_cant_have() {
+    let src = "export const local: LocalPackage = {  };";
+    let at = src.find("{ ").unwrap() as u32 + 2;
+    let labels = |local: bool| -> Vec<String> {
+        (completions(src, at, local).into_iter())
+            .map(|c| c.label)
+            .collect()
+    };
+    let (own, local) = (labels(false), labels(true));
+    for key in ["name", "version", "velt", "registry", "registries"] {
+        assert!(own.iter().any(|l| l == key), "{own:?}");
+        assert!(!local.iter().any(|l| l == key), "{local:?}");
+    }
+    assert!(!own.iter().any(|l| l == "nativeFromSource"));
+    assert!(local.iter().any(|l| l == "nativeFromSource"));
+    assert!(local.iter().any(|l| l == "dependencies"));
+    let src = "export const local: LocalPackage = { nativeFromSource: true };";
+    let at = src.find("native").unwrap() as u32 + 1;
+    assert!(hover(src, at, true)
+        .unwrap()
+        .markdown
+        .contains("true | string[]"));
+    assert_eq!(hover(src, at, false), None);
 }

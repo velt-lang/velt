@@ -8,7 +8,8 @@ export type Package = {
   /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
   /// reserved.
   name: string;
-  /// A semantic version, such as `"0.1.0"`.
+  /// A semantic version, such as `"0.1.0"`. A member of a workspace may write `"workspace"`: it has the
+  /// `version` of `velt.workspace.velt` then.
   version: string;
   /// The velt versions that build the package, such as `"0.1"`: the newest installed `0.1.x`
   /// (`"0.1.3"`: at least `0.1.3`; `"=0.1.3"`: exactly). The velt launcher runs that
@@ -35,6 +36,11 @@ export type Package = {
   /// Dependencies by package name: a semver requirement (`"^1.2"`), a `DependencySource`, or
   /// `"workspace"` in a member of a workspace (another member, or the workspace's requirement).
   dependencies?: Record<string, Dependency>;
+  /// Dependencies of the package's own tests, benches and tools, written as in `dependencies`. Whoever
+  /// depends on the package doesn't get them, `velt publish` leaves them out, and what the package
+  /// exports (its modules under `src/`, tests aside, and its `entry`) can't import them.
+  /// `velt add --dev <package>` adds one.
+  devDependencies?: Record<string, Dependency>;
   /// Import aliases, like TypeScript's `compilerOptions.paths`: `{ "@app/*": "src/*" }`. A
   /// pattern and its target have at most one `*`, at the end; targets stay inside the package.
   paths?: Record<string, string>;
@@ -193,6 +199,19 @@ export type Build = {
   /// `"znver4"`. `--cpu` and `VELT_CPU` take precedence; a CPU of another architecture does not
   /// apply to a build for this one.
   cpu?: string;
+  /// How the program is built for WebAssembly.
+  wasm?: Wasm;
+};
+
+/// How a package's program is built for WebAssembly.
+export type Wasm = {
+  /// Runs the program's tasks on several threads in a browser, as `velt build --threads`: tasks on
+  /// workers, locks and channels work as in a native program. For `wasm32-unknown-unknown`; other
+  /// builds do not use it. The page needs the headers
+  /// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`;
+  /// without them the program runs on one thread. Only the root package's applies; a browser build
+  /// without threads names the dependencies that ask for them.
+  threads?: bool;
 };
 
 export type Workers = {
