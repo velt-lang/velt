@@ -119,7 +119,8 @@ impl LocMap {
             let in_std = below
                 .and_then(|(r, file)| file.strip_prefix(r))
                 .filter(|rel| !rel.starts_with(['/', '\\', '.']))
-                .map(|rel| format!("std/{}", slashed(rel.as_ref())))
+                // (With forward slashes it is as long.)
+                .map(|rel| ["std/", &path[path.len() - rel.len()..]].concat())
                 .or_else(|| {
                     let rel = f.path.strip_prefix(std_root?).ok()?;
                     Some(format!("std/{}", slashed(rel)))

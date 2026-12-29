@@ -33,6 +33,7 @@ impl<'h> Cx<'h> {
             standing: Default::default(),
             counted_missed: Default::default(),
             answered_shapes: Default::default(),
+            name_numbers: Default::default(),
             instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
