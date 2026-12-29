@@ -1,0 +1,4 @@
+// velt/lang/hooks (internal): `#marks` elsewhere: the heap of a WebAssembly program of several
+// threads checks nothing (heap_marks.velt).
+
+export const MARKS: bool = false;

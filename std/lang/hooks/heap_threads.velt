@@ -1,0 +1,77 @@
+// velt/lang/hooks (internal): the C allocator under std's heap hooks (heap.velt) in a WebAssembly
+// program of several threads (`#heap-c`'s `threads` variant, docs/internals/design/
+// wasm-threads.md): an allocator of std's own over `memory.grow` (heap_spans.velt), as wasi-libc's is
+// made for one thread. The C library's names for it are in heap_threads_c.velt.
+
+import { Ptr } from "velt/ffi/ptr";
+import { inline } from "velt/lang/intrinsics";
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
+import { give, place, ptr, regrow } from "./heap_spans";
+import "./heap_threads_c";
+
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** A block of `size` bytes (not 0) aligned to `align` (a power of two); 0 when refused. */
+@inline("always")
+export function blockAlloc(size: u64, align: u64): u64 {
+  const p = place(size, align);
+  if (MARKS && p !== 0) {
+    marks.count(false);
+  }
+  return p;
+}
+
+/** `size` zero bytes (not 0) aligned to `align`; 0 when refused. */
+@inline("always")
+export function blockAllocZeroed(size: u64, align: u64): u64 {
+  const p = blockAlloc(size, align);
+  if (p !== 0) {
+    // SAFETY: the `size` bytes of the block just allocated.
+    unsafe {
+      memset$heap(ptr(p), 0, size as usize);
+    }
+  }
+  return p;
+}
+
+/**
+ * The live block `p` of `old` bytes (both not 0), allocated with `align`, grown or shrunk to
+ * `size` bytes (not 0); 0 when refused, and `p` is still the caller's then.
+ */
+@inline("always")
+export function blockRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
+  return regrow(p, old, align, size);
+}
+
+/** Gives back the live block `p` (of `size` bytes, allocated with `align`). */
+@inline("always")
+export function blockFree(p: u64, size: u64, align: u64): void {
+  if (MARKS) {
+    marks.count(true);
+  }
+  give(p);
+}
+
+/** Nothing to set up: only the checking variant (heap_check.velt) has a start. */
+@inline("always")
+export function blockStart(): void {}
+
+/** Nothing to count: only the checking variant has counters. */
+@inline("always")
+export function blockKept(): void {}
+
+/** `blockTrim` gives nothing back: linear memory never shrinks. */
+export const BLOCK_TRIMS: bool = false;
+
+/** Nothing to give back (heap_mimalloc.velt). */
+@inline("always")
+export function blockTrim(): void {}
+
+/** Nothing to report: only the checking variant has an end. */
+@inline("always")
+export function blockEnd(code: i32, table: usize): void {}
+
+/** Nothing to check: only the checking variant knows the poison of freed blocks. */
+@inline("always")
+export function countRead(at: usize): void {}

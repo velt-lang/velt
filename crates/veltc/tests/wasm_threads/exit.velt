@@ -1,0 +1,9 @@
+async function out(): Promise<void> {
+  console.log("leaving");
+  process.exit(7);
+}
+
+async function main() {
+  spawn(out(), { worker: 1 });
+  while (true) {}
+}
