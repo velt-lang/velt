@@ -76,6 +76,21 @@ fn dec_entry<T: Codec>(src: &Src, range: std::ops::Range<usize>) -> T {
     x
 }
 
+/// The name of the function an entry of a table of definitions holds, with nothing after it decoded
+/// (`DefTable::fn_name`); `None` where it holds another definition or none.
+pub(crate) fn fn_name(src: &Src, range: std::ops::Range<usize>) -> Option<String> {
+    let mut r = src.reader(range);
+    // As `Option<hir::Def>` and `hir::Def::Fn` are encoded (`codec/hir.rs`).
+    if r.byte() != 1 || r.tag() != super::hir::FN {
+        return None;
+    }
+    let name = String::dec(&mut r);
+    if r.failed {
+        src.mark_damaged();
+    }
+    Some(name)
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
