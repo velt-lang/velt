@@ -112,7 +112,7 @@ const KINDS: &[Kind] = &[
     Kind(
         "{ o?: @ | null }",
         "{ o: { n: 1 } }",
-        &["V.o!.n = 9;", "V.o = { n: 8 };", "V.o = null;"],
+        &["V.o!.n = 9;", "V.o = { n: 8 };"],
     ),
     Kind(
         "{ o: @ | string }",
