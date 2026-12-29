@@ -517,3 +517,50 @@ fn a_value_that_holds_no_function_takes_nothing_across() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A resolver may be only one of the ways a parameter crosses. The channel takes
+/// the argument independently of which type of resolver another task holds.
+#[test]
+fn a_parameter_both_sent_and_used_to_settle_still_crosses() {
+    for deep in [true, false] {
+        let mut wrappers = String::new();
+        for i in 0..if deep { 17 } else { 66 } {
+            let from = if deep && i > 0 {
+                format!("wrap{}", i - 1)
+            } else {
+                "make".into()
+            };
+            wrappers.push_str(&format!(
+                "function wrap{i}<T>(box: Channel<T>) {{ return {from}<T>(box); }}\n"
+            ));
+            if !deep {
+                wrappers.push_str(&format!("wrap{i}<string>(channel<string>(1));\n"));
+            }
+        }
+        for order in [
+            "p.resolve(v); box.trySend(v);",
+            "box.trySend(v); p.resolve(v);",
+        ] {
+            let src = format!(
+                r#"import {{ channel, Channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                function make<T>(box: Channel<T>) {{
+                    const p = Promise.withResolvers<T>();
+                    return {{ put: (v: T) => {{ {order} }} }};
+                }}
+                {wrappers}
+                const text = wrap16<string>(channel<string>(1));
+                channel<(s: string) => void>(1).trySend(text.put);
+                function give() {{
+                    const jobs = wrap16<Work>(channel<Work>(1));
+                    let n = 0;
+                    jobs.put(async (): Promise<void> => {{ n++; }});
+                    console.log(n);
+                }}
+                give();"#
+            );
+            let e = err_src(&src);
+            assert!(e.contains("modifies captured `n`"), "{deep} {order}: {e}");
+        }
+    }
+}
