@@ -364,6 +364,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }));
         let abi = self.cx.ret_abi(ret, throws);
         match (abi.out, throws) {
+            (None, Some(err)) if abi.reg.is_some() => {
+                let tmp = self.temp(abi.ret);
+                let callee = vir::Callee::ptr(code, vparams, abi.ret);
+                self.call(callee, argv, Some(Place::local(tmp)), false);
+                self.ok_or_uncaught(tmp, ret, err, hooks::Construct::NativeCallback)
+            }
             (Some(out), Some(err)) => {
                 let tmp = self.temp(out);
                 let a = self.addr(Place::local(tmp));

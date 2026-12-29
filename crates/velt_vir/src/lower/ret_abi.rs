@@ -16,11 +16,11 @@ pub(super) struct RetAbi {
     pub out: Option<Ty>,
     /// VIR return type (`Unit` when there is an out-pointer).
     pub ret: Ty,
-    /// A small `struct` value returned in a register (#641): `ret` is `V128`, holding the
-    /// struct's bytes (`RegRet`).
+    /// A small struct in a vector register, or a result in two registers.
     pub reg: Option<RegRet>,
 }
 
+/// The returned layout (`slot`) and the layout the body writes (`value`).
 /// A `struct` value of at most 16 bytes that is Copy, returned as the `V128` of its bytes
 /// (#641): the callee writes the result into a 16-byte slot (`slot`, whose first field is the
 /// `V128`) viewed as the struct (`value`) and returns the slot's `V128`; the caller does the
@@ -40,7 +40,15 @@ impl Cx<'_> {
         let vt = match throws {
             Some(e) => {
                 let r = self.intern(TyKind::Result(ret, e));
-                self.ty(r)
+                let vt = self.ty(r);
+                if let Some(reg) = self.result_regs(vt, ret, e) {
+                    return RetAbi {
+                        out: None,
+                        ret: Ty::Agg(reg.slot),
+                        reg: Some(reg),
+                    };
+                }
+                vt
             }
             None => self.ty(ret),
         };
@@ -65,6 +73,50 @@ impl Cx<'_> {
                 reg: None,
             },
         }
+    }
+
+    /// Trial confined to uncached, whole Linux x64 programs. Both arms
+    /// must have a full payload word at 8. This includes a nullable
+    /// pointer, whose null value is distinct from an error.
+    fn result_regs(&mut self, vt: Ty, ret: TyId, error: TyId) -> Option<RegRet> {
+        let Ty::Agg(value) = vt else { return None };
+        if self.entries
+            || self.executor_object
+            || self.jit
+            || !self.target.starts_with("x86_64-")
+            || !self.target.contains("linux")
+            || std::env::var_os("VELT_PREBUILT_HOOKS").as_deref()? != "0"
+            || std::env::var_os("VELT_UNITS").as_deref()? != "off"
+            || std::env::var_os("VELT_STD_OBJECT").as_deref()? != "0"
+            || std::env::var_os("VELT_BUILD_CACHE").as_deref()? != "off"
+            || self.boxed(ret)
+            || self.ty(error) != Ty::Ptr
+        {
+            return None;
+        }
+        let mode = std::env::var("VELT_RESULT_WORDS").ok()?;
+        let word = self.ty(ret);
+        match (mode.as_str(), word) {
+            ("1" | "all", Ty::I64 | Ty::U64) | ("all", Ty::Ptr | Ty::F64) => {}
+            _ => return None,
+        }
+        let result = self.intern(TyKind::Result(ret, error));
+        for (arm, ty) in [(0, word), (1, Ty::Ptr)] {
+            let view = self.view(result, arm);
+            let layout = self.aggs.get(view.0 as usize)?;
+            if layout.fields != [(Ty::U8, 0), (ty, 8)] || layout.size != 16 {
+                return None;
+            }
+        }
+        let slot = match self.result_slot_agg {
+            Some(id) => id,
+            None => {
+                let id = self.new_agg(crate::vir::RESULT_WORDS.into(), &[Ty::U8, Ty::U64]);
+                self.result_slot_agg = Some(id);
+                id
+            }
+        };
+        Some(RegRet { value, slot })
     }
 
     /// The result ABI of an extern: an aggregate always through the out-pointer (C's and the

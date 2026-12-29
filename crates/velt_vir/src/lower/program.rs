@@ -71,6 +71,7 @@ impl<'h> Cx<'h> {
             ffi_hooks: Default::default(),
             std_calls: FxHashMap::default(),
             reg_slot_agg: None,
+            result_slot_agg: None,
             no_await_steps: false,
             entry_no_steps: false,
             facts_only: false,

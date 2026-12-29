@@ -62,6 +62,9 @@ pub(crate) fn abi_type(ty: Ty) -> CodegenResult<String> {
 /// Return type of a signature (`void` for `Unit`).
 pub(crate) fn abi_ret(ty: Ty) -> CodegenResult<String> {
     match ty {
+        // The verifier permits only the tag and payload for a Velt aggregate
+        // return. C returns have their own classification in c_struct.
+        Ty::Agg(_) => Ok(crate::c_struct::words_type(&[Ty::U8, Ty::U64])),
         Ty::Unit => Ok("void".into()),
         Ty::I8 | Ty::I16 => Ok(format!("signext {}", scalar_type(ty))),
         Ty::U8 | Ty::U16 | Ty::Bool => Ok(format!("zeroext {}", scalar_type(ty))),

@@ -110,6 +110,8 @@ pub(super) struct Cx<'h> {
     pub(super) std_calls: FxHashMap<velt_common::Span, DefId>,
     /// The 16-byte slot a `struct` returned in a register passes through (abi.rs `RegRet`).
     pub(super) reg_slot_agg: Option<vir::AggId>,
+    /// The two registers of a throwing native function.
+    pub(super) result_slot_agg: Option<vir::AggId>,
     /// Lower no `await` steps (async_fn/await_order.rs): the program was lowered once and
     /// nothing in it can make a task's await word non-0.
     pub(super) no_await_steps: bool,

@@ -92,8 +92,8 @@ impl Translator<'_, '_> {
         }
         // A struct result in registers of a function C calls (`vir::Function::c_abi`): its
         // words, read from the returned place, one return each.
-        let words =
-            (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+        let words = self.program.result_words(ret)
+            || (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
         if let (true, Ty::Agg(a), Operand::Copy(place)) = (words, ret, op) {
             let n = crate::abi::aggregate(self.program, a)?.fields.len();
             let mut vals = vec![];
@@ -171,6 +171,19 @@ impl Translator<'_, '_> {
                 return self.word_results(inst, dest, next);
             }
         }
+        if self.program.result_words(ret) {
+            if let Some((target, pad)) = self.try_callee(callee, unwind, &params)? {
+                let (Some(tag), Some(payload)) = self.try_call(target, &values, ret, pad)? else {
+                    bail!("missing register result of a throwing call");
+                };
+                return self.store_words(&[tag, payload], dest, next);
+            }
+            if self.checked_pad(callee, unwind).is_some() {
+                bail!("a two-word result is not supported with SEH");
+            }
+            let inst = self.emit_call(callee, &values)?;
+            return self.word_results(inst, dest, next);
+        }
         let result = match self
             .inline_simd(callee, args, &values, &params, ret)
             .or_else(|| self.inline_atomic(callee, &values, &params, ret))
@@ -179,7 +192,7 @@ impl Translator<'_, '_> {
             Some(Inlined::Value(v)) => Some(v),
             Some(Inlined::Unit) => None,
             None => match self.try_callee(callee, unwind, &params)? {
-                Some((target, pad)) => self.try_call(target, &values, ret, pad)?,
+                Some((target, pad)) => self.try_call(target, &values, ret, pad)?.0,
                 None => match self.checked_pad(callee, unwind) {
                     Some(pad) => self.checked_call(callee, &values, pad)?,
                     None => {
@@ -201,8 +214,17 @@ impl Translator<'_, '_> {
         next: BlockId,
     ) -> CodegenResult<()> {
         let results = self.builder.inst_results(inst).to_vec();
+        self.store_words(&results, dest, next)
+    }
+
+    fn store_words(
+        &mut self,
+        results: &[ir::Value],
+        dest: Option<&Place>,
+        next: BlockId,
+    ) -> CodegenResult<()> {
         if let Some(dest) = dest {
-            for (i, r) in results.into_iter().enumerate() {
+            for (i, &r) in results.iter().enumerate() {
                 let mut field = dest.clone();
                 field.proj.push(velt_vir::vir::Proj::Field(i as u32));
                 let loc = self.place(&field)?;
@@ -356,11 +378,18 @@ impl Translator<'_, '_> {
         args: &[ir::Value],
         ret: Ty,
         pad: BlockId,
-    ) -> CodegenResult<Option<ir::Value>> {
+    ) -> CodegenResult<(Option<ir::Value>, Option<ir::Value>)> {
         let ok = self.builder.create_block();
-        let result = match ret {
-            Ty::Unit => None,
-            t => Some(self.builder.append_block_param(ok, scalar_type(t))),
+        let (result, payload) = match ret {
+            Ty::Unit => (None, None),
+            Ty::Agg(_) => (
+                Some(self.builder.append_block_param(ok, ir::types::I8)),
+                Some(self.builder.append_block_param(ok, ir::types::I64)),
+            ),
+            t => (
+                Some(self.builder.append_block_param(ok, scalar_type(t))),
+                None,
+            ),
         };
         let (landing, new) = match self.landings.get(&pad.0) {
             Some(&b) => (b, false),
@@ -376,7 +405,10 @@ impl Translator<'_, '_> {
             TryTarget::Indirect(_, sig) => sig,
         };
         let pool = &mut self.builder.func.dfg.value_lists;
-        let rets: Vec<BlockArg> = result.iter().map(|_| BlockArg::TryCallRet(0)).collect();
+        let mut rets: Vec<BlockArg> = result.iter().map(|_| BlockArg::TryCallRet(0)).collect();
+        if payload.is_some() {
+            rets.push(BlockArg::TryCallRet(1));
+        }
         let normal = BlockCall::new(ok, rets, pool);
         let caught = BlockCall::new(landing, [BlockArg::TryCallExn(0)], pool);
         let table = ExceptionTableData::new(sig, normal, [ExceptionTableItem::Default(caught)]);
@@ -394,7 +426,7 @@ impl Translator<'_, '_> {
             self.builder.ins().jump(pad_block, &[]);
         }
         self.builder.switch_to_block(ok);
-        Ok(result)
+        Ok((result, payload))
     }
 
     fn callee_signature(&self, callee: &Callee) -> CodegenResult<(Vec<Ty>, Ty)> {

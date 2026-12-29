@@ -127,6 +127,13 @@ impl Translator<'_, '_> {
                 }
             },
             Loc::Fields(local, _, Ty::V128) => Val::Scalar(self.pack(local)?),
+            Loc::Fields(local, offset, Ty::F64) => {
+                let bits = self.field_register(local, offset, Ty::U64)?;
+                let Val::Scalar(word) = self.read(bits)? else {
+                    bail!("ICE: result payload is not a word");
+                };
+                Val::Scalar(self.builder.ins().bitcast(types::F64, mem_flags(), word))
+            }
             Loc::Fields(local, offset, ty) => Val::Fields(self.read_fields(local, offset, ty)?),
             Loc::Unit => Val::Unit,
         })
@@ -186,6 +193,11 @@ impl Translator<'_, '_> {
                     let at = add_offset(offset, at)?;
                     self.builder.ins().store(mem_flags(), v, base, at);
                 }
+            }
+            (Loc::Fields(local, offset, Ty::F64), Val::Scalar(value)) => {
+                let bits = self.field_register(local, offset, Ty::U64)?;
+                let word = self.builder.ins().bitcast(types::I64, mem_flags(), value);
+                self.write(bits, Val::Scalar(word))?;
             }
             (Loc::Fields(local, _, Ty::V128), Val::Scalar(vector)) => {
                 self.check_scalar_type(vector, Ty::V128)?;

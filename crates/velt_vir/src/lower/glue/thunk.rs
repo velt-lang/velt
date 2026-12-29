@@ -210,11 +210,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
-        let out = abi.out.map(|out| {
+        let mut out = abi.out.map(|out| {
             lw.cx.note_out(out);
             params.push(Ty::Ptr);
             lw.new_local(Ty::Ptr, Some("ret.out".into()))
         });
+        if own.is_some() && (own != throws || lw.cx.answers_asked(def)) {
+            if let Some(reg) = abi.reg {
+                out = Some(lw.register_out(reg));
+            }
+        }
         let target = lw.cx.func_for_direct(def, targs.to_vec(), lw.mode);
         if lw.cx.passes_asked(def) {
             lw.pass_to(crate::lower::cfunc(target));
@@ -278,7 +283,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.adapt_errors(target, args, (ret, throws, own), out);
             return lw.finish(sym, params, abi.ret);
         }
-        if let Some(out) = out {
+        if let Some(out) = out.filter(|_| abi.out.is_some()) {
             args.push(Operand::Copy(Place::local(out)));
         }
         let r = match abi.ret {

@@ -722,8 +722,11 @@ impl FnLower<'_, '_> {
             _ => self.cx.ret_abi(ret, throws),
         };
         if let Some(reg) = abi.reg {
-            let d = self.temp(Ty::V128);
+            let d = self.temp(abi.ret);
             self.call(callee, argv, Some(Place::local(d)), never);
+            if let Some(err) = throws {
+                return self.check_result(d, ret, err);
+            }
             let v = self.reg_value(d, reg);
             return self.owned_result(Some(v), ret);
         }

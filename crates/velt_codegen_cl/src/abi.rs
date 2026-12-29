@@ -60,7 +60,12 @@ pub(crate) fn make_signature(cc: CallConv, params: &[Ty], ret: Ty) -> CodegenRes
     for &p in params {
         sig.params.push(abi_param(p)?);
     }
-    if ret != Ty::Unit {
+    if matches!(ret, Ty::Agg(_)) {
+        // The only aggregate return in a Velt signature is a tag and
+        // a payload. C struct returns go through words_or_ret.
+        sig.returns.push(AbiParam::new(types::I8));
+        sig.returns.push(AbiParam::new(types::I64));
+    } else if ret != Ty::Unit {
         sig.returns.push(abi_param(ret)?);
     }
     Ok(sig)

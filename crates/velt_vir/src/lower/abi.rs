@@ -558,12 +558,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(reg) = abi.reg {
             // The result is written through `ret.out` as through an out-pointer, into a slot
             // of this frame; `return` hands back the slot's `V128` (`exit_return`).
-            let slot = self.new_local(Ty::Agg(reg.slot), Some("ret.slot".into()));
-            let out = self.new_local(Ty::Ptr, Some("ret.out".into()));
-            let a = self.addr(proj(&Place::local(slot), Proj::Cast(reg.value)));
-            self.assign(Place::local(out), Rvalue::Use(a));
-            self.out_ptr = Some(out);
-            self.reg_slot = Some(slot);
+            self.out_ptr = Some(self.register_out(reg));
         }
         // A param passed in a register is written to a slot of the frame, and read through a
         // pointer to it as a param passed by pointer is.
@@ -588,6 +583,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.declare_body_locals(f, info);
         (params, attrs)
+    }
+
+    /// The body stores through the usual pointer, including on an error
+    /// or a return through finally. Only the final return reads the slot.
+    pub(super) fn register_out(&mut self, reg: super::ret_abi::RegRet) -> Local {
+        let slot = self.new_local(Ty::Agg(reg.slot), Some("ret.slot".into()));
+        let out = self.new_local(Ty::Ptr, Some("ret.out".into()));
+        let a = self.addr(proj(&Place::local(slot), Proj::Cast(reg.value)));
+        self.assign(Place::local(out), Rvalue::Use(a));
+        self.reg_slot = Some(slot);
+        out
     }
 
     /// Every HIR local not declared yet (params, captures): a VIR local of its value type, or a

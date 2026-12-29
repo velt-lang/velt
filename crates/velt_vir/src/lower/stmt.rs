@@ -400,7 +400,10 @@ impl FnLower<'_, '_> {
     pub(super) fn exit_return(&mut self, op: Operand) {
         if self.asyncx.is_some() {
             self.finish_poll();
-        } else if self.reg_slot.is_some() {
+        } else if let Some(slot) = self.reg_slot {
+            if self.throws.is_some() {
+                return self.terminate(Terminator::Return(Operand::Copy(Place::local(slot))));
+            }
             // A `struct` returned in a register: the `V128` of the slot it was written to, read
             // through the pointer it was written through (a place of another layout).
             let out = self

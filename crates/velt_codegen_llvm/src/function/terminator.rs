@@ -91,8 +91,8 @@ impl Emitter<'_> {
         }
         // A struct result in registers of a function C calls (`vir::Function::c_abi`): its
         // words, read from the returned place, as one `{ a, b }` value.
-        let words =
-            (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
+        let words = self.program.result_words(ret)
+            || (self.function.c_abi.as_ref()).is_some_and(|c| c.ret == velt_vir::vir::CRet::Words);
         if let (true, Ty::Agg(a), Operand::Copy(place)) = (words, ret, op) {
             let n = (self.program.aggs.get(a.0 as usize))
                 .ok_or_else(|| format!("unknown aggregate #{}", a.0))?
@@ -161,7 +161,10 @@ impl Emitter<'_> {
             _ => None,
         };
         let mut ret_text = abi_ret(ret).unwrap_or_default();
-        let mut pair = None;
+        let mut pair = self
+            .program
+            .result_words(ret)
+            .then(|| vec![Ty::U8, Ty::U64]);
         if let Some(e) = c_abi {
             for (k, (v, (r, &t))) in values.iter_mut().zip(raw.iter().zip(&types)).enumerate() {
                 *v = format!("{} {r}", crate::c_struct::param(e, k, t)?);

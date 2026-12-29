@@ -44,12 +44,14 @@ pub(super) type Field = (u32, Ty);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Fields {
     len: u8,
+    result: bool,
     at: [Field; MAX_FIELDS],
 }
 
 impl Fields {
     const NONE: Fields = Fields {
         len: 0,
+        result: false,
         at: [(0, Ty::Unit); MAX_FIELDS],
     };
 
@@ -73,7 +75,10 @@ impl Fields {
         let fields = self.as_slice();
         let first = fields.iter().position(|f| f.0 == offset)?;
         let Ty::Agg(id) = ty else {
-            return (fields[first].1 == ty).then_some(first..first + 1);
+            // Both result arms occupy the same full register. A float
+            // needs a bitcast on access, never a numeric conversion.
+            let payload = self.result && offset == 8 && matches!(ty, Ty::I64 | Ty::Ptr | Ty::F64);
+            return (fields[first].1 == ty || payload).then_some(first..first + 1);
         };
         let mut want = Fields::NONE;
         flatten(program, id, offset, &mut want)?;
@@ -180,6 +185,7 @@ impl<'a> Scan<'a> {
                 }
                 let mut fields = Fields::NONE;
                 flatten(program, id, 0, &mut fields)?;
+                fields.result = program.result_words(l.ty);
                 (fields.len > 0).then_some(fields)
             })
             .collect();
@@ -367,7 +373,13 @@ impl<'a> Scan<'a> {
                     (Ty::V128, _) if offset == 0 && fits_vector(fields) => {
                         Some(0..fields.as_slice().len())
                     }
-                    // Only an assignment moves a struct.
+                    // A call or return moves both result words.
+                    (Ty::Agg(_), Access::Operand | Access::Result)
+                        if fields.result && offset == 0 && scan.program.result_words(ty) =>
+                    {
+                        Some(0..2)
+                    }
+                    // Only an assignment moves an ordinary struct.
                     (Ty::Agg(_), Access::Operand | Access::Result) => None,
                     (Ty::Agg(id), Access::Build(built)) if built != id => None,
                     _ => fields.of(scan.program, offset, ty),
@@ -588,7 +600,8 @@ impl Translator<'_, '_> {
             return Ok(Loc::Unit);
         }
         match self.fields_at(local, offset, ty)?.next() {
-            Some((storage, _, ty)) => register(storage, ty),
+            Some((_, _, Ty::U64)) if ty == Ty::F64 => Ok(Loc::Fields(local, offset, ty)),
+            Some((storage, _, _)) => register(storage, ty),
             None => bail!("ICE: no field of _{} at {offset}", local.0),
         }
     }

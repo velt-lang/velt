@@ -222,6 +222,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let fid = lw.cx.func_for_direct(def, vec![], super::LkMode::Plain);
         let abi = lw.cx.ret_abi(ret, throws);
         let value = match (abi.out, throws) {
+            (None, Some(err)) if abi.reg.is_some() => {
+                let tmp = lw.temp(abi.ret);
+                lw.call(vir::Callee::Func(fid), args, Some(Place::local(tmp)), false);
+                lw.ok_or_uncaught(tmp, ret, err, super::hook_calls::Construct::CFunction)
+            }
             (Some(out), Some(err)) => {
                 let tmp = lw.temp(out);
                 let a = lw.addr(Place::local(tmp));

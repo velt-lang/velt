@@ -295,7 +295,9 @@ impl FnCheck<'_> {
                 if self.operand_ty(target)? != Ty::Ptr {
                     return Err("indirect call target must be Ptr".into());
                 }
-                if params.iter().any(|t| !t.is_scalar()) || matches!(ret, Ty::Agg(_)) {
+                if params.iter().any(|t| !t.is_scalar())
+                    || matches!(ret, Ty::Agg(_)) && !self.p.result_words(*ret)
+                {
                     return Err("indirect call signature is not scalar-only".into());
                 }
                 Ok((params, *ret, false, false))

@@ -624,7 +624,9 @@ impl FnCheck<'_> {
                     self.err(None, e);
                 }
             }
-            None if matches!(f.ret, Ty::Agg(_)) => self.err(None, "returns an aggregate".into()),
+            None if matches!(f.ret, Ty::Agg(_)) && !self.p.result_words(f.ret) => {
+                self.err(None, "returns an aggregate".into())
+            }
             None => {}
         }
         if f.keeps_registers && f.ret != Ty::Unit {

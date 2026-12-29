@@ -4,11 +4,11 @@
 //!
 //! Invariants that lowering guarantees and backends rely on:
 //! 1. Fully monomorphic and layout-resolved. Target is 64-bit (`Ptr` = 8 bytes, little endian).
-//! 2. **Function signatures are scalar-only**: params/returns are never `Ty::Agg`. Lowering passes
-//!    aggregates by pointer (`Ptr`) and returns them via an explicit out-pointer param.
-//!    `Ty::Unit` params never appear; a `Unit` return means "returns nothing". The one exception
-//!    is a C extern returning a struct in registers (`ExternFn::c_abi`, `CRet::Words`), whose
-//!    `ret` is an `Agg` of one to four scalar words.
+//! 2. **Function signatures use scalar registers**. Lowering passes aggregates by pointer
+//!    (`Ptr`) and normally returns them via an explicit out-pointer param.
+//!    `Ty::Unit` params never appear. A `Unit` return means "returns nothing". A register
+//!    return can also be an `Agg` of scalar words for C (`CRet::Words`) or a Velt function
+//!    returning a tag and one word ([`Program::result_words`]).
 //! 3. Drops, drop flags, moves, bounds checks, overflow policy, async state machines are all already
 //!    expanded into ordinary statements/calls. Backends do no semantic work.
 //! 4. Block 0 is the entry block (an `Import`, invariant 11, may have none). Locals
@@ -198,6 +198,9 @@ pub struct AggLayout {
 /// text there, and aggregate copies need not preserve padding.
 pub const STR_AGG: AggId = AggId(0);
 
+/// Private layout of a tag and one register of payload bits.
+pub(crate) const RESULT_WORDS: &str = "$result.words";
+
 /// `Program::default()` is the empty program, a starting point for builders and struct update
 /// syntax (`Program { aggs, funcs, ..Default::default() }`) where a new field gets its "no
 /// information" default. It is not a valid program: callers supply `aggs` with the string
@@ -215,6 +218,18 @@ pub struct Program {
 }
 
 impl Program {
+    /// A native Velt result in two registers. The tag selects which payload
+    /// the second register holds, even if a successful pointer is null.
+    pub fn result_words(&self, ty: Ty) -> bool {
+        let Ty::Agg(id) = ty else { return false };
+        self.aggs.get(id.0 as usize).is_some_and(|a| {
+            a.name == RESULT_WORDS
+                && a.size == 16
+                && a.align == 8
+                && a.fields == [(Ty::U8, 0), (Ty::U64, 8)]
+        })
+    }
+
     pub fn agg(&self, id: AggId) -> &AggLayout {
         &self.aggs[id.0 as usize]
     }
