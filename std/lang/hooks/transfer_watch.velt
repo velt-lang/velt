@@ -53,6 +53,7 @@ import {
   V_SIZE,
   V_TEXT,
   V_TRACE,
+  V_WITNESS,
   descriptorOf,
   heldOnce,
   locked,
@@ -208,8 +209,13 @@ function watch(env: usize, d: usize): void {
       hold(t, p, v);
     }
   }
-  // One that changes something only through a closure it captured leaves the report to that.
-  if ((head & D_SELF) != 0 && !ring && (copied || !heldOnce(at, d | 1))) {
+  if (ring) {
+    // Its object holds it, and nothing else may: then what it holds isn't in use either.
+    if (t != 0) {
+      hold(t, at, d | V_WITNESS | 1);
+    }
+  } else if ((head & D_SELF) != 0 && (copied || !heldOnce(at, d | 1))) {
+    // One that changes something only through a closure it captured leaves the report to that.
     hold(t, at, d | 1);
   }
 }
@@ -362,6 +368,9 @@ function keptIn(s: usize, done: usize, cells: usize): usize {
 
 /** Is object `p`, watched for `v`, reported if it is held, where a cell of `done` has `kept` in it? */
 function tells(p: usize, v: usize, kept: usize, done: usize): bool {
+  if ((v & 1) != 0 && (v & V_WITNESS) != 0) {
+    return false;
+  }
   if (kept == 0) {
     return true;
   }
@@ -375,7 +384,7 @@ function tells(p: usize, v: usize, kept: usize, done: usize): bool {
 
 /** Asks question `s` about object `p` too, watched for `v`. */
 function askOf(s: usize, p: usize, v: usize): void {
-  askAbout(s, p, ld((v & 1) != 0 ? v - 1 + D_TRACE : v + V_TRACE));
+  askAbout(s, p, ld((v & 1) != 0 ? descriptorOf(v) + D_TRACE : v + V_TRACE));
 }
 
 /**
