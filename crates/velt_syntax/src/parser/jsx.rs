@@ -162,7 +162,9 @@ impl Parser<'_> {
                 let span = self.span_from(lo);
                 Ok(Some(JsxAttrValue::Expr { expr, span }))
             }
-            Tok::JsxLt => Ok(Some(JsxAttrValue::Element(self.parse_jsx_element()?))),
+            Tok::JsxLt => Ok(Some(JsxAttrValue::Element(Box::new(
+                self.parse_jsx_element()?,
+            )))),
             _ => {
                 self.error_expected("JSX attribute value");
                 Err(Fail)
@@ -192,7 +194,7 @@ impl Parser<'_> {
                     }
                 }
                 Tok::LBrace => children.push(self.jsx_child_container()?),
-                Tok::JsxLt => children.push(JsxChild::Element(self.parse_jsx_element()?)),
+                Tok::JsxLt => children.push(JsxChild::Element(Box::new(self.parse_jsx_element()?))),
                 Tok::JsxLtSlash => {
                     let closing = self.jsx_closing_tag(name)?;
                     return Ok((children, closing));

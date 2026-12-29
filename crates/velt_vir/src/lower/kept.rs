@@ -234,6 +234,7 @@ impl KeptLowering {
     ) -> Result<(Delta, KeptLowering), Refused> {
         // Without one, `program` is the kept one with other literals ([`Self::edited`]).
         let literals = self.hir.is_none();
+        let mut closures_changed = FxHashSet::default();
         let mut files = files.to_vec();
         if let Some(old) = self.hir.as_deref() {
             files = with_shaders(old, &program, &files);
@@ -246,9 +247,10 @@ impl KeptLowering {
             };
             let was = of(self.interfaces.take(), old);
             let is = of(interfaces, &program);
-            if let Some(why) = refuse((old, &was), (&program, &is), &files) {
-                return Err((why, program));
-            }
+            closures_changed = match changed_closures((old, &was), (&program, &is), &files) {
+                Ok(changed) => changed,
+                Err(why) => return Err((why, program)),
+            };
             self.interfaces = Some(is);
         }
         let files = &files[..];
@@ -279,6 +281,17 @@ impl KeptLowering {
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
+                // (The first change copies a seed that is shared.)
+                let slots = cx.needed_slots();
+                if self.seed.slots != slots {
+                    self.seed.slots = slots;
+                }
+                // A closure in an edited file can be lowered in place. Its new code
+                // must still agree with callers and captures from the running version.
+                if !closures_changed.is_empty() {
+                    self.seed.refresh_closures(cx, &closures_changed);
+                }
+                self.seed.refresh_passing(cx, &built);
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
@@ -342,17 +355,17 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     ))
 }
 
-/// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
-fn refuse(
+/// Did a closure's interface change? Refuse the splice for any other interface change.
+fn changed_closures(
     (old, was): (&hir::Program, &Summary),
     (new, is): (&hir::Program, &Summary),
     files: &[FileId],
-) -> Option<String> {
+) -> Result<FxHashSet<String>, String> {
     if let Some(which) = other_types(old, new) {
-        return Some(format!("the edit makes other types: {which}"));
+        return Err(format!("the edit makes other types: {which}"));
     }
     if new.defs.len() < old.defs.len() {
-        return Some("the edit has fewer definitions".into());
+        return Err("the edit has fewer definitions".into());
     }
     // A closure of a function in an edited file is lowered again with it, whatever its
     // interface; any other interface is everyone's.
@@ -365,12 +378,16 @@ fn refuse(
         .collect();
     let closure_of_own =
         |name: &str| (name.find("::{closure#")).is_some_and(|at| own.contains(&name[..at]));
-    let changes = was.changes(is);
-    let other = changes.iter().find(|c| match c {
-        Change::Fn(name) => !closure_of_own(name),
-        Change::Fact(_) => true,
-    });
-    other.map(|c| format!("the edit changes the interface of {c}"))
+    let mut closures = FxHashSet::default();
+    for change in was.changes(is) {
+        match change {
+            Change::Fn(name) if closure_of_own(&name) => {
+                closures.insert(name);
+            }
+            other => return Err(format!("the edit changes the interface of {other}")),
+        }
+    }
+    Ok(closures)
 }
 
 impl Cx<'_> {
@@ -496,6 +513,7 @@ impl Cx<'_> {
         let same_callees = self.read_again(again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
+        self.need_loud_slots();
         for (id, work) in &redo {
             self.build_now(*id, work);
         }
@@ -708,12 +726,18 @@ impl Cx<'_> {
     /// accesses are built at once: whether the program runs on the executor is known, and kept,
     /// `module_sched`.)
     fn drain_splice(&mut self) {
-        while let Some((fid, work)) = self.queue.pop_front() {
-            if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
-                self.queue.push_back((fid, work));
-                continue;
+        loop {
+            while let Some((fid, work)) = self.queue.pop_front() {
+                if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
+                    self.queue.push_back((fid, work));
+                    continue;
+                }
+                self.build_now(fid, &work);
             }
-            self.build_now(fid, &work);
+            // Slots of the module state the edited code reads and the program had left out.
+            if !self.settle_slots() {
+                return;
+            }
         }
     }
 }

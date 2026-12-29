@@ -446,7 +446,7 @@ impl FnCx<'_, '_> {
             let P::Ident(name) = &p.kind else { continue };
             let at = || {
                 let lit = ast::Lit::Int {
-                    value: i as _,
+                    value: velt_common::U128::new(i as u128),
                     suffix: None,
                 };
                 Box::new(mk(ast::ExprKind::Lit(lit), span))

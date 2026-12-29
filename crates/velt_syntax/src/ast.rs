@@ -5,19 +5,23 @@
 //! Every node carries a [`Span`]. Expressions and patterns also carry a [`NodeId`]
 //! (unique per module) so later stages can keep side tables keyed by node.
 
-use velt_common::Span;
+use velt_common::{Span, U128};
 
 mod blocks;
 mod body;
 mod decls;
+mod few;
 mod jsx;
 mod num_array;
+#[cfg(test)]
+mod size_tests;
 mod type_level;
 mod type_parts;
 
 pub use blocks::*;
 pub use body::{note_left_out_read, take_left_out_read, Body};
 pub use decls::*;
+pub use few::Few;
 pub use jsx::*;
 pub use num_array::*;
 pub use type_level::*;
@@ -163,11 +167,11 @@ pub struct Param {
     /// `[a, b]: T` / `{ a, b }: T`: a destructured parameter. The function's body starts by
     /// binding the pattern from the parameter, as `let [a, b] = #param0;` would (defaults inside
     /// the pattern included).
-    pub pattern: Option<Pattern>,
+    pub pattern: Option<Box<Pattern>>,
     /// For an optional parameter, the written type plus `| null`.
     pub ty: TypeExpr,
     /// For an optional parameter, `null`.
-    pub default: Option<Expr>,
+    pub default: Option<Box<Expr>>,
     /// `@x name: T`: a Velt extension, for compile-time decorators only. Additive.
     pub decorators: Vec<Decorator>,
     /// `name?: T` — parsed as `name: T | null = null` (the flag only keeps the spelling).
@@ -186,7 +190,7 @@ pub struct FnSig {
     /// `None` means `void`.
     pub ret: Option<TypeExpr>,
     /// `throws A | B` after the return type; `None`: the thrown types are inferred.
-    pub throws: Option<TypeExpr>,
+    pub throws: Option<Box<TypeExpr>>,
     pub is_async: bool,
     /// `unsafe function f()` / `unsafe m()`: calling it needs an `unsafe` block or function, and
     /// its body is one (docs/internals/design/c-ffi.md); `declare unsafe function`, allowed only
@@ -202,15 +206,15 @@ pub struct FnSig {
     /// `declare generated("./gen") function f<T>(…): R;`: a function whose body a source
     /// generator writes per instance (docs/internals/design/source-generators.md). Parsed as a
     /// [`FnDecl`] with an empty body; `None` for every other function. Additive.
-    pub generator: Option<GeneratorSpec>,
+    pub generator: Option<Box<GeneratorSpec>>,
     /// `declare host("<module>") function name(…): R;`: a function the JS host provides, the
     /// WebAssembly import `<module>`.`name` (https://veltlang.com/docs/reference/host-functions/). `None` for every
     /// other function. Additive.
-    pub host: Option<HostModule>,
+    pub host: Option<Box<HostModule>>,
     /// `declare c("<library>") function name(…): R;`: a function of a native library, called
     /// through the C ABI from `unsafe` code (docs/internals/design/c-ffi.md). `None` for every
     /// other function. Additive.
-    pub c: Option<CLibrary>,
+    pub c: Option<Box<CLibrary>>,
     /// `function*` / `*name()`: a generator (`yield` is allowed in its body).
     pub is_generator: bool,
     /// `function f(this: T, ...)`: the type of `this` in the body, when it is not `void` (a
@@ -409,7 +413,7 @@ impl VarKind {
 pub struct VarDecl {
     pub kind: VarKind,
     pub pattern: Pattern,
-    pub ty: Option<TypeExpr>,
+    pub ty: Option<Box<TypeExpr>>,
     pub init: Option<Expr>,
     pub span: Span,
     /// `declare c const NAME: T;` (docs/internals/design/c-ffi.md): a constant whose value comes
@@ -417,7 +421,7 @@ pub struct VarDecl {
     pub c_const: bool,
     /// `declare c("<library>") let name: T;` (or `const`, read-only; c-ffi.md "C variables"): a
     /// C library's variable, used in place from `unsafe` code. A type, no `init`. Additive.
-    pub c_global: Option<CLibrary>,
+    pub c_global: Option<Box<CLibrary>>,
 }
 
 #[derive(Clone, Debug)]
@@ -428,34 +432,34 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub enum StmtKind {
-    Var(VarDecl),
+    Var(Box<VarDecl>),
     Expr(Expr),
     Return(Option<Expr>),
     If {
-        cond: Expr,
+        cond: Box<Expr>,
         then: Block,
         els: Option<Box<Stmt>>,
     },
     While {
-        cond: Expr,
+        cond: Box<Expr>,
         body: Block,
     },
     DoWhile {
         body: Block,
-        cond: Expr,
+        cond: Box<Expr>,
     },
     /// C-style `for (init; cond; update) body`.
     For {
         init: Option<Box<Stmt>>,
-        cond: Option<Expr>,
-        update: Option<Expr>,
+        cond: Option<Box<Expr>>,
+        update: Option<Box<Expr>>,
         body: Block,
     },
     /// `for (const x of xs) body`, or `for await (const x of xs) body` (`is_await`).
     ForOf {
         kind: VarKind,
-        pattern: Pattern,
-        iter: Expr,
+        pattern: Box<Pattern>,
+        iter: Box<Expr>,
         body: Block,
         is_await: bool,
     },
@@ -470,13 +474,13 @@ pub enum StmtKind {
     Throw(Expr),
     /// `switch (discriminant) { case a: ...; default: ... }` (JS semantics: fallthrough, `break`).
     Switch {
-        discriminant: Expr,
+        discriminant: Box<Expr>,
         cases: Vec<SwitchCase>,
     },
     Try {
-        body: Block,
-        catch: Option<(Option<Pattern>, Block)>,
-        finally: Option<Block>,
+        body: Box<Block>,
+        catch: Option<(Option<Box<Pattern>>, Block)>,
+        finally: Option<Box<Block>>,
     },
     /// `unsafe { … }`: a block whose code may call unsafe functions and do raw operations
     /// (docs/internals/design/c-ffi.md). Additive.
@@ -507,7 +511,7 @@ pub struct Expr {
 pub enum Lit {
     /// Integer literal with optional type suffix (`10u8`, `5i32`). Value fits u128.
     Int {
-        value: u128,
+        value: U128,
         suffix: Option<String>,
     },
     Float {
@@ -595,7 +599,7 @@ pub enum UpdateOp {
 #[derive(Clone, Debug)]
 pub enum ArrowBody {
     Expr(Box<Expr>),
-    Block(Block),
+    Block(Box<Block>),
 }
 
 #[derive(Clone, Debug)]
@@ -604,13 +608,13 @@ pub struct ArrowParam {
     /// [`Param::name`].
     pub name: Ident,
     /// `([k, v]) => …` / `({ a, b }: T) => …`: a destructured parameter (see [`Param::pattern`]).
-    pub pattern: Option<Pattern>,
+    pub pattern: Option<Box<Pattern>>,
     /// Optional in arrows when inferable from context. For an optional parameter with a
     /// written type, that type plus `| null`.
-    pub ty: Option<TypeExpr>,
+    pub ty: Option<Box<TypeExpr>>,
     /// `(x: T = e) => …`: the value when a call leaves the argument out; `null` for an
     /// optional parameter.
-    pub default: Option<Expr>,
+    pub default: Option<Box<Expr>>,
     /// `(x?: T) => …`, parsed as `(x: T | null = null) => …` (the flag keeps the spelling).
     pub optional: bool,
     /// `(...xs: T[]) => …` (the last parameter): the remaining arguments as one array, as for
@@ -680,7 +684,7 @@ pub enum ExprKind {
     },
     /// `new Foo<T>(args)`
     New {
-        class: TypeExpr,
+        class: Box<TypeExpr>,
         args: Vec<Expr>,
     },
     /// `obj.prop` / `obj?.prop`; also `obj[Symbol.dispose]` (`prop` named [`SYMBOL_DISPOSE`]).
@@ -700,11 +704,11 @@ pub enum ExprKind {
     },
     Arrow {
         /// `<T>(x: T) => x`: type parameters (empty for an ordinary arrow).
-        type_params: Vec<GenericParam>,
-        params: Vec<ArrowParam>,
-        ret: Option<TypeExpr>,
+        type_params: Few<GenericParam>,
+        params: Few<ArrowParam>,
+        ret: Option<Box<TypeExpr>>,
         /// `(x: T): R throws E => ...` (only after a return type).
-        throws: Option<TypeExpr>,
+        throws: Option<Box<TypeExpr>>,
         body: ArrowBody,
         is_async: bool,
     },
@@ -723,7 +727,7 @@ pub enum ExprKind {
     Object(Vec<ObjectProp>),
     /// `Point { x: 1, y: 2 }` — explicitly named struct literal.
     StructLit {
-        name: TypeExpr,
+        name: Box<TypeExpr>,
         props: Vec<ObjectProp>,
     },
     /// `...expr` inside array literals / call args.
@@ -737,12 +741,12 @@ pub enum ExprKind {
     /// `expr as T`
     Cast {
         expr: Box<Expr>,
-        ty: TypeExpr,
+        ty: Box<TypeExpr>,
     },
     /// `expr instanceof C` (`C` a class type).
     InstanceOf {
         expr: Box<Expr>,
-        ty: TypeExpr,
+        ty: Box<TypeExpr>,
     },
     Paren(Box<Expr>),
     /// `a, b, …` (two or more): the comma operator. `(a, b)` is a `Paren` around it, not a tuple.
@@ -788,11 +792,4 @@ pub enum PatternKind {
         pattern: Box<Pattern>,
         value: Box<Expr>,
     },
-}
-
-/// A literal with an optional sign (`-1`, `-2.5`), as in literal types.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SignedLit {
-    pub lit: Lit,
-    pub negative: bool,
 }

@@ -301,7 +301,7 @@ impl FnCx<'_, '_> {
                     .map(|(k, p)| {
                         let at = mk(
                             E::Lit(ast::Lit::Int {
-                                value: k as u128,
+                                value: velt_common::U128::new(k as u128),
                                 suffix: None,
                             }),
                             p.span,
@@ -492,7 +492,13 @@ impl FnCx<'_, '_> {
                 false => named,
             };
             let expr = Box::new(expr);
-            mk(E::Cast { expr, ty }, span)
+            mk(
+                E::Cast {
+                    expr,
+                    ty: Box::new(ty),
+                },
+                span,
+            )
         };
         let mut taken = vec![];
         for (key, _) in fields {
@@ -586,7 +592,7 @@ impl FnCx<'_, '_> {
             mk(
                 E::Cast {
                     expr: Box::new(expr),
-                    ty,
+                    ty: Box::new(ty),
                 },
                 span,
             )
@@ -604,7 +610,7 @@ impl FnCx<'_, '_> {
                         object: Box::new(e.clone()),
                         index: Box::new(mk(
                             E::Lit(ast::Lit::Int {
-                                value: k as u128,
+                                value: velt_common::U128::new(k as u128),
                                 suffix: None,
                             }),
                             span,

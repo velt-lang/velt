@@ -1,0 +1,132 @@
+// check: no leaks
+// requires: unwinding
+// What a task returns goes to the one that awaits it with all that holds the variable its closures
+// change, a closure and its object that hold each other too: the task that made them has ended and
+// uses none of it (#7990). While something there still holds such an object, it is reported.
+import { catchPanic } from "velt/task";
+
+class Row {
+  onPress: ((n: number) => void) | null = null;
+  below: Row[] = [];
+  constructor(public label: string) {}
+}
+
+function rows(): Row[] {
+  let last = 0;
+  const one = new Row("one");
+  one.onPress = (n) => {
+    last = n;
+  };
+  const two = new Row("two");
+  two.onPress = (n) => {
+    last += n;
+    console.log(two.label, last);
+  };
+  return [one, two];
+}
+
+// Each holds itself and the other.
+function pair(): Row[] {
+  let sum = 0;
+  const one = new Row("left");
+  const two = new Row("right");
+  one.onPress = (n) => {
+    sum += n;
+    console.log(one.label, two.label, sum);
+  };
+  two.onPress = (n) => {
+    sum -= n;
+    console.log(two.label, one.label, sum);
+  };
+  return [one, two];
+}
+
+async function made(make: () => Row[]): Promise<Row[]> {
+  return make();
+}
+
+const kept: Row[] = [];
+
+async function madeAndKept(): Promise<Row[]> {
+  const all = rows();
+  kept.push(all[1]);
+  kept[0].onPress?.(1);
+  return all;
+}
+
+// More than the report looks at hangs on the object that is kept.
+async function madeWithMany(): Promise<Row[]> {
+  const all = rows();
+  for (let i = 0; i < 100_005; i++) {
+    all[1].below.push(new Row("n"));
+  }
+  kept.push(all[1]);
+  return all;
+}
+
+// The closure crosses by itself too, after its object or before it. No other one has `count`, so it is
+// the closure that is reported.
+class Both {
+  constructor(public row: Row, public press: (n: number) => void) {}
+}
+
+class Turned {
+  constructor(public press: (n: number) => void, public row: Row) {}
+}
+
+function counted(): Both {
+  let count = 0;
+  const row = new Row("counted");
+  const press = (n: number) => {
+    count += n;
+    console.log(row.label, count);
+  };
+  row.onPress = press;
+  kept.push(row);
+  return new Both(row, press);
+}
+
+async function both(): Promise<Both> {
+  return counted();
+}
+
+async function turned(): Promise<Turned> {
+  const b = counted();
+  return new Turned(b.press, b.row);
+}
+
+async function told(run: () => Promise<void>): Promise<void> {
+  try {
+    await catchPanic(run);
+    console.log("not told");
+  } catch (p) {
+    const [what, still] = (p as Error).message.split(" is still held")[0].split(", and ");
+    console.log(what.replace(/ \(at [^)]*\)/, ""), "|", still);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const make of [rows, pair]) {
+    const all = await spawn(made(make));
+    all[0].onPress?.(2);
+    all[1].onPress?.(3);
+    all[0].onPress?.(4);
+    all[1].onPress?.(5);
+  }
+  await told(async () => {
+    const all = await spawn(madeAndKept());
+    all[1].onPress?.(3);
+  });
+  await told(async () => {
+    const all = await spawn(madeWithMany());
+    all[1].onPress?.(3);
+  });
+  await told(async () => {
+    (await spawn(both())).press(1);
+  });
+  await told(async () => {
+    (await spawn(turned())).press(1);
+  });
+}
+
+await main();

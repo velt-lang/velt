@@ -54,6 +54,13 @@ describe("publishing", () => {
     expect(wrong.text).toBe("the archive is `p` 1.0.0, not `q` 1.0.0");
     expect((await r.upload("p", "1.0.1", body, sum)).status).toBe(400);
     expect((await r.upload("p", "one", body, sum)).text).toBe("invalid package name or version");
+    // `velt publish` writes the number of the workspace; nobody else knows it.
+    const inherits = packageFiles("p", "workspace");
+    const refused = await r.upload("p", "1.0.0", packArchive(inherits), contentChecksum(inherits));
+    expect(refused.status).toBe(400);
+    expect(refused.text).toBe(
+      "cannot publish `p`: its `version` is `\"workspace\"`, which only its workspace knows; it needs a version",
+    );
     // An extra segment matches no route, as on the Rust server.
     expect((await r.upload("../x", "1.0.0", body, sum)).status).toBe(404);
     expect((await r.upload("..", "1.0.0", body, sum)).status).toBe(400);

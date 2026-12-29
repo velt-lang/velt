@@ -25,7 +25,7 @@ impl<'a> Parser<'a> {
         self.expect(Tok::RParen)?;
         let is_async = self.eat_kw(Kw::Async);
         let mut sig = self.parse_fn_sig(lo, is_async)?;
-        sig.host = Some(host);
+        sig.host = Some(Box::new(host));
         if sig.is_generator {
             self.error("a host function cannot be a generator", sig.name.span);
         }
@@ -54,7 +54,7 @@ impl<'a> Parser<'a> {
         self.expect(Tok::RParen)?;
         let is_async = self.eat_kw(Kw::Async);
         let mut sig = self.parse_fn_sig(lo, is_async)?;
-        sig.generator = Some(spec);
+        sig.generator = Some(Box::new(spec));
         if sig.is_generator {
             self.error(
                 "a generated function cannot be a generator function",

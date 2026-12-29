@@ -119,7 +119,7 @@ pub(super) fn sema_stage(
         scope.to_mut().preload.extend(fresh);
         // The load again numbers its files as the first one did: what the check makes without a
         // file of its own (`Span::DUMMY`, file 0) stays in the first std module.
-        sess.sm.truncate(before_load as usize);
+        sess.load_again(loaded, before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
         super::all_std::settled(sess)?;
     }
@@ -188,7 +188,7 @@ fn sema_once(
     let mut finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     // A check by units has all of std: it asks only for what the objects define.
-    let print = sess.std_file_list.as_ref().and_then(|l| l.print.clone());
+    let print = sess.std_file_list.known().and_then(|l| l.print.clone());
     if let (true, Some(finder), Some(print)) = (scope.units && !demands, &mut finder, print) {
         finder.of_std(&print);
     }

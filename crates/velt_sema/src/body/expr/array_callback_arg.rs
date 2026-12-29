@@ -306,6 +306,7 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
     let ast::ExprKind::Arrow { params, body, .. } = &mut arrow.kind else {
         return arrow;
     };
+    let params = params.as_mut_vec();
     let mut decls = vec![];
     let rest = params.pop_if(|p| p.rest);
     // The parameters by name, for a rest parameter and a `Set`'s second one: one that is a pattern
@@ -375,21 +376,39 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
                     span,
                 };
                 let expr = Box::new(synth(ast::ExprKind::Array(elems), span));
-                synth(ast::ExprKind::Cast { expr, ty }, span)
+                synth(
+                    ast::ExprKind::Cast {
+                        expr,
+                        ty: Box::new(ty),
+                    },
+                    span,
+                )
             }
         };
-        decls.push(declared(p.name, p.pattern, p.ty, init, span));
+        decls.push(declared(
+            p.name,
+            p.pattern.map(|p| *p),
+            p.ty.map(|t| *t),
+            init,
+            span,
+        ));
     }
     for (k, p) in late {
         let span = p.name.span;
-        decls.push(declared(p.name, p.pattern, p.ty, arg(k, span), span));
+        decls.push(declared(
+            p.name,
+            p.pattern.map(|p| *p),
+            p.ty.map(|t| *t),
+            arg(k, span),
+            span,
+        ));
     }
-    let block = match std::mem::replace(body, ast::ArrowBody::Block(empty(at_span))) {
+    let block = match std::mem::replace(body, ast::ArrowBody::Block(Box::new(empty(at_span)))) {
         // In a block of its own, where the body may declare the array's name again.
         ast::ArrowBody::Block(b) => {
             let span = b.span;
             decls.push(ast::Stmt {
-                kind: ast::StmtKind::Block(b),
+                kind: ast::StmtKind::Block(*b),
                 span,
             });
             ast::Block { stmts: decls, span }
@@ -403,7 +422,7 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
             ast::Block { stmts: decls, span }
         }
     };
-    *body = ast::ArrowBody::Block(block);
+    *body = ast::ArrowBody::Block(Box::new(block));
     arrow
 }
 
@@ -451,15 +470,15 @@ fn declared(
         kind: ast::PatternKind::Ident(name),
     });
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern,
-            ty,
+            ty: ty.map(Box::new),
             init: Some(init),
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }
@@ -488,8 +507,8 @@ fn passing_array(f: &ast::Expr, passed: Passed, array: &ast::Expr) -> ast::Expr 
     );
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params,
+            type_params: vec![].into(),
+            params: params.into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(call)),

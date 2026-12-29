@@ -183,6 +183,7 @@ pub(crate) mod using;
 mod void_local;
 mod want;
 mod written_type;
+mod written_values;
 mod yield_infer;
 
 use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
@@ -232,6 +233,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The function whose body is being checked, if it is a declared function (for a nested
     /// one, `Ctx::enclosing_class` gives the class whose body it is in).
     pub body_def: Option<DefId>,
+    /// Its body, once it is asked for ([`Self::own_body`]).
+    pub held_body: std::cell::OnceCell<driver::DeclBody<'m>>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
     /// The variables and field paths it hands to code that may do so (`moved_elements`).
@@ -272,6 +275,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The arrow checked next is a `then` / `catch` / `finally` callback: its result type is
     /// its own (`FnState::never_end`).
     pub promise_callback: bool,
+    /// In an object literal that is checked as one member of the union expected, which its fields
+    /// told (`expr/object.rs`): another round may tell another.
+    pub picked_member: bool,
     /// It is the handler of a rejection: a parameter without a type is a caught error.
     pub rejection_handler: bool,
     /// The value being checked fills slot `.1` of interface `.0` in an object literal implementing

@@ -495,7 +495,7 @@ fn define_values_are_literals() {
     assert_eq!(define_literal("'prod'").unwrap(), Lit::Str("prod".into()));
     assert!(matches!(
         define_literal("3").unwrap(),
-        Lit::Int { value: 3, .. }
+        Lit::Int { value, .. } if value.get() == 3
     ));
     assert!(matches!(define_literal("0.5").unwrap(), Lit::Float { .. }));
     for bad in ["1.0.1", "process.env.X", "", "-1", "\"open"] {

@@ -76,7 +76,7 @@ impl Parser<'_> {
         for (item, keep) in std::mem::take(items).into_iter().zip(keep) {
             match item.kind {
                 ItemKind::Var(v) if !keep => body.push(Stmt {
-                    kind: StmtKind::Var(v),
+                    kind: StmtKind::Var(Box::new(v)),
                     span: item.span,
                 }),
                 kind => rest.push(Item { kind, ..item }),
@@ -231,7 +231,7 @@ impl Parser<'_> {
             // local (`m instanceof Map`), not module state. A new promise isn't such an object
             // (`fresh_object`); a `let` that holds one is moved back into `main` by sema.
             let fresh = v.init.as_ref().is_some_and(fresh_object)
-                && !v.ty.as_ref().is_some_and(wide_type)
+                && !v.ty.as_deref().is_some_and(wide_type)
                 && !own_captured.iter().any(|n| names.contains(n));
             let changes =
                 fresh || (v.kind == VarKind::Let && names.iter().any(|n| assigned.contains(n)));

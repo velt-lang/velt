@@ -37,6 +37,9 @@ impl Server<'_> {
         p: &CodeActionParams,
     ) -> Option<Vec<CodeActionOrCommand>> {
         let uri = &p.text_document.uri;
+        if crate::manifest::is_local(&crate::documents::uri_to_path(uri)) {
+            return Some(vec![]);
+        }
         if let Some(text) = self.manifest_text(uri) {
             let index = LineIndex::new(text);
             let range = (index.offset(p.range.start), index.offset(p.range.end));

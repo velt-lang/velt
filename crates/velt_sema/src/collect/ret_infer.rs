@@ -39,7 +39,7 @@ pub(crate) fn stmt_returns_value(s: &ast::Stmt) -> bool {
         } => {
             block(body)
                 || catch.as_ref().is_some_and(|(_, b)| block(b))
-                || finally.as_ref().is_some_and(block)
+                || finally.as_deref().is_some_and(block)
         }
         K::Var(_) | K::Expr(_) | K::Break(_) | K::Continue(_) | K::Throw(_) => false,
         K::Item(_) | K::Empty => false,
