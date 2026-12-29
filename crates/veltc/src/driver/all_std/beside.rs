@@ -330,11 +330,19 @@ mod tests {
         });
     }
 
-    /// The thread's stack is small, and how deep directories lie is the user's.
+    /// The thread's stack is small, and how deep directories lie is the user's. macOS takes 1,024 bytes in a
+    /// path, with the temporary directory's own. A listing that goes down by calls has room for so few
+    /// directories, so they are listed on a smaller stack too: first, and one so small that it gets no stack of
+    /// a thread that ended.
     #[test]
     fn a_listing_beside_the_load_goes_down_a_deep_std() {
-        let deep = format!("{}z.velt", "d/".repeat(900));
+        let depth = if cfg!(target_os = "macos") { 400 } else { 900 };
+        let deep = format!("{}z.velt", "d/".repeat(depth));
         let std = Listed::new(&["imports.velt", &deep]);
+        let root = std.0.path().to_path_buf();
+        let thread = std::thread::Builder::new().stack_size(48 << 10);
+        let list = move || Beside::of(&root, SystemTime::now()).map(|b| b.files.files.len());
+        assert_eq!(thread.spawn(list).unwrap().join().unwrap(), Some(1));
         let listed = std.beside(|_| ()).expect("nothing changed");
         assert_eq!(listed.files.len(), 1);
     }

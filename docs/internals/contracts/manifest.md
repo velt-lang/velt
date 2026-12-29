@@ -287,6 +287,59 @@ import.
 - `velt add --dev <pkg>` adds one. A name that is in the other list moves, for `velt add` without
   `--dev` as well. `velt remove` takes a name out of whichever has it.
 
+## `package.local.velt`
+A file that isn't committed, whose fields go before `package.velt`'s in every build on this machine:
+
+```ts ignore
+export const local: LocalPackage = {
+  dependencies: { ui: { path: "../../lib/packages/ui" } },
+  build: { cpu: "native" },
+};
+```
+
+- **One merger.** `packages/registry-core/src/manifest/local_file.velt` reads a file and merges its data
+  into a manifest's; `packages/vpm/src/local/` finds the files, and the install puts the merged manifest
+  into its record, from which the compiler takes it. A compiler without a package manager uses no local
+  file. The editor's messages are of `vpm::manifest::read::local_problems`.
+- **What goes before what.** Objects are merged by key; anything else, and one entry of `dependencies`,
+  `devDependencies` or `imports`, is replaced as a whole. A name `package.velt` has in one of its two
+  lists stays in that one.
+- **What it can't have:** `name`, `version`, `velt`, `registry`, `registries`. It alone has
+  `nativeFromSource`: the packages from a repository or an archive whose sources may be built here
+  (`true`: all), as `VELT_NATIVE_FROM_SOURCE=1` allows for one command.
+- **Where.** Beside `package.velt`, and in every folder above; the nearest goes first. One above has
+  `dependencies` alone, and changes only what the package or one it uses names. In a workspace the
+  members have one resolution, so the file with dependencies is beside `velt.workspace.velt`, and one
+  beside a member has the other fields. Only those of the package that is built count.
+- **Not where other users have a say** (`packages/vpm/src/files/rights.velt`, the one place with this
+  rule). A file isn't used, and the line on stderr says so, when every user may write to it, to a folder
+  above the package on the way to it (`/tmp`) or to the folder its link leads to, or when one of these
+  belongs to somebody who is neither the administrator, the owner of the package's folder nor the user
+  who runs velt. When the package's own folder is open to all, as everything is on some mounted disks, the
+  letters say nothing: the owners decide, and the file must belong to one of the last two. The rights are
+  asked for (`ls -ldn`) only when there is a file. A change of rights alone doesn't make an install out of
+  date: `velt install` looks again. On Windows no rights are looked at.
+- **A path leads to a whole workspace.** Where a file takes `ui` from a folder that is a member of another
+  workspace, every member of that one which the package or one it uses names comes from there too. A
+  version that isn't one that is asked for is an error. A path also goes before `"workspace"`, wherever
+  the package lies.
+- **The lock** is read and never written while a local file changes something: a version it has holds, and
+  another one is an error. `velt.lock.json` stays what it is without the file.
+- **`allowNative`** may be in the file. What `package.velt` allows from a repository is also allowed from
+  the folder a local file has in its place; from another repository or an archive it is not.
+- **Who leaves it out:** `--locked`, with a line that says so, and `velt add` and `velt update`, which are
+  about what is committed. `velt publish` refuses where one changes the package or anything the lock has
+  it built from, for several members before the first goes out. A file that git tracks is refused.
+- **What is said.** Each command that builds says in one line on stderr which file changes what
+  (`package.local.velt: dependencies.ui, build.cpu`; one above by its full path). A `--release` build
+  warns.
+- **`--local <file>`** uses that file alone, `--local none` none (`$VELT_LOCAL` for the compiler).
+- **`velt dev`** holds the files it started with. A change of one is taken in as one of `package.velt`; one
+  that appears later is said, and looked at from the next start. The language server takes in every
+  change of one, as of `package.velt`.
+- **`velt manifest --json`** has `local`: the `files`, the `places` where one is looked for, and the merged
+  `manifest`. It fetches and writes nothing.
+
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
@@ -349,9 +402,12 @@ without a source.
 (`WORKSPACE_FILE`) at a workspace root is read by the manifest reader
 (`manifest::read::read_workspace`: the same data subset and bounds; one `export const workspace:
 Workspace = { … }` with `members` (required, non-empty `/`-separated relative globs: `*`, `**` as a
-whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `velt`,
+whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `version`, `velt`,
 `registry`, `dependencies` (no `"workspace"` values; no key naming a member)). `Workspace::find`
-takes the nearest workspace file at or above a directory; `Workspace::load` lists members with
+takes the nearest workspace file at or above a directory. A member's `version` may be `"workspace"`
+(`manifest::INHERITED_VERSION`): `Manifest::from_path`, `from_dir` and `installed_at` give the workspace's
+number (`workspace::member_version`), `Manifest::read` and `parse`, which have the text alone, the word;
+the published `package.velt` has the number, and a registry refuses the word. `Workspace::load` lists members with
 `npm::workspace::dirs_with` (marker `package.velt`, never entering `target`; literal segments match
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
 checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member

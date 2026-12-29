@@ -41,6 +41,7 @@ mod local_def;
 mod modes;
 mod module_state;
 mod nothing;
+pub(crate) mod numbers;
 mod numeric;
 mod object_views;
 mod ops;
@@ -70,6 +71,7 @@ pub use local_def::LocalDef;
 pub use modes::{failed_assertion, failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
+pub use numbers::NewNumbers;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
