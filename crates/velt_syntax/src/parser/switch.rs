@@ -26,7 +26,7 @@ impl<'a> Parser<'a> {
             cases.push(self.parse_switch_case()?);
         }
         Ok(StmtKind::Switch {
-            discriminant,
+            discriminant: Box::new(discriminant),
             cases,
         })
     }

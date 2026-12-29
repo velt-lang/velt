@@ -286,7 +286,10 @@ impl<'a, 'w> Walker<'a, 'w> {
             .iter()
             .for_each(|p| self.decorators(&p.decorators));
         sig.params.iter().for_each(|p| self.ty(&p.ty));
-        sig.ret.iter().chain(&sig.throws).for_each(|t| self.ty(t));
+        sig.ret
+            .iter()
+            .chain(sig.throws.as_deref())
+            .for_each(|t| self.ty(t));
     }
 
     /// The type queries in type `t`.

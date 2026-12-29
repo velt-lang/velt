@@ -475,7 +475,7 @@ fn cast_expr(e: &ast::Expr, ty: &str) -> ast::Expr {
     };
     let kind = ast::ExprKind::Cast {
         expr: Box::new(e.clone()),
-        ty,
+        ty: Box::new(ty),
     };
     synth(kind, e.span)
 }

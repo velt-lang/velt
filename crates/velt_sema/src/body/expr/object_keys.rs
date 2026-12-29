@@ -105,10 +105,10 @@ impl FnCx<'_, '_> {
         };
         let test = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond: e(ast::ExprKind::Unary {
+                cond: Box::new(e(ast::ExprKind::Unary {
                     op: ast::UnaryOp::Not,
                     expr: Box::new(has),
-                }),
+                })),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Continue(None),

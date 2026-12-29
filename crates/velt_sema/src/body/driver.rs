@@ -577,7 +577,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             .sig
             .params
             .iter()
-            .filter_map(|p| p.default.as_ref())
+            .filter_map(|p| p.default.as_deref())
             .collect(),
         FnSource::Default(..) => vec![],
     };
@@ -620,19 +620,19 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             sig_params
                 .iter()
                 .zip(&f.params)
-                .map(|(p, q)| (&p.name, p.default.as_ref(), p.optional, Some(&p.ty), q.ty)),
+                .map(|(p, q)| (&p.name, p.default.as_deref(), p.optional, Some(&p.ty), q.ty)),
             &mut stmts,
         );
     }
     fcx.flat_names(
         sig_params.iter().map(|p| p.name.name.as_str()),
-        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_ref()), body),
+        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_deref()), body),
         &mut stmts,
     );
     fcx.destructure_params(
         sig_params
             .iter()
-            .map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+            .map(|p| (&p.name, p.pattern.as_deref(), p.optional)),
         &mut stmts,
     );
     fcx.stmts_into(&body.stmts, &mut stmts);

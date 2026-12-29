@@ -373,7 +373,7 @@ impl Walk<'_> {
         self.scoped(|w| {
             w.generics(&mut s.generics);
             s.params.iter_mut().for_each(|p| w.ty(&mut p.ty));
-            for t in s.ret.iter_mut().chain(s.throws.iter_mut()) {
+            for t in s.ret.iter_mut().chain(s.throws.as_deref_mut()) {
                 w.ty(t);
             }
         });
