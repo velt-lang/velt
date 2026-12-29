@@ -15,6 +15,7 @@ import {
   REPORT,
   STATIC,
   TARGET,
+  THREADS,
   TIMINGS,
   VERBOSE,
   WORKSPACE,
@@ -27,7 +28,7 @@ export function buildHelp(): CommandHelp {
     summary: "Compile a file or the current package",
     usage: [
       "build [<file.velt>] [-o <out>] [--release] [-g] [--target <triple> | --host " +
-        "<package>] [--static] [--cpu <name>] [--backend <name>] [--emit <kind>] [--locked] [--json] [-v] " +
+        "<package>] [--threads] [--static] [--cpu <name>] [--backend <name>] [--emit <kind>] [--locked] [--json] [-v] " +
         "[--timings] [--report numbers]",
       "build (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<build " +
         "options>]",
@@ -48,6 +49,7 @@ export function buildHelp(): CommandHelp {
       RELEASE,
       DEBUG_INFO,
       TARGET,
+      THREADS,
       STATIC,
       [
         "--host <package>",
@@ -86,9 +88,9 @@ export function runHelp(): CommandHelp {
     name: "run",
     summary: "Build and run a file or the current package",
     usage: [
-      "run [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
+      "run [--release] [-g] [--target <triple> [--threads]] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
         "[-v] <file.velt> [<program args>...]",
-      "run [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
+      "run [--release] [-g] [--target <triple> [--threads]] [--static] [--cpu <name>] [--backend <name>] [--locked] " +
         "[-v] [-- <program args>...]",
       "run -p <member> [<run options>]",
     ],
@@ -100,6 +102,7 @@ export function runHelp(): CommandHelp {
       RELEASE,
       DEBUG_INFO,
       TARGET,
+      THREADS,
       STATIC,
       CPU,
       BACKEND,
