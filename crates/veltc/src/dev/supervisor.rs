@@ -435,11 +435,7 @@ impl Supervisor {
                 // A quiet host printed nothing: build again where the diagnostics show (the
                 // sources changed since the running host built them).
                 Ok(_) if quiet => {
-                    if self.args.build.verbose {
-                        crate::style::line(format_args!(
-                            "velt dev: the version built ahead did not build: again"
-                        ));
-                    }
+                    self.say_ahead_did_not_build();
                     candidate.kill(&self.dev_socket);
                     return self.rebuild_jit(None);
                 }
@@ -447,7 +443,9 @@ impl Supervisor {
                 Ok(built) => return Outcome::Failed(built.files),
                 Err(_) => {
                     if let Some(code) = candidate.exited() {
+                        // What it reported came while something else was waited for.
                         if quiet {
+                            self.say_ahead_did_not_build();
                             return self.rebuild_jit(None);
                         }
                         crate::style::line(format_args!(
@@ -457,6 +455,15 @@ impl Supervisor {
                     }
                 }
             }
+        }
+    }
+
+    /// With `-v`: the version built ahead ended, and the program is built once more.
+    fn say_ahead_did_not_build(&self) {
+        if self.args.build.verbose {
+            crate::style::line(format_args!(
+                "velt dev: the version built ahead did not build: again"
+            ));
         }
     }
 
