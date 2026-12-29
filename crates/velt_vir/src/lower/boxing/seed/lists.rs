@@ -5,15 +5,16 @@
 //! constant, whose code makes such a call, finds the running program's tables as it needs them.
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{Def, DefId, InterfaceMethodDef, TyId};
 
 use super::names::Names;
 use super::CountedSeed;
 use crate::lower::glue::SlotKey;
 use crate::lower::Cx;
 
-/// A slot by its interface's name, type arguments and number, and the lists of its tables, in order.
-pub(super) type SlotLists = (String, Vec<String>, u32, Vec<Vec<String>>);
+/// A slot by its interface's name, type arguments and method, and the lists of its tables, in order. (Its
+/// number is another one's after an edit that adds a method before it.)
+pub(super) type SlotLists = (String, Vec<String>, String, Vec<Vec<String>>);
 
 impl Cx<'_> {
     /// The lists of this lowering, by name, in `velt dev`.
@@ -22,13 +23,21 @@ impl Cx<'_> {
             ts.iter().map(|&t| self.seed_type_name(t, names)).collect()
         };
         let named = |((iface, args, slot), lists): (SlotKey, Vec<Vec<TyId>>)| {
+            let method = self.methods_of(iface).get(slot as usize)?.name.clone();
             let iface = self.seed_def_name(iface, names)?;
             let lists = lists.iter().map(|l| name(l)).collect();
-            Some((iface, name(&args), slot, lists))
+            Some((iface, name(&args), method, lists))
         };
         let mut all: Vec<SlotLists> = (self.slot_lists().into_iter()).filter_map(named).collect();
         all.sort();
         all
+    }
+
+    fn methods_of(&self, iface: DefId) -> &[InterfaceMethodDef] {
+        match self.hir.def(iface) {
+            Def::Interface(i) => &i.methods,
+            _ => &[],
+        }
     }
 
     /// Every type of the lists.
@@ -53,13 +62,19 @@ impl Cx<'_> {
         };
         let types = |names: &[String]| names.iter().map(one).collect::<Option<Vec<TyId>>>();
         let mut found = vec![];
-        for (iface, args, slot, lists) in &seed.lists {
+        for (iface, args, method, lists) in &seed.lists {
             let Some([iface]) = defs.get(iface).map(Vec::as_slice) else {
+                continue;
+            };
+            // A name that two have says neither.
+            let mut slots = (0..).zip(self.methods_of(*iface));
+            let mut slots = slots.by_ref().filter(|(_, m)| m.name == *method);
+            let (Some((slot, _)), None) = (slots.next(), slots.next()) else {
                 continue;
             };
             if let Some(args) = types(args) {
                 let lists = lists.iter().filter_map(|l| types(l)).collect();
-                found.push(((*iface, args, *slot), lists));
+                found.push(((*iface, args, slot), lists));
             }
         }
         self.take_slot_lists(found);

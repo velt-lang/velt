@@ -16,12 +16,13 @@
 //!
 //! An initializer that does nothing is of a slot the program leaves out, as nothing reads it (velt_vir
 //! `module_state/unread.rs`). The version that reads it has another, which runs over the slot that was never
-//! made. The other way round the value stays.
+//! made. The other way round the value stays. One that may throw, as an edit has it now, would leave the
+//! slot without a value: the program restarts.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxHashSet;
-use velt_vir::vir::{Const, Function, Program, Terminator};
+use velt_vir::vir::{Const, Function, Operand, Program, Terminator};
 
 use super::facts::StateHooks;
 use super::{DevSession, State};
@@ -85,6 +86,15 @@ impl DevSession {
         let names = names(program, &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
+        }
+        let unmade = again
+            .iter()
+            .zip(&names)
+            .find(|(slot, _)| was_out.contains(slot) && may_throw(program, slot));
+        if let Some((_, name)) = unmade {
+            return Err(format!(
+                "`{name}` is made for the first time, and may throw"
+            ));
         }
         if let Some(now) = self.memory {
             let first = *self.replaced_from.get_or_insert(now);
@@ -165,6 +175,21 @@ pub(super) fn left_out(program: &Program) -> FxHashSet<u32> {
         .filter(|(_, f)| nothing(f))
         .map(|(slot, _)| slot)
         .collect()
+}
+
+/// May the initializer of `slot` throw? Such a one asks whether a reload runs it (velt_vir
+/// `module_slot.rs`).
+fn may_throw(program: &Program, slot: &u32) -> bool {
+    let word = Some(velt_vir::tls::stable_id(velt_vir::REFRESH));
+    let init = (program.funcs.iter()).find(|f| slot_of(&f.symbol) == Some(*slot));
+    init.is_some_and(|f| {
+        let statics = velt_vir::fingerprint::operands(f).into_iter();
+        let mut statics = statics.filter_map(|o| match o {
+            Operand::Const(Const::Static(s), _) => program.statics.get(s.0 as usize),
+            _ => None,
+        });
+        statics.any(|s| s.mutable == word)
+    })
 }
 
 /// The slot whose initializer the function with this key is.

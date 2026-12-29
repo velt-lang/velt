@@ -15,7 +15,8 @@
 //! gives them their code, and the reload runs the initializer over the running block as it runs one that
 //! changed (velt_codegen_cl `dev/refresh.rs`). It then runs later than in a new start, so only one
 //! that reads no other slot, whose value may have changed since, is left out; and one that a version
-//! had stays in the ones after it, with the value it has.
+//! had stays in the ones after it, with the value it has. A program whose workers have copies of module
+//! state has every one.
 //!
 //! Not for std's constants, which sema leaves out by module (`lazy_std`).
 
@@ -81,6 +82,11 @@ impl Cx<'_> {
             return;
         };
         let jit = self.jit;
+        // A worker's copy of module state is the block of one descriptor, which a save that makes a slot
+        // would leave behind (std's sched_isolate.velt `ensure`).
+        if jit && self.boxing.any_call_keys.contains("\u{1}isolates") {
+            return;
+        }
         let mut silent = Silent {
             cx: self,
             memo: FxHashMap::default(),

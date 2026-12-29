@@ -241,10 +241,10 @@ impl CountedSeed {
             chunks::number(out, u64::from(*index));
             text(out, ty);
         });
-        chunks::list(out, lists.iter(), |out, (iface, args, slot, lists)| {
+        chunks::list(out, lists.iter(), |out, (iface, args, method, lists)| {
             text(out, iface);
             texts(out, args.iter());
-            chunks::number(out, u64::from(*slot));
+            text(out, method);
             chunks::list(out, lists.iter(), |out, l| texts(out, l.iter()));
         });
         chunks::list(out, proxied.iter(), proxies);
@@ -295,7 +295,7 @@ impl CountedSeed {
             iface_tables: c.list(|c| Some((c.text()?, small(c)?, c.text()?)))?,
             lists: c.list(|c| {
                 let (iface, args) = (c.text()?, c.list(Chunks::text)?);
-                Some((iface, args, small(c)?, c.list(|c| c.list(Chunks::text))?))
+                Some((iface, args, c.text()?, c.list(|c| c.list(Chunks::text))?))
             })?,
             proxies: c.list(read_proxies)?.pop(),
             traced: c.list(read_traced)?.pop(),

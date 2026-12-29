@@ -141,12 +141,12 @@ impl CountedSeed {
                 let _ = writeln!(out, "i{index}\nI{iface}\nJ{ty}");
             }
         }
-        for (iface, args, slot, lists) in lists {
+        for (iface, args, method, lists) in lists {
             let types = args.iter().chain(lists.iter().flatten());
-            if !types.chain([iface]).all(|name| one_line(name)) {
+            if !types.chain([iface, method]).all(|name| one_line(name)) {
                 continue;
             }
-            let _ = writeln!(out, "X{slot}\nV{iface}");
+            let _ = writeln!(out, "X{method}\nV{iface}");
             args.iter().for_each(|t| _ = writeln!(out, "W{t}"));
             for list in lists {
                 let _ = writeln!(out, "Y");
@@ -246,7 +246,7 @@ impl CountedSeed {
                 "i" => (seed.iface_tables).push((String::new(), rest.parse().ok()?, String::new())),
                 "I" => seed.iface_tables.last_mut()?.0 = rest.to_string(),
                 "J" => seed.iface_tables.last_mut()?.2 = rest.to_string(),
-                "X" => (seed.lists).push((String::new(), vec![], rest.parse().ok()?, vec![])),
+                "X" => (seed.lists).push((String::new(), vec![], rest.to_string(), vec![])),
                 "V" => seed.lists.last_mut()?.0 = rest.to_string(),
                 "W" => seed.lists.last_mut()?.1.push(rest.to_string()),
                 "Y" => seed.lists.last_mut()?.3.push(vec![]),

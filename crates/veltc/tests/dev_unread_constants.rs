@@ -108,3 +108,75 @@ fn a_save_that_reads_a_constant_makes_it() {
 fn a_version_lowered_whole_keeps_the_constants_there_are() {
     saves(&[("VELT_DEV_WARM", "0")]);
 }
+
+/// Workers with a copy of module state each: a save whose code is the first to read a constant there runs in
+/// them as they are.
+#[test]
+fn a_save_that_reads_a_constant_runs_on_workers() {
+    let program = |body: &str| {
+        format!(
+            "import {{ installOnWorkers }} from \"velt/task\";
+import * as kit from \"./kit\";
+let asked = 0;
+function show(): string {{
+  asked++;
+  {body}
+}}
+async function main() {{
+  const code = installOnWorkers(async (): Promise<string> => show() + \", \" + (asked > 1 ? \"kept\" : \"started\"));
+  let shown = \"\";
+  while (true) {{
+    const now = await code.spawnOn(0, async (f: () => Promise<string>) => await f());
+    if (now !== shown) {{
+      shown = now;
+      console.log(`shows ${{now}}`);
+    }}
+    await sleep(5);
+  }}
+}}
+"
+        )
+    };
+    let dir = test_dir::TestDir::new();
+    let write = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+    write("kit.velt", KIT);
+    write("main.velt", &program("return kit.first();"));
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_THREADS", "2")]);
+    let wait = |mark, line: &str| {
+        (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{line}: {e}"));
+    };
+    wait(dev.mark(), "shows first, kept");
+    let mark = dev.mark();
+    write("main.velt", &program("return kit.second();"));
+    wait(mark, "shows base and second, kept");
+    assert!(
+        !dev.stdout_since(mark)
+            .iter()
+            .any(|l| l.ends_with("started")),
+        "{}",
+        dev.transcript()
+    );
+}
+
+/// A constant left out whose making may throw after an edit isn't made in the running program, where nothing
+/// would be in its place: a new start says what it throws.
+#[test]
+fn a_constant_that_may_throw_now_restarts_the_program() {
+    let dir = test_dir::TestDir::new();
+    let write = |file: &str, text: &str| std::fs::write(dir.path().join(file), text).unwrap();
+    write("kit.velt", KIT);
+    write("main.velt", &main_file("return kit.first();"));
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+    let wait = |mark, line: &str| {
+        (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{line}: {e}"));
+    };
+    wait(dev.mark(), "shows first, started");
+    let mark = dev.mark();
+    let throws = "export function never(n: number): () => string { if (n > 0) { throw new Error(\"no late one\"); } return () => \"late\"; }\n";
+    let kit = KIT.replace("part(() => \"late\")", "never(1)");
+    write("kit.velt", &format!("{kit}{throws}"));
+    (dev.wait_stderr(mark, "Error: no late one")).unwrap_or_else(|e| panic!("{e}"));
+    let mark = dev.mark();
+    write("kit.velt", KIT);
+    wait(mark, "shows first, started");
+}
