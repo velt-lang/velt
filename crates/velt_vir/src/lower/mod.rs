@@ -617,6 +617,7 @@ struct FnLower<'c, 'h> {
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
+    in_view_glue: bool, // In `Glue::View`.
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,

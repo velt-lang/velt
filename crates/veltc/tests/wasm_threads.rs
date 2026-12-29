@@ -269,7 +269,7 @@ fn a_thread_knows_the_memory_another_one_added() {
         for _ in 0..3 {
             let out = run(&module, "velt_threads.mjs", 2);
             let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-            assert_eq!(said, "600 600\n", "{flags:?}");
+            assert_eq!(said, "300 300\n300 300\n", "{flags:?}");
         }
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }

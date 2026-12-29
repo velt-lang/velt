@@ -228,6 +228,7 @@ export function arrayViewFlush<T>(v: ArrayView<T>) {
  * [`arrayViewFlush`] of the mirror's elements from `from` on (the elements before it are
  * the original's): after a `push` onto, or a shortening of, a mirror of the original's length.
  */
+@noInline
 export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
   const t = v.target;
   const seen = v.seen;
@@ -304,6 +305,7 @@ export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
  * and has a place for each element up to `i`. The element replaced is not read, as in JavaScript: a
  * number there the integer type can't hold stops nothing (`ArrayView.kept`).
  */
+@noInline
 export function arrayViewSyncSet<T>(v: ArrayView<T>, i: usize) {
   if (!mirrorReaches(v, i)) {
     const cur: any = v.target[0];
@@ -408,6 +410,7 @@ export function arrayViewTruncate<T>(v: ArrayView<T>, n: usize) {
  * original's length, with any element for those it didn't hold; with `last`, its last element is
  * the original's current one.
  */
+@noInline
 export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   const n = originalLength(v.target);
   if (n <= 0) {
@@ -424,6 +427,7 @@ export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
  * value (`stored`, or a string, a number, `null`, which can't be written into) goes back also when
  * the original has the same, since a proxy's `set` trap sees that too (#6772).
  */
+@noInline
 export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize, stored: bool) {
   const t = v.target;
   const seen = v.seen;

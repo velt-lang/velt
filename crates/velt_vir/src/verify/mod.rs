@@ -627,6 +627,12 @@ impl FnCheck<'_> {
             None if matches!(f.ret, Ty::Agg(_)) => self.err(None, "returns an aggregate".into()),
             None => {}
         }
+        if f.keeps_registers && f.ret != Ty::Unit {
+            self.err(
+                None,
+                "keeps its callers' registers and returns a value in one".into(),
+            );
+        }
         if f.locals.len() < f.params.len() {
             self.err(None, "fewer locals than params".into());
             return false;

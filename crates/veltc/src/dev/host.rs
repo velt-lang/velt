@@ -57,10 +57,16 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         crate::style::by_a_thread();
     }
     let socket = std::env::var_os(crate::dev::SOCKET_ENV);
+    // One started ahead of need stays quiet, also of what is wrong with its options: the supervisor builds
+    // the version again where that shows.
+    let ahead = std::env::var_os(QUIET_ENV).is_some();
+    super::ahead::set(ahead);
     let opts = match build_options(&args.build) {
         Ok(opts) => opts,
         Err(msg) => {
-            crate::style::error(&msg);
+            if !ahead {
+                crate::style::error(&msg);
+            }
             if let (true, Some(socket)) = (args.control, &socket) {
                 let failed = super::diagnostics(&Session::new(), &BuildError::Failed(msg));
                 let _ = crate::dev::handover::report_build(socket, Some(&failed), &[]);
@@ -90,7 +96,6 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     };
     let loaded = compile_and_load(&mut sess, &opts, &mut session, read);
     // A host started ahead of need stays quiet: the running version reports the same build.
-    let ahead = std::env::var_os(QUIET_ENV).is_some();
     if !ahead {
         report(&sess, args.build.verbose);
         if let Err(ref err) = loaded {
@@ -115,6 +120,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
         let ready = crate::dev::handover::report_build(socket, failed.as_deref(), &files);
         match ready {
             Ok(Some(channel)) => {
+                super::ahead::set(false);
                 let seed = sess.counted_seed.take();
                 let own = loaded
                     .is_ok()
@@ -137,6 +143,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     warm_reloads: 0,
                     kept_lowering: sess.kept_lowering.take(),
                     dev_program: sess.dev_program.take().zip(sess.debug_kept.take()),
+                    c: sess.has_c,
                     ahead: Default::default(),
                     closures: sess.closures.take().unwrap_or_default(),
                 };

@@ -346,6 +346,10 @@ fn link_in_background(link: Link) {
         thread_locals,
         verbose,
     } = link;
+    // The running host links it, or did.
+    if crate::dev::ahead::refuse("link std's hook library").is_err() {
+        return;
+    }
     {
         let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
         if started.contains(&key) {

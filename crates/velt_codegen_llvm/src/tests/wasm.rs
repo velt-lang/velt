@@ -244,11 +244,12 @@ fn a_thread_looks_at_the_memorys_size_after_it_may_have_got_an_address() {
         load(Order::Acquire),
         rmw(Rmw::Xchg, Order::Relaxed),
         rmw(Rmw::Sub, Order::AcqRel),
+        // The old word may be an address with a tag, whatever the order.
+        rmw(Rmw::Add, Order::Relaxed),
+        rmw(Rmw::Or, Order::Release),
         AtomicCall::Fence(Order::Acquire),
     ];
     let others = [
-        rmw(Rmw::Add, Order::Relaxed),
-        rmw(Rmw::Sub, Order::Release),
         AtomicCall::Fence(Order::Release),
         AtomicCall::Store {
             bits: 64,

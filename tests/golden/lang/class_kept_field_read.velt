@@ -1,0 +1,17 @@
+// The class of a value that only a default and a field's initializer read.
+class Shape {
+  static made = 3;
+}
+const o: any = new Shape();
+console.log(o.constructor === Shape);
+function choose(k: any = o.constructor): number {
+  return k.made;
+}
+class Base {
+  k: any = 1;
+}
+class Child extends Base {
+  override k: any = o.constructor;
+}
+const f: (k?: any) => number = choose;
+console.log(f(), (new Child() as Base).k.made);

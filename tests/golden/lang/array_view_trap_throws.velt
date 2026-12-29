@@ -1,0 +1,22 @@
+// A trap throws while a loop reads an array that is a view: the error leaves the loop's function and ends
+// the program with its message and place.
+function dot(a: f32[], b: f32[]): f32 {
+  let sum: f32 = 0.0;
+  for (let i: usize = 0; i < a.length; i += 1) {
+    sum += a[i] * b[i];
+  }
+  return sum;
+}
+
+const plain: f32[] = [1, 2, 3, 4];
+const refuses: any = new Proxy([1, 2, 3, 4], {
+  get(t: any, k: string | symbol): any {
+    if (k === "2") {
+      throw new RangeError("not that one");
+    }
+    return Reflect.get(t, k);
+  },
+});
+
+console.log(dot(plain, [2, 2, 2, 2] as any as f32[]));
+console.log(dot(plain, refuses as f32[]));

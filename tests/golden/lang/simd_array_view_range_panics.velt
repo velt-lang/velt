@@ -1,0 +1,16 @@
+// A SIMD load past the end of an array that is a view stops with the RangeError of a plain one, after the
+// writes before it.
+import { f32x4 } from "velt/simd";
+
+const source: number[] = [1, 2, 3, 4, 5];
+const held: any = source;
+const xs = held as f32[];
+
+function read(xs: f32[], at: usize): f32 {
+  xs[0] = 7;
+  const first = f32x4.load(xs, 0).sum();
+  console.log(first, source[0]);
+  return first + f32x4.load(xs, at).sum();
+}
+console.log(read(xs, 1));
+console.log(read(xs, 2));
