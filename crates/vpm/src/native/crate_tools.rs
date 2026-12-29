@@ -8,7 +8,10 @@
 //!   target directory. (On a Windows machine there are none, and cargo has the tools it finds.)
 //! - rustc writes a path of this machine (a panic's place, debug information) as the one it has in
 //!   the package, in cargo's home or in Rust's sources ([`Remap`]), for every crate of the build.
+//! - The static library has no name but the crate's functions for others ([`keep_names`]), so a
+//!   program can have the crates of several packages, whichever rustc built each.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,7 +20,7 @@ use super::c_build::Tool;
 use crate::relpath::{absolute, plain};
 
 /// Part of a bundle's key: raised when the same crate and tools give another library.
-pub(super) const VERSION: &str = "crate 2";
+pub(super) const VERSION: &str = "crate 3";
 
 /// Directories of this machine and what is written for them, the more general first: of several
 /// that hold a path, the last is taken.
@@ -33,7 +36,7 @@ impl Remap {
         if let Some(home) = cargo_home(root) {
             out.add(&home, "/cargo");
         }
-        if let Some((sources, as_built)) = rust_sources(root) {
+        if let Some((sources, as_built)) = Rust::of(root).and_then(|r| r.sources()) {
             out.add(&sources, &as_built);
         }
         let native = crate::manifest::C_SOURCES_DIR;
@@ -71,21 +74,49 @@ fn cargo_home(root: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Where the toolchain has the standard library's sources (rustup's `rust-src`), whose generic
-/// functions are compiled into a crate, and the name they have in the prebuilt one.
-fn rust_sources(root: &Path) -> Option<(PathBuf, String)> {
-    let ask = |args: &[&str]| {
-        let o = (Command::new(super::crate_build::rustc()).args(args))
-            .current_dir(root)
-            .output();
-        let o = o.ok().filter(|o| o.status.success())?;
-        Some(String::from_utf8_lossy(&o.stdout).into_owned())
-    };
-    let sysroot = ask(&["--print", "sysroot"])?;
-    let version = ask(&["-vV"])?;
-    let hash = (version.lines()).find_map(|l| l.strip_prefix("commit-hash: "))?;
-    let sources = Path::new(sysroot.trim_end()).join("lib/rustlib/src/rust");
-    Some((sources, format!("/rustc/{hash}")))
+/// The Rust toolchain that builds the crate at a directory.
+struct Rust {
+    sysroot: PathBuf,
+    /// `rustc -vV`: the compiler's own target and commit among it.
+    version: String,
+}
+
+impl Rust {
+    fn of(root: &Path) -> Option<Rust> {
+        let ask = |args: &[&str]| {
+            let o = (Command::new(super::crate_build::rustc()).args(args))
+                .current_dir(root)
+                .output();
+            let o = o.ok().filter(|o| o.status.success())?;
+            Some(String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        Some(Rust {
+            sysroot: PathBuf::from(ask(&["--print", "sysroot"])?.trim_end()),
+            version: ask(&["-vV"])?,
+        })
+    }
+
+    fn field(&self, name: &str) -> Option<&str> {
+        let mut lines = self.version.lines();
+        lines.find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+    }
+
+    /// Where the standard library's sources are (rustup's `rust-src`), whose generic functions are
+    /// compiled into a crate, and the name they have in the prebuilt one.
+    fn sources(&self) -> Option<(PathBuf, String)> {
+        let hash = self.field("commit-hash")?;
+        let sources = self.sysroot.join("lib/rustlib/src/rust");
+        Some((sources, format!("/rustc/{hash}")))
+    }
+
+    /// The `objcopy` that rustc strips programs with, and where it has its libraries.
+    fn objcopy(&self) -> Option<(PathBuf, PathBuf)> {
+        let of_host = self.sysroot.join("lib/rustlib").join(self.field("host")?);
+        let program = of_host.join("bin/rust-objcopy");
+        program
+            .is_file()
+            .then(|| (program, self.sysroot.join("lib")))
+    }
 }
 
 /// Give `cargo` (a build for `target` of the crate at `root`) its tools and flags. `scripts` is a
@@ -257,6 +288,114 @@ esac
     ))
 }
 
+/// Make the static library `archive` of the crate at `root` one object that has the names of `exports`,
+/// the shared library's, for others, and all else for itself. A crate's archive has Rust's standard
+/// library, whose names meet those of another crate's in a program: it can't have two built by
+/// other versions of rustc, or one with `lto = true` beside another. So do the names of C libraries
+/// both have compiled in. Like a program, the object takes of the archive what the exports need, and
+/// what the shared library has though nothing names it ([`is_found_by_section`]).
+pub(super) fn keep_names(
+    archive: &Path,
+    root: &Path,
+    target: &str,
+    exports: &BTreeSet<String>,
+    zig: &Tool,
+    dir: &Path,
+) -> Result<(), String> {
+    let dir = &dir.join("names");
+    let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
+    let apple = target.contains("apple");
+    let objcopy = Rust::of(root).and_then(|r| r.objcopy());
+    if exports.is_empty() || !(apple || with_zig(target) && objcopy.is_some()) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let archive_arg = plain(&absolute(archive)).to_string_lossy().into_owned();
+    let mut objects = Vec::new();
+    members(archive, |name, bytes| {
+        if name.contains(".rcgu.") && object::File::parse(bytes).is_ok_and(is_found_by_section) {
+            let object = format!("found-{}.o", objects.len());
+            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
+            objects.push(object);
+        }
+        Ok(true)
+    })?;
+    objects.push(archive_arg.clone());
+    let names = exports
+        .iter()
+        .map(|e| format!("{}{e}", if apple { "_" } else { "" }));
+    let names: Vec<String> = names.collect();
+    std::fs::write(dir.join("names.txt"), names.join("\n") + "\n").map_err(failed)?;
+    let words = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+    if apple {
+        let arch = if target.starts_with("x86_64") {
+            "x86_64"
+        } else {
+            "arm64"
+        };
+        // Without debug information, which would be the paths of the archive's objects.
+        let mut link = words(&["-arch", arch, "-r", "-nostdlib", "-Wl,-S", "-o", "own.o"]);
+        link.push("-Wl,-exported_symbols_list,names.txt".to_string());
+        link.extend(names.iter().map(|n| format!("-Wl,-u,{n}")));
+        link.extend(objects);
+        run(Command::new("cc").args(&link).current_dir(dir))?;
+    } else if let Some((objcopy, libraries)) = objcopy {
+        // The members of a C++ inline function's group go apart: a linker keeps one of two groups
+        // of a name, and a name that is the object's own is missed when its group is left out.
+        let mut link = words(&["ld.lld", "-r", "--force-group-allocation", "-o", "all.o"]);
+        link.extend(names.iter().flat_map(|n| ["-u".to_string(), n.clone()]));
+        link.extend(objects);
+        zig.run(dir, &link)?;
+        let mut keep = Command::new(objcopy);
+        keep.args(["--keep-global-symbols=names.txt", "all.o", "own.o"]);
+        // rustc runs it with these for cargo.
+        let variable = match cfg!(target_os = "macos") {
+            true => "DYLD_FALLBACK_LIBRARY_PATH",
+            false => "LD_LIBRARY_PATH",
+        };
+        run(keep.env(variable, libraries).current_dir(dir))?;
+    }
+    std::fs::remove_file(archive).map_err(failed)?;
+    let mut ar = words(&["ar", "rcsD"]);
+    ar.extend(apple.then(|| "--format=darwin".to_string()));
+    ar.extend([archive_arg, "own.o".to_string()]);
+    zig.run(dir, &ar)?;
+    std::fs::remove_dir_all(dir).map_err(failed)
+}
+
+/// Whether `object` of a crate has something that is found by the section it is in, so no name asks a
+/// linker for it: a constructor, or an entry of a list that a crate as linkme or inventory
+/// gathers. rustc keeps those (`#[used]`) in a shared library.
+fn is_found_by_section(object: object::File) -> bool {
+    use object::{Object, ObjectSection};
+    let elf = object.format() == object::BinaryFormat::Elf;
+    object.sections().any(|section| {
+        let name = section.name().unwrap_or_default();
+        let found = match elf {
+            // A linker gives a section with the name of a C variable a start and an end.
+            true => {
+                name.starts_with(".init_array")
+                    || name.starts_with(".ctors")
+                    || name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+            }
+            false => name == "__mod_init_func" || name.starts_with("__linkm"),
+        };
+        found && section.size() > 0
+    })
+}
+
+/// `command`, or what it printed when it fails.
+fn run(command: &mut Command) -> Result<(), String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let out = command.output();
+    let out = out.map_err(|e| format!("cannot run `{program}`: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    Err(format!("`{program}` failed:\n{}", said.trim()))
+}
+
 /// Add C++'s library to the static library `archive` of a crate, when the crate has C++ code (a build
 /// script's): zig links its own into the shared library, and a program that links the static
 /// one has no C++ compiler that would bring it. Two crates' copies are the same, so a program
@@ -298,7 +437,7 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
         // zig's archive has its members by their paths on this machine.
         let library = file.trim_end_matches(".a");
         let mut number = 0;
-        members(path, |bytes| {
+        members(path, |_, bytes| {
             let object = format!("{library}-{number}.o");
             number += 1;
             std::fs::write(dir.join(&object), bytes).map_err(failed)?;
@@ -310,17 +449,18 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
     std::fs::remove_dir_all(dir).map_err(failed)
 }
 
-/// `each` of the files in `archive`, while it returns true.
+/// `each` of the files in `archive`, with its name, while it returns true.
 fn members(
     archive: &Path,
-    mut each: impl FnMut(&[u8]) -> Result<bool, String>,
+    mut each: impl FnMut(&str, &[u8]) -> Result<bool, String>,
 ) -> Result<(), String> {
     let failed = |e: String| format!("cannot read `{}`: {e}", archive.display());
     let data = std::fs::read(archive).map_err(|e| failed(e.to_string()))?;
     let file = object::read::archive::ArchiveFile::parse(&*data);
     for member in file.map_err(|e| failed(e.to_string()))?.members() {
-        let bytes = member.and_then(|m| m.data(&*data));
-        if !each(bytes.map_err(|e| failed(e.to_string()))?)? {
+        let member = member.map_err(|e| failed(e.to_string()))?;
+        let bytes = member.data(&*data).map_err(|e| failed(e.to_string()))?;
+        if !each(&String::from_utf8_lossy(member.name()), bytes)? {
             break;
         }
     }
@@ -342,7 +482,7 @@ fn calls_cxx(archive: &Path) -> Result<bool, String> {
     let of_cxx =
         |name: &str| name == "__gxx_personality_v0" || STARTS.iter().any(|s| name.starts_with(s));
     let mut found = false;
-    members(archive, |bytes| {
+    members(archive, |_, bytes| {
         // Rust's own metadata is a member too.
         if let Ok(object) = object::File::parse(bytes) {
             let mut undefined = object.symbols().filter(|s| s.is_undefined());

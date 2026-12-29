@@ -190,6 +190,144 @@ fn velt_dev_loads_them_and_a_changed_crate() {
     dev.wait_stdout(mark, "81").unwrap();
 }
 
+/// The names that the static library of the bundle at `dir` gives others.
+#[cfg(unix)]
+fn public_names(dir: &Path) -> Vec<String> {
+    use object::{Object, ObjectSymbol};
+    let name = "static/libvelt_c_scene__canvas.a";
+    let (_, bytes) = library_files(dir)
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .unwrap();
+    let archive = object::read::archive::ArchiveFile::parse(&*bytes).unwrap();
+    let mut out = Vec::new();
+    for member in archive.members() {
+        let object = object::File::parse(member.unwrap().data(&*bytes).unwrap()).unwrap();
+        let given = object
+            .symbols()
+            .filter(|s| s.is_global() && !s.is_undefined());
+        let names = given.map(|s| s.name().unwrap().trim_start_matches('_').to_string());
+        out.extend(names);
+    }
+    out.sort();
+    out
+}
+
+/// What a crate has for itself: a panic that it catches (1000), a thread's variable with what drops it
+/// (300) and what a constructor in a module of its own counted, once (31).
+const OF_ITS_OWN: &str = r#"
+mod start;
+
+use std::cell::Cell;
+use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+
+pub static STARTED: AtomicI32 = AtomicI32::new(0);
+static DROPPED: AtomicI32 = AtomicI32::new(0);
+
+struct Kept(Cell<i32>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        DROPPED.fetch_add(self.0.get(), SeqCst);
+    }
+}
+
+thread_local! {
+    static KEPT: Kept = const { Kept(Cell::new(1)) };
+}
+
+#[inline(never)]
+fn at(i: usize) -> i32 {
+    let list: Vec<i32> = (0..std::env::args().count() as i32).collect();
+    list[i]
+}
+
+#[no_mangle]
+pub extern "C" fn canvas_own() -> i32 {
+    std::panic::set_hook(Box::new(|_| {}));
+    let caught = std::panic::catch_unwind(|| at(1 << 20)).map_or(1000, |_| 0);
+    let of_thread = std::thread::spawn(|| KEPT.with(|k| k.0.set(k.0.get() + 2)));
+    of_thread.join().unwrap();
+    caught + DROPPED.load(SeqCst) * 100 + STARTED.load(SeqCst) * 31
+}
+"#;
+
+const START: &str = r#"extern "C" fn start() {
+    crate::STARTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[used]
+#[cfg_attr(target_os = "linux", link_section = ".init_array")]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(windows, link_section = ".CRT$XCU")]
+static START: extern "C" fn() = start;
+"#;
+
+/// Two packages with a crate each, in one release: Rust's standard library is in both, here in one of
+/// them compiled together with the crate (`lto`), as it is another one where another rustc built it.
+#[test]
+fn a_program_has_the_crates_of_two_packages() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let (scene, user) = project(dir.path());
+    let other = dir.path().join("other");
+    package(&other, "");
+    for package in [&scene, &other] {
+        let canvas = package.join("native/canvas/src");
+        write(canvas.join("lib.rs"), &(canvas_rs(10) + OF_ITS_OWN));
+        write(canvas.join("start.rs"), START);
+        let draw = DRAW_C
+            .replace(
+                "int canvas_scale",
+                "int canvas_own(void);\nint canvas_scale",
+            )
+            .replace("canvas_unit); }", "canvas_unit) + canvas_own(); }");
+        write(package.join("native/draw.c"), &draw);
+    }
+    let named = |path: &str| {
+        let text = std::fs::read_to_string(other.join(path)).unwrap();
+        let text = text
+            .replace("scene", "other")
+            .replace("draw_run", "other_run");
+        let text = text.replace("canvas_", "paint_").replace("math_", "sums_");
+        write(
+            other.join(path),
+            &text.replace("debug = true", "lto = true"),
+        );
+    };
+    let files = [
+        "package.velt",
+        "src/lib.velt",
+        "native/draw.h",
+        "native/draw.c",
+        "native/math.c",
+    ];
+    for path in files
+        .iter()
+        .chain(&["native/canvas/Cargo.toml", "native/canvas/src/lib.rs"])
+    {
+        named(path);
+    }
+    let manifest = std::fs::read_to_string(user.join("package.velt")).unwrap();
+    let manifest = manifest
+        .replace("[\"scene\"]", "[\"scene\", \"other\"]")
+        .replace(
+            "dependencies: { ",
+            "dependencies: { other: { path: \"../other\" }, ",
+        );
+    write(user.join("package.velt"), &manifest);
+    let main = "import { run as other } from \"other\";\nimport { run } from \"scene\";\n\nfunction main() {\n  console.log(run() + other());\n}\n";
+    write(user.join("src/main.velt"), main);
+    assert_eq!(ok(velt(&user, &home, &[], &["run"])), "2744\n");
+    assert_eq!(ok(velt(&user, &home, &[], &["run", "--release"])), "2744\n");
+    #[cfg(unix)]
+    assert_eq!(
+        public_names(&bundle(&scene)),
+        ["canvas_at", "canvas_own", "canvas_scale", "canvas_unit"]
+    );
+}
+
 /// Published, and used where there is neither zig nor cargo: what calls what is read from the bundle.
 #[test]
 fn a_registry_s_bundle_needs_no_zig_and_no_cargo() {
