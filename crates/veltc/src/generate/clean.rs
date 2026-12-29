@@ -40,13 +40,17 @@ impl Clean {
 
     /// A check with the generators, whose build read `read`, found nothing wrong with `keys`.
     pub(crate) fn note(&self, keys: Vec<Key>, read: Vec<String>) {
+        // A part of a program's is of no use: it is asked for as a whole.
+        if keys.len() > MOST {
+            return;
+        }
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
         // Mostly the same generators' as before.
         let same = known.values().find(|r| ***r == read).cloned();
         let read = same.unwrap_or_else(|| Arc::new(read));
         // Each edit of a type leaves its old key behind. Forgotten, one is asked for once more.
         if known.len() + keys.len() > MOST {
-            known.clear();
+            *known = HashMap::new();
         }
         known.extend(keys.into_iter().map(|k| (k, read.clone())));
     }
@@ -118,9 +122,18 @@ mod tests {
             clean.note(vec![key(i)], vec![]);
             assert!(clean.has(&[key(i)]));
         }
-        let known = clean.0.lock().unwrap();
-        assert!(known.len() <= MOST);
-        let first = known.values().next().unwrap();
-        assert!(known.values().all(|r| Arc::ptr_eq(r, first)));
+        let held = || clean.0.lock().unwrap().len();
+        assert!(held() <= MOST);
+        {
+            let known = clean.0.lock().unwrap();
+            let first = known.values().next().unwrap();
+            assert!(known.values().all(|r| Arc::ptr_eq(r, first)));
+        }
+        clean.note((0..MOST).map(key).collect(), vec![]);
+        assert_eq!(held(), MOST);
+        // One more than there is room for, at once: none of them, and the others stay.
+        let last = key(MOST + 1);
+        clean.note((1..=MOST + 1).map(key).collect(), vec![]);
+        assert!(held() == MOST && !clean.has(&[last]));
     }
 }
