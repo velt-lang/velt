@@ -1,0 +1,15 @@
+// Edits whose code is the first to use something of std, each in place of the one before: a number
+// printed, a Map, a sort with a function, an `any`, a regular expression, JSON, a mark of
+// `performance` (whose module keeps a Map of them), a date.
+let n = 3;
+
+function use(s: string): string {
+  return JSON.stringify({ n, s });
+}
+
+async function main() {
+  while (true) {
+    console.log(use("b a"));
+    await sleep(20);
+  }
+}

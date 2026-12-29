@@ -1,0 +1,2 @@
+action: swap
+stdout: {"n":3,"s":"b a"}
