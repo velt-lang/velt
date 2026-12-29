@@ -273,6 +273,7 @@ impl<T> Slots<T> {
     }
 
     /// Every slot to write, when all are filled (panics otherwise).
+    #[cfg(test)]
     pub(crate) fn all_mut(&mut self) -> &mut [T] {
         self.unpack();
         if let Some(w) = &mut self.wrote {
@@ -280,6 +281,38 @@ impl<T> Slots<T> {
         }
         // SAFETY: every slot is initialized, `MaybeUninit<T>` has `T`'s layout, and `&mut self`.
         unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr().cast::<T>(), self.len) }
+    }
+
+    /// Every slot to write, with its number, but those that have the common value ([`Self::put_common`]).
+    pub(crate) fn own_mut(&mut self) -> impl Iterator<Item = (usize, &mut T)> {
+        if let Some(w) = &mut self.wrote {
+            (0..self.len).for_each(|i| w.note(i));
+        }
+        let (all, own) = match &mut self.packed {
+            Some(p) => (&mut [][..], Some(p.own_mut())),
+            // SAFETY: without `packed` every slot in `ptr` is initialized, `MaybeUninit<T>` has `T`'s
+            // layout, and `&mut self`.
+            None => {
+                let ptr = self.ptr.as_ptr().cast::<T>();
+                (
+                    unsafe { std::slice::from_raw_parts_mut(ptr, self.len) },
+                    None,
+                )
+            }
+        };
+        all.iter_mut().enumerate().chain(own.into_iter().flatten())
+    }
+
+    /// The slots' values but the common one, and where each slot's is among them (`none`: it has the
+    /// common value), where there may be such; else every value. All are filled (panics otherwise).
+    pub(crate) fn into_own(mut self, none: u32) -> (Vec<T>, Option<Vec<u32>>) {
+        match self.packed.take() {
+            Some(p) => {
+                let (values, at) = p.into_own(none);
+                (values, Some(at))
+            }
+            None => (self.into_vec(), None),
+        }
     }
 
     /// Every slot's value, when all are filled (panics otherwise).

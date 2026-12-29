@@ -53,6 +53,7 @@ mod unit_tests;
 mod values;
 pub(crate) mod words;
 
+pub(crate) use defs::{adt_head, AdtHead};
 use std::rc::Rc;
 
 use crate::units::disk::bytes::Bytes;

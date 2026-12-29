@@ -99,7 +99,7 @@ fn round_trip<T: Codec + std::fmt::Debug>(what: &str, v: &[T]) -> (usize, f64) {
 }
 
 fn check_program(p: &Program) {
-    let (size, secs) = round_trip("def", &p.defs);
+    let (size, secs) = round_trip("def", &p.defs.iter().cloned().collect::<Vec<_>>());
     eprintln!(
         "units::codec: {} defs ({} unchecked std stubs): {size} bytes, decoded in {:.2} ms",
         p.defs.len(),

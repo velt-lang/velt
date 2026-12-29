@@ -110,6 +110,24 @@ unsafe fn clone_to<T: Clone>(from: *const (), to: *mut ()) {
     unsafe { to.cast::<T>().write((*from.cast::<T>()).clone()) };
 }
 
+impl DefTable<crate::defs::DefInfo<'_>> {
+    /// The head of entry `i`, a type's, without decoding the rest of its record or keeping it.
+    pub(crate) fn adt_head(&self, i: usize) -> Option<crate::units::codec::AdtHead> {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
+            let crate::defs::DefInfo::Adt(a) = x else {
+                return None;
+            };
+            return Some(crate::units::codec::AdtHead {
+                qual_name: a.qual_name.clone(),
+                kind: a.kind,
+                generics: a.generics.names.len(),
+            });
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::adt_head(&mut lazy.src.reader(lazy.range(i)))
+    }
+}
+
 impl<T> DefTable<Option<T>> {
     /// Put `x` in entry `i`, frozen or not, without decoding what was there: by units, the stub
     /// of a std function the program doesn't reach (`lazy_std::units_stubs`), which is what a
@@ -361,6 +379,7 @@ impl<T> DefTable<T> {
     }
 
     /// Every entry, to write: a whole-table write while a prefix is frozen is counted once.
+    #[cfg(test)]
     #[track_caller]
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         if self.frozen_below > 0 {
@@ -387,7 +406,8 @@ impl<T> DefTable<T> {
             .filter_map(|i| Some((i, self.items.get(i).or_else(|| self.under(i))?)))
     }
 
-    /// The entries, for `hir::Program`.
+    /// The entries, one after another.
+    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.decode_all();
         self.items.into_vec()
@@ -402,6 +422,33 @@ impl<T> DefTable<T> {
 }
 
 impl DefTable<Option<crate::hir::Def>> {
+    /// Every definition there is to write, with its index: [`DefTable::iter_mut`] without those marked
+    /// absent ([`DefTable::mark_absent`]), which would each get room of its own.
+    #[track_caller]
+    pub(crate) fn present_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (usize, &mut Option<crate::hir::Def>)> {
+        if self.frozen_below > 0 {
+            violation(Location::caller());
+        }
+        self.kept.get_mut().scans.clear();
+        self.decode_all();
+        self.items.own_mut()
+    }
+
+    /// The definitions, for `hir::Program`: every entry is filled.
+    pub(crate) fn into_program(self) -> crate::hir::Defs {
+        self.decode_all();
+        let (kept, at) = self.items.into_own(crate::hir::ABSENT);
+        let kept: Vec<crate::hir::Def> = (kept.into_iter())
+            .map(|d| d.expect("ICE: definition left unfilled without an error"))
+            .collect();
+        match at {
+            Some(at) => crate::hir::Defs::with_absent(kept, at),
+            None => kept.into(),
+        }
+    }
+
     /// Definition `i` taken out to be read while the rest of the context is changed; the caller
     /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
     pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {

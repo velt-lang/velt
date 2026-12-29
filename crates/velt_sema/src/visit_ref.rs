@@ -388,7 +388,7 @@ async function main() {
         assert!(p.defs.len() > 1000, "std's prelude is included");
         let check = move || {
             let (mut bodies, mut nodes) = (0, 0);
-            for def in p.defs {
+            for def in p.defs.iter().cloned() {
                 let mut read = Count::default();
                 let mut write = Count::default();
                 match def {
