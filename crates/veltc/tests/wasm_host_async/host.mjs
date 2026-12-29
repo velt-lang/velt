@@ -1,6 +1,6 @@
 // Runs a program built from main.velt (or another program of this directory) with async host
 // functions, and prints its exit code: `node host.mjs <velt_web.mjs> <program.wasm> [how]` (what
-// `how()` returns to ends.velt). A host interval counts the ticks of node's event loop, which
+// `how()` returns to ends.velt; `still`: with a clock that stands still). A host interval counts the ticks of node's event loop, which
 // runs while the program waits.
 
 import { readFile } from "node:fs/promises";
@@ -50,6 +50,11 @@ const test = {
 };
 // The program's stderr goes to stdout too, so the expected output shows it in its place.
 const write = (stream, data) => writeSync(1, data);
-const code = await runVelt(await readFile(wasm), { write, imports: { test }, refs });
+const imports = { test };
+// A host that stops its clock while a program runs.
+// Once it went on, by less than a turn's slice.
+let looks = 0;
+if (how === "still") imports["velt:clock"] = { now: () => (looks++ < 3 ? 5 : 6), date: () => 5 };
+const code = await runVelt(await readFile(wasm), { write, imports, refs });
 clearInterval(interval);
 console.log(`exit ${code}, ${refs.values.size} values held`);

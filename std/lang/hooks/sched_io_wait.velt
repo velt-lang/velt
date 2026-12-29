@@ -226,6 +226,8 @@ export function waitPoll(f: usize, cx: usize): u32 {
   }
   keepWaker(f, cx);
   if (m.ld(f + W_LINKED) === 0) {
+    // It waits on: how it stood when it was woken before is over.
+    m.st(f + W_OUTCOME, NOT_OUT as usize);
     link(f, s);
   }
   tb.leave(s);

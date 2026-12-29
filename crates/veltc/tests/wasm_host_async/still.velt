@@ -1,0 +1,20 @@
+// A task that is always ready beside one that waits for the host, on a host whose clock stands still
+// while a program runs (Cloudflare Workers): the turn goes back to the host by its steps. The
+// program ends with the loop still going and a turn asked for.
+declare host("test") async function num(n: i32): Promise<i32>;
+
+async function spins(): Promise<void> {
+  while (true) {
+    await yieldNow();
+  }
+}
+
+async function main() {
+  spawn(spins());
+  let sum: i32 = 0;
+  for (let i: i32 = 0; i < 10; i++) {
+    sum += await num(i);
+  }
+  console.log(sum);
+  process.exit(3);
+}
