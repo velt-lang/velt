@@ -209,12 +209,18 @@ constructors, and the initializer of a module-level variable or a static field: 
 object or a call (`const CARD = { gap: 5 }`, `const App = component(() => { … })`) or has no function
 literal in it (`const GAP = 18`), of any other the function literals in it. A save
 changed nothing, changed some bodies and nothing else, or changed something else (a signature, a
-type, an import, a definition added or removed), which takes the cold front end. With an edited constant
+type, an import of another module, a definition added or removed), which takes the cold front end. With an edited constant
 whose value the code that uses it holds a copy of (a literal, a list, what is computed of these) go
 all bodies that name it or a constant computed of it, as if edited too (`edits/users.rs`): the check
 wrote the value into them or decided by it (`case GAP:`), and lowering stored it with them. They are
 found by name in the text, so one with a variable of its own of that name is checked for nothing and
-none is missed; named outside a body, the constant's edit takes the cold front end. Comparing source text is
+none is missed; named outside a body, the constant's edit takes the cold front end. An import that names more or fewer
+things of the same module (`import { Button, Switch } from "./ui"`) is an edit too (`edits/import_names.rs`): the
+module is loaded, so the reload binds the names in the file's scope again (velt_sema
+`kept_imports.rs`) and checks the bodies that name them, found by name in the text as well. The cold front end
+takes an import line more or fewer, another path, an import for the module's effects, one that was for types
+alone and is no longer (the modules' order may change), a namespace, a name that hides a global, and one named
+outside a body or in a list of exports. Comparing source text is
 conservative: a comment inside a body counts as a body edit, and one between definitions as
 another change. A reload checks again the bodies changed since the kept check and those changed
 since the running version (`located_since`): a body edited and then undone is the kept check's
@@ -224,7 +230,7 @@ text again, but the running version has the edit. `velt dev -v` reports what a s
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like). The source map holds the text with the
+is a literal or the like, and after an import's names). The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
 blanks shrink or grow by the edit's change in length, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's

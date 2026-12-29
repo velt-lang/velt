@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::kept_imports::{with_names_of, IMPORTS};
 use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
@@ -226,6 +227,35 @@ pub(crate) fn find_code(
         .ok_or_else(|| format!("`{name}` has no definition"))
 }
 
+/// Everything `edited` (module and name) of `cx`, found in its modules before any is swapped for that of
+/// `modules`: the bodies ([`find_code`]), and the index of each module with an edit, the names of its
+/// imports among them.
+pub(crate) fn find_edited(
+    cx: &Ctx,
+    modules: &[SourceModule],
+    edited: &[(String, String)],
+) -> Result<(Vec<(DefId, usize, (usize, Member))>, Vec<usize>), String> {
+    let (mut found, mut of) = (vec![], vec![]);
+    for (module, name) in edited {
+        let m = match name == IMPORTS {
+            true => (cx.modules.iter().position(|m| m.path == *module))
+                .ok_or_else(|| format!("no module `{module}`"))?,
+            false => {
+                let code = find_code(cx, module, name)?;
+                found.push(code);
+                code.1
+            }
+        };
+        (modules.get(m))
+            .filter(|n| n.path == cx.modules[m].path)
+            .ok_or("the modules moved")?;
+        of.push(m);
+    }
+    of.sort_unstable();
+    of.dedup();
+    Ok((found, of))
+}
+
 /// The code at `at` among `m`'s items ([`find_code`]).
 pub(crate) fn code_at(m: &ast::Module, (i, member): (usize, Member)) -> Option<Code<'_>> {
     code_in(&m.items.get(i)?.kind, member)
@@ -318,7 +348,9 @@ pub(crate) fn others_stay(
                 .map(|(_, m)| *m)
                 .collect();
             if here.is_empty() {
-                return hash_of(a) == hash_of(b);
+                // (An import's names are bound again: `kept_imports`.)
+                let named = || with_names_of(b, a).is_some_and(|b| hash_of(a) == hash_of(&b));
+                return hash_of(a) == hash_of(b) || named();
             }
             // The edited code as it was, in the new item: what is left to differ is
             // where the rest of the item is.

@@ -54,7 +54,7 @@ pub(crate) mod host_sig;
 pub(crate) mod iface_extends;
 mod impl_sigs;
 pub(crate) mod impls;
-mod imports;
+pub(crate) mod imports;
 mod iterable;
 mod lookup;
 mod member_halves;

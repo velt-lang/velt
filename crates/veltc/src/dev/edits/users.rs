@@ -201,7 +201,7 @@ fn follows(text: &str, is: &dyn Fn(&str) -> bool) -> bool {
 }
 
 /// The identifiers of `text`, comments and strings included, with where they start.
-fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(super) fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let part = |c: char| c == '_' || c == '$' || c.is_alphanumeric();
     let mut at = 0;
     std::iter::from_fn(move || {

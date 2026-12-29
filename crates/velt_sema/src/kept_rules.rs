@@ -196,8 +196,9 @@ fn checks() -> bool {
 
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
-/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`).
-const UNREAD: [&str; 24] = [
+/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`). Of `scopes`,
+/// which an import's names change (`crate::kept_imports`), it asks whether a module is std's.
+const UNREAD: [&str; 25] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -219,6 +220,7 @@ const UNREAD: [&str; 24] = [
     "object_copies",
     "object_impls",
     "objects",
+    "scopes",
     "tested_reads",
     "throwing_ops",
     "union_written",
