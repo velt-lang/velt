@@ -304,17 +304,28 @@ there, so a half-written or half-renamed file shows no error
 (An executable of `--exe` has no such thread on macOS and Linux.)
 
 A restart runs the front end twice (once in the
-running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
-follows, so on Linux and Apple platforms the next host starts together with the next `reload`
-request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. So is one whose report
-names a file that holds another text by then, or whose generators' own files are other ones by then (the
-code they wrote is no file, and not in the report otherwise). After a swap no spare starts: a second
-front end beside the running host's only slows the swap down. The spare prints nothing about its
-build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
-build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows
-starts no spare: there a spare on every save made hot swaps about 4× slower and restarts no
-faster, because process creation and the on-access scan cost more than the overlap saves.
+running host to decide, once in the new host). So the next host may start beside the
+running one, ahead of its answer. The running one says before it builds whether one may, and whether
+it expects a restart (`dev/ahead.rs`): when the save changed what ran at the program's start, the statements
+of `main` or of a script without the code of the functions written there, and more than the bodies of
+functions (`edits/runs_once.rs`; the kept check tells the restart of an edit of `main` alone at once). Then
+one starts; and, not on Windows, after a reload that restarted, as the same kind of edit likely follows. On
+Windows one for every such save made hot swaps about 4× slower, because of process creation and the
+on-access scan. The running host decides as ever: on `swapped` or `failed` the one started ahead is killed
+before it ran any user code. So is one whose report names a file that holds another text by then, or
+whose generators' own files are other ones by then (the code they wrote is no file, and not in the
+report otherwise).
+
+A host started ahead starts no process and loads no library until it may go on: a C library's constructor
+runs when it is loaded, and what a compiler or a generator started would be left when the host is killed. A
+version that needs one of these ends as one that did not build, and is built once more where that
+shows. None starts for a program that has C code, where not twice the memory is available that the running
+host took at its most or the system doesn't say, or with `VELT_DEV_AHEAD=off`; `-v` says why. On macOS
+available are the free and the inactive pages, and nothing while its memory pressure isn't normal.
+
+One started ahead prints nothing about its build (`VELT_DEV_QUIET`; the running host reports the same
+build). The supervisor tells its build report from a stale one by the peer's process id (`SO_PEERCRED`,
+`LOCAL_PEERPID`, `GetNamedPipeClientProcessId`), and takes no report whose sender the system doesn't name.
 
 **Runtime audit**: the only stored code pointers are vtables and future headers, plus the drop
 glue kept with a value in flight (a join's or a spawned task's result), which matches a layout a
