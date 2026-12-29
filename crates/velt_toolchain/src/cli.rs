@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::tree::Tree;
+
 /// The environment variable that names the `velt` to ask; `velt` sets it when it starts the
 /// compiler.
 pub const CLI_VAR: &str = "VELT_CLI";
@@ -21,7 +23,13 @@ pub const CLI_VAR: &str = "VELT_CLI";
 struct Asked {
     /// Nobody waits for an answer any more.
     ended: bool,
-    running: Vec<Arc<Mutex<Child>>>,
+    running: Vec<Arc<Asks>>,
+}
+
+/// One of them, with what ends all it started.
+struct Asks {
+    child: Mutex<Child>,
+    tree: Tree,
 }
 
 static ASKED: Mutex<Asked> = Mutex::new(Asked {
@@ -33,16 +41,16 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Ends every `velt` that is asked something and still runs with `end`, and lets none be asked from
-/// here on: for a process that is about to exit.
-pub fn end_asked(end: impl Fn(&mut Child)) {
+/// Ends every `velt` that is asked something and still runs, with all it started, and lets none be
+/// asked from here on: for a process that is about to exit.
+pub fn end_asked() {
     let mut asked = lock(&ASKED);
     asked.ended = true;
-    for child in asked.running.drain(..) {
-        let mut child = lock(&child);
+    for one in asked.running.drain(..) {
+        let mut child = lock(&one.child);
         // One that was waited for has no process id of its own any more.
         if matches!(child.try_wait(), Ok(None)) {
-            end(&mut child);
+            one.tree.kill(&mut child);
         }
     }
 }
@@ -117,20 +125,23 @@ impl Cli {
 
 /// Runs `command`, which [`end_asked`] may end: how it ended, and what it printed.
 fn answer(command: &mut Command) -> std::io::Result<(ExitStatus, Vec<u8>)> {
-    let child = {
+    let one = {
         let mut asked = lock(&ASKED);
         if asked.ended {
             return Err(std::io::Error::other("this process ends"));
         }
-        let child = Arc::new(Mutex::new(command.stdout(Stdio::piped()).spawn()?));
-        asked.running.push(child.clone());
-        child
+        let child = command.stdout(Stdio::piped()).spawn()?;
+        let tree = Tree::of(&child);
+        let child = Mutex::new(child);
+        let one = Arc::new(Asks { child, tree });
+        asked.running.push(one.clone());
+        one
     };
-    let said = lock(&child).stdout.take();
+    let said = lock(&one.child).stdout.take();
     let mut out = vec![];
     let read = said.map_or(Ok(0), |mut said| said.read_to_end(&mut out));
-    let status = lock(&child).wait();
-    lock(&ASKED).running.retain(|c| !Arc::ptr_eq(c, &child));
+    let status = lock(&one.child).wait();
+    lock(&ASKED).running.retain(|c| !Arc::ptr_eq(c, &one));
     read?;
     Ok((status?, out))
 }

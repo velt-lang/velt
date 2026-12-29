@@ -1609,6 +1609,7 @@ dependencies = [
 name = "velt_toolchain"
 version = "0.6.0"
 dependencies = [
+ "libc",
  "semver",
  "tempfile",
  "windows-sys 0.61.2",

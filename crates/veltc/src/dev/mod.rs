@@ -41,7 +41,6 @@ mod settle;
 mod supervisor;
 mod swap;
 mod told;
-mod tree;
 mod versions;
 mod watch;
 
