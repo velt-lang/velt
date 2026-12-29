@@ -63,7 +63,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let opts = match build_options(&args.build) {
+    let opts = match at_its_place(&args.build).and_then(|build| build_options(&build)) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -76,10 +76,16 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             return left(1);
         }
     };
+    if let Some(graph) = &opts.packages {
+        let dir = opts.input.parent().unwrap_or(&opts.input);
+        let own = vpm::manifest::find_package_root(dir).unwrap_or_else(|| dir.to_path_buf());
+        let all = graph.packages().iter().map(|p| p.root.clone());
+        velt_common::shown::uses(all.filter(|root| *root != own).collect(), own);
+    }
     let takes = std::env::var_os(handed::TAKES_ENV).is_some();
     // (Not for a `velt dev` that the program starts.)
     std::env::remove_var(handed::TAKES_ENV);
-    pass_program_args(&opts.input, args);
+    pass_program_args(args.build.input.as_deref().unwrap_or(&opts.input), args);
     // (After these, which are set for the program and not by it.)
     handed::starts();
     let mut sess = Session::new();
@@ -222,6 +228,26 @@ fn run_handed(
 fn left(code: u8) -> ExitCode {
     crate::style::flush();
     ExitCode::from(code)
+}
+
+/// Where `input` is, for a process that may go to another directory: what the system opens for it here. (A `..`
+/// after a link leads elsewhere than its text says, and on Windows `C:main.velt` is no path from this directory
+/// alone, so it is the system's to say.)
+pub(super) fn place(input: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let place = std::path::absolute(input);
+    place.map_err(|e| format!("cannot tell where `{}` is: {e}", input.display()))
+}
+
+/// `build` with an input that is found from any directory: the program may change this process's, and each save
+/// is built here. It is still named as it was given.
+fn at_its_place(build: &crate::cli::BuildArgs) -> Result<crate::cli::BuildArgs, String> {
+    let mut build = build.clone();
+    if let Some(input) = &mut build.input {
+        let cwd = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+        velt_common::shown::as_given(input, &cwd);
+        *input = place(input)?;
+    }
+    Ok(build)
 }
 
 /// The program's arguments (`argv()`: the source file, then what follows it on the command
