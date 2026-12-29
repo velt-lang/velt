@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use vpm::graph::{CBundle, GraphPackage};
 use vpm::native::c_build::{self, CBuildRequest};
-use vpm::native::{CLibraryFiles, NativeLib, NativeOrigin};
+use vpm::native::{NativeLib, NativeOrigin};
 use vpm::{Manifest, PackageGraph};
 
 const BUNDLED: &str = "bundled:";
@@ -108,76 +108,120 @@ fn build(
     })
 }
 
-/// The libraries of `c_libs` built from `sources`: each with its bundle's directory and files.
-fn bundled(
-    graph: Option<&PackageGraph>,
+/// A program's C libraries as its link or its host takes them.
+pub struct Linked {
+    /// The files of those packages build.
+    pub native: Vec<velt_link::NativeLink>,
+    /// The program's `c_libs` and the system libraries that those need besides.
+    pub c_libs: Vec<String>,
+}
+
+/// The libraries of `c_libs` packages build and those of the same package that they call, each before
+/// the ones it calls, with its bundle.
+struct Bundled<'g> {
+    package: &'g GraphPackage,
+    bundle: NativeLib,
+    libraries: Vec<String>,
+}
+
+fn bundled<'g>(
+    graph: Option<&'g PackageGraph>,
     c_libs: &[String],
     target: &str,
-) -> Result<Vec<(PathBuf, CLibraryFiles)>, String> {
-    let mut out = Vec::new();
+) -> Result<Vec<Bundled<'g>>, String> {
     // This thread waits.
     c_build::leave_cores(0);
-    // Each package's bundle once, with all its libraries, however many of them are named.
-    let mut bundles: Vec<(&str, NativeLib)> = Vec::new();
+    // Each package once, with every library of it that is named.
+    let mut packages: Vec<(&str, Vec<&str>)> = Vec::new();
     for named in c_libs.iter().filter_map(|l| l.strip_prefix(BUNDLED)) {
         let Some((package, library)) = named.rsplit_once('/') else {
             return Err(format!("ICE: `{named}` is no bundled C library"));
         };
-        let found = graph.and_then(|g| g.packages().iter().find(|p| p.name == package));
-        let Some(found) = found else {
+        match packages.iter_mut().find(|(p, _)| *p == package) {
+            Some((_, libraries)) => libraries.push(library),
+            None => packages.push((package, vec![library])),
+        }
+    }
+    let mut out = Vec::new();
+    for (name, named) in packages {
+        let found = graph.and_then(|g| g.packages().iter().find(|p| p.name == name));
+        let Some(package) = found else {
             return Err(format!(
-                "package `{package}`, whose C library `{library}` the program calls, is not in its dependencies"
+                "package `{name}`, whose C library `{}` the program calls, is not in its dependencies",
+                named[0]
             ));
         };
-        if !bundles.iter().any(|(p, _)| *p == package) {
-            // Built beside the check, mostly. Asked for again: a source may have changed since.
-            if let Some(CBundle::FromSource(out)) = &found.c_bundle {
-                super::ahead::finish(out)?;
-            }
-            bundles.push((package, bundle_of(found, target)?));
+        // Built beside the check, mostly. Asked for again: a source may have changed since.
+        if let Some(CBundle::FromSource(out)) = &package.c_bundle {
+            super::ahead::finish(out)?;
         }
-        let lib = bundles
-            .iter()
-            .find(|(p, _)| *p == package)
-            .map(|(_, lib)| lib)
-            .ok_or("ICE: a bundle just added")?;
-        let files =
-            lib.meta.c.get(library).ok_or_else(|| {
-                format!("package `{package}`'s bundle has no C library `{library}`")
-            })?;
-        out.push((lib.dir.clone(), files.clone()));
+        let bundle = bundle_of(package, target)?;
+        if let Some(library) = named.iter().find(|l| !bundle.meta.c.contains_key(**l)) {
+            return Err(format!(
+                "package `{name}`'s bundle has no C library `{library}`"
+            ));
+        }
+        let libraries = bundle.with_called(&named)?;
+        let libraries = libraries.into_iter().map(str::to_string).collect();
+        out.push(Bundled {
+            package,
+            bundle,
+            libraries,
+        });
     }
     Ok(out)
 }
 
 /// What the linker adds for the libraries of `c_libs` built from `sources`: the shared library in
 /// debug builds, and the static one in release builds so the executable stays self-contained
-/// (where there is one: not on Windows). A musl program is static: always that.
+/// (where there is one: not on Windows). A musl program is static: always that. With a library go
+/// those of its package that it calls, and the system libraries each needs: the package's
+/// `links`, and for a static one those its shared library is linked with.
 pub fn links(
     graph: Option<&PackageGraph>,
     c_libs: &[String],
     release: bool,
     target: &str,
-) -> Result<Vec<velt_link::NativeLink>, String> {
-    let links = bundled(graph, c_libs, target)?.into_iter().map(|(dir, f)| {
-        let wanted = release || target.contains("-musl");
-        velt_link::NativeLink {
-            shared: dir.join(&f.shared),
-            import_lib: f.import_lib.map(|p| dir.join(p)),
-            static_obj: f.static_lib.filter(|_| wanted).map(|p| dir.join(p)),
+) -> Result<Linked, String> {
+    let mut out = Linked {
+        native: Vec::new(),
+        c_libs: c_libs.to_vec(),
+    };
+    let wanted = release || target.contains("-musl");
+    for of in bundled(graph, c_libs, target)? {
+        for library in &of.libraries {
+            let files = &of.bundle.meta.c[library];
+            let path = |file: &String| of.bundle.dir.join(file);
+            let static_obj = files.static_lib.as_ref().filter(|_| wanted).map(path);
+            let declared = of.package.c_libraries.get(library);
+            let mut system = declared.map_or(vec![], |lib| lib.links_for(target));
+            if static_obj.is_some() {
+                system.extend(of.bundle.system_libraries(library)?);
+            }
+            for library in system {
+                if !out.c_libs.contains(&library) {
+                    out.c_libs.push(library);
+                }
+            }
+            out.native.push(velt_link::NativeLink {
+                shared: path(&files.shared),
+                import_lib: files.import_lib.as_ref().map(path),
+                static_obj,
+            });
         }
-    });
-    Ok(links.collect())
+    }
+    Ok(out)
 }
 
-/// The shared libraries `velt dev` loads for `c_libs`, on this machine.
+/// The libraries `velt dev` loads for `c_libs`, on this machine: the system's, and the shared ones packages
+/// build, each after those it calls.
 pub fn dev_libraries(
     graph: Option<&PackageGraph>,
     c_libs: &[String],
-) -> Result<Vec<PathBuf>, String> {
-    let host = velt_codegen_cl::host_triple();
-    let found = bundled(graph, c_libs, &host)?;
-    Ok(found.into_iter().map(|(d, f)| d.join(f.shared)).collect())
+) -> Result<(Vec<String>, Vec<PathBuf>), String> {
+    let found = links(graph, c_libs, false, &velt_codegen_cl::host_triple())?;
+    let files = found.native.into_iter().rev().map(|n| n.shared).collect();
+    Ok((system_libraries(&found.c_libs), files))
 }
 
 /// The directory of std's velt.h (std/ffi/include), which C sources include as `<velt.h>` and the

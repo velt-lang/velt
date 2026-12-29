@@ -364,13 +364,21 @@ fn values_are_recorded_per_target_and_a_fetched_package_uses_them() {
         out.contains("error: package `bind` has no value of C constant `O_CREAT` for"),
         "{out}"
     );
-    // No record.
+    // No record: nobody published it, so its headers are read here, which takes a zig.
     git(&bind, &["rm", "-q", "c-headers.json"]);
     git(&bind, &["commit", "-q", "-m", "unrecorded"]);
     let out = output(&fetched(&["check"]));
     assert!(
-        out.contains("package `bind` declares C constants, but was published without a record of their values"),
+        out.contains("the C constants of package `bind` can't be read from the headers"),
         "{out}"
+    );
+    let _ = std::fs::remove_file(dir.path().join("app/velt.lock.json"));
+    let o = velt(dir.path(), &home, &["run"]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("{}\n", value(host)),
+        "{}",
+        output(&o)
     );
 }
 

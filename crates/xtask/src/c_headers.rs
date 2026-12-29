@@ -16,6 +16,7 @@ pub const TESTS: &[&str] = &[
     "c_constants",
     "c_sources",
     "c_crates",
+    "c_together",
     "c_export",
     "c_struct_pointers",
     "c_struct_headers",
@@ -42,8 +43,13 @@ const PATHS: &[&str] = &[
     "crates/vpm/src/c_headers.rs",
     // A package's C `sources`: built with zig (tests/c_sources.rs).
     "crates/vpm/src/native/c_build.rs",
+    "crates/vpm/src/native/c_build/",
     // A package's Rust `crate`, built with cargo into the same bundle (tests/c_crates.rs).
     "crates/vpm/src/native/crate_build.rs",
+    "crates/vpm/src/native/crate_tools.rs",
+    // The libraries of one package that call each other (tests/c_together.rs).
+    "crates/vpm/src/native/mod.rs",
+    "crates/vpm/src/native/together.rs",
     // The header written from a crate (cbindgen), and velt_native, which a crate completes calls
     // with (tests/c_crates.rs builds one with it).
     "crates/vpm/src/native/crate_header.rs",
@@ -184,7 +190,7 @@ mod tests {
             without_zig_tests("all() - binary_id(veltc::golden)"),
             "(all() - binary_id(veltc::golden)) - (binary_id(veltc::c_headers) \
              | binary_id(veltc::c_constants) | binary_id(veltc::c_sources) \
-             | binary_id(veltc::c_crates) | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
+             | binary_id(veltc::c_crates) | binary_id(veltc::c_together) | binary_id(veltc::c_export) | binary_id(veltc::c_struct_pointers) \
              | binary_id(veltc::c_struct_headers) | binary_id(veltc::c_struct_by_value) | binary_id(veltc::c_struct_varargs) | binary_id(veltc::c_struct_export))"
         );
     }

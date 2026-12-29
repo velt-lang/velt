@@ -155,9 +155,14 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
     args.extend(extra.iter().map(OsString::from));
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
-    args.extend(native::unix_shared_args(req.native));
     let libs = p.native_libs;
     let linux = os == TargetOs::Linux;
+    if linux && native::records_all(req.native) {
+        // Some distributions' `cc` starts with `--as-needed`. Each is recorded, before the C library, as the bundled lld does: one that only another of
+        // them calls too. The loader takes a name of the first that has it, as a static link does.
+        args.push("-Wl,--no-as-needed".into());
+    }
+    args.extend(native::unix_shared_args(req.native));
     if linux {
         // The unwinder in the program, not `libgcc_s.so.1` (about 100 KB of a program's resident
         // memory and one more library to load), unless a package's shared library is linked:
@@ -165,8 +170,6 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
         let shared = native::records_all(req.native);
         args.push(if shared { "-lgcc_s" } else { LINUX_UNWINDER }.into());
         if shared && !req.c_libs.is_empty() {
-            // Some distributions' `cc` starts with `--as-needed`.
-            args.push("-Wl,--no-as-needed".into());
             args.extend(native::c_lib_args(req.c_libs, &[]));
         }
         args.push("-Wl,--as-needed".into());

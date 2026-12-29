@@ -182,6 +182,40 @@ describe("a package whose release has its libraries", () => {
   });
 });
 
+describe("velt native build --archive", () => {
+  it("shows the lines to write when package.velt doesn't say where the release is", async () => {
+    const s = await Sandbox.make();
+    const write = (native: string): void => {
+      s.write("fast/package.velt", `export const pkg: Package = {
+  name: "acme/fast",
+  version: "1.0.0",
+  native: { ${native} },
+};
+`);
+    };
+    const archive = ["native", "build", "--archive", "dist"];
+    write(`c: { fast: { sources: ["native/fast.c"], unchecked: true } }`);
+    const said = await s.fails("fast", archive);
+    const targets = `    targets: ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"],\n`;
+    const prebuilt = `    prebuilt: { url: "https://github.com/<owner>/<repository>/releases/download/v{version}/acme.fast-{triple}.bundle" },\n`;
+    expect(said).toContain(targets + prebuilt);
+    // Its own targets, and as they are written they are read.
+    const own = `targets: ["${host()}"]`;
+    write(`${own}, c: { fast: { crate: "native/fast", unchecked: true } }`);
+    const other = await s.fails("fast", archive);
+    expect(other).toContain(`    ${own},\n${prebuilt}`);
+    expect(other).toContain("--target <triple>");
+    const url = prebuilt.replace("<owner>/<repository>", "acme/fast");
+    write(`${own},\n${url}c: { fast: { sources: ["native/none.c"], unchecked: true } }`);
+    expect(await s.fails("fast", archive)).toContain(
+      "source `native/none.c` is not in the package",
+    );
+    // Nothing to build, nothing to write.
+    write(`c: { fast: { system: { default: "z" }, unchecked: true } }`);
+    expect(await s.fails("fast", archive)).toContain("has no C `sources` or `crate`");
+  });
+});
+
 describe("a built library", () => {
   it("is the same in another directory, and names none", async () => {
     if (!hasZig()) {
