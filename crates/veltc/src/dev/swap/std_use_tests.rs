@@ -54,6 +54,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: Default::default(),
         };
         write(&main, after);

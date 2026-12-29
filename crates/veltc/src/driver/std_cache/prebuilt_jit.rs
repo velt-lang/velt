@@ -114,6 +114,11 @@ pub(crate) fn waits() -> bool {
     matches!(*wanted(), Some((_, true)))
 }
 
+/// Is that library still being linked, or did that fail?
+pub(crate) fn is_linked() -> bool {
+    matches!(*wanted(), Some((_, false)))
+}
+
 /// Where this process's versions have the library's modules ([`decline`]).
 struct Taken {
     /// The last check took them from the library.

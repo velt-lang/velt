@@ -421,6 +421,7 @@ function twice(n: number): number { return n * 2; }
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");

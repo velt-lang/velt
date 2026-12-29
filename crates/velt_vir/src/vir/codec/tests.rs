@@ -399,6 +399,24 @@ fn a_body_put_away_comes_back() {
     assert!(matches!(away.whole(), std::borrow::Cow::Borrowed(_)));
 }
 
+/// A program written with its bodies apart comes back with them put away, whether they were or not.
+#[test]
+fn a_program_comes_back_with_its_bodies_put_away() {
+    let p = program();
+    let mut away = p.clone();
+    away.funcs.iter_mut().for_each(Function::pack);
+    let bytes = encode_packed(&p);
+    assert!(bytes == encode_packed(&away));
+    let back = decode_packed(&bytes).expect("whole");
+    let bodies = |p: &Program| p.funcs.iter().filter(|f| !f.blocks.is_empty()).count();
+    assert!(bodies(&p) > 0 && bodies(&back) == 0);
+    assert_eq!(whole(&back.whole()), whole(&p));
+    assert!(encode_packed(&back) == bytes && encode(&back) == encode(&p));
+    for n in 0..bytes.len() {
+        assert!(decode_packed(&bytes[..n]).is_none(), "{n}");
+    }
+}
+
 /// Whoever only reads a body leaves it as it was put away; a change of it is put away with it.
 #[test]
 fn a_body_put_away_is_read_and_changed() {
@@ -475,6 +493,7 @@ fn a_number_past_64_bits_is_none() {
         bytes: &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
         last: None,
         failed: false,
+        packs: false,
     };
     assert_eq!((r.int(), r.failed), (u64::MAX, false));
 }
@@ -487,6 +506,7 @@ fn a_count_of_more_than_the_bytes_left_is_none() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         w.int(count);
         w.out.extend([0; 3]);
@@ -494,6 +514,7 @@ fn a_count_of_more_than_the_bytes_left_is_none() {
             bytes: &w.out,
             last: None,
             failed: false,
+            packs: false,
         };
         T::dec(&mut r);
         assert_eq!(r.failed, count > 3, "{count}");
@@ -526,6 +547,7 @@ fn nothing_is_read_of_a_list_that_cannot_be() {
             bytes: &bytes,
             last: None,
             failed: false,
+            packs: false,
         };
         READ.set(0);
         Vec::<Element>::dec(&mut r);

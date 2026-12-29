@@ -8,6 +8,7 @@ use super::ahead::{Ahead, Changed};
 use super::behind::{Behind, Ended};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
+use crate::dev::kept_start::Keeper;
 use crate::dev::told::Told;
 use crate::dev::{edits, handed};
 use crate::driver::{self, Session};
@@ -67,6 +68,8 @@ pub struct Carried {
     pub unlike: bool,
     /// The version the last save restarts into, for the process that will run it.
     pub handed: Option<Vec<u8>>,
+    /// The version that runs, for the next start.
+    pub keeper: Keeper,
 }
 
 /// What a process ends with whose program isn't what its sources give, where nobody hears of it. The supervisor
@@ -115,6 +118,7 @@ impl Carried {
             known: handed.is_none(),
             unlike: false,
             handed: None,
+            keeper: Keeper::default(),
         };
         let Some((sess, own)) = built else {
             return carried;
@@ -129,6 +133,59 @@ impl Carried {
         }
         carried.own = own;
         carried
+    }
+
+    pub fn with(self, keeper: Keeper) -> Carried {
+        Carried { keeper, ..self }
+    }
+
+    /// Writes the version that runs for the next start, once that is due ([`Keeper::due`]).
+    pub(super) fn keep(&mut self, flags: Report) {
+        // One with std's hooks compiled in is not for the next start, which can take the library that is
+        // being linked. Where it never comes, this version is kept as it is.
+        if self.library.is_none() && driver::library_is_linked() && self.keeper.waits() {
+            return;
+        }
+        let mut keeper = std::mem::take(&mut self.keeper);
+        let version = |files: &[ReadFile]| {
+            if let Some(why) =
+                handed::refused().or(self.unlike.then_some("it is unlike its sources"))
+            {
+                return Err(why.to_string());
+            }
+            if self.library.is_none() && driver::library_waits() {
+                return Err("std's prebuilt hook library is there now, for the next".into());
+            }
+            let running = (self.dev_program.as_ref()).filter(|_| self.ahead.is_none());
+            let (Some((program, _)), Some(seed)) = (running, &self.seed) else {
+                return Err("it isn't held as it runs".into());
+            };
+            (self.written(program, (seed, &self.params), files))
+                .ok_or_else(|| "its definitions aren't known".into())
+        };
+        keeper.keep(version, flags.verbose);
+        self.keeper = keeper;
+    }
+
+    /// `program`, a version this process built, for another process.
+    fn written(
+        &self,
+        program: &Program,
+        with: (&velt_vir::CountedSeed, &velt_opt::DevParams),
+        files: &[ReadFile],
+    ) -> Option<Vec<u8>> {
+        let own = self.own.as_ref()?.own().cloned().collect();
+        let library = self.library.as_ref();
+        let read = [&self.generators, &self.c_libs, &self.c_inputs];
+        Some(handed::written(
+            program,
+            with,
+            &self.closures,
+            library,
+            files,
+            own,
+            read.map(Vec::as_slice),
+        ))
     }
 
     /// Takes what the cold build `sess` keeps for the next version; `own`: the program's definitions.
@@ -177,6 +234,7 @@ impl Carried {
             }
             Ended::Another(why) => {
                 self.unlike = true;
+                self.keeper.unlike();
                 // The supervisor stops this process, builds it again and says so. If it doesn't hear of it, the
                 // program doesn't run on either.
                 let line = format!("velt dev: {}; it ends", crate::dev::told::unlike(&why));
@@ -201,21 +259,11 @@ impl Carried {
         if !flags.hands_over(self) {
             return;
         }
-        let (Some(seed), Some(own)) = (seed, &self.own) else {
+        let start = Instant::now();
+        let bytes = seed.and_then(|seed| self.written(program, (seed, params), files));
+        let Some(bytes) = bytes else {
             return;
         };
-        let start = Instant::now();
-        let own = own.own().cloned().collect();
-        let library = self.library.as_ref();
-        let bytes = handed::written(
-            program,
-            (seed, params),
-            &self.closures,
-            library,
-            files,
-            own,
-            [&self.generators, &self.c_libs, &self.c_inputs],
-        );
         if flags.verbose {
             crate::style::line(format_args!(
                 "velt dev: handed over in {} bytes, written in {} ms",

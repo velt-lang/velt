@@ -126,10 +126,12 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     h.finish()
 }
 
-/// The `VELT_*` environment that can change what a build produces, sorted.
+/// The `VELT_*` environment that can change what a build produces, sorted. (What `velt dev` and its
+/// processes tell each other, `VELT_DEV_*`, is of one run and changes nothing.)
 pub(crate) fn velt_env() -> Vec<(String, String)> {
+    let counts = |k: &str| !IGNORED_ENV.contains(&k) && !k.starts_with("VELT_DEV_");
     let mut env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("VELT_") && !IGNORED_ENV.contains(&k.as_str()))
+        .filter(|(k, _)| k.starts_with("VELT_") && counts(k))
         .collect();
     env.sort();
     env
@@ -224,6 +226,21 @@ pub(super) struct Built<'a> {
     /// The system libraries of the program's C functions (`Session::c_libs`), whose names hold no
     /// space (`vpm`'s manifest checks them).
     pub c_libs: &'a [String],
+}
+
+/// Were the project files (manifests, lockfile, workspace) all settled before the run began: each
+/// read's modification time older than `began` by the build cache's margin? One changed at or after
+/// the start may have changed between resolve() reading it and here, with the graph then built from
+/// what it was before, so what was made isn't kept; the next run, when it is settled, keeps it. (A file
+/// replaced by one with an older time, `mv`, is the limit a modification-time stamp has.)
+pub(crate) fn project_settled(project: &Seen, began: std::time::SystemTime) -> bool {
+    /// FAT's 2 s, the coarsest time a file system keeps (`vpm::probe::is_settled`).
+    const MARGIN: u128 = 2_000_000_000;
+    let Ok(began) = began.duration_since(std::time::SystemTime::UNIX_EPOCH) else {
+        return false;
+    };
+    let began = began.as_nanos();
+    (project.read.values()).all(|r| r.stat.is_some_and(|(_, time)| time + MARGIN < began))
 }
 
 /// The stamp of a build configured by `key` that read the files in `sm` and `built`.

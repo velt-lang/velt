@@ -266,6 +266,7 @@ fn finish_sema(
             opts.packages.as_ref(),
             &std_files,
             &opts.target(),
+            &mut sess.generator_inputs,
             &mut sess.diagnostics,
         );
         crate::native::note_checked(&mut sess.native, opts.packages.as_ref(), &sess.c_checked);

@@ -41,7 +41,7 @@ impl Function {
         }
     }
 
-    fn param_locals(&self) -> Vec<LocalDecl> {
+    pub(super) fn param_locals(&self) -> Vec<LocalDecl> {
         self.locals[..self.params.len().min(self.locals.len())].to_vec()
     }
 
