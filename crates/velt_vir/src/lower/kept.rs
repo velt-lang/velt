@@ -386,10 +386,15 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 
 /// Did a closure's interface change? Refuse the splice for any other interface change.
 fn changed_closures(
-    (old, was): (&hir::Program, &Summary),
-    (new, is): (&hir::Program, &Summary),
+    (old, was): (&hir::Program, &Arc<Summary>),
+    (new, is): (&hir::Program, &Arc<Summary>),
     files: &[FileId],
 ) -> Result<FxHashSet<String>, String> {
+    // The last version's, where the two plainly are the same (`KeptLowering::same_interfaces`).
+    if Arc::ptr_eq(was, is) {
+        debug_assert!(other_types(old, new).is_none() && new.defs.len() == old.defs.len());
+        return Ok(FxHashSet::default());
+    }
     if let Some(which) = other_types(old, new) {
         return Err(format!("the edit makes other types: {which}"));
     }
