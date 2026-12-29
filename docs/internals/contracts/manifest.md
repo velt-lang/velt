@@ -744,7 +744,8 @@ registry: "https://registry.example.com",
   or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any
   `target/` under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with any other path, such as a `velt.toml`, is
-  rejected. Their checksum is the same content hash `velt.lock.json` records, and every download is
+  rejected, and so is one without a module its `workers.process` or `workers.perWorker` names, spelled
+  exactly so (`velt publish` refuses it before it sends or writes anything). Their checksum is the same content hash `velt.lock.json` records, and every download is
   verified against it before it enters the cache.
 - `https://` uses std's TLS with Mozilla's roots plus the PEM certificates in `$VELT_CA_FILE`; `http://` is plain TCP. Requests go through the proxy the
   environment sets (as curl reads it): `https_proxy` / `HTTPS_PROXY` for

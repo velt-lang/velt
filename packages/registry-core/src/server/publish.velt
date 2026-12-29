@@ -39,7 +39,7 @@ import { ClashCheck } from "./clashes";
 import { commitChange, indexPaths, mendIndexFile } from "./commit";
 import { IndexEntry } from "./index_entry";
 import { PackageIndex } from "./package_index";
-import { publishPathProblem } from "./publish_policy";
+import { publishPathProblem, workersFilesProblem } from "./publish_policy";
 import { Refusal } from "./refusal";
 import { RegistryLimits } from "./registry_limits";
 import { isRegistryName } from "./registry_name";
@@ -212,6 +212,10 @@ function checkedUpload(
       400,
       `cannot publish \`${name}\`: this registry doesn't accept packages with native code (\`native\` in ${MANIFEST_FILE})`,
     );
+  }
+  const missing = workersFilesProblem(m, entries);
+  if (missing != null) {
+    throw new Refusal(400, `cannot publish \`${name}\`: ${missing}`);
   }
   checkLibraries(limits, req, m, entries);
   return [entries, sum, m];

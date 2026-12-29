@@ -13,6 +13,7 @@
 
 import { ArchiveEntry } from "../archive";
 import { C_SOURCES_DIR } from "../manifest/c_checks";
+import { Manifest } from "../manifest/manifest";
 import { isWindowsDeviceName } from "../names";
 import { isUnseen, shownPath, unicodeName } from "../shown_path";
 import { compareUtf8 } from "./json_text";
@@ -176,6 +177,32 @@ export function publishPathProblem(entries: ArchiveEntry[]): string | null {
     const problem = pathProblem(entries[i].path, i == 0 ? null : entries[i - 1].path, nodes);
     if (problem != null) {
       return problem;
+    }
+  }
+  return null;
+}
+
+/**
+ * Why nobody could use a package with manifest `m` and the files `entries`, or null: `workers` names
+ * a module that isn't among them (one outside `src/`, in a `target` directory, or misspelled). The
+ * compiler refuses a package whose module is missing, and its author, who has the file, never sees
+ * it. The spelling counts: a file system that ignores case is not everyone's.
+ */
+export function workersFilesProblem(m: Manifest, entries: ArchiveEntry[]): string | null {
+  const workers = m.workers;
+  if (workers == null) {
+    return null;
+  }
+  const lists: [string, string[]][] = [
+    ["process", workers.process],
+    ["perWorker", workers.perWorker],
+  ];
+  const paths = new Set(entries.map((e: ArchiveEntry): string => e.path));
+  for (const [field, modules] of lists) {
+    for (const path of modules) {
+      if (!paths.has(path)) {
+        return `\`workers.${field}\` names \`${shownPath(path)}\`, which is not among the published files (a package's modules are published from \`src/\`, without its \`target\` directories)`;
+      }
     }
   }
   return null;
