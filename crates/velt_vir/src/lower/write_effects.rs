@@ -248,13 +248,16 @@ impl Target {
 struct Fixed {
     /// The variables assigned as a whole somewhere.
     assigned: FxHashSet<hir::DefId>,
-    /// The paths used otherwise than to read a field: another name may write into the object.
-    /// Asked only of an object that a called function is read from: few programs have one.
-    given: OnceCell<FxHashSet<Path>>,
+    /// The paths used otherwise than to read a field, with how often: another name may write into the
+    /// object. Asked only of an object that a called function is read from: few programs have one.
+    given: OnceCell<Uses>,
 }
 
+/// How often each path is used ([`other_uses`]), of those that are.
+type Uses = FxHashMap<Path, i32>;
+
 impl Fixed {
-    fn given(&self, hir: Whole<'_>) -> &FxHashSet<Path> {
+    fn given(&self, hir: Whole<'_>) -> &Uses {
         self.given.get_or_init(|| {
             // Found once for all functions: not a question of the one that asks first.
             record::table(|o| given_paths(hir, o))
@@ -299,7 +302,7 @@ impl Fixed {
             else {
                 return None;
             };
-            if self.given(hir).contains(&object) {
+            if self.given(hir).contains_key(&object) {
                 return None;
             }
             at = fields.get(i as usize)?;
@@ -310,32 +313,70 @@ impl Fixed {
 }
 
 /// [`Fixed::given`].
-fn given_paths(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<Path> {
-    let mut uses = FxHashMap::default();
+fn given_paths(hir: Whole<'_>, o: Overview<'_>) -> Uses {
+    let mut uses = Uses::default();
     for def in hir.all_defs(o) {
-        let mut f = |e: &hir::Expr| other_uses(e, &mut uses);
-        match def {
-            hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
-            hir::Def::Global(g) => walk_expr_all(&g.init, &mut f),
-            hir::Def::Adt(a) => {
-                for x in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                    walk_expr_all(x, &mut f);
-                }
-                for x in &a.inherited_inits {
-                    walk_expr_all(&x.init, &mut f);
-                }
-            }
-            _ => {}
-        }
+        uses_in(def, &mut uses);
     }
-    (uses.into_iter().filter(|u| u.1 != 0))
-        .map(|u| u.0)
-        .collect()
+    uses.retain(|_, n| *n != 0);
+    uses
+}
+
+/// [`given_paths`] of the program `new`, in which only the definitions `again` may be others than in `old`,
+/// which had `was`; `None`: the same.
+fn given_again(
+    was: &Uses,
+    (old, new, o): (Whole<'_>, Whole<'_>, Overview<'_>),
+    again: &[hir::DefId],
+) -> Option<Uses> {
+    let mut change = Uses::default();
+    let defs = |hir: Whole<'_>, uses: &mut Uses| {
+        let all = hir.all_defs(o);
+        for def in again.iter().filter_map(|d| all.get(d.0 as usize)) {
+            uses_in(def, uses);
+        }
+    };
+    defs(old, &mut change);
+    change.values_mut().for_each(|n| *n = -*n);
+    defs(new, &mut change);
+    change.retain(|_, n| *n != 0);
+    if change.is_empty() {
+        return None;
+    }
+    let mut now = was.clone();
+    for (path, n) in change {
+        *now.entry(path).or_default() += n;
+    }
+    now.retain(|_, n| *n != 0);
+    Some(now)
+}
+
+/// Have the two the same paths?
+fn same_paths(a: &Uses, b: &Uses) -> bool {
+    a.len() == b.len() && a.keys().all(|path| b.contains_key(path))
+}
+
+/// Counts in `uses` those of `def`'s code ([`other_uses`]).
+fn uses_in(def: &hir::Def, uses: &mut Uses) {
+    let mut f = |e: &hir::Expr| other_uses(e, uses);
+    match def {
+        hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
+        hir::Def::Global(g) => walk_expr_all(&g.init, &mut f),
+        hir::Def::Adt(a) => {
+            for x in a.fields.iter().filter_map(|f| f.default.as_ref()) {
+                walk_expr_all(x, &mut f);
+            }
+            for x in &a.inherited_inits {
+                walk_expr_all(&x.init, &mut f);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Count in `uses` the uses of each path in `e` (itself, not its parts) other than to read a
 /// field: each use, less those as the object of a field that is read.
-fn other_uses(e: &hir::Expr, uses: &mut FxHashMap<Path, i32>) {
+fn other_uses(e: &hir::Expr, uses: &mut Uses) {
     use hir::ExprKind as H;
     // The object of the field `e` is.
     let object = |e: &hir::Expr| match &e.kind {
@@ -378,7 +419,7 @@ impl FnWrites {
         let whole = self.places.hooks == was.places.hooks
             && self.variables.hooks == was.variables.hooks
             && self.fixed.assigned == was.fixed.assigned
-            && (was.fixed.given.get()).is_none_or(|g| g == self.fixed.given(hir));
+            && (was.fixed.given.get()).is_none_or(|g| same_paths(g, self.fixed.given(hir)));
         if !whole {
             return None;
         }
@@ -483,7 +524,7 @@ pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>, keep: bool) -> FnWrites
     let own = defs
         .filter_map(|d| Some((d, Own::of((hir, o), d)?)))
         .collect();
-    let mut all = FnWrites::sum((hir, o), &own);
+    let mut all = FnWrites::sum((hir, o), &own, None);
     if keep {
         all.own = own;
     }
@@ -491,10 +532,15 @@ pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>, keep: bool) -> FnWrites
 }
 
 impl FnWrites {
-    fn sum((hir, o): (Whole<'_>, Overview<'_>), own: &FxHashMap<hir::DefId, Own>) -> FnWrites {
+    /// The program's answers from what each definition says; `given`: [`Fixed::given`], where known.
+    fn sum(
+        (hir, o): (Whole<'_>, Overview<'_>),
+        own: &FxHashMap<hir::DefId, Own>,
+        given: Option<Uses>,
+    ) -> FnWrites {
         let fixed = Fixed {
             assigned: own.values().flat_map(|o| &o.assigned).copied().collect(),
-            given: OnceCell::new(),
+            given: given.map_or_else(OnceCell::new, OnceCell::from),
         };
         let mut variables = vec![];
         let mut places = vec![];
@@ -520,14 +566,19 @@ impl FnWrites {
         }
     }
 
-    /// Of the program at hand, in which only the definitions `again` may say something else: what the
-    /// answers were, unless they are the same.
+    /// Of the program at hand, in which only the definitions `again` may say something else than in `old`, the
+    /// one before (without it, only values of literals are others): what the answers were, unless they
+    /// are the same.
     pub(super) fn read_again(
         &mut self,
+        old: Option<Whole<'_>>,
         (hir, o): (Whole<'_>, Overview<'_>),
         again: &[hir::DefId],
     ) -> Option<FnWrites> {
         let mut same = true;
+        if old.is_none() && !again.is_empty() && self.fixed.given.take().is_some() {
+            same = false;
+        }
         for &d in again {
             let was = self.own.remove(&d);
             let now = Own::of((hir, o), d);
@@ -535,11 +586,21 @@ impl FnWrites {
             self.own.extend(now.map(|now| (d, now)));
         }
         // Every use of a variable says whether another name may write into what it holds.
-        if same && self.fixed.given.get().is_none() {
+        let given = (self.fixed.given.get())
+            .zip(old)
+            .and_then(|(was, old)| given_again(was, (old, hir, o), again));
+        if let Some(now) = &given {
+            same &= (self.fixed.given.get()).is_some_and(|was| same_paths(was, now));
+        }
+        if same {
+            if let Some(now) = given {
+                self.fixed.given = OnceCell::from(now);
+            }
             return None;
         }
+        let given = given.or_else(|| self.fixed.given.get().cloned());
         let own = std::mem::take(&mut self.own);
-        let now = FnWrites::sum((hir, o), &own);
+        let now = FnWrites::sum((hir, o), &own, given);
         let was = std::mem::replace(self, now);
         self.own = own;
         Some(was)

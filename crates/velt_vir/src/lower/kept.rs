@@ -560,8 +560,8 @@ velt_common::mark("throw: solved");
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again, moved)?;
 velt_common::mark("read again");
+        let same_callees = self.read_again(old, again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         self.need_loud_slots();

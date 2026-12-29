@@ -136,3 +136,40 @@ function main() { console.log(make()); }
     let said = format!("{out:?} {:?}", d.whole);
     assert!(said.contains("counts other types"), "{said}");
 }
+
+/// `touch` calls a function an object holds, which is known only while no code hands the object on. Which
+/// code does is counted from the edited functions alone: from a version that begins to, one that does
+/// twice, and one that stops, each is the cold build's.
+#[test]
+fn an_edit_that_hands_an_object_of_functions_on() {
+    let util = "export class Box { xs: string[] = [\"a\", \"b\"]; n = 0; }
+type Ops = { next: (b: Box) => number };
+const ops: Ops = { next: (b: Box) => { b.n += 1; return b.n; } };
+export function touch(b: Box): number { return ops.next(b); }
+function given(o: Ops): void { o.next = (b: Box) => { b.xs = [`x${b.n}`, \"y\"]; return 7; }; }
+export function edited(): void { console.log(\"plain\"); }
+";
+    let main = "import { Box, edited, touch } from \"./util\";
+function loop(b: Box): number {
+  let t = 0;
+  for (let i = 0; i < b.xs.length; i++) { t += b.xs[i].length; t += touch(b); }
+  return t;
+}
+function main() {
+  const b = new Box();
+  edited();
+  console.log(loop(b), b.xs.join());
+}
+";
+    let mut d = Differential::start(&[("util.velt", util), ("main.velt", main)])
+        .expect("the program builds");
+    let once = util.replace(
+        "console.log(\"plain\");",
+        "console.log(\"once\"); given(ops);",
+    );
+    let twice = once.replace("given(ops);", "given(ops); given(ops);");
+    for version in [once.as_str(), &twice, &once, util] {
+        let out = d.reload(&[("util.velt", version)]);
+        assert!(matches!(out, Reload::Warm), "{out:?} {:?}", d.whole);
+    }
+}
