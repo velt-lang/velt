@@ -408,6 +408,28 @@ fn linked_files(notify: bool, relative: bool) {
     std::fs::rename(at("app/new"), at("app/one.velt")).unwrap();
     assert!(reported(&mut w), "a link leads elsewhere");
     assert_eq!(w.changed(), [at("app/one.velt")]);
+    // A directory on a link's way that leads elsewhere, to a file that is the same: no change, but the
+    // file to look at from the next build on.
+    for d in ["was", "is"] {
+        std::fs::create_dir(at(d)).unwrap();
+        std::fs::write(at(d).join("c.velt"), "a").unwrap();
+        touch(&at(d).join("c.velt"), old);
+    }
+    symlink("was", at("way")).unwrap();
+    symlink("../way/c.velt", at("app/by.velt")).unwrap();
+    let by = at("app/by.velt");
+    let start_by = |w: &mut Watcher| {
+        let snap = w.snapshot();
+        w.set([by.clone()], &snap);
+        assert!(!wait(w, SETTLE * 3), "nothing changed");
+    };
+    start_by(&mut w);
+    symlink("is", at("new")).unwrap();
+    std::fs::rename(at("new"), at("way")).unwrap();
+    start_by(&mut w);
+    std::fs::write(at("is/c.velt"), "where the directory leads").unwrap();
+    assert!(reported(&mut w), "the file behind the directory");
+    assert_eq!(w.changed(), std::slice::from_ref(&by));
     // A file beside the linked one that nothing read is none of the program's.
     start(&mut w);
     std::fs::write(at("lib/new.velt"), "x").unwrap();

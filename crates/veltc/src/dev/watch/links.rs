@@ -48,9 +48,8 @@ impl Links {
             .collect()
     }
 
-    /// Is the watched file `path` one of the links?
-    pub(super) fn has(&self, path: &Path) -> bool {
-        self.0.values().any(|from| from.contains(path))
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The watched files that lead to `path`, as a notification names it.
