@@ -167,25 +167,17 @@ impl Ctx<'_> {
             let Some(t) = value.or_else(|| field(self, at)) else {
                 continue;
             };
-            if want.is_some_and(|w| self.one_type(self.view_core(t), self.view_core(w))) {
-                continue;
-            }
             let nothing = self.ty.nothing_of(t);
             passes |= u32::from(nothing.is_some_and(|n| n.has_undefined()));
             passes |= u32::from(nothing.is_some_and(|n| n.has_null())) << 1;
+            if want.is_some_and(|w| self.one_type(self.view_core(t), self.view_core(w))) {
+                continue;
+            }
             let core = self.view_core(t);
             for m in self.union_members(core).unwrap_or_else(|| vec![core]) {
-                let kinds = [
-                    "undefined",
-                    "null",
-                    "boolean",
-                    "number",
-                    "string",
-                    "symbol",
-                    "function",
-                ];
+                let mut kinds = "undefined null boolean number string symbol function".split(' ');
                 let kind = self.typeof_tag(m);
-                passes |= 1 << kinds.iter().position(|k| *k == kind).unwrap_or(7);
+                passes |= 1 << kinds.position(|k| k == kind).unwrap_or(7);
             }
         }
         passes

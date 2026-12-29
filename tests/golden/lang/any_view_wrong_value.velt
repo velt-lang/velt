@@ -72,4 +72,14 @@ write("typed", typed);
 const later: any = { row: { name: "x", n: 1 }, list: [], me: null };
 later.row = text;
 write("later", later);
+type Wide = { list: Row[] | null };
+const nothing: any = { row: part, list: [], me: null };
+(nothing as Wide).list = null;
+write("null", nothing);
+
+// A type that holds itself.
+type List = string | List[];
+type Nested = { list: List; deep: Deep | null };
+const nested: any = { list: ["a", ["b"]] as any, deep: { row: part, list: [], me: null }, more: 1 };
+console.log("nested", JSON.stringify((nested as Nested).list));
 write("kind", { row: "text", list: [], me: null });

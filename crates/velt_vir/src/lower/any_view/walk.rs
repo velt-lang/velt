@@ -9,7 +9,7 @@
 //! through once in a conversion, by the memo that a copy has. One with a live view is too: what its
 //! fields hold may be another value since.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{TyId, TyKind};
 
 use crate::lower::any::TAG_UNDEFINED;
@@ -320,24 +320,27 @@ impl FnLower<'_, '_> {
         let all = &self.cx.adt_def(d).fields;
         let at = |f: &(String, u32)| all.iter().position(|a| a.name == f.0);
         let at: Vec<usize> = fields.iter().filter_map(at).collect();
-        at.into_iter().any(|i| {
-            let mut work = vec![self.cx.member_ty(ty, i as u32)];
-            while let Some(t) = work.pop() {
-                match self.cx.kind(t) {
-                    TyKind::Option(t, _) | TyKind::Array(t) => work.push(t),
-                    _ if self.cx.is_union(t) => {
-                        let TyKind::Adt(d, _) = self.cx.kind(t) else {
-                            continue;
-                        };
-                        let n = self.cx.enum_def(d).variants.len() as u32;
-                        (0..n).for_each(|v| work.extend(self.cx.variant_tys(t, v)));
-                    }
-                    _ if !self.cx.walked_sources(t).is_empty() => return true,
-                    _ => {}
-                }
+        let mut work: Vec<TyId> = at
+            .into_iter()
+            .map(|i| self.cx.member_ty(ty, i as u32))
+            .collect();
+        // A type may hold itself (`type List = string | List[]`).
+        let mut seen = FxHashSet::default();
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
             }
-            false
-        })
+            match self.cx.kind(t) {
+                TyKind::Option(t, _) | TyKind::Array(t) => work.push(t),
+                TyKind::Adt(d, _) if self.cx.is_union(t) => {
+                    let n = self.cx.enum_def(d).variants.len() as u32;
+                    (0..n).for_each(|v| work.extend(self.cx.variant_tys(t, v)));
+                }
+                _ if !self.cx.walked_sources(t).is_empty() => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// On to `done` where the object at `object` was looked through as a `ty` in this conversion.

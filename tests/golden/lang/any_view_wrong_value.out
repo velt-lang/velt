@@ -16,3 +16,5 @@ item the value is not a number (it is a string)
 new
 typed the value is not a number (it is a string)
 later the value is not a number (it is a string)
+null written 4
+nested ["a",["b"]]
