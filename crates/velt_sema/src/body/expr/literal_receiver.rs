@@ -22,7 +22,7 @@ use crate::hir::{self, TyId, TyKind};
 /// text of the literal has them).
 const GET: &str = "#get ";
 const SET: &str = "#set ";
-pub(super) const CALL: &str = "#call ";
+const CALL: &str = "#call ";
 
 impl FnCx<'_, '_> {
     /// Can the program run a member of an object with another object as its `this`: has it a proxy

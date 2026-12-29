@@ -18,7 +18,6 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::expr::literal_receiver::CALL;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, DefId, TyId, TyKind};
@@ -119,10 +118,10 @@ impl Ctx<'_> {
                     .is_some_and(|t| matches!(self.ty.kind(*t), TyKind::Dyn(d, _) if *d == i.iface))
                     && (self.iface(i.iface)).is_some_and(|f| f.methods.iter().any(|m| named(&m)))
             };
-            let fields = a.fields.iter().filter(|f| {
-                let name = f.name.strip_prefix(CALL).unwrap_or(&f.name);
-                writes(name) && method(name)
-            });
+            let fields = a
+                .fields
+                .iter()
+                .filter(|f| writes(&f.name) && method(&f.name));
             let methods: Vec<TyId> = fields.map(|f| f.ty).collect();
             if !methods.is_empty() {
                 let of = (own.len(), i.iface_args.clone(), methods);
@@ -132,8 +131,7 @@ impl Ctx<'_> {
         out
     }
 
-    /// The types of those methods in the literals held as interface `iface` at `args`, to `out`: the
-    /// field's, and that of the one for any `this` (`literal_receiver.rs`).
+    /// The types of those methods in the literals held as interface `iface` at `args`, to `out`.
     pub(in crate::body::expr) fn written_methods(
         &mut self,
         (iface, args): (DefId, &[TyId]),

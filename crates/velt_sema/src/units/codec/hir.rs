@@ -362,6 +362,7 @@ enums! {
         4 => Entry(a),
         5 => HiddenLocal(a, b),
         6 => HiddenFn(a, b, c),
+        7 => Method(a),
     }
     @fielded FreshClosure {
         0 => New(a),

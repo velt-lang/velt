@@ -11,7 +11,7 @@
 //! can't read such a method as a value doesn't load the hook (velt_sema lazy_std
 //! `literal_method.rs`), and reads the function as before.
 
-use velt_sema::hir::{DefId, DynMemberKind, FloatTy, TyId, TyKind};
+use velt_sema::hir::{self, DefId, DynMemberKind, ExprKind, FloatTy, StmtKind, TyId, TyKind};
 
 use super::any::TAG_FUNCTION;
 use super::any_member::ST_OK;
@@ -41,16 +41,6 @@ impl FnLower<'_, '_> {
         let Some(view) = self.cx.method_view(fty) else {
             return;
         };
-        // The function that takes any object is replaced with it.
-        let open = self.open_method(ty, i);
-        let open = open.map(|j| {
-            let t = self.cx.member_ty(ty, j);
-            (j, t, self.cx.method_view(t))
-        });
-        if matches!(open, Some((.., None))) {
-            return;
-        }
-        let any = self.cx.any_ty();
         let held = self.any_out(v);
         let desc = Operand::Copy(proj(&held, Proj::Field(1)));
         let tag = self.any_tag_of(desc);
@@ -59,29 +49,32 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
-        if let Some((j, t, Some(view))) = open {
-            let f = self.share_value(Operand::Copy(held.clone()), any);
-            let avt = self.cx.ty(any);
-            let f = Place::local(self.copy_to_temp(f, avt));
-            self.store_method((vp, ty), (j, t), view, &f);
-        }
-        self.store_method((vp, ty), (i, fty), view, &held);
+        let arg = self.addr(held);
+        let made = self.call_std_hook(view, vec![], vec![arg]);
+        let at = self.field_place(vp, ty, i);
+        self.any_replace(at, made, fty);
         self.ret_status(ST_OK);
         self.switch_to(no);
     }
 
-    /// What `view` makes of the function in the `any` at `f`, which it takes, into field `i` of type `t`.
-    fn store_method(
+    /// In a slot of the object type `ty` (its value at `vp`), for its field `i` that holds a method
+    /// taking the object first: where a write through `any` made it ([`Self::method_replaced`]), `then`
+    /// with the `any` written, as JavaScript has it there, which ends the block; else on.
+    pub(super) fn when_replaced(
         &mut self,
         (vp, ty): (&Place, TyId),
-        (i, t): (u32, TyId),
-        view: DefId,
-        f: &Place,
+        i: u32,
+        then: impl FnOnce(&mut Self, Place),
     ) {
-        let arg = self.addr(f.clone());
-        let made = self.call_std_hook(view, vec![], vec![arg]);
-        let at = self.field_place(vp, ty, i);
-        self.any_replace(at, made, t);
+        let fty = self.cx.member_ty(ty, i);
+        let Some(view) = self.cx.method_view(fty) else {
+            return;
+        };
+        // The closure it returns, or none in one never called.
+        if let Some(def) = made_closure(&self.cx.fn_def(view).body.block) {
+            let at = self.field_place(vp, ty, i);
+            self.written_method(&at, def, then);
+        }
     }
 
     /// The field with the function that takes any object as the `this` of the method in field `i` of
@@ -95,19 +88,25 @@ impl FnLower<'_, '_> {
 
     /// In the `AnyGet` slot of the object type `ty` (its value at `data`), for its field `i` of
     /// the function type `fty` holding a method that takes the object first: the method as a
-    /// value into `out` (module docs). `false` when the program doesn't have the hook.
+    /// value into `out` (module docs), or the function a write put there. `false` when the program
+    /// doesn't have the hook.
     pub(super) fn literal_method_into(
         &mut self,
         (data, ty): (vir::Local, TyId),
         (i, fty): (u32, TyId),
         out: &Place,
     ) -> bool {
+        let any = self.cx.any_ty();
+        let vp = self.any_value_place(data, ty);
+        self.when_replaced((&vp, ty), i, |lw, written| {
+            let v = lw.share_value(Operand::Copy(written), any);
+            lw.assign(out.clone(), Rvalue::Use(v));
+            lw.ret_status(ST_OK);
+        });
         if self.cx.std_hook_if_loaded(LITERAL_METHOD).is_none() {
             return false;
         }
-        let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let vp = self.any_value_place(data, ty);
         let open = self.open_method(ty, i);
         let fp = self.field_place(&vp, ty, i);
         // Its `length` and `name`, as the function itself gives them (fn_shapes.rs).
@@ -174,5 +173,27 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(rt));
         self.call_plain(m, vec![], args, Some(out.clone()));
         Some(Operand::Copy(out))
+    }
+}
+
+/// The closure a conversion to a method returns (velt_sema `dynamic_fn_views.rs`).
+fn made_closure(b: &hir::Block) -> Option<DefId> {
+    fn of(e: &hir::Expr) -> Option<DefId> {
+        match &e.kind {
+            ExprKind::Closure(d) => Some(*d),
+            ExprKind::Block(b) => made_closure(b),
+            ExprKind::Call { args, .. } => match args.as_slice() {
+                [x] => of(x),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    if let Some(v) = &b.value {
+        return of(v);
+    }
+    match &b.stmts.last()?.kind {
+        StmtKind::Return(Some(v)) => of(v),
+        _ => None,
     }
 }

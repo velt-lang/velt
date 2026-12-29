@@ -582,14 +582,12 @@ impl FnCx<'_, '_> {
         });
         let mut value = make(self, &arrow, exp);
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
-        // (Not a method's, whose first argument the function doesn't take.)
-        let entry = match method {
-            true => None,
-            false => self.dynamic_entry(&held, &value),
-        };
-        let wrapped = match entry {
-            Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
-            None => hir::FnWrapped::Local(l),
+        let wrapped = match method {
+            true => hir::FnWrapped::Method(l),
+            false => match self.dynamic_entry(&held, &value) {
+                Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
+                None => hir::FnWrapped::Local(l),
+            },
         };
         self.mark_wraps(&mut value, wrapped);
         self.pop_scope();
