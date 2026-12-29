@@ -182,3 +182,18 @@ fn a_check_of_a_whole_program_is_the_same_beside_an_installed_hook() {
     assert!(beside.len() > 100, "{} bodies", beside.len());
     assert_eq!(beside, bodies());
 }
+
+/// Whether a check by units was refused is asked after it. One that was told to stop
+/// (`velt_common::give_up`) once it was refused leaves the answer behind: the next check isn't refused
+/// for it, and made again whole.
+#[test]
+fn a_refusal_nobody_asked_for_is_not_the_next_checks() {
+    crate::units::refuse_stubs("as a check says before it is stopped");
+    let hook = Hook {
+        inspect: None,
+        program_facts: false,
+    };
+    let (program, said) = check_by_units("console.log(1);\n", hook);
+    assert!(program.is_some(), "{said:?}");
+    assert!(!crate::take_stubs_refused());
+}
