@@ -7,12 +7,45 @@
 //! failed exit the error's message; its stderr (a download's note) goes to the user as it comes.
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The environment variable that names the `velt` to ask; `velt` sets it when it starts the
 /// compiler.
 pub const CLI_VAR: &str = "VELT_CLI";
+
+/// The `velt`s being asked now, for [`end_asked`].
+#[derive(Default)]
+struct Asked {
+    /// Nobody waits for an answer any more.
+    ended: bool,
+    running: Vec<Arc<Mutex<Child>>>,
+}
+
+static ASKED: Mutex<Asked> = Mutex::new(Asked {
+    ended: false,
+    running: vec![],
+});
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ends every `velt` that is asked something and still runs with `end`, and lets none be asked from
+/// here on: for a process that is about to exit.
+pub fn end_asked(end: impl Fn(&mut Child)) {
+    let mut asked = lock(&ASKED);
+    asked.ended = true;
+    for child in asked.running.drain(..) {
+        let mut child = lock(&child);
+        // One that was waited for has no process id of its own any more.
+        if matches!(child.try_wait(), Ok(None)) {
+            end(&mut child);
+        }
+    }
+}
 
 /// A `velt` to ask.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,18 +104,35 @@ impl Cli {
         if let Some(dir) = dir {
             command.current_dir(dir);
         }
-        let out = command
-            .output()
+        let (status, out) = answer(&mut command)
             .map_err(|e| format!("cannot run `{}`: {e}", self.path.display()))?;
-        let said = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
-        match out.status.success() {
+        let said = String::from_utf8_lossy(&out).trim_end().to_string();
+        match status.success() {
             true => Ok(said),
-            false if said.is_empty() => {
-                Err(format!("`{}` failed ({})", self.path.display(), out.status))
-            }
+            false if said.is_empty() => Err(format!("`{}` failed ({status})", self.path.display())),
             false => Err(said),
         }
     }
+}
+
+/// Runs `command`, which [`end_asked`] may end: how it ended, and what it printed.
+fn answer(command: &mut Command) -> std::io::Result<(ExitStatus, Vec<u8>)> {
+    let child = {
+        let mut asked = lock(&ASKED);
+        if asked.ended {
+            return Err(std::io::Error::other("this process ends"));
+        }
+        let child = Arc::new(Mutex::new(command.stdout(Stdio::piped()).spawn()?));
+        asked.running.push(child.clone());
+        child
+    };
+    let said = lock(&child).stdout.take();
+    let mut out = vec![];
+    let read = said.map_or(Ok(0), |mut said| said.read_to_end(&mut out));
+    let status = lock(&child).wait();
+    lock(&ASKED).running.retain(|c| !Arc::ptr_eq(c, &child));
+    read?;
+    Ok((status?, out))
 }
 
 #[cfg(test)]
