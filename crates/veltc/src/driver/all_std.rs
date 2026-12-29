@@ -254,11 +254,14 @@ pub(crate) fn load(
     if let Some(before) = next.before {
         // Of all its loads, whatever this one was handed.
         loaded.state.parses += before;
-        let files = loaded.modules.iter().filter(|m| !m.is_std).count();
-        velt_sema::units_say(format_args!(
-            "loaded again, {} files of the program parsed again",
-            loaded.state.parses.saturating_sub(files)
-        ));
+        // Asked for alone: a whole check loads again too, for what of std it finds it needs, and says nothing.
+        if std::env::var_os("VELT_UNITS_SAY").is_some() {
+            let files = loaded.modules.iter().filter(|m| !m.is_std).count();
+            velt_sema::units_say(format_args!(
+                "loaded again, {} files of the program parsed again",
+                loaded.state.parses.saturating_sub(files)
+            ));
+        }
     }
     if loaded.stopped {
         return Ok(loaded);
