@@ -46,6 +46,11 @@ impl Stored {
         }
     }
 
+    /// May it be a store in a field `name`?
+    pub(super) fn is_named(&self, name: &str) -> bool {
+        self.name.as_ref().is_none_or(|n| n == name)
+    }
+
     /// May it be a store in any object with a field of that name?
     pub(super) fn in_any_object(&self) -> bool {
         self.into.is_none()
@@ -54,10 +59,9 @@ impl Stored {
     /// May it be a store in the field `key`? Always, by the name alone, in one of an object type: an
     /// object of a class may be seen as one.
     pub(super) fn may_be(&self, key: &FieldKey) -> bool {
-        let named = self.name.as_ref().is_none_or(|n| n == key.name());
         let in_class = |o: &Objects| o.plain || o.fields.contains(key);
         self.counts
-            && named
+            && self.is_named(key.name())
             && (matches!(key, FieldKey::Name(_)) || self.into.as_ref().is_none_or(in_class))
     }
 }
@@ -141,7 +145,7 @@ fn objects(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) 
 /// interface, a base class or an `any`, a closure wherever it goes.
 fn called_by_name(cx: &Ctx, g: &Graph, d: DefId) -> bool {
     let free = cx.try_fn(d).is_some_and(|f| f.kind == FnKind::Free);
-    free && g.held.direct.get(&d) == Some(&true)
+    free && g.held.direct.get(&d) == Some(&true) && !g.fn_fields.is_named_outside(d)
 }
 
 /// The functions of std the compiler calls for an operation of the program that is a store in the
@@ -175,7 +179,8 @@ const IN_CLASSES: &[(&str, &str)] = &[("lang/proxy/class_descriptor", "classDesc
 
 /// Is the value stored none of the program's functions (`m[k] = 2`)? Its sources are followed to
 /// values that can't hold one, through the parameters of functions called by name alone, and of
-/// [`COMPILER_CALLS`], and the fields std reads it from: what is stored in one of that name anywhere.
+/// [`COMPILER_CALLS`], and the fields std reads it from: what is stored in one of that name anywhere, by
+/// whatever way (its type, an `any`, a view, a record).
 fn no_function(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usize) -> bool {
     let (mut seen, mut work) = (FxHashSet::default(), vec![n]);
     while let Some(m) = work.pop() {
@@ -227,6 +232,12 @@ fn no_function(cx: &Ctx, g: &Graph, below: &FxHashMap<DefId, Vec<DefId>>, n: usi
             }
             _ => false,
         };
+        if let Node::DynField(_) = g.nodes[m] {
+            let names = g.dyn_fields.iter().filter(|(_, n)| **n == m);
+            for (key, _) in names {
+                work.extend(g.fn_fields.stored_through_views(cx, g, key.name()));
+            }
+        }
         let from = g.srcs[m].iter().map(|&(s, _)| s);
         work.extend(from.filter(|&s| !elsewhere(s)));
     }
@@ -282,6 +293,7 @@ fn is_one_of(cx: &Ctx, d: DefId, names: &[(&str, &str)]) -> bool {
 fn by_name_alone(cx: &Ctx, g: &Graph, d: DefId) -> bool {
     g.held.direct.get(&d) == Some(&true)
         && !g.held.referenced.contains(&d)
+        && !g.fn_fields.is_named_outside(d)
         && cx
             .try_fn(d)
             .is_some_and(|f| super::twins::named_alone(cx, f))

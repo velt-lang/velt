@@ -32,6 +32,7 @@ mod dynamic;
 mod fields;
 mod fn_fields;
 mod intrinsic;
+mod records;
 mod spawned;
 mod twins;
 mod untyped;
@@ -427,6 +428,7 @@ impl Walk<'_, '_> {
                         _ => *of = None,
                     }
                 }
+                self.note_record(m, e);
                 if !self.literal(e) {
                     self.g.not_literal.insert(m);
                 }
@@ -525,7 +527,7 @@ impl Walk<'_, '_> {
                         let unit = self.cx.ty.unit;
                         let n = self.local(*l, unit);
                         self.g.unknown[n] = true;
-                        self.g.fn_fields.loosen(n);
+                        self.g.fn_fields.binds_part(n);
                         self.g.opaque[n] = true;
                         self.g.caught.insert(n);
                     }

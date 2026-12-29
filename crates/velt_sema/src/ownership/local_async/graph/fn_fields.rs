@@ -20,6 +20,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::{call_sites, types};
 use super::any_stores::{self, Stored};
+use super::records::{self, Put};
 use super::{field_key, FieldKey, Graph, Node, Walk, Why, STORED};
 
 /// What the graph knows of the fields of a function type.
@@ -51,10 +52,16 @@ pub(in crate::ownership::local_async) struct FnFields {
     /// values are taken as: such a value is the object itself, of a class or not, so what is stored in
     /// the field of that name is in the object's own. With the node of a dynamic one.
     viewed: FxHashMap<String, Option<usize>>,
-    /// What the program puts in a record, by the name where it is known: a store in each field of that
-    /// name once a dynamic value is taken as a record (`records_viewed`).
-    pub(super) in_records: Vec<(Option<String>, usize)>,
-    records_viewed: bool,
+    /// What the program puts in records, which may be views of objects ([`records`]), and the types of the
+    /// values of the records dynamic values are taken as.
+    pub(super) in_records: Vec<Put>,
+    pub(super) viewed_records: FxHashSet<TyId>,
+    /// The variables that get a record made there, and those that get a value the graph doesn't follow.
+    pub(super) made_records: FxHashSet<usize>,
+    pub(super) other_values: FxHashSet<usize>,
+    /// The functions called or named in initializers, outside every body: with arguments the graph doesn't
+    /// have.
+    outside: FxHashSet<DefId>,
     /// The types dynamic values are taken as, with the function doing so.
     pub(super) converted: Vec<(DefId, TyId)>,
 }
@@ -160,6 +167,33 @@ impl FnFields {
     /// The fields whose values are read into node `n`.
     pub(in crate::ownership::local_async) fn read_into(&self, n: usize) -> &[FieldKey] {
         self.reads.get(&n).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Variable `n` is bound to a part of a value.
+    pub(super) fn binds_part(&mut self, n: usize) {
+        self.other_values.insert(n);
+        self.loosen(n);
+    }
+
+    /// Is `d` called or named where the graph doesn't walk ([`Self::outside`])?
+    pub(super) fn is_named_outside(&self, d: DefId) -> bool {
+        self.outside.contains(&d)
+    }
+
+    /// May the program store something in the field `name` of an object by another way than by the object's
+    /// own type or a member of an `any`: the nodes of what it stores so. Through a view, whose field is one of
+    /// a function type, or in a record that may be one.
+    pub(super) fn stored_through_views<'a>(
+        &'a self,
+        cx: &'a Ctx,
+        g: &'a Graph,
+        name: &'a str,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let by_view = (self.nodes.get(&FieldKey::Name(name.to_string())))
+            .filter(|_| self.viewed.contains_key(name));
+        let in_records = records::into_objects(cx, g, &self.viewed_records).into_iter();
+        let in_records = in_records.filter(|s| s.is_named(name)).map(|s| s.value);
+        by_view.copied().into_iter().chain(in_records)
     }
 
     /// Node `n` gets a value the graph can't trace.
@@ -333,11 +367,8 @@ pub(in crate::ownership::local_async) fn finish(
         return;
     }
     g.fn_fields.by_any = any_stores::stored(cx, g, below);
-    if g.fn_fields.records_viewed {
-        let puts = g.fn_fields.in_records.iter().cloned();
-        let puts: Vec<Stored> = puts.map(|(name, v)| Stored::in_any(name, v)).collect();
-        g.fn_fields.by_any.extend(puts);
-    }
+    let puts = records::into_objects(cx, g, &g.fn_fields.viewed_records);
+    g.fn_fields.by_any.extend(puts);
     // What is stored in a member of an `any` may be stored in each field of that name.
     let keys: Vec<(FieldKey, usize)> = (g.fn_fields.nodes.iter())
         .map(|(k, &n)| (k.clone(), n))
@@ -406,13 +437,14 @@ pub(super) fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
     };
     let free = cx.try_fn(*d).is_some_and(|i| i.kind == FnKind::Free);
     free && !g.held.direct.contains_key(d)
+        && !g.fn_fields.outside.contains(d)
         && !g.held.referenced.contains(d)
         && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f))
             if f.self_ty.is_none() && f.params.iter().any(|p| p.local == *l))
 }
 
 /// What the program takes a dynamic value as is the object itself: notes the names of the fields of
-/// object types ([`FnFields::viewed`]), and whether one is a record.
+/// object types ([`FnFields::viewed`]), and the types of records' values.
 fn views(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<DefId>>) {
     let of_program = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.scopes[f.module].is_std);
     let converted = g.fn_fields.converted.iter().filter(|c| of_program(c.0));
@@ -437,8 +469,8 @@ fn views(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<DefId>>) {
         let node = g.dyn_fields.get(&FieldKey::Name(name.clone())).copied();
         g.fn_fields.viewed.insert(name, node);
     }
-    let record = |t: &TyId| crate::body::lazy_std::record_args(cx, *t).is_some();
-    g.fn_fields.records_viewed = seen.keys().any(record);
+    let values = |t: &TyId| crate::body::lazy_std::record_args(cx, *t).map(|(_, values)| values);
+    g.fn_fields.viewed_records = seen.keys().filter_map(values).collect();
 }
 
 /// An object made from a dynamic value (`x as Options`, with `x: any`) holds what that value did:
@@ -508,6 +540,7 @@ impl Outside<'_, '_> {
 
     /// `args` are passed to `callee` (none: not known).
     fn passed(&mut self, callee: Option<DefId>, args: &[Expr]) {
+        self.g.fn_fields.outside.extend(callee);
         let gives = |a: &&Expr| {
             let dynamic = types::is_dynamic(self.cx, a.ty);
             !known(a) && (dynamic || types::fn_like(self.cx, a.ty))
@@ -560,6 +593,7 @@ impl Visit for Outside<'_, '_> {
                 Callee::Intrinsic(_) => {}
                 _ => self.passed(None, args),
             },
+            E::FnRef(d, _) => _ = self.g.fn_fields.outside.insert(*d),
             _ => {}
         }
     }

@@ -6,7 +6,7 @@
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Lit, LocalId, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
 
 use super::super::call_sites::Indirect;
 use super::{Node, To, Walk, STORE, STORED};
@@ -133,48 +133,6 @@ impl Walk<'_, '_> {
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),
         }
-    }
-
-    /// Notes a function the program puts in a record (`r[k] = f`, `{ [k]: f }`), with its name where it is
-    /// known: a record may be a view of an object (`FnFields::in_records`).
-    fn put_in_record(&mut self, g: DefId, args: &[Expr]) {
-        let name = match &self.cx.defs[g.0 as usize] {
-            Some(Def::Fn(f)) if !self.std => crate::record_traps::record_method(&f.name),
-            _ => None,
-        };
-        let is_put = name.is_some_and(|n| {
-            let n = n.trim_start_matches("\u{FFFF}Symbol(");
-            n.starts_with("recordSet") || n.starts_with("recordExtend")
-        });
-        let (true, [_, rest @ .., v]) = (is_put, args) else {
-            return;
-        };
-        if !self.may_be_fn(v.ty) {
-            return;
-        }
-        let name = rest.first().and_then(|k| match &k.kind {
-            E::Lit(Lit::Str(s)) => Some(s.to_string()),
-            _ => None,
-        });
-        let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), v.ty);
-        self.value(v, To::Node(n, None));
-        self.g.fn_fields.in_records.push((name, n));
-    }
-
-    /// May what a record is given as `t`, a value or another record's values, be a function itself? Not an
-    /// object or a list with one in it, which is found by its own type.
-    fn may_be_fn(&self, t: TyId) -> bool {
-        let t = crate::body::lazy_std::record_args(self.cx, t).map_or(t, |(_, value)| value);
-        let itself = match self.cx.ty.kind(t) {
-            TyKind::Option(x, _) => *x,
-            _ => t,
-        };
-        let object = match self.cx.ty.kind(itself) {
-            TyKind::Adt(d, _) => self.cx.adt(*d).is_some(),
-            TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) => true,
-            _ => false,
-        };
-        !object && super::super::types::carries_fn(self.cx, t)
     }
 
     /// The arguments of a direct call of `callee` (a function, or a constructor whose first

@@ -56,6 +56,8 @@ fn a_store_std_makes_for_the_compiler_is_no_other_store() {
         ("a proxy", "const q = new Proxy({ z: 1 }, {}); q.z = 3; console.log(q.z);"),
         ("a proxy as an `any`", "const q: any = new Proxy({ z: 1 }, {}); q.z = 3; console.log(q.z);"),
         ("a record of objects with functions", "const a: any = { z: () => {} }; const r = a as Record<string, () => void>; r[\"z\"]!(); const all: Record<string, { undo: () => void }> = {}; Object.assign(all, { more: { undo: () => { n += 2; } } });"),
+        ("handlers beside a record that is a view", "const on: Record<string, () => void> = {}; const add = (k: string, f: () => void): void => { on[k] = f; }; add(\"work\", () => { n += 2; }); on[\"work\"]!(); const e: any = { z: 1 }; console.log(Object.keys(e as Record<string, unknown>).length);"),
+        ("a record made there beside a view of its type", "const all: Record<string, any> = {}; all[\"work\"] = () => { n += 2; }; const e: any = { z: 1 }; const r = e as Record<string, any>; console.log(r[\"z\"]);"),
         ("a view", "const a: any = { z: 1 }; const v = a as { z: number }; v.z = 3; console.log(v.z);"),
     ] {
         let dir = test_dir::TestDir::new();
@@ -80,7 +82,7 @@ fn both_refuse_with_the_same_words() {
 
 /// What puts `hit` into the field `list` of `held`, which is sent, by way of std's code: a proxy, `Reflect`,
 /// a descriptor however it is made, a record.
-const INTO_A_SENT_OBJECT: [(&str, &str); 15] = [
+const INTO_A_SENT_OBJECT: [(&str, &str); 18] = [
     ("a proxy", "const q: any = new Proxy(held, {}); q.list = hit;"),
     ("a typed proxy", "const q = new Proxy(held, {}); q.list = hit;"),
     ("a proxy, in a `try`", "const q: any = new Proxy(held, {}); try { q.list = hit; } catch (e) { console.log(e); }"),
@@ -93,6 +95,9 @@ const INTO_A_SENT_OBJECT: [(&str, &str); 15] = [
     ("a descriptor's `value` by a key", "const d: PropertyDescriptor = { writable: true, enumerable: true, configurable: true }; const a: any = d; const k: string = [\"value\"][0]; a[k] = hit; const q: any = held; Reflect.defineProperty(q, \"list\", d);"),
     ("a descriptor of another object", "const s: any = { x: hit }; const q: any = held; Reflect.defineProperty(q, \"list\", Reflect.getOwnPropertyDescriptor(s, \"x\")!);"),
     ("a record", "const q: any = new Proxy(held, {}); const r = q as Record<string, (() => void) | null>; r[\"list\"] = hit;"),
+    ("a descriptor changed through a record", "const d: PropertyDescriptor = { value: 1, writable: true, enumerable: true, configurable: true }; const a: any = d; const r = a as Record<string, any>; r[\"value\"] = hit; const q: any = held; Reflect.defineProperty(q, \"list\", d);"),
+    ("a descriptor changed through a view", "const d: PropertyDescriptor = { value: 1, writable: true, enumerable: true, configurable: true }; const a: any = d; const v = a as { value: () => void }; v.value = hit; const q: any = held; Reflect.defineProperty(q, \"list\", d);"),
+    ("a record seen as a wider one", "const q: any = held; const r = q as Record<string, () => void>; const w: Record<string, any> = r; w[\"list\"] = hit;"),
     ("a record, in a `try`", "const q: any = held; const r = q as Record<string, (() => void) | null>; try { r[\"list\"] = hit; } catch (e) { console.log(e); }"),
     ("another record", "const q: any = held; const r = q as Record<string, unknown>; Object.assign(r, { list: hit });"),
     ("a view", "const q: any = held; const v = q as { list: (() => void) | null }; v.list = hit;"),
