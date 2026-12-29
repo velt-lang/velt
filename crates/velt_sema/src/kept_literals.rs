@@ -89,6 +89,9 @@ pub(crate) struct Versions {
     pub last: Option<Version>,
     /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
     pub next: Option<Version>,
+    /// The numbers of the finished program at hand, and of the last reload's, until it is taken in.
+    pub numbers: crate::kept_numbers::KeptNumbers,
+    pub next_numbers: crate::kept_numbers::KeptNumbers,
     /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
     pub more_than_literals: Option<String>,
     /// Why the last reload's passes that keep answers went over the whole program
@@ -101,6 +104,8 @@ impl Default for Versions {
         Versions {
             last: Some(Version::default()),
             next: None,
+            numbers: Default::default(),
+            next_numbers: Default::default(),
             more_than_literals: None,
             over_all: None,
         }
@@ -113,6 +118,7 @@ impl crate::KeptCheck {
     pub fn taken(&self) {
         let mut versions = self.versions.borrow_mut();
         versions.last = versions.next.take();
+        versions.numbers = std::mem::take(&mut versions.next_numbers);
     }
 
     /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
@@ -428,6 +434,14 @@ pub enum Reloaded {
 }
 
 impl LiteralEdit {
+    /// In the numbers of the finished program, `defs` by the check's.
+    pub(crate) fn number(&mut self, defs: &[DefId]) {
+        let of = |d: DefId| defs.get(d.0 as usize).copied().unwrap_or(d);
+        self.fns.iter_mut().for_each(|d| *d = of(*d));
+        self.fns.sort_unstable();
+        self.at = (self.at.drain()).map(|(d, s)| (of(d), s)).collect();
+    }
+
     /// The name `name` of a local of a function that was at `was`, which has the place it is made for
     /// in it ([`hidden_place`]), as the new body has it. `None`: the edit moved that place, and it
     /// is not known where.

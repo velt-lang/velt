@@ -402,8 +402,14 @@ fn attempt(
         if !matches!(out, Ok(Some(_))) {
             unused = sess.dev_program.take().zip(sess.debug_kept.take());
         }
+        let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
-            whole = why;
+            whole = match aligned {
+                Some(Err(other)) => format!("{why} ({other})"),
+                _ => why,
+            };
+        } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
+            crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }
         match out {
             Ok(Some(p)) => {

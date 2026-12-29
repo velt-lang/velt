@@ -48,7 +48,11 @@ pub(super) fn moved(old: &hir::Program, new: &hir::Program) -> Vec<DefId> {
     (old.defs.iter().zip(&new.defs).enumerate())
         .filter(|(_, (was, now))| match was {
             hir::Def::Fn(was) => {
-                let same = matches!(now, hir::Def::Fn(f) if f.name == was.name);
+                // (One that is gone leaves its number empty: nothing calls it any more.)
+                let same = match now {
+                    hir::Def::Fn(f) => f.name == was.name,
+                    now => matches!(now, hir::Def::Absent),
+                };
                 !same && !was.name.contains("::{closure#")
             }
             _ => false,

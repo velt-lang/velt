@@ -308,8 +308,9 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all
 }
 
-/// The first type whose number stands for another type in `new` than in `old`, or that only one of
-/// them has, if there is one.
+/// The first type whose number stands for another type in `new` than in `old`, or that only `new` has, if there is
+/// one. (One that is gone is in `new` an empty place, which nothing there names, and what was lowered of it stays
+/// right for a version that has it again: `velt_sema::KeptCheck::align`.)
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     let (a, b) = (&old.types, &new.types);
     let kind = |p: &hir::Program, i: usize| {
@@ -331,8 +332,8 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     };
     let differs = |&i: &usize| {
         i >= a.len() || i >= b.len() || {
-            let i = hir::TyId(i as u32);
-            a.kind(i) != b.kind(i)
+            let t = hir::TyId(i as u32);
+            a.kind(t) != b.kind(t) && !a.is_empty_place(i) && !b.is_empty_place(i)
         }
     };
     let i = (0..a.len().max(b.len())).find(differs)?;

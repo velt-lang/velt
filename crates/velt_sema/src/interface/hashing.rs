@@ -38,7 +38,7 @@ impl<'p> Hashing<'p> {
     /// A definition's name: what stands for it in a hash.
     pub fn name(&self, d: DefId) -> &'p str {
         match self.p.defs.get(d.0 as usize) {
-            Some(Def::Fn(f)) => &f.name,
+            Some(Def::Fn(f)) => super::unnumbered(&f.name),
             Some(Def::ExternFn(f)) => &f.name,
             Some(Def::Adt(a)) => &a.name,
             Some(Def::Enum(e)) => &e.name,
