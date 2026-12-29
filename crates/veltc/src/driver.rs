@@ -76,6 +76,7 @@ use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
+pub use outside::check_generator_host;
 use pipeline::on_pipeline_thread;
 
 /// What [`check_with`] checks besides [`BuildOptions::input`].
@@ -238,6 +239,9 @@ pub struct Session {
     pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
+    /// After how many functions a kept lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
+    /// where a test asks for another number than `warm`'s.
+    pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
     /// What a call in an earlier version of this process may still pass.
@@ -496,6 +500,7 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
+        packs_after: None,
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -573,8 +578,7 @@ fn lower_checked(
     }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
-        program.files.clear();
-        program.funcs.iter_mut().for_each(|f| f.locs.clear());
+        program.clear_places();
     }
     sess.record("lower", t);
 
@@ -627,8 +631,7 @@ fn lower_checked(
     if opts.report_numbers {
         sess.reports.push(crate::numbers_report::render(&program));
         if !line_info {
-            program.files.clear();
-            program.funcs.iter_mut().for_each(|f| f.locs.clear());
+            program.clear_places();
         }
     }
     Ok(program)
@@ -676,24 +679,6 @@ pub fn compile_for_jit_noted(
         program
     });
     (program, seen)
-}
-
-/// In a source generator host ([`Session::generator_build`]): an error when the generators reach
-/// outside the program. A generator is a pure function of its request, which makes its output
-/// cacheable and running it at compile time safe (docs/internals/design/source-generators.md
-/// "Running generators").
-pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Result<(), BuildError> {
-    if !sess.generator_build {
-        return Ok(());
-    }
-    let reaches = outside::generator_reaches(program);
-    if reaches == "-" {
-        return Ok(());
-    }
-    Err(BuildError::Failed(format!(
-        "a source generator cannot reach {reaches}: it runs at compile time and gets everything \
-         from its request"
-    )))
 }
 
 #[cfg(test)]

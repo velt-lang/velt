@@ -72,6 +72,14 @@ pub fn serve_reloads(
                 );
                 ran = start(&carried);
             }
+            // Before the bodies are put away, which it reads.
+            let keep = |session: &mut DevSession, carried: &Carried| {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+                    session.keep_running(running);
+                }
+            };
+            keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
@@ -129,10 +137,7 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
+                keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting);
             }

@@ -263,6 +263,7 @@ fn lower_passes<'h>(
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         // Before anything asks what throws: instances that share a body have one answer.
         cx.shapes.wanted = shape::wanted(opts.shapes);
+        cx.packs_after = opts.packs_after.filter(|_| opts.asked.is_none());
         // Types are asked for from here on, which depend on what throws.
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
         let seed = opts.counted_seed.filter(|_| pass == 0);
