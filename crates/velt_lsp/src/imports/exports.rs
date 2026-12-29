@@ -131,9 +131,11 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         root: 0,
         diagnostics: vec![],
         loaded_cleanly: false,
+        loaded_whole: false,
         ide: None,
         lint: vec![],
         docs: Default::default(),
+        links: Default::default(),
     };
     // Without loaded imports, the module's items are its own (re-exports resolve nothing).
     let own = index::module_items(&analysis, 0, true)

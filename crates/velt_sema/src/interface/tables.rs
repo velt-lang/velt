@@ -228,7 +228,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         // Without the closures: each is compared as a function, and one more or fewer in an edited
         // body is that body's.
         let mut declared = h.names(fns.iter().copied());
-        declared.retain(|name| !name.contains("::{closure#"));
+        declared.retain(|name| super::outer(name) == *name);
         (
             h.ty(*ty),
             h.names(slots.iter().copied()),
