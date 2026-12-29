@@ -325,7 +325,7 @@ impl Ctx<'_> {
 
     /// Notes that a value of a type parameter is read as a `t`.
     pub(crate) fn note_read_base(&mut self, t: TyId) {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let t = self.present(t);
         let TyKind::Adt(class, args) = self.ty.kind(t).clone() else {
             return;
         };

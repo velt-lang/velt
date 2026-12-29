@@ -292,7 +292,7 @@ fn functions_of_the_same_name_are_all_compared() {
             .expect("f");
         let twin = p.defs[i].clone();
         if change_first {
-            let Def::Fn(f) = &mut p.defs[i] else {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
                 unreachable!()
             };
             f.is_async = true;
@@ -431,4 +431,56 @@ fn a_large_object_type_that_reaches_itself_gets_a_name() {
     assert_eq!(changes(&with("number"), &with("number")), vec![]);
     let found = changes(&with("number"), &with("string"));
     assert!(found.contains(&changed_fn("wrap")), "{found:?}");
+}
+
+/// What is left of a closure that is gone has a name with its number in it, which depends on all definitions made
+/// before it: it is compared by the function it was in and by what it is.
+#[test]
+fn a_leftover_of_a_closure_is_compared_without_its_number() {
+    let with = |left: &str, gives: &str| {
+        let src = format!("function f(n: i64): {gives} {{ throw new Error(`${{n}}`); }} function main() {{ f(1); }}");
+        let mut p = ok_src(&src);
+        let is_f = |d: &Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
+        let at = p.defs.iter().position(is_f);
+        let Some(Def::Fn(f)) = at.and_then(|i| p.defs.get_mut(i)) else {
+            panic!("no f");
+        };
+        f.name = left.to_string();
+        Summary::of(&p)
+    };
+    let was = with("g::{taken out#7}", "i64");
+    assert_eq!(was.changes(&with("g::{taken out#9}", "i64")), vec![]);
+    let changed = [changed_fn("g::{taken out}")];
+    assert_eq!(was.changes(&with("g::{taken out#7}", "string")), changed);
+    let other = was.changes(&with("h::{taken out#7}", "i64"));
+    assert_eq!(
+        other,
+        [changed_fn("g::{taken out}"), changed_fn("h::{taken out}")]
+    );
+    // One of a function that was edited is that function's.
+    assert!(changed[0].is_in(&["g"]) && !changed[0].is_in(&["h"]));
+}
+
+/// The mark of such a leftover in a module's path is part of its functions' names.
+#[test]
+fn a_module_named_like_a_leftover_has_its_functions() {
+    let with = |a: &str, b: &str| {
+        let src = format!("function aa(): {a} {{ throw new Error(\"\"); }} function bb(): {b} {{ throw new Error(\"\"); }} function main() {{ aa(); bb(); }}");
+        let mut p = ok_src(&src);
+        for i in 0..p.defs.len() {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
+                continue;
+            };
+            for name in ["aa", "bb"] {
+                if f.name == name || f.name.ends_with(&format!("::{name}")) {
+                    f.name = format!("part::{{taken out}}::{name}");
+                }
+            }
+        }
+        Summary::of(&p)
+    };
+    let changes = with("i64", "string").changes(&with("string", "i64"));
+    let both = ["aa", "bb"].map(|f| changed_fn(&format!("part::{{taken out}}::{f}")));
+    assert_eq!(changes, both);
+    assert!(!changes.iter().any(|c| c.is_in(&["part"])));
 }

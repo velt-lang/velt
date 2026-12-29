@@ -54,7 +54,7 @@ impl Ctx<'_> {
     /// The object type `t` is (or the core of an optional one), when an array has its fields:
     /// `length`, and beside it only optional ones.
     pub(super) fn list_view_type(&self, t: TyId) -> Option<TyId> {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         let TyKind::Adt(d, _) = self.ty.kind(core) else {
             return None;
         };

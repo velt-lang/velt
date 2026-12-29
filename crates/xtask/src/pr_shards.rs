@@ -189,7 +189,7 @@ mod tests {
             ("uses: actions/checkout@v4", 3),
             ("if: failure() && inputs.fail-fast", 3),
             ("uses: ./.github/actions/fail-fast", 3),
-            ("fail-fast: ${{ inputs.fail-fast }}", 1),
+            ("fail-fast: ${{ inputs.fail-fast }}", 2),
             (
                 "VELT_NEXTEST_PROFILE: ${{ inputs.fail-fast && 'queue' || 'ci' }}",
                 2,

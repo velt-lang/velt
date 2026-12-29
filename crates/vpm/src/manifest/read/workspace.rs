@@ -97,7 +97,7 @@ impl Reader<'_> {
 
     /// The workspace's `dependencies`: a package's, where `"workspace"` has nothing to refer to.
     fn workspace_dependencies(&mut self, value: &Value) -> BTreeMap<String, Dependency> {
-        let deps = self.dependencies(value);
+        let deps = self.dependencies(value, "dependencies");
         if let ValueKind::Object(fields) = &value.kind {
             for (key, v) in fields {
                 if deps.get(&key.name).is_some_and(Dependency::is_workspace) {

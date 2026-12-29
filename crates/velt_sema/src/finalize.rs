@@ -1,7 +1,9 @@
 //! Build the final `hir::Def`s for type definitions, constants and externs (function bodies are
 //! already built by the body pass), and assemble the `hir::Program`.
 
-use rustc_hash::FxHashMap;
+mod heads;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::collect::{self_type, DISPOSE};
 use crate::ctx::Ctx;
@@ -52,8 +54,8 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
 }
 
 /// Returns the deferred std definitions nothing reached (`hir::Program::unchecked`), whose stubs
-/// it builds first (`body::lazy_std`).
-pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
+/// it builds first (`body::lazy_std`), and the classes built by their head alone (`Defs::is_head`).
+pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
     debug_assert!(
         cx.literal_hosts.classes.is_empty(),
         "ICE: a class's object was left without its static members"
@@ -77,6 +79,12 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         crate::units::Stage::App => cx.unit_base as usize,
         _ => 0,
     };
+    let mut heads = vec![];
+    // (Of a check's program nothing is lowered: it has no class of theirs at all.)
+    let named = match cx.lazy.check_only {
+        true => FxHashSet::default(),
+        false => heads::named(cx, std_defs),
+    };
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
         // std's unit's definitions were finished by std's own check (`units::finish_std`
@@ -89,6 +97,11 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         }
         if cx.defs[i].is_some() {
             finish_fn(cx, i);
+            continue;
+        }
+        if let Some(a) = (i < std_defs).then(|| heads::of(cx, i, &named)).flatten() {
+            heads.push(d);
+            cx.defs[i] = Some(Def::Adt(a));
             continue;
         }
         let def = match &cx.info[i] {
@@ -108,7 +121,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         cx.defs[i] = def;
     }
     crate::collect::host_sig::same_imports(cx);
-    unchecked
+    (unchecked, heads)
 }
 
 /// Give function definition `i` (a body's) the error type its calls take: what the function
