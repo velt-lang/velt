@@ -242,8 +242,9 @@ not a reason for another round.
   (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
   (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
   test from it without building. The counts (`TEST_SHARDS` in
-  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are a job of their own
-  (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On Windows and macOS the unit tests are jobs of their own
+  (`unit tests <i>/<n>`: two on Windows, one on macOS; `UNIT_APART` there), because building them
+  doubles the build. Each builds them all and runs every n-th. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its
   tests the same way on Linux: one build, then the shards of `crates/xtask/src/pr_shards.rs`
