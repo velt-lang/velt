@@ -58,6 +58,9 @@ pub struct Watcher {
     aliases: HashMap<PathBuf, PathBuf>,
     /// The files the watched ones lead to as symbolic links.
     links: links::Links,
+    /// What `aliases` and `links` were made of: most builds read the files the last one did, and to
+    /// follow the path of each anew takes longer than a small reload.
+    resolved: Option<Resolved>,
     /// Directories whose files are written once, before a build reads them (the package cache:
     /// checksum-verified registry packages), with their canonical spellings. A file there that
     /// the snapshot doesn't cover is compared from the stamp it has when first watched, never
@@ -73,6 +76,12 @@ pub struct Watcher {
     dirty_since: Option<Instant>,
     /// Last time any file changed (for the settle delay).
     last_change: Option<Instant>,
+}
+
+/// The watched files whose paths were followed, and where their directories were ([`canonical`]).
+struct Resolved {
+    files: Vec<PathBuf>,
+    dirs: Vec<Option<PathBuf>>,
 }
 
 /// The operating system's change notifications for a set of directories.
@@ -150,6 +159,7 @@ impl Watcher {
             notifier,
             aliases: HashMap::new(),
             links: links::Links::default(),
+            resolved: None,
             written_once: Vec::new(),
             contents: HashMap::new(),
             settle: SETTLE,
@@ -267,15 +277,22 @@ impl Watcher {
             }
         }
         self.dirs.retain(|d, _| wanted.contains(d));
-        self.aliases = self
-            .files
-            .keys()
-            .chain(self.dirs.keys())
-            .filter_map(|p| Some((canonical(p)?, p.clone())))
-            .filter(|(canon, p)| canon != p)
-            .collect();
-        if let Some(notifier) = &mut self.notifier {
+        let dirs: Vec<Option<PathBuf>> = self.dirs.keys().map(|d| canonical(d)).collect();
+        let same = (self.resolved.as_ref())
+            .is_some_and(|r| r.dirs == dirs && r.files.iter().eq(self.files.keys()));
+        if !same {
+            self.aliases = self
+                .files
+                .keys()
+                .chain(self.dirs.keys())
+                .filter_map(|p| Some((canonical(p)?, p.clone())))
+                .filter(|(canon, p)| canon != p)
+                .collect();
             self.links = links::Links::of(self.files.keys());
+            let files = self.files.keys().cloned().collect();
+            self.resolved = Some(Resolved { files, dirs });
+        }
+        if let Some(notifier) = &mut self.notifier {
             let linked = self.links.dirs(&wanted);
             let all = wanted.into_iter().chain(linked).collect();
             if notifier.watch(&all).is_err() {
@@ -324,6 +341,10 @@ impl Watcher {
             return true;
         }
         self.files.insert(path.to_path_buf(), new);
+        // It may lead to another file now, or be a link where it was none.
+        if new.is_none() || links::is_link(path) || self.links.has(path) {
+            self.resolved = None;
+        }
         if self.as_read(path, new) {
             self.changed.remove(path);
             return false;
