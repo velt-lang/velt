@@ -319,8 +319,7 @@ impl<'p> Canon<'p> {
         }
         // The cycle collector's list of types, given to it by `main`, which has run: what the list
         // of a later version adds, the collector takes for something it can't look through.
-        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
-        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+        if self.mode == Mode::HotReload && data.is_glue_list() {
             return fingerprint("a list of glue");
         }
         let depth = path.len();

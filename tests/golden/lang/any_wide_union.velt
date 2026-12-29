@@ -1,0 +1,29 @@
+// A value given as one of many object types is made as the one it fits, or is that object where the
+// program could tell: each by a function of its own (more than eight).
+type Row = { name: string; n: number };
+type M0 = { kind: "m0"; v0: number; next: Row | null };
+type M1 = { kind: "m1"; v1: number; next: Row | null };
+type M2 = { kind: "m2"; v2: number; next: Row | null };
+type M3 = { kind: "m3"; v3: number; next: Row | null };
+type M4 = { kind: "m4"; v4: number; next: Row | null };
+type M5 = { kind: "m5"; v5: number; next: Row | null };
+type M6 = { kind: "m6"; v6: number; next: Row | null };
+type M7 = { kind: "m7"; v7: number; next: Row | null };
+type M8 = { kind: "m8"; v8: number; next: Row | null };
+type M9 = { kind: "m9"; v9: number; next: Row | null };
+type M10 = { kind: "m10"; v10: number; next: Row | null };
+type M11 = { kind: "m11"; v11: number; next: Row | null };
+type U = M0 | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 | M10 | M11;
+class Holder { u: U | null = null; }
+const h = new Holder();
+const w: any = h;
+const row: any = { name: "c", n: 2.5, more: 1 };
+for (const u of [{ kind: "m0", v0: 1, next: row }, { kind: "m11", v11: 2, next: null, more: 1 }, { kind: "m7", v7: "s", next: null }, { kind: "none" }, "text"] as any[]) {
+  try {
+    w.u = u;
+    const x = h.u;
+    console.log(x?.kind, x?.kind === "m0" ? x.v0 : x?.kind === "m11" ? x.v11 : "", x?.next?.n);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}

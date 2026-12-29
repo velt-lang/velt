@@ -124,6 +124,41 @@ fn deep(levels: u32) -> Expr {
     e
 }
 
+/// The head of a type's record is read apart ([`DefTable::adt_head`]): it says what the record says, of a
+/// table decoded on demand and of one that isn't, and nothing of an entry that is no type.
+#[test]
+fn a_type_s_head_says_what_its_record_says() {
+    let checks = |cx: &Ctx| -> usize {
+        let (bytes, files) = encoded(&cx.info);
+        let arena = Arena::default();
+        // SAFETY: every value decoded here is dropped in this function, before `arena`.
+        let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };
+        let lazy: DefTable<DefInfo> = Codec::dec(&mut r);
+        let mut types = 0;
+        for i in 0..cx.info.len() {
+            let want = match &cx.info[i] {
+                DefInfo::Adt(a) => Some((a.qual_name.clone(), a.kind, a.generics.len())),
+                _ => None,
+            };
+            types += usize::from(want.is_some());
+            for t in [&lazy, &cx.info] {
+                let head = t.adt_head(i).map(|h| (h.qual_name, h.kind, h.generics));
+                assert_eq!(head, want, "entry {i}");
+            }
+        }
+        types
+    };
+    let (inspect, found) = inspect_once(checks);
+    let hook = Hook {
+        inspect: Some(inspect),
+        program_facts: false,
+    };
+    let (program, diags) = check_by_units(super::hir_tests::SRC, hook);
+    assert!(program.is_some(), "the program checks: {diags:?}");
+    let types = found.lock().unwrap().take();
+    assert!(types.is_some_and(|n| n > 100), "std's types: {types:?}");
+}
+
 /// A unit opened with sema's decode stack decodes an entry deeper than an ordinary stack holds
 /// when the check reads it later, outside the scope that opened it.
 #[test]

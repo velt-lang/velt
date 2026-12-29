@@ -154,8 +154,8 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key, or writes one
-    /// the object lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
+    /// none at a type with functions in it, and none where the program deletes a key that the object always
+    /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
     /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
         &mut self,
@@ -171,7 +171,8 @@ impl Ctx<'_> {
         let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
-        let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
+        let unknown_keys = views.unknown_keys;
+        let deletes = views.deletes;
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
@@ -185,6 +186,7 @@ impl Ctx<'_> {
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
         // (Not of a record type of std's.)
+        let mut lacking = rustc_hash::FxHashSet::default();
         let of: Vec<Option<(TyId, bool, bool)>> = (sources.iter())
             .map(|&s| {
                 if self.declared_by_std(s) {
@@ -192,9 +194,12 @@ impl Ctx<'_> {
                 }
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
-                let keeps =
+                let has =
                     self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
-                Some((s, tells, keeps))
+                if !has {
+                    lacking.insert(s);
+                }
+                Some((s, tells, has || self.keeps_added(s)))
             })
             .collect();
         let mut out = vec![];
@@ -204,16 +209,20 @@ impl Ctx<'_> {
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
-                continue;
-            }
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
             let taken = |of: &Option<(TyId, bool, bool)>| {
                 let (s, tells, keeps) = (*of)?;
                 (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
             };
-            let pairs = may(self, t).into_iter().filter_map(|i| taken(&of[i]));
-            out.extend(pairs);
+            let first = out.len();
+            out.extend(may(self, t).into_iter().filter_map(|i| taken(&of[i])));
+            // (`view_refusal/walked.rs`.)
+            let any = deletes || dynamic.iter().any(|n| n.is_empty());
+            for &(s, t) in out[first..].iter().filter(|_| held) {
+                if any || lacking.contains(&s) {
+                    self.object_impls.views.newly.push((Some(s), t));
+                }
+            }
             // (Also where none of them may be a view: the place is one of a conversion all the same.)
             if of.iter().any(|of| taken(of).is_some()) {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
@@ -300,7 +309,7 @@ impl Ctx<'_> {
 
     /// `t` out of its option.
     fn core_of(&self, t: TyId) -> TyId {
-        self.ty.opt_payload(t).unwrap_or(t)
+        self.present(t)
     }
 
     /// The types an identity test of a `t` compares: `t` out of its option, or its union's

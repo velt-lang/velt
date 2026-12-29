@@ -37,6 +37,7 @@ impl Assumed {
             literal_views,
             no_fills,
             deleted,
+            widened,
             record_refusals,
             // Which std the program has, asked of the program that is built.
             constructs: _,
@@ -72,6 +73,10 @@ impl Assumed {
             (*literal_views, "has a literal with accessors as data"),
             (*no_fills, "would lose a write to a copy"),
             (!deleted.is_empty(), "deletes a property"),
+            (
+                !widened.is_empty(),
+                "gives a property room for another value",
+            ),
             (*record_refusals, "has records that refuse a write"),
         ];
         all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
