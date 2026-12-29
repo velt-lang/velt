@@ -145,10 +145,13 @@ pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
     if cx.has_fixed_modes(rd) || cx.kept_fns.forced.contains(&(rd, rl)) {
         return true;
     }
-    let params = match (rd == d, &cx.defs[rd.0 as usize]) {
-        (true, _) => &f.params,
-        (false, Some(Def::Fn(p))) => &p.params,
-        _ => return false,
+    // (`f` itself is out of the table while its body is read, `DefTable::lend`.)
+    let params = match rd == d {
+        true => &f.params,
+        false => match &cx.defs[rd.0 as usize] {
+            Some(Def::Fn(p)) => &p.params,
+            _ => return false,
+        },
     };
     params
         .iter()

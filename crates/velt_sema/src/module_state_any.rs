@@ -127,7 +127,24 @@ struct Given {
     unknown: bool,
 }
 
+impl AnyUses {
+    /// Calls `f` with each type an `any` is converted to: what the body's uses say of the program.
+    pub(super) fn each_view(&self, f: &mut dyn FnMut(TyId)) {
+        self.views.iter().for_each(|v| f(v.0));
+    }
+}
+
 impl GivenFns {
+    /// Calls `f` with each field and a function stored in one of its name; `None`: one not known.
+    pub(super) fn each(&self, f: &mut dyn FnMut(&str, Option<DefId>)) {
+        for (field, given) in &self.by_field {
+            given.fns.iter().for_each(|d| f(field, Some(*d)));
+            if given.unknown {
+                f(field, None);
+            }
+        }
+    }
+
     /// Notes the functions `e` stores in fields.
     pub(super) fn note_in(&mut self, cx: &Ctx, e: &Expr) {
         match &e.kind {
@@ -281,6 +298,7 @@ fn views(cx: &mut Ctx, uses: &[(DefId, AnyUses)]) -> FxHashMap<TyId, (usize, Spa
             }
         }
     }
+    cx.rules.note_generic_conversions(!generic.is_empty());
     // A walk over the program: once, and only where there is one.
     let made = crate::any_iface_sites::instantiated_types(cx, generic);
     todo.extend(made.into_iter().map(|(i, t)| (t, at[i])));

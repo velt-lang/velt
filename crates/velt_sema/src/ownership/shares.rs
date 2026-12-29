@@ -13,7 +13,6 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, PassMode};
-use crate::visit;
 use crate::visit_ref;
 
 use super::soft::is_moved_place;
@@ -22,7 +21,7 @@ use super::soft::is_moved_place;
 pub(crate) fn soften_moves(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     for d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
         let Kept {
@@ -42,7 +41,7 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
                 .is_some_and(|l| kinds.get(l.0 as usize) == Some(&crate::body::LocalKind::Using))
         };
         let mut spans = vec![];
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
             _ if disposed.contains(&e.span) => {}
             _ if is_moved_place(e) && using(e) && !parts.contains(&e.span) => {}
             _ if spawned.contains(&e.span) => {}
@@ -50,7 +49,7 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
             E::Closure(c) if !shared_captures(cx, *c).is_empty() => spans.push(e.span),
             _ => {}
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
         cx.fn_info_mut(d).soft_moves.extend(spans);
     }
 }
