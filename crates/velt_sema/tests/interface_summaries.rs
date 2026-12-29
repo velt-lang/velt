@@ -292,7 +292,7 @@ fn functions_of_the_same_name_are_all_compared() {
             .expect("f");
         let twin = p.defs[i].clone();
         if change_first {
-            let Def::Fn(f) = &mut p.defs[i] else {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
                 unreachable!()
             };
             f.is_async = true;
@@ -440,9 +440,9 @@ fn a_leftover_of_a_closure_is_compared_without_its_number() {
     let with = |left: &str, gives: &str| {
         let src = format!("function f(n: i64): {gives} {{ throw new Error(`${{n}}`); }} function main() {{ f(1); }}");
         let mut p = ok_src(&src);
-        let is_f =
-            |d: &&mut Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
-        let Some(Def::Fn(f)) = p.defs.iter_mut().find(is_f) else {
+        let is_f = |d: &Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
+        let at = p.defs.iter().position(is_f);
+        let Some(Def::Fn(f)) = at.and_then(|i| p.defs.get_mut(i)) else {
             panic!("no f");
         };
         f.name = left.to_string();
@@ -467,8 +467,10 @@ fn a_module_named_like_a_leftover_has_its_functions() {
     let with = |a: &str, b: &str| {
         let src = format!("function aa(): {a} {{ throw new Error(\"\"); }} function bb(): {b} {{ throw new Error(\"\"); }} function main() {{ aa(); bb(); }}");
         let mut p = ok_src(&src);
-        for d in &mut p.defs {
-            let Def::Fn(f) = d else { continue };
+        for i in 0..p.defs.len() {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
+                continue;
+            };
             for name in ["aa", "bb"] {
                 if f.name == name || f.name.ends_with(&format!("::{name}")) {
                     f.name = format!("part::{{taken out}}::{name}");

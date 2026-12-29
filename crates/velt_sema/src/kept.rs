@@ -37,6 +37,7 @@ use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version};
+use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_edited, others_stay, same_at, same_nested_items, same_signature, same_source,
@@ -144,20 +145,31 @@ pub(crate) fn offer(
             None => return,
         },
     };
-    let ctx = cx;
-    let before = STASH
-        .with(|s| s.borrow_mut().take())
-        .map(|Detached(mut b)| {
+    let ends = Ends {
+        diags: std::mem::take(&mut cx.diags),
+        rounds_warned: cx.for_reload.rounds_warned,
+        modules: cx.modules.clone(),
+        definitions: cx.defs.len(),
+    };
+    let stashed = STASH.with(|s| s.borrow_mut().take());
+    let before_passes = stashed.is_some();
+    let ctx = match stashed {
+        Some(Detached(mut b)) => {
+            // What the passes made of the context is a third of a kept check, and nobody's to read.
+            drop(cx);
             b.loads = None;
             b.gen.generate = None;
             b.note_late_classes(&assumed);
             crate::kept_copies::share(&mut b);
-            ManuallyDrop::new(Box::new(b))
-        });
+            b
+        }
+        None => cx,
+    };
     let pending = PendingKept {
         owned: Owned {
             ctx: ManuallyDrop::new(Box::new(ctx)),
-            before,
+            before_passes,
+            ends,
             stage,
             made,
             input: None,
@@ -171,33 +183,6 @@ pub(crate) fn offer(
         loads,
     };
     OFFER.with(|o| *o.borrow_mut() = Some(pending));
-}
-
-/// A kept check's clone and what it borrows, dropped in that order.
-struct Owned {
-    ctx: ManuallyDrop<Box<Ctx<'static>>>,
-    /// The context after its bodies were checked, before the passes that follow (`stash`).
-    before: Option<ManuallyDrop<Box<Ctx<'static>>>>,
-    /// Held for the modules the context borrows from it.
-    stage: Option<Box<dyn Any>>,
-    /// The modules a generator made during the check.
-    made: Slots,
-    input: Option<Vec<SourceModule>>,
-    sources: Option<Vec<SourceModule>>,
-    loads: Option<StdLoads>,
-    /// What the last round began with: a reload's check asks what is new to it.
-    assumed: Assumed,
-}
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: dropped once, here, before the fields they borrow (dropped after this).
-        unsafe { ManuallyDrop::drop(&mut self.ctx) }
-        if let Some(b) = &mut self.before {
-            // SAFETY: as above.
-            unsafe { ManuallyDrop::drop(b) }
-        }
-    }
 }
 
 /// A kept check that still borrows the driver's modules and std loads: [`PendingKept::adopt`]
@@ -250,7 +235,13 @@ impl PendingKept {
         // module): a reload starts from these modules (`KeptCheck::reload_reparsed`).
         self.owned.input = Some(input);
         self.owned.sources = Some(sources);
-        self.owned.loads = loads;
+        self.owned.loads = loads.map(Box::new);
+        if let (true, Some(loads)) = (self.owned.before_passes, &self.owned.loads) {
+            // SAFETY: at a stable address, and dropped after the context (`Owned::drop`) and its
+            // copies, which read nothing through it once their reload is over.
+            let served = Some(unsafe { &*std::ptr::from_ref(loads.as_ref()) });
+            self.owned.ctx.for_reload.served = served;
+        }
         Ok(KeptCheck {
             copies: Copies::default(),
             owned: self.owned,
@@ -277,7 +268,7 @@ pub struct Refused {
 /// finishing steps, with everything it borrows (module docs).
 pub struct KeptCheck {
     copies: Copies,
-    owned: Owned,
+    pub(crate) owned: Owned,
     /// What the last version was made from, for a save that changes literals alone.
     pub(crate) versions: RefCell<Versions>,
     /// What it asks of the kept check, found once.
@@ -324,7 +315,7 @@ impl KeptCheck {
     /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
     /// comes meanwhile and sets `waiting`.
     pub fn prepare(&self, waiting: &crate::Waiting) {
-        if let Some(before) = &self.owned.before {
+        if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
             self.copies.find_rules(before, waiting);
             self.gpu.get_or_init(|| GpuCode::of(before));
@@ -362,9 +353,8 @@ impl KeptCheck {
         );
         let inside =
             |at: usize| (owned.iter()).any(|&(start, n)| at >= start && at < start + n * size);
-        let modules = &self.cx().modules;
-        modules
-            .iter()
+        (self.modules().iter())
+            .chain(&self.cx().modules)
             .all(|m| inside(*m as *const SourceModule as usize))
     }
 
@@ -389,7 +379,7 @@ impl KeptCheck {
                 (self.0, self.1)
             }
         }
-        let Some(before) = self.owned.before.as_deref() else {
+        let Some(before) = self.owned.before() else {
             return Err("no context kept from before the passes".into());
         };
         let shared = Shared(before, &self.owned.assumed);
@@ -496,13 +486,13 @@ impl KeptCheck {
                 self
             }
         }
-        let Some(before) = self.owned.before.as_deref() else {
+        let Some(before) = self.owned.before() else {
             return Err("no context kept from before the passes".into());
         };
-        if self.owned.ctx.for_reload.rounds_warned {
+        if self.owned.ends.rounds_warned {
             return Err("a warning of the whole check".into());
         }
-        let kept_said = &self.owned.ctx.diags;
+        let kept_said = &self.owned.ends.diags;
         let shared = Shared(
             before,
             modules,

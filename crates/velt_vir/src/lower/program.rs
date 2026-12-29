@@ -33,11 +33,13 @@ impl<'h> Cx<'h> {
             standing: Default::default(),
             counted_missed: Default::default(),
             answered_shapes: Default::default(),
+            name_numbers: Default::default(),
             instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
             fn_views: None,
+            walked: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
             lazy_tuples: std::cell::OnceCell::new(),
@@ -258,13 +260,13 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// [`Self::finish`], keeping the context (kept.rs): the program is a copy.
-    pub(super) fn finish_copy(&mut self) -> vir::Program {
+    /// [`Self::finish`], keeping the context. A reload gives the program the bodies.
+    pub(super) fn finish_kept(&mut self, hand_over: bool) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
         self.check_forms();
-        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
+        let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),

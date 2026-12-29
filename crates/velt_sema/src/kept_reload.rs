@@ -104,6 +104,12 @@ pub(crate) struct ForReload {
     pub answers: std::sync::Arc<Vec<Option<OfModule>>>,
     /// The functions whose errors another body's check asked for (`Ctx::note_errors_asked`).
     pub errors_asked: rustc_hash::FxHashSet<DefId>,
+    /// The std modules the driver served for the check, which the kept check owns: a pass after the
+    /// bodies that asks for one gets it, as it did in the check.
+    pub served: Option<&'static crate::StdLoads>,
+    /// The bodies are checked again: what a pass asks for is given from `served`. (A body that asks
+    /// for a module it didn't need before is refused, `body::lazy_std::reach_again`.)
+    pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
@@ -617,10 +623,16 @@ pub(crate) fn reanalyze(
             return Err("other generated code".into());
         }
     }
+    cx.for_reload.past_bodies = true;
     if crate::analysis::before_generated_differs(&mut cx) {
         return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
+    // Such a pass went on without it: a conversion a cold check writes with a function of the module
+    // is a panic here.
+    if cx.std_missed {
+        return Err("a pass after the bodies needs a std module the kept check didn't have".into());
+    }
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);

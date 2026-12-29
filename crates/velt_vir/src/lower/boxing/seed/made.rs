@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
+use super::begins::Begins;
 use super::names::Names;
 use super::{CountedSeed, Made};
 use crate::lower::{record, Cx};
@@ -26,7 +27,7 @@ impl Cx<'_> {
     ) -> FxHashMap<String, Vec<TyId>> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.iter().flat_map(|(.., parts)| parts);
-        let tables = seed.iface_tables.iter().map(|(.., t)| t);
+        let tables = seed.iface_tables.iter().map(|t| &t.ty);
         let wanted: FxHashSet<&String> = (seed
             .types
             .iter()
@@ -38,10 +39,17 @@ impl Cx<'_> {
             .chain(tables))
         .collect();
         let mentioned = self.mentioned(wanted.iter().copied());
+        let begins = Begins::new(wanted.iter().copied());
+        let mut begin = String::new();
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
-            .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
             .filter(|&t| self.may_be_named(&mentioned, t))
+            .filter(|&t| {
+                let can = self.begins_a_name(&begins, t, &mut begin);
+                debug_assert!(can || !wanted.contains(&self.seed_type_name(t, names)));
+                can
+            })
+            .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
             .map(|t| (self.seed_type_name(t, names), t))
             .filter(|(name, _)| wanted.contains(&name))
             .collect();
@@ -220,5 +228,44 @@ impl Cx<'_> {
         (out.into_values())
             .filter(|(name, ..)| seen.insert(name.clone()))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Counted;
+    use super::*;
+    use crate::lower::whole::Whole;
+
+    /// The names of a seed find the types that have them, whole: not another whose name begins
+    /// alike, and nothing for a type the program no longer has.
+    #[test]
+    fn a_seed_finds_the_types_of_its_names_alone() {
+        let hir = crate::tests::std_src::check_src(
+            "class Point { x: number = 1 }\n\
+             class Points { all: Point[] = [] }\n\
+             type At = { p: Point; n: number };\n\
+             type AtAll = { p: Points; n: number };\n\
+             function f(a: Point[], b: Points[], c: Point | null, d: At, e: AtAll, g: Map<string, Point>,\n\
+               h: Map<string, Points>, i: (p: Point) => void, j: (p: Points) => void): void {}\n\
+             function main() {}\n",
+        );
+        let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+        let names = Names::default();
+        let all: Vec<String> = (0..hir.types.len() as u32)
+            .map(|i| cx.seed_type_name(TyId(i), &names))
+            .filter(|n| n.contains("Point") && !n.contains("Points"))
+            .collect();
+        assert!(all.len() >= 6, "{all:?}");
+        for name in &all {
+            let gone = name.replace("Point", "Poin");
+            let seed = CountedSeed(std::sync::Arc::new(Counted {
+                types: vec![[name.clone(), gone].into()],
+                ..Counted::default()
+            }));
+            let found = cx.seed_types(&seed, &FxHashMap::default(), &names);
+            let found: Vec<&String> = found.keys().collect();
+            assert_eq!(found, [name]);
+        }
     }
 }

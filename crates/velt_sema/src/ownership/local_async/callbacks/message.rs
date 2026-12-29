@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ownership::fn_values::made_of;
+use crate::ownership::local_async::Home;
 
 /// Where a handler calls a function value that may be closure `c` (of type `ty`), as written
 /// (`i.onChange`), with the call's span: in a request's closure first, else in another closure
@@ -259,6 +260,99 @@ fn fix(kind: Kind, t: &str, init: Option<&str>) -> String {
     }
 }
 
+/// A store in a field of an `any`: where, the field's name, and may it be one of any object?
+pub(super) type InAny = (Span, Option<String>, bool);
+
+/// Where the program stores closure `c` in a field of an `any`, if it does: the store in what
+/// crosses, as `flags` tell, or else the one that may be in any object, or else the only one there is.
+/// `None` where several are.
+pub(super) fn stored_in_any(g: &Graph, flags: &[u8], c: DefId) -> Option<InAny> {
+    let lit = *g.ids.get(&Node::Lit(c))?;
+    let holds = |n: usize| {
+        let (mut seen, mut work) = (FxHashSet::default(), vec![n]);
+        while let Some(n) = work.pop() {
+            if n == lit {
+                return true;
+            }
+            if seen.insert(n) {
+                work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+            }
+        }
+        false
+    };
+    let stores = |which: Stores| {
+        let found = (g.any_stores.iter().enumerate()).filter_map(|(k, s)| {
+            let any = g.fn_fields.in_any_object(k);
+            let fits = match which {
+                Stores::Crossing => flags[s.value] & CROSSES != 0,
+                Stores::InAny => any,
+                Stores::All => true,
+            };
+            let Node::UntypedCallee(call) = g.nodes[s.object] else {
+                return None;
+            };
+            let call = &g.untyped_calls[call as usize];
+            (fits && call.home == Home::Program && holds(s.value))
+                .then(|| (call.span, s.key.clone(), any))
+        });
+        found.collect::<Vec<InAny>>()
+    };
+    let ways = [Stores::Crossing, Stores::InAny, Stores::All];
+    let mut found = (ways.into_iter().map(stores)).find(|found| !found.is_empty())?;
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Which of the stores of a closure [`stored_in_any`] asks for.
+#[derive(Clone, Copy)]
+enum Stores {
+    /// Those whose value crosses.
+    Crossing,
+    /// Those that may be in any object.
+    InAny,
+    /// Every one: the closure crosses by its type, as the field it is in may hold what isn't known.
+    All,
+}
+
+/// The field of a function type of a class that a value of type `t` holds (`Parcel.work` of a `Parcel[]`),
+/// if there is one alone.
+fn sent_field(cx: &Ctx, t: TyId) -> Option<String> {
+    let mut found = vec![];
+    cx.ty.visit(t, &mut |k| {
+        let TyKind::Adt(d, _) = k else {
+            return;
+        };
+        if let Some(a) = cx.adt(*d).filter(|a| !cx.scopes[a.module].is_std) {
+            let fields = a.fields.iter().filter(|f| types::fn_like(cx, f.ty));
+            found.extend(fields.map(|f| format!("`{}.{}`", a.name, f.name)));
+        }
+    });
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+/// Says of an error for a closure stored in a field of an `any` where that is, and the way out where it
+/// is taken for a store in any object.
+///
+/// `sent`: the field it may be, where the name isn't known.
+fn with_any_store(d: Diagnostic, (at, name, any): InAny, sent: Option<String>) -> Diagnostic {
+    let d = match &name {
+        Some(name) => d.with_label(at, format!("it is stored in `{name}` of an `any` here")),
+        None => {
+            let which = sent.unwrap_or_else(|| "one of what is sent".into());
+            d.with_label(
+                at,
+                format!("it is stored in a field of an `any` here, by a name that isn't known: it may be {which}"),
+            )
+        }
+    };
+    if !any {
+        return d;
+    }
+    let field = name.as_deref().unwrap_or("field");
+    d.with_note(format!(
+        "what the `any` is isn't known here, so it may be the object that is sent; if it is another, store the function through that object's own type (`k.{field} = …`, with `k` of its class)"
+    ))
+}
+
 pub(super) fn report(
     cx: &mut Ctx,
     name: &str,
@@ -266,7 +360,7 @@ pub(super) fn report(
     at: Span,
     call: Option<(String, Span)>,
     init: Option<String>,
-    why: Why,
+    (why, in_any): (Why, Option<InAny>),
 ) {
     let installed = why.boundary == Boundary::Install;
     let mut d = match &call {
@@ -288,6 +382,10 @@ pub(super) fn report(
         ),
     };
     d = super::super::with_why(cx, d, &why);
+    if let Some(store) = in_any {
+        let sent = why.via.and_then(|t| sent_field(cx, t));
+        d = with_any_store(d, store, sent);
+    }
     // `shared` alone holds a 64-bit integer (`add`, `get`, `set`); any other value goes in a
     // `Mutex`, and one that is not copied (a string, an object) in an object there, since a
     // `with` callback can replace the fields of what it gets but not the value itself.

@@ -59,7 +59,7 @@ impl Drop for KeptLowering {
 }
 
 // SAFETY: the context and the program it borrows move together, and nothing outside them
-// holds what they share (the `Rc`s of the context are its own; the programs `finish_copy`
+// holds what they share (the `Rc`s of the context are its own; the programs `finish_kept`
 // makes share nothing with it): a kept lowering is used on one thread at a time.
 unsafe impl Send for KeptLowering {}
 
@@ -120,22 +120,18 @@ impl KeptLowering {
         // first; the box keeps the program's address.
         let hir: &'static hir::Program = unsafe { &*(program.as_ref() as *const hir::Program) };
         let lower = |opts: &LowerOptions| super::lower_program_kept(hir, opts, true, true);
-        let (mut p, diags, seeds, cx) = crate::from_start(opts, lower, |done| done.1.is_empty());
+        let (p, diags, seeds, cx) = crate::from_start(opts, lower, |done| done.1.is_empty());
         if !diags.is_empty() {
             return Err(diags);
         }
-        // The kept context hands its bodies to the program (`Cx::take_bodies`).
+        // The final pass has already handed the bodies to the program.
         let mut cx = cx.map(Box::new);
         let mut places = Places::default();
         if let Some(cx) = cx.as_mut() {
             // What an edit is compared with ([`Cx::relower`]).
             cx.check_can_throw();
-            let n = cx.funcs.len();
-            for (i, f) in cx.take_bodies(0..n) {
-                places.insert(i, &f);
-                p.funcs[i as usize].locals = f.locals;
-                p.funcs[i as usize].blocks = f.blocks;
-                p.funcs[i as usize].locs = f.locs;
+            for (i, f) in p.funcs.iter().enumerate() {
+                places.insert(i as u32, f);
             }
         }
         let seed = seeds.version.unwrap_or_default();
@@ -266,6 +262,7 @@ impl KeptLowering {
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();
+        cx.name_numbers = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
@@ -663,29 +660,48 @@ impl Cx<'_> {
         }
     }
 
-    /// The bodies of the functions `which`, each leaving behind a copy without statements,
-    /// locals and locations: what lowering reads of a function it built (its signature,
-    /// attributes and calls) stays.
-    fn take_bodies(&mut self, which: impl Iterator<Item = usize>) -> Vec<(u32, vir::Function)> {
-        let mut out = vec![];
-        for i in which {
-            let Some(full) = self.funcs.get_mut(i).and_then(Option::as_mut) else {
-                continue;
-            };
-            let locals = std::mem::take(&mut full.locals);
-            let locs = std::mem::take(&mut full.locs);
-            let stmts: Vec<Vec<vir::Stmt>> = (full.blocks.iter_mut())
-                .map(|b| std::mem::take(&mut b.stmts))
-                .collect();
-            let mut body = full.clone();
-            body.locals = locals;
-            body.locs = locs;
-            for (b, s) in body.blocks.iter_mut().zip(stmts) {
-                b.stmts = s;
-            }
-            out.push((i as u32, body));
+    /// A reload needs only the signatures, attributes and calls of the functions
+    /// already lowered. Other users of the final context keep the bodies too.
+    pub(super) fn kept_functions(&mut self, hand_over: bool) -> Vec<vir::Function> {
+        if hand_over {
+            self.funcs
+                .iter_mut()
+                .flatten()
+                .map(Self::take_body)
+                .collect()
+        } else {
+            self.funcs.iter().flatten().cloned().collect()
         }
-        out
+    }
+
+    /// Move the body to the optimizer. Keep the block ends for the calls
+    /// lowering follows, without copying a single statement.
+    fn take_body(f: &mut vir::Function) -> vir::Function {
+        let locals = std::mem::take(&mut f.locals);
+        let locs = std::mem::take(&mut f.locs);
+        let blocks = std::mem::take(&mut f.blocks);
+        let mut body = f.clone();
+        f.blocks = blocks
+            .iter()
+            .map(|b| vir::BasicBlock {
+                stmts: Vec::new(),
+                term: b.term.clone(),
+            })
+            .collect();
+        body.locals = locals;
+        body.locs = locs;
+        body.blocks = blocks;
+        body
+    }
+
+    /// Hand over only the bodies built by a splice.
+    fn take_bodies(&mut self, which: impl Iterator<Item = usize>) -> Vec<(u32, vir::Function)> {
+        which
+            .filter_map(|i| {
+                let f = self.funcs.get_mut(i)?.as_mut()?;
+                Some((i as u32, Self::take_body(f)))
+            })
+            .collect()
     }
 
     /// Build what is queued, the function releasing the static atomics last. (Module state's

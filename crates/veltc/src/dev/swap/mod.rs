@@ -295,7 +295,9 @@ fn reload(
 ) -> Reloaded {
     let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
     if flags.verbose && !changed.is_empty() {
-        let names: Vec<_> = changed.iter().map(|p| p.display().to_string()).collect();
+        let names: Vec<_> = (changed.iter())
+            .map(|p| velt_common::shown::shown(p).to_string())
+            .collect();
         crate::style::line(format_args!("velt dev: changed: {}", names.join(", ")));
     }
     for again in 0.. {
@@ -404,10 +406,7 @@ fn attempt(
         }
         let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
-            whole = match aligned {
-                Some(Err(other)) => format!("{why} ({other})"),
-                _ => why,
-            };
+            whole = why;
         } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
             crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }

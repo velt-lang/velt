@@ -497,6 +497,10 @@ impl FnCx<'_, '_> {
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
+            // One written as a number names a new key of an object too (`o[7] = v`).
+            if let Some(name) = whole_number(&k) {
+                self.note_dynamic_write(&name, index.span);
+            }
             if !self.cx.scopes[self.module].is_std {
                 let kind = self.cx.ty.kind(kt);
                 let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
@@ -585,6 +589,17 @@ impl FnCx<'_, '_> {
             )
             .with_note("assign it instead (`x.f = v`), or convert the value to its type first (`const o = x as T;`)"),
         );
+    }
+}
+
+/// The key that the number literal `k` names, a whole one.
+fn whole_number(k: &hir::Expr) -> Option<String> {
+    match k.kind {
+        H::Lit(Lit::Int(n)) => Some(n.to_string()),
+        H::Lit(Lit::Float(x)) if x >= 0.0 && x.fract() == 0.0 && x < 9_007_199_254_740_992.0 => {
+            Some((x as u64).to_string())
+        }
+        _ => None,
     }
 }
 

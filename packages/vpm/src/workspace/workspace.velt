@@ -130,6 +130,11 @@ export class Workspace {
         manifest.dependencies.set(name, this.#required(name));
       }
     }
+    for (const [name, dep] of member.manifest.devDependencies) {
+      if (isWorkspace(dep)) {
+        manifest.devDependencies.set(name, this.#required(name));
+      }
+    }
     return manifest;
   }
 
