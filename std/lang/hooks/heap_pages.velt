@@ -75,6 +75,15 @@ export function runOf(p: u64): u64 {
   return (page - back) << PAGE_BITS;
 }
 
+/** The pages of the free run at `run`; under `LOCK`. */
+@inline("always")
+function pagesOf(run: u64): u64 {
+  if (MARKS) {
+    marks.headed(run);
+  }
+  return ld(run + 4);
+}
+
 /**
  * A run of `n` pages, its map written; 0 when the memory can't grow. From the free runs, the
  * first that fits, else from the engine.
@@ -89,12 +98,16 @@ export function pagesTake(n: u64): u64 {
       unlock();
       return 0;
     }
+    if (MARKS && !marks.begin()) {
+      unlock();
+      return 0;
+    }
     map = (at as u64) << PAGE_BITS;
     MAP.store(map, "release");
   }
   let before: u64 = 0;
   let run = FREE_RUNS.load("relaxed");
-  while (run !== 0 && ld(run + 4) < n) {
+  while (run !== 0 && pagesOf(run) < n) {
     before = run;
     run = ld(run);
   }
@@ -109,7 +122,7 @@ export function pagesTake(n: u64): u64 {
     release(run, ld(run + 4));
     before = 0;
     run = FREE_RUNS.load("relaxed");
-    while (ld(run + 4) < n) {
+    while (pagesOf(run) < n) {
       before = run;
       run = ld(run);
     }
@@ -120,12 +133,18 @@ export function pagesTake(n: u64): u64 {
     const rest = run + (n << PAGE_BITS);
     st(rest, next);
     st(rest + 4, has - n);
+    if (MARKS) {
+      marks.sealed(rest);
+    }
     next = rest;
   }
   if (before === 0) {
     FREE_RUNS.store(next, "relaxed");
   } else {
     st(before, next);
+    if (MARKS) {
+      marks.sealed(before);
+    }
   }
   unlock();
   if (MARKS) {
@@ -178,32 +197,42 @@ function release(run: u64, n: u64): void {
   let before: u64 = 0;
   let after = FREE_RUNS.load("relaxed");
   while (after !== 0 && after < run) {
+    if (MARKS) {
+      marks.headed(after);
+    }
     before = after;
     after = ld(after);
   }
   let pages = n;
   if (after !== 0 && run + (n << PAGE_BITS) === after) {
-    pages += ld(after + 4);
+    pages += pagesOf(after);
     const joined = after;
     after = ld(after);
     if (MARKS) {
-      marks.fill(joined, joined + 8);
+      marks.unheaded(joined);
     }
   }
   if (before !== 0 && before + (ld(before + 4) << PAGE_BITS) === run) {
     st(before + 4, ld(before + 4) + pages);
     st(before, after);
     if (MARKS) {
-      marks.fill(run, run + 8);
+      marks.sealed(before);
+      marks.unheaded(run);
     }
     return;
   }
   st(run, after);
   st(run + 4, pages);
+  if (MARKS) {
+    marks.sealed(run);
+  }
   if (before === 0) {
     FREE_RUNS.store(run, "relaxed");
   } else {
     st(before, run);
+    if (MARKS) {
+      marks.sealed(before);
+    }
   }
 }
 
