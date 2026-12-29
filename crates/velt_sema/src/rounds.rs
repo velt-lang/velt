@@ -146,7 +146,8 @@ fn run_from<'m>(
                 continue;
             }
             // Its errors are the same in every round: none is made to learn more, reported below.
-            if reports_at_once(&cx) && first.is_none() && before_kept.is_none() {
+            let tries = matches!(asked_first, AskedFirst::Trying(_));
+            if reports_at_once(&cx) && first.is_none() && before_kept.is_none() && !tries {
                 break;
             }
             // Views of new families (`union_views`) are checked again together with the growth of
@@ -257,7 +258,9 @@ fn run_from<'m>(
             cx.upcast_writes();
         }
         // Errors that are the same in every round: reported from this one.
-        if reports_at_once(&cx) && first.is_none() && before_kept.is_none() {
+        // (Not from one that tries other literal types, which may have made them.)
+        let tries = matches!(asked_first, AskedFirst::Trying(_));
+        if reports_at_once(&cx) && first.is_none() && before_kept.is_none() && !tries {
             let refused = script_locals::refused(&cx, cx.root);
             let out = errors::refused(&cx, &cx.diags);
             return Some(Err(Box::new(((out, cx.diags), refused))));

@@ -12,7 +12,7 @@
 //! An error counts as settled where it is reported, with the types at hand. When in doubt it doesn't:
 //! then the program is checked again, as for any other error.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
@@ -26,10 +26,8 @@ use crate::object_copies::left_out;
 #[derive(Clone, Default)]
 pub(crate) struct Settled {
     always: FxHashSet<Key>,
-    /// Those that a type guard may take away, by narrowing a class to one that extends it
-    /// (`body/asked_guards.rs`), or a field that an object literal lost in this round
-    /// (`object_copies::left_out`): settled in a program without such a call or literal.
-    unguarded: FxHashSet<Key>,
+    /// Those that are settled unless something else in the program may take them away.
+    unless: FxHashMap<Key, Unless>,
     /// The errors there were once the bodies were checked, before any generated code was read
     /// (`crate::rounds` `errors::refused`).
     pub(crate) of_bodies: Vec<crate::rounds::Error>,
@@ -40,6 +38,26 @@ type Key = (Span, String, Option<String>);
 fn key(d: &Diagnostic) -> Option<Key> {
     let at = d.labels.first()?.span;
     Some((at, d.message.clone(), d.notes.first().cloned()))
+}
+
+/// What may take an error away in another round.
+#[derive(Clone, Copy)]
+struct Unless {
+    /// A type guard that narrows the value (`body/asked_guards.rs`).
+    guard: Guard,
+    /// An object literal that lost a field in this round, checked as this type
+    /// (`object_copies::left_out`): it may keep the field in another.
+    lost: Option<TyId>,
+}
+
+/// Which type guards may narrow the value an error is about.
+#[derive(Clone, Copy, PartialEq)]
+enum Guard {
+    None,
+    /// One before it in its file: the value's type is written where it is.
+    Before,
+    /// Any of the program: its type may come from anywhere.
+    Any,
 }
 
 /// What a value of a type is, for types that differ in it in every round.
@@ -58,10 +76,23 @@ impl Ctx<'_> {
         self.settled_errors.always.extend(key(d));
     }
 
-    /// `d`, about to be reported, is an error only a type guard takes away, or a field that an object
-    /// literal lost in this round.
-    pub(crate) fn settle_unguarded(&mut self, d: &Diagnostic) {
-        self.settled_errors.unguarded.extend(key(d));
+    /// `d`, about to be reported, is about a value whose type is written: at most a type guard before
+    /// it takes the error away, or, when it is that an object of type `lost` lacks a field, a literal
+    /// that keeps the field in another round.
+    pub(crate) fn settle_written(&mut self, d: &Diagnostic, lost: Option<TyId>) {
+        self.settle_unless(d, Guard::Before, lost);
+    }
+
+    /// `d`, about to be reported, says that an object literal has a field too many or too few for `t`,
+    /// a type with a name.
+    pub(crate) fn settle_fields(&mut self, d: &Diagnostic, t: TyId) {
+        self.settle_unless(d, Guard::None, Some(t));
+    }
+
+    fn settle_unless(&mut self, d: &Diagnostic, guard: Guard, lost: Option<TyId>) {
+        if let Some(k) = key(d) {
+            self.settled_errors.unless.insert(k, Unless { guard, lost });
+        }
     }
 
     /// `d`, about to be reported, says that a value of type `t` lacks a member. It lacks it in every
@@ -72,7 +103,7 @@ impl Ctx<'_> {
         match self.sort(t) {
             Some(Sort::Str | Sort::Num | Sort::Bool) => self.settle(d),
             Some(Sort::Object) if self.class_of(t).is_some() => {
-                self.settled_errors.unguarded.extend(key(d));
+                self.settle_unless(d, Guard::Any, None);
             }
             _ => {}
         }
@@ -123,11 +154,19 @@ impl Ctx<'_> {
     /// Is error `d` of this check settled?
     pub(crate) fn is_settled(&self, d: &Diagnostic) -> bool {
         let guards = &self.objects.kept_literals.guards;
-        key(d).is_some_and(|k| {
-            let unguarded = || !guards.may_narrow() && !left_out::may_retry(self);
-            self.settled_errors.always.contains(&k)
-                || self.settled_errors.unguarded.contains(&k) && unguarded()
-        })
+        let Some(k) = key(d) else {
+            return false;
+        };
+        let none = |u: &Unless| {
+            !(u.lost).is_some_and(|t| left_out::may_keep(self, t))
+                && match u.guard {
+                    Guard::None => true,
+                    Guard::Before => !guards.may_narrow_before(k.0),
+                    Guard::Any => !guards.may_narrow(),
+                }
+        };
+        self.settled_errors.always.contains(&k)
+            || self.settled_errors.unless.get(&k).is_some_and(none)
     }
 
     /// Has this check errors, all of them settled?

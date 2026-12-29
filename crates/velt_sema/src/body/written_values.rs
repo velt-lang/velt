@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
         } else if self.cx.lacks_a_test(expected, found.ty) && self.of_written_type(found)
             || self.is_other_literal(expected, found)
         {
-            self.cx.settle_unguarded(d);
+            self.cx.settle_written(d, None);
         }
     }
 
@@ -144,7 +144,7 @@ impl FnCx<'_, '_> {
             .cloned()
             .collect();
         for d in own {
-            self.cx.settle_unguarded(&d);
+            self.cx.settle_fields(&d, t);
         }
     }
 }

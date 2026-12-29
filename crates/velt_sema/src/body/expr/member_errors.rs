@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
             });
         }
         match written && self.cx.union_members(t).is_none() && !self.cx.ty.has_error(t) {
-            true => self.cx.settle_unguarded(&d),
+            true => self.cx.settle_written(&d, Some(t)),
             false => self.cx.settle_member(t, &d),
         }
         self.cx.error(d);

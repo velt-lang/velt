@@ -210,13 +210,44 @@ const opts: Opts = { name: "n", mode: "a" };
 console.log(show(opts), pick(opts), maybe(2), await later(1));
 "#;
 
+/// Another module, with guards that constants hold and a literal that loses a field: each may take away
+/// errors about other values than those of the program above.
+const ELSEWHERE: &str = r#"
+class Animal {
+  constructor(public name: string) {}
+}
+class Dog extends Animal {
+  age = 3;
+}
+const isDog = (a: Animal): a is Dog => a instanceof Dog;
+const all: Animal[] = [new Animal("a"), new Dog("d")];
+export function ages(): number {
+  let sum = 0;
+  for (const a of all) if (isDog(a)) sum += a.name.length;
+  return sum + all.filter(isDog).length;
+}
+interface Size {
+  a: number;
+}
+const more = { b: 2 };
+export function sized(o: Size | undefined): number {
+  const p = o ?? { a: 0, ...more };
+  p.a += 1;
+  return p.a;
+}
+"#;
+
 /// An error about a value whose type is written is the same in every round: the program is not
 /// checked again for it, nor for what a program without errors is checked again for.
 #[test]
 fn an_error_about_a_written_type_is_told_by_the_first_round() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("elsewhere.velt"), ELSEWHERE).unwrap();
+    let uses =
+        "import { ages, sized } from \"./elsewhere\";\nconsole.log(ages(), sized(undefined));\n";
     let with = |line: &str| {
-        std::fs::write(dir.path().join("main.velt"), format!("{WRITTEN}{line}\n")).unwrap();
+        let main = format!("{uses}{WRITTEN}{line}\n");
+        std::fs::write(dir.path().join("main.velt"), main).unwrap();
         check(dir.path(), "main.velt")
     };
     let (rounds, reports) = with("");
@@ -265,8 +296,8 @@ fn an_error_about_a_written_type_is_told_by_the_first_round() {
 }
 
 /// A valid program whose first round has an error about a value of a written type, which a guard
-/// held by a constant takes away in the next, and one with a literal that is a member of a union
-/// only once it keeps its literal type: no error of theirs is told.
+/// held by a constant takes away in the next, and one whose array is of the type expected only once its
+/// literals keep their types: no error of theirs is told.
 #[test]
 fn an_error_about_a_written_type_that_a_later_round_takes_away_is_not_told() {
     let dir = tempfile::tempdir().unwrap();
@@ -275,13 +306,29 @@ fn an_error_about_a_written_type_that_a_later_round_takes_away_is_not_told() {
          function maybe(n: number): string | undefined {\n  return n > 1 ? \"x\" : undefined;\n}\n\
          const m: string | undefined = maybe(2);\n\
          if (isText(m)) {\n  const s: string = m;\n  console.log(s.length, m.length);\n}\n",
-        "interface On {\n  kind: \"on\";\n  a: number;\n}\ninterface Off {\n  kind: \"off\";\n  b: number;\n}\n\
-         const on = \"on\";\n\
-         function show(x: On | Off): number {\n  return x.kind === \"on\" ? x.a : x.b;\n}\n\
-         console.log(show({ kind: on, a: 1 }));\n",
+        "const list = [\"a\" as const, \"b\" as const];\n\
+         function take(d: (\"a\" | \"b\")[]): number {\n  return d.length;\n}\n\
+         console.log(take(list));\n",
     ] {
         std::fs::write(dir.path().join("main.velt"), program).unwrap();
         let (_, reports) = check(dir.path(), "main.velt");
         assert!(!reports.contains("error: "), "{program}{reports}");
     }
+}
+
+/// The round that keeps the literal types an error asks for has errors of its own (`"z"` where only
+/// `"a"` goes then): the program is told of the one it has without them.
+#[test]
+fn an_error_that_a_kept_literal_makes_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines =
+        "const list = [\"a\" as const];\nconst all: (\"a\" | \"b\")[] = list;\nlist[0] = \"z\";\n\
+                 console.log(all.length);\n";
+    std::fs::write(dir.path().join("main.velt"), format!("{WRITTEN}{lines}")).unwrap();
+    let (rounds, reports) = check(dir.path(), "main.velt");
+    let tried = rounds.iter().any(|r| r.starts_with("literals not kept"));
+    assert!(tried, "none was tried: {rounds:?}");
+    assert_eq!(reports.matches("error: ").count(), 1, "{reports}");
+    let at = WRITTEN.lines().count() + 2;
+    assert!(reports.contains(&format!("main.velt:{at}:")), "{reports}");
 }

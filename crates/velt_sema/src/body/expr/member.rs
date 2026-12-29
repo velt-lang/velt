@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
             let d = Diagnostic::error(format!("value of type `{tn}` may be {what}"), obj.span)
                 .with_note(format!("use `?.{}` or check `!= null` first", prop.name));
             if self.of_written_type(&obj) {
-                self.cx.settle_unguarded(&d);
+                self.cx.settle_written(&d, None);
             }
             self.cx.error(d);
             return None;
