@@ -388,9 +388,11 @@ type Props = {
             root: 0,
             diagnostics: vec![],
             loaded_cleanly: false,
+            loaded_whole: false,
             ide: None,
             lint: vec![],
             docs: Cache::default(),
+            links: Default::default(),
         };
         (analysis, file)
     }
