@@ -1,0 +1,98 @@
+// velt/lang/hooks (internal): the executor's reactor in a WebAssembly program of several threads
+// (`#reactor`'s `threads` variant, docs/internals/design/wasm-threads.md). No sockets, as
+// reactor_none.velt, whose API this is. The idle wait of a worker is `memory.atomic.wait32` on a
+// word of its reactor, which `wake` sets and notifies; worker 0's thread belongs to the JS host's
+// event loop, so it waits there: the wait is noted (host_wait.velt), the turn returns to the host,
+// and the glue has the next one called when the word is notified (`idle`'s address), the timer is
+// due or a host promise settles.
+
+import { addressAtomicRmw } from "velt/lang/intrinsics";
+import * as hw from "./host_wait";
+import * as m from "./sched_mem";
+import * as ww from "./thread_wait";
+
+export {
+  SUPPORTED,
+  EAGAIN,
+  EINPROGRESS,
+  EINTR,
+  EPIPE,
+  MONOTONIC,
+  SEND_FLAGS,
+  SOCKET_FLAGS,
+  SC_NPROCESSORS_ONLN,
+  PTHREAD_CREATE_DETACHED,
+  errno,
+  add,
+  del,
+  source,
+  bits,
+  accept,
+  prepare,
+  threadClock,
+  threadCpu,
+  EXIT_FD_OWNED,
+  exitFd,
+  watchExit,
+  EXITED,
+  SPAWN_FLAGS,
+  pipeCloexec,
+  spawnInherit,
+  REARMS,
+  DEREGISTERS,
+  rearm,
+  NESTS,
+  nest,
+  rearmNest,
+} from "./reactor_none";
+export { wordWait, wordWaitFor, wordWake } from "./thread_wait";
+
+declare host("velt:threads") function idle(word: u32): void;
+
+/** The reactor's words: a wake came; whether the thread that waits in it is the host's. */
+const R_WOKEN: usize = 0;
+const R_HOST: usize = 4;
+
+/** The first reactor is worker 0's, whose thread is the host's. */
+const FIRST = new Atomic<u32>(0);
+
+export function open(): usize {
+  const r = m.lastingZeroed(16);
+  if (FIRST.exchange(1) === 0) {
+    m.st32(r + R_HOST, 1);
+  }
+  return r;
+}
+
+/**
+ * Waits until a wake or for `timeoutMs` (-1: no limit); no events: 0. A look (0) leaves a wake where
+ * it is: the stall monitor looks at another worker's reactor (sched_io.velt `turnFor`), whose wake
+ * is that worker's, and a busy worker's own look finds nothing else here.
+ */
+export function wait(r: usize, timeoutMs: i64): usize {
+  if (timeoutMs === 0 || taken(r)) {
+    return 0;
+  }
+  if (m.ld32(r + R_HOST) !== 0) {
+    hw.ask(timeoutMs);
+    idle((r + R_WOKEN) as u32);
+    return 0;
+  }
+  ww.wordWaitNs(r, 0, timeoutMs < 0 ? -1 : timeoutMs * 1000000);
+  taken(r);
+  return 0;
+}
+
+/** Was there a wake since the last look? It is taken. */
+function taken(r: usize): bool {
+  // SAFETY: the reactor's word, which every thread changes atomically.
+  return unsafe { addressAtomicRmw<u32>(r + R_WOKEN, "exchange", 0, "seqcst") } !== 0;
+}
+
+/** Wakes the worker waiting in `wait` (from any thread), the host's too. */
+export function wake(r: usize): void {
+  // SAFETY: as `taken`.
+  if (unsafe { addressAtomicRmw<u32>(r + R_WOKEN, "exchange", 1, "seqcst") } === 0) {
+    ww.wordWake(r);
+  }
+}

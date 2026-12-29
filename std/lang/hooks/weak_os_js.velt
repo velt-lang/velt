@@ -3,6 +3,7 @@
 // (std/lang/bytes/move_js.velt). Its one thread has no other to give the core to. Imports nothing
 // of the executor's, as the other variants.
 
+import { yieldThread } from "#thread-yield";
 import { moveAt } from "../bytes/move_js";
 import { lastingRelease, lastingZeroed } from "./lasting_js";
 
@@ -24,5 +25,7 @@ export function copy(dst: usize, src: usize, n: usize): void {
   }
 }
 
-/** Nothing: a JS host runs one thread. */
-export function yieldCore(): void {}
+/** Nothing where the JS host runs one thread. */
+export function yieldCore(): void {
+  yieldThread();
+}
