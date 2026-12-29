@@ -391,6 +391,69 @@ fn an_installed_toolchain_s_std_unit_serves_the_first_check() {
         std::fs::write(&exe, &own).unwrap();
     }
 
+    // The installed snapshot and unit together, with no build cache from a previous use.
+    // The unit's key has already read and hashed the files. A check need not load the
+    // texts of the other quarter million lines of std for its stubs.
+    let snapshot = prefix.join("lib/std-snapshot");
+    let made = velt_with(
+        &prefix,
+        &work,
+        &tmp.path().join("pack"),
+        &[
+            "cache",
+            "std-snapshot",
+            "--out",
+            &snapshot.to_string_lossy(),
+        ],
+        &[("VELT_BUILD_CACHE", "off")],
+    );
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let snap = snapshot.join("std.snapshot");
+    let saved = std::fs::metadata(&snap).unwrap().permissions();
+    let mut readonly = saved.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&snap, readonly).unwrap();
+    let (o, err, loaded) = fresh(&["check", "a.velt", "-v"], "always");
+    std::fs::set_permissions(&snap, saved).unwrap();
+    assert!(o.status.success() && loaded, "{err}");
+    let lines = err.lines().find_map(|line| {
+        line.strip_prefix("velt: ")?
+            .strip_suffix(" std lines loaded")?
+            .parse::<usize>()
+            .ok()
+    });
+    assert!(lines.is_some_and(|n| n < 100_000), "{err}");
+
+    // A std of the user's own, even beside the same snapshot. A same-size edit
+    // to an unused source must still disqualify the installed unit.
+    let other = prefix.join("other-std");
+    copy_tree(&prefix.join("std"), &other);
+    let path = other.join("compress/index.velt");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let space = bytes.iter_mut().find(|c| **c == b' ').unwrap();
+    *space = b'\t';
+    std::fs::write(path, bytes).unwrap();
+    let o = velt_with(
+        &prefix,
+        &work,
+        &tmp.path().join("other-home"),
+        &["check", "a.velt"],
+        &[
+            ("VELT_STD", &other.to_string_lossy()),
+            ("VELT_UNITS", "always"),
+            ("VELT_UNITS_SAY", "1"),
+        ],
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.success() && !err.contains("std's unit loaded from disk"),
+        "{err}"
+    );
+
     // One byte of std changed, in a comment of a file the program doesn't use.
     let edited = prefix.join("std/compress/index.velt");
     let mut text = std::fs::read_to_string(&edited).unwrap();
