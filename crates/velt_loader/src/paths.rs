@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+use velt_common::shown::shown;
 use velt_common::std_modules;
 
 /// Whether canonical module path `path` is in the standard library's namespace (`std`, `std/…`).
@@ -19,7 +20,7 @@ pub(crate) fn shown_in_package(file: &Path) -> String {
     let dir = file.parent().unwrap_or(Path::new(""));
     match vpm::manifest::find_package_root(dir) {
         Some(root) => vpm::relpath::relative(&vpm::relpath::absolute(file), &root),
-        None => file.display().to_string(),
+        None => shown(file).to_string(),
     }
 }
 
@@ -158,7 +159,7 @@ pub(crate) fn shown_path(file: &Path, dir: &Path, relative: bool) -> String {
     if relative {
         vpm::relpath::relative(file, dir)
     } else {
-        file.display().to_string()
+        shown(file).to_string()
     }
 }
 
