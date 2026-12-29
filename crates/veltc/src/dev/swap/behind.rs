@@ -263,6 +263,12 @@ fn same(
         return Err(format!("other code in {some}{more}"));
     }
     let own = Snapshot::of_build(sess, &opts.input);
+    // One that was handed over is written now; one from disk is there.
+    if carried.keeper.is_new() {
+        carried
+            .keeper
+            .runs(sess, &behind.files, std::time::Duration::ZERO);
+    }
     carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);

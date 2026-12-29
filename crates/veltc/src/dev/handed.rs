@@ -54,13 +54,39 @@ pub struct Handed {
 }
 
 impl Handed {
+    /// Opens std's hook library that the version calls, which this process's checks take from then on.
+    pub fn takes_library(&self) -> Result<(), String> {
+        driver::pin_library(self.library.clone())
+    }
+
     /// Is what its generators and the constants of its C headers were made from still so? (Its sources are
     /// the supervisor's to watch, and compared behind the program.)
     pub fn holds(&self) -> Result<(), String> {
-        let holds = driver::stamp::holds(&self.generators);
+        let holds =
+            driver::stamp::holds(&self.generators) && crate::native::c_inputs_hold(&self.c_inputs);
         (holds.then_some(())).ok_or("what a generator or a C header read changed".into())
     }
 }
+
+/// The variables a build reads besides Velt's own.
+///
+/// A C library is built by the process that loads it, before its program runs; but the constants of a C
+/// header are in the program that is handed over, and those are read with the compilers and the system's
+/// headers that these name.
+pub(super) const READS: [&str; 12] = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "CARGO",
+    "RUSTC",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "INCLUDE",
+    "LIB",
+];
 
 /// What a process answers for as long as it is as it started: which compiler it is, and what its builds
 /// take from its surroundings. A program may change its directory and its environment, which are the
@@ -73,22 +99,9 @@ struct Surroundings {
 
 impl Surroundings {
     fn now() -> Surroundings {
-        // A C library is built by the process that loads it, before its program runs; but the constants of a
-        // C header are in the program that is handed over, and those are read with the compilers and the
-        // system's headers that these name.
-        const COUNT: [&str; 8] = [
-            "PATH",
-            "HOME",
-            "USERPROFILE",
-            "SDKROOT",
-            "DEVELOPER_DIR",
-            "MACOSX_DEPLOYMENT_TARGET",
-            "CARGO",
-            "RUSTC",
-        ];
         let counts = |name: &OsString| {
             let name = name.to_string_lossy().to_uppercase();
-            name.starts_with("VELT_") || COUNT.contains(&name.as_str())
+            name.starts_with("VELT_") || READS.contains(&name.as_str())
         };
         let mut env: Vec<_> = std::env::vars_os().filter(|(n, _)| counts(n)).collect();
         env.sort();
@@ -117,9 +130,14 @@ pub fn moved() -> bool {
     (STARTED.get()).is_none_or(|(_, then)| *then != Surroundings::now())
 }
 
+/// Are versions of a program run that another process built?
+pub fn on() -> bool {
+    !std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0")
+}
+
 /// Why this process hands no version of its program over, whatever the save; `None`: it does.
 pub fn refused() -> Option<&'static str> {
-    if std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0") {
+    if !on() {
         return Some("it is off");
     }
     moved().then_some("the program changed its directory or environment")
@@ -171,7 +189,7 @@ pub fn written(
     for all in [generators, c_libs, c_inputs] {
         chunks::list(out, all.iter(), |out, s| text(out, s));
     }
-    chunks::put(out, &codec::encode(program));
+    chunks::put(out, &codec::encode_packed(program));
     let mut all = Vec::with_capacity(rest.len() + 128);
     text(&mut all, compiler());
     chunks::number(&mut all, contents_hash(&rest));
@@ -232,7 +250,7 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
         generators: c.list(Chunks::text)?,
         c_libs: c.list(Chunks::text)?,
         c_inputs: c.list(Chunks::text)?,
-        program: codec::decode(c.bytes()?)?,
+        program: codec::decode_packed(c.bytes()?)?,
     })
 }
 
@@ -250,7 +268,7 @@ pub fn take(socket: &std::ffi::OsStr) -> Result<Handed, String> {
     let bytes = super::handover::program::ask(socket).map_err(|e| e.to_string())?;
     let handed = read(&bytes)?;
     drop(bytes);
-    driver::pin_library(handed.library.clone())?;
+    handed.takes_library()?;
     Ok(handed)
 }
 

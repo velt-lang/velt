@@ -127,10 +127,12 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     h.finish()
 }
 
-/// The `VELT_*` environment that can change what a build produces, sorted.
+/// The `VELT_*` environment that can change what a build produces, sorted. (What `velt dev` and its
+/// processes tell each other, `VELT_DEV_*`, is of one run and changes nothing.)
 pub(crate) fn velt_env() -> Vec<(String, String)> {
+    let counts = |k: &str| !IGNORED_ENV.contains(&k) && !k.starts_with("VELT_DEV_");
     let mut env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("VELT_") && !IGNORED_ENV.contains(&k.as_str()))
+        .filter(|(k, _)| k.starts_with("VELT_") && counts(k))
         .filter(|(k, _)| !CHOOSES_VELT.contains(&k.as_str()))
         .collect();
     env.sort();
