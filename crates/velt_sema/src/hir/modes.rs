@@ -64,6 +64,20 @@ pub fn failed_assertion(message: &str) -> Option<&str> {
     text.starts_with("type assertion failed").then_some(text)
 }
 
+/// The message a literal `Panic` throws as a TypeError. The live walk and
+/// lowering must agree, including for conversions made after checking bodies.
+pub fn panic_type_error(args: &[super::Expr], one_error: bool) -> Option<&str> {
+    use super::{Expr, ExprKind, Lit};
+    let [Expr {
+        kind: ExprKind::Lit(Lit::Str(s)),
+        ..
+    }] = args
+    else {
+        return None;
+    };
+    failed_conversion(s).or_else(|| failed_assertion(s).filter(|_| one_error))
+}
+
 impl super::Expr {
     /// Is this the `Panic` of such a conversion ([`failed_conversion`])? Lowering throws it as a
     /// `TypeError` where a `catch` of the function takes one.

@@ -387,6 +387,9 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
     use velt_common::std_hooks::{hook_index, HookSet};
     let demanded = HookSet::demanded_by(demanded_for(cx.lazy.live.present));
     let mut marked = false;
+    if !cx.lazy.live.finishing && cx.lazy.stubs.assumed(hook_index::assertion_failed) {
+        marked |= mark_hook(cx, hook_index::assertion_failed);
+    }
     let arrays = cx.lazy.live.kinds & super::kind_bit(&TyKind::Array(TyId(0))) != 0;
     if arrays && demanded.contains(hook_index::inspect_array) && !cx.lazy.live.finishing {
         marked |= mark_hook(cx, hook_index::inspect_array);
