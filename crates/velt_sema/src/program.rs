@@ -420,9 +420,7 @@ fn build(
     let mut program = hir::Program {
         own_object_changes,
         types: ty.table,
-        defs: (defs.into_vec().into_iter())
-            .map(|d| d.expect("ICE: definition left unfilled without an error"))
-            .collect(),
+        defs: defs.into_program(),
         entry,
         impls,
         // The HIR contract keeps std maps; the checker builds Fx maps.
@@ -630,7 +628,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 .expect("ICE: sort_c_exports: an export taken twice")
         })
         .collect();
-    for d in p.defs.iter_mut() {
+    for (_, d) in p.defs.present_mut() {
         let hir::Def::Fn(f) = d else {
             continue;
         };

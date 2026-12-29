@@ -338,7 +338,7 @@ impl<'h> Whole<'h> {
     }
 
     /// Every definition, by id.
-    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h [Def] {
+    pub(super) fn all_defs(self, _: Overview<'_>) -> &'h velt_sema::hir::Defs {
         &self.0.defs
     }
 

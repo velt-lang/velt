@@ -398,7 +398,8 @@ impl<T> DefTable<T> {
             .filter_map(|i| Some((i, self.items.get(i).or_else(|| self.under(i))?)))
     }
 
-    /// The entries, for `hir::Program`.
+    /// The entries, one after another.
+    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.decode_all();
         self.items.into_vec()
@@ -413,6 +414,33 @@ impl<T> DefTable<T> {
 }
 
 impl DefTable<Option<crate::hir::Def>> {
+    /// Every definition there is to write, with its index: [`DefTable::iter_mut`] without those marked
+    /// absent ([`DefTable::mark_absent`]), which would each get room of its own.
+    #[track_caller]
+    pub(crate) fn present_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (usize, &mut Option<crate::hir::Def>)> {
+        if self.frozen_below > 0 {
+            violation(Location::caller());
+        }
+        self.kept.get_mut().scans.clear();
+        self.decode_all();
+        self.items.own_mut()
+    }
+
+    /// The definitions, for `hir::Program`: every entry is filled.
+    pub(crate) fn into_program(self) -> crate::hir::Defs {
+        self.decode_all();
+        let (kept, at) = self.items.into_own(crate::hir::ABSENT);
+        let kept: Vec<crate::hir::Def> = (kept.into_iter())
+            .map(|d| d.expect("ICE: definition left unfilled without an error"))
+            .collect();
+        match at {
+            Some(at) => crate::hir::Defs::with_absent(kept, at),
+            None => kept.into(),
+        }
+    }
+
     /// Definition `i` taken out to be read while the rest of the context is changed; the caller
     /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
     pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {

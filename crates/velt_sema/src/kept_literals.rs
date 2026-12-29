@@ -494,10 +494,10 @@ impl LiteralEdit {
         }
         // A function made for all uses of one kind (`any as () => string`) has the place of its first
         // one, which may be in an edited body.
-        for (i, def) in p.defs.iter_mut().enumerate() {
+        for (d, def) in p.defs.present_mut() {
             let Def::Fn(f) = def else { continue };
-            let edited = |i: usize| self.fns.binary_search(&DefId(i as u32)).is_ok();
-            if self.spans.contains_key(&f.span) && !edited(i) {
+            let edited = self.fns.binary_search(&d).is_ok();
+            if self.spans.contains_key(&f.span) && !edited {
                 put.span(&mut f.span);
                 f.body.locals.iter_mut().for_each(|l| put.span(&mut l.span));
                 crate::visit::block(&mut f.body.block, &mut put);

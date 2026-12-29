@@ -16,7 +16,7 @@ fn without(p: hir::Program, name: &str) -> hir::Program {
 /// `p` with the function named `name` named `to`.
 fn renamed_fn(mut p: hir::Program, name: &str, to: &str) -> hir::Program {
     let mut renamed = false;
-    for d in &mut p.defs {
+    for (_, d) in p.defs.present_mut() {
         if let hir::Def::Fn(f) = d {
             if f.name == name {
                 f.name = to.to_string();
@@ -87,7 +87,7 @@ fn under_second_name(p: hir::Program, module: &str) -> hir::Program {
 fn renamed_module(mut p: hir::Program, module: &str, to: &str) -> hir::Program {
     let (from, to) = (format!("{module}::"), format!("{to}::"));
     let mut renamed = false;
-    for d in &mut p.defs {
+    for (_, d) in p.defs.present_mut() {
         let name = match d {
             hir::Def::Fn(f) => &mut f.name,
             hir::Def::Adt(a) => &mut a.name,
