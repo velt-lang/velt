@@ -1,0 +1,75 @@
+// One thread adds a page of memory again and again and hands its address to another, which uses it at
+// once. Not a program: a module of the copy of std that tests/wasm_threads.rs builds grows.velt
+// with, as only std may do this.
+import { inline } from "velt/lang/intrinsics";
+import * as m from "../lang/hooks/sched_mem";
+import { wordWake } from "../lang/hooks/thread_wait";
+
+declare function velt_wasm_memory_grow(pages: u32): i32;
+declare c("c") function memset$grow(dst: usize, c: i32, n: usize): usize;
+
+const NEXT = new Atomic<u64>(0);
+const USED = new Atomic<u64>(0);
+
+/** Adds `n` pages one by one, each once the one before was used; how many there were. */
+export function adds(n: i64): i64 {
+  for (let i: i64 = 0; i < n; i++) {
+    const at = velt_wasm_memory_grow(1);
+    if (at < 0) {
+      return i;
+    }
+    const address = (at as u64) << 16;
+    NEXT.store(address, "release");
+    while (USED.load("acquire") !== address) {
+      Atomic.spinHint();
+    }
+  }
+  // For another round: its first address is a new one.
+  NEXT.store(0, "release");
+  return n;
+}
+
+/** The address by a load, or by an operation that changes the word and gives the old one. */
+@inline("always")
+function look(last: u64, seen: u64, tags: bool): u64 {
+  if (seen !== last) {
+    return seen;
+  }
+  return tags ? NEXT.or(1, "relaxed") & ~(1 as u64) : NEXT.load("relaxed");
+}
+
+@inline("always")
+function looks(last: u64, seen: u64, tags: bool): u64 {
+  return look(last, look(last, look(last, look(last, seen, tags), tags), tags), tags);
+}
+
+/**
+ * Waits for each of the `n` pages and uses it. An engine tells a thread of a growth where a loop
+ * starts its next round: with 64 looks in a round, nearly every address comes before that.
+ */
+export function uses(n: i64, tags: bool): i64 {
+  let last: u64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    let at = last;
+    while (at === last) {
+      at = looks(last, looks(last, looks(last, looks(last, at, tags), tags), tags), tags);
+      at = looks(last, looks(last, looks(last, looks(last, at, tags), tags), tags), tags);
+      at = looks(last, looks(last, looks(last, looks(last, at, tags), tags), tags), tags);
+      at = looks(last, looks(last, looks(last, looks(last, at, tags), tags), tags), tags);
+    }
+    last = at;
+    const kind = i % 3;
+    if (kind === 0) {
+      m.addOrdered(at as usize, 1);
+    } else if (kind === 1) {
+      wordWake(at as usize);
+    } else {
+      // SAFETY: the page was added for this.
+      unsafe {
+        memset$grow(at as usize, 1, 65536);
+      }
+    }
+    USED.store(at, "release");
+  }
+  return n;
+}

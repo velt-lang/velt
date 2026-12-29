@@ -122,7 +122,7 @@ export function armHub(): void {
   // The C library's: it lives as long as the process, outside the leak counters.
   const b = m.lastingZeroed(link.L_BYTES);
   m.st(b + link.L_SHARE, fnAddress(shareAt));
-  m.st(b + link.L_ID, fnAddress(shareOffId));
+  m.st(b + link.L_ID, fnAddress(idAt));
   m.st(b + link.L_HANDLE, fnAddress(handlePoll));
   m.st(b + link.L_ORIG, fnAddress(origPoll));
   m.st(b + link.L_TRANSFER, fnAddress(transferAt));
@@ -162,6 +162,14 @@ export function shareOffId(f: usize): u64 {
     return m.ld(m.ld(f - FRONT) + O_ORIG) as u64;
   }
   return f as u64;
+}
+
+/**
+ * `shareOffId` as the link calls it: every call by address gives a machine word, and on wasm32 a call
+ * of a function of another signature traps.
+ */
+function idAt(f: usize): usize {
+  return shareOffId(f) as usize;
 }
 
 /** A new holder of the promise of hub `h`: a handle of its own. */
