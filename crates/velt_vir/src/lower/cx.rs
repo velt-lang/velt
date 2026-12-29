@@ -21,6 +21,8 @@ pub(super) struct Cx<'h> {
     pub(super) standing: super::can_throw::Standing,
     pub(super) counted_missed: std::collections::BTreeSet<DefId>,
     pub(super) answered_shapes: super::can_throw::AnsweredShapes,
+    /// The numbers of the definitions that share a name (boxing/seed/names.rs).
+    pub(super) name_numbers: std::cell::OnceCell<super::boxing::Names>,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,

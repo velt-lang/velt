@@ -62,6 +62,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
+mod begins;
 mod made;
 mod names;
 mod proxies;
@@ -77,7 +78,7 @@ use super::Boxing;
 use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
-use names::Names;
+pub(in crate::lower) use names::Names;
 use starter::modules_of;
 pub use starter::packages_of;
 
@@ -381,7 +382,7 @@ impl Cx<'_> {
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
     /// what only tells two versions apart.
     pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
-        let mut seed = self.names_in(b, &self.numbered_names());
+        let mut seed = self.names_in(b, self.numbered_names());
         seed.modules = modules_of(self.hir.all_defs(record::between()));
         seed
     }
@@ -586,7 +587,7 @@ impl Cx<'_> {
             return b;
         }
         let names = match seed.for_build {
-            true => self.numbered_names(),
+            true => self.numbered_names().clone(),
             false => Names::default(),
         };
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
