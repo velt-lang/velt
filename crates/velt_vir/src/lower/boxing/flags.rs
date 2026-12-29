@@ -53,7 +53,8 @@ impl Cx<'_> {
     /// alone, as what std's code and glue do can; the flags that anything asked for; and whether there
     /// is an `RwLock`, for which functions are built a second time (read mode).
     pub(in crate::lower) fn asks(&mut self) -> Vec<bool> {
-        let mut own = Boxing::initial(self.hir);
+        // (Its flags alone are read, and the types a program begins with set none.)
+        let mut own = Boxing::default();
         self.close_flags(&mut own);
         let f = &self.facts;
         let asks = [
