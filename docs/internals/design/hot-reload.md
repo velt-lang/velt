@@ -121,7 +121,10 @@ the edit calls new code, and new code's result goes back to it. So a version doe
 the session has already, by contents (`Canon::static_fingerprint`): it imports that one
 (`DevSession::tables`). Two tables of one program with the same contents are told apart by nothing
 a later version could use, so those are not shared. An edit that changes the table of a type both
-versions have restarts, as no code would take the values of both (#5220).
+versions have restarts, as no code would take the values of both (#5220). A static that names glue and whose
+address means nothing (`StaticData::address_free`) is no type's table: the text and the counts by which
+a closure is asked about when a task gets it (`glue/closure_left.rs`) belong to the code that names
+them, and are swapped in with it.
 
 **Continuations are pinned to the version that created their state.** An async function's
 `poll`/`drop` functions depend on its state layout, which comes from liveness analysis, so almost

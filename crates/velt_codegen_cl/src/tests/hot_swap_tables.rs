@@ -79,3 +79,64 @@ fn a_changed_table_restarts() {
     assert_eq!(outcome, Ok(Reload::Restart(reason)));
     assert_eq!(main(), 1);
 }
+
+/// `told` reads a word of a static that names a type's glue and says something of the code (what a closure that a
+/// task gets changes): nothing points at it but that code. `says`: the word; `names`: how much glue it names.
+fn describing(says: u8, names: usize) -> Program {
+    let mut p = program(1, 1, 1);
+    let glue = p.funcs.iter().position(|f| f.symbol == "_Gdyndrop_4Pair");
+    let glue = Const::Func(FuncId(glue.expect("the glue") as u32));
+    let id = StaticId(p.statics.len() as u32);
+    p.statics.push(StaticData {
+        bytes: [[says; 8].as_slice(), &[0; 40]].concat(),
+        align: 8,
+        relocs: (0..names)
+            .map(|i| (24 + 8 * i as u32, glue.clone()))
+            .collect(),
+        address_free: true,
+        ..Default::default()
+    });
+    let mut fb = FuncBuilder::internal("says", &[], I32);
+    let (at, word, ret) = (fb.local(Ptr), fb.local(I64), fb.local(I32));
+    let b = fb.block();
+    fb.assign(b, at, Rvalue::Use(Operand::Const(Const::Static(id), Ptr)));
+    let place = Place {
+        local: at,
+        proj: vec![Proj::Deref(I64)],
+    };
+    fb.assign(b, word, Rvalue::Use(Operand::Copy(place)));
+    let low = Rvalue::Binary(BinOp::BitAnd, copy_local(word), int(0xff, I64));
+    fb.assign(b, word, low);
+    fb.assign(b, ret, Rvalue::Cast(copy_local(word), I32));
+    fb.term(b, Terminator::Return(copy_local(ret)));
+    let says = FuncId(p.funcs.len() as u32);
+    p.funcs.push(fb.finish());
+    // (Not by `main` itself, whose code has run.)
+    let mut fb = FuncBuilder::internal("run", &[], I32);
+    let ret = fb.local(I32);
+    let b = fb.block();
+    let next = fb.call(b, Callee::Func(says), vec![], Some(Place::local(ret)));
+    fb.term(next, Terminator::Return(copy_local(ret)));
+    let run = p.funcs.iter_mut().find(|f| f.symbol == "run").expect("run");
+    *run = fb.finish();
+    p
+}
+
+/// It is no type's table: another one is swapped in, with the code that names it and no other.
+#[test]
+fn a_static_that_describes_code_is_swapped_in_with_it() {
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&describing(3, 1)).expect("load").main();
+    assert_eq!(main(), 3);
+    for (says, names) in [(4, 1), (4, 2), (5, 2)] {
+        let outcome = session.reload(&describing(says, names));
+        assert_eq!(
+            outcome,
+            Ok(Reload::Swapped { functions: 1 }),
+            "{says}, {names}"
+        );
+        assert_eq!(main(), i32::from(says));
+    }
+    let same = session.reload(&describing(5, 2));
+    assert_eq!(same, Ok(Reload::Swapped { functions: 0 }));
+}
