@@ -387,10 +387,14 @@ impl FnCx<'_, '_> {
                     Err(f) => f,
                 };
                 let tn = self.cx.display(f.ty);
-                self.cx.err(
+                let d = Diagnostic::error(
                     format!("this expression is not callable (it has type `{tn}`)"),
                     f.span,
                 );
+                if self.cx.is_plain(f.ty) {
+                    self.cx.settle(&d);
+                }
+                self.cx.error(d);
                 self.check_args_loose(args);
                 return self.error_expr(span);
             }

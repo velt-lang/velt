@@ -10,6 +10,18 @@ use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
 impl Ctx<'_> {
+    /// The type of the parameter or field named at `name` is written at `ty`.
+    pub(crate) fn note_written_type(&mut self, name: Span, ty: Span) {
+        if name != Span::DUMMY && ty != Span::DUMMY {
+            self.fn_sites.written.insert(name, ty);
+        }
+    }
+
+    /// Is the type of the variable, parameter or field named at `name` written?
+    pub(crate) fn has_written_type(&self, name: Span) -> bool {
+        self.fn_sites.written.get(&name).is_some()
+    }
+
     /// Note where the types of an arrow's `params` are written (`Ctx::note_written_type`).
     pub(crate) fn note_written_params(&mut self, params: &[ast::ArrowParam]) {
         for p in params {

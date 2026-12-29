@@ -97,7 +97,14 @@ impl FnCx<'_, '_> {
             .map_or(0, |i| i + 1);
         if args.len() < min || args.len() > c.params.len() {
             self.cx.ask_left_out(c.params.len(), args.len());
+            let before = self.cx.diags.len();
             self.arg_count_error(&c.what, min, c.params.len(), args.len(), span);
+            // A declared function takes as many in every round.
+            if c.what.starts_with("function `") {
+                if let Some(d) = self.cx.diags.get(before).cloned() {
+                    self.cx.settle(&d);
+                }
+            }
             self.check_args_loose(args);
             return self.failed_call(c, &slots);
         }

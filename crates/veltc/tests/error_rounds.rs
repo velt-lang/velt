@@ -156,3 +156,132 @@ for (const a of all) {
     assert!(reports.contains("expected f64, found string"), "{reports}");
     assert_eq!(reports.matches("error: ").count(), 1, "{reports}");
 }
+
+/// A program with what the later rounds look at: a view of a union made from an `any`, a tuple
+/// `as const` and objects with tags. Its functions, variables and types are written ones.
+const WRITTEN: &str = r#"
+interface Idle {
+  readonly state: "idle";
+  readonly value: number | undefined;
+  go(): number;
+}
+interface Ready {
+  readonly state: "ready";
+  readonly value: number;
+  go(): number;
+}
+let n = 0;
+const wide = {
+  get state(): string {
+    return n > 0 ? "ready" : "idle";
+  },
+  get value(): number | undefined {
+    return n > 0 ? n : undefined;
+  },
+  go(): number {
+    n += 1;
+    return n;
+  },
+};
+const held: any = wide;
+const state: Idle | Ready = held as Idle | Ready;
+state.go();
+if (state.state === "ready") console.log(state.value + 1);
+const pair = ["a", 1] as const;
+const kinds = [{ kind: "on", a: 1 }, { kind: "off", b: 2 }];
+console.log(pair[0], kinds.length);
+
+interface Opts {
+  name: string;
+  size?: number;
+  mode: "a" | "b";
+}
+const pick = (o: Opts): string => o.name;
+function show(o: Opts): string {
+  return o.name;
+}
+function maybe(n: number): string | undefined {
+  return n > 1 ? "x" : undefined;
+}
+async function later(n: number): Promise<number> {
+  return n;
+}
+const opts: Opts = { name: "n", mode: "a" };
+console.log(show(opts), pick(opts), maybe(2), await later(1));
+"#;
+
+/// An error about a value whose type is written is the same in every round: the program is not
+/// checked again for it, nor for what a program without errors is checked again for.
+#[test]
+fn an_error_about_a_written_type_is_told_by_the_first_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let with = |line: &str| {
+        std::fs::write(dir.path().join("main.velt"), format!("{WRITTEN}{line}\n")).unwrap();
+        check(dir.path(), "main.velt")
+    };
+    let (rounds, reports) = with("");
+    assert!(!reports.contains("error: "), "{reports}");
+    assert!(rounds.len() > 1, "one round without an error: {rounds:?}");
+    for (line, says) in [
+        (
+            "show({ nam: \"n\", name: \"m\", mode: \"a\" });",
+            "no field `nam` on type `Opts`",
+        ),
+        ("show({ mode: \"a\" });", "missing field `name` in `Opts`"),
+        ("const s: string = maybe(2);", "mismatched types"),
+        (
+            "const m = maybe(2);\nconst s: string = m;",
+            "mismatched types",
+        ),
+        ("console.log(maybe(2).length);", "may be undefined"),
+        (
+            "const m = maybe(2);\nconsole.log(m.length);",
+            "may be undefined",
+        ),
+        ("show();", "takes 1 argument but 0 arguments were supplied"),
+        (
+            "maybe(1, 2);",
+            "takes 1 argument but 2 arguments were supplied",
+        ),
+        ("const p: number = later(1);", "mismatched types"),
+        ("console.log(opts.nam);", "no field `nam` on type `Opts`"),
+        ("const s: string = opts.size;", "mismatched types"),
+        ("show({ name: \"n\", mode: \"c\" });", "mismatched types"),
+        (
+            "show({ name: \"n\", mode: opts.name });",
+            "mismatched types",
+        ),
+        ("const q = 1;\nconsole.log(q());", "is not callable"),
+        (
+            "class C implements Opts {\n  name = \"x\";\n}\nconsole.log(new C().name);",
+            "must have a field `mode",
+        ),
+    ] {
+        let (rounds, reports) = with(line);
+        assert!(reports.contains(says), "{line}: {reports}");
+        assert_eq!(reports.matches("error: ").count(), 1, "{line}: {reports}");
+        assert_eq!(rounds, ["first x1"], "{line} is checked again:\n{reports}");
+    }
+}
+
+/// A valid program whose first round has an error about a value of a written type, which a guard
+/// held by a constant takes away in the next, and one with a literal that is a member of a union
+/// only once it keeps its literal type: no error of theirs is told.
+#[test]
+fn an_error_about_a_written_type_that_a_later_round_takes_away_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    for program in [
+        "const isText = (x: string | undefined): x is string => x !== undefined;\n\
+         function maybe(n: number): string | undefined {\n  return n > 1 ? \"x\" : undefined;\n}\n\
+         const m: string | undefined = maybe(2);\n\
+         if (isText(m)) {\n  const s: string = m;\n  console.log(s.length, m.length);\n}\n",
+        "interface On {\n  kind: \"on\";\n  a: number;\n}\ninterface Off {\n  kind: \"off\";\n  b: number;\n}\n\
+         const on = \"on\";\n\
+         function show(x: On | Off): number {\n  return x.kind === \"on\" ? x.a : x.b;\n}\n\
+         console.log(show({ kind: on, a: 1 }));\n",
+    ] {
+        std::fs::write(dir.path().join("main.velt"), program).unwrap();
+        let (_, reports) = check(dir.path(), "main.velt");
+        assert!(!reports.contains("error: "), "{program}{reports}");
+    }
+}

@@ -19,6 +19,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::error_message;
 use crate::hir::{TyId, TyKind};
+use crate::object_copies::left_out;
 
 /// The settled errors reported so far, each by where it is and what it says: a check that is rolled
 /// back drops its reports, not these, and may report another error at the place.
@@ -26,7 +27,8 @@ use crate::hir::{TyId, TyKind};
 pub(crate) struct Settled {
     always: FxHashSet<Key>,
     /// Those that a type guard may take away, by narrowing a class to one that extends it
-    /// (`body/asked_guards.rs`): settled in a program without such a call.
+    /// (`body/asked_guards.rs`), or a field that an object literal lost in this round
+    /// (`object_copies::left_out`): settled in a program without such a call or literal.
     unguarded: FxHashSet<Key>,
     /// The errors there were once the bodies were checked, before any generated code was read
     /// (`crate::rounds` `errors::refused`).
@@ -56,6 +58,12 @@ impl Ctx<'_> {
         self.settled_errors.always.extend(key(d));
     }
 
+    /// `d`, about to be reported, is an error only a type guard takes away, or a field that an object
+    /// literal lost in this round.
+    pub(crate) fn settle_unguarded(&mut self, d: &Diagnostic) {
+        self.settled_errors.unguarded.extend(key(d));
+    }
+
     /// `d`, about to be reported, says that a value of type `t` lacks a member. It lacks it in every
     /// round if `t` is a string, a number or a boolean, and if it is a class, where no guard narrows
     /// it to another. Not so an object type: a literal keeps the fields it lost in another round
@@ -82,6 +90,19 @@ impl Ctx<'_> {
         e != f && (plain(e) || plain(f))
     }
 
+    /// Is a value of type `found` one that has to be tested or awaited before it is what is expected, a
+    /// string, a number or a boolean: `T | undefined`, a promise? Each is a mismatch whatever `T` is.
+    pub(crate) fn lacks_a_test(&self, expected: TyId, found: TyId) -> bool {
+        let nullable = |t: TyId| self.ty.opt_payload(t).is_some_and(|t| t != self.ty.error);
+        self.is_plain(expected)
+            && (nullable(found) || matches!(self.ty.kind(found), TyKind::Promise(..)))
+    }
+
+    /// Is `t` a string, a number or a boolean?
+    pub(crate) fn is_plain(&self, t: TyId) -> bool {
+        matches!(self.sort(t), Some(Sort::Str | Sort::Num | Sort::Bool))
+    }
+
     fn sort(&self, t: TyId) -> Option<Sort> {
         Some(match self.ty.kind(t) {
             TyKind::Str => Sort::Str,
@@ -103,8 +124,9 @@ impl Ctx<'_> {
     pub(crate) fn is_settled(&self, d: &Diagnostic) -> bool {
         let guards = &self.objects.kept_literals.guards;
         key(d).is_some_and(|k| {
+            let unguarded = || !guards.may_narrow() && !left_out::may_retry(self);
             self.settled_errors.always.contains(&k)
-                || !guards.may_narrow() && self.settled_errors.unguarded.contains(&k)
+                || self.settled_errors.unguarded.contains(&k) && unguarded()
         })
     }
 
