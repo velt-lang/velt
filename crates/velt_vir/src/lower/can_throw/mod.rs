@@ -57,7 +57,6 @@ use velt_sema::hir::{DefId, Expr, Program, TyId, TyKind, TyTable};
 use record_views::Asked;
 use types::{alike, fill};
 
-use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
 pub(super) use calm::Calm;
@@ -92,8 +91,8 @@ enum Source {
     Inits(DefId, Option<Vec<TyId>>),
     /// A call of a value of this function type, or a step of a generator of this type.
     Value(TyId),
-    /// An operation on an array of this type, whose elements are of a type parameter: where such
-    /// an array may be a view of a proxy, it may run a trap (`Scan::arrays`).
+    /// An operation on an array of this type: where such an array may be a view, it may fail
+    /// (`Solver::view_faults`).
     /// Of a record of this type, a read, which may run an accessor.
     Viewed(TyId),
     /// Writing the text of a value of this type, a type parameter's in part (texts.rs).
@@ -180,8 +179,9 @@ pub(super) struct CanThrow {
     standing: Standing,
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
     runs_traps: bool,
-    /// May an array that is a view throw (`Standing::arrays`)?
-    arrays: ArrayTraps,
+    /// May an operation on an array that is a view throw (`Standing::arrays`)? Of every program with one
+    /// error type for all.
+    arrays: bool,
     /// May a read of a record that is a view throw (`Standing::records`)?
     records: bool,
     /// The function types asked about so far, and the array and record types.
@@ -257,7 +257,7 @@ impl CanThrow {
             &other.records,
             &other.shapes,
         ];
-        let its_arrays = (standing.arrays != other.standing.arrays) && arrays.some();
+        let its_arrays = (standing.arrays != other.standing.arrays) && *arrays;
         alone(
             "functions",
             throw(self).into_iter(),
@@ -351,9 +351,7 @@ impl CanThrow {
             return known;
         }
         match types.kind(t) {
-            TyKind::Array(_) => {
-                return self.arrays.of(types, t) && self.standing.arrays.may(p, types, t)
-            }
+            TyKind::Array(_) => return self.arrays && self.standing.arrays.may(p, types, t),
             // The text of an `x` (`Solver::values_of`).
             &TyKind::Ptr(x) => return self.text(p, types, x),
             _ => {}
@@ -397,7 +395,7 @@ impl CanThrow {
         if let Some(v) = record_views::record_value(|d| p.def(d), types, t) {
             return !self.standing.records.may_have(p, types, v);
         }
-        self.arrays.of(types, t) && !self.standing.arrays.may(p, types, t)
+        self.arrays && !self.standing.arrays.may(p, types, t)
     }
 
     /// The functions made values of a type that may be `t`, for `VELT_CAN_THROW=why`.

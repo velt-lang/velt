@@ -37,6 +37,7 @@ use super::record::{self, Say};
 use super::{ice, Cx, LkMode, Work};
 use crate::vir::{FuncId, StaticId};
 
+pub(super) use glue::try_name;
 pub(super) use key::Key;
 
 /// Placeholder types are `TyKind::Param(SHAPE_BASE + i)`.

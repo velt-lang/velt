@@ -3,7 +3,7 @@
 //! own code that runs the traps of any handler may (`has_trap`).
 
 use velt_common::std_hooks::{hook_index, HOOKS};
-use velt_sema::hir::{self, Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, TyId, TyKind};
+use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
 
 use super::scan::Scan;
 use super::solve::{is_std, Node, Solver};
@@ -33,8 +33,6 @@ pub(super) struct Makes {
     pub any: bool,
     /// One whose handler std writes ([`handler_by_std`]).
     pub by_std: bool,
-    /// One whose target may be an array.
-    pub of_array: bool,
 }
 
 impl Makes {
@@ -42,49 +40,14 @@ impl Makes {
         Makes {
             any: self.any || other.any,
             by_std: self.by_std || other.by_std,
-            of_array: self.of_array || other.of_array,
         }
     }
 }
 
 impl Scan<'_, '_> {
-    /// A proxy of `target` is made here.
-    pub(super) fn makes_proxy(&mut self, target: Option<&Expr>, by_std: bool) {
-        self.makes = self.makes.with(Makes {
-            any: true,
-            by_std,
-            of_array: !target.is_some_and(|t| self.is_no_array(t)),
-        });
-    }
-
-    /// The local `l` is given `e` where it is declared.
-    pub(super) fn declared(&mut self, l: LocalId, e: &Expr) {
-        let written = self.locals.get(l.0 as usize).is_none_or(|l| l.mutable);
-        if !written && self.is_no_array(e) {
-            self.no_arrays.insert(l);
-        }
-    }
-
-    /// Is `e` an object that is no array, whatever its type says: an object literal, a new object of a
-    /// class or a value of one, a constant that holds one, or an `any` made of one? (An object type may
-    /// hold an array: `{ length: number }`.)
-    fn is_no_array(&self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::Local(l, _) if self.no_arrays.contains(l) => return true,
-            ExprKind::AdtLit { .. } => return true,
-            ExprKind::New { def, .. } => {
-                return matches!(self.p.def(*def), Def::Adt(a) if a.name != PRELUDE_PROXY);
-            }
-            ExprKind::ToDyn { expr, .. } => return self.is_no_array(expr),
-            ExprKind::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } => return args.first().is_some_and(|a| self.is_no_array(a)),
-            _ => {}
-        }
-        matches!(self.p.types.kind(e.ty), TyKind::Adt(d, _)
-            if matches!(self.p.def(*d), Def::Adt(a)
-                if a.kind == hir::AdtKind::Class && a.name != PRELUDE_PROXY))
+    /// A proxy is made here.
+    pub(super) fn makes_proxy(&mut self, by_std: bool) {
+        self.makes = self.makes.with(Makes { any: true, by_std });
     }
 }
 

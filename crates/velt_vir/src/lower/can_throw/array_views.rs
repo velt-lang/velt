@@ -1,5 +1,5 @@
-//! std's functions of a view of an array (std/lang/hooks/array_view.velt), which run a proxy's traps
-//! where the view's original is one.
+//! Which operations on an array may throw because it may be a view of an `any`'s
+//! (std/lang/hooks/array_view.velt).
 
 use std::collections::BTreeSet;
 
@@ -7,7 +7,6 @@ use velt_sema::hir::{self, AdtKind, Def, DefId, Mentions, Program, TyId, TyKind,
 
 use super::solve::{is_std, Solver};
 use super::standing::shape;
-use super::traps::Makes;
 use super::types::open;
 use super::Source;
 use crate::lower::Cx;
@@ -16,8 +15,8 @@ use crate::lower::Cx;
 /// values, as [`named`] names them. Lowering has the same types under other numbers, so they go by name:
 /// two types of one name count for each other. The tuples have one name for all.
 /// Lowering tests the values of these types alone (`Boxing::array_views`), and what throws goes by the
-/// same: a program with a `Proxy` whose trap throws and no view of a `f32[]` pays nothing for one, nor for
-/// the arrays of its classes where one of them may be a view.
+/// same: a program with views of `number[]` and none of a `f32[]` pays nothing for one, nor for the
+/// arrays of its classes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::lower) struct Viewed(BTreeSet<Option<String>>);
 
@@ -128,57 +127,25 @@ fn open_within(p: &Program, types: &TyTable, e: TyId, depth: u32) -> bool {
             }
 }
 
+/// Before the names of what a view does with its original.
+const ORIGINAL: &str = concat!(
+    velt_common::std_module!(lang_hooks_array_view_original),
+    "::"
+);
+
 /// How deep a type is named.
 const DEPTH: u32 = 4;
 
-/// Which views of arrays may run a trap that throws.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct ArrayTraps {
-    /// Any, and those of elements that may be an object.
-    pub any: bool,
-    pub of_objects: bool,
-}
-
-impl ArrayTraps {
-    /// `shapes`: one body of std's functions of a view is every element type's.
-    pub fn new(traps: bool, shapes: bool, makes: Makes) -> ArrayTraps {
-        let of_objects = traps && makes.any;
-        ArrayTraps {
-            any: traps && makes.of_array || shapes && of_objects,
-            of_objects,
-        }
-    }
-
-    pub fn some(self) -> bool {
-        self.any || self.of_objects
-    }
-
-    /// Of those of the array type `t`?
-    pub fn of(self, types: &TyTable, t: TyId) -> bool {
-        self.any || self.of_objects && !holds_no_object(types, t)
-    }
-}
-
-/// Is `t` a number, `bool` or `string`, or arrays of them, or one or nothing?
-fn holds_no_object(types: &TyTable, t: TyId) -> bool {
-    match types.kind(t) {
-        TyKind::Array(x) | TyKind::Option(x, _) => holds_no_object(types, *x),
-        _ => is_scalar(types, t),
-    }
-}
-
 impl Solver<'_, '_> {
-    /// May an operation on an array of the type `t` that is a view run code that throws: a trap of a proxy
-    /// the program makes? The array is one behind a proxy of an array: an object that is none, or a proxy
-    /// of one, is refused where it is cast. But an element that is an object may be any proxy, which is
-    /// read where it is made one of the view's type. std makes proxies itself, its views of objects.
+    /// May an operation on an array that is a view fail? The view's original may hold an element that
+    /// isn't of the view's type, which a read converts; it may be frozen, which refuses a write; and it
+    /// may be a proxy or hold objects with accessors, whose code throws. Each is an error of the
+    /// operation, which goes on to whoever called the function that does it. An array that is no view has
+    /// none of them, so only operations on arrays of the types of [`Viewed`] ask.
     ///
-    /// An element that isn't of the view's type, or a write a frozen original refuses, is a fault: the
-    /// function that asks for it may catch it, and who calls that one can't. (Known once every body is
-    /// read.)
-    pub(super) fn array_view_throws(&self, t: TyId) -> bool {
-        let runs = ArrayTraps::new(self.traps, self.shapes, self.makes);
-        runs.of(self.types, t)
+    /// Not without one error type for all: the checker's types say there what may be thrown.
+    pub(super) fn view_faults(&self) -> bool {
+        self.p.types.one_error.is_some()
     }
 
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs
@@ -190,8 +157,8 @@ impl Solver<'_, '_> {
     }
 
     /// The `T[]` whose view one of std's functions of an `ArrayView<T>` is given. What the function does
-    /// with the original may run a trap where an array of that type may be a view of a proxy, as each
-    /// operation on such an array says that calls it: caller and callee have one answer.
+    /// with the original may fail where an array of that type may be a view, as each operation on such an
+    /// array says that calls it: caller and callee have one answer.
     pub(super) fn viewed_by(&mut self, f: &hir::FnDef) -> Option<TyId> {
         let p = self.p;
         let x = element(&p.types, |d| p.def(d), f)?;
@@ -201,21 +168,24 @@ impl Solver<'_, '_> {
     /// Is `s`, in one of those functions, what an operation on the view's original may run? They are
     /// functions of their own too, for every view (std/lang/hooks/array_view_original.velt).
     pub(super) fn of_original(&self, s: &Source) -> bool {
-        const OF: &str = concat!(
-            velt_common::std_module!(lang_hooks_array_view_original),
-            "::"
-        );
         match s {
             Source::Getter => true,
-            Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(OF)),
+            Source::Fn(d, _) => {
+                matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(ORIGINAL))
+            }
             _ => false,
         }
+    }
+
+    /// Is `f` one of those of its own, in a program that has views?
+    pub(super) fn writes_original(&self, f: &hir::FnDef) -> bool {
+        self.view_faults() && !self.viewed.is_empty() && f.name.starts_with(ORIGINAL)
     }
 }
 
 impl Cx<'_> {
-    /// Is `d` a function of an array's view? At a type whose arrays are no views of a proxy it throws
-    /// nothing, and what its body could throw there never runs: not found to be missed (`Cx::miss`).
+    /// Is `d` a function of an array's view? At a type whose arrays are no views it throws nothing, and
+    /// what its body could throw there never runs: not found to be missed (`Cx::miss`).
     pub(in crate::lower) fn is_view_fn(&self, d: DefId) -> bool {
         let def = |d| self.hir.def(d);
         matches!(def(d), Def::Fn(f) if element(self.hir.types(), def, f).is_some())

@@ -38,7 +38,10 @@ impl FnLower<'_, '_> {
             || all && self.cx.trap_errors();
         self.any_call_routes =
             self.user_body || all || velt_common::std_modules::calls_any_for_caller(&f.name);
-        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        // What a view does with its original (can_throw/ counts it: `Solver::writes_original`).
+        let original = [velt_common::std_module!(lang_hooks_array_view_original)];
+        self.cast_routes =
+            in_module(&velt_common::std_modules::CAST_CATCH_MODULES) || all && in_module(&original);
     }
 
     /// Field `name` of the proxy `u` through its `get` trap, whose error this body routes: the

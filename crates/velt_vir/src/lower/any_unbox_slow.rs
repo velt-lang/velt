@@ -60,6 +60,7 @@ impl Glue {
                 | Glue::AnyWalk(_)
                 | Glue::AnyFill(_)
                 | Glue::AnyElements
+                | Glue::FromAnyTry { .. }
         )
     }
 }
@@ -241,12 +242,20 @@ impl FnLower<'_, '_> {
     /// message at `msg` where that stops with the `TypeError` (any_errors.rs `cast_failed`; its
     /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
     pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
+        self.giving_error_back(args[4], |lw| {
+            lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        });
+    }
+
+    /// The body `convert` of glue that gives back `false`, with the message at `msg`, where a conversion
+    /// stops with a `TypeError`.
+    pub(super) fn giving_error_back(&mut self, msg: vir::Local, convert: impl FnOnce(&mut Self)) {
         let any = self.cx.any_ty();
-        let msg = self.deref_param(args[4], any);
+        let msg = self.deref_param(msg, any);
         self.cast_fail.msg = Some(msg.clone());
         let runs = self.cx.conversions_run_code();
         let Some(e) = self.cx.hir.types().one_error.filter(|_| runs) else {
-            return self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+            return convert(self);
         };
         // What the program's code throws meanwhile (a proxy's trap, an accessor) goes back in the
         // message's place: std's `anyThrownError` throws it as it is.
@@ -258,7 +267,7 @@ impl FnLower<'_, '_> {
             slot,
             ty: e,
         });
-        self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        convert(self);
         self.scopes.pop();
         self.switch_to(handler);
         self.any_into(Operand::Copy(Place::local(slot)), e, any, &msg);
