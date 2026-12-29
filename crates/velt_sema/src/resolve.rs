@@ -34,6 +34,30 @@ pub(crate) struct TyEnv {
     pub this_ty: Option<TyId>,
 }
 
+/// Is `name` one of the types with arguments the check makes itself where the program declares none of
+/// that name (`Array<T>`, `Partial<T>`)?
+pub fn is_built_in_generic(name: &str) -> bool {
+    matches!(
+        name,
+        "Array"
+            | "ReadonlyArray"
+            | "shared"
+            | "Shared"
+            | "Promise"
+            | "ReadonlyMap"
+            | "ReturnType"
+            | "Parameters"
+            | "NonNullable"
+            | "Awaited"
+            | "Exclude"
+            | "Extract"
+            | "Uppercase"
+            | "Lowercase"
+            | "Capitalize"
+            | "Uncapitalize"
+    ) || crate::utility_types::OPERATORS.contains(&name)
+}
+
 impl TyEnv {
     pub fn new(module: usize, params: &[String]) -> Self {
         TyEnv {
@@ -330,6 +354,7 @@ impl Ctx<'_> {
                 .primitive(name)
                 .filter(|_| !simd_outside_std && !shadowed)
         }) {
+            debug_assert!(crate::types::is_built_in_type_name(name));
             if !args.is_empty() {
                 self.err(
                     format!("type `{name}` does not take type arguments"),
@@ -487,6 +512,9 @@ impl Ctx<'_> {
         args: &[ast::TypeExpr],
         env: &TyEnv,
     ) -> Option<TyId> {
+        if !is_built_in_generic(name) {
+            return None;
+        }
         let arity = match name {
             // `ReadonlyArray<T>` (and `readonly T[]`, parsed as it) is `T[]` for now: TypeScript's
             // checks that it is not written to are not made yet.

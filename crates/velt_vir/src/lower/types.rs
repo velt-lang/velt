@@ -285,9 +285,10 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+            let mut keys: Vec<(TyId, TyId)> = super::record::table(|o| {
                 self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
             });
+            keys.sort_unstable_by_key(|(k, _)| k.0);
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
