@@ -21,7 +21,9 @@ use crate::native::{
 };
 
 mod apple_sdk;
+mod kept;
 mod runs;
+pub use kept::Keeps;
 pub use runs::{leave_cores, Stop};
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
@@ -73,18 +75,27 @@ pub struct CBuildRequest<'a> {
     pub first_for_target: &'a dyn Fn(),
     /// Ends the build where somebody else may: it fails then.
     pub stop: &'a Stop,
+    /// Where finished bundles are kept for other checkouts; `None`: this one is compiled here.
+    pub keeps: Option<&'a dyn Keeps>,
 }
 
-/// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
-/// a time checks and writes it.
+/// The bundle of `req`: the one at `req.out` when its key is current, else the one another checkout
+/// left ([`kept`]), else built. One process at a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let name = &req.manifest.package.name;
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
-    let key = current_key(&req, &|path| std::fs::read(path))?;
+    let read = |path: &Path| std::fs::read(path);
+    let key = current_key(&req, &read)?;
     let recorded = std::fs::read_to_string(&key_file).ok();
     if recorded.as_deref() == Some(key.as_str()) {
         if let Ok(lib) = NativeLib::open(req.out, req.origin.clone()) {
+            return Ok(lib);
+        }
+    }
+    let shared = req.keeps.zip(kept::shared_key(&req, &key));
+    if let Some(bundle) = shared.as_ref().and_then(|(keeps, key)| keeps.get(key)) {
+        if let Some(lib) = take(&req, &bundle, &key)? {
             return Ok(lib);
         }
     }
@@ -102,11 +113,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
-    // Its own name: a compiler of a process that was ended may still write to that one's.
-    let tmp = req
-        .out
-        .with_extension(format!("tmp-{}", std::process::id()));
-    clean_left(req.out)?;
+    let tmp = new_dir(req.out)?;
     let mut c = std::collections::BTreeMap::new();
     let built = (|| {
         for (lib, config) in req.manifest.c_source_libraries() {
@@ -142,12 +149,45 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if let Some(mark) = linked {
         let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
     }
+    // Not of sources that changed while they were compiled.
+    if let Some((keeps, shared)) = shared.filter(|_| current_key(&req, &read).as_ref() == Ok(&key))
+    {
+        if let Some(bundle) = kept::packed(&tmp) {
+            keeps.put(&shared, &bundle);
+        }
+    }
+    put_in_place(&req, &tmp, &key)?;
+    NativeLib::open(req.out, req.origin)
+}
+
+/// Puts the finished bundle in `tmp` at `req.out`, and beside it what it was built from.
+fn put_in_place(req: &CBuildRequest, tmp: &Path, key: &str) -> Result<(), String> {
     clean(req.out)?;
-    std::fs::rename(&tmp, req.out)
+    std::fs::rename(tmp, req.out)
         .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
     // Best effort: without it the next build runs zig again.
-    let _ = std::fs::write(&key_file, key);
-    NativeLib::open(req.out, req.origin)
+    let _ = std::fs::write(req.out.with_extension("key"), key);
+    Ok(())
+}
+
+/// The kept `bundle` put at `req.out`. `None` when it is none: it is built then.
+fn take(req: &CBuildRequest, bundle: &[u8], key: &str) -> Result<Option<NativeLib>, String> {
+    let tmp = new_dir(req.out)?;
+    let opens =
+        kept::unpack(bundle, &tmp).is_some() && NativeLib::open(&tmp, req.origin.clone()).is_ok();
+    if !opens {
+        clean(&tmp)?;
+        return Ok(None);
+    }
+    put_in_place(req, &tmp, key)?;
+    NativeLib::open(req.out, req.origin.clone()).map(Some)
+}
+
+/// Where the bundle of `out` is made: a name of its own, as a compiler of a process that was ended may
+/// still write to that one's.
+fn new_dir(out: &Path) -> Result<PathBuf, String> {
+    clean_left(out)?;
+    Ok(out.with_extension(format!("tmp-{}", std::process::id())))
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.

@@ -36,6 +36,33 @@ pub fn first_for_target(target: &str) {
     );
 }
 
+/// Finished bundles, in the build cache: whole ones alone, by their print, and those not used for long go
+/// with the rest of it. Another compiler may build them otherwise and has its own.
+struct InCache;
+
+impl InCache {
+    const KIND: &str = "c-libraries";
+
+    fn key(key: &str) -> velt_build_cache::Key {
+        let mut h = velt_build_cache::KeyHasher::new();
+        h.part(&crate::build_cache::compiler_identity().0);
+        h.part(key.as_bytes());
+        h.finish()
+    }
+}
+
+impl c_build::Keeps for InCache {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        crate::build_cache::cache()?.get_key(Self::KIND, &Self::key(key))
+    }
+
+    fn put(&self, key: &str, bundle: &[u8]) {
+        if let Some(cache) = crate::build_cache::cache() {
+            cache.put_key(Self::KIND, &Self::key(key), bundle);
+        }
+    }
+}
+
 /// Is a library of `c_libs` built from `sources`?
 pub fn are_built(c_libs: &[String]) -> bool {
     c_libs.iter().any(|l| l.starts_with(BUNDLED))
@@ -73,6 +100,7 @@ pub(super) fn bundle_of(
                 },
                 first_for_target: &|| first_for_target(target),
                 stop,
+                keeps: crate::build_cache::cache().map(|_| &InCache as &dyn c_build::Keeps),
             })
         }
         None => Err(format!(

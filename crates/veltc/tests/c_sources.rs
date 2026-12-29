@@ -13,6 +13,7 @@ mod c_source_platforms;
 mod c_sources_beside;
 #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
 mod c_sources_handed;
+mod c_sources_kept;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;

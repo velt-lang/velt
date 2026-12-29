@@ -46,6 +46,7 @@ fn unchanged_sources_are_read_once() {
         compiling: &|| {},
         first_for_target: &|| {},
         stop: &Default::default(),
+        keeps: None,
     };
     let read = std::cell::Cell::new(0);
     // The files read for the key, which is always the one by their contents.
@@ -101,6 +102,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            keeps: None,
         })
         .unwrap()
     };
@@ -188,6 +190,7 @@ fn the_key_covers_the_target_s_platforms() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            keeps: None,
         };
         full_key(&req).unwrap()
     };
@@ -442,6 +445,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            keeps: None,
         })
         .unwrap()
     };
