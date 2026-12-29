@@ -170,6 +170,8 @@ fn sorted_items<'a>(
     let mut out: Vec<(String, DefRef)> = items
         // Nor a constant the check made for a pattern (`crate::module_destructure`).
         .filter(|(n, _)| !crate::type_meanings::is_marked_key(n) && !n.starts_with('<'))
+        // Nor a signature of an overloaded function, which is listed itself.
+        .filter(|(n, _)| crate::overloads::sig_of(n).is_none())
         .filter_map(|(n, it)| Some((n.clone(), resolve(&Target::of_item(*it))?)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
