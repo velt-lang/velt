@@ -122,15 +122,22 @@ pub fn member_version(dir: &Path) -> Result<String, String> {
     // A link (npm's `node_modules/x`) is no member; what it leads to may be.
     let real = std::fs::canonicalize(&at).map(|d| relpath::plain(&d));
     let real = real.ok().filter(|real| *real != at);
+    let mut without: Option<PathBuf> = None;
     for at in std::iter::once(at).chain(real) {
         let Some(root) = find_root(&at) else {
             continue;
         };
+        // The same workspace by another name has the same answer, said of the path that was given.
+        let same = |w: &PathBuf| std::fs::canonicalize(w).ok() == std::fs::canonicalize(&root).ok();
+        if without.as_ref().is_some_and(same) {
+            continue;
+        }
         let path = root.join(WORKSPACE_FILE);
         let file = WorkspaceFile::from_path(&path)?;
         let shown = path.display();
         if !velt_toolchain::members::lists(&file.members, &relpath::relative(&at, &root)) {
             why = format!("{written}, but {shown} does not list this package in its `members`");
+            without = Some(root);
             continue;
         }
         return file.version.ok_or_else(|| {

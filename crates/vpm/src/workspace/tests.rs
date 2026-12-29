@@ -248,3 +248,25 @@ fn a_linked_member_has_its_workspace_s_version() {
     let manifest = Manifest::from_dir(&modules.join("a")).unwrap();
     assert_eq!(manifest.package.version, "0.7.0");
 }
+
+/// Reached through a link above it, as macOS's `/var` is one, a package's error names the workspace by the
+/// path that was given.
+#[cfg(unix)]
+#[test]
+fn an_error_names_both_files_by_the_path_that_was_given() {
+    let e = env(r#"{ members: ["a"], version: "0.7.0" }"#);
+    let other = e.root.join("other");
+    write_package(&other, "other", "");
+    let text = std::fs::read_to_string(other.join(MANIFEST_FILE)).unwrap();
+    std::fs::write(
+        other.join(MANIFEST_FILE),
+        text.replace("0.1.0", "workspace"),
+    )
+    .unwrap();
+    let link = e.root.parent().unwrap().join("link");
+    std::os::unix::fs::symlink(&e.root, &link).unwrap();
+    let err = Manifest::from_dir(&link.join("other")).unwrap_err();
+    let file = link.join(WORKSPACE_FILE);
+    let why = format!("but {} does not list this package", file.display());
+    assert!(err.contains(&why), "{err}");
+}

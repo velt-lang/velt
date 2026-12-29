@@ -74,6 +74,15 @@ describe("a member with `version: \"workspace\"`", () => {
     put(r.app, "node_modules/.keep", "");
     symlinkSync(join(r.lib, "low"), join(r.app, "node_modules/low"));
     expect(versionIn(join(r.app, "node_modules/low"))).toBe("0.7.0");
+    // An error names the workspace's file by the path that was given.
+    const link = join(r.root, "link");
+    symlinkSync(r.lib, link);
+    r.file(`members: ["ui"], version: "0.7.0"`);
+    expect(
+      thrown(() => {
+        manifestAt(join(link, "low"));
+      }),
+    ).toContain(`but ${join(link, WORKSPACE_FILE)} does not list this package`);
   });
 
   it("is that version from a git repository, whose workspace comes along", async () => {
