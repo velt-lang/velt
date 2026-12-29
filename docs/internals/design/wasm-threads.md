@@ -131,12 +131,33 @@ list from `memory.grow`, at least 4 MiB at a time. The module defines `malloc` a
 (`heap_threads_c.velt`), so std's `declare c` of them use the same heap.
 
 In a program that a debug-built `velt` makes, `VELT_DEBUG_ALLOC` changes nothing: this heap always
-checks its blocks there (`heap_marks.velt`). A block or a run of pages given back is filled and
-marked. Giving it back again, giving back an address where no block starts, and a byte that changed
-before the memory is handed out next each end the program with a sentence that starts with
-`velt heap:` and exit code 134. With `VELT_RC_STATS=1` in `runVelt`'s `env` the end of the program
-says how many blocks were made and given back; what C's names take, and the threads' stacks, are not
-counted. A program that a released `velt` makes has none of this code.
+checks its blocks there (`heap_marks.velt`). What an address is, no block's start, a free block's or
+a live one's, stands in a table beside the memory, and a block comes back by one atomic change
+there, so of two workers that give the same one back at once, one is told. Memory given back is
+filled until it is handed out again. Giving a block back twice, giving back an address where no
+block starts, and a byte that changed in between each end the program with a sentence that starts
+with `velt heap:` and exit code 134. With `VELT_RC_STATS=1` in `runVelt`'s `env` the end of the
+program says how many blocks were made and given back; what C's names take, and the threads'
+stacks, are not counted. A program that a released `velt` makes has none of this code.
+
+### The end of a stack
+
+WebAssembly has no protected pages. The first thread's stack lies at the start of the memory, where
+running over it traps; the others' lie among the heap's blocks. So every function that keeps locals
+in memory reads one byte once it lowered the stack pointer, at address 0 while the pointer is above
+the thread's end and at 2 GiB, which the memory never reaches, once it is below
+(`crates/velt_codegen_llvm/src/llc/stack_guard.rs`). The thread traps there before the function
+wrote anything, and the glue says that the stack ran out. A call back from JavaScript goes on on the
+same stack, so the same end holds for it.
+
+The check has no size of frame below which it is left out, and needs none: a size would rest on
+engines stopping a recursion of small frames before 8 MiB of them, which they don't. A node worker
+goes 71,313 calls deep, 8.7 MiB of 128-byte frames; a worker of Chromium 7,969. Without a branch the
+check costs 0.2 % in a program that writes and parses JSON and 1.9 % in one that does nothing but
+call. What it does not see is a function that calls nothing, which LLVM lets use 128 bytes below the
+pointer without lowering it, and code of the C library and of velt_support. The end is therefore
+taken 16 KiB above the last byte of the stack. std's deep walks (`JSON.stringify` with a replacer)
+know the thread's end too and stop with their `RangeError`.
 
 ### How a program asks
 
@@ -266,9 +287,6 @@ threads are a build's choice.
 - A loop that runs for seconds in one call stays in V8's first, slower code, which it does not swap
   while a function runs. Work that calls a function or awaits in each round gets the fast code.
 - WebAssembly has no way to run host functions of one thread's JavaScript values on another.
-- The depth of a thread's stack is not checked: an overflow of the stack in linear memory is
-  caught only for the first thread. The engine's own limit on nested calls comes first in the
-  programs measured.
 
 ## Not yet implemented
 
