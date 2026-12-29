@@ -156,15 +156,17 @@ pub trait ProgramLoader: Send + Sync {
     /// build and run a program. The loader copies what it needs into the job it returns, which
     /// the server runs on a thread of its own once the document has been analyzed, and adds
     /// what it finds to the document's diagnostics when it is done (requests never wait for
-    /// it). Spans index `sm`'s files. `None` (the default): there are none.
+    /// it). Spans index `sm`'s files. `asked`: what the program asks the generators for. `None` (the
+    /// default): they would find nothing.
     fn slow_diagnostics(
         &self,
         path: &Path,
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        asked: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
-        let _ = (path, sm, modules, root);
+        let _ = (path, sm, modules, root, asked);
         None
     }
 }
