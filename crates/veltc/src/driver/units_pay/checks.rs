@@ -58,6 +58,11 @@ impl Checks {
         })
     }
 
+    /// The rounds by the unit that keep the next check from it, where a whole one is known to take fewer.
+    pub(super) fn too_many(&self) -> Option<usize> {
+        (self.wait > 0 && self.whole.is_some_and(|w| self.unit > w)).then_some(self.unit)
+    }
+
     /// Does this tell the next check something?
     pub(super) fn tells(&self) -> bool {
         *self != Checks::default()

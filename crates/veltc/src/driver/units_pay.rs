@@ -232,7 +232,7 @@ const KIND: &str = "rounds";
 /// What the builds of a program leave for its next one, where that tells it something: a file for
 /// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole>
 /// <whole checks> <first load> <rounds of the last whole one> <std used>` with `-` for what isn't
-/// known, and for checks the key of std's unit and what [`Checks`] has. Another edit reads an old
+/// known, for checks the key of std's unit and what [`Checks`] has, and for a large program `by=<compiler>`. Another edit reads an old
 /// one, and one cut short tells something wrong: either costs one build the dearer way. A check of
 /// another compiler, or with another std, takes none of [`Checks`] ([`Note::of_std`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -251,11 +251,14 @@ pub(super) struct Note {
     /// number is enough, and each renews it. One by the unit hands on what a whole one before it counted
     /// ([`Used::whole`]), so another std or compiler forgets it.
     used: Option<Used>,
-    /// The key of the unit `checks` tells of; for the builds of a large program the compiler that
-    /// took the rounds `unit` has ([`Note::of_compiler`]).
+    /// The key of the unit `checks` tells of.
     std: Option<u64>,
     /// Of the program's checks, which use none of the first three.
     checks: Checks,
+    /// Of a large program: the compiler that took the rounds `unit` and `checks` have by the unit.
+    by: Option<u64>,
+    /// Of a build, not in its file: the rounds by the unit that keep the program's `velt check`s from it.
+    checked: Option<usize>,
 }
 
 impl Note {
@@ -266,12 +269,20 @@ impl Note {
             let path = Note::path(cache, opts, scope.check_only)?;
             let note = Note::parse(&std::fs::read_to_string(&path).ok()?)?;
             cache.used_own(&path);
-            Some(match (scope.check_only, note.std) {
-                (false, Some(_)) => note.of_compiler(compiler()),
-                _ => note,
-            })
+            Some(note)
         };
-        read().unwrap_or_default()
+        let note = read().unwrap_or_default();
+        match scope.check_only {
+            true => note,
+            false => note.of_compiler(compiler(), &Note::of_checks(opts)),
+        }
+    }
+
+    /// The note of the program's `velt check`s, as it is for whatever std.
+    fn of_checks(opts: &BuildOptions) -> Note {
+        let path = crate::build_cache::cache().and_then(|c| Note::path(c, opts, true));
+        let text = path.and_then(|p| std::fs::read_to_string(p).ok());
+        text.and_then(|t| Note::parse(&t)).unwrap_or_default()
     }
 
     fn path(
@@ -287,7 +298,12 @@ impl Note {
     }
 
     fn parse(text: &str) -> Option<Note> {
-        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut words: Vec<&str> = text.split_whitespace().collect();
+        let by = match words.last().and_then(|w| w.strip_prefix("by=")) {
+            Some(by) => Some(by.parse().ok()?),
+            None => None,
+        };
+        words.truncate(words.len() - usize::from(by.is_some()));
         let (&[unit, whole, since, first, last, used], checks) = words.split_first_chunk()?;
         let (std, checks) = match checks {
             [] => (None, Checks::default()),
@@ -315,6 +331,8 @@ impl Note {
             },
             std,
             checks,
+            by,
+            checked: None,
         })
     }
 
@@ -327,12 +345,13 @@ impl Note {
         self
     }
 
-    /// The note for builds by this compiler, `now`: how many rounds the unit took another, which a large
-    /// program would keep to, isn't its.
-    fn of_compiler(mut self, now: u64) -> Note {
-        if self.std.is_some_and(|of| of != now) {
-            (self.unit, self.whole, self.since, self.std) = (None, None, 0, None);
+    /// The note for builds by the compiler `now`: how many rounds the unit took another, which a large
+    /// program would keep to, isn't its. `checks`: the note of the program's checks.
+    fn of_compiler(mut self, now: u64, checks: &Note) -> Note {
+        if self.by.is_some_and(|by| by != now) {
+            (self.unit, self.whole, self.since, self.by) = (None, None, 0, None);
         }
+        self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
         self
     }
 
@@ -346,18 +365,15 @@ impl Note {
         let (unit, whole, last) = (rounds(self.unit), rounds(self.whole), rounds(self.last));
         let used = self.used.map_or("-".to_string(), |u| u.text());
         let checks = match self.std {
-            Some(std)
-                if self.checks.tells()
-                    || self.unit.is_some()
-                    || self.used.is_some_and(|u| u.by_unit) =>
-            {
+            Some(std) if self.checks.tells() || self.used.is_some_and(|u| u.by_unit) => {
                 format!(" {std} {}", self.checks.text())
             }
             _ => String::new(),
         };
         format!(
-            "{unit} {whole} {} {first} {last} {used}{checks}\n",
-            self.since
+            "{unit} {whole} {} {first} {last} {used}{checks}{}\n",
+            self.since,
+            self.by.map_or(String::new(), |by| format!(" by={by}")),
         )
     }
 
@@ -378,15 +394,16 @@ impl Note {
     }
 
     /// Why a large program doesn't go by the unit for what is known of its whole checks, if so.
-    /// (Whether a `velt check` takes more rounds by the unit [`Checks`] tells. An older velt noted no
-    /// compiler with the rounds of a build: they are another's.)
+    /// (Whether a `velt check` takes more rounds by the unit [`Checks`] tells, and a build that hasn't
+    /// tried it takes that for its own. An older velt noted no compiler with its rounds: they are another's.)
     fn not_for_large(&self) -> Option<String> {
-        match (self.last, self.unit) {
+        let own = self.unit.filter(|_| self.by.is_some());
+        match (self.last, own.or(self.checked)) {
             (None, _) => Some("no whole build or check before".to_string()),
             (Some(r), _) if r > MOST_ROUNDS => Some(format!(
                 "its last whole check took {r} rounds, more than {MOST_ROUNDS}"
             )),
-            (Some(r), Some(unit)) if unit > r && self.std.is_some() => Some(format!(
+            (Some(r), Some(unit)) if unit > r => Some(format!(
                 "its last check by the unit took {unit} rounds, more than the {r} of a whole one"
             )),
             (Some(_), _) => None,
@@ -397,12 +414,14 @@ impl Note {
     /// different numbers for one program, so a whole check takes back what one by the unit said only
     /// when it takes fewer than the first whole check after it did: the program is another then. One
     /// whose whole check takes a single round can't show that, so after [`TRY_AGAIN`] whole checks
-    /// the unit is asked once more, but for a `large` program.
-    fn after(&self, by_unit: bool, rounds: usize, large: bool) -> Note {
+    /// the unit is asked once more. Not for a large program, of which `large` is the compiler at work: it keeps
+    /// to what the unit took this compiler, and to nothing an older velt left.
+    fn after(&self, by_unit: bool, rounds: usize, large: Option<u64>) -> Note {
         let since = self.since + 1;
-        let (unit, whole, since) = match (by_unit, self.unit, self.whole) {
+        let known = self.unit.filter(|_| large.is_none() || self.by.is_some());
+        let (unit, whole, since) = match (by_unit, known, self.whole) {
             (true, ..) => (Some(rounds), None, 0),
-            (false, Some(_), _) if since >= TRY_AGAIN && !large => (None, None, 0),
+            (false, Some(_), _) if since >= TRY_AGAIN && large.is_none() => (None, None, 0),
             (false, Some(unit), None) => (Some(unit), Some(rounds), since),
             (false, Some(unit), Some(before)) if rounds >= before => {
                 (Some(unit), Some(before), since)
@@ -413,6 +432,8 @@ impl Note {
             unit,
             whole,
             since,
+            by: large.filter(|_| unit.is_some()),
+            checked: self.checked,
             ..Note::default()
         }
     }
@@ -623,19 +644,18 @@ impl Rounds {
         let Some(path) = Note::path(cache, opts, self.check_only) else {
             return;
         };
+        let large = self.large.then(compiler);
         let mut note = match self.check_only {
-            false => self.note.after(self.by_unit, rounds, self.large),
+            false => self.note.after(self.by_unit, rounds, large),
             // The unit isn't asked, so the check tells nothing of the two ways.
             true if self.little => self.note.clone(),
             true => Note {
                 std: self.note.std,
                 checks: self.note.checks.after(self.by_unit, rounds, self.large),
+                by: large,
                 ..Note::default()
             },
         };
-        if !self.check_only && self.large && note.unit.is_some() {
-            note.std = Some(compiler());
-        }
         note.last = self.last_whole(rounds, ended);
         note.used = self.used(bodies, left, executor, ended);
         // Does the program go whole the next time, whatever its rounds?

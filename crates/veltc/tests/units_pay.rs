@@ -479,7 +479,8 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
 }
 
 /// A large program whose check takes one round whole and counts two by the unit goes by the unit once,
-/// which tells, and whole from then on, a check as a build. A small one stays with the unit.
+/// which tells, and whole from then on, a check as a build. A build of one that was checked doesn't try. A
+/// small one stays with the unit.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -518,7 +519,7 @@ fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
             "its last check by the unit took 2 rounds, more than the 1 of a whole one",
         ),
     ] {
-        let said = ways("large", &large, command);
+        let said = ways(&format!("large_{command}"), &large, command);
         assert_eq!(
             by_unit(&said),
             [false, true, false, false, false],
@@ -526,4 +527,6 @@ fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
         );
         assert!(said[2].contains(why) && said[4].contains(why), "{said:?}");
     }
+    let said = ways("large_check", &large, "build");
+    assert_eq!(by_unit(&said), [false; 5], "{said:?}");
 }

@@ -47,12 +47,17 @@ def main():
     for side, of in zip(("base", "head"), sys.argv[2:4]):
         velt, home = of.split("=")
         sides[side] = (os.path.abspath(velt), os.path.abspath(home))
-    out, n = tempfile.mkdtemp(), int(time.time()) % 1_000_000
+    with tempfile.TemporaryDirectory() as out:
+        measure(runs, sides, out)
+
+
+def measure(runs, sides, out):
+    n = int(time.time()) % 1_000_000
     for of in sys.argv[4:]:
         name, place = of.split("=")
         where, main_file = place.split(":")
         path = os.path.join(where, main_file)
-        with open(path) as f:
+        with open(path, "rb") as f:
             before = f.read()
         try:
             for command in ("check", "build"):
@@ -72,7 +77,7 @@ def main():
                     print(f"{name}\t{command}\t{side}\t{took[mid]:.2f} s (best {took[0]:.2f})\t{most[mid]:.0f} MB\t"
                           f"first three {first}\t{' '.join(r[2] for r in rows)}", flush=True)
         finally:
-            with open(path, "w") as f:
+            with open(path, "wb") as f:
                 f.write(before)
 
 
