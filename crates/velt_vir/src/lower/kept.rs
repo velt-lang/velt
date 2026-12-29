@@ -18,6 +18,7 @@ use velt_common::FileId;
 use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::{Change, Summary};
 
+use super::boxing::told::News;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{Cx, Work};
@@ -30,9 +31,9 @@ mod answers;
 mod given;
 #[path = "reread.rs"]
 mod reread;
-use given::Entries;
-pub(super) use given::Given;
 pub(super) use answers::About;
+pub(super) use given::Given;
+use given::Tables;
 
 #[path = "kept_places.rs"]
 mod places;
@@ -74,11 +75,9 @@ pub struct Delta {
     pub funcs: Vec<(u32, vir::Function)>,
     /// The program's function count.
     pub len: usize,
-    /// Of the types and statics what the last version hasn't.
-    tables: (Entries<vir::AggLayout>, Entries<vir::StaticData>),
-    pub externs: Vec<vir::ExternFn>,
+    /// Of the types, the statics, the externs and the debug types what the last version hasn't.
+    tables: Tables,
     pub files: Vec<String>,
-    pub debug_types: Vec<vir::DebugTy>,
 }
 
 impl Delta {
@@ -114,10 +113,8 @@ impl Delta {
             changes.renamed = others.iter().any(|i| !changed.contains(i));
         }
         changes.funcs = changed;
-        changes.names = renamed || program.externs.len() != self.externs.len();
-        program.externs = self.externs;
+        changes.names |= renamed;
         program.files = self.files;
-        program.debug_types = self.debug_types;
         changes
     }
 }
@@ -522,10 +519,10 @@ impl Cx<'_> {
         // and the release of the static atomics is registered when the code uses one holding a
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
-        let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         self.forget_gone();
-        let facts = (self.facts.clone(), self.funcs.len());
+        let told = self.told();
+        let types = self.types.len();
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
@@ -561,23 +558,31 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
-        if let Some(what) = self.told_since(facts) {
+        let news = self.told_since(told);
+        if let News::ForOthers(what) = news {
             return Err(format!(
                 "the edit tells lowering something new of the program ({what})"
             ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        let mut next = self.close_boxing();
-        if next.looks_into_others(&counted) {
-            self.trace_again(&next)?;
-            next = self.close_boxing();
-        }
-        if next != self.boxing {
-            return Err(format!(
-                "the edit counts other types: {}",
-                counted.changes(&next)
-            ));
+        // The counted types are closed over the facts, the types and what closures and generators hold.
+        let same = matches!(news, News::Nothing)
+            && self.types.len() == types
+            && old.is_none_or(|old| self.same_parts(old, files));
+        if same {
+            #[cfg(debug_assertions)]
+            self.assert_closed();
+        } else {
+            let mut next = self.close_boxing();
+            if next.looks_into_others(&self.boxing) {
+                self.trace_again(&next)?;
+                next = self.close_boxing();
+            }
+            if next != self.boxing {
+                let changes = self.boxing.changes(&next);
+                return Err(format!("the edit counts other types: {changes}"));
+            }
         }
         self.unfreeze_module_reach();
         self.version_deferred();
@@ -680,20 +685,17 @@ impl Cx<'_> {
         let mut which: Vec<usize> = which.collect();
         which.sort_unstable();
         which.dedup();
+        let mut given = std::mem::take(&mut self.given);
+        let tables = given.take(self.whole_tables());
+        self.given = given;
         Delta {
             funcs: self.take_bodies(which.into_iter()),
             len: self.funcs.len(),
-            tables: self.given.take(&self.aggs, &self.statics),
-            externs: self.externs.clone(),
+            tables,
             files: self
                 .locs
                 .as_ref()
                 .map(|m| m.files.clone())
-                .unwrap_or_default(),
-            debug_types: self
-                .debug
-                .as_ref()
-                .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
     }

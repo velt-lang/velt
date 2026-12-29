@@ -33,7 +33,7 @@ mod replay;
 mod seed;
 mod set_kinds;
 mod shapes;
-mod told;
+pub(super) mod told;
 mod transfers;
 mod tuples;
 mod weak;

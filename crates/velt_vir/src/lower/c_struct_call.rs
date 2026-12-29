@@ -204,7 +204,7 @@ impl FnLower<'_, '_> {
             Some(_) => self.cx.c_call_shape(link, vparams, vret, abi),
             None => self.cx.extern_sym_c(link, vparams, vret, false, Some(abi)),
         };
-        self.cx.externs[id.0 as usize].c_decl = Some(decl);
+        self.cx.extern_mut(id).c_decl = Some(decl);
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
         self.call(
             vir::Callee::Extern(id),

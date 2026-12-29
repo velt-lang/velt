@@ -363,7 +363,7 @@ impl FnLower<'_, '_> {
             Some(f) => vir::Callee::Func(f),
             None => {
                 let id = self.cx.extern_sym_c(link, vparams, vret, c.variadic, None);
-                self.cx.externs[id.0 as usize].c_decl = Some(decl);
+                self.cx.extern_mut(id).c_decl = Some(decl);
                 vir::Callee::Extern(id)
             }
         };

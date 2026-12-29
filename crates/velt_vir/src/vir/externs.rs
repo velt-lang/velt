@@ -3,7 +3,7 @@
 
 use super::{HostImport, Ty};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExternFn {
     pub symbol: String,
     pub params: Vec<Ty>,

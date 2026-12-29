@@ -272,7 +272,9 @@ impl<'h> Cx<'h> {
         self.check_forms();
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
-        self.given.now(&self.aggs, &self.statics);
+        let mut given = std::mem::take(&mut self.given);
+        given.now(self.whole_tables());
+        self.given = given;
         vir::Program {
             aggs: self.aggs.clone(),
             funcs,
@@ -634,7 +636,9 @@ impl<'h> Cx<'h> {
                     "C extern `{symbol}` interned with two calling conventions"
                 ));
             }
-            self.externs[id.0 as usize].c_abi = c_abi;
+            if *had != c_abi {
+                self.extern_mut(id).c_abi = c_abi;
+            }
             return id;
         }
         if let Some(&id) = self.extern_map.get(symbol) {
@@ -650,7 +654,7 @@ impl<'h> Cx<'h> {
             return id;
         }
         let id = self.extern_sym(symbol, params, ret, false);
-        self.externs[id.0 as usize].variadic = true;
+        self.extern_mut(id).variadic = true;
         id
     }
 
@@ -701,7 +705,7 @@ impl<'h> Cx<'h> {
     ) -> ExternId {
         let symbol = format!("velt_host.{}.{}", import.module, import.name);
         let id = self.extern_sym(&symbol, params, ret, false);
-        let slot = &mut self.externs[id.0 as usize].host;
+        let slot = &mut self.extern_mut(id).host;
         if slot.as_ref().is_some_and(|h| *h != import) {
             ice(format_args!(
                 "host function `{symbol}` imported with two manifests"
