@@ -75,6 +75,7 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
             diags
         },
         late_refused: vec![],
+        asked: vec![],
         refs,
         types,
         contexts: params,

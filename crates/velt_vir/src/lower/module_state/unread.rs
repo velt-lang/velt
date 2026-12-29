@@ -226,7 +226,11 @@ impl Silent<'_, '_> {
             E::Global(d) => self.global(*d),
             E::Unary { expr: x, .. } | E::Cast(x) if !self.plain(x.ty) => None,
             // Whole numbers overflow, and are divided by zero.
-            E::Unary { expr: x, op } if *op == hir::UnOp::Neg && self.whole(x.ty) => None,
+            E::Unary { expr: x, op }
+                if *op == hir::UnOp::Neg && self.whole(x.ty) && !matches!(x.kind, E::Lit(_)) =>
+            {
+                None
+            }
             E::Binary { op, lhs, .. } if !self.plain(lhs.ty) || self.may_trap(*op, lhs.ty) => None,
             // A field of a proxy asks its handler.
             E::Field { .. } | E::Match { .. } if self.cx.proxy_loaded => None,
@@ -261,8 +265,9 @@ impl Silent<'_, '_> {
                 let args = self.all(args, ctor)?;
                 let does = match callee {
                     Callee::Def(d, _) => self.function(*d, false)?,
-                    // A reference to a value, a string made of plain ones.
-                    Callee::Intrinsic(I::Share | I::NullAs | I::StrConcat) => 0,
+                    // A reference to a value, a string made of plain ones, and a field that an object
+                    // literal leaves out.
+                    Callee::Intrinsic(I::Share | I::NullAs | I::StrConcat | I::FieldAbsent) => 0,
                     _ => return None,
                 };
                 Some(args.max(does))
