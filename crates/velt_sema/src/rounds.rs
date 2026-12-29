@@ -123,6 +123,7 @@ fn run_from<'m>(
     let mut retries = body::kept_literals::retries::Retries::default();
     let mut asked_first = AskedFirst::default();
     let mut strict_first = StrictFirst::default();
+    let reports_at_once = |cx: &Ctx| !recovered && cx.only_settled_errors();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -143,6 +144,11 @@ fn run_from<'m>(
                 drop(cx);
                 (cx, entry) = new_cx("round: literals with accessors", held, &seeds, last, &views);
                 continue;
+            }
+            // Its errors are the same in every round: none is made to learn more, reported below.
+            let tries = matches!(asked_first, AskedFirst::Trying(_));
+            if reports_at_once(&cx) && first.is_none() && before_kept.is_none() && !tries {
+                break;
             }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
@@ -252,7 +258,9 @@ fn run_from<'m>(
             cx.upcast_writes();
         }
         // Errors that are the same in every round: reported from this one.
-        if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
+        // (Not from one that tries other literal types, which may have made them.)
+        let tries = matches!(asked_first, AskedFirst::Trying(_));
+        if reports_at_once(&cx) && first.is_none() && before_kept.is_none() && !tries {
             let refused = script_locals::refused(&cx, cx.root);
             let out = errors::refused(&cx, &cx.diags);
             return Some(Err(Box::new(((out, cx.diags), refused))));

@@ -26,7 +26,11 @@ impl CanThrow {
     ) -> Option<String> {
         let closure = |d: DefId| {
             let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
-            matches!(p.defs.get(d.0 as usize), Some(Def::Fn(f)) if made(f))
+            match p.defs.get(d.0 as usize) {
+                Some(Def::Fn(f)) => made(f),
+                // One that is gone (`velt_sema::KeptCheck::align`).
+                d => matches!(d, Some(Def::Absent)),
+            }
         };
         let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d);
         let same_but_own = |was: &FxHashSet<DefId>, is: &FxHashSet<DefId>| {

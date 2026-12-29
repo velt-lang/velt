@@ -59,6 +59,9 @@ pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
+/// File name of a file beside or above a manifest whose fields go before its own on this machine. The
+/// package manager reads and merges it (`packages/vpm/src/local/`).
+pub const LOCAL_FILE: &str = "package.local.velt";
 /// The manifest's former name: still found, to report how to migrate it ([`legacy`]).
 pub const LEGACY_MANIFEST_FILE: &str = "velt.toml";
 /// The manifest's name before sources moved to `.velt` (#2419): renaming it is all a package needs.
@@ -72,6 +75,9 @@ pub const SRC_DIR: &str = "src";
 /// The requirement of a dependency that a workspace provides: the member of that name, or the
 /// workspace's own requirement for it ([`crate::workspace`]).
 pub const WORKSPACE_REQUIREMENT: &str = "workspace";
+
+/// What a workspace's member has for its `version` when it is the workspace's.
+pub const INHERITED_VERSION: &str = "workspace";
 
 /// A parsed and validated manifest. The serde attributes describe the legacy `velt.toml` layout
 /// ([`legacy`]); `package.velt` is decoded by [`read`].
@@ -237,7 +243,8 @@ pub struct Package {
     /// Package name: lowercase words of letters and digits joined by single `-` or `_`
     /// ([`is_valid_package_name`]).
     pub name: String,
-    /// Semver version (validated).
+    /// Semver version (validated). [`INHERITED_VERSION`] where the text alone was read: a reader of the
+    /// package's directory puts the workspace's in its place.
     pub version: String,
     /// One line about the package, for `velt search` and registry listings.
     #[serde(default)]
@@ -346,7 +353,12 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", path.display()))?;
-        let manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        let mut manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        if manifest.package.version == INHERITED_VERSION {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            manifest.package.version = crate::workspace::member_version(dir)
+                .map_err(|e| render(path, &src, &vec![read::at_version(FileId(0), &src, e)]))?;
+        }
         // `workers` names files of the package: each must be one (#5224).
         if manifest.workers.is_some() {
             let root = path.parent().unwrap_or(Path::new(""));
@@ -496,6 +508,14 @@ fn check_keyword(word: &str) -> Result<(), String> {
         Err(format!(
             "keyword `{word}` must be lowercase letters, digits and `-`, starting with a letter or digit (at most {MAX_KEYWORD} characters)"
         ))
+    }
+}
+
+/// The message names the value, not the field: callers prefix it.
+fn check_own_version(version: &str) -> Result<(), String> {
+    match version {
+        INHERITED_VERSION => Ok(()),
+        _ => check_version(version),
     }
 }
 

@@ -13,7 +13,7 @@ pub const WASI_DIRS: &[&str] = &["m1", "m2", "m3", "m4", "lang"];
 /// links are wasi-libc's calls, std/fs/paths/wasi.velt, with Node's errors from WASI's errno
 /// numbers; the links not on Windows hosts, [`WASI_STD_NOT_ON_WINDOWS_HOSTS`]), the whole files
 /// and directories of `fs_whole_files`, `fs_whole_paths`, `fs_write_bytes`, `fs_tree`, `fs_dirents`,
-/// `fs_empty_path`, `fs_nul_path`, `fs_directory_errors` and `fs_directory_separator_errors`
+/// `fs_empty_path`, `fs_nul_path`, `fs_stat_mode_portable`, `fs_directory_errors` and `fs_directory_separator_errors`
 /// (wasi-libc's calls too, std/fs/fd/wasi.velt), two ephemeron caches, whose trials call
 /// between std's weak core and the compiler's glue, and `stdout_lone_surrogates` (std's writer is
 /// WASI's too).
@@ -47,6 +47,7 @@ pub const WASI_STD: &[&str] = &[
     "fs_mapped_file_portable",
     "fs_nul_path",
     "fs_rename_copy",
+    "fs_stat_mode_portable",
     "fs_symlinks",
     "fs_tree",
     "fs_whole_files",
