@@ -10,6 +10,8 @@
 //   set_timer(ms)            call velt_turn() in `ms` milliseconds, replacing the last request
 //                            (none when `ms` is negative)
 //   again()                  call velt_turn() at once, behind what the event loop has now
+//   gives_way()              whether a long turn is to end early and ask for `again`: not where the
+//                            host sets the program's timers (`host.setTimer`)
 //   done(code)               the program ended with `code`
 //   take(id, out)            write how host promise `id` settled to `out`, and forget it
 //   forget(id)               forget host promise `id`
@@ -159,7 +161,6 @@ export async function loadVelt(source, host = {}) {
     // The next turn at once, behind what the event loop has now: settled promises, input, pictures.
     again() {
       clearTimeout(timer);
-      if (host.setTimer) return host.setTimer(0, come);
       if (coming) return;
       coming = true;
       if (globalThis.setImmediate) return setImmediate(come);
@@ -173,6 +174,7 @@ export async function loadVelt(source, host = {}) {
       }
       channel.port2.postMessage(0);
     },
+    gives_way: () => !host.setTimer,
     done: (code) => rt.end(code),
     take(id, out) {
       const p = rt.promises.get(id);
