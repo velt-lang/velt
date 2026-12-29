@@ -81,6 +81,21 @@ impl FnLower<'_, '_> {
                 _ => None,
             },
         };
+        // Of an async function that throws nothing, though a promise of its type may reject.
+        let calm = match (&p.kind, async_closure_literal(p)) {
+            (_, Some(d)) => {
+                let targs = self.targs.clone();
+                self.calm_fn(d, &targs)
+            }
+            (
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Def(d, targs),
+                    args,
+                },
+                None,
+            ) => self.calm_callee(*d, targs, args),
+            _ => false,
+        };
         // Drops the task's result if nobody claims it (its join handle was dropped). A detached
         // task from an initial state reports its own error (value.rs) and leaves only `T`; any
         // other task leaves its slot, whose error is reported here like an unhandled rejection,
@@ -88,6 +103,8 @@ impl FnLower<'_, '_> {
         // spawn is `handled`.
         let result_drop = if detached && started.is_some() {
             self.result_drop_fn(res).unwrap_or_else(|| cint(0, Ty::Ptr))
+        } else if calm {
+            self.fulfilled_drop_fn(pty)
         } else if !handled {
             self.unclaimed_drop_fn(pty)
         } else {
@@ -117,7 +134,7 @@ impl FnLower<'_, '_> {
             // placement policy), so its result is transferred as it finishes.
             self.pin(worker);
             // A result that can be an error keeps where it was thrown for the join (#4128).
-            let rejects = !detached && self.cx.promise_error(pty).is_some();
+            let rejects = !detached && !calm && self.cx.promise_error(pty).is_some();
             return self.sched_spawn(args, rejects, ty);
         }
         let fut = match self.kind(p.ty) {
@@ -158,7 +175,7 @@ impl FnLower<'_, '_> {
         // A task polling the heap future on this worker, or on the worker it is pinned to.
         self.pin(worker);
         // A result that can be an error keeps where it was thrown for the join (#4128).
-        let rejects = !detached && self.cx.promise_error(pty).is_some();
+        let rejects = !detached && !calm && self.cx.promise_error(pty).is_some();
         self.sched_spawn_fut(fut, rsize, result_drop, rejects, ty)
     }
 

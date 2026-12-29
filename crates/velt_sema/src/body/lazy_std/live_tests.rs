@@ -139,11 +139,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             &[Format],
         ),
         (
-            "a class thrown and not caught",
-            "class P { x = 1; }\nfunction main() { throw new P(); }",
-            &[Format],
-        ),
-        (
             "a class printed",
             "class P { x = 1; }\nfunction main() { console.log(new P()); }",
             &[Format],
@@ -170,31 +165,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             "function t<T extends { x: i64 }>(v: T[\"x\"]): string { return `${v}`; }\n\
              function main() { const s = t<{ x: i64 }>(1); if (s == \"\") { return; } }",
             &[TextInt, TextUint, Format],
-        ),
-        (
-            "a promise that may reject with an integer, with no `throws` written on a function",
-            "function f(p: Promise<string, i32>) { }\nfunction main() { }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught",
-            "function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught, in an async function",
-            "async function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "a function declared to throw an integer, whose body doesn't",
-            "function f(): void throws i32 {}\nfunction main() { f(); }",
-            &[Format],
-        ),
-        (
-            "main declared to throw an integer, whose body doesn't",
-            "function main(): void throws i32 {}",
-            &[Format],
         ),
     ] {
         let present = after_check(src, || BEFORE_HOOKS.get());
@@ -439,6 +409,20 @@ const o: any = box(BigInt(3));",
             assert!(live, "{name} is not live: {o}");
         }
     }
+}
+
+/// An error's `message`, read, is tested for a thrown value that is no `Error` only behind
+/// `stdUsed("thrownValue") && e instanceof ThrownValue`: the class is live, with what its methods
+/// call, in a program that may throw such a value.
+#[test]
+fn the_class_of_a_thrown_value_is_live_where_one_is_thrown_only() {
+    let read = "try { throw new Error(\"x\"); } catch (e) { console.log((e as Error).message); }\n";
+    let live = |src: &str| {
+        let (_, names) = checked(src);
+        names.iter().any(|n| n.ends_with("::ThrownValue.toString"))
+    };
+    assert!(!live(read));
+    assert!(live(&format!("{read}const v: any = 1;\nthrow v;\n")));
 }
 
 #[test]

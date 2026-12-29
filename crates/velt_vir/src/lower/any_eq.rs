@@ -22,7 +22,7 @@ use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Is `e` the literal `null` or `undefined` made dynamic?
-fn nothing_lit(e: &hir::Expr) -> bool {
+pub(super) fn nothing_lit(e: &hir::Expr) -> bool {
     match &e.kind {
         hir::ExprKind::Lit(hir::Lit::Null) => true,
         hir::ExprKind::ToDyn { expr, .. } => nothing_lit(expr),

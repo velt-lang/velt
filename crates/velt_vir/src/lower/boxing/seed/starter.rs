@@ -43,13 +43,15 @@ const BUILT_IN: [&str; 32] = [
 ];
 
 /// Is `key` a name that lowering notes for itself, of no `stdUsed`? No check says whether a program
-/// has use for it, so none is in a start.
+/// has use for it, so none is in a start. Nor is the one the check says of every program anew
+/// ([`WRAPS`]).
 fn is_lowerings(key: &str) -> bool {
     use crate::lower::{
         any_member::ANY_INDEX, any_receiver::SOME, any_symbol_fields::ASKED, async_fn::ask::ASKS,
+        thrown_value::WRAPS,
     };
     let name = key.strip_prefix('\u{1}');
-    name.is_some_and(|n| [ANY_INDEX, SOME, ASKS].contains(&n) || n.starts_with(ASKED))
+    name.is_some_and(|n| [ANY_INDEX, SOME, ASKS, WRAPS].contains(&n) || n.starts_with(ASKED))
 }
 
 /// Names `ty`, a type, or `fn`, `Promise` and the like of types, none but std's definitions and those of
@@ -102,7 +104,7 @@ pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
             Def::Fn(f) => &f.name,
             _ => return None,
         };
-        let (module, _) = name.split_once("::")?;
+        let (module, _) = crate::lower::std_defs::module_of(name, last)?;
         let new = module != last && !is_of(module, "std");
         last = module;
         new.then(|| module.to_string())
@@ -284,7 +286,7 @@ mod tests {
         all.types = vec![BTreeSet::new(); 14];
         (all.types[0], all.types[LOCK_TYPES[0]]) = (set(types), set(types));
         (all.flags[0], all.flags[1]) = (true, flag);
-        all.any_call_keys = set(&["common", key]);
+        all.any_call_keys = set(&["common", key, "\u{1}thrownError"]);
         all.proxies = Some(Default::default());
         (all.no_await_steps, all.asks) = (true, vec![true]);
         seed
@@ -343,6 +345,13 @@ mod tests {
         // No program uses the package, or each uses something else of it: no starter.
         assert!(CountedSeed::starter("web", std::slice::from_ref(&plain)).is_empty());
         assert!(CountedSeed::starter("web", &[]).is_empty());
+        // That the program's code may throw a value is said of it again.
+        let mut said = CountedSeed::default();
+        assert!(said.is_empty());
+        said.any_call_keys = set(&["\u{1}thrownError"]);
+        assert!(said.is_empty());
+        said.any_call_keys = set(&["\u{1}thrownError", "common"]);
+        assert!(!said.is_empty());
         let other = of(&["web", "web/files"], &[], &[], (true, "one"));
         assert!(CountedSeed::starter("web", &[more, other, plain]).is_empty());
     }

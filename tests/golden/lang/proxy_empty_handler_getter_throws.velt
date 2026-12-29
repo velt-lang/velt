@@ -1,0 +1,43 @@
+// A proxy whose handler has no trap runs the getter of the object behind it: what that throws goes
+// to the `catch`, as does what an accessor of a key known only at run time throws.
+let on = false;
+const g: any = new Proxy(
+  {
+    get v() {
+      if (on) {
+        throw new Error("getter");
+      }
+      return 1;
+    },
+  },
+  {},
+);
+class A {
+  get w(): number {
+    if (on) {
+      throw new RangeError("typed");
+    }
+    return 2;
+  }
+}
+const t = new Proxy(new A(), {});
+function read(x: any): any {
+  return x.v;
+}
+console.log(g.v, t.w);
+on = true;
+try {
+  console.log(g.v);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(read(g));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(t.w);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

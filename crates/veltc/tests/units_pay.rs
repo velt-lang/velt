@@ -26,45 +26,15 @@ console.log(await sum(rows));
 /// More of std, for a program that starts with [`LITTLE`].
 const MORE: &str = "console.log(JSON.stringify(rows), \"a-b\".replace(/-/g, \"+\"));\n";
 
-/// Proxies whose traps throw, for a program that starts with [`LITTLE`] and [`MORE`]: its check takes
-/// three rounds, and its first build checks it twice.
-const ROUNDS: &str = r#"const quiet = { n: 1 } as Row;
-const hooks: any = {
-  read: (t: any, k: any) => {
-    if (k === "n") throw new RangeError("read");
-    return t[k];
-  },
-};
-const loud = new Proxy(quiet, {
-  get(t: any, k: any): any {
-    return hooks.read(t, k);
-  },
-  set(t: any, k: any, v: any): boolean {
-    if (k === "x") throw new TypeError("set");
-    t[k] = v;
-    return true;
-  },
-}) as Row;
-let last = 0;
-const keep: ((r: Row) => void)[] = [];
-function note(r: Row): void {
-  last = r.n;
+/// A program whose check takes more rounds than the unit pays for: five, by the unit and whole. Each
+/// test of a program of many rounds has this one.
+fn rounds() -> String {
+    golden("lang/as_const_tags_in_tuples.velt")
 }
-keep.push(note);
-function* each(rows: Row[]): Generator<number> {
-  try {
-    for (const r of rows) yield 1;
-  } finally {
-    note(quiet);
-  }
-}
-for (const x of each([quiet])) console.log(x, last);
-try {
-  console.log(loud.n);
-} catch (e) {
-  console.log(String(e));
-}
-"#;
+
+/// In a program whose check takes one round whole and counts three by the unit
+/// (`VELT_UNITS_MORE_ROUNDS`): what the way it goes is told by, whatever program takes that many.
+const OVER: &str = "// over twice the rounds by the unit\n";
 
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
@@ -88,12 +58,27 @@ fn velt_in(
     args: &[&str],
     units: Option<&str>,
 ) -> (bool, String, String) {
+    velt_counting(at, dir, cache, args, units, "0")
+}
+
+/// [`velt_in`], where a check by the unit counts `more` rounds more than it takes.
+fn velt_counting(
+    at: &Path,
+    dir: &Path,
+    cache: &str,
+    args: &[&str],
+    units: Option<&str>,
+    more: &str,
+) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(at)
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_UNITS_MORE_ROUNDS", more)
+        // Without std's prebuilt objects each program has the runtime's functions too.
+        .env("VELT_UNITS_FEW_FOR_BUILD", "600:610")
         .env("VELT_UNITS_SAY", "1");
     // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
     cmd.env("VELT_SHARE", dir.join("share"))
@@ -134,14 +119,14 @@ fn with_unit() -> WithUnit {
     WithUnit(tmp, turn)
 }
 
-/// A program is the same in each of these builds, and goes one way once it is known: its check takes
-/// more rounds by the unit than whole, so a whole one must not take the other's note away. And it is
+/// A program is the same in each of these builds, and goes one way once it is known: a whole
+/// check of one that takes many rounds must not take the note of the check by the unit away. And it is
 /// loaded once, whatever the text of its root file lets a build guess.
 #[test]
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let rounds = golden("lang/proxy_rest_throws.velt");
+    let rounds = format!("{LITTLE}{MORE}{}", rounds());
     // Few of std's modules behind an import and a `catch`, but many of its functions: it goes on by the
     // unit it was loaded for. And many modules behind a name the text of a root file isn't asked for.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
@@ -169,8 +154,7 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let tmp = with_unit();
     let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
-    // Seven rounds, both ways.
-    let rounds = golden("lang/proxy_catch_throws_chain.velt");
+    let rounds = format!("{more}{}", rounds());
     // 45 KB of comments: only what the check takes tells that the unit pays all the same.
     let large = format!("{more}{}", "// a line of a large program\n".repeat(1600));
     let edited = |text: &str| format!("{text}console.log(\"edited\");\n");
@@ -190,11 +174,8 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         // The last check's rounds are those of another program: whole once more, then not.
         ("no rounds", more.clone(), whole("rounds, more than")),
         ("no rounds noted", edited(&more), Ok(())),
-        (
-            "large",
-            large.clone(),
-            whole("no whole build or check before"),
-        ),
+        // The whole build before took few rounds.
+        ("large", large.clone(), Ok(())),
         ("large noted", edited(&large), Ok(())),
         ("small", more, Ok(())),
     ];
@@ -229,7 +210,7 @@ fn a_first_build_counts_the_rounds_of_the_program_s_last_check() {
     std::fs::remove_dir_all(&hosts).unwrap();
     let json = "interface Row { n: number }\nconst rows = JSON.parse('[{\"n\":1}]') as Row[];\n\
                 await sleep(1);\nconsole.log(rows[0].n, JSON.stringify(rows));\n";
-    for text in [json, &format!("{LITTLE}{MORE}{ROUNDS}")] {
+    for text in [json, &format!("{LITTLE}{MORE}{}", rounds())] {
         std::fs::write(dir.join("main.velt"), text).unwrap();
         let rounds = || {
             let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
@@ -282,6 +263,12 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     assert_eq!(builds("edits.velt", &edits), by_unit);
     // No `async` code, and nothing in its text tells that it uses much.
     assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // Its text says so, the unit is left less than what sends a program by it, and a whole build looks at
+    // more: it is built whole once at the most, and goes one way from then on.
+    let groups = "const m = \"a1 b22 c333\".match(/([a-z])(\\d+)/);\n\
+                  console.log(m?.[1] ?? \"none\", \"a1\".replace(/\\d+/g, \"#\"));\n";
+    let went = builds("groups.velt", &[groups; 6]);
+    assert_eq!(went[2..], [true; 4], "{went:?}");
     // All of a server's std, and hardly a function of it.
     let modules = "console.log(typeof fetch);\n";
     let first = |command: &str| {
@@ -374,7 +361,8 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
     let check = |(k, text): (usize, &&str)| {
         let edited = format!("{text}{FETCHES}console.log({k});\n");
         std::fs::write(dir.join(main), edited).unwrap();
-        let (_, _, said) = velt(dir, "cache", &["check", main], None);
+        let more = if text.contains(OVER) { "2" } else { "0" };
+        let (_, _, said) = velt_counting(dir, dir, "cache", &["check", main], None, more);
         assert!(said.contains("the check took"), "{said}");
         said.contains(LOADED)
     };
@@ -384,13 +372,16 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 /// A check goes whole when it takes more than twice the rounds by the unit that it takes whole, and
 /// one of three and more pays one whole check that tells. The program's builds go their own way.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 4.
+    // Rounds whole and by the unit: 1 and 2, 2 and 3.
     let twice = golden("lang/object_view_of_copy.velt");
-    let told = golden("lang/any_object_field_deleted.velt");
-    let over = golden("lang/any_held_growing_generic.velt");
+    let told = golden("lang/any_literal_shared.velt");
     assert_eq!(
         checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
         [true; 3]
@@ -398,10 +389,10 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
     assert_eq!(ways, [true, false, true, true]);
     // An edit brings the rounds and the next takes them away.
-    let ways = checks_by_unit(dir, "over.velt", &["", &over, "", "", "", "", ""]);
+    let ways = checks_by_unit(dir, "over.velt", &["", OVER, "", "", "", "", ""]);
     assert_eq!(ways, [true, true, false, false, false, true, true]);
     // The checks that left the unit don't take the build from it.
-    let ways = checks_by_unit(dir, "built.velt", &[&twice, &over, &twice]);
+    let ways = checks_by_unit(dir, "built.velt", &[&twice, OVER, &twice]);
     assert_eq!(ways, [true, true, false]);
     let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
     assert!(ok && said.contains(LOADED), "{said}");
@@ -409,11 +400,15 @@ fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
 
 /// A check that ends in errors counts as any other.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
 fn a_check_with_errors_leaves_its_rounds() {
     let tmp = with_unit();
-    let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
+    let wrong = format!("{OVER}const n: number = \"no\";\n");
     let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
-    assert!(ways[0], "{ways:?}");
+    assert_eq!(ways, [true, false, false]);
 }
 
 /// A module of some 50 KB that the check of a program goes through.
@@ -444,8 +439,7 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
     std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
     std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
-    // Seven rounds, both ways.
-    let many = golden("lang/proxy_catch_throws_chain.velt");
+    let many = rounds();
     for from in ["./steps", "steps"] {
         let main = |name: &str, text: &str| {
             let text = format!(

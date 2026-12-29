@@ -33,35 +33,12 @@ impl Cfg {
             }
         }
         let mut num = vec![1u32; nb];
-        let mut order = Vec::with_capacity(nb);
-        if nb > 0 {
-            // Iterative depth-first search; `order` gets the postorder.
-            let mut seen = vec![false; nb];
-            let mut stack = vec![(0u32, 0usize)];
-            seen[0] = true;
-            while let Some(top) = stack.last_mut() {
-                let (b, next) = *top;
-                if let Some(&s) = succs[b as usize].get(next) {
-                    top.1 += 1;
-                    if !seen[s as usize] {
-                        seen[s as usize] = true;
-                        stack.push((s, 0));
-                    }
-                } else {
-                    order.push(b);
-                    stack.pop();
-                }
-            }
-            order.reverse();
-            for (i, &b) in order.iter().enumerate() {
-                num[b as usize] = i as u32 + 2;
-            }
-            for (b, &s) in seen.iter().enumerate() {
-                if !s {
-                    order.push(b as u32);
-                }
-            }
+        let mut order = ways_out_last(&succs, postorder(&succs));
+        order.reverse();
+        for (i, &b) in order.iter().enumerate() {
+            num[b as usize] = i as u32 + 2;
         }
+        order.extend((0..nb as u32).filter(|&b| num[b as usize] == 1));
         // A forward pass per loop nesting level (maxima travel back edges one per pass).
         let mut reached_from = vec![0u32; nb];
         loop {
@@ -88,6 +65,90 @@ impl Cfg {
             reached_from,
         }
     }
+}
+
+impl Cfg {
+    /// Per block, whether it is on a cycle: comes round again. (`reached_from` alone says it of a way
+    /// out of a loop too, which stands in the order among the loop's blocks.)
+    pub(super) fn on_cycles(&self) -> Vec<bool> {
+        // Strongly connected parts: backwards from each block, in reverse postorder, over the blocks
+        // no part has yet.
+        let reached = |b: u32| self.num[b as usize] >= 2;
+        let mut taken = vec![false; self.succs.len()];
+        let mut cyclic = vec![false; self.succs.len()];
+        for &first in self.order.iter().filter(|&&b| reached(b)) {
+            if std::mem::replace(&mut taken[first as usize], true) {
+                continue;
+            }
+            let mut part = vec![first];
+            let mut at = 0;
+            while let Some(&b) = part.get(at) {
+                at += 1;
+                for &p in &self.preds[b as usize] {
+                    if reached(p) && !std::mem::replace(&mut taken[p as usize], true) {
+                        part.push(p);
+                    }
+                }
+            }
+            if part.len() > 1 || self.succs[first as usize].contains(&first) {
+                part.iter().for_each(|&b| cyclic[b as usize] = true);
+            }
+        }
+        cyclic
+    }
+}
+
+/// The blocks the entry reaches, each after the blocks it goes to (back edges aside), whose
+/// successors are visited in the order `succs` has them.
+fn postorder(succs: &[Vec<u32>]) -> Vec<u32> {
+    let mut order = Vec::with_capacity(succs.len());
+    let mut seen = vec![false; succs.len()];
+    let mut stack = vec![];
+    if !succs.is_empty() {
+        seen[0] = true;
+        stack.push((0u32, 0usize));
+    }
+    while let Some(top) = stack.last_mut() {
+        let (b, next) = *top;
+        if let Some(&s) = succs[b as usize].get(next) {
+            top.1 += 1;
+            if !seen[s as usize] {
+                seen[s as usize] = true;
+                stack.push((s, 0));
+            }
+        } else {
+            order.push(b);
+            stack.pop();
+        }
+    }
+    order
+}
+
+/// How many blocks a way out of the function has at most ([`ways_out_last`]).
+const WAY_OUT: u32 = 64;
+
+/// A postorder where, of the ways on from a block, one that soon leaves the function is visited
+/// last, so that reversed it follows the block at once. A way out (a callee's error handed on, a
+/// check's report) may be either successor; behind all that the other way does, it would stretch
+/// the range of what it reads over the rest of the function, and no two calls' results could share
+/// a slot. A way that comes to a jump back is none, however short: the rest of a loop's body.
+fn ways_out_last(succs: &[Vec<u32>], first: Vec<u32>) -> Vec<u32> {
+    // The most blocks on a way from each to an end; 0 for those not come to yet, which a jump
+    // back goes to, and past `WAY_OUT` for those that come to one.
+    let mut height = vec![0u32; succs.len()];
+    for &b in &first {
+        let tall = |&s: &u32| match height[s as usize] {
+            0 => WAY_OUT,
+            h => h.min(WAY_OUT),
+        };
+        height[b as usize] = succs[b as usize].iter().map(tall).max().unwrap_or(0) + 1;
+    }
+    let mut sorted = succs.to_vec();
+    for s in sorted.iter_mut().filter(|s| s.len() > 1) {
+        // The others keep their order.
+        s.sort_by_key(|&b| std::cmp::Reverse(height[b as usize]));
+    }
+    postorder(&sorted)
 }
 
 /// The blocks `t` can go to.

@@ -13,7 +13,7 @@ enum Code {
   B,
 }
 function both(x: number): number {
-  if (x > 10) throw Code.B;
+  if (x > 10) throw Code.B as any;
   return helper(x);
 }
 function via(x: number): number throws Code {

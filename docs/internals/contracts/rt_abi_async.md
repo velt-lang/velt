@@ -291,7 +291,8 @@ The call of an async host function (`declare host("m") async function f(…): Pr
 https://veltlang.com/docs/reference/host-functions/) is the import `m.f`, which calls the JS
 function and returns a `u32` id under which the glue keeps its JS promise, then a promise leaf over
 that id (`schedHostPromise`, below), and the promise of a std hook awaiting the leaf (velt_vir
-`lower/host.rs`). The leaf's result is std's `HostSettled<W>` (std/host/promise.velt) in its foreign
+`lower/host.rs`). The leaf's result is a promise's: a `Result`, its tag (0, a value)
+at +0 and at +8 std's `HostSettled<W>` (std/host/promise.velt) in its foreign
 layout, `{ VeltStr code; VeltStr message; W value; }` (offsets 0, 24, 48): `W` is `T`, `u32` (a
 `HostRef` slot, 0 for `null`) for `HostRef` and `HostRef | null`, and `bool` (unused) for `void`.
 The hook throws `IoError(code, message)` when `code` is not empty, else makes the `T` of `value`;
@@ -577,8 +578,9 @@ A string's UTF-8 bytes (`std/lang/bytes/encodings.velt`) and bytes as a string, 
 
 No runtime has file functions: velt/fs is std code on every target. A native build calls
 std/fs/rt_sched.velt and a WebAssembly build std/fs/rt_wasi.velt (`#fs-rt`), which share whole
-files and directories (std/fs/rt_files.velt), each async form a job of the executor's blocking
-pool (on WebAssembly's one thread the job runs at once, its result at the task's next poll).
+files (std/fs/rt_files.velt) and directories (std/fs/rt_dirs.velt). Each async form is a job of
+the executor's blocking pool. On WebAssembly's one thread the job runs at once and gives its
+result at the task's next poll.
 
 Reading, writing and appending whole files, `stat`, `lstat` and `exists` are `#fs-whole`'s:
 std/fs/whole/posix.velt over the C library's descriptors (`#fs-file-calls`: `#fd-system`'s on

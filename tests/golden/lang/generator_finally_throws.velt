@@ -1,0 +1,42 @@
+// check: no leaks
+// The `finally` block of a generator throws: the error reaches the `catch` around what closed the
+// generator early (`break`, a destructuring, `return()`) or went on to its end, as in Node.
+function* g(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    throw new Error("fin");
+  }
+}
+
+function attempt(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "went on");
+  } catch (e) {
+    console.log(what, "caught", e.message);
+  }
+}
+
+attempt("break", () => {
+  for (const x of g()) {
+    console.log(x);
+    break;
+  }
+});
+attempt("whole", () => {
+  for (const x of g()) console.log(x);
+});
+attempt("destructuring", () => {
+  const [a] = g();
+  console.log(a);
+});
+attempt("return", () => {
+  const it = g();
+  it.next();
+  it.return();
+});
+attempt("not started", () => {
+  g().return();
+});

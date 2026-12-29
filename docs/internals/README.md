@@ -268,8 +268,9 @@ whether it is implemented, partly implemented, accepted or proposed.
   `keyof T`, `T[K]` and `T & U` in generic code.
 - [`Record<K, V>`](design/record.md): TypeScript object syntax over an insertion-ordered
   dictionary.
-- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol with typed
-  errors.
+- [Errors](design/errors.md): every error is an `Error`, thrown values that are none, and which
+  functions can throw.
+- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol.
 - [Operator overloading](design/operators.md): operators as methods with well-known symbol keys.
 - [TSX for server-side rendering](design/tsx.md) and
   [typed causes of render errors](design/jsx-render-errors.md).
@@ -289,6 +290,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [The first thread and foreign event loops](design/foreign-loop.md): `spawn` on the process's
   first thread, and a GUI toolkit's or another host's loop running the executor in steps.
 - [C calls on wasm32-wasip1](design/wasi-libc.md).
+- [Threads in WebAssembly](design/wasm-threads.md): a program on several Web Workers over one shared
+  memory.
 
 **Standard library and engines**
 

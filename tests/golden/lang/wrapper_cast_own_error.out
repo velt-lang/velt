@@ -1,2 +1,3 @@
 1
 caught TypeError: k 6
+caught RangeError: k 7

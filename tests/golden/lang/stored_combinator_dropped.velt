@@ -34,7 +34,7 @@ async function maybe(v: string, fail: boolean): Promise<Held> throws Failed {
   return new Held(v);
 }
 
-function pair(tag: string, failA: boolean, failB: boolean): Promise<Held, Failed>[] {
+function pair(tag: string, failA: boolean, failB: boolean): Promise<Held>[] {
   return [maybe(tag + ".a", failA), maybe(tag + ".b", failB)];
 }
 
@@ -83,14 +83,14 @@ async function any(tag: string, fail: boolean): Promise<number> {
 }
 
 class Joined {
-  p: Promise<Held[], Failed>;
+  p: Promise<Held[]>;
   constructor(tag: string, fail: boolean) {
     this.p = Promise.all(pair(tag, false, fail));
   }
 }
 
 class Raced {
-  p: Promise<Held, Failed>;
+  p: Promise<Held>;
   constructor(tag: string, fail: boolean) {
     this.p = Promise.race(pair(tag, fail, false));
   }

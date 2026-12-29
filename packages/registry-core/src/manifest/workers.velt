@@ -1,0 +1,103 @@
+// registry-core (internal): `workers` of `package.velt` (crates/vpm/src/manifest/read/workers.rs):
+// where the state of the package's own modules lives once a value is installed on the workers.
+// `process` and `perWorker` list module files, `checked` dependency names. This checks what the text
+// says; the compiler also asks whether each file is one of the package's.
+
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** `workers`: module paths relative to the package root, and dependency names. */
+export type WorkersConfig = { process: string[]; perWorker: string[]; checked: string[] };
+
+const MODULES = [".velt", ".ts", ".tsx", ".js", ".mjs"];
+
+/** Why `path` is no `/`-separated path to a module file inside the package, or null. */
+function checkModule(field: string, path: string): string | null {
+  const parts = path.split("/");
+  if (parts.some((s): bool => s.length == 12 && s.toLowerCase() == "node_modules")) {
+    return `\`workers.${field}\` entry \`${path}\` is a module of an npm package: \`${field}\` takes the package's own modules; name a dependency in \`workers.checked\` to check its module state as the package's`;
+  }
+  const inside =
+    !path.includes("\\") &&
+    !path.includes(":") &&
+    parts.every((s): bool => s.length > 0 && s != "." && s != "..");
+  const file = parts[parts.length - 1];
+  if (inside && MODULES.some((ext): bool => file.length > ext.length && file.endsWith(ext))) {
+    return null;
+  }
+  return `\`workers.${field}\` entry \`${path}\` must be a module file of the package, as a \`/\`-separated path relative to its root with its extension (such as \`src/store.ts\`: no \`.\` or \`..\` parts)`;
+}
+
+/** Why `name` is no package name as `dependencies` writes them, or null. */
+function checkName(field: string, name: string): string | null {
+  const ok =
+    name.length > 0 &&
+    !name.includes("\\") &&
+    !name.includes(":") &&
+    !name.includes(" ") &&
+    !name.startsWith(".") &&
+    !name.endsWith("/");
+  return ok
+    ? null
+    : `\`workers.${field}\` entry \`${name}\` must be the name of a dependency, as \`dependencies\` writes it`;
+}
+
+/** The strings of array `v` (field `workers.<field>`), each valid and listed once, ignoring case. */
+function list(
+  p: Problems,
+  v: Data,
+  field: string,
+  check: (field: string, text: string) => string | null,
+): string[] {
+  const out: string[] = [];
+  if (v.kind != DataKind.Array) {
+    p.problems.push(`\`workers.${field}\` must be an array, not ${v.describe()}`);
+    return out;
+  }
+  const seen = new Set<string>();
+  for (const e of v.items) {
+    if (e.kind != DataKind.Str) {
+      p.problems.push(`\`workers.${field}\` entries must be strings, not ${e.describe()}`);
+      continue;
+    }
+    const why = check(field, e.str);
+    if (why != null) {
+      p.problems.push(why);
+      continue;
+    }
+    if (seen.has(e.str.toLowerCase())) {
+      p.problems.push(`\`workers.${field}\` lists \`${e.str}\` twice`);
+      continue;
+    }
+    seen.add(e.str.toLowerCase());
+    out.push(e.str);
+  }
+  return out;
+}
+
+export function decodeWorkers(p: Problems, v: Data): WorkersConfig | null {
+  if (!p.object(v, "`workers`")) {
+    return null;
+  }
+  const config: WorkersConfig = { process: [], perWorker: [], checked: [] };
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    if (key == "process") {
+      config.process = list(p, v.items[i], key, checkModule);
+    } else if (key == "perWorker") {
+      config.perWorker = list(p, v.items[i], key, checkModule);
+    } else if (key == "checked") {
+      config.checked = list(p, v.items[i], key, checkName);
+    } else {
+      p.unknown(key);
+    }
+  }
+  const each = new Set(config.perWorker.map((w): string => w.toLowerCase()));
+  const both = config.process.find((m): bool => each.has(m.toLowerCase()));
+  if (both != undefined) {
+    p.problems.push(
+      `\`workers\` lists \`${both}\` in both \`process\` and \`perWorker\`: pick one`,
+    );
+  }
+  return config;
+}

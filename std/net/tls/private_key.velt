@@ -102,90 +102,102 @@ function curveOf(r: DerReader, t: Tlv): i32 {
   return r.equals(t, OID_P384) ? KEY_P384 : 0;
 }
 
+// `fromSec1`'s reading. It says that it throws an `Error`, as `readPkcs1` does: a `catch` of the errors
+// known to be thrown tells them apart first, and one that is none of them would end the program, whose
+// way there the engine's prebuilt object can't have.
+function readSec1(der: u8[], kind: i32): PrivateKey | null throws Error {
+  const r = new DerReader(der);
+  const top = r.enter(SEQUENCE, der.length);
+  const version = r.next(INTEGER, top.end);
+  if (r.smallInt(version) != 1) {
+    throw invalid("invalid key PEM: the EC private key is not version 1");
+  }
+  const k = r.next(OCTET_STRING, top.end);
+  let curve = kind;
+  if (r.peek(top.end) == 0xa0) {
+    const params = r.enter(0xa0, top.end);
+    const oid = r.next(OID, params.end);
+    r.done(params.end);
+    const named = curveOf(r, oid);
+    if (named == 0 || (kind != 0 && named != kind)) {
+      return null;
+    }
+    curve = named;
+  }
+  if (r.peek(top.end) == 0xa1) {
+    const pub = r.enter(0xa1, top.end);
+    r.next(BIT_STRING, pub.end);
+    r.done(pub.end);
+  }
+  r.done(top.end);
+  if (curve == 0) {
+    throw invalid("invalid key PEM: the EC key does not name its curve");
+  }
+  const key = der.slice(k.start as i64, k.end as i64);
+  if (curve == KEY_P256 ? !p256ScalarOk(key) : !p384ScalarOk(key)) {
+    throw invalid(
+      `invalid key PEM: the ${curve == KEY_P256 ? "P-256" : "P-384"} key is out of range`,
+    );
+  }
+  return {
+    kind: curve,
+    key: key,
+    publicKey: curve == KEY_P256 ? p256PublicKey(key) : p384PublicKey(key),
+    rsa: null,
+    modulusLength: 0,
+  };
+}
+
 /**
  * The key of a SEC 1 ECPrivateKey. `kind` is the curve PKCS#8 named already (0 for none: the
  * key's own parameters must name it); null for another curve.
  */
 export function fromSec1(der: u8[], kind: i32): PrivateKey | null throws IoError {
-  const r = new DerReader(der);
   try {
-    const top = r.enter(SEQUENCE, der.length);
-    const version = r.next(INTEGER, top.end);
-    if (r.smallInt(version) != 1) {
-      throw invalid("invalid key PEM: the EC private key is not version 1");
-    }
-    const k = r.next(OCTET_STRING, top.end);
-    let curve = kind;
-    if (r.peek(top.end) == 0xa0) {
-      const params = r.enter(0xa0, top.end);
-      const oid = r.next(OID, params.end);
-      r.done(params.end);
-      const named = curveOf(r, oid);
-      if (named == 0 || (kind != 0 && named != kind)) {
-        return null;
-      }
-      curve = named;
-    }
-    if (r.peek(top.end) == 0xa1) {
-      const pub = r.enter(0xa1, top.end);
-      r.next(BIT_STRING, pub.end);
-      r.done(pub.end);
-    }
-    r.done(top.end);
-    if (curve == 0) {
-      throw invalid("invalid key PEM: the EC key does not name its curve");
-    }
-    const key = der.slice(k.start as i64, k.end as i64);
-    if (curve == KEY_P256 ? !p256ScalarOk(key) : !p384ScalarOk(key)) {
-      throw invalid(
-        `invalid key PEM: the ${curve == KEY_P256 ? "P-256" : "P-384"} key is out of range`,
-      );
-    }
-    return {
-      kind: curve,
-      key: key,
-      publicKey: curve == KEY_P256 ? p256PublicKey(key) : p384PublicKey(key),
-      rsa: null,
-      modulusLength: 0,
-    };
+    return readSec1(der, kind);
   } catch (e) {
     throw failure(e, "a malformed EC key");
   }
 }
 
+// `fromPkcs1`'s reading.
+function readPkcs1(der: u8[]): PrivateKey throws Error {
+  const r = new DerReader(der);
+  const top = r.enter(SEQUENCE, der.length);
+  const version = r.next(INTEGER, top.end);
+  if (r.smallInt(version) != 0) {
+    throw invalid("invalid key PEM: an RSA key with more than two primes");
+  }
+  // n, e, d, p, q, dP, dQ, qInv.
+  const parts: u8[][] = [];
+  for (let i = 0; i < 8; i++) {
+    const t = r.next(INTEGER, top.end);
+    r.integer(t);
+    let start = t.start;
+    if (t.end - start > 1 && der[start] == 0) {
+      start += 1;
+    }
+    parts.push(der.slice(start as i64, t.end as i64));
+  }
+  r.done(top.end);
+  const n = parts[0];
+  const e = parts[1];
+  // As ring, which rustls's server uses: no key with a public exponent below 65537.
+  let exponent: u64 = 0;
+  for (let i: usize = 0; i < e.length && i < 9; i++) {
+    exponent = (exponent << 8) | (e[i] as u64);
+  }
+  if (e.length < 9 && exponent < 65537) {
+    throw invalid("invalid key PEM: an RSA key with a public exponent below 65537");
+  }
+  const signer = new RsaSigner(n, e, parts[3], parts[4], parts[5], parts[6], parts[7]);
+  return { kind: KEY_RSA, key: [], publicKey: n.concat(e), rsa: signer, modulusLength: n.length };
+}
+
 /** The key of a PKCS#1 RSAPrivateKey (two primes). */
 export function fromPkcs1(der: u8[]): PrivateKey throws IoError {
-  const r = new DerReader(der);
   try {
-    const top = r.enter(SEQUENCE, der.length);
-    const version = r.next(INTEGER, top.end);
-    if (r.smallInt(version) != 0) {
-      throw invalid("invalid key PEM: an RSA key with more than two primes");
-    }
-    // n, e, d, p, q, dP, dQ, qInv.
-    const parts: u8[][] = [];
-    for (let i = 0; i < 8; i++) {
-      const t = r.next(INTEGER, top.end);
-      r.integer(t);
-      let start = t.start;
-      if (t.end - start > 1 && der[start] == 0) {
-        start += 1;
-      }
-      parts.push(der.slice(start as i64, t.end as i64));
-    }
-    r.done(top.end);
-    const n = parts[0];
-    const e = parts[1];
-    // As ring, which rustls's server uses: no key with a public exponent below 65537.
-    let exponent: u64 = 0;
-    for (let i: usize = 0; i < e.length && i < 9; i++) {
-      exponent = (exponent << 8) | (e[i] as u64);
-    }
-    if (e.length < 9 && exponent < 65537) {
-      throw invalid("invalid key PEM: an RSA key with a public exponent below 65537");
-    }
-    const signer = new RsaSigner(n, e, parts[3], parts[4], parts[5], parts[6], parts[7]);
-    return { kind: KEY_RSA, key: [], publicKey: n.concat(e), rsa: signer, modulusLength: n.length };
+    return readPkcs1(der);
   } catch (e) {
     if (e instanceof CryptoError) {
       throw invalid("invalid key PEM: not an RSA key of 2048 to 8192 bits");

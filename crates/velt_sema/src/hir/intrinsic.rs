@@ -786,15 +786,15 @@ pub enum Intrinsic {
     AnyToNumber,
     /// `T.shuffle(a, b, i0, …)` of a SIMD vector type (`velt/simd`): `(a: T, b: T) -> T`, lane
     /// `k` of the result being lane `lanes[k]` of `a`'s lanes followed by `b`'s. The indices were
-    /// integer literals in range (sema checks them), so they are part of the operation: lowering
-    /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
+    /// integer literals in range (sema checks them): it is a `velt_simd_<T>_shuffle_<i0>_<i1>…` call.
     SimdShuffle(super::SimdTy, [u8; 16]),
     WorkerInstall, // std's `installOnWorkers`: a copy per worker (#5224, hir_encodings.md).
     /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
     /// the most threads the pool of C library `library` runs as the manifests set it (the
     /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither
     /// does. Lowering folds it to a constant from `LowerOptions::native_threads`; `library` is the
-    /// string literal sema writes in an async C function's wrapper (`collect/c_async.rs`), and
-    /// any other argument gives 0. Additive.
+    /// string literal of `collect/c_async.rs`; any other argument gives 0. Additive.
     NativeThreads,
+    FnMayThrow, // `(f: borrow F) -> bool` (`fnMayThrow`): may a value of the function type throw?
+    PromiseRejects, // std's `promiseRejectsOfFirst` (std/lang/intrinsics/slot.velt).
 }

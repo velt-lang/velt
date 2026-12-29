@@ -72,8 +72,6 @@ pub mod ty {
         ClassMarker,
         CommandSpec,
         Date,
-        EndingAsyncGenerator,
-        EndingGenerator,
         Error,
         Function,
         Generator,
@@ -98,10 +96,6 @@ pub mod ty {
         Set,
         SetIterator,
         ThisFn,
-        WidenedAsyncIterable,
-        WidenedAsyncIterator,
-        WidenedIterable,
-        WidenedIterator
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);
