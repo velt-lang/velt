@@ -3,8 +3,10 @@
 
 use rustc_hash::FxHashSet;
 
+use crate::body::lazy_std::Met;
 use crate::ctx::Ctx;
 use crate::hir::{AdtDef, AdtKind, Def, DefId, InterfaceDef, TyId, TyKind};
+use crate::units::codec::AdtHead;
 use crate::visit_ref;
 
 /// The classes lowering makes values of by itself, also where the program doesn't load their module
@@ -44,7 +46,18 @@ pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<Def> {
     if head.kind != AdtKind::Class || MADE_BY_LOWERING.contains(&head.qual_name.as_str()) {
         return None;
     }
-    Some(Def::Adt(AdtDef {
+    Some(of_class(head))
+}
+
+/// What stands for definition `i`, which no code the program reaches has a value of ([`is_unmet`]), where
+/// that code tests a value for it: the class by its head.
+pub(super) fn tested(cx: &Ctx, i: usize, met: &Met) -> Option<Def> {
+    let head = (met.tested.contains(&DefId(i as u32))).then(|| cx.info.adt_head(i))??;
+    (head.kind == AdtKind::Class).then(|| of_class(head))
+}
+
+fn of_class(head: AdtHead) -> Def {
+    Def::Adt(AdtDef {
         name: head.qual_name,
         kind: head.kind,
         generics: head.generics as u32,
@@ -66,17 +79,12 @@ pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<Def> {
         accessors: vec![],
         vtable: vec![],
         span: velt_common::Span::DUMMY,
-    }))
+    })
 }
 
 /// Is definition `i` of std's unit a type that no code the program reaches has met (`met`,
 /// `lazy_std::types_met`), nor code of its own names (`named`)?
-pub(super) fn is_unmet(
-    cx: &Ctx,
-    i: usize,
-    met: Option<&FxHashSet<DefId>>,
-    named: &FxHashSet<DefId>,
-) -> bool {
+pub(super) fn is_unmet(cx: &Ctx, i: usize, met: Option<&Met>, named: &FxHashSet<DefId>) -> bool {
     use crate::units::kind;
     let (Some(met), Some((kind, _))) = (met, cx.unit_sums.places.get(i)) else {
         return false;
@@ -88,7 +96,7 @@ pub(super) fn is_unmet(
             .is_some_and(|h| MADE_BY_LOWERING.contains(&h.qual_name.as_str()))
     };
     matches!(kind, kind::ADT | kind::ENUM | kind::IFACE)
-        && !met.contains(&d)
+        && !met.types.contains(&d)
         && !named.contains(&d)
         && !cx.shared_shapes.contains(&d)
         && !made()

@@ -367,6 +367,14 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             note_given(w, Some(*d), targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        // A class only tested for: no value of it need be there, but its id is asked for.
+        E::Match { arms, .. } => {
+            let tested = arms.iter().filter_map(|a| match a.pat.kind {
+                hir::PatKind::InstanceOf(d) => Some(d),
+                _ => None,
+            });
+            w.refs.extend(tested);
+        }
         E::Call {
             callee: Callee::Intrinsic(I::AnyCall),
             args,

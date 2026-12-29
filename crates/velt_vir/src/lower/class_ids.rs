@@ -42,7 +42,7 @@ impl Cx<'_> {
         }
         let keys = self.lay.class_ids.as_ref();
         keys.and_then(|m| m.get(&d).copied())
-            .unwrap_or_else(|| super::ice("instanceof of a non-class type"))
+            .unwrap_or_else(|| super::ice(format_args!("definition {} is no class", d.0)))
     }
 
     /// The id of class `d`.

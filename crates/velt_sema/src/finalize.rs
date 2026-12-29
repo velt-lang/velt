@@ -109,7 +109,21 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
             continue;
         }
         if i < std_defs && heads::is_unmet(cx, i, met.as_ref(), &named) {
-            cx.defs.mark_absent(i);
+            if std::env::var_os("VELT_X_LEFT").is_some() {
+                let class = cx.info.adt_head(i).map(|h| h.qual_name);
+                let iface = || cx.info.iface_head(i).map(|h| h.0);
+                eprintln!(
+                    "LEFT {i} {}",
+                    class.or_else(iface).unwrap_or("an enum".into())
+                );
+            }
+            match met.as_ref().and_then(|met| heads::tested(cx, i, met)) {
+                Some(head) => {
+                    heads.push(d);
+                    cx.defs[i] = Some(head);
+                }
+                None => cx.defs.mark_absent(i),
+            }
             continue;
         }
         if let Some(a) = (i < std_defs).then(|| heads::of(cx, i, &named)).flatten() {
