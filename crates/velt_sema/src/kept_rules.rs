@@ -149,6 +149,8 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                 })),
             };
         }
+        // (A program with errors is no program a reload takes, and code left out of it has closures still.)
+        Asked::By(..) if crate::error_count(cx) > 0 => crate::ownership::infer_modes(cx),
         Asked::By(rules, edited) => {
             let twin = checks().then(|| cx.clone());
             let found = tables(cx);
