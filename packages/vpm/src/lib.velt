@@ -93,6 +93,7 @@ export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_
 export {
   findPackageRoot,
   findWorkspaceRoot,
+  packageAround,
   workspaceListing,
   workspaceNotUsed,
 } from "./workspace/find";

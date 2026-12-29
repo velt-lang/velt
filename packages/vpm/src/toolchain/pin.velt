@@ -9,6 +9,7 @@ import { readFileBytesSync, readFileSync } from "velt/fs";
 import { dirname, join } from "velt/path";
 import { isFile } from "../files/kind";
 import { parentOf, relative } from "../files/paths";
+import { isOfAnother } from "../files/rights";
 import { LOCK_FILE } from "../lock/lockfile";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot } from "../workspace/find";
@@ -35,11 +36,17 @@ export function lockedVersion(manifest: string): Version | null {
   }
 }
 
-/** The nearest directory at or above `dir` that has a `package.velt`, or null. */
+/**
+ * The nearest directory at or above `dir` that has a `package.velt`, or null: also for one of another user
+ * above `dir`, which the toolchain that runs says.
+ */
 function packageAt(dir: string): string | null {
   let at: string | null = dir;
   while (at != null && !isFile(join(at, MANIFEST_FILE))) {
     at = parentOf(at);
+  }
+  if (at != null && at != dir && isOfAnother(dir, join(at, MANIFEST_FILE))) {
+    return null;
   }
   return at;
 }
