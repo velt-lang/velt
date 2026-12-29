@@ -305,6 +305,32 @@ before them.
 
   The clones share the definition tables (`DefTable::share`): each has an entry of its own from its
   first write on, and a write of the shared part stops the compiler.
+  A pass that only reads a function is lent
+  it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
+
+- *C5, checks asked of what reaches an edit* (`crates/velt_sema/src/kept_checks.rs`). The clone of
+  C4 goes on through the passes to the last check, and what three checks found is kept. In a reload,
+  *other* are the functions that aren't, in body or record, as in the kept check where the first of
+  the three begins; only those one of the two checks wrote are compared. *Reach* is the functions
+  other and all that reach one, however far (`ownership/reach.rs`): by a call, a value, a constant
+  that holds it, a closure its type names, a slot, a generated body. A function that isn't in reach
+  has everything below it as in the kept check, so what is found of it from its body and from those it
+  names is what was found.
+  - `check_exclusive` (`ownership/exclusive/again.rs`) is asked again of reach. What it knows of each
+    function (what a call of it may replace, which parameters reach a function value) is the kept
+    check's where the functions other say what they said, and found anew over the program otherwise.
+    It also looks sideways, where a call may run any function value or hook of the program: what such
+    code may write is found anew and compared, and the functions whose check asked such a question
+    are noted, and asked again every time.
+  - `check_locked` and `module_state::check_locked_access` look downwards, at what runs below the
+    callback of a lock. They are left out where none of that is other and the program as a whole says
+    of locks what it said (`says_of_locks`: where locks are taken, which functions are given to
+    others, what is converted to an `any` or from it). What runs under a lock now and didn't before is
+    named by a function below a lock, which would be other, or given to one that takes a function
+    there.
+  - The whole program is asked where a class, a variable, a type or an implementation is other, where
+    reach holds a function that runs without being named (a hook, a generator), and where anything is
+    reported.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again

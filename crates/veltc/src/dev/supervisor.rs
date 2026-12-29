@@ -137,7 +137,7 @@ impl Supervisor {
         let cache = vpm::Locations::from_env().ok().map(|loc| loc.cache);
         let watcher = first_watcher(
             Watcher::default(),
-            args.build.input.as_deref(),
+            watched_input(&args).as_deref(),
             cache.as_deref(),
         );
         Ok(Supervisor {
@@ -195,7 +195,7 @@ impl Supervisor {
         };
         let again = std::mem::take(&mut self.unlike);
         self.manifest_seen = manifest_stamps;
-        let manifest = manifest_files(self.args.build.input.as_deref());
+        let manifest = manifest_files(watched_input(&self.args).as_deref());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
         let ms = since.elapsed().as_millis();
         match outcome {
@@ -341,7 +341,7 @@ impl Supervisor {
 
     /// The modification times of the manifest and lockfile.
     fn manifest_stamps(&self) -> Vec<Option<SystemTime>> {
-        manifest_files(self.args.build.input.as_deref())
+        manifest_files(watched_input(&self.args).as_deref())
             .iter()
             .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
             .collect()
@@ -731,6 +731,17 @@ fn settle_lockfile(build: &crate::cli::BuildArgs) {
         .clone()
         .unwrap_or_else(velt_codegen_cl::host_triple);
     let _ = crate::commands::project::Project::settle(&dir, build.locked, &target);
+}
+
+/// The input as the builds name it: a host's by an absolute path (`host::at_its_place`), the supervisor's own as
+/// it was given.
+fn watched_input(args: &DevArgs) -> Option<PathBuf> {
+    let input = args.build.input.as_deref()?;
+    Some(match args.mode {
+        DevMode::Exe => input.to_path_buf(),
+        // (Where that can't be told the host says so.)
+        DevMode::Jit | DevMode::Host => super::host::place(input).unwrap_or(input.to_path_buf()),
+    })
 }
 
 /// `watcher` before the first build of `input`: it covers the program's directories, manifest

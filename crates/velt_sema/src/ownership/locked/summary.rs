@@ -176,13 +176,13 @@ impl Summaries {
                     run += 1;
                     summarize(&mut learned, &s, d, f)
                 } else {
-                    let Some(Def::Fn(f)) = cx.defs[i].take() else {
+                    let Some(f) = cx.defs.lend(d) else {
                         continue;
                     };
                     run += 1;
                     let facts = &mut learned;
                     let r = summarize(&mut Remembered { cx, facts }, &s, d, &f);
-                    cx.defs[i] = Some(Def::Fn(f));
+                    cx.defs.give(d, f);
                     r
                 };
                 last_run.insert(d, run);

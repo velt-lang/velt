@@ -1,0 +1,106 @@
+import { workerCount } from "velt/task";
+
+// A step of particles that a few bodies attract, all in `f32[]`: 16 parts of 4,096 particles, each
+// handed to a task and back, so that no two tasks write the same array. Prints the median of 15 rounds
+// after 5, in milliseconds, and a sum that is the same on any number of workers.
+
+const PARTS = 16;
+const COUNT: usize = 4096;
+const BODIES: usize = 16;
+const STEPS = 40;
+
+class Part {
+  x: f32[] = [];
+  y: f32[] = [];
+  z: f32[] = [];
+  vx: f32[] = [];
+  vy: f32[] = [];
+  vz: f32[] = [];
+}
+
+function made(seed: number): Part {
+  const p = new Part();
+  let r = seed * 7919 + 1;
+  const next = (): f32 => {
+    r = (r * 16807) % 2147483647;
+    return (r / 2147483647) as f32;
+  };
+  for (let i: usize = 0; i < COUNT; i++) {
+    p.x.push(next());
+    p.y.push(next());
+    p.z.push(next());
+    p.vx.push(0.0);
+    p.vy.push(0.0);
+    p.vz.push(0.0);
+  }
+  return p;
+}
+
+function bodies(): f32[] {
+  const at: f32[] = [];
+  for (let i: usize = 0; i < BODIES * 3; i++) {
+    at.push((((i * 37) % 101) as f32) / 101.0);
+  }
+  return at;
+}
+
+async function step(p: Part): Promise<Part> {
+  const at = bodies();
+  const dt: f32 = 0.0001;
+  for (let s = 0; s < STEPS; s++) {
+    for (let i: usize = 0; i < COUNT; i++) {
+      const x = p.x[i];
+      const y = p.y[i];
+      const z = p.z[i];
+      let ax: f32 = 0.0;
+      let ay: f32 = 0.0;
+      let az: f32 = 0.0;
+      for (let b: usize = 0; b < BODIES; b++) {
+        const dx = at[b * 3] - x;
+        const dy = at[b * 3 + 1] - y;
+        const dz = at[b * 3 + 2] - z;
+        const d2 = dx * dx + dy * dy + dz * dz + 0.01;
+        const f = 1.0 / (d2 * Math.sqrt(d2));
+        ax += dx * f;
+        ay += dy * f;
+        az += dz * f;
+      }
+      p.vx[i] += ax * dt;
+      p.vy[i] += ay * dt;
+      p.vz[i] += az * dt;
+      p.x[i] = x + p.vx[i] * dt;
+      p.y[i] = y + p.vy[i] * dt;
+      p.z[i] = z + p.vz[i] * dt;
+    }
+  }
+  return p;
+}
+
+async function main() {
+  console.log("began", Date.now());
+  let parts: Part[] = [];
+  for (let i = 0; i < PARTS; i++) {
+    parts.push(made(i + 1));
+  }
+  const times: number[] = [];
+  for (let round = 0; round < 20; round++) {
+    const start = performance.now();
+    const tasks: Promise<Part>[] = [];
+    while (parts.length > 0) {
+      tasks.push(spawn(step(parts.pop()!)));
+    }
+    parts = await Promise.all(tasks);
+    parts.reverse();
+    if (round >= 5) {
+      times.push(performance.now() - start);
+    }
+  }
+  times.sort((a, b) => a - b);
+  let sum = 0.0;
+  for (const p of parts) {
+    for (const x of p.x) {
+      sum += x as f64;
+    }
+  }
+  console.log(`${workerCount()} workers: ${times[7].toFixed(2)} ms, sum ${sum.toFixed(4)}`);
+}

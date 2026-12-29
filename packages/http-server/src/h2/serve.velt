@@ -2,6 +2,7 @@
 // server hands it a connection that began with the HTTP/2 preface (h2c with prior knowledge) or
 // whose TLS handshake chose "h2" (ALPN), with what it read already.
 
+import { ConnectionLimit } from "../connection_limit";
 import { TcpStream } from "velt/net";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { HttpRequest } from "../request";
@@ -20,9 +21,11 @@ export class SpeaksH2 implements Http2 {
     initial: u8[],
     opts: H2Options,
     stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
     handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
-  ): Promise<void> {
-    await serveH2(conn, initial, opts, stopped, handler);
+  ): Promise<bool> {
+    await serveH2(conn, initial, opts, stopped, handler, limit);
+    return limit != null;
   }
 }
 
@@ -38,6 +41,7 @@ export async function serveH2(
   opts: H2Options,
   stopped: AbortSignal,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  limit: shared<Mutex<ConnectionLimit>> | null = null,
 ): Promise<void> {
   const c = new H2Connection(conn, opts, stopped, async (req: H2Request, res: H2Response) => {
     try {
@@ -71,6 +75,6 @@ export async function serveH2(
       }
     }
   });
-  await c.run(initial);
+  await c.run(initial, limit);
   closeDoor(c);
 }
