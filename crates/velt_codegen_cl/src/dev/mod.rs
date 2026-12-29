@@ -34,6 +34,7 @@ mod roles;
 mod told;
 mod trampoline;
 mod version;
+mod widening;
 
 pub use alike::Whole;
 
@@ -69,6 +70,8 @@ pub struct DevSession {
     runtime: Vec<(String, usize)>,
     /// Swappable functions by key: slot and trampoline address.
     slots: FxHashMap<String, (Slot, usize)>,
+    /// Old slots whose code may assume a narrower set of arguments (#7979).
+    widening: FxHashSet<String>,
     /// Pinned functions by key: their newest code.
     pinned: FxHashMap<String, usize>,
     running: Option<Facts>,
@@ -256,6 +259,7 @@ impl DevSession {
                 .map(|(n, p)| (n.to_string(), *p as usize))
                 .collect(),
             slots: FxHashMap::default(),
+            widening: FxHashSet::default(),
             pinned: FxHashMap::default(),
             running: None,
             kept: None,
@@ -395,6 +399,10 @@ impl DevSession {
         };
         let running = self.running.as_mut()?;
         let defined = change.indices(running, &keys);
+        if let Some(why) = widening::conflict(&self.widening, &keys, !matches!(state, State::Kept))
+        {
+            return Some(Ok(Reload::Restart(why)));
+        }
         let part = (!keys.is_empty()).then(|| part::of(program, &defined));
         // Before the facts become this version's: one that isn't taken in is not what runs.
         if let Some(part) = &part {
@@ -489,6 +497,11 @@ impl DevSession {
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },
                 };
+                // State::New also covers programs without any module state.
+                let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
+                if let Some(why) = widening::conflict(&self.widening, &keys, new_desc) {
+                    return Ok(Reload::Restart(why));
+                }
                 // Nothing compiled (e.g. only comments changed): no new module either.
                 if !keys.is_empty() {
                     let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
@@ -621,10 +634,19 @@ impl DevSession {
         }
         // Slots last: from here on, calls reach the new code.
         let desc_funcs = own_desc.map_or_else(Vec::new, |d| descriptor_functions(program, d));
-        for i in store_order(&version.trampolines, &desc_funcs) {
+        let mut order = store_order(&version.trampolines, &desc_funcs);
+        widening::before_callers(
+            &mut order,
+            &version.trampolines,
+            &self.widening,
+            program,
+            define,
+        );
+        for i in order {
             let func = &program.funcs[i];
             if let (Some(code), Some((slot, _))) = (version.code[i], self.slots.get(&func.symbol)) {
                 slot.set(code as *const u8);
+                self.widening.remove(&func.symbol);
             }
         }
         let code = version.code.clone();

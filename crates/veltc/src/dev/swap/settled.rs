@@ -207,6 +207,7 @@ mod tests {
         let mut carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: None,
             interfaces: None,
             kept: None,
@@ -285,6 +286,7 @@ mod tests {
         let carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: sess.interfaces.take(),
             kept: sess.kept.take(),
