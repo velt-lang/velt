@@ -76,7 +76,23 @@ pub(super) fn assertion(cx: &mut Ctx, w: &mut super::Walk) -> bool {
     if !std::mem::take(&mut w.asserts) {
         return false;
     }
-    super::constructs::mark_hook(cx, velt_common::std_hooks::hook_index::assertion_failed);
+    // A conversion adapter can first reach this panic after the passes. The
+    // preferred hook may already be live. Otherwise ask the next round for
+    // the fallback before those passes run, just like other late hooks.
+    use velt_common::std_hooks::hook_index::{assertion_failed, text_type_error};
+    if !super::super::lowers(cx) {
+        return true;
+    }
+    if cx.lazy.live.finishing {
+        let live = |i| {
+            super::constructs::hook_class(cx, i).is_some_and(|d| cx.lazy.live.live.contains(&d))
+        };
+        if !live(text_type_error) && !live(assertion_failed) {
+            cx.lazy.live.late.hooks.push(assertion_failed);
+        }
+    } else {
+        super::constructs::mark_hook(cx, assertion_failed);
+    }
     true
 }
 
