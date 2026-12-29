@@ -13,42 +13,79 @@ impl CountedSeed {
     pub(in crate::lower) fn refresh_passing(&mut self, cx: &Cx<'_>, built: &[usize]) {
         let built = built.iter().copied().collect();
         cx.passing_shapes(Some(&built), |key, shape| {
-            if self.shapes.0.get(&key) != Some(&shape) {
-                self.shapes.0.insert(key, shape);
+            if self.shapes.1.get(key) != Some(&shape) {
+                self.shapes.1.insert(key.into(), shape);
             }
         });
     }
 
-    /// A slot can go unused and return several saves later. Its earlier
-    /// callers can still be waiting. Only record modes from the running
-    /// version, never from a proposed save that might not take effect.
-    pub fn passing_change(
-        &self,
-        next: &CountedSeed,
-        retired: &mut std::collections::BTreeMap<String, String>,
-    ) -> Option<String> {
+    /// A caller may still be waiting from before a name went away. Record
+    /// only names of running versions, once each, including their membership
+    /// in the sets checked for a normal save. No bodies or old seeds survive.
+    pub fn retired_change(&self, next: &Self, retired: &mut Self) -> Option<String> {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;
         }
-        for (key, shape) in &self.shapes.0 {
-            if key.starts_with("pass ") && !next.shapes.0.contains_key(key) {
-                let Some((_, modes)) = shape.first().and_then(|s| s.first()) else {
-                    return Some("a previous argument list is unknown".into());
-                };
-                retired.insert(key.clone(), modes.clone());
-            }
-        }
-        for (key, old) in retired {
-            if let Some(new) = next.shapes.0.get(key) {
-                let Some((name, modes)) = new.first().and_then(|s| s.first()) else {
-                    return Some("a new argument list is unknown".into());
-                };
-                if modes != old {
-                    return Some(format!("the signature of {name} changed"));
+        let gone: FxHashSet<_> = self
+            .known
+            .difference(&next.known)
+            .filter(|k| !retired.known.contains(*k))
+            .cloned()
+            .collect();
+        if !gone.is_empty() {
+            let keep = |out: &mut Vec<std::collections::BTreeSet<String>>,
+                        sets: &[std::collections::BTreeSet<String>]| {
+                out.resize_with(sets.len(), Default::default);
+                for (to, from) in out.iter_mut().zip(sets) {
+                    to.extend(from.iter().filter(|k| gone.contains(*k)).cloned());
                 }
+            };
+            keep(&mut retired.types, &self.types);
+            keep(&mut retired.defs, &self.defs);
+            keep(&mut retired.unseeded_types, &self.unseeded_types);
+            keep(&mut retired.unseeded_defs, &self.unseeded_defs);
+            retired
+                .keeping
+                .extend(self.keeping.iter().filter(|k| gone.contains(*k)).cloned());
+            retired.known.extend(gone);
+        }
+        for (key, shape) in &self.shapes.0 {
+            if !next.shapes.0.contains_key(key) {
+                retired
+                    .shapes
+                    .0
+                    .entry(key.clone())
+                    .or_insert_with(|| shape.clone());
             }
         }
-        None
+        for (symbol, modes) in &self.shapes.1 {
+            if !next.shapes.1.contains_key(symbol) {
+                retired
+                    .shapes
+                    .1
+                    .entry(symbol.clone())
+                    .or_insert_with(|| modes.clone());
+            }
+        }
+        if retired.known.is_empty() && retired.shapes.0.is_empty() && retired.shapes.1.is_empty() {
+            return None;
+        }
+        // A function with no captures has no separate captures entry.
+        // When the function itself returns, losing or gaining that entry
+        // matters just as much as changing a captured field's type.
+        let changed = retired
+            .known
+            .intersection(&next.known)
+            .filter_map(|k| k.strip_prefix("fn "))
+            .filter(|name| {
+                let key = format!("captures {name}");
+                retired.shapes.0.contains_key(&key) != next.shapes.0.contains_key(&key)
+            })
+            .min();
+        if let Some(name) = changed {
+            return Some(format!("the captures of {name} changed"));
+        }
+        retired.named_change(next)
     }
 
     /// Only closures in the edited files can change their interface in a splice.
@@ -105,6 +142,19 @@ impl CountedSeed {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;
         }
+        if self.unseeded_flags != next.unseeded_flags {
+            return Some("whether `object` values can be held weakly changed".to_string());
+        }
+        if self.any_walked != next.any_walked {
+            return Some("the `any` tables' trace slot changed".to_string());
+        }
+        (self.flags.iter().zip(&next.flags).zip(FLAGS))
+            .find(|((a, b), _)| a != b)
+            .map(|(_, what)| format!("{what} changed"))
+            .or_else(|| self.named_change(next))
+    }
+
+    fn named_change(&self, next: &Self) -> Option<String> {
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
@@ -142,26 +192,16 @@ impl CountedSeed {
                 });
             }
         }
-        if self.unseeded_flags != next.unseeded_flags {
-            return Some("whether `object` values can be held weakly changed".to_string());
-        }
-        if self.any_walked != next.any_walked {
-            return Some("the `any` tables' trace slot changed".to_string());
-        }
-        (self.flags.iter().zip(&next.flags).zip(FLAGS))
-            .find(|((a, b), _)| a != b)
-            .map(|(_, what)| format!("{what} changed"))
-            .or_else(|| self.shapes.change(&next.shapes))
-            .or_else(|| {
-                // Every function both versions know should have both records.
-                // If either list is incomplete, refuse the swap.
-                self.known
-                    .intersection(&next.known)
-                    .filter(|k| k.starts_with("fn "))
-                    .filter(|k| !self.shapes.0.contains_key(*k) || !next.shapes.0.contains_key(*k))
-                    .min()
-                    .map(|k| format!("the signature of {} is unknown", &k[3..]))
-            })
+        self.shapes.change(&next.shapes).or_else(|| {
+            // Every function both versions know should have both records.
+            // If either list is incomplete, refuse the swap.
+            self.known
+                .intersection(&next.known)
+                .filter(|k| k.starts_with("fn "))
+                .filter(|k| !self.shapes.0.contains_key(*k) || !next.shapes.0.contains_key(*k))
+                .min()
+                .map(|k| format!("the signature of {} is unknown", &k[3..]))
+        })
     }
 }
 

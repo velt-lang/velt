@@ -21,8 +21,8 @@ pub struct Carried {
     /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
     /// function's, or a fact of the whole program, is checked cold.
     pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
-    /// Old slots can come back after a save left them out.
-    pub(super) retired: std::collections::BTreeMap<String, String>,
+    /// Old names can come back after a save left them out.
+    pub(super) retired: velt_vir::CountedSeed,
     /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
     /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
     pub kept: Option<velt_sema::KeptCheck>,

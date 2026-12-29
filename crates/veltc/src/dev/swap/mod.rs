@@ -457,7 +457,7 @@ fn attempt(
     let changed = next.as_ref().and_then(|next| {
         running
             .representation_change(next)
-            .or_else(|| running.passing_change(next, &mut carried.retired))
+            .or_else(|| running.retired_change(next, &mut carried.retired))
     });
     let mut edited = vec![];
     if program.is_ok() {
