@@ -380,6 +380,13 @@ impl<'m> Kept<'m> {
         Some(kept)
     }
 
+    /// Makes `cx` what the inference over the whole program made of it.
+    pub(crate) fn finished(&self, cx: &mut Ctx<'m>) {
+        cx.defs = self.after.defs.clone();
+        cx.info = self.after.info.clone();
+        cx.kept_fns = self.kept_fns.clone();
+    }
+
     /// Has `cx` as many definitions and types as the kept check had: did the edit make none?
     pub(crate) fn as_many(&self, cx: &Ctx) -> bool {
         sizes(cx) == self.sizes
