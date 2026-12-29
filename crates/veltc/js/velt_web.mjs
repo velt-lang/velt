@@ -142,6 +142,8 @@ export async function loadVelt(source, host = {}) {
           try {
             rt.exports.__stack_pointer.value = rt.stackTop;
             rt.exports.velt_flush();
+            // The browser's default console also buffers the unfinished line.
+            if (!host.write) write.finishLine();
           } catch {
             // A second fault in the writer must leave the original failure visible.
           }
@@ -730,12 +732,17 @@ export function fetchHost(hostFetch = (url, init) => globalThis.fetch(url, init)
 function defaultWrite() {
   const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
   const pending = { 1: "", 2: "" };
-  return (stream, bytes) => {
+  const write = (stream, bytes) => {
     const text = pending[stream] + decoders[stream].decode(bytes, { stream: true });
     const lines = text.split("\n");
     pending[stream] = lines.pop();
     for (const line of lines) (stream === 2 ? console.error : console.log)(line);
   };
+  write.finishLine = () => {
+    const tail = pending[1] + decoders[1].decode();
+    if (tail) console.log(tail);
+  };
+  return write;
 }
 
 async function main(fs) {
