@@ -30,11 +30,11 @@ fn velt(dir: &Path, args: &[&str], trace: Option<&str>) -> String {
     said
 }
 
-/// How many entries were decoded because a function read them first that has `name` in the line, as
+/// How many entries were decoded because a function read them first that has one of `names` in the line, as
 /// `VELT_UNITS_DECODE_TRACE` lists them.
-fn read_first_by(said: &str, name: &str) -> usize {
+fn read_first_by(said: &str, names: &[&str]) -> usize {
     (said.lines())
-        .filter(|l| l.contains(name))
+        .filter(|l| names.iter().any(|n| l.contains(n)))
         .filter_map(|l| l.strip_prefix("velt-decode:"))
         .filter_map(|l| l.split_whitespace().next()?.parse::<usize>().ok())
         .sum()
@@ -52,17 +52,23 @@ fn passes_over_every_definition_leave_std_s_unread() {
     let build = ["build", "main.velt", "--emit", "vir"];
     let said = velt(dir, &build, Some("sites"));
     assert!(said.contains("velt-decode: total "), "{said}");
+    // Windows has no names of functions without debug info, which CI builds without; how much is read
+    // doesn't depend on the system.
+    if cfg!(windows) {
+        return;
+    }
     // Without names in the list, every limit below would hold.
-    assert!(read_first_by(&said, ".rs ") > 1000, "{said}");
+    assert!(read_first_by(&said, &["::"]) > 1000, "{said}");
     for (pass, most) in [
-        ("kept_closures", 100),
-        ("module_state.rs order", 100),
-        ("lazy_std/live_roots.rs ", 300),
+        (&["kept_closures"][..], 100),
+        (&["module_state::order"], 100),
+        // The file, and the module it is.
+        (&["live_roots::", "live::roots::"], 300),
     ] {
         let read = read_first_by(&said, pass);
         assert!(
             read <= most,
-            "{pass} read {read} entries of std's unit: {said}"
+            "{pass:?} read {read} entries of std's unit: {said}"
         );
     }
 }
