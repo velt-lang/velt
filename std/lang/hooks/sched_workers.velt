@@ -6,6 +6,7 @@
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { exportedAddress, inline, noInline, strByteAt } from "velt/lang/intrinsics";
+import * as park from "#sched-park";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
 import { processEnv, setHeldWord, setLazyWorker } from "./process";
@@ -195,8 +196,12 @@ function startLimitOf(v: string): usize {
  * when it is set (`0` off, anything else on); unset, the rescue is on with more than one worker
  * and off with one: the only worker then has Node's model (a poll that runs on holds back the
  * rest, as on `main`'s executor in Velt) and no monitor thread, lock or lazy-mode look at all.
+ * Never with one where a spare could not say which worker it is (`ZERO_ALONE`).
  */
 function rescues(n: usize): bool {
+  if (park.ZERO_ALONE && n === 1) {
+    return false;
+  }
   const v = processEnv("VELT_RESCUE");
   if (v === undefined) {
     return n > 1;
