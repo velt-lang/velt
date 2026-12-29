@@ -12,7 +12,7 @@ import { publishedManifest } from "../../src/registry/published_manifest";
 import { publish } from "../../src/registry/publish";
 import { Workspace } from "../../src/workspace/workspace";
 import { Upstream } from "../git/_upstream";
-import { makePackage, manifest, put, thrown } from "../registry/_packages";
+import { fails, makePackage, manifest, put, thrown } from "../registry/_packages";
 import { LOCKED, PLAIN, UPDATE, World } from "./_world";
 
 /** The workspace `lib`, version 0.7.0: `ui` and `low` have it, which `ui` uses, and `own` has another. */
@@ -164,6 +164,10 @@ describe("a member with the workspace's version that is published", () => {
       expect(readFileSync(file)).not.toContain("workspace");
     }
     expect(readFileSync(join(r.lib, "ui/package.velt"))).toBe(written);
+    // The number to change for the next is in the workspace's file.
+    expect(await fails(() => publish(join(r.lib, "ui"), r.loc))).toContain(
+      "`ui` 0.7.0 is already published (bump `version` in velt.workspace.velt)",
+    );
     r.depends(`ui: "0.7"`);
     await r.install();
     expect(r.locked("low")).toBe("0.7.0");

@@ -7,6 +7,7 @@ import {
   MANIFEST_FILE,
   OLD_MANIFEST_FILE,
   readManifest,
+  WORKSPACE_FILE,
 } from "registry-core";
 import { readFileBytesSync } from "velt/fs";
 import { utf8Decode } from "velt/encoding";
@@ -71,6 +72,11 @@ export function writtenManifestAt(dir: string): Manifest throws VpmError {
     throw new VpmError(`${path}: the manifest is not valid UTF-8`);
   }
   return readAs(text, path);
+}
+
+/** The name of the file that has the version of the package at `dir`: a member's may be its workspace's. */
+export function versionFile(dir: string): string throws VpmError {
+  return inheritsVersion(writtenManifestAt(dir)) ? WORKSPACE_FILE : MANIFEST_FILE;
 }
 
 /**
