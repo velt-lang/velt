@@ -106,10 +106,10 @@ impl FnLower<'_, '_> {
         if versions.is_empty() {
             return None;
         }
-        // A loop versioned for a box or a tuple view calls `viewCold` (view_unswitch/mod.rs
+        // A run of accesses and a loop versioned for a box or a tuple view call `viewCold` (view_unswitch/mod.rs
         // `version`): asked for here, it has the id it would have had.
         let tuples = versions.iter().any(|v| !v.tests.tuples.is_empty());
-        if tuples || versions.iter().any(|v| !v.boxes.is_empty()) {
+        if tuples || versions.iter().any(|v| v.run || !v.boxes.is_empty()) {
             self.declare_view_cold();
         }
         // A loop versioned for tuple views calls `tupleViewsLive` before it and after its calls

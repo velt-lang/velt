@@ -34,6 +34,16 @@ impl Project {
         }
     }
 
+    /// Installs the package enclosing `start` before a build that opens it again: what every open warns of
+    /// is left to that one.
+    pub fn settle(start: &Path, locked: bool, target: &str) -> Result<(), String> {
+        let target = Some(target);
+        match vpm::manifest::find_package_root(start) {
+            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(drop),
+            None => Ok(()),
+        }
+    }
+
     /// The package enclosing the current directory, or an actionable error.
     pub fn current(opts: OpenOptions) -> Result<Project, String> {
         Project::open(&Project::current_root()?, opts)
@@ -54,6 +64,11 @@ impl Project {
     /// removes or changes a package meanwhile would find it fetched again, from the registry of
     /// another command, and files written that he didn't expect. It is an error there.
     pub fn open(root: &Path, opts: OpenOptions) -> Result<Project, String> {
+        Project::opened(root, opts, true)
+    }
+
+    /// [`Project::open`]; `warns`: also of what is so each time, not only of what the install did.
+    fn opened(root: &Path, opts: OpenOptions, warns: bool) -> Result<Project, String> {
         let root = vpm::relpath::absolute(root);
         let manifest = Manifest::from_dir(&root)?;
         // A member's `velt` is its workspace's; a broken workspace is reported by the install.
@@ -61,9 +76,14 @@ impl Project {
             .ok()
             .flatten()
             .and_then(|ws| ws.member_at(&root).map(|m| ws.effective_manifest(m)));
-        warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
+        if warns {
+            warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
+        }
         let opened = match Cli::find() {
-            Some(_) if crate::build_cache::in_background() => {
+            Some(_)
+                if crate::build_cache::in_background()
+                    || crate::dev::ahead::refuse("install packages").is_err() =>
+            {
                 vpm::record::installed(&root, opts)?.ok_or_else(|| not_installed(&root))?
             }
             Some(cli) => vpm::record::open(&root, opts, &cli)?,
@@ -75,7 +95,8 @@ impl Project {
         for warning in &opened.warnings {
             crate::style::warning(warning);
         }
-        for c in vpm::host::unreachable_conditions(&opened.graph) {
+        let unreachable = warns.then(|| vpm::host::unreachable_conditions(&opened.graph));
+        for c in unreachable.into_iter().flatten() {
             crate::style::warning(&format!(
                 "`imports` in {}/package.velt names the condition `{c}`, which is not a built-in one \
                  ({}) nor any dependency's host condition: its variants are never chosen",

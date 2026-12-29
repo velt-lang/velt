@@ -425,6 +425,7 @@ mod tests {
             baseline: false,
             cold: false,
             rare: false,
+            keeps_registers: false,
             inline: velt_vir::vir::Inline::Default,
             inline_calls: vec![],
             stops_unwind: false,
