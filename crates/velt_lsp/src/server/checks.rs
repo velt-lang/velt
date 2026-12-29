@@ -8,12 +8,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{ErrorCode, Request, RequestId, Response};
 use lsp_types::request::{
-    Completion, Formatting, Request as _, SignatureHelpRequest, WorkspaceSymbolRequest,
+    CodeActionRequest, CodeLensRequest, Completion, DocumentHighlightRequest,
+    DocumentSymbolRequest, Formatting, InlayHintRequest, Request as _,
+    SemanticTokensFullDeltaRequest, SemanticTokensFullRequest, SemanticTokensRangeRequest,
+    SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::Url;
 use velt_common::give_up::{self, Token};
@@ -21,7 +24,8 @@ use velt_common::ice::caught;
 
 use super::fresh::may_read;
 use super::marks::Change;
-use super::Server;
+use super::says_same::{all_along, Moved};
+use super::{Server, BROKEN};
 use crate::analysis::{self, Analysis};
 use crate::line_index::LineIndex;
 use crate::{diagnostics, documents, manifest, ProgramLoader};
@@ -61,8 +65,12 @@ struct Running {
     uri: Url,
     seen: u64,
     stop: Token,
+    /// The number of the document's text, as long as that says the same as the one it began with.
+    edition: u64,
     /// Files that changed since and that it may have read.
     unsure: Vec<PathBuf>,
+    /// Those that say the same since.
+    moved: Vec<Moved>,
 }
 
 /// A request that waits for the check of `uri`.
@@ -132,6 +140,17 @@ impl Checks {
         running.map(|r| (&r.uri, r.seen))
     }
 
+    /// The document `uri` has a new text, `edition`, that says the same: what the check that runs finds is
+    /// moved along when it comes.
+    pub(super) fn moved(&mut self, uri: &Url, edition: u64, moved: Moved) {
+        if let Some(r) = &mut self.running {
+            r.moved.push(moved);
+            if r.uri == *uri {
+                r.edition = edition;
+            }
+        }
+    }
+
     /// Nobody waits for the check that runs any more: it ends as soon as it can.
     pub(super) fn give_up(&self) {
         if let Some(r) = &self.running {
@@ -156,7 +175,7 @@ impl Server<'_> {
         let mut due: Vec<(bool, Instant, Url)> = (self.pending.iter())
             .filter(|(_, due)| **due <= now)
             .map(|(uri, due)| {
-                let waited = self.checks.waiting.iter().any(|w| w.uri == *uri);
+                let waited = self.is_waited_for(uri);
                 (!waited, *due, uri.clone())
             })
             .collect();
@@ -185,13 +204,15 @@ impl Server<'_> {
                 packages_changed: std::mem::take(&mut self.checks.packages_changed),
                 stop: Token::default(),
             };
-            let (seen, stop) = (job.seen, job.stop.clone());
+            let (seen, edition, stop) = (job.seen, job.edition, job.stop.clone());
             if self.checks.jobs.send(job).is_ok() {
                 self.checks.running = Some(Running {
                     uri,
                     seen,
                     stop,
+                    edition,
                     unsure: vec![],
+                    moved: vec![],
                 });
             }
         }
@@ -205,20 +226,21 @@ impl Server<'_> {
             uri,
             edition,
             seen,
-            found,
+            mut found,
         } = checked;
-        let unsure = run.map_or(vec![], |r| r.unsure);
-        let read_older = match &found {
-            Found::Analysis(a) => unsure.iter().any(|p| may_read(a, p)),
+        let (unsure, moved, edition) = run.map_or((vec![], vec![], edition), |r| {
+            (r.unsure, r.moved, r.edition)
+        });
+        let read_older = match &mut found {
+            Found::Analysis(a) => unsure.iter().any(|p| may_read(a, p)) || !all_along(&moved, a),
             Found::Crash => false,
             Found::GivenUp => true,
         };
         if read_older || !self.analyses.is_fresh(&uri, seen) {
             // Of files as they were: nothing is said of it, and its document is checked again.
-            if let Some(doc) = self.docs.get(&uri) {
-                if doc.edition == edition {
-                    self.count_try(&uri);
-                }
+            // (Another text of it since is due already, or has a grammar error and waits to be asked about.)
+            if self.docs.get(&uri).is_some_and(|d| d.edition == edition) {
+                self.count_try(&uri);
                 self.pending.entry(uri).or_insert_with(Instant::now);
             }
             return self.start_check();
@@ -256,11 +278,25 @@ impl Server<'_> {
             return self.request(req);
         };
         if !self.is_being_checked(&uri) || self.pending.contains_key(&uri) {
-            // Now, not when the client has been quiet for a while.
-            self.pending.insert(uri.clone(), Instant::now());
+            // Now, not when the client has been quiet for a while. But after each letter it asks some by
+            // itself, and a text that doesn't parse is mostly on its way to one that does.
+            let quiet = by_itself(&req.method) && self.is_broken(&uri);
+            let due = Instant::now() + if quiet { BROKEN } else { Duration::ZERO };
+            let known = self.pending.entry(uri.clone()).or_insert(due);
+            *known = due.min(*known);
         }
         self.checks.waiting.push(Waiting { uri, req, tries: 0 });
         self.start_check();
+    }
+
+    /// Does a request wait for the check of `uri`?
+    pub(super) fn is_waited_for(&self, uri: &Url) -> bool {
+        self.checks.waiting.iter().any(|w| w.uri == *uri)
+    }
+
+    /// Does the text of `uri` have a grammar error?
+    pub(super) fn is_broken(&self, uri: &Url) -> bool {
+        self.shown.get(uri).is_some_and(|s| s.is_broken())
     }
 
     /// The open document whose check `req` needs and that isn't there yet.
@@ -310,7 +346,7 @@ impl Server<'_> {
         if !self.is_being_checked(uri) {
             return false;
         }
-        let waited = self.checks.waiting.iter().any(|w| w.uri == *uri);
+        let waited = self.is_waited_for(uri);
         let later = waited || !self.checks.stopped.insert(uri.clone());
         if let Some(r) = self.checks.running.as_mut().filter(|_| later) {
             r.unsure.push(path.to_path_buf());
@@ -387,6 +423,21 @@ impl Server<'_> {
             self.send(Response::new_err(req.id, code, why.to_string()).into());
         }
     }
+}
+
+/// Does a client ask this after each edit, without its user?
+fn by_itself(method: &str) -> bool {
+    [
+        CodeActionRequest::METHOD,
+        CodeLensRequest::METHOD,
+        DocumentHighlightRequest::METHOD,
+        DocumentSymbolRequest::METHOD,
+        InlayHintRequest::METHOD,
+        SemanticTokensFullDeltaRequest::METHOD,
+        SemanticTokensFullRequest::METHOD,
+        SemanticTokensRangeRequest::METHOD,
+    ]
+    .contains(&method)
 }
 
 fn is_manifest(uri: &Url) -> bool {

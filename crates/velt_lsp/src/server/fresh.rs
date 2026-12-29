@@ -63,6 +63,12 @@ impl Analyses {
         self.is_fresh(uri, *seen).then_some(analysis)
     }
 
+    /// [`Self::fresh`], to move it to a text that says the same ([`super::says_same`]).
+    pub(super) fn fresh_mut(&mut self, uri: &Url) -> Option<&mut Analysis> {
+        self.fresh(uri)?;
+        self.kept.get_mut(uri).map(|(analysis, _)| analysis)
+    }
+
     /// `analysis`, which began with change `seen`, is the latest of `uri`.
     pub(super) fn keep(&mut self, uri: &Url, analysis: Analysis, seen: u64) {
         self.kept.insert(uri.clone(), (analysis, seen));
@@ -100,8 +106,22 @@ impl Server<'_> {
         self.analyses.matters.insert(uri.clone(), latest);
         self.pending.insert(uri.clone(), due);
         if let Some(what) = what {
-            self.matters_to(&path, what, due + DEBOUNCE);
+            self.matters_to(&path, what, Some(due + DEBOUNCE));
         }
+        self.end_stale();
+    }
+
+    /// The document `uri` has a new text with a grammar error, which has been said. No check is made of it,
+    /// nor of who reads it, until one is asked for ([`Server::take_request`]).
+    pub(super) fn broken(&mut self, uri: &Url) {
+        self.analyses.latest += 1;
+        let latest = self.analyses.latest;
+        self.analyses.matters.insert(uri.clone(), latest);
+        self.pending.remove(uri);
+        if self.is_waited_for(uri) {
+            self.pending.insert(uri.clone(), Instant::now());
+        }
+        self.matters_to(&documents::uri_to_path(uri), What::Text, None);
         self.end_stale();
     }
 
@@ -113,20 +133,25 @@ impl Server<'_> {
             return;
         }
         self.analyses.latest += 1;
-        self.matters_to(path, what, Instant::now() + DEBOUNCE);
+        self.matters_to(path, what, Some(Instant::now() + DEBOUNCE));
         self.end_stale();
     }
 
     /// Something every open document may depend on changed: a manifest, or a folder.
     pub(super) fn all_changed(&mut self) {
         self.analyses.latest += 1;
-        self.matters_to(Path::new(""), What::Existence, Instant::now() + DEBOUNCE);
+        self.matters_to(
+            Path::new(""),
+            What::Existence,
+            Some(Instant::now() + DEBOUNCE),
+        );
         self.end_stale();
     }
 
     /// Notes for each open document whether the latest change, of the file at `path`, may matter to it,
-    /// and has those checked when `due`, or as soon as they are to be anyway.
-    fn matters_to(&mut self, path: &Path, what: What, due: Instant) {
+    /// and has those checked when `due` (`None`: when they are asked about), or as soon as they are to be
+    /// anyway.
+    fn matters_to(&mut self, path: &Path, what: What, due: Option<Instant>) {
         for uri in self.docs.uris() {
             let known = self.analyses.fresh(&uri);
             let may = match known {
@@ -138,7 +163,10 @@ impl Server<'_> {
             if may {
                 let latest = self.analyses.latest;
                 self.analyses.matters.insert(uri.clone(), latest);
-                self.pending.entry(uri).or_insert(due);
+                // (One with a grammar error is checked when it is asked about.)
+                if let Some(due) = due.filter(|_| !self.is_broken(&uri)) {
+                    self.pending.entry(uri).or_insert(due);
+                }
             }
         }
     }
