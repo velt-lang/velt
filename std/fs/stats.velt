@@ -17,6 +17,8 @@ export struct Stats {
   mtimeMs: f64;
   /** `st_mode`: what kind of file it is and its permissions. */
   private bits: u32;
+  private user: u32;
+  private group: u32;
 
   /**
    * What kind of file it is and its permissions, as Node's `mode`: `0o100644` for a file its owner
@@ -25,6 +27,16 @@ export struct Stats {
    */
   get mode(): number {
     return this.bits;
+  }
+
+  /** The number of the user the file belongs to, as Node's `uid`; 0 on Windows and WASI, which have none. */
+  get uid(): number {
+    return this.user;
+  }
+
+  /** The number of the group the file belongs to, as Node's `gid`; 0 on Windows and WASI. */
+  get gid(): number {
+    return this.group;
   }
 
   /** True for a regular file. */
