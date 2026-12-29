@@ -2,6 +2,9 @@
 // timeout (without streams) or the earliest request body deadline (with them), and ended early
 // by the server's stop or, while draining, by its last stream ending.
 
+import { ConnectionLimit } from "../connection_limit";
+import { linger } from "../linger";
+import { takenOrDropped } from "../unsent";
 import { AbortController, AbortSignal } from "velt/task";
 import { NO_ERROR } from "velt/net/http/h2";
 import { NO_DEADLINE } from "../read_deadline";
@@ -69,4 +72,31 @@ export function deadlines(c: H2Connection): bool {
   c.graced = false;
   expire(c);
   return false;
+}
+
+/// Flush the last frames and let the peer finish sending, so a reset cannot lose the GOAWAY.
+export async function closeConnection(
+  c: H2Connection,
+  limit: shared<Mutex<ConnectionLimit>> | null,
+) {
+  const conn = c.conn;
+  try {
+    c.flush();
+    if (limit != null) {
+      // Only TLS with maxConnections. Queue close_notify under the admission lock.
+      limit.with((l) => l.end(conn));
+    } else {
+      conn.shutdown();
+      await linger(conn, c.rbuf);
+    }
+  } catch (e) {
+    // Already gone.
+  }
+  await takenOrDropped(conn, c.opts.writeTimeout);
+  if (limit != null) {
+    // The limit counts this socket and can end its wait for the next client.
+    conn.closeLingering();
+  } else {
+    conn.close();
+  }
 }
