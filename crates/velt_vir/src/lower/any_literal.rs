@@ -3,6 +3,7 @@
 
 use velt_sema::hir::{LitValue, TyId, TyKind};
 
+use super::any_fits::Fits;
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
@@ -55,7 +56,8 @@ impl FnLower<'_, '_> {
     /// fit the object type `ty` where that is of literals and the object's is not
     /// (`{ mode: string }` seen as a `{ mode: "on" | "off" }`)? `None` where there is no such
     /// member. Asked before a view is made: a value that doesn't fit is the conversion's
-    /// `TypeError`, where a `catch` around it takes it, not that of a later read.
+    /// `TypeError`, where a `catch` around it takes it, not that of a later read. So is a number that an
+    /// integer field doesn't hold, in what a write or an argument passes (any_kept.rs): a cast truncates it.
     pub(super) fn literal_members_fit(
         &mut self,
         p: &Place,
@@ -86,11 +88,13 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         for (name, from, to) in self.shared_members(sources, ty) {
             let core = self.option_core(to);
+            let from = self.member_sources(from, core);
             // (Also of a union of literals that has it: `"a" | "b"` seen as an `"a"`.)
             let literal =
                 self.only_literals(core) && from.iter().any(|&f| self.option_core(f) != core);
-            let inner = !literal && self.checks_literals(&from, core, &mut seen.clone());
-            if !literal && !inner {
+            let number = self.checks_number(&from, to);
+            let inner = !literal && !number && self.checks_literals(&from, core, &mut seen.clone());
+            if !literal && !number && !inner {
                 continue;
             }
             let tmp = Place::local(self.temp(avt));
@@ -100,8 +104,12 @@ impl FnLower<'_, '_> {
             let data = Operand::Copy(proj(p, Proj::Field(0)));
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
             self.any_get_name(&data, &desc, &name, (ka, ta));
-            if literal {
-                let ok = self.value_accepts(&tmp, to);
+            if literal || number {
+                let ask = match number {
+                    true => Fits::Inner,
+                    false => Fits::Own,
+                };
+                let ok = self.accepts(&tmp, to, ask);
                 let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(fits.clone()), ok);
                 self.assign(fits.clone(), both);
             } else {
@@ -136,6 +144,10 @@ impl FnLower<'_, '_> {
             .into_iter()
             .any(|(_, from, to)| {
                 let core = self.option_core(to);
+                let from = self.member_sources(from, core);
+                if self.checks_number(&from, to) {
+                    return true;
+                }
                 match self.only_literals(core) {
                     true => !from.iter().all(|&f| self.only_literals(f)),
                     false => self.checks_literals(&from, core, seen),
@@ -143,6 +155,25 @@ impl FnLower<'_, '_> {
             });
         seen.pop();
         found
+    }
+
+    /// Is `to` a type of an integer, and what a write passes for it one of `from`, another?
+    fn checks_number(&mut self, from: &[TyId], to: TyId) -> bool {
+        let core = self.option_core(to);
+        self.keeps_members && self.integer_number(to) && from.iter().any(|f| *f != core)
+    }
+
+    /// The types `from` of a member seen as a `core`: of a dynamic one, those of the objects that are a view
+    /// there.
+    fn member_sources(&mut self, from: Vec<TyId>, core: TyId) -> Vec<TyId> {
+        match self.keeps_members && from.iter().any(|&f| self.cx.is_dynamic(f)) {
+            true => {
+                let mut all = self.view_sources(core);
+                all.extend(from);
+                all
+            }
+            false => from,
+        }
     }
 
     /// The fields of object type `ty` that types of `sources` have, or may have, too: the name,

@@ -54,9 +54,14 @@ pub(super) enum Fits {
 impl FnLower<'_, '_> {
     /// Is the `any` at `vp` one a `yield` of type `t` takes ([`Fits::Own`])?
     pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+        self.accepts(vp, t, Fits::Own)
+    }
+
+    /// Does a `t`, asked as `ask` says, take the `any` at `vp`, which is only read?
+    pub(super) fn accepts(&mut self, vp: &Place, t: TyId, ask: Fits) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
         let (yes, done) = (self.new_block(), self.new_block());
-        self.when_fits(vp, t, Fits::Own, yes);
+        self.when_fits(vp, t, ask, yes);
         let no = Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
         self.assign(out.clone(), no);
         self.goto(done);
