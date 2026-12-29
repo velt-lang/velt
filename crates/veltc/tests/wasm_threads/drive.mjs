@@ -7,5 +7,6 @@ process.exitCode = await runVelt(readFileSync(process.argv[2]), {
   host: new URL("./host.mjs", import.meta.url),
   data: { more: 1 },
   env: { VELT_RC_STATS: process.env.VELT_RC_STATS ?? "" },
-  write: (stream, bytes) => (stream === 1 ? process.stdout : process.stderr).write(bytes),
+  write: (stream, bytes) =>
+    (stream === 1 || process.env.ONE_STREAM ? process.stdout : process.stderr).write(bytes),
 });
