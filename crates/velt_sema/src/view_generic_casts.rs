@@ -299,7 +299,7 @@ impl Ctx<'_> {
 
     /// `t` out of its option.
     fn core_of(&self, t: TyId) -> TyId {
-        self.ty.opt_payload(t).unwrap_or(t)
+        self.present(t)
     }
 
     /// The types an identity test of a `t` compares: `t` out of its option, or its union's

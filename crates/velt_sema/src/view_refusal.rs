@@ -740,7 +740,7 @@ impl Ctx<'_> {
 
     /// `t` without its option.
     fn view_core(&self, t: TyId) -> TyId {
-        self.ty.opt_payload(t).unwrap_or(t)
+        self.present(t)
     }
 
     /// Does the program store a value that may be of type `to`, which an object's field of type

@@ -391,9 +391,16 @@ impl Ctx<'_> {
         asked
     }
 
+    /// What a value of type `t` is when it is there: `T` of a `T | null`, a `T | undefined` and a
+    /// `T | null | undefined`, whose option holds another (`Ty::opt_payload` takes off one). What asks
+    /// of views goes by this one.
+    pub(crate) fn present(&self, t: TyId) -> TyId {
+        self.ty.core(t).unwrap_or(t)
+    }
+
     /// A dynamic value cast to object type `t` (`x as Holder` of an `x: unknown`).
     fn note_view_target(&mut self, t: TyId) {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         if self.view_object(core) {
             if !self.object_impls.views.targets.contains(&core) {
                 self.object_impls.views.targets.push(core);
@@ -421,12 +428,12 @@ impl Ctx<'_> {
     /// A call or a write through `any` converts a value to `t`, in glue (`dynamic_write_views`): its
     /// objects are given without a cast, at no place of the program.
     pub(crate) fn note_argument_views(&mut self, t: TyId) {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         self.any_arguments.insert(core);
         let mut work = vec![(t, false)];
         let mut seen: Vec<TyId> = vec![];
         while let Some((t, element)) = work.pop() {
-            let t = self.ty.opt_payload(t).unwrap_or(t);
+            let t = self.present(t);
             if seen.contains(&t) {
                 continue;
             }
@@ -448,7 +455,7 @@ impl Ctx<'_> {
 
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
     fn note_element_target(&mut self, t: TyId) {
-        let core = self.ty.opt_payload(t).unwrap_or(t);
+        let core = self.present(t);
         if self.view_object(core) && !self.object_impls.views.elements.contains(&core) {
             self.object_impls.views.elements.push(core);
         }
@@ -572,16 +579,16 @@ impl Ctx<'_> {
             return vec![];
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
-            let t = cx.ty.opt_payload(t).unwrap_or(t);
+            let t = cx.present(t);
             matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
         };
         let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
         // (`cast<A | B>`: the object converted is one of a member.)
         let mut objects = vec![];
         for t in out {
-            let t = self.ty.opt_payload(t).unwrap_or(t);
+            let t = self.present(t);
             for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
-                let m = self.ty.opt_payload(m).unwrap_or(m);
+                let m = self.present(m);
                 if self.view_object(m) && !objects.contains(&m) {
                     objects.push(m);
                 }
@@ -684,7 +691,7 @@ impl FnCx<'_, '_> {
             }
             return;
         }
-        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let core = self.cx.present(h.ty);
         let param = self.cx.deferred_object(core);
         if !param && !self.cx.is_object_type(core) {
             return;
@@ -703,7 +710,7 @@ impl FnCx<'_, '_> {
             casts.push((from, core));
         }
         let record = made_dynamic(value).is_some_and(|from| {
-            let from = self.cx.ty.opt_payload(from).unwrap_or(from);
+            let from = self.cx.present(from);
             self.cx.view_record(from).is_some()
         });
         // A copy of a record is built from the entries, which lowering reads through the member
@@ -738,7 +745,7 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
-        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let core = self.cx.present(h.ty);
         for m in self.cx.union_members(core).unwrap_or_else(|| vec![core]) {
             self.cx.note_element_target(m);
         }
@@ -750,7 +757,7 @@ impl FnCx<'_, '_> {
     /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
     /// of those of its elements that are one themselves; none for another type.
     fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
-        let core = |t: TyId| self.cx.ty.opt_payload(t).unwrap_or(t);
+        let core = |t: TyId| self.cx.present(t);
         let mut work = vec![core(t)];
         // A type may hold itself (`interface Tree { [k: string]: Tree }`).
         let mut seen: Vec<TyId> = vec![];
