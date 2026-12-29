@@ -23,8 +23,14 @@ impl Tree {
     /// Kills `child`, which this was made for and which hasn't been waited for, and all below it, and
     /// waits for its end.
     pub(crate) fn kill(&self, child: &mut Child) {
-        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        #[cfg(target_os = "linux")]
         below::kill(child.id());
+        #[cfg(target_vendor = "apple")]
+        {
+            let _killed = below::kill(child.id());
+            #[cfg(test)]
+            tests::KILLED.set(format!("{_killed:?}"));
+        }
         #[cfg(windows)]
         if let Some(job) = &self.job {
             job.end();
@@ -175,10 +181,13 @@ mod below {
     /// How long one that was killed may take to be gone.
     const GOES: Duration = Duration::from_secs(1);
 
+    /// How long a process may give no answer: one that is starting its program has none for a moment.
+    const ANSWERS: Duration = Duration::from_millis(100);
+
     /// `struct proc_uniqidentifierinfo` of XNU's `bsd/sys/proc_info.h`, which `libc` doesn't have.
     #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Unique {
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct Unique {
         uuid: [u8; 16],
         id: u64,
         started_by: u64,
@@ -187,40 +196,88 @@ mod below {
 
     const PROC_PIDUNIQIDENTIFIERINFO: c_int = 17;
 
-    /// Kills `top`, a child that hasn't been waited for, and all below it.
-    pub(super) fn kill(top: u32) {
-        let Ok(top) = pid_t::try_from(top) else {
-            return;
-        };
-        let Some(first) = unique(top) else {
-            return;
-        };
-        end(top);
-        let mut all = vec![(top, first.id)];
-        loop {
-            // One that was in the kernel when it was killed may still start the one it was starting.
-            let since = Instant::now();
-            while all.iter().any(|&(pid, id)| is(pid, id)) && since.elapsed() < GOES {
-                std::thread::sleep(Duration::from_micros(200));
+    /// One that is to end.
+    #[derive(Debug)]
+    pub(super) struct One {
+        pub(super) pid: pid_t,
+        pub(super) id: u64,
+        /// How often it was killed: a signal that comes while it starts its program may be lost.
+        pub(super) killed: u32,
+    }
+
+    impl One {
+        fn end(&mut self) {
+            // SAFETY: a plain signal, to a child of ours or a process just seen to be started by one
+            // below it.
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+            self.killed += 1;
+        }
+
+        /// Kills it again if it is still there: whether it was.
+        fn end_again(&mut self) -> bool {
+            let there = is(self.pid, self.id);
+            if there {
+                self.end();
             }
-            let known = all.len();
-            for pid in pids() {
-                let Some(p) = unique(pid) else { continue };
-                let has = |id: u64| all.iter().any(|&(_, known)| known == id);
-                if has(p.started_by) && !has(p.id) {
-                    end(pid);
-                    all.push((pid, p.id));
-                }
-            }
-            if all.len() == known {
-                return;
-            }
+            there
         }
     }
 
-    fn end(pid: pid_t) {
-        // SAFETY: a plain signal, to a child of ours or a process just seen to be started by one below it.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
+    /// Kills `top`, a child that hasn't been waited for, and all below it: those it killed.
+    pub(super) fn kill(top: u32) -> Vec<One> {
+        let mut all: Vec<One> = vec![];
+        let Ok(top) = pid_t::try_from(top) else {
+            return all;
+        };
+        let Some(first) = unique(top) else {
+            return all;
+        };
+        let mut found = vec![(top, first.id)];
+        let mut since = Instant::now();
+        let mut nothing: Option<Instant> = None;
+        let mut quiet = 0;
+        // Until two looks in a row find none, each once those before are gone: one that was in the
+        // kernel when it was killed may still start the one it was starting.
+        while quiet < 2 {
+            if !found.is_empty() {
+                since = Instant::now();
+                nothing = None;
+                quiet = 0;
+            }
+            for (pid, id) in found.drain(..) {
+                let mut one = One { pid, id, killed: 0 };
+                one.end();
+                all.push(one);
+            }
+            let mut again = || {
+                all.iter_mut()
+                    .filter_map(|one| one.end_again().then_some(()))
+                    .count()
+            };
+            while again() > 0 && since.elapsed() < GOES {
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            let mut silent = false;
+            for pid in pids() {
+                match unique(pid) {
+                    Some(p) => {
+                        let has = |id: u64| all.iter().any(|one| one.id == id);
+                        if has(p.started_by) && !has(p.id) {
+                            found.push((pid, p.id));
+                        }
+                    }
+                    // SAFETY: no signal, only the question whether one could be sent.
+                    None => silent |= unsafe { libc::kill(pid, 0) } == 0,
+                }
+            }
+            if found.is_empty() {
+                let from = *nothing.get_or_insert_with(Instant::now);
+                let wait = silent && from.elapsed() < ANSWERS;
+                quiet += u32::from(!wait);
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        }
+        all
     }
 
     fn is(pid: pid_t, id: u64) -> bool {
@@ -228,7 +285,7 @@ mod below {
     }
 
     /// The numbers of `pid` and of the one that started it; `None` for one that is gone.
-    fn unique(pid: pid_t) -> Option<Unique> {
+    pub(super) fn unique(pid: pid_t) -> Option<Unique> {
         let mut info = Unique {
             uuid: [0; 16],
             id: 0,
@@ -288,20 +345,39 @@ mod tests {
             let _ = tell.send(());
         });
         if closed.recv_timeout(GUARD).is_err() {
-            let mut all = Command::new("ps");
-            let all = all.args(["-A", "-o", "pid,ppid,stat,args"]).output();
-            let all = all.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-            let sleeps = |all: String| {
-                all.lines()
-                    .filter(|l| l.contains("sleep"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            panic!(
-                "one below it lives on:\n{}",
-                all.map(sleeps).unwrap_or_default()
-            );
+            panic!("one below it lives on:\n{}", left());
         }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    thread_local! {
+        /// What the last `Tree::kill` of this thread ended.
+        pub(super) static KILLED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+
+    /// The processes that sleep, for the report of a failure.
+    fn left() -> String {
+        let all = Command::new("ps")
+            .args(["-A", "-o", "pid,ppid,stat,args"])
+            .output();
+        let all = all.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let mut said = String::new();
+        for line in all.unwrap_or_default().lines() {
+            if !line.contains("sleep") {
+                continue;
+            }
+            said += &format!("{line}\n");
+            #[cfg(target_vendor = "apple")]
+            {
+                let pid = line.split_whitespace().next().and_then(|p| p.parse().ok());
+                said += &format!("  {:?}\n", pid.and_then(super::below::unique));
+            }
+        }
+        #[cfg(target_vendor = "apple")]
+        {
+            said += &format!("killed: {}\n", KILLED.with_borrow(String::clone));
+        }
+        said
     }
 
     const LEVEL: &str = "VELT_TEST_TREE_LEVEL";
