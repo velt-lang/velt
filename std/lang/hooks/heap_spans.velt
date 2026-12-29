@@ -135,11 +135,12 @@ export function take(size: u64): u64 {
       if (s !== 0) {
         const b = ld(s + R_FREE);
         if (b !== 0) {
-          st(s + R_FREE, ld(b));
-          st(s + R_USED, ld(s + R_USED) + 1);
           if (MARKS) {
+            marks.untouched(b, ld(s + R_SIZE));
             marks.handed(b, ld(s + R_SIZE));
           }
+          st(s + R_FREE, ld(b));
+          st(s + R_USED, ld(s + R_USED) + 1);
           return b;
         }
       }
@@ -179,11 +180,12 @@ function takeSlow(size: u64): u64 {
     }
   }
   const b = ld(s + R_FREE);
-  st(s + R_FREE, ld(b));
-  st(s + R_USED, ld(s + R_USED) + 1);
   if (MARKS) {
+    marks.untouched(b, ld(s + R_SIZE));
     marks.handed(b, ld(s + R_SIZE));
   }
+  st(s + R_FREE, ld(b));
+  st(s + R_USED, ld(s + R_USED) + 1);
   return b;
 }
 
@@ -270,6 +272,9 @@ function drain(h: u64): void {
     addressAtomicRmw<u32>((h + H_REMOTE) as usize, "exchange", 0, "acquire")
   } as u64;
   while (b !== 0) {
+    if (MARKS) {
+      marks.untouched(b, ld(runOf(b) + R_SIZE));
+    }
     const next = ld(b);
     giveOwn(h, runOf(b), b);
     b = next;
@@ -292,8 +297,7 @@ export function takeLarge(size: u64, align: u64): u64 {
   st(s + R_PAGES, pages);
   const p = (s + from) & ~(align - 1);
   if (MARKS) {
-    // The word a span has its free blocks in.
-    st(s + R_FREE, p);
+    marks.handedLarge(p);
   }
   return p;
 }
@@ -301,14 +305,12 @@ export function takeLarge(size: u64, align: u64): u64 {
 /** Gives back the live block `p`. */
 @inline("always")
 export function give(p: u64): void {
+  if (MARKS) {
+    marks.claim(p);
+  }
   const s = runOf(p);
   if (MARKS) {
-    marks.runLive(p, s + R_PAGES);
-    if (ld(s + R_SIZE) !== 0) {
-      marks.returned(p, ld(s + R_SIZE), s + R_HEADER);
-    } else {
-      marks.starts(p, ld(s + R_FREE));
-    }
+    marks.fill(p + 8, p + ld(s + R_SIZE));
   }
   const h = HEAP.get();
   if (ld(s + R_SIZE) !== 0 && ld(s + R_HEAP) === h) {
@@ -321,6 +323,9 @@ export function give(p: u64): void {
 @inline("always")
 function giveOwn(h: u64, s: u64, p: u64): void {
   st(p, ld(s + R_FREE));
+  if (MARKS) {
+    marks.linked(p);
+  }
   st(s + R_FREE, p);
   const used = ld(s + R_USED) - 1;
   st(s + R_USED, used);
@@ -361,6 +366,9 @@ function giveSlow(s: u64, p: u64): void {
   let head = unsafe { addressAtomicLoad<u32>(at, "relaxed") };
   while (true) {
     st(p, head as u64);
+    if (MARKS) {
+      marks.linked(p);
+    }
     // SAFETY: as above.
     const was = unsafe { addressAtomicCas<u32>(at, head, p as u32, "release", "relaxed") };
     if (was === head) {
@@ -397,6 +405,9 @@ export function place(size: u64, align: u64): u64 {
  */
 @noInline
 export function regrow(p: u64, old: u64, align: u64, size: u64): u64 {
+  if (MARKS) {
+    marks.live(p);
+  }
   const room = roomOf(p);
   if (size <= room && size > room / 2) {
     return p;

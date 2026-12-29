@@ -56,7 +56,8 @@ const BROWSER_EXPORTS: &[&str] = &[
 /// What a browser module of several threads (`wasm32-unknown-unknown-threads`,
 /// docs/internals/design/wasm-threads.md) has besides [`BROWSER_EXPORTS`]: a shared memory, which
 /// the glue makes and every thread's instance imports, and what a thread's instance starts with:
-/// its thread-local values (velt_codegen_llvm `function/tls.rs`), its stack pointer and the table its
+/// its thread-local values (velt_codegen_llvm `function/tls.rs`), its stack pointer and where its
+/// stack ends (velt_codegen_llvm `llc/stack_guard.rs`), and the table its
 /// first function is in.
 const THREAD_ARGS: &[&str] = &[
     "--import-memory",
@@ -66,6 +67,7 @@ const THREAD_ARGS: &[&str] = &[
     "--export=velt_tls_base",
     "--export=velt_tls_start",
     "--export=velt_tls_first",
+    "--export=velt_stack_low",
     "--export-table",
 ];
 

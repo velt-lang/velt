@@ -10,8 +10,8 @@ import { processEnv } from "./process";
 export function heapEnds(): void {
   if (MARKS) {
     // Before the variable's own string is made.
-    const made = marks.made();
     const back = marks.back();
+    const made = marks.made();
     if (processEnv("VELT_RC_STATS") === "1") {
       marks.report(made, back);
     }
