@@ -55,7 +55,7 @@ mod tests;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{Diagnostic, Diagnostics, SourceMap};
 use velt_sema::SourceModule;
 
 pub use imports::index::{package_module_entries, std_module_entries};
@@ -151,20 +151,36 @@ pub trait ProgramLoader: Send + Sync {
         false
     }
 
+    /// What to say above the errors that the document `modules[root]` has, when something outside it may
+    /// be why: asked after each check that found some, so it must be quick. The span is in the
+    /// document. `None` (the default): nothing.
+    fn about_errors(
+        &self,
+        path: &Path,
+        sm: &SourceMap,
+        modules: &[SourceModule],
+        root: usize,
+    ) -> Option<Diagnostic> {
+        let _ = (path, sm, modules, root);
+        None
+    }
+
     /// Diagnostics too slow to compute on every edit, for the program `modules` (`modules[root]`
     /// is the document at `path`) loaded into `sm`: those of the source generators, which may
     /// build and run a program. The loader copies what it needs into the job it returns, which
     /// the server runs on a thread of its own once the document has been analyzed, and adds
     /// what it finds to the document's diagnostics when it is done (requests never wait for
-    /// it). Spans index `sm`'s files. `None` (the default): there are none.
+    /// it). Spans index `sm`'s files. `asked`: what the program asks the generators for. `None` (the
+    /// default): they would find nothing.
     fn slow_diagnostics(
         &self,
         path: &Path,
         sm: &SourceMap,
         modules: &[SourceModule],
         root: usize,
+        asked: &[velt_sema::generated::Asked],
     ) -> Option<SlowJob> {
-        let _ = (path, sm, modules, root);
+        let _ = (path, sm, modules, root, asked);
         None
     }
 }

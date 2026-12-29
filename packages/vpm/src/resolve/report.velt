@@ -2,6 +2,7 @@
 // that brought it in, so the user sees which dependency to change.
 
 import { Version } from "registry-core";
+import { GitSpec } from "../git/git_spec";
 import { LOCK_FILE } from "../lock/lockfile";
 import { VpmError } from "../vpm_error";
 import { ResolvedPackage } from "./resolution";
@@ -62,6 +63,59 @@ export function twoSources(asked: Asked, sel: Selected): VpmError {
       ? "make them name the same source"
       : `name \`${asked.name}\` in this package's dependencies to choose one: the root's own entry wins`;
   return failure(`\`${asked.name}\` is asked for from two sources (${fix})`, asked, sel);
+}
+
+/** The package from the repository `url` that `name` was taken along with: the one with a reference. */
+function origin(selected: Map<string, Selected>, name: string, url: string): {
+  name: string;
+  spec: GitSpec;
+} | null {
+  let found: { name: string; spec: GitSpec } | null = null;
+  let at = name;
+  const seen = new Set<string>();
+  while (!seen.has(at)) {
+    seen.add(at);
+    const sel = selected.get(at);
+    const source = sel?.pkg.source ?? null;
+    if (source == null || source.kind != "git" || source.spec.url != url) {
+      break;
+    }
+    found = { name: at, spec: source.spec };
+    at = sel?.by[0].by ?? at;
+  }
+  return found;
+}
+
+/** The error when `asked` and `sel` are one directory of one repository at two commits, else null. */
+export function twoCommits(
+  asked: Asked,
+  sel: Selected,
+  selected: Map<string, Selected>,
+): VpmError | null {
+  const source = sel.pkg.source;
+  const want = asked.want;
+  if (source.kind != "git" || want.kind != "git") {
+    return null;
+  }
+  const { url, subdir } = source.spec;
+  if (want.spec.kind != "rev" || want.spec.url != url || want.spec.subdir != subdir) {
+    return null;
+  }
+  const first = origin(selected, sel.by[0].by, url);
+  const second = origin(selected, asked.by, url);
+  if (first == null || second == null) {
+    return null;
+  }
+  const fix =
+    first.spec.follows(second.spec)
+      ? "`velt update` moves both to the newest"
+      : `give \`${first.name}\` and \`${second.name}\` the same branch, tag or commit, or name \`${asked.name}\` in this package's dependencies to choose one`;
+  const at = `\`${first.name}\` is at ${source.commit.slice(0, 12)} and \`${second.name}\` at ${want.spec.ref.slice(0, 12)}`;
+  return failure(
+    `\`${asked.name}\` is asked for from two commits of ${url}: ${at} (${fix})`,
+    asked,
+    sel,
+  );
 }
 
 /**

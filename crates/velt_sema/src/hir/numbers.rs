@@ -112,6 +112,7 @@ impl Numbers for ObjectViews {
             getters,
             uncopied,
             unkept,
+            walked,
             extended,
             anywhere: _,
             strings: _,
@@ -124,6 +125,7 @@ impl Numbers for ObjectViews {
         }
         list(tested, to);
         list(uncopied, to);
+        list(walked, to);
     }
 }
 
@@ -281,18 +283,12 @@ impl Program {
             arrow_defaults,
         } = self;
         types.number(to, len.1, &before.types);
-        defs.number(to);
-        let mut placed: Vec<Option<Def>> = (0..len.0).map(|_| None).collect();
-        for (d, def) in std::mem::take(defs).into_iter().enumerate() {
-            placed[to.defs[d].0 as usize] = Some(def);
-        }
+        defs.present_mut().for_each(|(_, d)| d.number(to));
         let left = |i: usize| match before.defs.get(i) {
             Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),
             _ => Def::Absent,
         };
-        *defs = (placed.into_iter().enumerate())
-            .map(|(i, d)| d.unwrap_or_else(|| left(i)))
-            .collect();
+        *defs = std::mem::take(defs).placed(&to.defs, len.0, &before.defs, left);
         for d in [entry, unknown, object, function] {
             d.number(to);
         }

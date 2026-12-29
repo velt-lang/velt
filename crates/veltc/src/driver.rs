@@ -15,13 +15,16 @@ use crate::cli::Emit;
 use velt_loader as loader;
 
 pub(crate) mod all_std;
+pub(crate) mod c_sources;
 mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+pub(crate) mod jsx_runtime;
 mod last_counted;
+mod load_stage;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -49,6 +52,7 @@ mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
+use load_stage::{load_modules, load_stage};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
@@ -142,6 +146,8 @@ pub struct Session {
     pub std_files: Vec<velt_common::FileId>,
     /// The key std's unit is kept on disk under, found once (`units_key::units_std_key`).
     pub units_key: Option<u64>,
+    pub second_look: bool, // A second check for what errors come from (`jsx_runtime`).
+    pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
@@ -352,35 +358,6 @@ impl Session {
     }
 }
 
-/// Load and parse the program; stops if that reported errors.
-fn load_stage(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    let loaded = load_modules(sess, opts, scope)?;
-    all_std::settled(sess)?;
-    Ok(loaded)
-}
-
-/// Load and parse the program, recovering from syntax errors (they are in the session). The
-/// fetched packages are checked first ([`stamp::check_fetched`]): every build that compiles and
-/// every `velt check` comes here.
-fn load_modules(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    stamp::check_fetched(opts).map_err(BuildError::Failed)?;
-    sess.other_releases = other_release::of(opts);
-    let t = Instant::now();
-    let reported = sess.diagnostics.len();
-    let loaded = all_std::load(sess, opts, scope)?;
-    sess.load_reported = reported..sess.diagnostics.len();
-    sess.record("parse", t);
-    Ok(loaded)
-}
-
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
 /// none for a source generator's host, or where `scope` asks for none.
 fn prebuilt_finder(
@@ -449,7 +426,9 @@ fn compile_to_vir_linking(
     velt_common::stop::has_read(true);
     let units = scope.units;
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
+    let c_sources = c_sources::begin(sess, opts, dest, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
+    c_sources.keep();
     if let Some(rounds) = rounds {
         rounds.note(sess, opts, true);
     }

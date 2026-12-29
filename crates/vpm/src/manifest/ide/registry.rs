@@ -10,14 +10,17 @@ use std::ops::Range;
 
 use velt_common::{Diagnostic, FileId, Span};
 
-use super::{scan, At, Completion, CompletionKind};
+use super::{scan, At, Completion, CompletionKind, Scan};
 use crate::manifest::WORKSPACE_REQUIREMENT;
 use crate::registry::{Hit, Index, IndexEntry};
 
 /// Most exact versions offered by version completion.
 const MAX_VERSIONS: usize = 20;
 
-/// A dependency written in `dependencies`.
+/// The fields that list dependencies.
+const FIELDS: [&str; 2] = ["dependencies", "devDependencies"];
+
+/// A dependency written in `dependencies` or `devDependencies`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DependencyEntry {
     pub name: String,
@@ -29,7 +32,7 @@ pub struct DependencyEntry {
     pub source: DependencySource,
 }
 
-/// Where a dependency written in `dependencies` comes from.
+/// Where a dependency comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DependencySource {
     Registry,
@@ -43,21 +46,24 @@ pub enum DependencySource {
     Url,
 }
 
-/// The dependencies of manifest text `src`, in order.
+/// The dependencies of manifest text `src`, in order: `dependencies`, then `devDependencies`.
 pub fn dependencies(src: &str) -> Vec<DependencyEntry> {
     let scan = scan(src, u32::MAX);
-    let Some(deps) = scan
-        .frames
-        .iter()
-        .find(|f| f.object && f.path == ["dependencies"])
-    else {
+    (FIELDS.iter())
+        .flat_map(|field| dependencies_of(&scan, field))
+        .collect()
+}
+
+fn dependencies_of(scan: &Scan, field: &str) -> Vec<DependencyEntry> {
+    let mut frames = scan.frames.iter();
+    let Some(deps) = frames.find(|f| f.object && f.path == [field]) else {
         return vec![];
     };
     deps.keys
         .iter()
         .map(|(name, name_range)| {
             let detail = scan.frames.iter().find(|f| {
-                f.object && f.path.len() == 2 && f.path[0] == "dependencies" && f.path[1] == *name
+                f.object && f.path.len() == 2 && f.path[0] == field && f.path[1] == *name
             });
             let version = deps
                 .values
@@ -119,7 +125,7 @@ pub enum Ask {
     /// The versions of a package: the cursor is on a dependency's requirement.
     Versions { name: String },
     /// Packages whose name contains `query` (a search, kept to name matches): the cursor is on a
-    /// new key in `dependencies`.
+    /// new key in `dependencies` or `devDependencies`.
     Names { query: String, taken: Vec<String> },
 }
 
@@ -138,16 +144,18 @@ pub fn cursor(src: &str, offset: u32) -> Option<RegistryCursor> {
     let scan = scan(src, offset);
     let c = scan.cursor?;
     let frame = &scan.frames[c.frame];
+    let lists = |field: &String| FIELDS.contains(&field.as_str());
     let ask = match (&c.at, frame.path.as_slice()) {
-        (At::Value(name), [deps]) if deps == "dependencies" => Ask::Versions { name: name.clone() },
-        (At::Value(key), [deps, name]) if deps == "dependencies" && key == "version" => {
+        (At::Value(name), [deps]) if lists(deps) => Ask::Versions { name: name.clone() },
+        (At::Value(key), [deps, name]) if lists(deps) && key == "version" => {
             Ask::Versions { name: name.clone() }
         }
-        (At::Key, [deps]) if deps == "dependencies" => Ask::Names {
+        (At::Key, [deps]) if lists(deps) => Ask::Names {
             query: src[c.replace.start as usize..c.replace.end as usize].to_string(),
-            taken: frame
-                .keys
-                .iter()
+            // Of both lists: no name is in the two.
+            taken: (scan.frames.iter())
+                .filter(|f| f.object && matches!(f.path.as_slice(), [deps] if lists(deps)))
+                .flat_map(|f| f.keys.iter())
                 .filter(|(_, r)| Some(r.start) != c.token)
                 .map(|(k, _)| k.clone())
                 .collect(),

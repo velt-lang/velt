@@ -140,6 +140,16 @@ pub const PACKAGE: &[Field] = &[
               `{ version?, path? }`.",
     },
     Field {
+        key: "devDependencies",
+        kind: Kind::Map(Entry::Dependency),
+        ty: "Record<string, Dependency>",
+        required: false,
+        doc: "Dependencies of the package's own tests, benches and tools, written as in \
+              `dependencies`. Whoever depends on the package doesn't get them, and what the \
+              package exports (its modules under `src/` and its `entry`) can't import them. \
+              `velt add --dev` adds one.",
+    },
+    Field {
         key: "paths",
         kind: Kind::Map(Entry::Str),
         ty: "Record<string, string>",
@@ -508,15 +518,38 @@ pub const LINT: &[Field] = &[
 ];
 
 /// `build`.
-pub const BUILD: &[Field] = &[Field {
-    key: "cpu",
-    kind: Kind::Str,
-    ty: "string",
+pub const BUILD: &[Field] = &[
+    Field {
+        key: "cpu",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
+              `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
+              `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
+              precedence; a CPU of another architecture does not apply to a build for this one.",
+    },
+    Field {
+        key: "wasm",
+        kind: Kind::Object(WASM),
+        ty: "Wasm",
+        required: false,
+        doc: "How the program is built for WebAssembly: `{ threads: true }`.",
+    },
+];
+
+/// `build.wasm`.
+pub const WASM: &[Field] = &[Field {
+    key: "threads",
+    kind: Kind::Bool,
+    ty: "bool",
     required: false,
-    doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
-          `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
-          `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
-          precedence; a CPU of another architecture does not apply to a build for this one.",
+    doc:
+        "Runs the program's tasks on several threads in a browser, as `velt build --threads`. For \
+          `wasm32-unknown-unknown`; other builds do not use it. The page needs the headers \
+          `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: \
+          require-corp`; without them the program runs on one thread. Only the root package's \
+          applies; a browser build without threads names the dependencies that ask for them.",
 }];
 
 /// `native.prebuilt`.
@@ -717,7 +750,7 @@ pub fn object_at(path: &[String]) -> Option<&'static [Field]> {
                 return Some(inner);
             }
             Kind::Map(Entry::Dependency) => {
-                // `dependencies.<name>` is a dependency object.
+                // `dependencies.<name>` (and `devDependencies.<name>`) is a dependency object.
                 let (_, tail) = tail.split_first()?;
                 if !tail.is_empty() {
                     return None;

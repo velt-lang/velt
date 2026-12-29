@@ -52,6 +52,7 @@ function packageJson(p: GraphPackage): string {
       jsonField("root", jsonString(p.root)),
       jsonField("dependencies", jsonStringMap(p.dependencies, 3)),
       jsonField("npm", jsonStringMap(p.npm, 3)),
+      jsonField("devNpm", jsonArray(p.devNpm.map(jsonString), 3)),
       jsonField("fetched", `${p.fetched}`),
       jsonField("checkout", `${p.checkout}`),
       jsonField("prebuilt", nullable(p.prebuilt)),

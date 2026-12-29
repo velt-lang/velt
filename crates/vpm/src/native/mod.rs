@@ -23,6 +23,8 @@ pub mod bundle;
 pub mod c_build;
 mod crate_build;
 pub mod crate_header;
+mod crate_tools;
+mod together;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -150,6 +152,65 @@ pub struct NativeLib {
 }
 
 impl NativeLib {
+    /// The libraries `named` of the bundle and those of it that they call, directly or through another,
+    /// each before the ones it calls: the order a linker takes static libraries in. Which ones
+    /// is in a shared library, which names them ([`together`]).
+    pub fn with_called(&self, named: &[&str]) -> Result<Vec<&str>, String> {
+        let mut out: Vec<&str> = Vec::new();
+        for library in named.iter().rev() {
+            self.add_called(library, &mut out, &mut Vec::new())?;
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    fn add_called<'a>(
+        &'a self,
+        library: &str,
+        out: &mut Vec<&'a str>,
+        around: &mut Vec<&'a str>,
+    ) -> Result<(), String> {
+        let Some((name, files)) = self.meta.c.get_key_value(library) else {
+            return Ok(());
+        };
+        // A library's build has no circle; a bundle somebody made otherwise might.
+        if out.contains(&name.as_str()) || around.contains(&name.as_str()) {
+            return Ok(());
+        }
+        around.push(name);
+        for needed in self.needed(files)? {
+            let called = self.meta.c.iter().find(|(_, f)| names(&needed, f));
+            if let Some((called, _)) = called {
+                self.add_called(called, out, around)?;
+            }
+        }
+        around.pop();
+        out.push(name);
+        Ok(())
+    }
+
+    /// The system libraries that the shared library of `library` is linked with, as `native.c` names
+    /// them: what a link of its static library needs too. rustc links a crate's (`#[link]`, a
+    /// build script's); the C library and what else every program links isn't among them.
+    pub fn system_libraries(&self, library: &str) -> Result<Vec<String>, String> {
+        let Some(files) = self.meta.c.get(library) else {
+            return Ok(Vec::new());
+        };
+        let needed = self.needed(files)?;
+        Ok((needed.iter().filter(|n| !self.has(n)))
+            .filter_map(|n| together::system_library(n))
+            .collect())
+    }
+
+    /// Whether `needed`, as a shared library names one, is the bundle's.
+    fn has(&self, needed: &str) -> bool {
+        self.meta.c.values().any(|f| names(needed, f))
+    }
+
+    fn needed(&self, files: &CLibraryFiles) -> Result<Vec<String>, String> {
+        together::needed(&self.dir.join(&files.shared))
+    }
+
     /// Load a bundle directory; its metadata may only name the bundle's own files.
     pub fn open(dir: &Path, origin: NativeOrigin) -> Result<NativeLib, String> {
         let meta = NativeMeta::read(dir)?;
@@ -166,6 +227,13 @@ impl NativeLib {
             origin,
         })
     }
+}
+
+/// Whether `needed`, the name of a library in one linked with it (`@rpath/libx.dylib`), is the shared
+/// library of `files`.
+fn names(needed: &str, files: &CLibraryFiles) -> bool {
+    let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    file(needed) == file(&files.shared)
 }
 
 #[cfg(test)]
