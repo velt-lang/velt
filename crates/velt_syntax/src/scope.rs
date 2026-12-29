@@ -32,20 +32,32 @@ pub fn declares(module: &Module, name: &str) -> bool {
     crate::on_parser_thread(|| walk_module(module, &|n| n == name).declared.get())
 }
 
+/// A use of a value, and the name in scope that declares it: an import's, a top-level declaration's or an
+/// inner one's (`None`: nothing in the module).
+pub type Use<'a> = (&'a Ident, Option<&'a Ident>);
+
+/// Every use of a value by its name in `module`, in source order, and the names a scope declares again.
+/// More counts than for [`free_values`]: the class of `new`, `instanceof`, `extends` and a struct's
+/// literal, which is looked up as a value as well as a type, the names in decorators, the first name of
+/// `typeof a.b` in a type, and the parameter a type predicate tells of.
+pub fn uses(module: &Module) -> (Vec<Use<'_>>, Vec<&Ident>) {
+    crate::on_parser_thread(|| {
+        let mut w = Walker::new(&|_| true);
+        w.uses = Some(vec![]);
+        w.module(module);
+        let mut uses = w.uses.unwrap_or_default();
+        uses.sort_by_key(|(id, _)| id.span.lo);
+        (uses, w.twice)
+    })
+}
+
 /// The walk of `module` for the names `wanted` holds for.
 fn walk_module<'a, 'w>(
     module: &'a Module,
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
 ) -> Walker<'a, 'w> {
     let mut w = Walker::new(wanted);
-    let mut top = vec![];
-    for item in &module.items {
-        w.item_names(item, &mut top);
-    }
-    w.scopes.push(top);
-    for item in &module.items {
-        w.item(item);
-    }
+    w.module(module);
     w
 }
 
@@ -60,10 +72,14 @@ pub fn free_in_expr(e: &Expr) -> Vec<&Ident> {
 struct Walker<'a, 'w> {
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
     /// The wanted names each enclosing scope declares, innermost last.
-    scopes: Vec<Vec<&'a str>>,
+    scopes: Vec<Vec<&'a Ident>>,
     out: Vec<&'a Ident>,
     /// A wanted name is declared somewhere.
     declared: std::cell::Cell<bool>,
+    /// Every use with its declaration, for [`uses`].
+    uses: Option<Vec<Use<'a>>>,
+    /// The names declared again in one scope, for [`uses`].
+    twice: Vec<&'a Ident>,
 }
 
 impl<'a, 'w> Walker<'a, 'w> {
@@ -73,28 +89,75 @@ impl<'a, 'w> Walker<'a, 'w> {
             scopes: vec![],
             out: vec![],
             declared: std::cell::Cell::new(false),
+            uses: None,
+            twice: vec![],
         }
     }
 
-    fn bind(&self, id: &'a Ident, names: &mut Vec<&'a str>) {
+    fn module(&mut self, module: &'a Module) {
+        let mut top = vec![];
+        for item in &module.items {
+            self.item_names(item, &mut top);
+        }
+        self.enter(top);
+        module.items.iter().for_each(|item| self.item(item));
+    }
+
+    fn enter(&mut self, names: Vec<&'a Ident>) {
+        if self.uses.is_some() {
+            let again = |(i, id): (usize, &&'a Ident)| {
+                names[..i].iter().any(|n| n.name == id.name).then_some(*id)
+            };
+            self.twice
+                .extend(names.iter().enumerate().filter_map(again));
+        }
+        self.scopes.push(names);
+    }
+
+    fn bind(&self, id: &'a Ident, names: &mut Vec<&'a Ident>) {
         if (self.wanted)(&id.name) {
-            names.push(&id.name);
+            names.push(id);
             self.declared.set(true);
         }
     }
 
-    fn is_bound(&self, name: &str) -> bool {
-        self.scopes.iter().any(|s| s.contains(&name))
+    /// What declares `name` where the walk is.
+    fn bound(&self, name: &str) -> Option<&'a Ident> {
+        let scopes = self.scopes.iter().rev();
+        let mut here = scopes.filter_map(|s| s.iter().rev().find(|id| id.name == name));
+        here.next().copied()
+    }
+
+    /// The class at the head of type `t`, a value too.
+    fn class(&mut self, t: &'a TypeExpr) {
+        if self.uses.is_some() {
+            if let TypeExprKind::Named { path, .. } = &t.kind {
+                path.first().into_iter().for_each(|id| self.reference(id));
+            }
+        }
+    }
+
+    fn decorators(&mut self, ds: &'a [Decorator]) {
+        if self.uses.is_some() {
+            ds.iter().for_each(|d| self.expr(&d.expr));
+        }
     }
 
     fn reference(&mut self, id: &'a Ident) {
-        if (self.wanted)(&id.name) && !self.is_bound(&id.name) {
+        if !(self.wanted)(&id.name) {
+            return;
+        }
+        let bound = self.bound(&id.name);
+        if let Some(uses) = &mut self.uses {
+            uses.push((id, bound));
+        }
+        if bound.is_none() {
             self.out.push(id);
         }
     }
 
     /// The values `item` declares in its scope.
-    fn item_names(&self, item: &'a Item, names: &mut Vec<&'a str>) {
+    fn item_names(&self, item: &'a Item, names: &mut Vec<&'a Ident>) {
         match &item.kind {
             ItemKind::Import(imp) => {
                 if item.exported {
@@ -120,7 +183,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    fn pattern_names(&self, p: &'a Pattern, names: &mut Vec<&'a str>) {
+    fn pattern_names(&self, p: &'a Pattern, names: &mut Vec<&'a Ident>) {
         match &p.kind {
             PatternKind::Ident(id) => self.bind(id, names),
             PatternKind::Wildcard => {}
@@ -157,7 +220,10 @@ impl<'a, 'w> Walker<'a, 'w> {
         match &item.kind {
             ItemKind::Function(f) => self.function(f, None),
             ItemKind::Struct(t) | ItemKind::Class(t) => {
+                self.decorators(&t.decorators);
+                t.extends.iter().for_each(|t| self.class(t));
                 for field in &t.fields {
+                    self.decorators(&field.decorators);
                     self.ty(&field.ty);
                     if let Some(e) = &field.default {
                         self.expr(e);
@@ -183,6 +249,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .iter()
                 .for_each(|m| self.function(&m.decl, None)),
             ItemKind::Enum(e) => {
+                self.decorators(&e.decorators);
                 for v in &e.variants {
                     if let Some(d) = &v.discriminant {
                         self.expr(d);
@@ -207,13 +274,17 @@ impl<'a, 'w> Walker<'a, 'w> {
                 None => self.bind(&p.name, &mut names),
             }
         }
-        self.scopes.push(names);
+        self.enter(names);
         self.sig_types(sig);
         self.scopes.pop();
     }
 
     /// The parameter, return and `throws` types of `sig`.
     fn sig_types(&mut self, sig: &'a FnSig) {
+        self.decorators(&sig.decorators);
+        sig.params
+            .iter()
+            .for_each(|p| self.decorators(&p.decorators));
         sig.params.iter().for_each(|p| self.ty(&p.ty));
         sig.ret.iter().chain(&sig.throws).for_each(|t| self.ty(t));
     }
@@ -222,11 +293,11 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn ty(&mut self, t: &'a TypeExpr) {
         use TypeExprKind as T;
         match &t.kind {
-            T::Query(path) => {
-                if let [id] = path.as_slice() {
-                    self.reference(id);
-                }
-            }
+            T::Query(path) => match path.as_slice() {
+                [id] => self.reference(id),
+                [id, ..] if self.uses.is_some() => self.reference(id),
+                _ => {}
+            },
             T::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             T::Array(x)
             | T::Construct { ty: x, .. }
@@ -260,7 +331,12 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.ty(&key.ty);
                 self.ty(value);
             }
-            T::Predicate { ty, .. } => ty.iter().for_each(|x| self.ty(x)),
+            T::Predicate { param, ty, .. } => {
+                if self.uses.is_some() {
+                    self.reference(param);
+                }
+                ty.iter().for_each(|x| self.ty(x));
+            }
             T::Callable { sigs, members } => {
                 sigs.iter().for_each(|s| self.signature(&s.sig));
                 self.ty(members);
@@ -299,7 +375,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 None => self.bind(&p.name, &mut names),
             }
         }
-        self.scopes.push(names);
+        self.enter(names);
         self.sig_types(sig);
         for p in &sig.params {
             if let Some(d) = &p.default {
@@ -309,8 +385,22 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.pattern_defaults(pat);
             }
         }
-        self.block(&body.stmts);
+        self.body_block(&body.stmts, own.filter(|o| !o.name.is_empty()).is_some());
         self.scopes.pop();
+    }
+
+    /// The block of a function whose parameters are the innermost scope, after its own name if it is
+    /// `named`: a name declared in it is none of theirs.
+    fn body_block(&mut self, stmts: &'a [Stmt], named: bool) {
+        if self.uses.is_some() {
+            let mut names = vec![];
+            self.block_names(stmts, &mut names);
+            let params = self.scopes.last().map_or(&[][..], |s| s.as_slice());
+            let params = &params[usize::from(named).min(params.len())..];
+            names.retain(|id| params.iter().any(|p| p.name == id.name));
+            self.twice.extend(names);
+        }
+        self.block(stmts);
     }
 
     fn var(&mut self, v: &'a VarDecl) {
@@ -324,7 +414,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     /// The names statements `stmts` declare in their block.
-    fn block_names(&self, stmts: &'a [Stmt], names: &mut Vec<&'a str>) {
+    fn block_names(&self, stmts: &'a [Stmt], names: &mut Vec<&'a Ident>) {
         for s in stmts {
             match &s.kind {
                 StmtKind::Var(v) => self.pattern_names(&v.pattern, names),
@@ -337,7 +427,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn block(&mut self, stmts: &'a [Stmt]) {
         let mut names = vec![];
         self.block_names(stmts, &mut names);
-        self.scopes.push(names);
+        self.enter(names);
         stmts.iter().for_each(|s| self.stmt(s));
         self.scopes.pop();
     }
@@ -371,7 +461,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 if let Some(init) = init {
                     self.block_names(std::slice::from_ref(init), &mut names);
                 }
-                self.scopes.push(names);
+                self.enter(names);
                 if let Some(init) = init {
                     self.stmt(init);
                 }
@@ -389,7 +479,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 // The loop variables are in scope (uninitialized) in the iterated expression too.
                 let mut names = vec![];
                 self.pattern_names(pattern, &mut names);
-                self.scopes.push(names);
+                self.enter(names);
                 self.expr(iter);
                 self.pattern_defaults(pattern);
                 self.block(&body.stmts);
@@ -406,7 +496,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 for case in cases {
                     self.block_names(&case.body, &mut names);
                 }
-                self.scopes.push(names);
+                self.enter(names);
                 for case in cases {
                     case.test.iter().for_each(|t| self.expr(t));
                     case.body.iter().for_each(|s| self.stmt(s));
@@ -424,11 +514,11 @@ impl<'a, 'w> Walker<'a, 'w> {
                     if let Some(p) = param {
                         self.pattern_names(p, &mut names);
                     }
-                    self.scopes.push(names);
+                    self.enter(names);
                     if let Some(p) = param {
                         self.pattern_defaults(p);
                     }
-                    self.block(&b.stmts);
+                    self.body_block(&b.stmts, false);
                     self.scopes.pop();
                 }
                 if let Some(b) = finally {
@@ -457,8 +547,13 @@ impl<'a, 'w> Walker<'a, 'w> {
             | E::NonNull(expr)
             | E::Unsafe(expr)
             | E::Member { object: expr, .. } => self.expr(expr),
-            E::Cast { expr, ty } | E::InstanceOf { expr, ty } => {
+            E::Cast { expr, ty } => {
                 self.expr(expr);
+                self.ty(ty);
+            }
+            E::InstanceOf { expr, ty } => {
+                self.expr(expr);
+                self.class(ty);
                 self.ty(ty);
             }
             E::Binary { lhs, rhs, .. } => {
@@ -484,7 +579,10 @@ impl<'a, 'w> Walker<'a, 'w> {
                 type_args.iter().for_each(|t| self.ty(t));
                 self.exprs(args);
             }
-            E::New { args, .. } => self.exprs(args),
+            E::New { class, args } => {
+                self.class(class);
+                self.exprs(args);
+            }
             E::Yield { arg, .. } => {
                 if let Some(a) = arg {
                     self.expr(a);
@@ -503,6 +601,9 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             E::Object(props) | E::StructLit { props, .. } => {
+                if let E::StructLit { name, .. } = &e.kind {
+                    self.class(name);
+                }
                 for p in props {
                     match p {
                         ObjectProp::KeyValue(_, x) | ObjectProp::Spread(x) => self.expr(x),
@@ -522,7 +623,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                         None => self.bind(&p.name, &mut names),
                     }
                 }
-                self.scopes.push(names);
+                self.enter(names);
                 params
                     .iter()
                     .filter_map(|p| p.ty.as_ref())
@@ -538,7 +639,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
                 match body {
                     ArrowBody::Expr(x) => self.expr(x),
-                    ArrowBody::Block(b) => self.block(&b.stmts),
+                    ArrowBody::Block(b) => self.body_block(&b.stmts, false),
                 }
                 self.scopes.pop();
             }
