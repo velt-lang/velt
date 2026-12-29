@@ -47,6 +47,9 @@ pub(super) fn load_options<'a>(
         // later check by units checks again (its glue): they must be whole there.
         full_std_bodies: scope.units,
         edit_room: None,
+        parsed: Default::default(),
+        stop_above: None,
+        counts: None,
     }
 }
 

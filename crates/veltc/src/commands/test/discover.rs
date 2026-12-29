@@ -41,7 +41,7 @@ pub fn source_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// membership follows, [`vpm::sources::in_folder`]). A nested package's files are its own.
 fn files_where(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
     let mut out = vec![];
-    collect(dir, keep, &mut |path, _| out.push(path))?;
+    collect(dir, keep, &mut |_| (), &mut |path, _| out.push(path))?;
     Ok(out)
 }
 
@@ -50,38 +50,55 @@ pub type Stat = Option<(u64, u128)>;
 
 /// [`source_files`], each with its size and time as the listing has them: Windows gives both with the
 /// name, and is asked nothing for each file. (A file changed through another hard link keeps its old size
-/// and time there, until it is opened by this name.)
+/// and time there, until it is opened by this name.) `entering` is told each directory before it is listed.
 pub fn source_files_with_stats(
     dir: &Path,
     known: fn(&Path) -> Stat,
+    entering: &mut dyn FnMut(&Path),
 ) -> Result<Vec<(PathBuf, Stat)>, String> {
     let mut out = vec![];
-    collect(dir, &vpm::sources::walk_keeps, &mut |path, entry| {
-        let stat = known(&path).or_else(|| match entry.metadata() {
-            Ok(m) if !m.is_symlink() => vpm::probe::stat_of(&m),
-            _ => vpm::probe::stat(&path),
-        });
-        out.push((path, stat));
-    })?;
+    collect(
+        dir,
+        &vpm::sources::walk_keeps,
+        entering,
+        &mut |path, entry| {
+            let stat = known(&path).or_else(|| match entry.metadata() {
+                Ok(m) if !m.is_symlink() => vpm::probe::stat_of(&m),
+                _ => vpm::probe::stat(&path),
+            });
+            out.push((path, stat));
+        },
+    )?;
     Ok(out)
 }
 
+/// `entering` is told each directory before it is listed. One after another, not each in the call of the
+/// one above: how deep the directories lie is the user's.
 fn collect(
     dir: &Path,
     keep: &dyn Fn(&str) -> bool,
+    entering: &mut dyn FnMut(&Path),
     out: &mut dyn FnMut(PathBuf, &std::fs::DirEntry),
 ) -> Result<(), String> {
-    // Through `probe`, so a recording (`member_stamp`) notes each directory listed: a new test
-    // file is a change.
-    let entries =
-        vpm::probe::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
-    // Each directory in the order of its names, the files of one below it in its place: the
-    // order of the paths, whose components compare one by one.
-    let mut entries: Vec<_> = (entries.into_iter()).map(|e| (e.file_name(), e)).collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, entry) in entries {
+    let mut entries_of = |dir: &Path| -> Result<_, String> {
+        entering(dir);
+        // Through `probe`, so a recording (`member_stamp`) notes each directory listed: a new test
+        // file is a change.
+        let entries = vpm::probe::read_dir(dir)
+            .map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
+        // Each directory in the order of its names, the files of one below it in its place: the
+        // order of the paths, whose components compare one by one.
+        let mut entries: Vec<_> = (entries.into_iter()).map(|e| (e.file_name(), e)).collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(entries.into_iter())
+    };
+    let mut open = vec![entries_of(dir)?];
+    while let Some(entries) = open.last_mut() {
+        let Some((name, entry)) = entries.next() else {
+            open.pop();
+            continue;
+        };
         let path = entry.path();
-        let name = name.to_string_lossy();
         // The listing says what an entry is; only a link's target has to be asked for.
         let dir = match entry.file_type() {
             Ok(kind) if !kind.is_symlink() => kind.is_dir(),
@@ -89,9 +106,9 @@ fn collect(
         };
         if dir {
             if vpm::sources::walks_into(&path) {
-                collect(&path, keep, out)?;
+                open.push(entries_of(&path)?);
             }
-        } else if keep(&name) {
+        } else if keep(&name.to_string_lossy()) {
             out(path, &entry);
         }
     }

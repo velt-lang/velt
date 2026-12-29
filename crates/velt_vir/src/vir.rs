@@ -95,6 +95,7 @@ mod externs;
 mod host;
 mod int;
 mod intrinsic;
+mod packed;
 mod place;
 mod print;
 mod trim;
@@ -103,6 +104,7 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
+pub use packed::Packed;
 pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -327,6 +329,10 @@ pub struct Function {
     /// the first parameter (`Sret`, the function returning nothing), a result in registers an
     /// `Agg` of its words (`CRet::Words`). `None` for every other function.
     pub c_abi: Option<CAbi>,
+    /// The body put away small (`packed.rs`): `blocks` and `locs` are empty then, and `locals` are the
+    /// parameters'. Only a program that nobody changes any more has such functions, while its code is
+    /// generated; empty for every other.
+    pub packed: Packed,
 }
 
 /// A function's inlining, as the decorators `@inline` and `@noInline` set it
@@ -400,6 +406,7 @@ impl Function {
             stops_unwind: false,
             called_by_name: false,
             c_abi: None,
+            packed: Packed::default(),
         }
     }
 

@@ -33,7 +33,7 @@ use velt_syntax::ast::{self, ExprKind, ItemKind, Lit, ObjectProp, PatternKind, T
 
 use super::{
     check_dependency, check_dependency_name, check_description, check_entry, check_import_source,
-    check_keyword, check_name, check_registry, check_toolchain, check_version, default_entry,
+    check_keyword, check_name, check_own_version, check_registry, check_toolchain, default_entry,
     schema, Dependency, DetailedDependency, JsxConfig, Manifest, Package, MAX_KEYWORDS,
 };
 
@@ -66,6 +66,23 @@ impl Manifest {
     /// Read and validate the text of a `package.velt`. Every problem is a diagnostic in `file`.
     pub fn read(file: FileId, src: &str) -> Result<Manifest, Diagnostics> {
         read_with_value(file, src).map(|(manifest, _)| manifest)
+    }
+}
+
+/// `message` where the manifest `src` has its `version`.
+pub(super) fn at_version(file: FileId, src: &str, message: String) -> Diagnostic {
+    let at = super::ide::locate(src, &[], "version").unwrap_or(0..0);
+    Diagnostic::error(message, Span::new(file, at.start, at.end))
+}
+
+/// Why the package in `dir`, whose manifest is `src`, has no version: it leaves that to a workspace that
+/// has none for it.
+pub fn missing_version(file: FileId, src: &str, dir: &std::path::Path) -> Diagnostics {
+    let inherits =
+        Manifest::read(file, src).is_ok_and(|m| m.package.version == super::INHERITED_VERSION);
+    match inherits.then(|| crate::workspace::member_version(dir)) {
+        Some(Err(e)) => vec![at_version(file, src, e)],
+        _ => vec![],
     }
 }
 
@@ -312,8 +329,8 @@ impl Reader<'_> {
         ok.then_some(out)
     }
 
-    /// Decode the data into a [`Manifest`], checking every field where it is written.
-    fn manifest(&mut self, value: &Value) -> Manifest {
+    /// Decode `fields`, some of a manifest's, checking each where it is written.
+    fn fields(&mut self, fields: &[(&ast::Ident, &Value)]) -> Manifest {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             c_prebuilt: None,
@@ -344,23 +361,20 @@ impl Reader<'_> {
             build: None,
             workers: None,
         };
-        let Some(fields) = self.object(value, "the manifest") else {
-            return manifest;
-        };
-        let (mut name, mut version) = (false, false);
         for (key, v) in fields {
             match key.name.as_str() {
                 "name" => {
-                    name = true;
                     if let Some(s) = self.string(v, "name") {
                         self.check(check_name(s), v.span);
                         manifest.package.name = s.to_string();
                     }
                 }
                 "version" => {
-                    version = true;
                     if let Some(s) = self.string(v, "version") {
-                        self.check(check_version(s).map_err(|e| format!("version {e}")), v.span);
+                        self.check(
+                            check_own_version(s).map_err(|e| format!("version {e}")),
+                            v.span,
+                        );
                         manifest.package.version = s.to_string();
                     }
                 }
@@ -415,8 +429,19 @@ impl Reader<'_> {
                 _ => self.unknown_key(key, schema::PACKAGE),
             }
         }
-        for (present, key) in [(name, "name"), (version, "version")] {
-            if !present {
+        manifest
+    }
+
+    /// Decode the data into a [`Manifest`]: its [`fields`](Self::fields), and what they need of each other.
+    fn manifest(&mut self, value: &Value) -> Manifest {
+        let all = self.object(value, "the manifest").unwrap_or_default();
+        let fields: Vec<(&ast::Ident, &Value)> = all.iter().map(|(k, v)| (k, v)).collect();
+        let manifest = self.fields(&fields);
+        if !matches!(value.kind, ValueKind::Object(_)) {
+            return manifest;
+        }
+        for key in ["name", "version"] {
+            if !fields.iter().any(|(k, _)| k.name == key) {
                 self.error(format!("the manifest is missing `{key}`"), value.span);
             }
         }
@@ -739,6 +764,7 @@ mod host;
 mod host_modules;
 mod imports;
 mod lint;
+mod local;
 mod native;
 #[cfg(test)]
 mod tests;
@@ -747,6 +773,7 @@ mod workers;
 mod workspace;
 
 pub use imports::read_std_imports;
+pub use local::local_problems;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;

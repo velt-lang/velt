@@ -48,7 +48,11 @@ pub(super) fn moved(old: &hir::Program, new: &hir::Program) -> Vec<DefId> {
     (old.defs.iter().zip(&new.defs).enumerate())
         .filter(|(_, (was, now))| match was {
             hir::Def::Fn(was) => {
-                let same = matches!(now, hir::Def::Fn(f) if f.name == was.name);
+                // (One that is gone leaves its number empty: nothing calls it any more.)
+                let same = match now {
+                    hir::Def::Fn(f) => f.name == was.name,
+                    now => matches!(now, hir::Def::Absent),
+                };
                 !same && !was.name.contains("::{closure#")
             }
             _ => false,
@@ -86,18 +90,17 @@ impl Cx<'_> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(a) = self.assigned_fields.as_mut() {
-            if !a.read_again((hir, between()), again) {
-                return differs("which fields code assigns");
-            }
+            // Who asked is built again ([`About::Assigned`]).
+            self.fields_named = a.read_again((hir, between()), again);
         }
         if let Some(mut was) = self.field_writes.take() {
-            let same = match Rc::get_mut(&mut was) {
-                Some(was) => self.field_writes_again(was, again, between()),
-                None => false,
-            };
-            if !same {
+            let now = Rc::get_mut(&mut was)
+                .and_then(|was| self.field_writes_again(was, again, between()).ok());
+            let Some(before) = now else {
                 return differs("which fields are written after their object is made");
-            }
+            };
+            // Who asked is built again ([`About::Written`]).
+            self.writes_were = before.map(Rc::new);
             self.field_writes = Some(was);
         }
         if let Some(mut was) = self.value_params.take() {
