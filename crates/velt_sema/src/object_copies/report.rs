@@ -66,7 +66,7 @@ pub(super) fn report_seen(
     t: TyId,
     span: Span,
     how: Seen,
-    in_keys: &[String],
+    (in_keys, made): (&[String], Option<Span>),
 ) {
     let (what, why) = look_words(cx, t, how, in_keys);
     if c.literal {
@@ -80,6 +80,10 @@ pub(super) fn report_seen(
         if c.span == Span::DUMMY { span } else { c.span },
     )
     .with_label(span, "here, or in the function this calls");
+    let d = match made {
+        Some(at) => d.with_label(at, format!("the `{to}` is made a dynamic value here")),
+        None => d,
+    };
     let d = with_notes(cx, d, c);
     let d = cx.with_layout_note(d, c.to);
     cx.error(d);

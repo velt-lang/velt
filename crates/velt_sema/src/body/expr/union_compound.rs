@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let one = ast::Lit::Int {
-            value: 1,
+            value: velt_common::U128::new(1),
             suffix: None,
         };
         let one = synth(ast::ExprKind::Lit(one), span);

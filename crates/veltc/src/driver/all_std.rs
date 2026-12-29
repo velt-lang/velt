@@ -3,6 +3,8 @@
 //! as its own unit). `velt check`, `velt build`, `velt run` and `velt test` take this scope alike
 //! when either is set, so a build by units lowers the program the check by units checked.
 
+mod beside;
+
 use crate::commands::test::discover::Stat;
 use std::path::{Path, PathBuf};
 
@@ -242,9 +244,28 @@ pub(crate) fn load(
     // `velt dev`: a check kept for the next save leaves room for its edits; a warm reload that
     // loads the program again fits its files into the room the kept check has.
     load.edit_room = (sess.edit_room.clone()).or_else(|| sess.keep_check.then(Default::default));
+    let next = std::mem::take(&mut sess.next_load);
+    load.parsed = next.parsed.into();
+    load.stop_above = next.stop_above;
+    load.counts = Some(super::units_pay::counts);
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
+    if let Some(before) = next.before {
+        // Of all its loads, whatever this one was handed.
+        loaded.state.parses += before;
+        // Asked for alone: a whole check loads again too, for what of std it finds it needs, and says nothing.
+        if std::env::var_os("VELT_UNITS_SAY").is_some() {
+            let files = loaded.modules.iter().filter(|m| !m.is_std).count();
+            velt_sema::units_say(format_args!(
+                "loaded again, {} files of the program parsed again",
+                loaded.state.parses.saturating_sub(files)
+            ));
+        }
+    }
+    if loaded.stopped {
+        return Ok(loaded);
+    }
     sess.stubbed = scope.std_stubs && add_stubs(sess, scope, &mut loaded)?;
     velt_sema::set_program_load(None);
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
@@ -266,14 +287,15 @@ pub(crate) fn load(
         })
         .collect();
     velt_sema::set_program_load(Some(program_load));
+    let later = std::mem::take(&mut loaded.later);
+    sess.load_again(&mut loaded, before.1);
     sess.diagnostics.truncate(before.0);
-    sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
-    let load = super::load_options(sess.generator_build, opts, &all);
+    let mut load = super::load_options(sess.generator_build, opts, &all);
+    load.parsed = std::mem::take(&mut sess.next_load).parsed.into();
     let all = velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
         .map_err(BuildError::Failed)?;
     // What the program's own load left out, its generated code doesn't see here either.
-    let later = loaded.later;
     Ok(velt_loader::Loaded { later, ..all })
 }
 
@@ -420,27 +442,38 @@ pub struct StdFiles {
     pub print: Option<String>,
 }
 
+pub use beside::StdList;
+
 /// [`std_files`] with their print, listed once per session.
 pub(crate) fn std_files_once(
     sess: &mut super::Session,
     std: &Path,
 ) -> Result<std::sync::Arc<StdFiles>, BuildError> {
-    if let Some(known) = sess.std_file_list.as_ref().filter(|f| f.root == std) {
-        return Ok(known.clone());
-    }
-    let files = std::sync::Arc::new(list_std(std, vpm::steady::known_stat)?);
-    sess.std_file_list = Some(files.clone());
-    Ok(files)
+    sess.std_file_list.once(std)
+}
+
+/// Is a file of std named `name` a module of it: not a test?
+fn is_std_module(name: &std::ffi::OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    name.ends_with(b".velt") && !name.ends_with(b".test.velt")
 }
 
 fn list_std(std: &Path, known: fn(&Path) -> Stat) -> Result<StdFiles, BuildError> {
+    list_std_told(std, known, &mut |_| ())
+}
+
+/// [`list_std`], `entering` being told each directory before it is listed.
+fn list_std_told(
+    std: &Path,
+    known: fn(&Path) -> Stat,
+    entering: &mut dyn FnMut(&Path),
+) -> Result<StdFiles, BuildError> {
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     let mut print = Some(velt_build_cache::KeyHasher::new());
     let mut files = vec![];
-    let listed = crate::commands::test::discover::source_files_with_stats(std, known);
+    let listed = crate::commands::test::discover::source_files_with_stats(std, known, entering);
     for (file, stat) in listed.map_err(BuildError::Failed)? {
-        let name = file.file_name().unwrap_or_default().as_encoded_bytes();
-        if !name.ends_with(b".velt") || name.ends_with(b".test.velt") {
+        if !is_std_module(file.file_name().unwrap_or_default()) {
             continue;
         }
         match stat.filter(|&(_, time)| vpm::probe::is_settled(time)) {

@@ -10,4 +10,7 @@ truncated rejected: unexpected end of file
 bad crc rejected: incorrect data check
 bad header rejected: incorrect header check
 bad block type rejected: invalid block type
+abcd abcd 4
+abcd abcd
+not a member rejected: incorrect header check
 truncated, streamed: unexpected end of file

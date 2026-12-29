@@ -59,7 +59,7 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
 - The old process gets a stop request, drains in-flight requests, and is killed after a grace
   period of 1.5 s (`VELT_DEV_STOP_GRACE_MS` overrides it). Interrupting the supervisor (Ctrl-C,
   SIGTERM, SIGHUP; console events on Windows) stops the program the same way and waits for it
-  before exiting.
+  before exiting. In JIT mode it doesn't wait for a version that is being built; in `--exe` mode it does.
 
 The same supervisor serves `velt test --watch`.
 
@@ -104,6 +104,18 @@ small per-architecture trampoline that jumps through it. In dev builds every ref
 closure code pointers, function values). Each reload JIT-compiles the changed functions into a
 new module and stores the new code pointers into the slots. Old code is never freed during a
 session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
+
+**Calls from an earlier version.** A caller waiting at a save can still pass `-1` after the
+only call in the source has changed to pass `4`. For each function, the optimizer keeps the
+range of arguments its callers could pass and widens it with the calls in the new version
+(`velt_opt::DevParams`). Once unknown, an argument stays unknown. Only a version that runs
+changes the ranges used for the next save.
+
+The host fills new slots first. Existing functions that must accept more values come next,
+callees before callers, including calls through new helpers. Until the other slots change,
+their old bodies still make their old calls. A recursive call reaches its own new slot.
+If two slots that must accept more values need each other first, or if the module state
+descriptor must change too, the host restarts the program.
 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
@@ -319,7 +331,8 @@ the time of the code alone, not of the front end.
 
 - **What crosses** is a list of named parts: the VIR program (`velt_vir::vir::codec`), its counted types whole
   (`CountedSeed::written`; what a debug build leaves for a later start lacks what versions are compared by),
-  its closures' numbers, std's hook library that it was built against or that there is none, every source
+  the argument ranges the optimizer used, its closures' numbers, std's hook library that it was
+  built against or that there is none, every source
   file with a hash of what was read, and what its generators read. No value, address or thread of the
   running program does. The parts come after the identity of the compiler, as it was when the host
   started (`velt` may be replaced while it runs), and a checksum; both are asked before anything is read,

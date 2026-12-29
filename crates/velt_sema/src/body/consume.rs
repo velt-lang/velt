@@ -576,7 +576,7 @@ impl Synth {
 
     pub(super) fn int(&self, n: usize) -> Expr {
         self.expr(E::Lit(ast::Lit::Int {
-            value: n as u128,
+            value: velt_common::U128::new(n as u128),
             suffix: None,
         }))
     }
@@ -632,7 +632,7 @@ impl Synth {
     /// `if (cond) break;`
     fn if_break(&self, cond: Expr) -> ast::Stmt {
         self.stmt(ast::StmtKind::If {
-            cond,
+            cond: Box::new(cond),
             then: self.block(vec![self.stmt(ast::StmtKind::Break(None))]),
             els: None,
         })

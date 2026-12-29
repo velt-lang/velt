@@ -194,13 +194,13 @@ fn params<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
     decorators(&sig.decorators, v);
     for p in &sig.params {
         decorators(&p.decorators, v);
-        opt_expr(p.default.as_ref(), v);
+        opt_expr(p.default.as_deref(), v);
     }
 }
 
 fn walk_var<'a>(decl: &'a ast::VarDecl, v: &mut dyn Visit<'a>) {
     v.var_decl(decl);
-    opt_type(decl.ty.as_ref(), v);
+    opt_type(decl.ty.as_deref(), v);
     opt_expr(decl.init.as_ref(), v);
 }
 
@@ -238,8 +238,8 @@ pub fn walk_stmt<'a>(s: &'a ast::Stmt, v: &mut dyn Visit<'a>) {
             if let Some(init) = init {
                 walk_stmt(init, v);
             }
-            opt_expr(cond.as_ref(), v);
-            opt_expr(update.as_ref(), v);
+            opt_expr(cond.as_deref(), v);
+            opt_expr(update.as_deref(), v);
             walk_block(body, v);
         }
         S::ForOf { iter, body, .. } => {

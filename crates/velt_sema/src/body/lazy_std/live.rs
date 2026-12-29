@@ -423,7 +423,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
-            if std::mem::take(&mut w.asserts)
+            if std_uses::assertion(cx, &mut w)
                 || std_uses::joins_symbols(cx, d, &w, (targs, prints))
                 || std_uses::has_bare_records(cx, d)
             {

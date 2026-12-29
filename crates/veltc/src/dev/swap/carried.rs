@@ -16,6 +16,9 @@ use crate::driver::{self, Session};
 pub struct Carried {
     /// Lowering's counted types (velt_vir `lower_seeded`).
     pub seed: Option<velt_vir::CountedSeed>,
+    /// The running version's assumptions. A version built but never installed
+    /// cannot change what arguments older callers might pass.
+    pub params: velt_opt::DevParams,
     /// The program's own definitions (`super::edits`): what the next save changed.
     pub own: Option<edits::Snapshot>,
     /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
@@ -91,6 +94,7 @@ impl Carried {
     ) -> Carried {
         let mut carried = Carried {
             seed: handed.map(|h| h.seed.clone()),
+            params: handed.map(|h| h.params.clone()).unwrap_or_default(),
             own: None,
             interfaces: None,
             retired: Default::default(),
@@ -116,6 +120,7 @@ impl Carried {
             return carried;
         };
         carried.seed = sess.counted_seed.take();
+        carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
         carried.interfaces = sess.interfaces.take();
         carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
@@ -190,6 +195,7 @@ impl Carried {
         flags: Report,
         program: &Program,
         seed: Option<&velt_vir::CountedSeed>,
+        params: &velt_opt::DevParams,
         files: &[ReadFile],
     ) {
         if !flags.hands_over(self) {
@@ -203,7 +209,7 @@ impl Carried {
         let library = self.library.as_ref();
         let bytes = handed::written(
             program,
-            seed,
+            (seed, params),
             &self.closures,
             library,
             files,

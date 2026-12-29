@@ -82,7 +82,7 @@ fn fillable(cx: &Ctx, def: DefId) -> Vec<usize> {
 pub(super) fn written_default<'m>(cx: &Ctx<'m>, def: DefId, k: usize) -> Option<&'m ast::Expr> {
     let src = cx.fn_info(def).source.get()?;
     let p = crate::body::defaults::fn_sig_ast(src).params.get(k)?;
-    p.default.as_ref().filter(|_| !p.optional && !p.rest)
+    p.default.as_deref().filter(|_| !p.optional && !p.rest)
 }
 
 /// The parameters of method `def` (introduced by its class, key `key`) that an override gives
