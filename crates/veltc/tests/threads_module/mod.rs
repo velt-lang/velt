@@ -13,6 +13,11 @@ const TARGET: &str = "wasm32-unknown-unknown-threads";
 /// is given: its module, with the glue beside it. `None` where a tool is missing (tests/missing_tool
 /// says whether that is a failure).
 pub fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<PathBuf> {
+    build(name, flags, std, TARGET)
+}
+
+/// The same harness also exercises the glue of a program without workers.
+pub fn build(name: &str, flags: &[&str], std: Option<&Path>, target: &str) -> Option<PathBuf> {
     if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
         eprintln!("note: {missing} not available; skipping {name}");
         return None;
@@ -35,7 +40,7 @@ pub fn module_with(name: &str, flags: &[&str], std: Option<&Path>) -> Option<Pat
     let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .current_dir(&dir)
         .envs(std.map(|std| ("VELT_STD", std)))
-        .args(["build", "--target", TARGET])
+        .args(["build", "--target", target])
         .args(flags)
         .arg(format!("{name}.velt"))
         .arg("-o")

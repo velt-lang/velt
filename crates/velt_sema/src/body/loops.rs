@@ -125,7 +125,7 @@ impl FnCx<'_, '_> {
                 p.when_false.iter().for_each(|f| self.narrow(f));
             }
             ast::StmtKind::DoWhile { body, cond } => {
-                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(cond));
+                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(&**cond));
                 let stmts = self.keeping_known(entry, span, &mut |s, entry, _| {
                     s.do_while(body, cond, label, span, entry)
                 });
@@ -138,8 +138,8 @@ impl FnCx<'_, '_> {
                 body,
             } => self.for_loop(
                 init.as_deref(),
-                cond.as_ref(),
-                update.as_ref(),
+                cond.as_deref(),
+                update.as_deref(),
                 body,
                 label,
                 s,
@@ -564,7 +564,7 @@ impl FnCx<'_, '_> {
     fn for_of_destructuring(&mut self, it: hir::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
         let syn = super::consume::Synth::new(p.span, self.f.locals.len());
         let decl = ast::Stmt {
-            kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind: p.kind,
                 pattern: p.pattern.clone(),
                 ty: None,
@@ -572,7 +572,7 @@ impl FnCx<'_, '_> {
                 span: p.pattern.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: p.pattern.span,
         };
         let body = ast::Stmt {
@@ -675,7 +675,7 @@ fn item_loop(
         span: at,
     };
     let decl = ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern: pattern.clone(),
             ty: None,
@@ -683,7 +683,7 @@ fn item_loop(
             span: at,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: at,
     };
     let inner = ast::Stmt {
@@ -693,8 +693,8 @@ fn item_loop(
     ast::Stmt {
         kind: ast::StmtKind::ForOf {
             kind: ast::VarKind::Const,
-            pattern: item,
-            iter: iter.clone(),
+            pattern: Box::new(item),
+            iter: Box::new(iter.clone()),
             body: ast::Block {
                 stmts: vec![decl, inner],
                 span: body.span,

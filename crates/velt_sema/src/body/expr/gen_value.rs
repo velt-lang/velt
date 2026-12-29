@@ -157,7 +157,7 @@ fn generator_arrow(callee: &ast::Expr, n: usize, span: Span) -> ast::Expr {
     );
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params,
             ret: None,
             throws: None,

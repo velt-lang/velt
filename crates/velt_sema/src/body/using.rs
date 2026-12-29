@@ -277,7 +277,7 @@ impl FnCx<'_, '_> {
             c_const: false,
             c_global: None,
         };
-        self.stmt(&b.stmt(ast::StmtKind::Var(flag)), out);
+        self.stmt(&b.stmt(ast::StmtKind::Var(Box::new(flag))), out);
         let inner = match self.cx.scopes[self.module].is_std {
             true => cleanup(),
             false => b.stmt(b.or_suppressed(cleanup(), &disposed, &error)),
@@ -297,7 +297,7 @@ impl FnCx<'_, '_> {
             expr: Box::new(b.read(&thrown)),
         });
         let finally = b.block(vec![b.stmt(ast::StmtKind::If {
-            cond: not_thrown,
+            cond: Box::new(not_thrown),
             then: b.block(vec![cleanup()]),
             els: None,
         })]);
@@ -305,7 +305,7 @@ impl FnCx<'_, '_> {
             stmts: rest.to_vec(),
             span: rest_span(rest, span),
         };
-        let catch = (Some(b.pat(&error)), handler);
+        let catch = (Some(Box::new(b.pat(&error))), handler);
         self.try_stmt(&body, Some(&catch), Some(&finally), span, out);
     }
 }
@@ -341,13 +341,13 @@ impl Build {
         error: &ast::Ident,
     ) -> ast::StmtKind {
         let suppressed = self.expr(ast::ExprKind::New {
-            class: ast::TypeExpr {
+            class: Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Named {
                     path: vec![self.ident(SUPPRESSED_ERROR)],
                     args: vec![],
                 },
                 span: self.span,
-            },
+            }),
             args: vec![
                 self.read(disposed),
                 self.read(error),
@@ -355,9 +355,9 @@ impl Build {
             ],
         });
         ast::StmtKind::Try {
-            body: self.block(vec![cleanup]),
+            body: Box::new(self.block(vec![cleanup])),
             catch: Some((
-                Some(self.pat(disposed)),
+                Some(Box::new(self.pat(disposed))),
                 self.block(vec![self.stmt(ast::StmtKind::Throw(suppressed))]),
             )),
             finally: None,
@@ -442,7 +442,7 @@ fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -
         rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
     });
     b.stmt(ast::StmtKind::If {
-        cond,
+        cond: Box::new(cond),
         then: b.block(vec![stmt]),
         els: None,
     })
@@ -455,9 +455,11 @@ fn dispose_stmt(name: &ast::Ident, nullable: bool, is_await: bool, span: Span) -
 fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Span) -> ast::Stmt {
     let b = Build { span };
     let guarded = b.stmt(ast::StmtKind::Try {
-        body: b.block(vec![dispose_stmt(name, false, true, span)]),
+        body: Box::new(b.block(vec![dispose_stmt(name, false, true, span)])),
         catch: None,
-        finally: Some(b.block(vec![dispose_stmt(name, false, false, drop_span)])),
+        finally: Some(Box::new(
+            b.block(vec![dispose_stmt(name, false, false, drop_span)]),
+        )),
     });
     if !nullable {
         return guarded;
@@ -473,7 +475,7 @@ fn async_then_drop(name: &ast::Ident, nullable: bool, span: Span, drop_span: Spa
         rhs: Box::new(b.expr(ast::ExprKind::Lit(ast::Lit::Null))),
     });
     b.stmt(ast::StmtKind::If {
-        cond,
+        cond: Box::new(cond),
         then: b.block(vec![guarded]),
         els: None,
     })

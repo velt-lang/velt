@@ -10,6 +10,9 @@ import { NativeConfig } from "./native_config";
 import { Variant } from "./variant";
 import { WorkersConfig } from "./workers";
 
+/** What a workspace's member has for its `version` when it is the workspace's. */
+export const INHERITED_VERSION: string = "workspace";
+
 /** A JSON string, as `serde_json` writes one. */
 function quote(s: string): string {
   let out = "\"";

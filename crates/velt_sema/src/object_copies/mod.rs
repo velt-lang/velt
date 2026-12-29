@@ -74,7 +74,7 @@ mod alike;
 pub(crate) use alike::Answers;
 mod derived;
 mod dynamic;
-use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
+use dynamic::{dynamic_holds, dynamic_reaches, made_dynamic, Dynamic};
 mod held_by;
 pub(crate) mod holders;
 pub(crate) mod left_out;
@@ -457,7 +457,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             Some(Verdict::RecordIdentity(t, span, how)) => {
                 record_widen::report_identity(cx, c, t, span, how)
             }
-            Some(Verdict::RecordSeen(t, span, how)) => report_seen(cx, c, t, span, how, &in_keys),
+            Some(Verdict::RecordSeen(t, span, how)) => {
+                let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                report_seen(cx, c, t, span, how, (&in_keys, made))
+            }
             Some(Verdict::Write(w)) => {
                 flagged[ci] = true;
                 match views(cx, c) {
@@ -475,7 +478,10 @@ pub(crate) fn check(cx: &mut Ctx) {
                 match views(cx, c) && !shown {
                     true => viewed.push((c, Why::Seen(t, span, how))),
                     false if proxy_only && !c.generic => strict.push((c.span, c.to)),
-                    false => report_seen(cx, c, t, span, how, &in_keys),
+                    false => {
+                        let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                        report_seen(cx, c, t, span, how, (&in_keys, made))
+                    }
                 }
             }
         }
@@ -495,7 +501,10 @@ pub(crate) fn check(cx: &mut Ctx) {
     for (c, why) in told {
         match why {
             Why::Write(w) => report_write(cx, c, w),
-            Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+            Why::Seen(t, span, how) => {
+                let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                report_seen(cx, c, t, span, how, (&in_keys, made))
+            }
             Why::Viewed => {}
         }
     }
@@ -508,7 +517,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         for (c, why) in (viewed.iter()).filter(|(c, _)| !done.contains(&(c.span, c.to))) {
             match *why {
                 Why::Write(w) => report_write(cx, c, w),
-                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+                Why::Seen(t, span, how) => {
+                    let made = made_dynamic(cx, (&copies, c), (t, how), &looks);
+                    report_seen(cx, c, t, span, how, (&in_keys, made))
+                }
                 Why::Viewed => view_spreads::stays_copy(&copies, &mut flagged, c),
             }
         }

@@ -231,6 +231,42 @@ describe("velt publish of a workspace's members", () => {
     expect(last).not.toContain("has changed since");
   });
 
+  it("gives them the workspace's version where they ask for it", async () => {
+    const s = await repo();
+    workspace(s, `version: "0.7.0"`);
+    s.edit("repo/core/package.velt", "0.4.1", "workspace");
+    s.edit("repo/ui/package.velt", "0.3.0", "workspace");
+    expect(
+      JSON.parse<{ version: string }>(await s.out("repo/ui", ["manifest", "--json"])).version,
+    ).toBe("0.7.0");
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual([
+      "core",
+      "ui",
+      "card",
+    ]);
+    expect(s.read(`${REGISTRY}/core/0.7.0/package.velt`)).toBe(manifest("core", "0.7.0"));
+    expect(s.read(`${REGISTRY}/card/0.1.0/package.velt`)).toContain(
+      `{ core: "0.7.0", ui: "0.7.0" }`,
+    );
+    // Changed under that version: the number to raise is in the workspace's file.
+    s.write("repo/core/src/more.velt", "export const more: number = 1;\n");
+    s.edit("repo/card/package.velt", "0.1.0", "0.2.0");
+    const raise = "raise the workspace's `version` in velt.workspace.velt";
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(raise);
+    workspace(s, `version: "0.7.1"`);
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual([
+      "core",
+      "ui",
+      "card",
+    ]);
+
+    workspace(s, "");
+    const none = await s.fails("repo", ["publish", "--workspace"]);
+    expect(none.replaceAll("\\", "/")).toContain("core/package.velt: `version` is");
+    expect(none).not.toContain("no member");
+    expect(none).toContain("has no `version`: add one there, or write the version here");
+  });
+
   it("says which members it needs, and what isn't for several", async () => {
     const s = await repo();
     expect(await s.fails("repo", ["publish"])).toContain("`--workspace` for all of them, or `-p");

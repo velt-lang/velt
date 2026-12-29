@@ -1,5 +1,11 @@
 // velt/fs (internal): `Stats`, a file's metadata, as Node's `fs.Stats`.
 
+/** The bits of a mode that say what kind of file it is, and a regular file's, a directory's and a link's. */
+const S_IFMT: u32 = 0o170000;
+export const S_IFREG: u32 = 0o100000;
+export const S_IFDIR: u32 = 0o040000;
+export const S_IFLNK: u32 = 0o120000;
+
 /**
  * File metadata, as Node's `fs.Stats`: from `stat` (which follows symlinks) or `lstat` (which
  * describes a symlink itself).
@@ -9,22 +15,30 @@ export struct Stats {
   size: u64;
   /** Last modification, in milliseconds since the Unix epoch (0 if unavailable). */
   mtimeMs: f64;
-  private file: bool;
-  private dir: bool;
-  private symlink: bool;
+  /** `st_mode`: what kind of file it is and its permissions. */
+  private bits: u32;
+
+  /**
+   * What kind of file it is and its permissions, as Node's `mode`: `0o100644` for a file its owner
+   * may write and all may read, whose permissions are `mode & 0o777`. Windows has one
+   * permission, the read-only attribute: `0o444` with it, else `0o666`. WASI has none: 0.
+   */
+  get mode(): number {
+    return this.bits;
+  }
 
   /** True for a regular file. */
   isFile(): bool {
-    return this.file;
+    return (this.bits & S_IFMT) == S_IFREG;
   }
 
   /** True for a directory. */
   isDirectory(): bool {
-    return this.dir;
+    return (this.bits & S_IFMT) == S_IFDIR;
   }
 
   /** True for a symbolic link: only ever from `lstat`, since `stat` follows links. */
   isSymbolicLink(): bool {
-    return this.symlink;
+    return (this.bits & S_IFMT) == S_IFLNK;
   }
 }

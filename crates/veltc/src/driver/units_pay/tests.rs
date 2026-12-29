@@ -25,7 +25,9 @@ fn over(note: Note) -> Option<usize> {
 
 fn after(steps: &[(bool, usize)]) -> Note {
     let start = Note::default();
-    (steps.iter()).fold(start, |n, &(by_unit, rounds)| n.after(by_unit, rounds))
+    (steps.iter()).fold(start, |n, &(by_unit, rounds)| {
+        n.after(by_unit, rounds, None)
+    })
 }
 
 #[test]
@@ -49,7 +51,10 @@ fn the_unit_is_tried_again_after_some_whole_checks() {
     let again = after(&steps(TRY_AGAIN));
     assert_eq!(again.rounds(), None);
     // As many again when nothing changed.
-    assert_eq!(over(again.after(true, 4).after(false, 1)), Some(4));
+    assert_eq!(
+        over(again.after(true, 4, None).after(false, 1, None)),
+        Some(4)
+    );
 }
 
 /// Builds have a rule of their own: more than three rounds by the unit are too many whatever a
@@ -60,7 +65,7 @@ fn which_way_a_build_goes_is_not_of_the_checks_rule() {
         let mut note = Note::default();
         let goes = |k: &usize| {
             let goes = note.many_rounds(false).is_none();
-            note = note.after(goes, if goes { unit } else { whole });
+            note = note.after(goes, if goes { unit } else { whole }, None);
             assert_eq!((note.std, &note.checks), (None, &Checks::default()), "{k}");
             goes
         };
@@ -79,7 +84,7 @@ fn which_way_a_build_goes_is_not_of_the_checks_rule() {
 fn a_check_of_another_std_takes_no_rounds_from_the_note() {
     let note = Note {
         std: Some(8),
-        checks: Checks::default().after(true, 4),
+        checks: Checks::default().after(true, 4, false),
         ..Note::default()
     };
     let read = Note::parse(&note.text()).unwrap();
@@ -175,6 +180,111 @@ fn a_large_program_asks_what_its_last_whole_check_took() {
     };
     assert_eq!(note.clone().of_std(Some(8)).last, Some(1));
     assert_eq!(note.of_std(Some(9)).last, None);
+}
+
+/// Builds of a large program, `rounds` whole and by the unit after edits: which of them go by the unit.
+fn large_builds(rounds: impl IntoIterator<Item = (usize, usize)>) -> Vec<usize> {
+    let mut note = Note::default();
+    let mut by_unit = vec![];
+    for (k, (whole, unit)) in rounds.into_iter().enumerate() {
+        let goes = note.many_rounds(false).is_none() && note.not_for_large().is_none();
+        by_unit.extend(goes.then_some(k));
+        let took = if goes { unit } else { whole };
+        let count = counted(goes, note.clone());
+        note = Note {
+            last: count.last_whole(took, true),
+            ..note.after(goes, took, Some(8))
+        };
+        assert_eq!(Note::parse(&note.text()), Some(note.clone()));
+    }
+    by_unit
+}
+
+/// A build of a large program that takes a round more by the unit than whole costs more so, and one that
+/// changes its way compiles all of the program's functions anew: it doesn't go to and fro.
+#[test]
+fn a_large_program_goes_by_the_unit_while_that_takes_no_more_rounds() {
+    let same = |rounds| large_builds([rounds; 250]);
+    // The first is whole. One of as many rounds goes by the unit from then on.
+    for few in [(1, 1), (2, 1), (2, 2), (3, 3)] {
+        assert_eq!(same(few), (1..250).collect::<Vec<_>>(), "{few:?}");
+    }
+    // One of more is tried once.
+    for more in [(1, 2), (1, 3), (2, 3), (1, 9)] {
+        assert_eq!(same(more), [1], "{more:?}");
+    }
+    // An edit that takes a round away from a whole check brings another program.
+    let edits = (0..8).map(|k| if k < 4 { (2, 3) } else { (1, 1) });
+    assert_eq!(large_builds(edits), [1, 5, 6, 7]);
+    // One that gives a whole check as many as the unit took leaves nothing to lose.
+    let edits = (0..8).map(|k| if k < 4 { (1, 2) } else { (2, 2) });
+    assert_eq!(large_builds(edits), [1, 5, 6, 7]);
+}
+
+/// Another compiler may take fewer rounds, and what an older velt left without its name is another's: a large
+/// program tries the unit once more, and doesn't take over those rounds as its own.
+#[test]
+fn a_large_program_is_tried_again_by_another_compiler() {
+    let note = Note {
+        last: Some(1),
+        used: Used::parse("w+-+3006"),
+        ..Note::default().after(true, 2, Some(8))
+    };
+    let read = Note::parse(&note.text()).unwrap();
+    assert_eq!(read, note);
+    let same = read.clone().of_compiler(8);
+    assert!(same.not_for_large().is_some());
+    let other = read.of_compiler(9);
+    assert!(other.not_for_large().is_none());
+    assert_eq!((other.last, other.used), (note.last, note.used));
+    for old in ["2 - 0 - 1 u+-+3348:3006:3348", "4 1 1 whole 1 -"] {
+        let old = Note::parse(old).unwrap().of_compiler(8);
+        assert!(old.not_for_large().is_none());
+        // One of over three rounds is whole for them once more, and then forgets them.
+        let next = Note {
+            last: Some(1),
+            ..old.after(false, 1, Some(8))
+        };
+        assert_eq!((next.unit, next.by), (None, None));
+        assert!(next.many_rounds(false).is_none() && next.not_for_large().is_none());
+    }
+}
+
+/// A build of a large program takes from its checks that the unit takes more rounds, if they are of this
+/// compiler; and no longer when they go by the unit again.
+#[test]
+fn a_build_of_a_large_program_asks_its_checks() {
+    let check = |rounds: &[(bool, usize)]| {
+        let start = Checks::default();
+        let checks = (rounds.iter()).fold(start, |c, &(by_unit, n)| c.after(by_unit, n, true));
+        let note = Note {
+            std: Some(5),
+            by: Some(8),
+            checks,
+            ..Note::default()
+        };
+        assert_eq!(Note::parse(&note.text()), Some(note.clone()));
+        note
+    };
+    let build = |checks: &Note, now: u64| {
+        let build = Note {
+            last: Some(1),
+            ..Note::default()
+        };
+        build.with_checks(checks, now).not_for_large()
+    };
+    let more = check(&[(false, 1), (true, 2)]);
+    assert!(build(&more, 8).is_some());
+    assert!(build(&more, 9).is_none());
+    assert!(build(&check(&[(false, 1), (true, 1)]), 8).is_none());
+    assert!(build(&check(&[(false, 1)]), 8).is_none());
+    // What a build itself took by the unit counts for it.
+    let own = Note {
+        last: Some(2),
+        ..Note::default().after(true, 2, Some(8))
+    };
+    let more = check(&[(false, 1), (true, 9)]);
+    assert!(own.with_checks(&more, 8).not_for_large().is_none());
 }
 
 /// A check by the unit tells how much of std the program uses as a whole one does: an edit that takes
