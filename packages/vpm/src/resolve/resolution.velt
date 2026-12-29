@@ -88,4 +88,6 @@ export type Resolution = {
   inStd: string[];
   /** Those of `inStd` that the package itself, or a member of the workspace, depends on. */
   unused: string[];
+  /** The files of the other workspaces that members of theirs were resolved with. */
+  workspaceFiles: string[];
 };
