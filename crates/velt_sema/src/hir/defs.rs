@@ -22,12 +22,28 @@ pub(crate) const ABSENT: u32 = u32::MAX;
 static NONE: Def = Def::Absent;
 
 impl Defs {
-    /// `kept` in order, and where each definition is in it (`ABSENT`: nowhere).
+    /// `kept` in order, and where each definition is in it (`ABSENT`: nowhere). A list has one form,
+    /// however it was made (two checks of one program are compared by it): `at` only where one is
+    /// absent, and no absent one in `kept`.
     pub(crate) fn with_absent(kept: Vec<Def>, at: Vec<u32>) -> Self {
         debug_assert_eq!(at.iter().filter(|&&a| a != ABSENT).count(), kept.len());
+        Defs::of(kept, Some(at))
+    }
+
+    fn of(mut kept: Vec<Def>, mut at: Option<Vec<u32>>) -> Self {
+        if kept.iter().any(|d| matches!(d, Def::Absent)) {
+            let at = at.get_or_insert_with(|| (0..kept.len() as u32).collect());
+            let mut n = 0;
+            for a in at.iter_mut().filter(|a| **a != ABSENT) {
+                let there = !matches!(kept[*a as usize], Def::Absent);
+                *a = if there { n } else { ABSENT };
+                n += u32::from(there);
+            }
+            kept.retain(|d| !matches!(d, Def::Absent));
+        }
         Defs {
             kept,
-            at: Some(at),
+            at: at.filter(|at| at.contains(&ABSENT)),
             heads: vec![],
         }
     }
@@ -129,10 +145,7 @@ impl FromIterator<Def> for Defs {
 
 impl From<Vec<Def>> for Defs {
     fn from(kept: Vec<Def>) -> Self {
-        Defs {
-            kept,
-            ..Defs::default()
-        }
+        Defs::of(kept, None)
     }
 }
 
@@ -256,5 +269,21 @@ mod tests {
             *x = named(&d.0.to_string());
         }
         assert_eq!(some.iter().map(name).collect::<String>(), "-1-34");
+    }
+
+    /// A check and a reload of one program make the list each its way, and are compared.
+    #[test]
+    fn a_list_has_one_form_however_it_was_made() {
+        let same = |a: Defs, b: Defs| assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        let two = || vec![named("a"), named("b")];
+        same(Defs::with_absent(two(), vec![0, 1]), two().into());
+        let apart = Defs::with_absent(two(), vec![ABSENT, 0, ABSENT, 1]);
+        let within = vec![Def::Absent, named("a"), Def::Absent, named("b")];
+        same(apart.clone(), within.clone().into());
+        same(apart, Defs::with_absent(within, vec![0, 1, 2, 3]));
+        let part = vec![named("a"), Def::Absent, named("b")];
+        let part = Defs::with_absent(part, vec![ABSENT, 0, 1, 2]);
+        assert_eq!(part.iter().map(name).collect::<String>(), "-a-b");
+        assert_eq!(part.present().count(), 2);
     }
 }
