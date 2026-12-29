@@ -22,7 +22,9 @@ mod no_window;
 mod reload_ahead;
 #[path = "reload_support/bench.rs"]
 mod reload_bench;
+mod reload_elsewhere;
 mod reload_handed;
+mod reload_report;
 mod reload_support;
 mod test_dir;
 

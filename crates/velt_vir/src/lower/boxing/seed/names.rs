@@ -18,14 +18,20 @@ const DEPTH: u32 = 6;
 /// object type and union, which has no name of its own. Empty for a seed
 /// of `velt dev`: an edit can make the second literal the first one, and the running program's
 /// objects are compared by these names.
-#[derive(Default)]
-pub(super) struct Names(FxHashMap<DefId, u32>);
+#[derive(Default, Clone)]
+pub(in crate::lower) struct Names(std::rc::Rc<FxHashMap<DefId, u32>>);
 
 impl Cx<'_> {
     /// The numbers of this program's definitions, the same in the next build of an unchanged program.
-    pub(super) fn numbered_names(&self) -> Names {
-        let mut named: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
-        let mut shapes: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+    pub(super) fn numbered_names(&self) -> &Names {
+        self.name_numbers.get_or_init(|| self.find_numbered_names())
+    }
+
+    fn find_numbered_names(&self) -> Names {
+        let mut numbers: FxHashMap<DefId, u32> = FxHashMap::default();
+        // Of each name, the first definition and how many there are.
+        let mut named: FxHashMap<&str, (DefId, u32)> = FxHashMap::default();
+        let mut shapes: FxHashMap<&str, u32> = FxHashMap::default();
         for (i, d) in self.hir.all_defs(record::between()).iter().enumerate() {
             let name = match d {
                 // Written as their members.
@@ -42,7 +48,9 @@ impl Cx<'_> {
                     ..
                 }) => {
                     if *generics > 0 {
-                        shapes.entry(name).or_default().push(DefId(i as u32));
+                        let n = shapes.entry(name).or_default();
+                        numbers.insert(DefId(i as u32), *n);
+                        *n += 1;
                     }
                     continue;
                 }
@@ -52,11 +60,15 @@ impl Cx<'_> {
                 _ => continue,
             };
             // Std's too: `std/prelude/errors::ErrorOptions` is two.
-            named.entry(name).or_default().push(DefId(i as u32));
+            let d = DefId(i as u32);
+            let (first, n) = named.entry(name).or_insert((d, 0));
+            if *n > 0 {
+                numbers.insert(*first, 0);
+                numbers.insert(d, *n);
+            }
+            *n += 1;
         }
-        let shared = named.into_values().filter(|all| all.len() > 1);
-        let all = shared.chain(shapes.into_values());
-        Names(all.flat_map(|all| all.into_iter().zip(0..)).collect())
+        Names(numbers.into())
     }
 
     /// The name of type `t` in a seed.

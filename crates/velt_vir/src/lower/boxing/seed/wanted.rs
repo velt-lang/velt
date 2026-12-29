@@ -98,7 +98,23 @@ impl Cx<'_> {
 /// Is `name` one of `words`, or may it be? One with a character of [`BETWEEN`] in it (an object
 /// literal's) isn't looked for.
 fn in_words(words: &FxHashSet<&str>, name: &str) -> bool {
-    words.contains(name) || name.contains(BETWEEN)
+    words.contains(name) || name.bytes().any(between)
+}
+
+/// Is `b` one of [`BETWEEN`]? (They are ASCII.) A program's names are all looked through, which a
+/// search for a list of characters does several times slower.
+fn between(b: u8) -> bool {
+    const IS: [bool; 256] = {
+        let mut is = [false; 256];
+        let mut i = 0;
+        while i < BETWEEN.len() {
+            assert!(BETWEEN[i].is_ascii());
+            is[BETWEEN[i] as usize] = true;
+            i += 1;
+        }
+        is
+    };
+    IS[usize::from(b)]
 }
 
 /// The same for the name of a field, which is written quoted unless it is a word.

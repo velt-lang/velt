@@ -1,0 +1,10 @@
+// What std knows of the calling thread's stack. Not a program: a module of the copy of std that
+// tests/wasm_threads.rs builds stack_ends.velt with, as only std may ask.
+import { frameAddress, noInline } from "velt/lang/intrinsics";
+import { STACK_BOUNDS, stackLowest } from "#stack-bounds";
+
+/** Where this thread's stack ends, 0 where std doesn't know, and where it is now. */
+@noInline
+export function stackEnds(): [u64, u64] {
+  return [STACK_BOUNDS ? (stackLowest() as u64) : 0, frameAddress() as u64];
+}
