@@ -208,6 +208,8 @@ impl Builder<'_, '_, '_> {
                 .unwrap_or(&f.name)
                 .to_string(),
         };
+        // A signature of an overloaded function is written with the function's name.
+        let short = crate::overloads::sig_of(&short).map_or(short.clone(), str::to_string);
         let names = &f.generics.names;
         let ps: Vec<String> = f
             .params
