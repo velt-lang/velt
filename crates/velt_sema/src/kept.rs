@@ -693,15 +693,16 @@ impl KeptCheck {
         Ok(out)
     }
 
-    /// Gives `program`, the last reload's, the numbers of `before`, the version it is made after
-    /// (`crate::kept_numbers`), or leaves it its own, and says why.
+    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
+    /// made after (`crate::kept_numbers`), or leaves it its own, and says why.
     pub fn align(
         &self,
         before: &crate::hir::Program,
         program: &mut crate::hir::Program,
+        files: &[velt_common::FileId],
     ) -> Result<crate::Aligned, String> {
         let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align(before, program)?;
+        let (numbers, done) = crate::kept_numbers::align(before, program, files)?;
         versions.next_numbers = numbers;
         Ok(done)
     }

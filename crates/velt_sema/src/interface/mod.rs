@@ -113,9 +113,7 @@ fn compared(name: &str) -> String {
 
 /// `name` where a type or a table of the program has it: without the number, as [`compared`].
 pub(crate) fn unnumbered(name: &str) -> &str {
-    left_of(name).map_or(name, |function| {
-        &name[..function.len() + TAKEN_OUT.len()]
-    })
+    left_of(name).map_or(name, |function| &name[..function.len() + TAKEN_OUT.len()])
 }
 
 /// What tells each of the definitions `of` of `p` from others of its kind and name: what other code sees of it,

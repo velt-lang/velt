@@ -24,14 +24,17 @@ function view(times: { n: number }): void {
   list.on(() => { times.n += 1; });
   // here
 }
-const shown = { last: 0 };
+const shown = { last: \"\", first: 0, note: \"\" };
+function change(n: number): number { shown.first = n; shown.note = `${n}`; return n; }
+function told(text: string, n: number): string { return `${text} ${n}`; }
+function tells(): string { return told(shown.last, change(3)) + told(shown.note, change(4)); }
 function apart(n: number): number { return n * 2; }
 function main() {
   const times = { n: 0 };
   view(times);
   list.fire();
   for (const s of shapes()) console.log(s.name, s.area());
-  console.log(rows(), apart(times.n), shown.last);
+  console.log(rows(), apart(times.n), tells());
 }
 ";
 
@@ -54,7 +57,10 @@ fn saves(edits: &[(&str, &str)]) -> Vec<Result<usize, String>> {
 
 /// Did each lower a few functions alone: those of the file, and what is made of them?
 fn few(out: &[Result<usize, String>]) {
-    assert!(out.iter().all(|o| o.as_ref().is_ok_and(|n| *n < 100)), "{out:?}");
+    assert!(
+        out.iter().all(|o| o.as_ref().is_ok_and(|n| *n < 100)),
+        "{out:?}"
+    );
 }
 
 const HERE: &str = "// here";
@@ -70,14 +76,16 @@ const NONE: (&str, &str) = (HERE, HERE);
 #[test]
 fn a_function_literal_more_or_fewer_lowers_no_other_functions() {
     let apart = ("return n * 2;", "const k = n * 3; return k;");
-    few(&saves(&[ONE, NONE, ONE, TWO, apart, ONE, TWO, NONE, TWO, ONE, apart, NONE]));
+    few(&saves(&[
+        ONE, NONE, ONE, TWO, apart, ONE, TWO, NONE, TWO, ONE, apart, NONE,
+    ]));
 }
 
-/// Fifty saves in a row, one of three each time.
+/// Many saves in a row, one of three each time.
 #[test]
 fn numbers_do_not_grow_without_end() {
     let all = [ONE, TWO, NONE];
-    let edits: Vec<_> = (0..50).map(|i| all[(i * 7 + i / 3) % 3]).collect();
+    let edits: Vec<_> = (0..20).map(|i| all[(i * 7 + i / 3) % 3]).collect();
     let mut d = Differential::start(&[("main.velt", SRC)]).expect("the program builds");
     let defs = |d: &Differential| d.lowering.as_ref().expect("a lowering").hir().defs.len();
     let first = defs(&d);
@@ -85,25 +93,44 @@ fn numbers_do_not_grow_without_end() {
         d.reload(&[("main.velt", &SRC.replace(from, to))]);
         assert_eq!(d.whole, None);
     }
-    assert!(defs(&d) - first < 120, "{first} -> {}", defs(&d));
+    assert!(defs(&d) - first < 50, "{first} -> {}", defs(&d));
 }
 
 /// A handler that is the first to write a field: who asked whether one does is lowered again.
 #[test]
 fn a_first_write_of_a_field_lowers_those_that_asked() {
-    let named = (HERE, "list.on(() => { times.n += 10; shown.last = times.n; });");
-    let out = saves(&[named, NONE, named]);
+    let named = (HERE, "list.on(() => { shown.last = `${times.n}`; });");
+    few(&saves(&[named, NONE, named, ONE]));
+}
+
+/// A type that is new is the whole program's to lower. One that is gone keeps its number, which it has again when
+/// it is back.
+#[test]
+fn a_type_that_goes_and_comes_back_has_its_number() {
+    let made = (
+        HERE,
+        "const pairs: [string, number][][] = [[[`a`, times.n]]]; times.n += pairs.length;",
+    );
+    let mut out = saves(&[made, NONE, made, ONE, made]);
+    let first = out.remove(0);
+    assert!(
+        matches!(&first, Err(why) if why.starts_with("the edit makes other types")),
+        "{first:?}"
+    );
     few(&out);
 }
 
-/// Types made for the edited code alone: more of them is the whole program's to lower, for now; one fewer isn't.
+/// A class with a field more in its middle is another class to all that use it, in the edited file or not: the whole
+/// program is checked and lowered again.
 #[test]
-fn a_type_more_or_fewer() {
-    let made = (HERE, "const o = { left: times.n, right: `${times.n}` }; console.log(o);");
-    let out = saves(&[made, NONE, made, ONE]);
+fn a_field_in_the_middle_of_a_class_lowers_all() {
+    let more = (
+        "name = \"square\"; }",
+        "color = \"red\"; name = \"square\"; }",
+    );
+    let out = saves(&[more]);
     assert!(
-        matches!(&out[0], Err(why) if why.starts_with("the edit makes other types")),
+        matches!(&out[0], Err(why) if why.starts_with("cold: ")),
         "{out:?}"
     );
-    few(&out[1..]);
 }

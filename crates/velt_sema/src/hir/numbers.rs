@@ -73,8 +73,26 @@ macro_rules! none {
     )*};
 }
 none!(
-    bool, u8, u16, u32, u64, i64, u128, i128, f64, usize, String, std::rc::Rc<str>, Box<str>, Span, FileId,
-    LocalId, CpuTargets, ThisUse, Entry, [u8; 16],
+    bool,
+    u8,
+    u16,
+    u32,
+    u64,
+    i64,
+    u128,
+    i128,
+    f64,
+    usize,
+    String,
+    std::rc::Rc<str>,
+    Box<str>,
+    Span,
+    FileId,
+    LocalId,
+    CpuTargets,
+    ThisUse,
+    Entry,
+    [u8; 16],
 );
 
 impl Numbers for Expr {

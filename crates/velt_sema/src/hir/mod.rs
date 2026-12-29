@@ -68,10 +68,10 @@ pub use local_def::LocalDef;
 pub use modes::{failed_assertion, failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
+pub use numbers::NewNumbers;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
-pub use numbers::NewNumbers;
 pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};

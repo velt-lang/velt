@@ -172,7 +172,10 @@ impl Cx<'_> {
         if part == WATCHED {
             return (false, true);
         }
-        (self.drops_run_code(&[part.0]).contains(&part.0), self.refers(part.0))
+        (
+            self.drops_run_code(&[part.0]).contains(&part.0),
+            self.refers(part.0),
+        )
     }
 
     fn env_parts(&mut self, envs: Vec<(Option<CycleKey>, DefId, Vec<TyId>)>) -> EnvParts {

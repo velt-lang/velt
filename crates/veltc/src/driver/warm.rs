@@ -238,12 +238,25 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
 
 /// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by
 /// them.
-fn align_numbers(sess: &mut Session, kept: &velt_sema::KeptCheck, checked: &mut hir::Program) {
+fn align_numbers(
+    sess: &mut Session,
+    kept: &velt_sema::KeptCheck,
+    checked: &mut hir::Program,
+    files: &[velt_common::FileId],
+) {
     let Some(before) = &sess.kept_lowering else {
         return;
     };
     let t = Instant::now();
-    sess.aligned = Some(kept.align(before.hir(), checked));
+    let done = kept.align(before.hir(), checked, files);
+    if let Ok(velt_sema::Aligned {
+        apart: Some(why), ..
+    }) = &done
+    {
+        sess.splice_refused = Some(why.clone());
+        sess.kept_lowering = None;
+    }
+    sess.aligned = Some(done);
     sess.record("numbers", t);
 }
 
@@ -302,7 +315,7 @@ fn lower_warm(
         }
         _ => {
             number_closures(sess, &mut checked);
-            align_numbers(sess, kept, &mut checked);
+            align_numbers(sess, kept, &mut checked, &files);
         }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {

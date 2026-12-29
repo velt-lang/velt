@@ -5,8 +5,8 @@
 //! one closure more moves every number after it, and a kept lowering (velt_vir `lower/kept.rs`) goes by numbers.
 //! [`align`] gives the finished program the numbers of the one before: a definition is the same by its kind, its
 //! name and, where several have that name, what it is told from the others by; a type by what it is made of, in
-//! the numbers of the version before. What is new comes after the end; what is gone stays in its place, where nothing names it, but for a function,
-//! whose place is empty.
+//! the numbers of the version before. What is new comes after the end; what is gone stays in its place, where nothing
+//! names it, but for a function, whose place is empty.
 //!
 //! Nothing is taken for the same on trust: [`align`] compares what it paired, in the numbers both have then, and
 //! the lowering compares the types number by number. The check itself never sees these numbers: its next reload
@@ -31,19 +31,22 @@ pub(crate) struct KeptNumbers {
 }
 
 /// What [`align`] did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Aligned {
     /// Did it give any number?
     pub moved: bool,
     /// How many places are empty, of definitions and types.
     pub empty: usize,
+    /// Why nothing lowered of the version before can stay, all the same: the program is lowered whole.
+    pub apart: Option<String>,
 }
 
-/// Gives `new`, a reload's program, the numbers of `old`, the version before. `Err`, and
-/// `new` as it was: they can't be told to be the same.
+/// Gives `new`, a reload's program whose edits are in `files`, the numbers of `old`, the version before. `Err`,
+/// and `new` as it was: they start anew.
 pub(crate) fn align(
     old: &Program,
     new: &mut Program,
+    files: &[velt_common::FileId],
 ) -> Result<(KeptNumbers, Aligned), String> {
     let first = first_moved(old, new);
     if first == new.defs.len() && first == old.defs.len() && same_types(old, new) {
@@ -59,11 +62,14 @@ pub(crate) fn align(
     if empty > MOST_EMPTY {
         return Err(format!("{empty} numbers are free: they start anew"));
     }
-    compare(old, new, first, &to)?;
-    left_alone(old, places, &to)?;
+    let gone = left_alone(old, places, &to);
     new.number(&to, (places, types), old);
-    let numbers = KeptNumbers { defs: to.defs };
-    Ok((numbers, Aligned { moved: true, empty }))
+    let done = Aligned {
+        moved: true,
+        empty,
+        apart: gone.or_else(|| compare(old, new, first, files)),
+    };
+    Ok((KeptNumbers { defs: to.defs }, done))
 }
 
 /// The first definition that isn't, by kind and name, the same in both.
@@ -145,11 +151,7 @@ fn pair_defs(old: &Program, new: &Program, first: usize) -> (Vec<DefId>, usize) 
 
 /// Finds the numbers of `new`'s types in `old` into `to`, whose definitions are found: how many places there
 /// are then.
-fn pair_types(
-    old: &Program,
-    new: &Program,
-    to: &mut NewNumbers,
-) -> Result<usize, String> {
+fn pair_types(old: &Program, new: &Program, to: &mut NewNumbers) -> Result<usize, String> {
     let mut free: FxHashMap<&TyKind, std::collections::VecDeque<TyId>> = FxHashMap::default();
     for t in (0..old.types.len() as u32).map(TyId) {
         free.entry(old.types.kind(t)).or_default().push_back(t);
@@ -174,78 +176,63 @@ fn pair_types(
     Ok(places)
 }
 
-/// Can the definitions of `old` that `new` lacks stay in their places, for the types that name them? Not one whose
-/// functions go with it.
-fn left_alone(old: &Program, places: usize, to: &NewNumbers) -> Result<(), String> {
+/// The first definition of `old` that `new` lacks and that can't stay in its place for the types that name it, as
+/// its functions go with it.
+fn left_alone(old: &Program, places: usize, to: &NewNumbers) -> Option<String> {
     let mut taken = vec![false; places];
     to.defs.iter().for_each(|d| taken[d.0 as usize] = true);
-    for (_, d) in taken.iter().zip(&old.defs).filter(|(taken, _)| !**taken) {
-        let has_functions = match d {
-            Def::Adt(a) => {
-                let own = [a.ctor, a.dispose, a.to_string, a.to_json, a.inspect];
-                !a.vtable.is_empty() || !a.accessors.is_empty() || own.iter().any(Option::is_some)
-            }
-            Def::Interface(i) => i.methods.iter().any(|m| m.default.is_some()),
-            _ => false,
-        };
-        if has_functions {
-            return Err(format!("`{}` is gone with its functions", name(d)));
+    let has_functions = |d: &Def| match d {
+        Def::Adt(a) => {
+            let own = [a.ctor, a.dispose, a.to_string, a.to_json, a.inspect];
+            !a.vtable.is_empty() || !a.accessors.is_empty() || own.iter().any(Option::is_some)
         }
-    }
-    Ok(())
+        Def::Interface(i) => i.methods.iter().any(|m| m.default.is_some()),
+        _ => false,
+    };
+    let gone = taken.iter().zip(&old.defs).filter(|(taken, _)| !**taken);
+    let found = gone.map(|(_, d)| d).find(|d| has_functions(d))?;
+    Some(format!("`{}` is gone with its functions", name(found)))
 }
 
-/// Are the definitions from `first` on that were paired the same, in the numbers `to`? A function in the edited
-/// files is lowered again whatever it is, and has another place: only what its callers go by is asked elsewhere
-/// (`crate::interface`).
-fn compare(old: &Program, new: &Program, first: usize, to: &NewNumbers) -> Result<(), String> {
-    for (i, now) in new.defs.iter().enumerate() {
-        let at = to.defs[i].0 as usize;
-        let Some(was) = old.defs.get(at) else { continue };
-        let same = match (was, now) {
-            (Def::Fn(_), Def::Fn(_)) | (Def::Absent, _) | (_, Def::Absent) => true,
-            _ if i < first && !matches!(now, Def::Enum(_)) => true,
-            (Def::Adt(was), Def::Adt(now)) => {
-                let of = |a: &crate::hir::AdtDef| -> Vec<(String, TyId)> {
-                    a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect()
-                };
-                let mut now = (of(now), now.base);
-                now.0.number(to);
-                now.1.number(to);
-                (of(was), was.base) == now
-            }
-            (Def::Enum(was), Def::Enum(now)) => {
-                let of = |e: &crate::hir::EnumDef| -> Vec<(String, Vec<TyId>)> {
-                    (e.variants.iter())
-                        .map(|v| (v.name.clone(), v.payload.clone()))
-                        .collect()
-                };
-                let mut now = of(now);
-                now.number(to);
-                of(was) == now
-            }
-            (Def::Interface(was), Def::Interface(now)) => {
-                let mut now = now.clone();
-                now.number(to);
-                content_of(was) == content_of(&now)
-            }
-            (Def::Global(was), Def::Global(now)) => {
-                let mut ty = now.ty;
-                ty.number(to);
-                was.ty == ty
-            }
-            _ => std::mem::discriminant(was) == std::mem::discriminant(now),
-        };
-        if !same {
-            return Err(format!("`{}` is made of other parts", name(now)));
+/// What isn't the same of two programs with the same numbers, of all that a lowering kept from `old` goes by and
+/// nobody compares elsewhere: what the types and the implementations are made of, and from `first` on, where the
+/// numbers were given by name, the code of the functions that no edit is in (`files`: theirs is lowered again). What
+/// other code sees of a function is compared by name (`crate::interface`).
+fn compare(
+    old: &Program,
+    new: &Program,
+    first: usize,
+    files: &[velt_common::FileId],
+) -> Option<String> {
+    let fields = |a: &crate::hir::AdtDef| -> Vec<(String, TyId)> {
+        a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect()
+    };
+    let same = |i: usize, was: &Def, now: &Def| match (was, now) {
+        (Def::Absent, _) | (_, Def::Absent) => true,
+        (Def::Fn(_), Def::Fn(f)) => {
+            i < first || files.contains(&f.span.file) || content_of(was) == content_of(now)
         }
+        (Def::Adt(was), Def::Adt(now)) => was.base == now.base && fields(was) == fields(now),
+        (Def::Enum(was), Def::Enum(now)) => {
+            let of = |e: &crate::hir::EnumDef| -> Vec<(String, Vec<TyId>)> {
+                let variants = e.variants.iter();
+                variants
+                    .map(|v| (v.name.clone(), v.payload.clone()))
+                    .collect()
+            };
+            of(was) == of(now)
+        }
+        (Def::Interface(was), Def::Interface(now)) => {
+            i < first || content_of(was) == content_of(now)
+        }
+        (Def::Global(was), Def::Global(now)) => was.ty == now.ty,
+        _ => std::mem::discriminant(was) == std::mem::discriminant(now),
+    };
+    let mut both = old.defs.iter().zip(&new.defs).enumerate();
+    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now)) {
+        return Some(format!("`{}` is made of other parts", name(now)));
     }
-    let mut impls = new.impls.clone();
-    impls.number(to);
-    let as_before = impls.len() == old.impls.len()
-        && (impls.iter().zip(&old.impls)).all(|(a, b)| content_of(a) == content_of(b));
-    if !as_before {
-        return Err("other implementations, or in another order".into());
-    }
-    Ok(())
+    let as_before = new.impls.len() == old.impls.len()
+        && (new.impls.iter().zip(&old.impls)).all(|(a, b)| content_of(a) == content_of(b));
+    (!as_before).then(|| "other implementations, or in another order".into())
 }

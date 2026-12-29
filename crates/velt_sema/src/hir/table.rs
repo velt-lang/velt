@@ -143,7 +143,9 @@ impl TyTable {
         let mut mentions = before.mentions.clone();
         kinds.resize(len, TyKind::Unit);
         mentions.resize(len, Mentions::default());
-        let was = std::mem::take(&mut self.kinds).into_iter().zip(&self.mentions);
+        let was = std::mem::take(&mut self.kinds)
+            .into_iter()
+            .zip(&self.mentions);
         for ((mut kind, m), at) in was.zip(&to.types) {
             kind.number(to);
             kinds[at.0 as usize] = kind;
