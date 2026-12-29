@@ -104,6 +104,8 @@ pub(crate) fn ends_uncaught(cx: &Ctx) -> Vec<DefId> {
     (cx.defs.iter_read())
         .filter(|(_, def)| matches!(def, Some(crate::hir::Def::Fn(_))))
         .map(|(i, _)| DefId(i as u32))
+        // One the program doesn't reach is a stub nothing lowers: its record isn't read.
+        .filter(|&d| crate::body::lazy_std::walks(cx, d))
         .filter(|&d| {
             let by_c = |t: DeclaredThrows| t.by_c;
             cx.try_fn(d).is_some_and(|f| {
