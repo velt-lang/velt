@@ -337,6 +337,14 @@ impl Proxies {
         }
     }
 
+    /// Calls `f` with each thing noted: a type an `any` is converted to, one converted to `any`, or a
+    /// type and the one it is cast to.
+    pub(crate) fn each(&self, f: &mut dyn FnMut(Option<TyId>, Option<TyId>)) {
+        self.targets.iter().for_each(|t| f(None, Some(*t)));
+        self.dynamic.iter().for_each(|t| f(Some(*t), None));
+        (self.casts.iter()).for_each(|(a, b)| f(Some(*a), Some(*b)));
+    }
+
     /// The types the program converts an `any` to.
     pub(crate) fn targets(&self) -> &[TyId] {
         &self.targets

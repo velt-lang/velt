@@ -60,7 +60,7 @@ pub(super) struct Replaced {
 }
 
 /// The places such code replaces, by type.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Fields {
     /// Field `index` of a class or struct (the one that declares it, `field_root`).
     fields: FxHashSet<(DefId, u32)>,
@@ -68,6 +68,17 @@ struct Fields {
     elems: bool,
     /// An element of a tuple.
     tuples: bool,
+}
+
+/// The same answers.
+impl PartialEq for Replaced {
+    fn eq(&self, o: &Self) -> bool {
+        let of = |r: &Self| (r.any, r.all);
+        of(self) == of(o)
+            && self.fields == o.fields
+            && self.classes == o.classes
+            && self.below == o.below
+    }
 }
 
 impl Replaced {

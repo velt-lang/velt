@@ -121,9 +121,9 @@ pub fn read(
         }
     }
     for (def, value) in values {
-        if let Def::Global(hir::GlobalDef {
+        if let Some(Def::Global(hir::GlobalDef {
             c_const: Some(c), ..
-        }) = &mut p.defs[def]
+        })) = p.defs.get_mut(def)
         {
             c.value = Some(value);
         }

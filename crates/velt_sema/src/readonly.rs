@@ -145,7 +145,7 @@ pub(crate) fn erase(
         object_impls,
         ..
     } = cx;
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => crate::union_layouts::renumber_block(&mut f.body.block, ty, &merged),
             Def::Global(g) => crate::union_layouts::renumber_expr(&mut g.init, ty, &merged),
@@ -182,7 +182,7 @@ pub(crate) fn erase(
         .map(|(i, _)| DefId(i as u32))
         .collect();
     let is_union = |d: DefId| unions.contains(&d);
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         match def {
             Def::Fn(f) => {
                 for p in &mut f.params {
@@ -265,7 +265,7 @@ pub(crate) fn erase(
     }
     // Then the captures of the closures those bodies make name their renumbered locals.
     let mut renumbered = vec![];
-    for def in defs.iter_mut().flatten() {
+    for def in defs.present_mut().filter_map(|(_, d)| d.as_mut()) {
         if let Def::Fn(f) = def {
             if let Some(r) =
                 crate::solved_matches::collapse_body(&mut f.body, ty, &solved_unions, &is_union)
