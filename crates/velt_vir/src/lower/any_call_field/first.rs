@@ -1,16 +1,17 @@
 //! A call through an `any`: `o.m(args)`, `f(args)` and `o[k](args)`.
 //!
 //! JavaScript reads `o.m` before it evaluates the arguments. The `AnyCall` slot finds the member and
-//! calls it in one step, after them: the same, unless an argument may replace the member, or a getter or
-//! a proxy's trap gives it. There ([`Program::read_first`](velt_sema::hir::Program::read_first)) the
+//! calls it in one step, after them: the same, unless an argument may replace the member, or a getter or a
+//! proxy's trap gives it. There ([`Program::read_first`](velt_sema::hir::Program::read_first)) the
 //! member is read first, as a value, and called with the object as its `this`. One that can't be read
 //! as a value (a method of a string, an array or a class) can't be replaced either: the slot calls it.
 
-use velt_sema::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, Callee, ExprKind as H, Nothing, ReadFirst, TyId, TyKind};
 
 use crate::lower::any::TAG_UNDEFINED;
 use crate::lower::any_awaited::Awaits;
 use crate::lower::any_nullish::NullKey;
+use crate::lower::module_state::walk_expr_writes;
 use crate::lower::operand::proj;
 use crate::lower::{cint, ice, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
@@ -22,15 +23,34 @@ fn awaits(awaited: bool) -> Awaits {
     }
 }
 
-/// May evaluating the argument `e` run code that replaces a member of an object?
-fn may_replace(e: &hir::Expr) -> bool {
+/// May evaluating the argument `e` do what a getter could tell?
+fn may_run_code(e: &hir::Expr) -> bool {
     match &e.kind {
-        H::ToDyn { expr, .. } => may_replace(expr),
+        H::ToDyn { expr, .. } => may_run_code(expr),
         H::Closure(_) => false,
-        H::ArrayLit(parts) => parts.iter().any(may_replace),
-        H::AdtLit { fields, spread, .. } => spread.is_some() || fields.iter().any(may_replace),
+        H::ArrayLit(parts) => parts.iter().any(may_run_code),
+        H::AdtLit { fields, spread, .. } => spread.is_some() || fields.iter().any(may_run_code),
         _ => velt_sema::effects::may_change_memory(e),
     }
+}
+
+/// May other code go on while the argument `e` is evaluated: does it wait, or give a value of a generator?
+fn waits(e: &hir::Expr) -> bool {
+    let mut found = false;
+    walk_expr_writes(e, &mut |x| {
+        found |= match &x.kind {
+            H::Await(_) => true,
+            H::Call {
+                callee: Callee::Intrinsic(i),
+                ..
+            } => {
+                use hir::Intrinsic as I;
+                matches!(i, I::Yield | I::YieldNow | I::YieldDelegate)
+            }
+            _ => false,
+        }
+    });
+    found
 }
 
 impl FnLower<'_, '_> {
@@ -45,8 +65,12 @@ impl FnLower<'_, '_> {
         let H::Lit(hir::Lit::Str(name)) = &key.kind else {
             return None;
         };
-        if self.dead() || !self.cx.hir.read_first().contains(name) || !args.iter().any(may_replace)
-        {
+        let list = self.cx.hir.read_first();
+        if self.dead() || list.is_empty() || !args.iter().any(may_run_code) {
+            return None;
+        }
+        let when = (ReadFirst::ALL.into_iter()).find(|w| list.contains(&(name.clone(), *w)))?;
+        if when == ReadFirst::Waits && !args.iter().any(waits) {
             return None;
         }
         let any = self.cx.any_ty();
