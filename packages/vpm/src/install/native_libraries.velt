@@ -7,6 +7,7 @@ import {
   hasSources,
   isBuilt,
   librariesOf,
+  FromSource,
   Manifest,
   NATIVE_LIBRARIES_FILE,
   normalizedName,
@@ -95,9 +96,28 @@ export function fromSourceSetting(): string throws VpmError {
   return value;
 }
 
+/** The refusal of a package whose libraries would be built here, which the user has to allow. */
+class NotAllowed extends VpmError {
+  /** What would be built, without how to allow it. */
+  readonly what: string;
+
+  constructor(what: string, how: string) {
+    super(`${what}${how}`);
+    this.what = what;
+  }
+}
+
+/** One error for all of `refused`: one setting allows them together. */
+function notAllowed(refused: NotAllowed[]): VpmError {
+  if (refused.length == 1) {
+    return refused[0];
+  }
+  const lines = refused.map((e: NotAllowed): string => e.what);
+  return new VpmError(`${lines.join("\n")}\nset ${FROM_SOURCE_VAR}=1 to build all of them here`);
+}
+
 /** Whether the libraries of a registry package (`crate`: with a Rust crate) may be built here. */
-function mayBuild(crate: bool): bool throws VpmError {
-  const setting = fromSourceSetting();
+function mayBuild(setting: string, crate: bool): bool {
   return setting == "1" || (setting == "" && !crate);
 }
 
@@ -122,19 +142,21 @@ function remoteLibrary(
   from: string,
   work: string,
   target: string,
+  setting: string,
 ): NativeLibrary | null throws VpmError {
   const manifest = manifestAt(dir);
   if (!builds(manifest, target)) {
     return null;
   }
-  if (fromSourceSetting() != "1") {
+  if (setting != "1") {
     // Compiling C runs none of the package's code; building a Rust crate runs its build scripts.
     const what =
       hasCrate(manifest)
         ? `a Rust crate, which it builds here with ${CARGO_BUILD}`
         : "C sources, which it builds here with the pinned zig";
-    throw new VpmError(
-      `\`${name}\` from ${from} has ${what}: set ${FROM_SOURCE_VAR}=1 to allow it`,
+    throw new NotAllowed(
+      `\`${name}\` from ${from} has ${what}`,
+      `: set ${FROM_SOURCE_VAR}=1 to allow it`,
     );
   }
   return builtIn(join(work, target));
@@ -143,20 +165,23 @@ function remoteLibrary(
 /** How a crate is built from source: what the user agrees to. */
 const CARGO_BUILD = "cargo (running the crate's build scripts)";
 
-/** The message for `shown` without a library for `target`, which may not be built here. */
+/** The error for `shown` without a library for `target`, which may not be built here. */
 function missingTarget(
   shown: string,
   target: string,
   published: string[],
   crate: bool,
-): string throws VpmError {
+  setting: string,
+): NotAllowed throws VpmError {
   const list = published.length == 0 ? "none" : published.join(", ");
   const missing = `${shown} has no prebuilt native library for ${target} (published: ${list})`;
   const build =
     crate ? `its Rust crate here with ${CARGO_BUILD}` : "its C sources here with the pinned zig";
-  return fromSourceSetting() == "0" && !crate
-    ? `${missing}, and ${FROM_SOURCE_VAR}=0 says that none is built here.\nTake the variable away to build ${build}, or ask the package author to publish this target.`
-    : `${missing}.\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
+  const how =
+    setting == "0" && !crate
+      ? `, and ${FROM_SOURCE_VAR}=0 says that none is built here.\nTake the variable away to build ${build}, or ask the package author to publish this target.`
+      : `.\nSet ${FROM_SOURCE_VAR}=1 to build ${build}, or ask the package author to publish this target.`;
+  return new NotAllowed(missing, how);
 }
 
 /** What is recorded of the libraries in the release of the package in `dir`, by target. */
@@ -182,6 +207,7 @@ async function registryLibrary(
   served: Map<string, string>,
   nativeAbi: i64 | null,
   target: string,
+  setting: string,
 ): Promise<NativeLibrary | null> throws VpmError {
   const manifest = manifestAt(dir);
   const id = { name, version: version.toString(), target };
@@ -204,10 +230,9 @@ async function registryLibrary(
   const crate = hasCrate(manifest);
   const sources = builtIn(join(loc.cachedNativeRoot(name, version), `${target}-source`));
   if (checksum == null) {
-    if (!mayBuild(crate)) {
-      throw new VpmError(
-        missingTarget(shown, target, [...(own == null ? served.keys() : inRelease.keys())], crate),
-      );
+    if (!mayBuild(setting, crate)) {
+      const published = [...(own == null ? served.keys() : inRelease.keys())];
+      throw missingTarget(shown, target, published, crate, setting);
     }
     return sources;
   }
@@ -221,7 +246,7 @@ async function registryLibrary(
       if (!(e instanceof Unavailable)) {
         throw e;
       }
-      if (fromSourceSetting() == "1") {
+      if (setting == "1") {
         const warning = `${shown}: ${e.message}, so its native library is built here`;
         return { ...sources, warning };
       }
@@ -254,6 +279,7 @@ async function libraryOf(
   dir: string,
   lock: Lockfile,
   target: string,
+  setting: string,
 ): Promise<NativeLibrary | null> throws VpmError {
   switch (source.kind) {
     case "registry": {
@@ -266,6 +292,7 @@ async function libraryOf(
         published,
         source.nativeAbi,
         target,
+        setting,
       );
     }
     case "path": {
@@ -279,7 +306,7 @@ async function libraryOf(
       }
       const from = `${source.spec.describe()} (a git dependency)`;
       const work = join(loc.cache, `git-native/${fileNameOf(pkg.name)}/${source.commit}`);
-      return remoteLibrary(pkg.name, dir, from, work, target);
+      return remoteLibrary(pkg.name, dir, from, work, target, setting);
     }
     case "url": {
       const from = `${source.spec.describe()} (a url dependency)`;
@@ -287,14 +314,14 @@ async function libraryOf(
       const part = sub == null ? "" : `-${sub.replaceAll("/", "_")}`;
       const key = `${source.spec.sha256}-${source.spec.strip}${part}`;
       const work = join(loc.cache, `url-native/${fileNameOf(pkg.name)}/${key}`);
-      return remoteLibrary(pkg.name, dir, from, work, target);
+      return remoteLibrary(pkg.name, dir, from, work, target, setting);
     }
   }
 }
 
 /**
  * The C libraries for `target` of the `root` package and of `packages`, in `dirs`, as `lock` pins them,
- * by package.
+ * by package. `fromSource` are those a local file allows to be built here.
  */
 export async function nativeLibraries(
   loc: Locations,
@@ -303,17 +330,33 @@ export async function nativeLibraries(
   dirs: Map<string, string>,
   lock: Lockfile,
   target: string,
+  fromSource: FromSource = { all: false, names: [] },
 ): Promise<Map<string, NativeLibrary>> throws VpmError {
   const libraries = new Map<string, NativeLibrary>();
+  const environment = fromSourceSetting();
   const own = root == null ? null : localLibrary(root.dir, root.manifest, target);
   if (root != null && own != null) {
     libraries.set(root.manifest.name, own);
   }
+  const refused: NotAllowed[] = [];
   for (const pkg of packages) {
-    const library = await libraryOf(loc, pkg, pkg.source, dirs.get(pkg.name) ?? "", lock, target);
-    if (library != null) {
-      libraries.set(pkg.name, library);
+    const here = fromSource.all || fromSource.names.includes(pkg.name);
+    const setting = here ? "1" : environment;
+    const dir = dirs.get(pkg.name) ?? "";
+    try {
+      const library = await libraryOf(loc, pkg, pkg.source, dir, lock, target, setting);
+      if (library != null) {
+        libraries.set(pkg.name, library);
+      }
+    } catch (e) {
+      if (!(e instanceof NotAllowed)) {
+        throw e;
+      }
+      refused.push(e);
     }
+  }
+  if (refused.length > 0) {
+    throw notAllowed(refused);
   }
   // Two names that differ only in `-` and `_` would share library and symbol names.
   const seen = new Map<string, string>();

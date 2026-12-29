@@ -255,6 +255,7 @@ pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
+pub mod scc;
 pub mod simd;
 pub mod slots;
 pub mod start_up;
@@ -531,6 +532,9 @@ fn from_start<T>(
             Ok(Ok(done)) if good(&done) => return done,
             // A debug compiler's proof that the seed's types were enough: not to be passed over.
             Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            // Nor is a panic that isn't one of lowering's own (`ICE:`): the seed names something of
+            // another program, and the program without it would hide that.
+            Err(panic) if cfg!(debug_assertions) => std::panic::resume_unwind(panic),
             other => {
                 if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
                     let why = match other {

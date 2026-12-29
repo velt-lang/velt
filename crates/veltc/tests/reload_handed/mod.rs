@@ -467,13 +467,10 @@ fn a_program_that_changes_its_surroundings_is_not_judged_by_them() {
         );
         assert_eq!(case.said(mark, UNLIKE), 0);
         assert_eq!(case.said(mark, "error"), 0);
-        // (After another directory no save is built, with nothing handed over either: #7938.)
-        if called == "setEnv" {
-            let next = case.save("part.velt", &part("part2"));
-            case.prints(next, "own1 part2");
-            let printed = case.dev.stdout_since(next);
-            assert!(!printed.iter().any(|l| l == "two"), "it is swapped in");
-        }
+        let next = case.save("part.velt", &part("part2"));
+        case.prints(next, "own1 part2");
+        let printed = case.dev.stdout_since(next);
+        assert!(!printed.iter().any(|l| l == "two"), "it is swapped in");
     }
 }
 

@@ -4,6 +4,9 @@
 
 use super::NATIVE_TARGETS;
 
+mod workspace;
+pub use workspace::WORKSPACE;
+
 /// One field of an object in the manifest.
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
@@ -52,6 +55,20 @@ pub enum Entry {
     Num,
 }
 
+/// The fields a `package.local.velt` can't have: they say what the package is.
+pub const NOT_LOCAL: &[&str] = &["name", "version", "velt", "registry", "registries"];
+
+/// The one field that only a `package.local.velt` has.
+pub const NATIVE_FROM_SOURCE: Field = Field {
+    key: "nativeFromSource",
+    kind: Kind::StrArray { values: &[] },
+    ty: "true | string[]",
+    required: false,
+    doc: "The packages from a repository or an archive whose C and Rust sources may be built here, or \
+          `true` for all: what `VELT_NATIVE_FROM_SOURCE=1` allows for one command. `allowNative` has \
+          to name them all the same.",
+};
+
 /// The manifest object: `export const pkg: Package = { … }`.
 pub const PACKAGE: &[Field] = &[
     Field {
@@ -68,7 +85,8 @@ pub const PACKAGE: &[Field] = &[
         kind: Kind::Str,
         ty: "string",
         required: true,
-        doc: "A semantic version, such as `\"0.1.0\"`.",
+        doc: "A semantic version, such as `\"0.1.0\"`. A member of a workspace may write \
+              `\"workspace\"`: it has the `version` of `velt.workspace.velt` then.",
     },
     Field {
         key: "velt",
@@ -138,6 +156,16 @@ pub const PACKAGE: &[Field] = &[
         required: false,
         doc: "Dependencies by package name: a semver requirement (`\"^1.2\"`) or \
               `{ version?, path? }`.",
+    },
+    Field {
+        key: "devDependencies",
+        kind: Kind::Map(Entry::Dependency),
+        ty: "Record<string, Dependency>",
+        required: false,
+        doc: "Dependencies of the package's own tests, benches and tools, written as in \
+              `dependencies`. Whoever depends on the package doesn't get them, and what the \
+              package exports (its modules under `src/` and its `entry`) can't import them. \
+              `velt add --dev` adds one.",
     },
     Field {
         key: "paths",
@@ -284,53 +312,6 @@ pub const WORKERS: &[Field] = &[
         required: false,
         doc: "Dependencies whose module state is checked as the package's own (code a team owns \
               in a monorepo), by name. Other dependencies keep a copy per worker.",
-    },
-];
-
-/// The workspace object of `velt.workspace.velt`: `export const workspace: Workspace = { … }`
-/// ([`crate::workspace`]).
-pub const WORKSPACE: &[Field] = &[
-    Field {
-        key: "members",
-        kind: Kind::StrArray { values: &[] },
-        ty: "string[]",
-        required: true,
-        doc: "The member packages: `/`-separated globs relative to the workspace root \
-              (`\"packages/*\"`, `\"apps/**\"`), each matching directories that hold a \
-              `package.velt`; a `!` prefix excludes (`\"!packages/old\"`), and `\".\"` is \
-              the root's own package.",
-    },
-    Field {
-        key: "velt",
-        kind: Kind::Str,
-        ty: "string",
-        required: false,
-        doc: "The velt versions that build every member, as a package's `velt` field. Members \
-              of a workspace leave it out.",
-    },
-    Field {
-        key: "registry",
-        kind: Kind::Str,
-        ty: "string",
-        required: false,
-        doc: "The registry of every member, as a package's `registry` field. Members of a \
-              workspace leave it out.",
-    },
-    Field {
-        key: "registries",
-        kind: Kind::Map(Entry::Str),
-        ty: "Record<string, string>",
-        required: false,
-        doc: "The registry of every package under a root, as a package's `registries` field. \
-              Members of a workspace leave it out.",
-    },
-    Field {
-        key: "dependencies",
-        kind: Kind::Map(Entry::Dependency),
-        ty: "Record<string, Dependency>",
-        required: false,
-        doc: "Requirements the members share: a member's `name: \"workspace\"` uses the one \
-              written here.",
     },
 ];
 
@@ -508,15 +489,38 @@ pub const LINT: &[Field] = &[
 ];
 
 /// `build`.
-pub const BUILD: &[Field] = &[Field {
-    key: "cpu",
-    kind: Kind::Str,
-    ty: "string",
+pub const BUILD: &[Field] = &[
+    Field {
+        key: "cpu",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
+              `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
+              `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
+              precedence; a CPU of another architecture does not apply to a build for this one.",
+    },
+    Field {
+        key: "wasm",
+        kind: Kind::Object(WASM),
+        ty: "Wasm",
+        required: false,
+        doc: "How the program is built for WebAssembly: `{ threads: true }`.",
+    },
+];
+
+/// `build.wasm`.
+pub const WASM: &[Field] = &[Field {
+    key: "threads",
+    kind: Kind::Bool,
+    ty: "bool",
     required: false,
-    doc: "The CPU the program is built for, as `velt build --cpu`: `\"baseline\"`, \
-          `\"x86-64-v2\"` (the default on x86-64), `\"x86-64-v3\"`, `\"x86-64-v4\"`, \
-          `\"native\"` or an LLVM CPU name such as `\"znver4\"`. `--cpu` and `VELT_CPU` take \
-          precedence; a CPU of another architecture does not apply to a build for this one.",
+    doc:
+        "Runs the program's tasks on several threads in a browser, as `velt build --threads`. For \
+          `wasm32-unknown-unknown`; other builds do not use it. The page needs the headers \
+          `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: \
+          require-corp`; without them the program runs on one thread. Only the root package's \
+          applies; a browser build without threads names the dependencies that ask for them.",
 }];
 
 /// `native.prebuilt`.
@@ -717,7 +721,7 @@ pub fn object_at(path: &[String]) -> Option<&'static [Field]> {
                 return Some(inner);
             }
             Kind::Map(Entry::Dependency) => {
-                // `dependencies.<name>` is a dependency object.
+                // `dependencies.<name>` (and `devDependencies.<name>`) is a dependency object.
                 let (_, tail) = tail.split_first()?;
                 if !tail.is_empty() {
                     return None;

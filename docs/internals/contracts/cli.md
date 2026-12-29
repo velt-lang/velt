@@ -5,14 +5,14 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
-velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
-velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
+velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [-v]
 velt check --std [--json] [-v]
-velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
+velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [--local <file>|none] [-v] [--timings] [-- <program args>...]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
 velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.json, kept if present
@@ -24,12 +24,13 @@ velt cache std-snapshot --out <dir>                # packaging: a toolchain's li
 velt cache std-unit --out <dir>                    # packaging: a toolchain's lib/std-unit
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
-velt add   <pkg>[@<req>] [--path <dir>]
-velt add   <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
+velt add   [--dev] <pkg>[@<req>] [--path <dir>]   # --dev: to `devDependencies`
+velt add   [--dev] <https-url> [--path <dir>]  # a release archive; velt add pins its sha256
 velt remove <pkg>                      # takes it out of package.velt and installs
-velt install [--locked]
+velt install [--locked] [--local <file>|none]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
+velt publish --workspace | -p <glob>...   # members of a workspace, dependencies first
 velt manifest [--json]
 velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
@@ -190,6 +191,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
+- **Threads in a browser**: `--threads` (`velt build`, `run`), else the root package's
+  `build.wasm.threads`, makes a build for `wasm32-unknown-unknown` one for several threads
+  (`commands::wasm::thread_target`; inside the compiler it is the target
+  `wasm32-unknown-unknown-threads`). `--threads` with any other target, without one, or with
+  `--host` is an error; the setting is not used by those builds. A browser build without threads
+  names, in one note, the dependencies whose package.velt has the setting.
 - **CPU**: `--cpu <name>` (`velt build`, `run`, `test`, `dev --exe`), else
   `$VELT_CPU`, else the root package's `build.cpu`, reaches both backends as
   `CodegenOptions::cpu` (`commands::cpu::resolve_cpu`). Names: `baseline` (alias `x86-64`),
@@ -1176,6 +1183,7 @@ nothing yet. A field that isn't known is passed over; a command that isn't gives
 | `failed` | `id`, `ms`, `diagnostics`, `running` | `diagnostics` is the list of `check --json`, by the same encoder and with the same paths; what has no place (a linker, a manifest) has `location` null. `running`: the version before still runs. |
 | `superseded` | `id`, `swapped` | A later command took its place, or `stop` or the end of the input did. `swapped`: its code is in the running program all the same. |
 | `exited` | `pid`, `code`, `signal`, `ms` | The program ended by itself, `ms` after its start. By a signal: `code` null and `signal` its name (`"SIGSEGV"`), else `signal` null. On Windows always a code, as an unsigned number. Never for a program that `velt dev` ended or replaced. |
+| `local` | `files`, `later`, `message` | Before the end of a build whose `package.local.velt` files change something else than those of the build before: the `files`, and in `message` what they change. When one appears that the session doesn't use (below), it is in `later` instead. |
 | `bad` | `line`, `message` | A line that is no command. |
 
 Under control 1 these stay as they are: events and fields may be added, none is changed or removed. So

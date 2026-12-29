@@ -32,10 +32,9 @@ use velt_common::{Diagnostic, Diagnostics, FileId, Span};
 use velt_syntax::ast::{self, ExprKind, ItemKind, Lit, ObjectProp, PatternKind, TypeExprKind};
 
 use super::{
-    check_cpu, check_dependency, check_dependency_name, check_description, check_entry,
-    check_import_source, check_keyword, check_name, check_registry, check_toolchain, check_version,
-    default_entry, schema, BuildConfig, Dependency, DetailedDependency, JsxConfig, Manifest,
-    Package, MAX_KEYWORDS,
+    check_dependency, check_dependency_name, check_description, check_entry, check_import_source,
+    check_keyword, check_name, check_own_version, check_registry, check_toolchain, default_entry,
+    schema, Dependency, DetailedDependency, JsxConfig, Manifest, Package, MAX_KEYWORDS,
 };
 
 /// File name of the manifest written in Velt.
@@ -67,6 +66,23 @@ impl Manifest {
     /// Read and validate the text of a `package.velt`. Every problem is a diagnostic in `file`.
     pub fn read(file: FileId, src: &str) -> Result<Manifest, Diagnostics> {
         read_with_value(file, src).map(|(manifest, _)| manifest)
+    }
+}
+
+/// `message` where the manifest `src` has its `version`.
+pub(super) fn at_version(file: FileId, src: &str, message: String) -> Diagnostic {
+    let at = super::ide::locate(src, &[], "version").unwrap_or(0..0);
+    Diagnostic::error(message, Span::new(file, at.start, at.end))
+}
+
+/// Why the package in `dir`, whose manifest is `src`, has no version: it leaves that to a workspace that
+/// has none for it.
+pub fn missing_version(file: FileId, src: &str, dir: &std::path::Path) -> Diagnostics {
+    let inherits =
+        Manifest::read(file, src).is_ok_and(|m| m.package.version == super::INHERITED_VERSION);
+    match inherits.then(|| crate::workspace::member_version(dir)) {
+        Some(Err(e)) => vec![at_version(file, src, e)],
+        _ => vec![],
     }
 }
 
@@ -313,8 +329,8 @@ impl Reader<'_> {
         ok.then_some(out)
     }
 
-    /// Decode the data into a [`Manifest`], checking every field where it is written.
-    fn manifest(&mut self, value: &Value) -> Manifest {
+    /// Decode `fields`, some of a manifest's, checking each where it is written.
+    fn fields(&mut self, fields: &[(&ast::Ident, &Value)]) -> Manifest {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             c_prebuilt: None,
@@ -330,6 +346,7 @@ impl Reader<'_> {
             },
             toolchain: None,
             dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
@@ -344,23 +361,20 @@ impl Reader<'_> {
             build: None,
             workers: None,
         };
-        let Some(fields) = self.object(value, "the manifest") else {
-            return manifest;
-        };
-        let (mut name, mut version) = (false, false);
         for (key, v) in fields {
             match key.name.as_str() {
                 "name" => {
-                    name = true;
                     if let Some(s) = self.string(v, "name") {
                         self.check(check_name(s), v.span);
                         manifest.package.name = s.to_string();
                     }
                 }
                 "version" => {
-                    version = true;
                     if let Some(s) = self.string(v, "version") {
-                        self.check(check_version(s).map_err(|e| format!("version {e}")), v.span);
+                        self.check(
+                            check_own_version(s).map_err(|e| format!("version {e}")),
+                            v.span,
+                        );
                         manifest.package.version = s.to_string();
                     }
                 }
@@ -389,15 +403,16 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
-                "private" => match v.kind {
-                    ValueKind::Bool(b) => manifest.private = b,
-                    ref other => self.error(
-                        format!("`private` must be a boolean, not {}", other.describe()),
-                        v.span,
-                    ),
-                },
+                "private" => {
+                    if let Some(b) = self.bool(v, "private") {
+                        manifest.private = b;
+                    }
+                }
                 "registries" => manifest.registries = self.registries(v),
-                "dependencies" => manifest.dependencies = self.dependencies(v),
+                "dependencies" => manifest.dependencies = self.dependencies(v, "dependencies"),
+                "devDependencies" => {
+                    manifest.dev_dependencies = self.dependencies(v, "devDependencies");
+                }
                 "paths" => manifest.paths = self.paths(v),
                 "imports" => manifest.imports = self.imports(v, true),
                 "hostModules" => manifest.host_modules = self.host_modules(v),
@@ -414,8 +429,19 @@ impl Reader<'_> {
                 _ => self.unknown_key(key, schema::PACKAGE),
             }
         }
-        for (present, key) in [(name, "name"), (version, "version")] {
-            if !present {
+        manifest
+    }
+
+    /// Decode the data into a [`Manifest`]: its [`fields`](Self::fields), and what they need of each other.
+    fn manifest(&mut self, value: &Value) -> Manifest {
+        let all = self.object(value, "the manifest").unwrap_or_default();
+        let fields: Vec<(&ast::Ident, &Value)> = all.iter().map(|(k, v)| (k, v)).collect();
+        let manifest = self.fields(&fields);
+        if !matches!(value.kind, ValueKind::Object(_)) {
+            return manifest;
+        }
+        for key in ["name", "version"] {
+            if !fields.iter().any(|(k, _)| k.name == key) {
                 self.error(format!("the manifest is missing `{key}`"), value.span);
             }
         }
@@ -425,6 +451,7 @@ impl Reader<'_> {
                 value.span,
             );
         }
+        self.dev_dependencies(value, &manifest);
         if let Some(w) = &manifest.workers {
             let unknown = w
                 .checked
@@ -481,55 +508,6 @@ impl Reader<'_> {
             words.push(word.clone());
         }
         words
-    }
-
-    fn dependencies(&mut self, value: &Value) -> BTreeMap<String, Dependency> {
-        let mut out = BTreeMap::new();
-        for (key, v) in self.object(value, "`dependencies`").unwrap_or_default() {
-            self.check(check_dependency_name(&key.name), key.span);
-            let dep = match &v.kind {
-                ValueKind::Str(req) => Dependency::Version(req.clone()),
-                ValueKind::Object(fields) => {
-                    let mut detailed = DetailedDependency::default();
-                    for (k, fv) in fields {
-                        if k.name == "strip" {
-                            detailed.strip = self.small_integer(fv, "strip");
-                            continue;
-                        }
-                        let slot = match k.name.as_str() {
-                            "version" => &mut detailed.version,
-                            "path" => &mut detailed.path,
-                            "git" => &mut detailed.git,
-                            "branch" => &mut detailed.branch,
-                            "tag" => &mut detailed.tag,
-                            "rev" => &mut detailed.rev,
-                            "url" => &mut detailed.url,
-                            "sha256" => &mut detailed.sha256,
-                            _ => {
-                                self.unknown_key(k, schema::DEPENDENCY);
-                                continue;
-                            }
-                        };
-                        *slot = self.string(fv, &k.name).map(str::to_string);
-                    }
-                    Dependency::Detailed(detailed)
-                }
-                other => {
-                    self.error(
-                        format!(
-                            "dependency `{}` must be a version requirement or an object, not {}",
-                            key.name,
-                            other.describe()
-                        ),
-                        v.span,
-                    );
-                    continue;
-                }
-            };
-            self.check(check_dependency(&key.name, &dep), v.span);
-            out.insert(key.name.clone(), dep);
-        }
-        out
     }
 
     fn paths(&mut self, value: &Value) -> BTreeMap<String, String> {
@@ -613,21 +591,6 @@ impl Reader<'_> {
         Some(config)
     }
 
-    fn build(&mut self, value: &Value) -> Option<BuildConfig> {
-        let mut config = BuildConfig::default();
-        for (key, v) in self.object(value, "`build`")? {
-            if key.name != "cpu" {
-                self.unknown_key(key, schema::BUILD);
-                continue;
-            }
-            if let Some(s) = self.string(v, "cpu") {
-                self.check(check_cpu(s), v.span);
-                config.cpu = Some(s.to_string());
-            }
-        }
-        Some(config)
-    }
-
     fn object<'v>(&mut self, value: &'v Value, what: &str) -> Option<&'v [(ast::Ident, Value)]> {
         match &value.kind {
             ValueKind::Object(fields) => Some(fields),
@@ -678,6 +641,19 @@ impl Reader<'_> {
             _ => {
                 self.error(
                     format!("`{key}` must be a whole number from 0 to 16"),
+                    value.span,
+                );
+                None
+            }
+        }
+    }
+
+    fn bool(&mut self, value: &Value, key: &str) -> Option<bool> {
+        match value.kind {
+            ValueKind::Bool(b) => Some(b),
+            ref other => {
+                self.error(
+                    format!("`{key}` must be a boolean, not {}", other.describe()),
                     value.span,
                 );
                 None
@@ -781,11 +757,14 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 mod allow_native;
+mod build;
 mod c_platforms;
+mod dependencies;
 mod host;
 mod host_modules;
 mod imports;
 mod lint;
+mod local;
 mod native;
 #[cfg(test)]
 mod tests;
@@ -794,6 +773,7 @@ mod workers;
 mod workspace;
 
 pub use imports::read_std_imports;
+pub use local::local_problems;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;

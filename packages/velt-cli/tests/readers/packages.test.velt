@@ -1,0 +1,259 @@
+// Which directory a dependency is in is found twice: by the package manager, whose record the compiler
+// reads, and by the compiler alone, which builds the first `velt` (crates/vpm/src/local.rs). Each question
+// here goes to both. They must run the same program, or both refuse it.
+
+import { symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { exec } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { testCompiler } from "../../../vpm/tests/support/build_program";
+import { Sandbox } from "../support/sandbox";
+
+const REFUSED = "refused";
+
+/** What `run` in `cwd` prints with the compiler alone, or `REFUSED`. */
+async function compilerAlone(s: Sandbox, cwd: string): Promise<string> {
+  const env = new Map<string, string>(Object.entries(s.env));
+  env.set("VELT_CLI", "");
+  const ran = await exec(testCompiler(), ["run"], { cwd: s.path(cwd), env });
+  return ran.ok ? ran.stdout.trim() : REFUSED;
+}
+
+/** What it prints with the package manager, or `REFUSED`. */
+async function withVelt(s: Sandbox, cwd: string): Promise<string> {
+  const ran = await s.run(cwd, ["run"]);
+  return ran.code == 0 ? ran.out.trim() : REFUSED;
+}
+
+/** The package `name` in `at`, whose `said` is `said`, an expression, after `imports`. */
+function library(
+  s: Sandbox,
+  at: string,
+  name: string,
+  fields: string,
+  said: string,
+  imports: string = "",
+): void {
+  s.write(
+    `${at}/package.velt`,
+    `export const pkg: Package = { name: "${name}", version: "0.1.0", ${fields} };\n`,
+  );
+  s.write(`${at}/src/lib.velt`, `${imports}\nexport const said: string = ${said};\n`);
+}
+
+function workspace(s: Sandbox, at: string, fields: string): void {
+  s.write(`${at}/velt.workspace.velt`, `export const workspace: Workspace = { ${fields} };\n`);
+}
+
+/** The program in `at`, which prints what `ui` says. */
+function app(s: Sandbox, at: string, deps: string): void {
+  s.write(
+    `${at}/package.velt`,
+    `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { ${deps} } };\n`,
+  );
+  s.write(`${at}/src/main.velt`, `import { said } from "ui";\n\nconsole.log(said);\n`);
+}
+
+/** `app`, and beside it the workspace `lib`, whose `ui` says what its neighbour `low` does. */
+async function world(): Promise<Sandbox> {
+  const s = await Sandbox.make();
+  workspace(s, "lib", `members: ["ui", "low"]`);
+  library(
+    s,
+    "lib/ui",
+    "ui",
+    `dependencies: { low: "workspace" }`,
+    `"ui on " + low`,
+    `import { said as low } from "low";`,
+  );
+  library(s, "lib/low", "low", "", `"low"`);
+  app(s, "app", `ui: { path: "../lib/ui" }`);
+  return s;
+}
+
+type Question = {
+  what: string;
+  /** What both answer. */
+  answer: string;
+  change: (s: Sandbox) => void;
+  /** Where the program is; `app` when null. */
+  at: string | null;
+};
+
+const QUESTIONS: Question[] = [
+  { what: "a member of another workspace", answer: "ui on low", change: () => {}, at: null },
+  {
+    what: "from a member of a workspace of its own",
+    answer: "ui on low",
+    change: (s) => {
+      workspace(s, "repo", `members: ["app"]`);
+      app(s, "repo/app", `ui: { path: "../../lib/ui" }`);
+    },
+    at: "repo/app",
+  },
+  {
+    what: "a neighbour the app names too",
+    answer: "ui on low",
+    change: (s) => app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../lib/low" }`),
+    at: null,
+  },
+  {
+    what: "a neighbour that the app has from another directory",
+    answer: REFUSED,
+    change: (s) => {
+      library(s, "low", "low", "", `"another"`);
+      app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../low" }`);
+    },
+    at: null,
+  },
+  {
+    what: "what the workspace requires, by a path from its root",
+    answer: "ui on far",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui"], dependencies: { low: { path: "../far/low" } }`);
+      library(s, "far/low", "low", "", `"far"`);
+    },
+    at: null,
+  },
+  {
+    what: "a package its workspace doesn't list",
+    answer: REFUSED,
+    change: (s) => workspace(s, "lib", `members: ["low"]`),
+    at: null,
+  },
+  {
+    what: "a package its workspace excludes",
+    answer: REFUSED,
+    change: (s) => workspace(s, "lib", `members: ["*", "!ui"]`),
+    at: null,
+  },
+  {
+    what: "a neighbour that isn't there",
+    answer: REFUSED,
+    change: (s) => workspace(s, "lib", `members: ["ui"]`),
+    at: null,
+  },
+  {
+    what: "a workspace that is wrong elsewhere",
+    answer: REFUSED,
+    change: (s) => workspace(s, "lib", `members: ["ui", "low", "gone"]`),
+    at: null,
+  },
+  {
+    what: "a member that needs nothing of a workspace that is wrong",
+    answer: "ui alone",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui", "low", "gone"]`);
+      library(s, "lib/ui", "ui", "", `"ui alone"`);
+    },
+    at: null,
+  },
+  {
+    what: "a member whose version is its workspace's",
+    answer: "ui on low",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui", "low"], version: "0.7.0"`);
+      s.edit("lib/low/package.velt", "0.1.0", "workspace");
+      app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../lib/low" }`);
+    },
+    at: null,
+  },
+  {
+    what: "a member whose workspace has no version for it",
+    answer: REFUSED,
+    change: (s) => s.edit("lib/low/package.velt", "0.1.0", "workspace"),
+    at: null,
+  },
+  {
+    what: "a dependency with dev dependencies that aren't there",
+    answer: "ui on low",
+    change: (s) => library(
+      s,
+      "lib/ui",
+      "ui",
+      `dependencies: { low: "workspace" }, devDependencies: { gone: { path: "../gone" } }`,
+      `"ui on " + low`,
+      `import { said as low } from "low";`,
+    ),
+    at: null,
+  },
+  {
+    what: "a dev dependency of the app that is built on the app",
+    answer: "ui on low",
+    change: (s) => {
+      s.write(
+        "app/package.velt",
+        `export const pkg: Package = { name: "app", version: "0.1.0", dependencies: { ui: { path: "../lib/ui" } }, devDependencies: { kit: { path: "../kit" } } };\n`,
+      );
+      library(s, "kit", "kit", `dependencies: { app: { path: "../app" } }`, `"kit"`);
+    },
+    at: null,
+  },
+  {
+    what: "the nearer of two workspaces",
+    answer: "ui on low",
+    change: (s) => workspace(s, "", `members: ["app"]`),
+    at: null,
+  },
+  {
+    what: "a neighbour with native code nobody allowed",
+    answer: REFUSED,
+    change: (s) => {
+      library(
+        s,
+        "lib/low",
+        "low",
+        `native: { c: { x: { sources: ["native/x.c"], unchecked: true } } }`,
+        `"low"`,
+      );
+      s.write("lib/low/native/x.c", "int x(void) { return 1; }\n");
+    },
+    at: null,
+  },
+];
+
+describe("the package manager and the compiler alone find the same packages", () => {
+  for (const { what, answer, change, at } of QUESTIONS) {
+    it(what, async () => {
+      const s = await world();
+      change(s);
+      const dir = at ?? "app";
+      // The compiler first: it reads no record, and leaves none.
+      expect(`compiler: ${await compilerAlone(s, dir)}`).toBe(`compiler: ${answer}`);
+      expect(`velt: ${await withVelt(s, dir)}`).toBe(`velt: ${answer}`);
+    });
+  }
+
+  it("a link to a member", async () => {
+    // Making a link on Windows takes a right the test may not have.
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await world();
+    s.write("app/node_modules/.keep", "");
+    symlinkSync("../../lib/ui", s.path("app/node_modules/ui"));
+    app(s, "app", `ui: { path: "node_modules/ui" }`);
+    expect(await compilerAlone(s, "app")).toBe("ui on low");
+    expect(await withVelt(s, "app")).toBe("ui on low");
+  });
+});
+
+describe("a build that was up to date", () => {
+  it("sees what another package's workspace says now", async () => {
+    const s = await world();
+    expect(await withVelt(s, "app")).toBe("ui on low");
+    await s.ok("app", ["build", "--locked"]);
+    library(s, "far/low", "low", "", `"far"`);
+    workspace(s, "lib", `members: ["ui"], dependencies: { low: { path: "../far/low" } }`);
+    expect(await s.fails("app", ["build", "--locked"])).toContain("velt.lock.json");
+    expect(await withVelt(s, "app")).toBe("ui on far");
+  });
+
+  it("sees a workspace's file that appears nearer to the package", async () => {
+    const s = await world();
+    expect(await withVelt(s, "app")).toBe("ui on low");
+    library(s, "lib/ui/low", "low", "", `"near"`);
+    workspace(s, "lib/ui", `members: [".", "low"]`);
+    expect(await withVelt(s, "app")).toBe("ui on near");
+  });
+});

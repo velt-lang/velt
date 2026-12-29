@@ -37,6 +37,7 @@ use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Lit, Pat, Program, Stmt,
     StmtKind as S,
 };
+use crate::kept_versions::Versions;
 use crate::visit::VisitMut;
 
 /// The bodies of some functions and of the closures in them, as their check left them, before the
@@ -81,50 +82,6 @@ impl Version {
             bodies,
             said: Some(said.to_vec()),
         }
-    }
-}
-
-pub(crate) struct Versions {
-    /// The one the finished program at hand is of; `None` when that isn't known.
-    pub last: Option<Version>,
-    /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
-    pub next: Option<Version>,
-    /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
-    pub more_than_literals: Option<String>,
-    /// Why the last reload's passes that keep answers went over the whole program
-    /// ([`crate::kept_rules`]); `None`: they didn't.
-    pub over_all: Option<String>,
-}
-
-impl Default for Versions {
-    fn default() -> Self {
-        Versions {
-            last: Some(Version::default()),
-            next: None,
-            more_than_literals: None,
-            over_all: None,
-        }
-    }
-}
-
-impl crate::KeptCheck {
-    /// The version the last reload gave is the one the finished program at hand is of: what the
-    /// next save is compared with ([`Reloaded::Literals`]).
-    pub fn taken(&self) {
-        let mut versions = self.versions.borrow_mut();
-        versions.last = versions.next.take();
-    }
-
-    /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
-    /// the edited functions and those they change.
-    pub fn over_the_whole_program(&self) -> Option<String> {
-        self.versions.borrow().over_all.clone()
-    }
-
-    /// What of the last reload's edit was more than literals, when it was asked for one of literals
-    /// alone and made the program instead.
-    pub fn more_than_literals(&self) -> Option<String> {
-        self.versions.borrow().more_than_literals.clone()
     }
 }
 
@@ -428,6 +385,14 @@ pub enum Reloaded {
 }
 
 impl LiteralEdit {
+    /// In the numbers of the finished program, `defs` by the check's.
+    pub(crate) fn number(&mut self, defs: &[DefId]) {
+        let of = |d: DefId| defs.get(d.0 as usize).copied().unwrap_or(d);
+        self.fns.iter_mut().for_each(|d| *d = of(*d));
+        self.fns.sort_unstable();
+        self.at = (self.at.drain()).map(|(d, s)| (of(d), s)).collect();
+    }
+
     /// The name `name` of a local of a function that was at `was`, which has the place it is made for
     /// in it ([`hidden_place`]), as the new body has it. `None`: the edit moved that place, and it
     /// is not known where.
@@ -493,17 +458,18 @@ impl LiteralEdit {
         }
         // A function made for all uses of one kind (`any as () => string`) has the place of its first
         // one, which may be in an edited body.
-        for (i, def) in p.defs.iter_mut().enumerate() {
+        for (d, def) in p.defs.present_mut() {
             let Def::Fn(f) = def else { continue };
-            let edited = |i: usize| self.fns.binary_search(&DefId(i as u32)).is_ok();
-            if self.spans.contains_key(&f.span) && !edited(i) {
+            let edited = self.fns.binary_search(&d).is_ok();
+            if self.spans.contains_key(&f.span) && !edited {
                 put.span(&mut f.span);
                 f.body.locals.iter_mut().for_each(|l| put.span(&mut l.span));
                 crate::visit::block(&mut f.body.block, &mut put);
             }
         }
         for (d, f) in done {
-            match (&mut p.defs[d.0 as usize], f) {
+            let at = p.defs.get_mut(d.0 as usize);
+            match (at.expect("ICE: an edited body of an absent one"), f) {
                 (Def::Global(g), Body::Init(e)) => g.init = e,
                 (at, Body::Fn(f)) => *at = Def::Fn(f),
                 _ => {}

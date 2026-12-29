@@ -159,9 +159,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             }
             out
         }
-        Callee::Intrinsic(Intrinsic::AnyTo) => {
-            first(How::To(cx.ty.opt_payload(e.ty).unwrap_or(e.ty)))
-        }
+        Callee::Intrinsic(Intrinsic::AnyTo) => first(How::To(cx.present(e.ty))),
         _ if member(cx, e).is_some() => look(e, How::Taken).into_iter().collect(),
         _ => vec![],
     }

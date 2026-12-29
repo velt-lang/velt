@@ -1,0 +1,48 @@
+// vpm: whether a package is still what was published in its version.
+
+import { ArchiveEntry, C_SOURCES_DIR, IndexEntry, Manifest, SRC_DIR } from "registry-core";
+import { checksumOf, listFiles, readFiles } from "../cache/contents";
+import { fetchPackage } from "../cache/fetch";
+import { manifestAt } from "../manifest/manifest_at";
+import { VpmError } from "../vpm_error";
+import { Locations } from "./locations";
+import { ownFiles, parsedVersion } from "./publish";
+import { publishedManifest } from "./published_manifest";
+
+/** What `manifest` says of how the package is built, without what its workspace writes in. */
+function buildSettings(manifest: Manifest): string throws VpmError {
+  manifest.toolchain = null;
+  manifest.registry = null;
+  manifest.registries = new Map();
+  manifest.description = null;
+  manifest.keywords = [];
+  return manifest.toJson();
+}
+
+/** The checksum of the sources among `files`: what is below `src/` and `native/`. */
+function sourcesOf(files: ArchiveEntry[]): string {
+  const isSource = (file: ArchiveEntry): bool =>
+    file.path.startsWith(`${SRC_DIR}/`) || file.path.startsWith(`${C_SOURCES_DIR}/`);
+  return checksumOf(files.filter(isSource));
+}
+
+/**
+ * Whether the package at `root` is built from what `entry`, its version in `loc`'s registry, was
+ * published with: the same sources and the same settings. A license, a description, or a neighbour in
+ * its workspace that has a newer version since, is no change.
+ */
+export async function isAsPublished(
+  root: string,
+  loc: Locations,
+  entry: IndexEntry,
+): Promise<bool> throws VpmError {
+  const own = publishedManifest(root, entry.dependencies);
+  const files = ownFiles(root, own);
+  if (checksumOf(files) == entry.checksum) {
+    return true;
+  }
+  const { name } = own.manifest;
+  const dir = await fetchPackage(loc, name, parsedVersion(own.manifest), entry.checksum);
+  return sourcesOf(files) == sourcesOf(readFiles(dir, listFiles(dir))) &&
+    buildSettings(own.manifest) == buildSettings(manifestAt(dir));
+}

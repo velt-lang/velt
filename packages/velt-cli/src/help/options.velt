@@ -23,6 +23,13 @@ export const STATIC: HelpRow = [
     "packages' shared libraries",
 ];
 
+export const THREADS: HelpRow = [
+  "--threads",
+  "with --target wasm32-unknown-unknown: run tasks on several threads in the browser " +
+    "(else build.wasm.threads in package.velt); the page needs the headers " +
+    "Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp",
+];
+
 export const CPU: HelpRow = [
   "--cpu <name>",
   "baseline | x86-64-v2 (the x86_64 default) | x86-64-v3 | x86-64-v4 | native | a CPU " +
@@ -35,6 +42,12 @@ export const BACKEND: HelpRow = [
 ];
 
 export const LOCKED: HelpRow = ["--locked", "fail if velt.lock.json would change"];
+
+export const LOCAL: HelpRow = [
+  "--local <file>",
+  "use this package.local.velt alone; none: no such file (default: the ones beside " +
+    "package.velt and in the folders above)",
+];
 
 export const NO_GENERATORS: HelpRow = [
   "--no-generators",

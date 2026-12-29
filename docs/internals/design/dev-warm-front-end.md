@@ -305,6 +305,32 @@ before them.
 
   The clones share the definition tables (`DefTable::share`): each has an entry of its own from its
   first write on, and a write of the shared part stops the compiler.
+  A pass that only reads a function is lent
+  it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
+
+- *C5, checks asked of what reaches an edit* (`crates/velt_sema/src/kept_checks.rs`). The clone of
+  C4 goes on through the passes to the last check, and what three checks found is kept. In a reload,
+  *other* are the functions that aren't, in body or record, as in the kept check where the first of
+  the three begins; only those one of the two checks wrote are compared. *Reach* is the functions
+  other and all that reach one, however far (`ownership/reach.rs`): by a call, a value, a constant
+  that holds it, a closure its type names, a slot, a generated body. A function that isn't in reach
+  has everything below it as in the kept check, so what is found of it from its body and from those it
+  names is what was found.
+  - `check_exclusive` (`ownership/exclusive/again.rs`) is asked again of reach. What it knows of each
+    function (what a call of it may replace, which parameters reach a function value) is the kept
+    check's where the functions other say what they said, and found anew over the program otherwise.
+    It also looks sideways, where a call may run any function value or hook of the program: what such
+    code may write is found anew and compared, and the functions whose check asked such a question
+    are noted, and asked again every time.
+  - `check_locked` and `module_state::check_locked_access` look downwards, at what runs below the
+    callback of a lock. They are left out where none of that is other and the program as a whole says
+    of locks what it said (`says_of_locks`: where locks are taken, which functions are given to
+    others, what is converted to an `any` or from it). What runs under a lock now and didn't before is
+    named by a function below a lock, which would be other, or given to one that takes a function
+    there.
+  - The whole program is asked where a class, a variable, a type or an implementation is other, where
+    reach holds a function that runs without being named (a hook, a generator), and where anything is
+    reported.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
@@ -369,16 +395,39 @@ what it adds to the lists the passes walk stands where it stood (`body/recheck_p
 `unedited_bodies_of_a_program_come_to_the_same_types` (`warm_tests/same_types.rs`) checks this for any
 program, one function at a time, and a refusal names the first type that differs.
 
+An edit that adds a function literal, or takes one away, moves the number of everything made after it, in every
+version since. So the finished program of a reload is given the numbers of the version before
+(`KeptCheck::align`, `crates/velt_sema/src/kept_numbers.rs`), in one step between the check and the lowering:
+
+- A definition is paired by its kind and name; several of one name by what other code sees of them, in their
+  order. A type is paired by what it is made of, in the numbers of the version before.
+- What is new comes after the end. A function that is gone leaves its place empty (`Def::Absent`); a type, and
+  what a type is made of, stays in its place, where nothing names it, so one that comes back has its number.
+  With more than 1,000 such places the numbers start anew and the program is lowered whole.
+- The numbers are given by the lists of fields that std's unit is saved by (`hir/numbers.rs`), so a field that
+  holds one can't be forgotten. Where no number moved there is no step.
+- What was paired is then compared, number by number: the parts of types, the implementations, and the code of
+  the functions that the passes made and no edit is in. A difference lowers the program whole.
+
+Two numberings live beside each other. The check's own is that of the kept check and what each reload adds to it:
+the kept check, its answers for the modes, the constants it keeps and the bodies an edit of literals is compared
+with go by it, and every reload starts from it. The program's is that of the first version lowered whole: the kept
+lowering, its answers and the running program go by it. Only an edit of literals, which is put into the finished
+program, is told the program's (`KeptNumbers`). Interfaces are compared by name and structure, and go by neither.
+
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering
 learns a new fact (`boxing::Facts` only grow, so equal facts mean no other function lowers
-differently); the counted types change; a task becomes pinned; lowering reports a diagnostic; or
+differently; a closure more is none where values of its function type could already run code when they are given
+up and refer to counted objects, or it brings neither); the counted types change (which closures the trace glue
+looks into may: that glue is lowered again); a task becomes pinned; lowering reports a diagnostic; or
 an answer lowering keeps between functions changes. Each such answer has a rule
 (`crates/velt_vir/src/lower/kept_answers.rs`):
 
 | Rule | Answers |
 |---|---|
-| taken out, answered anew from the new program, and compared (those about the whole program are kept when only literals changed) | about an edited function: whether it runs user code or is a known CPU check, an async function's state, a closure's environment, by-pointer params; about the whole program: what each function and direct callee stores, the fields, slots and globals code assigns, the params that may reach a function value |
+| taken out, answered anew from the new program, and compared (those about the whole program are kept when only literals changed) | about an edited function: whether it runs user code or is a known CPU check, an async function's state, a closure's environment, by-pointer params; about the whole program: the slots and globals code assigns, the params that may reach a function value |
+| compared, and the functions that asked lowered again | what each function and direct callee stores, whether code assigns or writes a field, the closures trace glue looks into |
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
 

@@ -33,11 +33,13 @@ impl<'h> Cx<'h> {
             standing: Default::default(),
             counted_missed: Default::default(),
             answered_shapes: Default::default(),
+            name_numbers: Default::default(),
             instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
             fn_views: None,
+            walked: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
             lazy_tuples: std::cell::OnceCell::new(),
@@ -120,6 +122,8 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            fields_named: None,
+            writes_were: None,
             captured_types: None,
             key_orders: None,
             fn_writes: None,
@@ -256,13 +260,13 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// [`Self::finish`], keeping the context (kept.rs): the program is a copy.
-    pub(super) fn finish_copy(&mut self) -> vir::Program {
+    /// [`Self::finish`], keeping the context. A reload gives the program the bodies.
+    pub(super) fn finish_kept(&mut self, hand_over: bool) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
         self.check_forms();
-        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
+        let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -385,34 +389,7 @@ impl<'h> Cx<'h> {
     fn in_mode(&mut self, work: Work, mode: super::LkMode) -> Work {
         use super::LkMode as M;
         // Without a lock set every function counts the same way: one version.
-        let fixed = matches!(
-            work,
-            Work::Checked(_)
-                | Work::Read(_)
-                | Work::ReadOwn(_)
-                | Work::ByMode(_)
-                | Work::Deferred(_)
-                | Work::Main
-                | Work::ModuleInit(..)
-                | Work::ModuleSlot(_)
-                | Work::Constant(_)
-                | Work::ModuleDrop
-                | Work::ModuleCopy
-                | Work::StaticsDrop
-                | Work::CExport(_)
-                | Work::CThunk(..)
-                | Work::CTrampoline(..)
-                | Work::CDrain(..)
-                | Work::AddressThunk(..)
-                | Work::ArrayGrow
-                | Work::ArrayTooLong
-                | Work::RcOverflow
-                | Work::ArrayAppend(_)
-                | Work::ArrayOwnerDrop
-                | Work::KeyOrderMove
-                | Work::Oob(_)
-                | Work::UndefinedIndex(..)
-        ) || self.has_one_version(&work);
+        let fixed = work.has_one_mode() || self.has_one_version(&work);
         let work = self.generated_instance(work);
         match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,
