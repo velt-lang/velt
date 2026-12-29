@@ -18,6 +18,8 @@
 //! Interrupted (Ctrl-C, SIGTERM, SIGHUP; console events on Windows), the supervisor stops the
 //! program the way a reload does, waits for it and exits with 128 + the signal (130 on Windows). In JIT mode
 //! that is at once, also while a version is built; in `--exe` mode once the build under way is done.
+//! A generator or a C compiler that a host runs is not waited for: where the signal reaches the
+//! supervisor alone (`kill`), it goes on to its own end. (On Windows the job object ends it.)
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
