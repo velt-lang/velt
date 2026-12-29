@@ -6,21 +6,23 @@
 //! nothing never runs them. Which one a program links is known when it is lowered, after the
 //! check has called the object's functions, so the object found has both.
 //!
-//! The file: [`MAGIC`], the length of the first object (8 bytes, little endian), the object
-//! without pads, the one with them. Its key, its manifest and its hash are those of any object.
+//! The file holds [`MAGIC`], both lengths (8 bytes each, little endian), the object without
+//! pads and the one with them. Its key, manifest and hash are those of any object.
 
 use std::path::PathBuf;
 
 use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator, Ty};
 
 /// What a file with two objects starts with: no object format's first bytes.
-const MAGIC: &[u8; 8] = b"veltpair";
+const MAGIC: &[u8; 8] = b"veltpai2";
+const HEADER: usize = MAGIC.len() + 16;
 
 /// The two objects as one file.
 pub(super) fn join(plain: &[u8], catching: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + plain.len() + catching.len());
+    let mut out = Vec::with_capacity(HEADER + plain.len() + catching.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(plain.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(catching.len() as u64).to_le_bytes());
     out.extend_from_slice(plain);
     out.extend_from_slice(catching);
     out
@@ -35,18 +37,26 @@ fn select(file: &mut std::fs::File, catching: bool) -> std::io::Result<Option<u6
     match file.read_exact(&mut word) {
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
+        // An older compiler's pair has no second length. Never link it as a single object.
+        Ok(()) if &word == b"veltpair" => return Err(ErrorKind::InvalidData.into()),
         Ok(()) if &word != MAGIC => return Ok(None),
         Ok(()) => {}
     }
-    file.read_exact(&mut word)?;
-    let plain = u64::from_le_bytes(word);
-    let end = file.metadata()?.len();
-    let pads = end
-        .checked_sub(16)
-        .and_then(|n| n.checked_sub(plain))
-        .ok_or(ErrorKind::UnexpectedEof)?;
+    let mut lengths = [0; 16];
+    file.read_exact(&mut lengths)?;
+    let plain = u64::from_le_bytes(lengths[..8].try_into().unwrap());
+    let pads = u64::from_le_bytes(lengths[8..].try_into().unwrap());
+    let second = (HEADER as u64)
+        .checked_add(plain)
+        .ok_or(ErrorKind::InvalidData)?;
+    let end = second.checked_add(pads).ok_or(ErrorKind::InvalidData)?;
+    match file.metadata()?.len().cmp(&end) {
+        std::cmp::Ordering::Less => return Err(ErrorKind::UnexpectedEof.into()),
+        std::cmp::Ordering::Greater => return Err(ErrorKind::InvalidData.into()),
+        std::cmp::Ordering::Equal => {}
+    }
     if catching {
-        file.seek(SeekFrom::Start(end - pads))?;
+        file.seek(SeekFrom::Start(second))?;
         Ok(Some(pads))
     } else {
         Ok(Some(plain))
@@ -207,17 +217,26 @@ mod tests {
             std::fs::File::open(&path).unwrap()
         };
         let pair = join(b"\x7fELF plain", b"\x7fELF with pads");
-        for (catches, start, len) in [(false, 16, 10), (true, 26, 14)] {
+        for (catches, start, len) in [(false, 24, 10), (true, 34, 14)] {
             let mut file = open(&pair);
             assert_eq!(select(&mut file, catches).unwrap(), Some(len));
             assert_eq!(file.stream_position().unwrap(), start);
         }
         assert_eq!(select(&mut open(b"\x7fELF alone"), true).unwrap(), None);
-        for len in 8..26 {
-            assert!(select(&mut open(&pair[..len]), false).is_err());
+        assert!(select(&mut open(b"veltpair"), false).is_err());
+        for len in MAGIC.len()..pair.len() {
+            for catches in [false, true] {
+                let error = select(&mut open(&pair[..len]), catches).unwrap_err();
+                assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{len}");
+            }
+        }
+        for start in [8, 16] {
+            let mut bad = pair.clone();
+            bad[start..start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            assert!(select(&mut open(&bad), true).is_err());
         }
         let mut bad = pair;
-        bad[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        bad.push(0);
         assert!(select(&mut open(&bad), true).is_err());
     }
 }
