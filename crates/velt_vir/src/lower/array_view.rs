@@ -131,6 +131,11 @@ impl Cx<'_> {
             return;
         }
         self.facts.array_view_targets.insert(t);
+        // An edit may add the first write to a view, which goes to the `any`'s array: the program needn't
+        // start again for it.
+        if self.jit {
+            self.note_any_write(None);
+        }
         // Its elements' record members convert in std (union_record_view.rs).
         self.note_inner_records(e);
         // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):

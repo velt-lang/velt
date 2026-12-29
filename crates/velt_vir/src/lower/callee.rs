@@ -329,12 +329,17 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        if transfer || !self.temps_go_early(args, ty) {
-            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer));
-        }
-        self.start_given();
-        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false));
-        self.end_given(&[(v.clone(), ty)], &[], false);
+        let outer = std::mem::replace(&mut self.called, std::ptr::from_ref(f) as usize);
+        let v = match transfer || !self.temps_go_early(args, ty) {
+            true => self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer)),
+            false => {
+                self.start_given();
+                let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false));
+                self.end_given(&[(v.clone(), ty)], &[], false);
+                v
+            }
+        };
+        self.called = outer;
         v
     }
 

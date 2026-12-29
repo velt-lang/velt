@@ -228,7 +228,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Global(d) => self.global(*d),
             K::FnRef(d, targs) => self.fn_ref(*d, targs, e.ty),
-            K::Field { base, index, mode } => self.field_expr(base, *index, *mode),
+            K::Field { base, index, mode } => {
+                self.note_bared_fn(e, base, *index);
+                self.field_expr(base, *index, *mode)
+            }
             K::Index { base, index, .. } => self.index_expr(base, index),
             K::AdtLit {
                 fields,
@@ -237,10 +240,12 @@ impl FnLower<'_, '_> {
                 ..
             } => {
                 let lit = (&fields[..], (e.span, spread.as_deref()));
-                self.converted_lit(e.ty, lit, *c == hir::Conversion::ProxyOnly)
+                let proxy = *c == hir::Conversion::ProxyOnly;
+                self.keeping_members(e.ty, |lw| lw.converted_lit(e.ty, lit, proxy))
             }
             K::AdtLit { fields, spread, .. } => {
-                self.adt_lit(e.ty, fields, (e.span, spread.as_deref()))
+                let at = (e.span, spread.as_deref());
+                self.keeping_members(e.ty, |lw| lw.adt_lit(e.ty, fields, at))
             }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),

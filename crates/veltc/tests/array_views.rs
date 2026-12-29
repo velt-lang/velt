@@ -239,17 +239,13 @@ fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
             );
         }
     }
-    // The write-back, through the glue every access of the type shares, which calls std's.
-    let flush = |l: &&&str| l.contains("call fn#") && l.contains("_Gviewflush_");
-    let called = exec[call..].iter().find(flush).unwrap_or_else(|| {
-        let text = exec.join("\n");
-        panic!("no write-back of a view after the call:\n{text}")
-    });
-    let glue = called.split_once("_Gviewflush_").unwrap().1;
-    let glue = format!("_Gviewflush_{}(", glue.split('(').next().unwrap());
-    let body = (vir.split("\nfn#")).find(|f| f.lines().next().is_some_and(|l| l.contains(&glue)));
-    let body = body.unwrap_or_else(|| panic!("no `{glue}` in the VIR"));
-    assert_eq!(calls(body, "arrayViewFlush_T"), 1, "{body}");
+    // The write-back, by std's function, written in place: its error goes to who called `fill`.
+    let flush = |l: &&&str| l.contains("call fn#") && l.contains("arrayViewFlush_T");
+    assert!(
+        exec[call..].iter().any(|l| flush(&l)),
+        "no write-back of a view after the call:\n{}",
+        exec.join("\n")
+    );
 }
 
 #[test]

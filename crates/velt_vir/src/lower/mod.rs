@@ -767,8 +767,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
-    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
-    loop_conds: u32,
+    loop_conds: u32, // How many the code is in (async_fn/suspend.rs `awaits_anew`).
+    called: usize,   // The address of the HIR expression that is being called (any_fn_props.rs).
     /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
     user_body: bool, // Of a function of a user module, not of the standard library's.

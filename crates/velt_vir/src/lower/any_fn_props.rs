@@ -19,7 +19,7 @@
 //! getter, and a write the attributes refuse returns `ST_FN_READ_ONLY` or a status after it
 //! (any_set.rs), for which the write site throws Node's `TypeError`.
 
-use velt_sema::hir::{Nothing, TyId, TyKind};
+use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
 use super::any_has_builtin::{FN_OWN_UNKNOWN, FN_PROTO_NAMES};
@@ -30,6 +30,11 @@ use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+/// The hidden field of a function with members that holds the function (velt_sema `callables.rs`).
+const CALL_FIELD: &str = "#call";
+/// As `FnLower::called`: every function read now keeps its members.
+const KEEPS_MEMBERS: usize = usize::MAX;
 
 impl FnLower<'_, '_> {
     /// Is `ty` a function type whose values may carry properties (a program with writes
@@ -204,6 +209,64 @@ impl FnLower<'_, '_> {
         self.has_names(key, &OBJECT_PROTO, ST_UNSUPPORTED);
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
+    }
+
+    /// `literal`, that of an object of the type `t`. A function with members made of another one takes its
+    /// function, and the members beside it.
+    pub(super) fn keeping_members<R>(
+        &mut self,
+        t: TyId,
+        literal: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let t = self.sub(t);
+        let called = match self.cx.kind(t) {
+            TyKind::Adt(d, _)
+                if (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == CALL_FIELD) =>
+            {
+                KEEPS_MEMBERS
+            }
+            _ => self.called,
+        };
+        let outer = std::mem::replace(&mut self.called, called);
+        let r = literal(self);
+        self.called = outer;
+        r
+    }
+
+    /// `e` reads field `index` of `base`. Where that is the function of a function with members, and `e` is
+    /// not what a call calls, it is a plain function from then on, without the members.
+    pub(super) fn note_bared_fn(&mut self, e: &hir::Expr, base: &hir::Expr, index: u32) {
+        if [std::ptr::from_ref(e) as usize, KEEPS_MEMBERS].contains(&self.called) {
+            return;
+        }
+        let t = self.sub(base.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        if self.cx.adt_def(d).fields[index as usize].name == CALL_FIELD {
+            self.cx.facts.bared_fns.insert(t);
+        }
+    }
+
+    /// In the `AnyGet` slot body of a function type, in a program where no function has properties: the
+    /// members of the functions the program made plain ones of. A function that lacks one can't be told
+    /// from one that lost it, so such a key is not supported. Continues in the block for another key.
+    pub(super) fn bared_members(&mut self, key: vir::Local) {
+        let bared = super::record::answer("bared_fns", (), |o| {
+            self.cx.boxing.bared_fns.all(o).copied().collect::<Vec<_>>()
+        });
+        let mut names: Vec<String> = vec![];
+        for t in bared {
+            if let TyKind::Adt(d, _) = self.cx.kind(t) {
+                let fields = &self.cx.adt_def(d).fields;
+                names.extend(fields.iter().map(|f| f.name.clone()));
+            }
+        }
+        names.retain(|n| !n.starts_with('#'));
+        names.sort();
+        names.dedup();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        self.has_names(key, &names, ST_UNSUPPORTED);
     }
 
     /// The start of the `AnyCall` slot body of a function type: a property holding a function

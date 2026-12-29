@@ -142,6 +142,9 @@ impl FnLower<'_, '_> {
         args: &[vir::Local],
         of: (TyId, Glue),
     ) {
+        // The error leaves the function that asks: a view's values are looked at when they are read, as
+        // in `Glue::AnyUnboxTryLazy`, or a getter would run once more.
+        self.cast_fail.written = true;
         self.giving_error_back(args[2], |lw| lw.glue_from_any_body(args[0], args[1], of));
     }
 

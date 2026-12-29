@@ -173,6 +173,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             held_targets: vec![],
             for_heads: vec![],
             loop_conds: 0,
+            called: 0,
             pinned_base: None,
             user_body: false,
             own_arrays: false,

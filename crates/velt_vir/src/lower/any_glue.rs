@@ -258,6 +258,7 @@ impl FnLower<'_, '_> {
             return self.fn_prop_get(data, key, &outp, ty);
         }
         if matches!(self.cx.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            self.bared_members(key);
             return self.fn_get_own_only(data, key, &outp, ty);
         }
         if let Some((d, _)) = self.plain_adt(ty) {
