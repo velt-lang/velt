@@ -59,6 +59,16 @@ export function clearThrownAt(): void {
   setSlot(0);
 }
 
+/**
+ * Throw the error of a failed assertion. The caller supplies the message and
+ * records the place of the assertion when it takes the error from std.
+ */
+@cold
+@noInline
+export function assertionFailed(msg: string): never {
+  throw new TypeError(msg);
+}
+
 /** The mark of the thread reporting an uncaught error (`uncaughtReport`); 0: none yet. */
 const REPORTER = new Atomic<u64>(0);
 /** The last mark handed to a thread. */

@@ -77,6 +77,9 @@ pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
     let Some(class) = cx.prelude_adt("TypeError") else {
         return;
     };
+    if cx.ty.table.one_error.is_some() {
+        super::constructs::mark_hook(cx, velt_common::std_hooks::hook_index::assertion_failed);
+    }
     let t = cx.ty.intern(TyKind::Adt(class, vec![]));
     w.types.push(t);
     w.formats.push(t);

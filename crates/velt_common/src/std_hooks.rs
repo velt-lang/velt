@@ -331,6 +331,8 @@ with_proxied_hooks! {
     // error (#2196); process.velt imports the module, so every program loads it.
     /// `(loc)`: at a `throw`, its location (a static string's address, or null) is the thread's.
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
+    /// Throw the error of a failed assertion in a program without the hook for `any`.
+    assertion_failed => lang_hooks_uncaught, "assertionFailed", sig((move string) -> never throws TypeError), lowered;
     /// `(loc)`: after a call that threw (out of std), its location, where the thread has none.
     fill_thrown_at => lang_hooks_uncaught, "fillThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
     /// The thread's location (null: none), which an `Uncaught …` report appends.
