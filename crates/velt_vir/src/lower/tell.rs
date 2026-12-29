@@ -29,6 +29,13 @@ impl<T: Eq + Hash> Notes<T> {
     }
 }
 
+impl<T: Eq + Hash> Notes<T> {
+    /// Forgets the facts that `keep` doesn't hold of: a reload's program no longer has what they name.
+    pub(super) fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+        self.0.retain(keep);
+    }
+}
+
 impl<T: Eq + Hash + Say> Notes<T> {
     pub(super) fn insert(&mut self, t: T) -> bool {
         told_field(self, || t.say());

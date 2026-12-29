@@ -701,7 +701,7 @@ impl KeptCheck {
         program: &mut crate::hir::Program,
     ) -> Result<crate::Aligned, String> {
         let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align(before, program, &versions.numbers)?;
+        let (numbers, done) = crate::kept_numbers::align(before, program)?;
         versions.next_numbers = numbers;
         Ok(done)
     }

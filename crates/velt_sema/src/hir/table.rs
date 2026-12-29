@@ -136,10 +136,13 @@ impl TyTable {
         id
     }
 
-    /// Gives each type the number `to` says, of `len`: the others are empty places.
-    pub(super) fn number(&mut self, to: &super::NewNumbers, len: usize) {
-        let mut kinds = vec![TyKind::Unit; len];
-        let mut mentions = vec![Mentions::default(); len];
+    /// Gives each type the number `to` says, of the `len` there are then. One that nothing gets keeps what `before`
+    /// has there.
+    pub(super) fn number(&mut self, to: &super::NewNumbers, len: usize, before: &TyTable) {
+        let mut kinds = before.kinds.clone();
+        let mut mentions = before.mentions.clone();
+        kinds.resize(len, TyKind::Unit);
+        mentions.resize(len, Mentions::default());
         let was = std::mem::take(&mut self.kinds).into_iter().zip(&self.mentions);
         for ((mut kind, m), at) in was.zip(&to.types) {
             kind.number(to);
@@ -148,13 +151,11 @@ impl TyTable {
         }
         (self.kinds, self.mentions) = (kinds, mentions);
         self.map.number(to);
+        for (kind, t) in &before.map {
+            self.map.entry(kind.clone()).or_insert(*t);
+        }
         self.one_error.number(to);
         self.iterators.number(to);
-    }
-
-    /// Is number `i` no type's: the version before had one, and this one hasn't?
-    pub fn is_empty_place(&self, i: usize) -> bool {
-        matches!(self.kinds[i], TyKind::Unit) && self.map.get(&TyKind::Unit).is_none_or(|t| t.0 as usize != i)
     }
 
     /// What a type of kind `kind` mentions, by what its parts do.

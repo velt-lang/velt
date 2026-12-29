@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
-use velt_sema::hir::{self, DefId};
+use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::{Change, Summary};
 
 use super::whole::Whole;
@@ -308,9 +308,8 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all
 }
 
-/// The first type whose number stands for another type in `new` than in `old`, or that only `new` has, if there is
-/// one. (One that is gone is in `new` an empty place, which nothing there names, and what was lowered of it stays
-/// right for a version that has it again: `velt_sema::KeptCheck::align`.)
+/// The first type whose number stands for another type in `new` than in `old`, or that only one of
+/// them has, if there is one.
 pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     let (a, b) = (&old.types, &new.types);
     let kind = |p: &hir::Program, i: usize| {
@@ -332,8 +331,8 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     };
     let differs = |&i: &usize| {
         i >= a.len() || i >= b.len() || {
-            let t = hir::TyId(i as u32);
-            a.kind(t) != b.kind(t) && !a.is_empty_place(i) && !b.is_empty_place(i)
+            let i = hir::TyId(i as u32);
+            a.kind(i) != b.kind(i)
         }
     };
     let i = (0..a.len().max(b.len())).find(differs)?;
@@ -439,6 +438,8 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        // What was lowered of one that is gone stays: a program made before may still run it.
+        let gone = |d: DefId| matches!(hir.def(d), hir::Def::Absent);
         let edited_constant = |d: DefId| match hir.def(d) {
             hir::Def::Global(g) => files.contains(&g.span.file),
             _ => false,
@@ -461,8 +462,9 @@ impl Cx<'_> {
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
-                self.built_of(w)
-                    .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
+                self.built_of(w).is_some_and(|d| {
+                    !gone(d) && (edited(d) || edited_constant(d) || holds.contains(&id.0))
+                })
                     // Without a function for each initializer, it is all of them.
                     || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
@@ -487,6 +489,7 @@ impl Cx<'_> {
         let (sched, statics) = (self.module_sched(), self.statics_used());
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
+        self.forget_gone();
         let facts = self.facts.clone();
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
@@ -522,13 +525,17 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
-        if self.facts != facts {
+        if !self.told_as_before(facts) {
             return Err("the edit tells lowering something new of the program".into());
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        let next = self.close_boxing();
-        if next != counted {
+        let mut next = self.close_boxing();
+        if next.looks_into_others(&counted) {
+            self.trace_again(&next)?;
+            next = self.close_boxing();
+        }
+        if next != self.boxing {
             return Err(format!(
                 "the edit counts other types: {}",
                 counted.changes(&next)
@@ -586,7 +593,8 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
-            if !self.built_of(work).is_some_and(plain) {
+            let glue = matches!(work, Work::Glue(..) | Work::EnvTrace(..));
+            if !glue && !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
             }
             again.push((id, work.clone()));
@@ -601,6 +609,30 @@ impl Cx<'_> {
         }
         self.drain_splice();
         self.build_iface_glues();
+        Ok(())
+    }
+
+    /// The trace glue of a function value looks into the closures that `next` has of its type, one more or fewer
+    /// (glue/trace_env.rs): lowered again, with the collector's table, which names them too.
+    fn trace_again(&mut self, next: &super::boxing::Boxing) -> Result<(), String> {
+        let others = self.boxing.look_into(next);
+        self.refs.closures.clear();
+        let asked: Vec<TyId> = (self.readers.keys())
+            .filter_map(|about| match about {
+                About::Traced(t) => Some(*t),
+                _ => None,
+            })
+            .collect();
+        let mut again = FxHashSet::default();
+        for t in asked {
+            if self.cycle_key(t).is_some_and(|k| others.contains(&k)) {
+                let readers = self.readers.get(&About::Traced(t)).into_iter().flatten();
+                again.extend(readers.flatten());
+            }
+        }
+        self.build_readers_again(again.into_iter().collect())?;
+        self.cycle_table_fill();
+        self.drain_splice();
         Ok(())
     }
 

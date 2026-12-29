@@ -229,6 +229,12 @@ impl ValueParams {
             .collect();
         let captures = captures(&edited);
         let mut other = false;
+        // One that is gone has no caller left.
+        for d in again.iter().filter(|d| matches!(hir.def(**d), Def::Absent)) {
+            self.params.remove(d);
+            self.bits.remove(d);
+            other |= self.parts.remove(d).is_some();
+        }
         let mut params = vec![];
         for &(d, f) in &edited {
             let part = part_of(d, f, &Lowered(hir), &captures);

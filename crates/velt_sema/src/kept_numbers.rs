@@ -5,7 +5,8 @@
 //! one closure more moves every number after it, and a kept lowering (velt_vir `lower/kept.rs`) goes by numbers.
 //! [`align`] gives the finished program the numbers of the one before: a definition is the same by its kind, its
 //! name and, where several have that name, what it is told from the others by; a type by what it is made of, in
-//! the numbers of the version before. What is new comes after the end, and what is gone leaves an empty place.
+//! the numbers of the version before. What is new comes after the end; what is gone stays in its place, where nothing names it, but for a function,
+//! whose place is empty.
 //!
 //! Nothing is taken for the same on trust: [`align`] compares what it paired, in the numbers both have then, and
 //! the lowering compares the types number by number. The check itself never sees these numbers: its next reload
@@ -27,8 +28,6 @@ const MOST_EMPTY: usize = 1_000;
 pub(crate) struct KeptNumbers {
     /// Of its definitions, by the check's; empty where they are the same.
     pub defs: Vec<DefId>,
-    /// Types that a version before had and it hasn't.
-    gone: Vec<(TyKind, TyId)>,
 }
 
 /// What [`align`] did.
@@ -40,12 +39,11 @@ pub struct Aligned {
     pub empty: usize,
 }
 
-/// Gives `new`, a reload's program, the numbers of `old`, the version before with the numbers `last`. `Err`, and
+/// Gives `new`, a reload's program, the numbers of `old`, the version before. `Err`, and
 /// `new` as it was: they can't be told to be the same.
 pub(crate) fn align(
     old: &Program,
     new: &mut Program,
-    last: &KeptNumbers,
 ) -> Result<(KeptNumbers, Aligned), String> {
     let first = first_moved(old, new);
     if first == new.defs.len() && first == old.defs.len() && same_types(old, new) {
@@ -56,25 +54,15 @@ pub(crate) fn align(
         defs,
         types: vec![],
     };
-    let types = pair_types(old, new, last, &mut to)?;
+    let types = pair_types(old, new, &mut to)?;
     let empty = (places - new.defs.len()) + (types - new.types.len());
     if empty > MOST_EMPTY {
         return Err(format!("{empty} numbers are free: they start anew"));
     }
     compare(old, new, first, &to)?;
-    let mut gone = last.gone.clone();
-    let taken: rustc_hash::FxHashSet<TyId> = to.types.iter().copied().collect();
-    gone.retain(|(_, t)| !taken.contains(t));
-    for t in (0..old.types.len() as u32).map(TyId) {
-        if !taken.contains(&t) && !old.types.is_empty_place(t.0 as usize) {
-            gone.push((old.types.kind(t).clone(), t));
-        }
-    }
-    new.number(&to, (places, types));
-    let numbers = KeptNumbers {
-        defs: to.defs,
-        gone,
-    };
+    left_alone(old, places, &to)?;
+    new.number(&to, (places, types), old);
+    let numbers = KeptNumbers { defs: to.defs };
     Ok((numbers, Aligned { moved: true, empty }))
 }
 
@@ -155,22 +143,16 @@ fn pair_defs(old: &Program, new: &Program, first: usize) -> (Vec<DefId>, usize) 
     (to, places)
 }
 
-/// Finds the numbers of `new`'s types in `old`, or in what is gone since (`last`), into `to`, whose definitions are
-/// found: how many places there are then.
+/// Finds the numbers of `new`'s types in `old` into `to`, whose definitions are found: how many places there
+/// are then.
 fn pair_types(
     old: &Program,
     new: &Program,
-    last: &KeptNumbers,
     to: &mut NewNumbers,
 ) -> Result<usize, String> {
     let mut free: FxHashMap<&TyKind, std::collections::VecDeque<TyId>> = FxHashMap::default();
     for t in (0..old.types.len() as u32).map(TyId) {
-        if !old.types.is_empty_place(t.0 as usize) {
-            free.entry(old.types.kind(t)).or_default().push_back(t);
-        }
-    }
-    for (kind, t) in &last.gone {
-        free.entry(kind).or_default().push_back(*t);
+        free.entry(old.types.kind(t)).or_default().push_back(t);
     }
     let mut places = old.types.len();
     for i in 0..new.types.len() {
@@ -190,6 +172,27 @@ fn pair_types(
         }));
     }
     Ok(places)
+}
+
+/// Can the definitions of `old` that `new` lacks stay in their places, for the types that name them? Not one whose
+/// functions go with it.
+fn left_alone(old: &Program, places: usize, to: &NewNumbers) -> Result<(), String> {
+    let mut taken = vec![false; places];
+    to.defs.iter().for_each(|d| taken[d.0 as usize] = true);
+    for (_, d) in taken.iter().zip(&old.defs).filter(|(taken, _)| !**taken) {
+        let has_functions = match d {
+            Def::Adt(a) => {
+                let own = [a.ctor, a.dispose, a.to_string, a.to_json, a.inspect];
+                !a.vtable.is_empty() || !a.accessors.is_empty() || own.iter().any(Option::is_some)
+            }
+            Def::Interface(i) => i.methods.iter().any(|m| m.default.is_some()),
+            _ => false,
+        };
+        if has_functions {
+            return Err(format!("`{}` is gone with its functions", name(d)));
+        }
+    }
+    Ok(())
 }
 
 /// Are the definitions from `first` on that were paired the same, in the numbers `to`? A function in the edited

@@ -180,21 +180,27 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        self.note_reader(super::kept::About::Written(base, index, moves));
         super::record::answer("field_written", (base, index, moves), |_| {
             self.find_field_written(base, index, moves)
         })
     }
 
-    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+    pub(super) fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         self.written_in(base, index, moves, |w| &w.all)
     }
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+        self.note_reader(super::kept::About::LooseWrites(base, index));
         super::record::answer("loose_may_write", (base, index), |_| {
-            self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
+            self.find_loose_write(base, index)
         })
+    }
+
+    pub(super) fn find_loose_write(&mut self, base: TyId, index: u32) -> bool {
+        self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
     }
 
     /// Does the code `of` picks write field `index` of a value of type `base`?

@@ -238,6 +238,7 @@ impl Cx<'_> {
         &mut self,
         t: TyId,
     ) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
+        self.note_reader(crate::lower::kept::About::Traced(t));
         crate::lower::record::answer("referring_closures", t, |_| self.find_referring_closures(t))
     }
 

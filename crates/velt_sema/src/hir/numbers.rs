@@ -172,9 +172,9 @@ fn list<T: Numbers + Ord>(list: &mut Vec<T>, to: &NewNumbers) {
 
 impl Program {
     /// Gives every definition and type the number `to` says; `len`: how many places there are for each
-    /// then. One that nothing gets is empty: [`Def::Absent`], and `void` for a type
-    /// ([`TyTable::is_empty_place`]).
-    pub(crate) fn number(&mut self, to: &NewNumbers, len: (usize, usize)) {
+    /// then. A place that nothing gets is what it is in `before`, which nothing in the program names: a type of
+    /// it may still be known to who lowered `before`. A function's is empty ([`Def::Absent`]).
+    pub(crate) fn number(&mut self, to: &NewNumbers, len: (usize, usize), before: &Program) {
         let Program {
             types,
             defs,
@@ -262,13 +262,19 @@ impl Program {
             literal_orders: _,
             arrow_defaults,
         } = self;
-        types.number(to, len.1);
+        types.number(to, len.1, &before.types);
         defs.number(to);
-        let mut placed: Vec<Def> = (0..len.0).map(|_| Def::Absent).collect();
+        let mut placed: Vec<Option<Def>> = (0..len.0).map(|_| None).collect();
         for (d, def) in std::mem::take(defs).into_iter().enumerate() {
-            placed[to.defs[d].0 as usize] = def;
+            placed[to.defs[d].0 as usize] = Some(def);
         }
-        *defs = placed;
+        let left = |i: usize| match before.defs.get(i) {
+            Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),
+            _ => Def::Absent,
+        };
+        *defs = (placed.into_iter().enumerate())
+            .map(|(i, d)| d.unwrap_or_else(|| left(i)))
+            .collect();
         for d in [entry, unknown, object, function] {
             d.number(to);
         }
