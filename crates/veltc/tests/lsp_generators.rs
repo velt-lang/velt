@@ -524,6 +524,49 @@ fn the_generators_are_asked_once_for_what_is_right() {
     server.notify("exit", Value::Null);
 }
 
+/// Two programs with the same text, whose `./gen` is another: what is right in one says nothing of the
+/// other.
+#[test]
+fn the_same_text_in_another_folder_has_its_own_generator() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path().canonicalize().expect("canonical path");
+    let main = "declare generated(\"./gen\") function hello<T>(): string;
+function main() { console.log(hello<i64>()); }
+";
+    let gens = [
+        ("a", "out.line(`return \"hi\";`);"),
+        ("b", "out.error(\"not here\", -1);"),
+    ];
+    for (name, body) in gens {
+        std::fs::create_dir(dir.join(name)).expect(name);
+        std::fs::write(dir.join(name).join("main.velt"), main).expect("main.velt");
+        let gen = format!(
+            "import {{ InstanceRequest, Output }} from \"velt/generate\";
+export function hello(req: InstanceRequest, out: Output): void {{ {body} }}
+"
+        );
+        std::fs::write(dir.join(name).join("gen.velt"), gen).expect("gen.velt");
+    }
+    let mut server = Server::start_with(&dir, &[("VELT_SEMA_TIMINGS", "1")]);
+    server.request(1, "initialize", json!({ "capabilities": {} }));
+    server.notify("initialized", json!({}));
+    let of = |name: &str| url(&dir.join(name).join("main.velt"));
+    let open = |server: &mut Server, name: &str| {
+        let doc = json!({ "uri": of(name), "languageId": "velt", "version": 1, "text": main });
+        server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    };
+    open(&mut server, "a");
+    assert_eq!(server.next_ask(), "main.velt: asked");
+    assert_eq!(server.next_ask(), "main.velt: right");
+    open(&mut server, "b");
+    assert_eq!(server.next_ask(), "main.velt: asked");
+    server.wait(Duration::from_secs(600), |m| {
+        m["params"]["uri"] == json!(of("b")) && m.to_string().contains("not here")
+    });
+    server.request(3, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+}
+
 /// The generators are asked for `a.velt`, and once that has ended they aren't after a letter.
 fn asked_then_known(
     server: &mut Server,

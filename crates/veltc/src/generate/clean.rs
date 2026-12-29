@@ -17,6 +17,9 @@ use velt_sema::SourceModule;
 
 use crate::driver::stamp;
 
+/// How many instances are remembered at most.
+const MOST: usize = 2000;
+
 /// The instances known to be right, each with what its generators' build read.
 #[derive(Clone, Default)]
 pub(crate) struct Clean(Arc<Mutex<HashMap<Key, Arc<Vec<String>>>>>);
@@ -37,8 +40,14 @@ impl Clean {
 
     /// A check with the generators, whose build read `read`, found nothing wrong with `keys`.
     pub(crate) fn note(&self, keys: Vec<Key>, read: Vec<String>) {
-        let read = Arc::new(read);
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Mostly the same generators' as before.
+        let same = known.values().find(|r| ***r == read).cloned();
+        let read = same.unwrap_or_else(|| Arc::new(read));
+        // Each edit of a type leaves its old key behind. Forgotten, one is asked for once more.
+        if known.len() + keys.len() > MOST {
+            known.clear();
+        }
         known.extend(keys.into_iter().map(|k| (k, read.clone())));
     }
 }
@@ -82,7 +91,8 @@ pub(crate) fn keys(sm: &SourceMap, modules: &[SourceModule], asked: &[Asked]) ->
             read.sort_by_key(|m| &modules[*m].path);
             let mut h = KeyHasher::new();
             for m in read {
-                h.part(modules[m].path.as_bytes());
+                // By its file: each root is `main`, and `./gen` is another one beside each.
+                h.part(sm.get(modules[m].file).path.as_os_str().as_encoded_bytes());
                 h.part(&text(m).0);
             }
             h.finish()
@@ -94,4 +104,23 @@ pub(crate) fn keys(sm: &SourceMap, modules: &[SourceModule], asked: &[Asked]) ->
         out.push(h.finish());
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_remembered_has_an_end() {
+        let clean = Clean::default();
+        let key = |i: usize| Key::of(&[i.to_string().as_bytes()]);
+        for i in 0..MOST * 3 {
+            clean.note(vec![key(i)], vec![]);
+            assert!(clean.has(&[key(i)]));
+        }
+        let known = clean.0.lock().unwrap();
+        assert!(known.len() <= MOST);
+        let first = known.values().next().unwrap();
+        assert!(known.values().all(|r| Arc::ptr_eq(r, first)));
+    }
 }
