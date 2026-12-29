@@ -206,15 +206,17 @@ impl Ctx<'_> {
                 let ok = match (s_rest, p_rest) {
                     (false, true) => self.relate_to_rest(&sp, &pp, slots),
                     (true, _) => self.relate_from_rest(&sp, &pp, p_rest, slots),
+                    // More than the pattern has where a call may leave them out (`b?: string`).
                     (false, false) => {
-                        sp.len() <= pp.len()
+                        (sp.iter().skip(pp.len())).all(|x| self.may_be_left_out(*x))
                             && sp
                                 .iter()
                                 .zip(&pp)
                                 .all(|(x, y)| self.relate_param(*x, *y, slots))
                     }
                 };
-                ok && self.relate(sr, pr, slots)
+                // A result nobody takes may be any.
+                ok && (pr == self.ty.unit || self.relate(sr, pr, slots))
             }
             // A function with members is its function (`crate::callables`).
             (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
@@ -255,31 +257,13 @@ impl Ctx<'_> {
         if self.dynamic(s) == Some(Dynamic::Any) || self.has_type_params(c) {
             return true;
         }
-        let s = self.without_optional_params(s, c).unwrap_or(s);
         self.relate(s, c, &mut Slots::default())
     }
 
-    /// Function type `s` (or a function with members') with the parameters function type `c` lists,
-    /// when it has more and a call may leave those out (`(x: number, y?: string) => …` for a `(x:
-    /// number) => …`).
-    fn without_optional_params(&mut self, s: TyId, c: TyId) -> Option<TyId> {
-        let s = self.call_type(s).unwrap_or(s);
-        let (TyKind::FnPtr { params: want, .. }, TyKind::FnPtr { params, .. }) =
-            (self.ty.kind(c), self.ty.kind(s))
-        else {
-            return None;
-        };
-        let more = params.get(want.len()..).filter(|m| !m.is_empty())?;
-        let may_miss = |t: &TyId| self.ty.nothing_of(*t).is_some_and(|n| n.has_undefined());
-        if !more.iter().all(may_miss) {
-            return None;
-        }
-        let n = want.len();
-        let mut kind = self.ty.kind(s).clone();
-        if let TyKind::FnPtr { params, .. } = &mut kind {
-            params.truncate(n);
-        }
-        Some(self.ty.intern(kind))
+    /// May a call leave out a parameter of type `t`? An optional one's type has `undefined`, as that of
+    /// a required one written so, which a function type doesn't tell apart.
+    fn may_be_left_out(&self, t: TyId) -> bool {
+        self.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
     }
 
     /// Is `p` an `infer` placeholder or a wildcard (which take `null` and `undefined` too)?
