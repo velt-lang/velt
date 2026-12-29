@@ -3,7 +3,7 @@
 import { escaped } from "registry-core";
 import { relative } from "../files/paths";
 import { GitSpec } from "../git/git_spec";
-import { manifestAt } from "../manifest/manifest_at";
+import { writtenManifestAt } from "../manifest/manifest_at";
 import { packageDirs, VELT_PACKAGE } from "../workspace/package_dirs";
 
 /** How many directories are looked through, and how many packages a message names. */
@@ -24,7 +24,7 @@ export function packagesNote(spec: GitSpec, root: string, name: string): string 
     const path = escaped(relative(dir, root));
     let own = "";
     try {
-      own = manifestAt(dir).name;
+      own = writtenManifestAt(dir).name;
     } catch (e) {
       // Named by its directory alone.
     }

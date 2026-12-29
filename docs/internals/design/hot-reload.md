@@ -105,14 +105,32 @@ closure code pointers, function values). Each reload JIT-compiles the changed fu
 new module and stores the new code pointers into the slots. Old code is never freed during a
 session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
 
+**Calls from an earlier version.** A caller waiting at a save can still pass `-1` after the
+only call in the source has changed to pass `4`. For each function, the optimizer keeps the
+range of arguments its callers could pass and widens it with the calls in the new version
+(`velt_opt::DevParams`). Once unknown, an argument stays unknown. Only a version that runs
+changes the ranges used for the next save.
+
+The host fills new slots first. Existing functions that must accept more values come next,
+callees before callers, including calls through new helpers. Until the other slots change,
+their old bodies still make their old calls. A recursive call reaches its own new slot.
+If two slots that must accept more values need each other first, or if the module state
+descriptor must change too, the host restarts the program.
+
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
 their names and types, in order, its base and its table's slots; an enum's members and their values;
-a function's parameter, result and error types, and what a closure captures; the type of a
+a function's parameter, result and error types, who keeps each argument, and what a closure captures; the type of a
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
-its elements, so new code would read a `Count` as a `Text`. An edit of a function's body, a new
-method, class or function, and another default value change no type. When in doubt it restarts: that
+its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
+restarts the program, even when only a function body changed. This check is by the symbol of
+each function that got code. A declaration alone can have provisional argument modes. If a
+name goes away and returns, a caller from before it went away may still reach its slot or use
+its values. The host keeps the earlier signature, fields, captures and counting choices by name.
+Removing the same name again adds no copy. A restart clears this history.
+A new method, class or function and
+another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
 
 **One table per type.** What an `any` or an interface value holds is told by the address of its
@@ -313,7 +331,8 @@ the time of the code alone, not of the front end.
 
 - **What crosses** is a list of named parts: the VIR program (`velt_vir::vir::codec`), its counted types whole
   (`CountedSeed::written`; what a debug build leaves for a later start lacks what versions are compared by),
-  its closures' numbers, std's hook library that it was built against or that there is none, every source
+  the argument ranges the optimizer used, its closures' numbers, std's hook library that it was
+  built against or that there is none, every source
   file with a hash of what was read, and what its generators read. No value, address or thread of the
   running program does. The parts come after the identity of the compiler, as it was when the host
   started (`velt` may be replaced while it runs), and a checksum; both are asked before anything is read,

@@ -33,9 +33,11 @@ mod interrupt;
 #[cfg(windows)]
 pub(crate) mod job;
 mod listeners;
+mod local_files;
 mod native;
 #[cfg(unix)]
 mod orphan;
+mod packages;
 pub(crate) mod process_statics;
 mod settle;
 mod supervisor;

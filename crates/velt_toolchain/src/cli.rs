@@ -106,6 +106,10 @@ impl Cli {
         command
             .arg("for-compiler")
             .args(args)
+            // The arguments a program in this process has (`velt dev`), which `velt`, a Velt program too,
+            // would read as its own.
+            .env_remove("VELT_ARGV")
+            .env_remove("VELT_SCRIPT")
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());

@@ -207,8 +207,10 @@ mod tests {
         let mut carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: None,
             interfaces: None,
+            retired: Default::default(),
             kept: None,
             kept_own: None,
             kept_files: None,
@@ -285,8 +287,10 @@ mod tests {
         let carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: sess.interfaces.take(),
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(crate::driver::copy_files(&sess.sm)),
