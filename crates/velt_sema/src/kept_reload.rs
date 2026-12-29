@@ -175,11 +175,7 @@ pub(crate) enum Member {
 /// The definition with the code named `name` ([`body_name`]) in the module at `module` (its
 /// canonical path): it, its module and where the code is there; an error when there is none or
 /// more than one of that name.
-pub(crate) fn find_code(
-    cx: &Ctx,
-    module: &str,
-    name: &str,
-) -> Result<(DefId, usize, (usize, Member)), String> {
+pub(crate) fn find_code(cx: &Ctx, module: &str, name: &str) -> Result<Found, String> {
     let m = (0..cx.modules.len())
         .find(|&m| cx.modules[m].path == module)
         .ok_or_else(|| format!("no module `{module}`"))?;
@@ -227,6 +223,9 @@ pub(crate) fn find_code(
         .ok_or_else(|| format!("`{name}` has no definition"))
 }
 
+/// Edited code: its definition, its module and where it is there ([`find_code`]).
+pub(crate) type Found = (DefId, usize, (usize, Member));
+
 /// Everything `edited` (module and name) of `cx`, found in its modules before any is swapped for that of
 /// `modules`: the bodies ([`find_code`]), and the index of each module with an edit, the names of its
 /// imports among them.
@@ -234,7 +233,7 @@ pub(crate) fn find_edited(
     cx: &Ctx,
     modules: &[SourceModule],
     edited: &[(String, String)],
-) -> Result<(Vec<(DefId, usize, (usize, Member))>, Vec<usize>), String> {
+) -> Result<(Vec<Found>, Vec<usize>), String> {
     let (mut found, mut of) = (vec![], vec![]);
     for (module, name) in edited {
         let m = match name == IMPORTS {
