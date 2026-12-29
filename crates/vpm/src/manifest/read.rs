@@ -33,7 +33,7 @@ use velt_syntax::ast::{self, ExprKind, ItemKind, Lit, ObjectProp, PatternKind, T
 
 use super::{
     check_dependency, check_dependency_name, check_description, check_entry, check_import_source,
-    check_keyword, check_name, check_registry, check_toolchain, check_version, default_entry,
+    check_keyword, check_name, check_own_version, check_registry, check_toolchain, default_entry,
     schema, Dependency, DetailedDependency, JsxConfig, Manifest, Package, MAX_KEYWORDS,
 };
 
@@ -66,6 +66,23 @@ impl Manifest {
     /// Read and validate the text of a `package.velt`. Every problem is a diagnostic in `file`.
     pub fn read(file: FileId, src: &str) -> Result<Manifest, Diagnostics> {
         read_with_value(file, src).map(|(manifest, _)| manifest)
+    }
+}
+
+/// `message` where the manifest `src` has its `version`.
+pub(super) fn at_version(file: FileId, src: &str, message: String) -> Diagnostic {
+    let at = super::ide::locate(src, &[], "version").unwrap_or(0..0);
+    Diagnostic::error(message, Span::new(file, at.start, at.end))
+}
+
+/// Why the package in `dir`, whose manifest is `src`, has no version: it leaves that to a workspace that
+/// has none for it.
+pub fn missing_version(file: FileId, src: &str, dir: &std::path::Path) -> Diagnostics {
+    let inherits =
+        Manifest::read(file, src).is_ok_and(|m| m.package.version == super::INHERITED_VERSION);
+    match inherits.then(|| crate::workspace::member_version(dir)) {
+        Some(Err(e)) => vec![at_version(file, src, e)],
+        _ => vec![],
     }
 }
 
@@ -360,7 +377,10 @@ impl Reader<'_> {
                 "version" => {
                     version = true;
                     if let Some(s) = self.string(v, "version") {
-                        self.check(check_version(s).map_err(|e| format!("version {e}")), v.span);
+                        self.check(
+                            check_own_version(s).map_err(|e| format!("version {e}")),
+                            v.span,
+                        );
                         manifest.package.version = s.to_string();
                     }
                 }

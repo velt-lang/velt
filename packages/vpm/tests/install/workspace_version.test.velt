@@ -1,0 +1,162 @@
+// One version for a workspace: `version` in velt.workspace.velt, for the members that say
+// `version: "workspace"`. Whoever reads a member's version sees the number.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { readFileSync, rmSync, symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install } from "../../src/install/install";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import { publishedManifest } from "../../src/registry/published_manifest";
+import { publish } from "../../src/registry/publish";
+import { Workspace } from "../../src/workspace/workspace";
+import { Upstream } from "../git/_upstream";
+import { makePackage, manifest, put, thrown } from "../registry/_packages";
+import { LOCKED, PLAIN, UPDATE, World } from "./_world";
+
+/** The workspace `lib`, version 0.7.0: `ui` and `low` have it, which `ui` uses, and `own` has another. */
+class Repo extends World {
+  readonly lib: string;
+
+  constructor() {
+    super();
+    this.lib = join(this.root, "lib");
+    this.file(`members: ["*"], version: "0.7.0"`);
+    makePackage("ui", "workspace", `dependencies: { low: "workspace" }`, join(this.lib, "ui"));
+    makePackage("low", "workspace", "", join(this.lib, "low"));
+    makePackage("own", "2.0.0", "", join(this.lib, "own"));
+  }
+
+  file(fields: string): void {
+    put(this.lib, WORKSPACE_FILE, `export const workspace: Workspace = { ${fields} };\n`);
+  }
+}
+
+function versionIn(dir: string): string {
+  return manifestAt(dir).version;
+}
+
+describe("a member with `version: \"workspace\"`", () => {
+  it("has the workspace's number, and one with its own keeps that", async () => {
+    const r = new Repo();
+    expect(versionIn(join(r.lib, "ui"))).toBe("0.7.0");
+    expect(versionIn(join(r.lib, "own"))).toBe("2.0.0");
+    const workspace = Workspace.load(r.lib);
+    const ui = workspace.member("ui");
+    expect(ui == null ? "" : workspace.effectiveManifest(ui).version).toBe("0.7.0");
+    expect(ui?.inheritsVersion).toBe(true);
+    expect(workspace.member("own")?.inheritsVersion).toBe(false);
+    await install(join(r.lib, "ui"), r.loc, PLAIN);
+    expect(readFileSync(join(r.lib, "velt.lock.json"))).not.toContain(`"version": "workspace"`);
+  });
+
+  it("is that version for a package outside the workspace, whose lock follows it", async () => {
+    const r = new Repo();
+    r.depends(`low: { path: "../lib/low", version: "0.7" }`);
+    const installed = await r.install();
+    expect(r.locked("low")).toBe("0.7.0");
+    // A build looks at the file again when it changes.
+    expect(installed.manifests).toContain(join(r.lib, WORKSPACE_FILE));
+    r.file(`members: ["*"], version: "0.7.1"`);
+    expect(await r.error(LOCKED)).toContain("velt.lock.json");
+    await r.install();
+    expect(r.locked("low")).toBe("0.7.1");
+    r.file(`members: ["*"], version: "0.8.0"`);
+    expect(await r.error()).toContain("does not match `low ^0.7`");
+  });
+
+  it("is that version through a link", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const r = new Repo();
+    put(r.app, "node_modules/.keep", "");
+    symlinkSync(join(r.lib, "low"), join(r.app, "node_modules/low"));
+    expect(versionIn(join(r.app, "node_modules/low"))).toBe("0.7.0");
+  });
+
+  it("is that version from a git repository, whose workspace comes along", async () => {
+    const r = new World();
+    const up = new Upstream();
+    const version = (v: string): void => {
+      up.write(
+        WORKSPACE_FILE,
+        `export const workspace: Workspace = { members: ["packages/*"], version: "${v}" };\n`,
+      );
+    };
+    version("0.7.0");
+    up.write("packages/low/package.velt", manifest("low", "workspace"));
+    up.commit("one");
+    r.depends(`low: { git: "${up.url}", path: "packages/low", version: "0.7" }`);
+    await r.install();
+    expect(r.locked("low")).toBe("0.7.0");
+    expect((await r.install(LOCKED)).lockChanged).toBe(false);
+    version("0.7.3");
+    up.commit("two");
+    await r.install(UPDATE);
+    expect(r.locked("low")).toBe("0.7.3");
+
+    // A workspace's file around the cache is none of the repository's.
+    rmSync(join(up.dir, WORKSPACE_FILE));
+    up.commit("three");
+    put(
+      join(r.root, "home"),
+      WORKSPACE_FILE,
+      `export const workspace: Workspace = { members: ["**"], version: "9.9.9" };\n`,
+    );
+    expect(await r.error(UPDATE)).toContain("no folder above has a velt.workspace.velt");
+  });
+
+  it("is an error that names both files where there is no number", () => {
+    const r = new Repo();
+    const file = join(r.lib, WORKSPACE_FILE);
+    const low = join(r.lib, "low");
+    const said = (): string => thrown(() => {
+      manifestAt(low);
+    });
+    const start = `${join(low, "package.velt")}: \`version\` is \`"workspace"\`, but`;
+    r.file(`members: ["ui"], version: "0.7.0"`);
+    expect(said()).toBe(`${start} ${file} does not list this package in its \`members\``);
+    r.file(`members: ["*"]`);
+    const none = `${start} ${file} has no \`version\`: add one there, or write the version here`;
+    expect(said()).toBe(none);
+    expect(
+      thrown(() => {
+        Workspace.load(r.lib);
+      }),
+    ).toContain(none);
+    rmSync(file);
+    expect(said()).toBe(
+      `${start} no folder above has a velt.workspace.velt: write the version here`,
+    );
+    // What is no version is written in the workspace's file.
+    r.file(`members: ["*"], version: "workspace"`);
+    expect(said()).toContain(`${file}: version \`workspace\` is not a semver version`);
+  });
+});
+
+describe("a member with the workspace's version that is published", () => {
+  it("goes out with the number, and so does what depends on it", async () => {
+    const r = new Repo();
+    const written = readFileSync(join(r.lib, "ui/package.velt"));
+    const { text, manifest: out } = publishedManifest(join(r.lib, "ui"));
+    expect(out.version).toBe("0.7.0");
+    expect(out.dependencies.get("low")?.simple).toBe("0.7.0");
+    expect(text).toBe(
+      written
+        .replace(`version: "workspace"`, `version: "0.7.0"`)
+        .replace(`low: "workspace"`, `low: "0.7.0"`),
+    );
+    for (const name of ["low", "ui"]) {
+      const entry = await publish(join(r.lib, name), r.loc);
+      expect(entry.version).toBe("0.7.0");
+      const file = join(r.loc.registry, `${name}/0.7.0/package.velt`);
+      expect(readFileSync(file)).not.toContain("workspace");
+    }
+    expect(readFileSync(join(r.lib, "ui/package.velt"))).toBe(written);
+    r.depends(`ui: "0.7"`);
+    await r.install();
+    expect(r.locked("low")).toBe("0.7.0");
+  });
+});

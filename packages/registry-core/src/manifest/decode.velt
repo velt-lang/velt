@@ -7,7 +7,7 @@ import { decodeAllowNative } from "./allow_native";
 import { decodeDependencies } from "./dependencies";
 import { decodeLint } from "./lint_config";
 import { hasSources } from "./native_config";
-import { Manifest } from "./manifest";
+import { INHERITED_VERSION, Manifest } from "./manifest";
 import { Problems } from "./problems";
 import { decodeRegistries } from "./registries";
 import { ManifestError } from "./manifest_error";
@@ -58,7 +58,8 @@ class Decoder {
         version = true;
         const s = this.p.string(v, "version");
         if (s != null) {
-          this.p.check(checkVersion(s));
+          // The reader of a package's directory puts the workspace's number in its place.
+          this.p.check(s == INHERITED_VERSION ? null : checkVersion(s));
           m.version = s;
         }
       } else if (key == "velt") {

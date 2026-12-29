@@ -172,3 +172,79 @@ fn dev_dependencies_of_members() {
     assert!(errors[0].contains("(did you mean `json`?)"), "{err}");
     assert!(errors[1].contains("write `kit: \"workspace\"`"), "{err}");
 }
+
+/// `"workspace"` as a member's version is the workspace's number for every reader of its directory, and
+/// an error that names both files where there is none.
+#[test]
+fn a_member_s_version_may_be_the_workspace_s() {
+    let e = env(r#"{ members: ["packages/*"], version: "0.7.0" }"#);
+    let versioned = |rel: &str, name: &str, version: &str| {
+        let dir = e.root.join(rel);
+        write_package(&dir, name, "");
+        let file = dir.join(MANIFEST_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("0.1.0", version)).unwrap();
+        dir
+    };
+    let a = versioned("packages/a", "a", "workspace");
+    let b = versioned("packages/b", "b", "2.0.0");
+    let version = |dir: &Path| Manifest::from_dir(dir).map(|m| m.version().to_string());
+    assert_eq!(version(&a).as_deref(), Ok("0.7.0"));
+    assert_eq!(version(&b).as_deref(), Ok("2.0.0"));
+    let installed = Manifest::installed_at(&a).unwrap();
+    assert_eq!(installed.package.version, "0.7.0");
+    let ws = Workspace::load(&e.root).unwrap();
+    let member = ws.member("a").unwrap();
+    assert_eq!(ws.effective_manifest(member).package.version, "0.7.0");
+
+    // Not listed, no version there, and no workspace at all.
+    let file = e.root.join(WORKSPACE_FILE);
+    let other = versioned("tools/c", "c", "workspace");
+    let said = |dir: &Path, why: &str| {
+        let err = version(dir).unwrap_err();
+        let at = format!("{}:1:52: error: ", dir.join(MANIFEST_FILE).display());
+        assert_eq!(err, format!("{at}`version` is `\"workspace\"`, but {why}"));
+    };
+    let not_listed = "does not list this package in its `members`";
+    said(&other, &format!("{} {not_listed}", file.display()));
+    std::fs::write(
+        &file,
+        "export const workspace: Workspace = { members: [\"packages/*\"] };\n",
+    )
+    .unwrap();
+    let add = "has no `version`: add one there, or write the version here";
+    said(&a, &format!("{} {add}", file.display()));
+    let err = Workspace::load(&e.root).unwrap_err();
+    assert!(err.contains(add), "{err}");
+    std::fs::remove_file(&file).unwrap();
+    said(
+        &a,
+        "no folder above has a velt.workspace.velt: write the version here",
+    );
+
+    // What is no version is the workspace's fault.
+    std::fs::write(
+        &file,
+        "export const workspace: Workspace = { members: [\"packages/*\"], version: \"workspace\" };\n",
+    )
+    .unwrap();
+    let err = version(&a).unwrap_err();
+    let at = format!("{}:1:73: error: version `workspace`", file.display());
+    assert!(err.contains(&at), "{err}");
+}
+
+/// A link to a member, as npm's `node_modules` has them, has the version of what it leads to.
+#[cfg(unix)]
+#[test]
+fn a_linked_member_has_its_workspace_s_version() {
+    let e = env(r#"{ members: ["a"], version: "0.7.0" }"#);
+    let a = e.root.join("a");
+    write_package(&a, "a", "");
+    let text = std::fs::read_to_string(a.join(MANIFEST_FILE)).unwrap();
+    std::fs::write(a.join(MANIFEST_FILE), text.replace("0.1.0", "workspace")).unwrap();
+    let modules = e.root.parent().unwrap().join("app/node_modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    std::os::unix::fs::symlink(&a, modules.join("a")).unwrap();
+    let manifest = Manifest::from_dir(&modules.join("a")).unwrap();
+    assert_eq!(manifest.package.version, "0.7.0");
+}

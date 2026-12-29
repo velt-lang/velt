@@ -349,9 +349,12 @@ without a source.
 (`WORKSPACE_FILE`) at a workspace root is read by the manifest reader
 (`manifest::read::read_workspace`: the same data subset and bounds; one `export const workspace:
 Workspace = { … }` with `members` (required, non-empty `/`-separated relative globs: `*`, `**` as a
-whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `velt`,
+whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicates), `version`, `velt`,
 `registry`, `dependencies` (no `"workspace"` values; no key naming a member)). `Workspace::find`
-takes the nearest workspace file at or above a directory; `Workspace::load` lists members with
+takes the nearest workspace file at or above a directory. A member's `version` may be `"workspace"`
+(`manifest::INHERITED_VERSION`): `Manifest::from_path`, `from_dir` and `installed_at` give the workspace's
+number (`workspace::member_version`), `Manifest::read` and `parse`, which have the text alone, the word;
+the published `package.velt` has the number, and a registry refuses the word. `Workspace::load` lists members with
 `npm::workspace::dirs_with` (marker `package.velt`, never entering `target`; literal segments match
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
 checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member

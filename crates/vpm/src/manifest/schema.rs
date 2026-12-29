@@ -68,7 +68,8 @@ pub const PACKAGE: &[Field] = &[
         kind: Kind::Str,
         ty: "string",
         required: true,
-        doc: "A semantic version, such as `\"0.1.0\"`.",
+        doc: "A semantic version, such as `\"0.1.0\"`. A member of a workspace may write \
+              `\"workspace\"`: it has the `version` of `velt.workspace.velt` then.",
     },
     Field {
         key: "velt",
@@ -309,6 +310,14 @@ pub const WORKSPACE: &[Field] = &[
               (`\"packages/*\"`, `\"apps/**\"`), each matching directories that hold a \
               `package.velt`; a `!` prefix excludes (`\"!packages/old\"`), and `\".\"` is \
               the root's own package.",
+    },
+    Field {
+        key: "version",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "The version of every member whose `package.velt` says `version: \"workspace\"`. \
+              A member with a version of its own keeps it.",
     },
     Field {
         key: "velt",
