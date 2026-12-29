@@ -8,16 +8,18 @@
 # compiler cache can't replace that: it doesn't hold linked programs, which most of the build is,
 # and a train nearly always changes a crate the others depend on.
 #
-# With `unit_apart` the unit tests are a job of their own that builds and runs them, and the build
-# and the shards are the integration tests' (`--part unit` and `--part integration`,
-# crates/xtask/src/check/halves.rs): their build is half as long without the unit tests.
+# With `unit_shards` the unit tests are jobs of their own, each of which builds them and runs its
+# share, and the build and the shards are the integration tests' (`--part unit` and
+# `--part integration`, crates/xtask/src/check/halves.rs): their build is half as long without the
+# unit tests.
 #
 # As for the goldens (queue-goldens.yml), a test binary has the build's absolute paths compiled
 # in, and every runner of an OS has its checkout at the same path.
 #
 # It fails closed: the build job fails unless `shards` is exactly ["1/n", …, "n/n"] with n >= 1 (an
-# OS without an entry in crates/xtask/src/queue_checks.rs gets `null`), and the `tests` job fails
-# unless the build, every shard and, with `unit_apart`, the unit tests succeeded.
+# OS without an entry in crates/xtask/src/queue_checks.rs gets `null`), and `unit_shards` is such a
+# list too or `null` (then the shards run the unit tests); the `tests` job fails unless the build,
+# every shard and every share of the unit tests succeeded.
 name: queue-tests
 
 on:
@@ -31,10 +33,12 @@ on:
         description: The test shards, a JSON list of VELT_TEST_SHARD values (e.g. ["1/2","2/2"]).
         type: string
         required: true
-      unit_apart:
-        description: Run the unit tests in a job of their own (`UNIT_APART` in queue_checks.rs).
-        type: boolean
-        default: false
+      unit_shards:
+        description: >-
+          The jobs that run the unit tests apart, a JSON list as `shards` is (`UNIT_APART` in
+          queue_checks.rs). `null`: the shards run them.
+        type: string
+        default: "null"
       scope:
         description: >-
           `VELT_OS_SCOPE`: `subset` runs only the OS-sensitive tests
@@ -79,7 +83,7 @@ env:
   VELT_OS_SCOPE: ${{ inputs.scope }}
   VELT_OS_EXTRA: ${{ inputs.extra }}
   # What the build packs and the shards run.
-  PART: ${{ inputs.unit_apart && 'integration' || 'nextest' }}
+  PART: ${{ inputs.unit_shards != 'null' && 'integration' || 'nextest' }}
   # (Unquoted in the commands: it is several arguments.)
   SELECT: ${{ inputs.select }}
 
@@ -96,11 +100,16 @@ jobs:
         shell: bash
         env:
           SHARDS: ${{ inputs.shards }}
+          UNIT_SHARDS: ${{ inputs.unit_shards }}
         run: |
           covers='type == "array" and length > 0 and
               (length as $n | map(split("/") | map(tonumber)) == [range(1; $n + 1) | [., $n]])'
           if ! jq -e "$covers" <<< "$SHARDS" > /dev/null 2>&1; then
             echo "::error::no test shards for ${{ inputs.os }} (got: $SHARDS); see TEST_SHARDS in crates/xtask/src/queue_checks.rs"
+            exit 1
+          fi
+          if [ "$UNIT_SHARDS" != null ] && ! jq -e "$covers" <<< "$UNIT_SHARDS" > /dev/null 2>&1; then
+            echo "::error::the unit tests' jobs for ${{ inputs.os }} don't run every test (got: $UNIT_SHARDS); see UNIT_APART in crates/xtask/src/queue_checks.rs"
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -211,10 +220,15 @@ jobs:
         with:
           job: tests ${{ matrix.shard }} (${{ inputs.os }})
 
-  # The unit tests, built and run here; they need no archive.
+  # The unit tests, built and run here; they need no archive. (The list of the `null` case is never
+  # used: the job is skipped, and a matrix has to be a list.)
   unit:
-    if: ${{ inputs.unit_apart }}
-    name: unit tests
+    if: ${{ inputs.unit_shards != 'null' }}
+    name: unit tests ${{ matrix.shard }}
+    strategy:
+      fail-fast: ${{ inputs.fail-fast }}
+      matrix:
+        shard: ${{ fromJSON(inputs.unit_shards != 'null' && inputs.unit_shards || '["none"]') }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 60
     permissions:
@@ -241,11 +255,12 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
+          VELT_TEST_SHARD: ${{ matrix.shard }}
         run: cargo xtask check $SELECT --part unit
       - if: failure() && inputs.fail-fast
         uses: ./.github/actions/fail-fast
         with:
-          job: unit tests (${{ inputs.os }})
+          job: unit tests ${{ matrix.shard }} (${{ inputs.os }})
 
   # The result the caller sees: success only when the build and every shard succeeded (a skipped
   # shard matrix is a failure, not a pass). Then nothing needs the archive any more (1.9 GB on
@@ -263,7 +278,7 @@ jobs:
           BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.shard.result }}
           UNIT: ${{ needs.unit.result }}
-          UNIT_WANTED: ${{ inputs.unit_apart && 'success' || 'skipped' }}
+          UNIT_WANTED: ${{ inputs.unit_shards != 'null' && 'success' || 'skipped' }}
         run: |
           echo "build: $BUILD, shards: $SHARDS, unit tests: $UNIT (wanted: $UNIT_WANTED)"
           [ "$BUILD" = success ] && [ "$SHARDS" = success ] && [ "$UNIT" = "$UNIT_WANTED" ]
