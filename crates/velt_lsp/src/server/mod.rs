@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, Message, Notification, Request, RequestId};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    DidSaveTextDocument, Notification as _, PublishDiagnostics,
+    Cancel, DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument,
+    DidOpenTextDocument, DidSaveTextDocument, Notification as _, PublishDiagnostics,
 };
 use lsp_types::request::{RegisterCapability, Request as _, Shutdown};
 use lsp_types::{FileChangeType, PublishDiagnosticsParams, Url};
@@ -68,7 +68,7 @@ pub(crate) fn run(
         .initialize_finish(id, result)
         .map_err(|e| format!("language server handshake failed: {e}"))?;
     watch_files(connection, &params);
-    Server {
+    let mut server = Server {
         connection,
         loader,
         docs: Documents::default(),
@@ -84,8 +84,12 @@ pub(crate) fn run(
         imports: Default::default(),
         run_lenses,
         slow: Default::default(),
-    }
-    .main_loop()
+    };
+    let served = server.main_loop();
+    // Nobody hears of what still runs, and the process waits for it.
+    server.checks.give_up();
+    server.slow.give_up();
+    served
 }
 
 /// Whether the client asked for the "▶ Run | Debug" code lenses (`initializationOptions:
@@ -283,10 +287,15 @@ impl Server<'_> {
             DidSaveTextDocument::METHOD => {
                 let p: lsp_types::DidSaveTextDocumentParams = serde_json::from_value(n.params)?;
                 let uri = p.text_document.uri;
-                if manifest::is_manifest(&documents::uri_to_path(&uri)) {
+                let is_manifest = manifest::is_manifest(&documents::uri_to_path(&uri));
+                if is_manifest {
                     self.all_changed();
                 }
-                if self.docs.get(&uri).is_some() {
+                // The text is the one that was checked, or is being. What else changed on disk is heard of
+                // by itself, but from a client that doesn't tell: there a save asks for a look at it.
+                let known = self.analyses.fresh(&uri).is_some() || self.is_being_checked(&uri);
+                let look = is_manifest || !self.disk_symbols.watched || !known;
+                if look && self.docs.get(&uri).is_some() {
                     self.pending.insert(uri, Instant::now());
                 }
             }
@@ -316,6 +325,7 @@ impl Server<'_> {
             DidCloseTextDocument::METHOD => {
                 let p: lsp_types::DidCloseTextDocumentParams = serde_json::from_value(n.params)?;
                 let uri = p.text_document.uri;
+                self.end_check_of(&uri);
                 let closed = self.docs.get(&uri);
                 let closed = closed.map(|d| (d.path.clone(), beside_disk(&d.path, &d.text)));
                 self.docs.close(&uri);
@@ -329,6 +339,13 @@ impl Server<'_> {
                 self.slow.forget(&uri);
                 self.answer_waiting(&uri);
                 self.publish(uri, vec![], None);
+            }
+            Cancel::METHOD => {
+                let p: lsp_types::CancelParams = serde_json::from_value(n.params)?;
+                self.cancel(&match p.id {
+                    lsp_types::NumberOrString::Number(id) => id.into(),
+                    lsp_types::NumberOrString::String(id) => id.into(),
+                });
             }
             _ => {}
         }
@@ -402,6 +419,34 @@ impl Server<'_> {
     fn send(&self, msg: Message) {
         if self.connection.sender.send(msg).is_err() {
             eprintln!("velt-lsp: client connection closed");
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> Server<'a> {
+    /// A server whose checks the test makes itself.
+    fn for_tests(
+        connection: &'a Connection,
+        loader: &'a dyn ProgramLoader,
+        checks: Checks,
+    ) -> Server<'a> {
+        Server {
+            connection,
+            loader,
+            docs: Default::default(),
+            analyses: Default::default(),
+            pending: HashMap::new(),
+            roots: vec![],
+            sent_tokens: HashMap::new(),
+            next_result_id: 0,
+            disk_symbols: Default::default(),
+            registry: Default::default(),
+            checks,
+            shown: HashMap::new(),
+            imports: Default::default(),
+            run_lenses: false,
+            slow: Default::default(),
         }
     }
 }
