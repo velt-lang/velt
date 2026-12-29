@@ -105,7 +105,7 @@ export function templateFiles(
       }),
       ifExists: "refuse",
     },
-    { path: ".gitignore", text: "target/\n", ifExists: "append" },
+    { path: ".gitignore", text: "target/\npackage.local.velt\n", ifExists: "append" },
     { path: ".gitattributes", text: GIT_ATTRIBUTES, ifExists: "append" },
   ];
   const dir = join(shareDir("templates"), template.name);

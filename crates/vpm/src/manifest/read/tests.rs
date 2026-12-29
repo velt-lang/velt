@@ -751,3 +751,40 @@ fn dev_dependencies_are_nobody_elses() {
         "{message}"
     );
 }
+
+#[test]
+fn a_local_file_has_some_of_a_manifests_fields() {
+    let problems = |fields: &str, above: bool| -> Vec<String> {
+        let src = format!("export const local: LocalPackage = {{ {fields} }};");
+        (local_problems(FileId(0), &src, above).iter())
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    let ui = "dependencies: { ui: { path: \"../ui\" } }";
+    for fields in [
+        "",
+        ui,
+        "nativeFromSource: true",
+        "nativeFromSource: [\"a\"]",
+    ] {
+        assert_eq!(problems(fields, false), Vec::<String>::new(), "{fields}");
+    }
+    assert_eq!(problems(ui, true), Vec::<String>::new());
+    let wrong = problems("name: \"x\", build: 3, nativeFromSource: false", false);
+    assert_eq!(wrong.len(), 3, "{wrong:?}");
+    assert!(
+        wrong[0].starts_with("`name` is package.velt's to say"),
+        "{wrong:?}"
+    );
+    assert!(wrong[1].contains("`nativeFromSource` must be"), "{wrong:?}");
+    assert!(wrong[2].contains("`build` must be an object"), "{wrong:?}");
+    let above = problems("allowNative: [\"a\"]", true);
+    assert!(
+        above[0].starts_with("`allowNative` in a package.local.velt above"),
+        "{above:?}"
+    );
+    let other = local_problems(FileId(0), "export const pkg: Package = {};", false);
+    assert!(other[0]
+        .message
+        .contains("export const local: LocalPackage"));
+}

@@ -78,6 +78,11 @@ impl World {
             "workspace": null,
             "members": [],
             "inputs": inputs,
+            "localChoice": "auto",
+            "localFound": false,
+            "localFiles": [],
+            "localLine": null,
+            "localManifest": null,
             "warnings": ["`json` 1.0.0 was yanked"],
             "packages": [
                 package("app", &self.root, &[("util", self.util()), ("json", self.json())], false),
@@ -202,5 +207,34 @@ fn a_new_member_ends_a_record() {
     });
     assert!(w.read().is_some());
     w.package(&base.join("new1"), "new1", "");
+    assert!(w.read().is_none());
+}
+
+#[test]
+fn a_record_is_of_the_local_files_that_were_asked_for() {
+    let w = world();
+    let text = "export const pkg: Package = { name: \"app\", version: \"0.1.0\", define: { DEBUG: \"false\" } };";
+    w.write(|r| {
+        r["localFound"] = true.into();
+        r["localLine"] = "package.local.velt: define.DEBUG".into();
+        r["localManifest"] = text.into();
+    });
+    let opened = w.read().unwrap();
+    assert_eq!(opened.graph.packages()[0].define["DEBUG"], "false");
+    assert_eq!(
+        opened.local.line.as_deref(),
+        Some("package.local.velt: define.DEBUG")
+    );
+    assert!(opened.local.manifest.is_some());
+    assert_eq!(opened.graph.local_choice(), "auto");
+    // `--locked` uses none of them.
+    assert!(w.read_with(true).is_none());
+    // One made for another choice is no record of this one, unless there is no local file.
+    w.write(|r| r["localChoice"] = "none".into());
+    assert_eq!(w.read().unwrap().graph.local_choice(), "");
+    w.write(|r| {
+        r["localChoice"] = "none".into();
+        r["localFound"] = true.into();
+    });
     assert!(w.read().is_none());
 }

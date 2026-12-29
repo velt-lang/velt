@@ -248,4 +248,12 @@ describe("a build that was up to date", () => {
     expect(await s.fails("app", ["build", "--locked"])).toContain("velt.lock.json");
     expect(await withVelt(s, "app")).toBe("ui on far");
   });
+
+  it("sees a workspace's file that appears nearer to the package", async () => {
+    const s = await world();
+    expect(await withVelt(s, "app")).toBe("ui on low");
+    library(s, "lib/ui/low", "low", "", `"near"`);
+    workspace(s, "lib/ui", `members: [".", "low"]`);
+    expect(await withVelt(s, "app")).toBe("ui on near");
+  });
 });

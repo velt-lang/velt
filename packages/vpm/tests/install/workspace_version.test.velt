@@ -7,6 +7,8 @@ import { platform } from "velt/os";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { install } from "../../src/install/install";
+import { localView } from "../../src/local/in_force";
+import { AUTO_LOCAL } from "../../src/local/local_layer";
 import { manifestAt } from "../../src/manifest/manifest_at";
 import { publishedManifest } from "../../src/registry/published_manifest";
 import { publish } from "../../src/registry/publish";
@@ -115,6 +117,32 @@ describe("a member with `version: \"workspace\"`", () => {
       `export const workspace: Workspace = { members: ["**"], version: "9.9.9" };\n`,
     );
     expect(await r.error(UPDATE)).toContain("no folder above has a velt.workspace.velt");
+  });
+
+  it("is that version beside a local file", async () => {
+    const r = new Repo();
+    const ui = join(r.lib, "ui");
+    const local = (dir: string, fields: string): void => put(
+      dir,
+      "package.local.velt",
+      `export const local: LocalPackage = { ${fields} };\n`,
+    );
+    local(ui, `define: { MODE: "1" }`);
+    // What the compiler builds with, and what `velt manifest --json` says.
+    const merged = (await install(ui, r.loc, PLAIN)).local?.manifest ?? "";
+    expect(merged).toContain(`version: "0.7.0"`);
+    expect(merged).toContain("MODE");
+    expect(localView(ui, AUTO_LOCAL).manifest).toContain(`version: "0.7.0"`);
+
+    // Taken from the workspace in place of the registry's, by the number it has there.
+    await r.publish("low", "0.7.0");
+    r.depends(`low: "0.7"`);
+    await r.install();
+    local(r.app, `dependencies: { low: { path: "../lib/low" } }`);
+    expect((await r.install()).local?.files).toEqual([join(r.app, "package.local.velt")]);
+    r.file(`members: ["*"], version: "0.8.0"`);
+    const error = await r.error();
+    expect(error).toContain("is 0.8.0, and app asks for ^0.7");
   });
 
   it("is an error that names both files where there is no number", () => {

@@ -21,6 +21,16 @@ export function packageShape(): Shape {
   };
 }
 
+/** `package.local.velt`: `export const local: LocalPackage = { … }`. */
+export function localShape(): Shape {
+  return {
+    file: "package.local.velt",
+    binding: "local",
+    typeName: "LocalPackage",
+    message: "the local file must be one `export const local: LocalPackage = { … }`",
+  };
+}
+
 /** `velt.workspace.velt`: `export const workspace: Workspace = { … }`. */
 export function workspaceShape(): Shape {
   return {

@@ -21,10 +21,26 @@ use vpm::registry::Index;
 use crate::line_index::LineIndex;
 use crate::registry::{locations_for, Lookup, RegistryData};
 
-/// Whether `path` is a package manifest.
+/// Whether `path` is a package manifest, or a local file beside or above one.
 pub fn is_manifest(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n == vpm::manifest::MANIFEST_FILE)
+        || is_local(path)
+}
+
+/// Whether `path` is a `package.local.velt`. Its text doesn't say which registry its packages come from,
+/// so none is asked about them: a private name could go to the public one.
+pub fn is_local(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n == vpm::manifest::LOCAL_FILE)
+}
+
+/// What is wrong in the local file `text` at `path`.
+pub fn local_diagnostics(text: &str, path: &Path) -> Vec<lsp_types::Diagnostic> {
+    let beside = path.with_file_name(vpm::manifest::MANIFEST_FILE);
+    let diags = vpm::manifest::read::local_problems(FileId(0), text, !beside.is_file());
+    let index = LineIndex::new(text);
+    diags.iter().map(|d| convert(&index, d)).collect()
 }
 
 /// The diagnostics for manifest `text` (in directory `dir`, for its `velt.lock.json` and
@@ -122,10 +138,12 @@ pub fn completion(
     offset: u32,
     data: &RegistryData,
     dir: Option<&Path>,
+    local: bool,
 ) -> CompletionList {
-    let mut items = ide::completions(text, offset);
+    let mut items = ide::completions(text, offset, local);
     let mut incomplete = false;
-    if let (Some(c), Some(loc)) = (reg::cursor(text, offset), locations_for(text, dir)) {
+    let loc = (!local).then(|| locations_for(text, dir)).flatten();
+    if let (Some(c), Some(loc)) = (reg::cursor(text, offset), loc) {
         match &c.ask {
             reg::Ask::Versions { name } => match data
                 .settle(COMPLETION_WAIT, || data.index(&loc, name))
@@ -178,8 +196,15 @@ fn item(index: &LineIndex, c: ide::Completion) -> CompletionItem {
 
 /// Hover at byte `offset` of manifest `text` (in directory `dir`, for its `velt.lock.json`): a
 /// field's documentation, or what the registry says about a dependency.
-pub fn hover(text: &str, offset: u32, data: &RegistryData, dir: Option<&Path>) -> Option<Hover> {
-    let (markdown, range) = match reg::dependency_at(text, offset) {
+pub fn hover(
+    text: &str,
+    offset: u32,
+    data: &RegistryData,
+    dir: Option<&Path>,
+    local: bool,
+) -> Option<Hover> {
+    let dependency = reg::dependency_at(text, offset).filter(|_| !local);
+    let (markdown, range) = match dependency {
         Some(dep) => {
             let loc = locations_for(text, dir)?;
             let index = match data.index(&loc, &dep.name) {
@@ -196,7 +221,7 @@ pub fn hover(text: &str, offset: u32, data: &RegistryData, dir: Option<&Path>) -
             (text, dep.name_range)
         }
         None => {
-            let h = ide::hover(text, offset)?;
+            let h = ide::hover(text, offset, local)?;
             (h.markdown, h.range)
         }
     };
