@@ -287,7 +287,7 @@ impl Program {
             literal_orders: _,
             arrow_defaults,
         } = self;
-        types.number(to, len.1, kept);
+        types.number(to, len, kept);
         defs.present_mut().for_each(|(_, d)| d.number(to));
         let left = |i: usize| match before.defs.get(i) {
             Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),

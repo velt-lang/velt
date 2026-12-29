@@ -18,6 +18,38 @@ pub struct TyTable {
     lowering: bool,
     /// With `one_error`: the iterator and generator types, whose second argument is an error type.
     pub iterators: Vec<super::DefId>,
+    /// In a program that has the numbers of a version before: what only that one had.
+    pub left: LeftOver,
+}
+
+/// The types and definitions that stand in a program for their numbers alone: the version it was numbered after had
+/// them, and nothing of the program names them (`Program::number`). What lowering is told of a type by its name
+/// says nothing of these.
+#[derive(Clone, Debug, Default)]
+pub struct LeftOver {
+    types: rustc_hash::FxHashSet<TyId>,
+    defs: rustc_hash::FxHashSet<super::DefId>,
+}
+
+impl LeftOver {
+    pub fn has_type(&self, t: TyId) -> bool {
+        self.types.contains(&t)
+    }
+
+    pub fn has_def(&self, d: super::DefId) -> bool {
+        self.defs.contains(&d)
+    }
+
+    /// What of `types` types and `defs` definitions `to` gives no number.
+    fn of(to: &super::NewNumbers, (defs, types): (usize, usize)) -> LeftOver {
+        let mut left = LeftOver {
+            types: (0..types as u32).map(TyId).collect(),
+            defs: (0..defs as u32).map(super::DefId).collect(),
+        };
+        to.types.iter().for_each(|t| _ = left.types.remove(t));
+        to.defs.iter().for_each(|d| _ = left.defs.remove(d));
+        left
+    }
 }
 
 /// What a type may mention, itself or in a part of it at any depth: found once, when the type is
@@ -136,9 +168,11 @@ impl TyTable {
         id
     }
 
-    /// Gives each type the number `to` says, of the `len` there are then. One that nothing gets keeps what `before`
-    /// has there.
-    pub(super) fn number(&mut self, to: &super::NewNumbers, len: usize, before: &TyTable) {
+    /// Gives each type the number `to` says, of the as many as `len` says there are then, after the definitions. One
+    /// that nothing gets keeps what `before` has there.
+    pub(super) fn number(&mut self, to: &super::NewNumbers, len: (usize, usize), before: &TyTable) {
+        self.left = LeftOver::of(to, len);
+        let len = len.1;
         let mut kinds = before.kinds.clone();
         let mut mentions = before.mentions.clone();
         kinds.resize(len, TyKind::Unit);
