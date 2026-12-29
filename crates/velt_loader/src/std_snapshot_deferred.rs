@@ -19,10 +19,27 @@ impl StdSnapshot {
         }
     }
 
-    /// What reads the text of std file `path` from the snapshot on its first use, when the
-    /// cache's own entry for it is of the file as it is on disk (same size and time): noted as
-    /// read for the build stamp now, as [`Self::read_unparsed`] notes it. `None` for a file it
-    /// lacks, that changed, or a toolchain's entry (compared by the file's bytes, so read now).
+    /// An installed file the unit key read and hashed in this load. The time in the
+    /// toolchain's snapshot tells us nothing about the installed copy.
+    pub(crate) fn hashed(&self, path: &Path, stat: (u64, u128), hash: &str) {
+        if self.shipped.is_none() {
+            return;
+        }
+        let Some(rel) = self.rel(path) else {
+            return;
+        };
+        if let Some(e) = self.entries.get(&rel).filter(|e| e.shipped) {
+            if e.size == stat.0 && e.hash == hash {
+                self.hashed.borrow_mut().insert(rel, stat);
+            } else {
+                self.hashed.borrow_mut().remove(&rel);
+            }
+        }
+    }
+
+    /// What reads the text of std file `path` on its first use, when the
+    /// cache has it as it is on disk (same size and time) or the unit key just confirmed
+    /// the toolchain's entry. Otherwise read now. Note it for the build stamp either way.
     ///
     /// The read fails when the file's size or time is no longer the entry's (std edited during
     /// the build): its text is then not the one the check saw. A snapshot whose bytes fail their
@@ -33,9 +50,10 @@ impl StdSnapshot {
         &self,
         path: &Path,
         listed: Option<(u64, u128)>,
+        keys: &crate::paths::FileKeys,
     ) -> Option<DeferredRead> {
         let rel = self.rel(path)?;
-        let entry = self.entries.get(&rel).filter(|e| !e.shipped)?;
+        let entry = self.entries.get(&rel)?;
         let Data::InFile {
             at,
             skel,
@@ -47,13 +65,26 @@ impl StdSnapshot {
         else {
             return None;
         };
-        let stat = (entry.size, entry.time);
+        let shipped = entry.shipped;
+        let stat = if shipped {
+            *self.hashed.borrow().get(&rel)?
+        } else {
+            (entry.size, entry.time)
+        };
         let now = listed.or_else(|| vpm::steady::stat(path))?;
         if now != stat {
             return None;
         }
         let (file, file_size) = self.file_of(shipped_file)?;
         let file = file.clone();
+        if shipped {
+            // Resolve through the load's directory listings, as read_std_unparsed
+            // does, so saving the index doesn't canonicalize every file separately.
+            let plain = keys.of(path) == self.real_root.join(&rel);
+            self.confirmed
+                .borrow_mut()
+                .insert(rel.clone(), (stat, Some(plain)));
+        }
         if listed.is_none() {
             let settled = Some(now).filter(|&(_, time)| vpm::probe::is_settled(time));
             vpm::probe::note_read(path, settled, entry.hash.clone());
@@ -66,16 +97,21 @@ impl StdSnapshot {
             if vpm::probe::stat(&path) != Some(stat) {
                 return Err(changed());
             }
-            let pair = (at, skel, src, skel_crc);
-            if let Some(text) =
-                read_pair(&file, file_size, pair).and_then(|(_, src)| String::from_utf8(src).ok())
-            {
-                return Ok(text);
+            if !shipped {
+                let pair = (at, skel, src, skel_crc);
+                if let Some(text) = read_pair(&file, file_size, pair)
+                    .and_then(|(_, src)| String::from_utf8(src).ok())
+                {
+                    return Ok(text);
+                }
             }
-            // The snapshot's copy is damaged: the file's, as long as it is what the check saw.
+            // A first use on install, or a damaged cache entry: take the file itself
+            // and check its contents, even if an edit restored the size and time.
             let text =
                 std::fs::read_to_string(&path).map_err(|e| format!("cannot read it: {e}"))?;
-            match vpm::probe::content_hash(text.as_bytes()) == hash {
+            match vpm::probe::content_hash(text.as_bytes()) == hash
+                && vpm::probe::stat(&path) == Some(stat)
+            {
                 true => Ok(text),
                 false => Err(changed()),
             }
