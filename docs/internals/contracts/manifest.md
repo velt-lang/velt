@@ -797,7 +797,11 @@ jsx: { importSource: "sigx" },  // or "velt/jsx" (the default), an "@alias" from
 - The JSX runtime of the package's modules ([jsx.md](jsx.md) "Choosing the provider"): a module
   containing JSX imports `<importSource>/jsx-runtime`. A `/** @jsxImportSource x */` comment in a
   file (or `// @jsxImportSource x`, which `tsc` ignores) wins; without either the source is
-  `velt/jsx`.
+  `velt/jsx`. When a program has errors, contains JSX of a package that names no source, and that
+  package depends on one with a `jsx-runtime` (a Velt package, or an npm package it imports or a git
+  dependency provides), it is checked once more with that runtime. If errors go away, the first error
+  says which dependency has the runtime and what to write, and those that went are left out
+  (`veltc`'s `driver/jsx_runtime.rs`). A package that means `velt/jsx` can say so.
 - The value is a module specifier: a dependency (`"sigx"`), `"velt/x"`, a `paths` alias, or a
   path starting with `./` / `../`, which is relative to the package root (not to the importing
   file, unlike a pragma). Each package's `jsx` applies to its own modules only

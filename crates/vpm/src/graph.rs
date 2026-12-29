@@ -236,6 +236,13 @@ impl PackageGraph {
         })
     }
 
+    /// Has the package in `root` take its JSX runtime from `source`, as if its `jsx.importSource` said so.
+    pub fn set_jsx_import_source(&mut self, root: &Path, source: &str) {
+        for package in self.packages.iter_mut().filter(|p| p.root == root) {
+            package.jsx_import_source = Some(source.to_string());
+        }
+    }
+
     /// The build-time constants of the build: the root package's (the first added) `define`.
     pub fn defines(&self) -> BTreeMap<String, String> {
         self.packages

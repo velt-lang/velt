@@ -124,11 +124,18 @@ pub fn check(
     ];
     let mut preload: Vec<String> = on_use.iter().map(|m| m.to_string()).collect();
     loop {
-        let (analysis, refused) = analyze_once(loader, path, overlay, &preload);
+        let (mut analysis, refused) = analyze_once(loader, path, overlay, &preload);
         let fresh: Vec<String> = (refused.into_iter())
             .filter(|p| !preload.contains(p))
             .collect();
         if fresh.is_empty() {
+            let file = analysis.modules.get(analysis.root).map(|m| m.file);
+            let here = |d: &Diagnostic| d.labels.first().map(|l| l.span.file) == file;
+            if (analysis.diagnostics.iter()).any(|d| d.is_error() && here(d)) {
+                let (sm, modules) = (&analysis.sm, &analysis.modules);
+                let about = loader.about_errors(path, sm, modules, analysis.root);
+                analysis.diagnostics.splice(0..0, about);
+            }
             return analysis;
         }
         preload.extend(fresh);
