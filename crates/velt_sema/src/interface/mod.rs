@@ -111,6 +111,26 @@ fn compared(name: &str) -> String {
     }
 }
 
+/// `name` where a type or a table of the program has it: without the number, as [`compared`].
+pub(crate) fn unnumbered(name: &str) -> &str {
+    left_of(name).map_or(name, |function| &name[..function.len() + TAKEN_OUT.len()])
+}
+
+/// What tells each of the definitions `of` of `p` from others of its kind and name: what other code sees of it,
+/// by structure and name.
+pub(crate) fn told_apart(p: &hir::Program, of: &[usize]) -> Vec<(usize, u64)> {
+    let mut h = Hashing::new(p);
+    (of.iter())
+        .map(|&i| {
+            let hash = match &p.defs[i] {
+                Def::Fn(f) => h.function(DefId(i as u32), f),
+                d => h.declaration(d).map_or(0, |(_, hash)| hash),
+            };
+            (i, hash)
+        })
+        .collect()
+}
+
 /// Is `f` the name of `name` (`main`, `std/fs::readFile`) without its module? A variable's
 /// initializer is edited as `const x`.
 fn is_named(name: &str, f: &str) -> bool {

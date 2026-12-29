@@ -105,7 +105,7 @@ impl Ctx<'_> {
             _ => None,
         };
         let found = match (lit(args.first()), lit(args.get(1)), args.len()) {
-            (Some(Lit::Str(fp)), Some(Lit::Int { value, .. }), 2) => u32::try_from(value)
+            (Some(Lit::Str(fp)), Some(Lit::Int { value, .. }), 2) => u32::try_from(value.get())
                 .ok()
                 .and_then(|i| self.gen.binding.handles.get(&fp, i)),
             _ => None,

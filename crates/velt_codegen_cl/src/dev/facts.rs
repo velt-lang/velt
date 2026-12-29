@@ -680,7 +680,7 @@ pub(crate) fn references(func: &Function) -> Vec<(u32, bool)> {
 }
 
 /// The statics `func` names.
-fn static_references(func: &Function) -> Vec<u32> {
+pub(super) fn static_references(func: &Function) -> Vec<u32> {
     let mut out = vec![];
     constants(func, &mut |c, _| {
         if let Const::Static(s) = c {

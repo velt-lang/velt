@@ -91,13 +91,11 @@ impl FnCx<'_, '_> {
     /// The body of the function being checked, or the statement of the module that `at` is in.
     fn code_around(&self, at: Span) -> Option<Span> {
         let f = self.cx.fn_info(self.body_def?);
-        let (body, name) = match f.source.get()? {
-            FnSource::Decl(d) => {
-                let body = super::driver::decl_body(self.cx.modules[f.module], d);
-                (body, d.sig.name.span)
-            }
+        let name = match f.source.get()? {
+            FnSource::Decl(d) => d.sig.name.span,
             FnSource::Default(_, b) => return Some(b.span),
         };
+        let body = self.own_body()?;
         // The functions that hold a module's statements have a name with an empty span
         // (`crate::module_scripts`).
         if name.lo < name.hi {

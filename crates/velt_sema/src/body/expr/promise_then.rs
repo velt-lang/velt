@@ -281,8 +281,8 @@ impl FnCx<'_, '_> {
         let body = super::setters::synth(ast::ExprKind::Ident(name), span);
         let arrow = super::setters::synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![param],
+                type_params: vec![].into(),
+                params: vec![param].into(),
                 ret: None,
                 throws: None,
                 body: ast::ArrowBody::Expr(Box::new(body)),

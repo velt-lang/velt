@@ -2,6 +2,7 @@
 //! functions a later version changes to what the whole run would make of them.
 
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use velt_vir::vir;
 
@@ -19,7 +20,7 @@ pub struct DebugKept {
     /// Each function's part of the parameter facts, after inlining (`numrep::params`).
     calls: Vec<numrep::params::Calls>,
     /// The parameter facts the run used (`numrep::params::merge_rounded`).
-    params: numrep::params::ParamFacts,
+    params: Arc<numrep::params::ParamFacts>,
     /// What else those are made of.
     rest: FactsRest,
 }
@@ -66,7 +67,11 @@ impl FactsRest {
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
 /// [`optimize_debug_delta`] needs. What it knows of the parameters from the calls is rounded, so
 /// that few edits change it (`numrep::params::merge_rounded`).
-pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
+pub fn optimize_debug_kept(
+    program: &mut vir::Program,
+    t: &mut PassTimings,
+    running: &mut crate::DevParams,
+) -> DebugKept {
     let helpers = debug_inlined(&program.funcs);
     let helper_bodies = (helpers.iter().enumerate())
         .filter(|(_, h)| **h)
@@ -76,7 +81,11 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
         t.time("inline", || inline::run_helpers(program, &helpers));
     }
     let calls: Vec<_> = program.funcs.iter().map(numrep::params::calls_of).collect();
-    let params = numrep::params::merge_rounded(&program.funcs, &program.statics, &calls);
+    let params = running.include_running(numrep::params::merge_rounded(
+        &program.funcs,
+        &program.statics,
+        &calls,
+    ));
     debug_passes(
         program,
         params.clone(),
@@ -87,6 +96,8 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
     // programs allocate through them).
     t.time("heap_calls", || heap_calls::run(program, false));
     let rest = FactsRest::of(program, None);
+    let params = Arc::new(params);
+    *running = crate::DevParams::used(params.clone());
     DebugKept {
         helpers,
         helper_bodies,
@@ -135,6 +146,7 @@ pub fn optimize_debug_delta(
     kept: &mut DebugKept,
     changed: &[usize],
     t: &mut PassTimings,
+    running: &mut crate::DevParams,
 ) -> Result<(), String> {
     let n = program.funcs.len();
     for &i in changed {
@@ -166,10 +178,14 @@ pub fn optimize_debug_delta(
     // The facts are of every call of the program: the same calls, the same facts.
     let rest = FactsRest::of(program, Some((&kept.rest, changed)));
     let whole = |program: &vir::Program, kept: &DebugKept| {
-        numrep::params::merge_rounded(&program.funcs, &program.statics, &kept.calls)
+        running.include_running(numrep::params::merge_rounded(
+            &program.funcs,
+            &program.statics,
+            &kept.calls,
+        ))
     };
     if others || rest != kept.rest {
-        if whole(program, kept) != kept.params {
+        if whole(program, kept) != *kept.params {
             for (i, function, calls) in before {
                 program.funcs[i] = function;
                 kept.calls[i] = calls;
@@ -178,12 +194,13 @@ pub fn optimize_debug_delta(
         }
     } else {
         debug_assert!(
-            whole(program, kept) == kept.params,
+            whole(program, kept) == *kept.params,
             "ICE: the same calls give other facts"
         );
     }
     kept.rest = rest;
-    debug_passes(program, kept.params.clone(), changed.to_vec(), t);
+    *running = crate::DevParams::used(kept.params.clone());
+    debug_passes(program, (*kept.params).clone(), changed.to_vec(), t);
     Ok(())
 }
 
