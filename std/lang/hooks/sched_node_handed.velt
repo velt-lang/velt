@@ -47,6 +47,10 @@ export const HR_LISTED: u32 = 33554432;
  */
 const BUSY = new Atomic<u64>(0);
 
+/** Just the decisions. A listing may still be counted after its entry was decided, and
+ * the listing's end asks nobody to look again (sched_handed_later.velt). */
+const DECIDING = new Atomic<u32>(0);
+
 /**
  * 1 from a listing until a decision tried (`tryDecide`) finds no unclaimed entry left: only then
  * do pops take the turn's work first (sched_turn_order.velt). A rejection every holder claimed in
@@ -335,7 +339,7 @@ export function listedUpTo(seq: usize): bool {
   let n = m.ld(g + t.E_HR_HEAD);
   // A decision takes entries off the list and counts itself under this lock.
   // Looking before the lock can miss both the entries and the decision.
-  let found = BUSY.load() !== 0;
+  let found = DECIDING.load() !== 0;
   while (n !== 0 && !found) {
     found = m.ld(x.get(n) + x.X_HR_SEQ) <= seq;
     n = m.ld(n + nd.N_UNHANDLED_NEXT);
@@ -435,6 +439,7 @@ function decide(g: usize, upTo: usize): void {
   }
   // Under the lock: the program's end sees these entries listed or this decision under way.
   BUSY.add(1);
+  DECIDING.add(1);
   unlock(g, k);
   // A test's window: the turns another worker's decision would wake must wait for this one.
   th.decidingWindow();
@@ -469,6 +474,7 @@ function decide(g: usize, upTo: usize): void {
     nd.release(n);
     mm.decided(took);
   }
+  DECIDING.sub(1);
   BUSY.sub(1);
 }
 

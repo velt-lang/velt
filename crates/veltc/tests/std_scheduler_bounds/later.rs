@@ -12,16 +12,18 @@ fn two_decisions_of_a_waiting_rejection_leave_one_reader() {
     let dir = test_dir::TestDir::new();
     let std = dir.path().join("std");
     copy_dir(&manifest().join("../../std"), &std);
-    // Let another decision take the earlier entry off the list and count itself
-    // just as listedUpTo is about to take the list lock.
+    // At the list lock a listing can still be counted after its entry was decided.
+    // Only the second look also has a decision in progress.
     let file = "lang/hooks/sched_node_handed.velt";
     let mut list = read_std(&std, file);
     let lock = "  const k = lock(g);\n  let n = m.ld(g + t.E_HR_HEAD);";
-    patch(&mut list, lock, &format!("  BUSY.add(1);\n{lock}"));
+    let before = "  BUSY.add(1);\n  if (seq === 2) DECIDING.add(1);";
+    let after = "  if (seq === 2) DECIDING.sub(1);\n  BUSY.sub(1);";
+    patch(&mut list, lock, &format!("{before}\n{lock}"));
     patch(
         &mut list,
         "  return found;",
-        "  BUSY.sub(1);\n  return found;",
+        &format!("{after}\n  return found;"),
     );
     std::fs::write(std.join(file), list).unwrap();
     let mut probe = read_std(&std, "lang/hooks/sched_handed_later.velt")
@@ -88,6 +90,7 @@ function hold(): void {
 // The earlier rejection was still listed when we looked. Its decision comes before
 // we can leave. The reader must remember to look again.
 function listed(seq: usize): bool {
+  if (seq === 1 && hr.listedUpTo(seq)) panic("a listing held back a report");
   if (seq === 2 && STEP.load() === 2) {
     if (!hr.listedUpTo(seq)) panic("an earlier decision is still running");
     STEP.store(3);

@@ -52,10 +52,8 @@ export function defer(k: usize): void {
   m.st(c + C_TASK, k);
   m.st(c + C_SEQ, m.load(t.main() + t.E_HR_SEQ));
   m.pushStack(atomicAddress(LATER), c, C_NEXT);
-  // A decision that emptied the list before the push reported nothing: this thread does.
-  if (!hr.pending()) {
-    decided();
-  }
+  // Look even during a listing: the decision may have finished before the push.
+  decided();
 }
 
 /** A decision ran (sched_node_handed.velt `tryDecide`): the oldest report waiting may come now. */
