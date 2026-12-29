@@ -1,0 +1,34 @@
+// Misuses the heap on purpose. Not a program: a module of the copy of std that
+// tests/wasm_threads.rs builds heap_checks.velt with, as only std reaches these functions.
+import { addressStore } from "velt/lang/intrinsics";
+import { blockAlloc, blockFree } from "../lang/hooks/heap_threads";
+
+function put(at: u64): void {
+  // SAFETY: none, on purpose: memory given back.
+  unsafe {
+    addressStore<u8>(at as usize, 7);
+  }
+}
+
+/** Takes `n` blocks of 100 bytes and keeps them. */
+export function keep(n: i64): void {
+  for (let i: i64 = 0; i < n; i++) {
+    blockAlloc(100, 8);
+  }
+}
+
+/** One wrong use of a block of `size` bytes, then the heap goes on. */
+export function misuse(what: string, size: u64): void {
+  const p = blockAlloc(size, 16);
+  if (what === "inside") {
+    blockFree(p + 16, size, 16);
+    return;
+  }
+  blockFree(p, size, 16);
+  if (what === "twice") {
+    blockFree(p, size, 16);
+  } else if (what === "write") {
+    put(p + size - 1);
+    blockAlloc(size, 16);
+  }
+}

@@ -1,0 +1,45 @@
+// velt/lang/hooks (internal): the threads of the executor's workers in a WebAssembly program of
+// several threads (`#sched-thread`'s `threads` variant, docs/internals/design/wasm-threads.md): each
+// is a Web Worker (in node a worker thread) with an instance of its own of the same module over
+// the same memory. The glue has some ready, so a start is a message to the page's thread, which
+// hands it on. What the instance needs is made here: a stack and the thread-local values' block.
+
+import { place } from "./heap_spans";
+
+declare host("velt:threads") function count(): u32;
+declare host("velt:threads") function begin(start: u32, arg: u32, stack: u32, size: u32): void;
+
+/** Threads can start here (whether there are any to start is the count's to say: 1 without). */
+export const SUPPORTED: bool = true;
+
+/**
+ * A thread's stack, with its thread-local values below it: as much as natively (thread_posix.velt).
+ * Its pages stay untouched, and so take no memory, until they are used.
+ */
+const STACK: usize = 8388608;
+
+/** The workers the glue was asked for, else the machine's cores. */
+export function cores(): usize {
+  const n = count();
+  return n === 0 ? 1 : (n as usize);
+}
+
+/** Starts a thread running the exported C function `start` with `arg`. */
+export function start(start: usize, arg: usize): bool {
+  return run(start, arg);
+}
+
+/** As `start`: a thread of a WebAssembly program never ends on its own. */
+export function startDetached(start: usize, arg: usize): bool {
+  return run(start, arg);
+}
+
+function run(f: usize, arg: usize): bool {
+  // Outside the block counts, as natively: it lasts as long as the program.
+  const stack = place(STACK as u64, 16) as usize;
+  if (stack === 0) {
+    return false;
+  }
+  begin(f as u32, arg as u32, stack as u32, STACK as u32);
+  return true;
+}
