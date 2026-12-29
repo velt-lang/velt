@@ -16,6 +16,27 @@ use crate::hooks;
 /// load (`lazy_std::exists`) are absent from the program (`hir::Def::Absent`), as a build with
 /// std loaded on demand has none of them; marked without reading them (reading one of std's
 /// unit decodes it). Gives which are, by index.
+/// TRIAL: is definition `i` on the list of `VELT_X_LEFT` (a file with one bit for each)?
+pub(crate) fn left(i: usize) -> bool {
+    static L: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let l = L.get_or_init(|| {
+        std::env::var_os("VELT_X_LEFT").map_or(vec![], |f| std::fs::read(f).expect("the list"))
+    });
+    l.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1)
+}
+
+/// TRIAL: which definitions may be put on the list: `i kind` for each, to the file `VELT_X_ALL`.
+fn say_all(cx: &mut Ctx, n: usize) {
+    let Some(f) = std::env::var_os("VELT_X_ALL") else { return };
+    let mut t = String::new();
+    for i in 0..n {
+        let Some((kind, _)) = cx.unit_sums.places.get(i) else { break };
+        let walked = crate::body::lazy_std::walks(cx, DefId(i as u32));
+        t.push_str(&format!("{i} {kind} {}\n", u8::from(walked)));
+    }
+    std::fs::write(f, t).expect("the list");
+}
+
 fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
     if cx.units_stage != crate::units::Stage::App {
         return vec![];
@@ -35,9 +56,12 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
             _ => false,
         }
     };
-    let absent: Vec<bool> = (absent.iter().enumerate())
+    let mut absent: Vec<bool> = (absent.iter().enumerate())
         .map(|(i, &a)| a && code(i))
         .collect();
+    for (i, a) in absent.iter_mut().enumerate() {
+        *a |= left(i);
+    }
     let show = std::env::var_os("VELT_UNITS_ABSENT").is_some();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
         if show {
@@ -61,6 +85,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         "ICE: a class's object was left without its static members"
     );
     let absent = mark_absent(cx);
+    say_all(cx, absent.len());
     let mut unchecked = crate::body::lazy_std::stub_unreached(cx);
     // By units, the std functions the program doesn't reach, as lazy std leaves them.
     unchecked.extend(crate::body::lazy_std::units_stubs(cx));

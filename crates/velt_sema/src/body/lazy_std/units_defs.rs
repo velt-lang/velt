@@ -141,7 +141,7 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
     let mut out = vec![];
     let absent = not_there(cx, n);
     let signed = signature_read(cx, n);
-    for i in (0..n).filter(|&i| !absent[i]) {
+    for i in (0..n).filter(|&i| !absent[i] && !crate::finalize::left(i)) {
         let Some((kind, m)) = cx.unit_sums.places.get(i) else {
             break;
         };
