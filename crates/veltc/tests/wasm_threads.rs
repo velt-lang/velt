@@ -350,6 +350,17 @@ fn a_trap_writes_what_stdout_holds() {
     }
 }
 
+/// Both streams can have text left when main returns or process.exit ends the program.
+#[test]
+fn the_console_finishes_both_streams() {
+    let Some(module) = threads_module::build("tails", &[], None, "wasm32-unknown-unknown") else {
+        return;
+    };
+    let out = run(&module, "tails.mjs", 1);
+    assert!(out.status.success(), "{out:?}");
+    let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+}
+
 /// std's own deep walks stop before a worker's stack is out, for which it has to know where that is.
 #[test]
 fn std_knows_the_end_of_each_workers_stack() {

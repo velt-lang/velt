@@ -93,7 +93,8 @@ export async function loadVelt(source, host = {}) {
     coming = false;
     rt.enter(() => rt.exports.velt_turn());
   };
-  const write = host.write ?? defaultWrite();
+  const consoleOut = host.write ? undefined : defaultWrite();
+  const write = host.write ?? consoleOut;
   const refs = host.refs ?? new HostRefs();
   let resolve, reject, timer;
   const rt = {
@@ -122,6 +123,11 @@ export async function loadVelt(source, host = {}) {
         channel.port1.close();
         channel.port2.close();
       }
+      try {
+        consoleOut?.finish();
+      } catch (e) {
+        error ??= e;
+      }
       if (host.ended) host.ended(code, error);
       else if (error === undefined) resolve(code);
       else reject(error);
@@ -142,13 +148,15 @@ export async function loadVelt(source, host = {}) {
           try {
             rt.exports.__stack_pointer.value = rt.stackTop;
             rt.exports.velt_flush();
-            // The browser's default console also buffers the unfinished line.
-            if (!host.write) write.finishLine();
           } catch {
             // A second fault in the writer must leave the original failure visible.
           }
         }
         if (trap) {
+          // A console holds its own unfinished lines. Show them before the
+          // report, also when the page is collecting output from workers.
+          consoleOut?.finish();
+          host.beforeTrap?.();
           write(2, new TextEncoder().encode(`wasm trap: ${message}\n`));
           return rt.end(134);
         }
@@ -729,7 +737,7 @@ export function fetchHost(hostFetch = (url, init) => globalThis.fetch(url, init)
 }
 
 /** console-based output for browsers: decodes UTF-8 per stream and logs whole lines. */
-function defaultWrite() {
+export function defaultWrite() {
   const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
   const pending = { 1: "", 2: "" };
   const write = (stream, bytes) => {
@@ -738,9 +746,12 @@ function defaultWrite() {
     pending[stream] = lines.pop();
     for (const line of lines) (stream === 2 ? console.error : console.log)(line);
   };
-  write.finishLine = () => {
-    const tail = pending[1] + decoders[1].decode();
-    if (tail) console.log(tail);
+  write.finish = () => {
+    for (const stream of [1, 2]) {
+      const tail = pending[stream] + decoders[stream].decode();
+      pending[stream] = "";
+      if (tail) (stream === 2 ? console.error : console.log)(tail);
+    }
   };
   return write;
 }

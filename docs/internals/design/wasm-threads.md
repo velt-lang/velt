@@ -177,6 +177,11 @@ and a task that waits for a host's promise, stay on worker 0.
 
 ### Ends
 
+Without a `write` callback the browser page collects stdout and stderr separately across workers.
+Its console prints complete lines as they arrive and the last unfinished line of each stream when
+the program ends. A trap's report follows those lines. Node workers write directly to the standard
+streams.
+
 - **A promise** of a task on another worker settles through shared memory, as natively. A
   *host's* promise belongs to worker 0.
 - **A panic**, `process.exit` or an uncaught error on any thread prints its message, then the

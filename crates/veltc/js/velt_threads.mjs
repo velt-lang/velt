@@ -22,7 +22,7 @@
 // any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there, and
 // the console says why. So it is in a browser without `Atomics.waitAsync`.
 
-import { VeltExit, clockHost, envHost, loadVelt } from "./velt_web.mjs";
+import { VeltExit, clockHost, defaultWrite, envHost, loadVelt } from "./velt_web.mjs";
 
 const node = globalThis.process?.getBuiltinModule;
 const threads = node?.("node:worker_threads");
@@ -57,6 +57,10 @@ export async function runVelt(source, options = {}) {
   const count = shares ? wanted : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
+  // A line can end on a different worker from the one that began it. The
+  // page owns the console and sees the buffered writes before it ends.
+  // Node's workers write straight to their file descriptors as before.
+  const consoleOut = threads || options.write ? undefined : defaultWrite();
   const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin, env: options.env };
   // The writes every worker sent so far: messages of two workers may come in either order, and the
   // end, which one of them tells, must not overtake what another printed before it.
@@ -79,6 +83,11 @@ export async function runVelt(source, options = {}) {
       }
       over = true;
       for (const w of all) w.terminate();
+      try {
+        consoleOut?.finish();
+      } catch (e) {
+        error ??= e;
+      }
       if (error === undefined) resolve(code);
       else reject(error);
     };
@@ -94,9 +103,11 @@ export async function runVelt(source, options = {}) {
       const w = newWorker(orFails((message) => {
         if (message.write) {
           printed++;
-          options.write(message.write, message.bytes);
+          if (consoleOut) consoleOut(message.write, message.bytes);
+          else options.write(message.write, message.bytes);
           ending?.();
         }
+        else if (message.beforeTrap) consoleOut?.finish();
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
         else if (message.end) {
           told = true;
@@ -113,7 +124,7 @@ export async function runVelt(source, options = {}) {
     };
     // The other workers and the executor's monitor, while `main` already runs. Not before worker 0
     // has its instance: the first one lays out the memory.
-    const prints = options.write !== undefined;
+    const prints = consoleOut !== undefined || options.write !== undefined;
     const spare = () => {
       for (let i = 0; i < count && count > 1; i++) ready.push(make({ prints }));
     };
@@ -273,6 +284,7 @@ async function workerMain(message, post, begun) {
     behind,
     write,
     imports,
+    beforeTrap: threads ? undefined : () => post({ beforeTrap: true }),
     trapped() {
       const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
       return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
