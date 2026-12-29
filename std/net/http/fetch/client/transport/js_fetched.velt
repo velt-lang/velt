@@ -29,7 +29,7 @@ import {
  * task ends with the wait.
  */
 export async function settled(
-  op: Promise<void, IoError>,
+  op: Promise<void>,
   call: HostRef,
   signal: AbortSignal | null,
 ): Promise<void> throws IoError | AbortError {

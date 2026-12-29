@@ -26,15 +26,17 @@ pub(crate) enum Walk {
     Try,
     TryKept,
     TryWritten,
+    TryLazy,
 }
 
 impl Walk {
-    pub(in crate::lower) const ALL: [Walk; 5] = [
+    pub(in crate::lower) const ALL: [Walk; 6] = [
         Walk::Stops,
         Walk::StopsKept,
         Walk::Try,
         Walk::TryKept,
         Walk::TryWritten,
+        Walk::TryLazy,
     ];
 
     pub(in crate::lower) fn glue(self) -> Glue {
@@ -44,6 +46,7 @@ impl Walk {
             Walk::Try => Glue::AnyUnboxTry,
             Walk::TryKept => Glue::AnyUnboxTryKept,
             Walk::TryWritten => Glue::AnyUnboxTryWritten,
+            Walk::TryLazy => Glue::AnyUnboxTryLazy,
         }
     }
 
@@ -54,6 +57,7 @@ impl Walk {
             Walk::Try => "anywalktry",
             Walk::TryKept => "anywalktrykept",
             Walk::TryWritten => "anywalktrywritten",
+            Walk::TryLazy => "anywalktrylazy",
         }
     }
 }
@@ -216,8 +220,8 @@ impl FnLower<'_, '_> {
     /// The body of `Glue::AnyWalk`: that of the glue it stands in for, with
     /// [`Self::any_view_walked`] for the conversion.
     pub(in crate::lower) fn any_walk_body(&mut self, args: &[vir::Local], of: Walk, ty: TyId) {
-        self.keeps_members = !matches!(of, Walk::Stops | Walk::Try);
-        self.cast_fail.written = of == Walk::TryWritten;
+        self.keeps_members = matches!(of, Walk::StopsKept | Walk::TryKept | Walk::TryWritten);
+        self.cast_fail.written = matches!(of, Walk::TryWritten | Walk::TryLazy);
         self.cast_fail.walks = true;
         match of {
             Walk::Stops | Walk::StopsKept => {

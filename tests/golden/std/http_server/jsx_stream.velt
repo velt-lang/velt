@@ -99,7 +99,7 @@ function page(delay: i64, cues: Cues | null): Element {
 async function* reportEnd(
   body: BodyStream,
   lines: Channel<string>,
-): AsyncGenerator<u8[], IoError | AbortError> {
+): AsyncGenerator<u8[]> throws IoError | AbortError {
   for await (const chunk of body) {
     yield chunk;
   }

@@ -1,0 +1,3 @@
+http_handler_changes_rejected_value.velt:31:11: error: this async closure changes `n` of a value reached from captured `box` (through `settle(…)`), so it must stay on the task that created it
+http_handler_changes_rejected_value.velt:30:24: but it is passed here to a function that runs it on other threads
+  = note: each call runs on another thread with its own copy of `box`, so the change would be lost: share the object, `const box = shared(new Mutex(new Box(…)))` changed with `box.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

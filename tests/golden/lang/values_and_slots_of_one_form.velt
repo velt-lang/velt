@@ -1,0 +1,25 @@
+// Functions that throw nothing in values and in slots of tables, beside others of the same type or
+// slot that do: each is called by the form its callers use.
+const jobs: ((n: number) => Promise<number>)[] = [];
+jobs.push(async (n) => n + 1);
+const by = jobs.length;
+jobs.push(async (n) => n + by);
+jobs.push((n) => { if (n > 5) { throw new RangeError("job"); } return Promise.resolve(n); });
+class Base { run(n: number): Promise<number> { if (n > 5) { throw new RangeError("base"); } return Promise.resolve(n); } }
+class Later extends Base { override async run(n: number): Promise<number> { return n * 2; } }
+interface Runs { go(n: number): Promise<number>; }
+class A implements Runs { go(n: number): Promise<number> { if (n > 5) { throw new RangeError("a"); } return Promise.resolve(n); } }
+class B implements Runs { async go(n: number): Promise<number> { return n * 3; } }
+function plain(n: number): number { return n; }
+const fs: ((n: number) => number)[] = [plain, (n) => { if (n > 5) { throw new RangeError("fs"); } return n; }];
+async function main(): Promise<void> {
+  const bases: Base[] = [new Base(), new Later()];
+  const runs: Runs[] = [new A(), new B()];
+  for (const n of [1, 9]) {
+    for (const j of jobs) { try { console.log(await j(n)); } catch (e) { console.log(String(e)); } }
+    for (const j of bases) { try { console.log(await j.run(n)); } catch (e) { console.log(String(e)); } }
+    for (const j of runs) { try { console.log(await j.go(n)); } catch (e) { console.log(String(e)); } }
+    for (const j of fs) { try { console.log(j(n)); } catch (e) { console.log(String(e)); } }
+  }
+}
+main();

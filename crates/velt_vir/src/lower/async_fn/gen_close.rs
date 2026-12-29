@@ -161,6 +161,46 @@ impl FnLower<'_, '_> {
         self.switch_to(ok_bb);
     }
 
+    /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
+    /// for_iter.rs: `if (<open>) { <iterator>.return(); }`)?
+    pub(in crate::lower) fn closes_iterator(&self, fin: &hir::Block) -> bool {
+        let [hir::Stmt {
+            kind: hir::StmtKind::If { cond, .. },
+            ..
+        }] = fin.stmts.as_slice()
+        else {
+            return false;
+        };
+        let (hir::ExprKind::Local(l, _), Some(def)) = (&cond.kind, self.cx.cur_def) else {
+            return false;
+        };
+        match self.cx.hir.def(def) {
+            hir::Def::Fn(f) => {
+                (f.body.locals.get(l.0 as usize)).is_some_and(|l| l.name.starts_with("<open@"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Lowers `lower`; with `quiet` an error thrown in it is dropped and what follows it goes on:
+    /// where an error leaves a loop, what closing its iterator throws doesn't replace it.
+    pub(in crate::lower) fn losing_errors(&mut self, quiet: bool, lower: impl FnOnce(&mut Self)) {
+        let Some(ty) = (self.cx.hir.types().one_error).filter(|_| quiet && !self.dead()) else {
+            return lower(self);
+        };
+        let vt = self.cx.ty(ty);
+        let slot = self.new_local(vt, Some("lost".into()));
+        let (handler, after) = (self.new_block(), self.new_block());
+        self.push_scope(ScopeKind::Try { handler, slot, ty });
+        lower(self);
+        self.pop_scope();
+        self.goto(after);
+        self.switch_to(handler);
+        self.drop_glue(Place::local(slot), ty);
+        self.goto(after);
+        self.switch_to(after);
+    }
+
     /// [`Work::GenReturn`]: `f$return(state, cx) -> u32`, `cx` what it polls with
     /// ([`EXPLICIT_CLOSE`] or null). A running body (tag `GEN_RUNNING`) is left as it is:
     /// [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as the drop,
@@ -241,6 +281,7 @@ impl FnLower<'_, '_> {
         let (err, closed) = (lw.new_block(), lw.new_block());
         lw.branch(threw, err, closed);
         lw.switch_to(err);
+        // (Its drop reports it where it asks, generator.rs.)
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));

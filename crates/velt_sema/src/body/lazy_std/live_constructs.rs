@@ -10,7 +10,7 @@ use crate::hir::{self, DefId, TyId, TyKind};
 
 #[path = "live_circular.rs"]
 mod circular;
-use circular::{held, live_insts, may_cycle};
+use circular::may_cycle;
 #[path = "live_demanded.rs"]
 mod demanded;
 pub(super) use demanded::demanded_for;
@@ -288,7 +288,12 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
             }
         }
     }
-    let thrown: Vec<TyId> = thrown.into_iter().filter(|&t| !is_param(cx, t)).collect();
+    // The one error type (`TyTable::one_error`) says that a call through a value may throw: whatever
+    // makes the error it throws is live code, which has the error's class.
+    let one = cx.ty.table.one_error;
+    let thrown: Vec<TyId> = (thrown.into_iter())
+        .filter(|&t| !is_param(cx, t) && one != Some(t))
+        .collect();
     let bit = Construct::Format.bit();
     let format = !demanded_for(cx.lazy.live.present) & bit != 0
         && thrown.iter().any(|&t| format_bit(cx, t) != 0);
@@ -433,7 +438,7 @@ pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
 
 /// The class of hook `index` of the table, when the program has it.
 pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
-    match cx.std_def(&velt_common::std_hooks::HOOKS[index].qualified()) {
+    match cx.std_def(velt_common::std_hooks::HOOKS[index].qualified()) {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
@@ -456,8 +461,8 @@ pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
         return false;
     }
     let h = &velt_common::std_hooks::HOOKS[index];
-    cx.demand_std(&h.module());
-    match cx.std_def(&h.qualified()) {
+    cx.demand_std(h.module());
+    match cx.std_def(h.qualified()) {
         Some(crate::ctx::Item::Def(d)) => super::mark(cx, d),
         _ => false,
     }

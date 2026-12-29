@@ -6,9 +6,6 @@
  * value): the same promise in JS, so it settles when `p` does, without the microtask a `then`
  * callback waits for (#3277). `f` converts the value; what `p` rejects with passes through.
  */
-export async function promiseConvert<T, E, U>(
-  p: Promise<T, E>,
-  f: (value: T) => U,
-): Promise<U> throws E {
+export async function promiseConvert<T, U>(p: Promise<T>, f: (value: T) => U): Promise<U> {
   return f(await p);
 }

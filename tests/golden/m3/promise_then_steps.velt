@@ -5,11 +5,11 @@
 
 class Failed extends Error {}
 
-async function value(n: number): Promise<number, Failed> {
+async function value(n: number): Promise<number> throws Failed {
   return n;
 }
 
-async function fail(message: string): Promise<number, Failed> {
+async function fail(message: string): Promise<number> throws Failed {
   throw new Failed(message);
 }
 

@@ -1,0 +1,14 @@
+interface 1
+base 1
+override 11
+value 1
+here 1
+here 1
+here 11
+interface caught RangeError own 2
+base 2
+override caught TypeError over 2
+value caught RangeError own 2
+here caught own 2
+here 2
+here caught over 2

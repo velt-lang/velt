@@ -15,8 +15,10 @@ use crate::defs::{AdtInfo, FieldInfo};
 use crate::hir::{AdtKind, DefId, FloatTy, Nothing, TyId, TyKind};
 
 /// The generators whose code this is about.
-const GENERATORS: [&str; 2] = [
+const GENERATORS: [&str; 3] = [
     "velt/encoding/json/generate/read",
+    // (No code at all for plain data: writing it meets no error.)
+    "velt/encoding/json/generate/fault",
     "velt/encoding/json/generate/write",
 ];
 

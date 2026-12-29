@@ -7,6 +7,7 @@ use crate::body::expr::any_text::TEXT_FNS;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::throws::common::{thrown_error, unwrapped};
 
 use super::converts::{
     any_call_args, called_with, dynamic_from_packages, in_library_module, Converts,
@@ -92,6 +93,8 @@ pub(super) fn named(cx: &Ctx) -> Named {
         any_args: Vec<TyId>,
         /// std's code, of which neither what it throws nor what it gives dynamic calls is asked.
         std: bool,
+        /// `thrownError`.
+        wrap: Option<DefId>,
     }
     impl Visit for Types {
         fn expr(&mut self, e: &Expr) {
@@ -107,7 +110,7 @@ pub(super) fn named(cx: &Ctx) -> Named {
             }
             match &e.kind {
                 E::Throw(_) if self.std => {}
-                E::Throw(x) => parts(x, &mut |x| self.thrown.push(x.ty)),
+                E::Throw(x) => parts(x, &mut |x| self.thrown.push(unwrapped(x, self.wrap).ty)),
                 E::Call {
                     callee: Callee::Def(d, args),
                     ..
@@ -119,6 +122,7 @@ pub(super) fn named(cx: &Ctx) -> Named {
     let texts: Vec<DefId> = (TEXT_FNS.iter()).filter_map(|f| cx.prelude_fn(f)).collect();
     let new = || Types {
         converted: Converts::new(&texts),
+        wrap: thrown_error(cx),
         ..Types::default()
     };
     let (mut own, mut std) = (new(), new());

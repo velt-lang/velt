@@ -234,3 +234,23 @@ function main() {
         &[(writes, reads), (reads, writes)],
     );
 }
+
+/// A closure in a call that is an error is in no body, and made all the same: the modes of the edited
+/// function alone are not asked for, and the reload refuses the edit for its error.
+#[test]
+fn an_edit_with_an_error_around_a_closure_refuses_for_the_error() {
+    let src = "function run(f: () => Promise<void>): void { f().catch(() => {}); }
+async function main(): Promise<void> {
+  const held = [1];
+  run(async () => { held.push(2); console.log(held.length); });
+  await sleep(1);
+}
+";
+    let edited = src.replacen("  run(async", "  sleep(1)(async", 1);
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &edited)]);
+    assert!(
+        matches!(&out, Reload::Refused(why) if why.contains("not callable")),
+        "{out:?}"
+    );
+}

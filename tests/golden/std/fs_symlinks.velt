@@ -50,17 +50,17 @@ async function main() {
 
   try {
     await stat(`${dir}/dangling`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("stat dangling:", e.code);
   }
   try {
     await readlink(`${dir}/file.txt`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("readlink file:", e.code);
   }
   try {
     await symlink("file.txt", `${dir}/to_file`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("symlink twice:", e.code);
   }
   await remove(`${dir}/to_dir`);

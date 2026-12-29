@@ -13,6 +13,7 @@ use super::downcast::Instance;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::narrow::Fact;
+use crate::body::readonly_arrays::TESTED;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Intrinsic, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -113,6 +114,7 @@ impl FnCx<'_, '_> {
             "object" => return self.dynamic_to_object_fact(l),
             _ => return vec![],
         };
+        self.mark_local(l, TESTED);
         vec![Fact::Class(l, t)]
     }
 
@@ -243,6 +245,7 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(self.local_ty(l)) != Some(Dynamic::Unknown) {
             return None;
         }
+        self.mark_local(l, TESTED);
         self.eq_value_type(test).map(|t| vec![Fact::Class(l, t)])
     }
 
@@ -322,7 +325,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` a string, number, boolean or literal type, or a union of those?
-    fn is_value_type(&mut self, t: TyId) -> bool {
+    pub(crate) fn is_value_type(&mut self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             hir::TyKind::Str
             | hir::TyKind::Bool

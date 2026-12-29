@@ -58,6 +58,6 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
         return Some("errors to follow no more");
     }
-    let warning = cx.ending_warning().or_else(|| cx.missed_by_clause());
+    let warning = cx.missed_by_clause();
     warning.map(|_| "a warning of its rounds")
 }

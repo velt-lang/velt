@@ -113,6 +113,7 @@ impl crate::body::FnCx<'_, '_> {
         (index, sites): (usize, &mut Vec<(usize, Span)>),
     ) -> hir::Expr {
         let h = self.anon_prop_value(name, value, dynamic);
+        let h = if dynamic { self.caught_as_any(h) } else { h };
         let is_fn = matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
         if !is_fn || !self.cx.written_method_name(&name.name) {
             return h;

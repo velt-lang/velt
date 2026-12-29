@@ -124,10 +124,10 @@ fn promises_dropped_on_another_worker_as_they_finish_free_their_results() {
 }
 
 /// The program of [`a_held_rejection_handled_before_the_microtasks_drain_is_not_reported`].
-const HELD_REJECTIONS: &str = r#"async function fail(tag: string): Promise<string, Error> {
+const HELD_REJECTIONS: &str = r#"async function fail(tag: string): Promise<string> {
   throw new Error(tag);
 }
-async function take(p: Promise<string, Error>): Promise<string> {
+async function take(p: Promise<string>): Promise<string> {
   try {
     return await p;
   } catch (e) {

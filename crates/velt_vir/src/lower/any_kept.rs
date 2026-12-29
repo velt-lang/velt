@@ -21,6 +21,9 @@
 //! write itself, as `o.n = 2.5` does (`keeps_members`, and the glue `AnyUnboxKept`, whose slow
 //! path builds the object). Where the conversion makes a view of the object instead
 //! (any_view.rs), the view is noted (`#kept` of std's `Proxy`) and its reads stop.
+//!
+//! A tuple's elements are converted when its view is made (tuple_view.rs): one that is such an object
+//! stops the write too. Its numbers stop where a read reaches them, as an array's do.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -125,18 +128,15 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// The `TypeError` where the part of an object, a record or an array at `p` (owned), read as its
-    /// field's or its elements' type `t`, is an object whose copy the program could tell from it
-    /// (`ObjectViews::unkept`). A cast the program writes makes the copy it always made: only a part
-    /// is read again. An array's elements are parts where the array is one: its view is noted as one
-    /// that keeps its numbers.
-    pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
+    /// The types of the objects that [`Self::part_unkept`] stops at for a part read as a `t`. None in a
+    /// program that makes proxies.
+    fn unkept_parts(&mut self, t: TyId) -> Vec<TyId> {
         let mut sources = vec![];
         for m in self.part_members(t) {
             sources.extend(self.cx.unkept_sources(m));
         }
         if sources.is_empty() || self.cx.boxing.proxies_anywhere.get() {
-            return;
+            return vec![];
         }
         // (Another member of a union may take it.)
         for m in self.part_members(t) {
@@ -145,6 +145,19 @@ impl FnLower<'_, '_> {
         }
         sources.sort_unstable();
         sources.dedup();
+        sources
+    }
+
+    /// The `TypeError` where the part of an object, a record or an array at `p` (owned), read as its
+    /// field's or its elements' type `t`, is an object whose copy the program could tell from it
+    /// (`ObjectViews::unkept`). A cast the program writes makes the copy it always made: only a part
+    /// is read again. An array's elements are parts where the array is one: its view is noted as one
+    /// that keeps its numbers.
+    pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
+        let sources = self.unkept_parts(t);
+        if sources.is_empty() {
+            return;
+        }
         let Some(imp) = self.cx.hir.any_impl() else {
             return;
         };
@@ -174,7 +187,7 @@ impl FnLower<'_, '_> {
             }
             seen.push(m);
             (self.part_members(e).into_iter())
-                .any(|m| !self.cx.unkept_sources(m).is_empty() || self.items_unkept(m, seen))
+                .any(|m| !self.unkept_parts(m).is_empty() || self.items_unkept(m, seen))
         })
     }
 
@@ -314,8 +327,8 @@ impl FnLower<'_, '_> {
         Some(self.field_place(&src, class, RECORD_KEPT))
     }
 
-    /// Does the conversion of an `any` to `t` build an object with an integer in it (one or-null,
-    /// or a union's member, too)?
+    /// Does the conversion of an `any` to `t` build an object with an integer in it (one or-null, a
+    /// union's member, or an element of a tuple, too)?
     pub(super) fn builds_integers(&mut self, t: TyId) -> bool {
         if let TyKind::Option(x, _) = self.cx.kind(t) {
             return self.builds_integers(x);
@@ -326,6 +339,9 @@ impl FnLower<'_, '_> {
                 let members: Vec<TyId> = (0..n).flat_map(|k| self.cx.variant_tys(t, k)).collect();
                 return members.into_iter().any(|m| self.builds_integers(m));
             }
+        }
+        if let TyKind::Tuple(es) = self.cx.kind(t) {
+            return self.cx.tuple_view(t) && es.into_iter().any(|e| self.builds_integers(e));
         }
         let mut seen = FxHashSet::from_iter([t]);
         let fields = self.object_fields(t);
@@ -361,9 +377,9 @@ impl FnLower<'_, '_> {
     }
 
     fn integers_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-        // (An object no copy is made of stops where a number does: `part_unkept`.)
+        // (An object no copy is made of stops where a number does.)
         self.integer_number(t)
-            || !self.cx.unkept_sources(t).is_empty()
+            || !self.unkept_parts(t).is_empty()
             || (seen.insert(t) && self.container_in(t, true, seen))
     }
 

@@ -99,7 +99,8 @@ impl FnCx<'_, '_> {
             Err(obj) => obj,
         };
         if prop.name == "message" {
-            match self.error_message_read(obj, want, span) {
+            let read = self.thrown_message(obj, want, span);
+            match read.or_else(|obj| self.error_message_read(obj, want, span)) {
                 Ok(h) => return Some(h),
                 Err(o) => obj = o,
             }
@@ -124,7 +125,9 @@ impl FnCx<'_, '_> {
         }
         self.note_field_read(prop.span);
         let write = matches!(want, Want::BorrowMut) && self.f.write_target;
-        self.proxy_field_src(obj.ty, write, span);
+        if !self.is_new_this(&obj) {
+            self.proxy_field_src(obj.ty, write, span);
+        }
         set_place_mode(&mut obj, base_mode(want));
         let mode = self.use_mode(fty, want);
         Some(self.mk(
