@@ -498,13 +498,24 @@ pub(crate) mod decoded {
         if !tracing() {
             return;
         }
-        let bt = std::backtrace::Backtrace::force_capture().to_string();
-        let mut frames = bt
-            .lines()
-            .map(str::trim)
-            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
-            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+        // By file, `ownership/kept_closures.rs bodies`: a debug build's symbols have no path.
+        let bt = std::backtrace::Backtrace::force_capture()
+            .to_string()
+            .replace('\\', "/");
+        let (mut function, mut sites) = ("", Vec::new());
+        for l in bt.lines().map(str::trim) {
+            match l.strip_prefix("at ") {
+                None => function = l.split_once(": ").map_or(l, |(_, f)| f),
+                Some(at) => {
+                    let file = at.split_once("crates/velt_sema/src/").map(|(_, f)| f);
+                    let file = file.and_then(|f| f.split_once(".rs:")).map(|(f, _)| f);
+                    if let Some(f) = file.filter(|f| *f != "ctx/def_table") {
+                        sites.push(format!("{f}.rs {function}"));
+                    }
+                }
+            }
+        }
+        let mut frames = sites.iter().map(String::as_str);
         let key = format!(
             "{} | {} <- {}",
             std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),
