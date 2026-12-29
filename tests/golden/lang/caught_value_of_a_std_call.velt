@@ -1,0 +1,47 @@
+// `catch (e: unknown)` is the thrown value also where no code of the program is known to throw: a
+// fault of a std function, a value thrown inside `JSON.stringify` (#7066).
+class Own {
+  constructor(public n: number) {}
+}
+
+class J {
+  toJSON(): any {
+    throw new Own(3) as any;
+  }
+}
+
+function b(n: number): string {
+  try {
+    return "x".repeat(n);
+  } catch (e: unknown) {
+    return typeof e === "string" ? e : "other";
+  }
+}
+
+console.log(b(2), b(-1));
+try {
+  console.log(JSON.stringify([new J()]));
+} catch (e: unknown) {
+  console.log(e instanceof Own ? e.n : "none");
+}
+try {
+  console.log("quiet");
+} catch (e: unknown) {
+  console.log(typeof e);
+}
+try {
+  console.log("quiet");
+} catch (e: any) {
+  console.log(e.message);
+}
+const f = (x: number): number => x + 1;
+try {
+  throw f as any;
+} catch (e) {
+  console.log("got", e.message);
+}
+try {
+  throw f as any;
+} catch (e: unknown) {
+  console.log("got", e === f);
+}

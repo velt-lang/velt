@@ -52,12 +52,12 @@ describe("a download", () => {
     expect(refused("ftp://x.example/a")).toContain("a ftp:// URL");
     expect(refused("/tmp/a")).toContain("not a URL");
     expect(
-      await failureOf(async (): Promise<void, Error> => {
+      await failureOf(async (): Promise<void> => {
         await downloadFile("file:///etc/passwd", LIMITS);
       }),
     ).toMatch(/^refusing to download file:/);
     expect(
-      await failureOf(async (): Promise<void, Error> => {
+      await failureOf(async (): Promise<void> => {
         await installToolchain(new Root(temp()), v("0.1.0"), "http://releases.example");
       }),
     ).toContain("plain http:// to another machine");
@@ -66,7 +66,7 @@ describe("a download", () => {
   it("follows redirects, each checked", async () => {
     const server = await FileServer.start();
     const got = async (path: string): Promise<string> => await failureOf(
-      async (): Promise<void, Error> => {
+      async (): Promise<void> => {
         const body = await downloadFile(`${server.url}${path}`, LIMITS);
         expect(body).toEqual([1, 2, 3]);
       },
@@ -99,7 +99,7 @@ describe("a download", () => {
     const server = await FileServer.start();
     server.files.set("/a", new Array<u8>(1000).fill(7));
     expect(
-      await failureOf(async (): Promise<void, Error> => {
+      await failureOf(async (): Promise<void> => {
         await downloadFile(`${server.url}/a`, downloadLimits(999));
       }),
     ).toContain("cannot download");
@@ -137,7 +137,7 @@ describe("installToolchain", () => {
     const signer = new Signer();
     const trust = trusting(signer, root);
     const install = async (version: string): Promise<string> => await failureOf(
-      async (): Promise<void, Error> => {
+      async (): Promise<void> => {
         await installToolchain(root, v(version), server.url, trust);
       },
     );
@@ -176,7 +176,7 @@ describe("installToolchain", () => {
     const path = `/releases/download/v0.3.0/${stem}.tar.gz`;
     server.release("0.3.0", `${stem}.tar.gz`, archive, signer);
     server.cut.push(path);
-    const install = async (): Promise<string> => await failureOf(async (): Promise<void, Error> => {
+    const install = async (): Promise<string> => await failureOf(async (): Promise<void> => {
       await installToolchain(root, v("0.3.0"), server.url, trusting(signer, root));
     });
     expect(await install()).toContain(`cannot download ${server.url}${path}`);
@@ -196,12 +196,7 @@ describe("installToolchain", () => {
     const trust = trusting(signer, root);
     const all = await Promise.all(
       [1, 2, 3, 4].map(
-        async (n): Promise<string, Error> => await installToolchain(
-          root,
-          v("0.3.0"),
-          server.url,
-          trust,
-        ),
+        async (n): Promise<string> => await installToolchain(root, v("0.3.0"), server.url, trust),
       ),
     );
     expect(all.every((p: string): bool => p == root.versionDir(v("0.3.0")))).toBe(true);
@@ -220,7 +215,7 @@ describe("installFromFile", () => {
     const file = join(dir, `${stem}.tar.gz`);
     const said: string[] = [];
     const install = async (path: string, unverified: bool): Promise<string> => await failureOf(
-      async (): Promise<void, Error> => {
+      async (): Promise<void> => {
         await installFromFile(
           root,
           path,
@@ -272,7 +267,7 @@ describe("installFromFile", () => {
     const root = new Root(temp());
     for (const name of ["x.tar.gz", "velt-0.1.0-vax.tar.gz", `velt-x-${hostTriple()}.tar.gz`]) {
       expect(
-        await failureOf(async (): Promise<void, Error> => {
+        await failureOf(async (): Promise<void> => {
           await installFromFile(root, name, true, (n: string): void => {});
         }),
       ).toContain("is not a toolchain archive for this machine");

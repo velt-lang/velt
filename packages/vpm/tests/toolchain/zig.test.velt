@@ -44,7 +44,7 @@ const HOSTS: string[] = [
 ];
 
 async function fetchFails(dir: string, url: string, now: i64, idle: i64 = 10_000): Promise<string> {
-  return await failureOf(async (): Promise<void, Error> => {
+  return await failureOf(async (): Promise<void> => {
     await fetchZig(dir, url, SHA, { idle, total: 600_000, maxBody: 1 << 20 }, now);
   });
 }
@@ -88,7 +88,7 @@ describe("the download", () => {
     const listener: TcpListener = await listen("127.0.0.1:0");
     const url = `http://127.0.0.1:${listener.port}/zig.tar.xz`;
     const taken: i32[] = [0];
-    const accepting = async (): Promise<void, Error> => {
+    const accepting = async (): Promise<void> => {
       while (true) {
         // Kept open and never answered.
         const conn = await listener.accept();

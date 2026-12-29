@@ -75,7 +75,7 @@ export class TlsEngine {
   }
 
   // Ends `handshake` with failure `e`, after what was to be sent before it.
-  private async clientFailed(e: unknown): Promise<IoError> {
+  private async clientFailed(e: Error): Promise<IoError> {
     try {
       await this.out.flush();
     } catch (ignored) {

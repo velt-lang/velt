@@ -1,0 +1,4 @@
+// A predicate of another module that says too much (predicates_that_lie_anywhere.velt).
+export function isWord(x: unknown): x is string {
+  return x !== undefined;
+}

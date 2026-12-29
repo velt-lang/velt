@@ -6,9 +6,10 @@
 use velt_sema::hir::TyId;
 
 use super::super::glue::Glue;
+use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::super::operand::proj;
 use super::super::srcloc::ARG_LOC;
-use super::super::{unit, FnLower, Work};
+use super::super::{cint, unit, FnLower, Work};
 use super::{ViewFlush, ViewSync};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -59,6 +60,25 @@ impl ViewPart {
 }
 
 impl FnLower<'_, '_> {
+    /// May the code a view of elements `e` runs in `part` (a proxy's trap, a getter, a conversion) throw an
+    /// error that goes on from here, to a `catch` or out of this function?
+    pub(super) fn view_part_throws(&mut self, part: ViewPart, e: TyId) -> bool {
+        if self.leaves_to().is_none() && !self.in_try() {
+            return false;
+        }
+        // (Asked of the hooks alone: these arguments go nowhere.)
+        let view = ty::ArrayView::arg(cint(0, Ty::Ptr));
+        match part {
+            ViewPart::Elem(_) => {
+                let i = ty::USize::arg(cint(0, Ty::U64));
+                hooks::array_view_sync_at(self, [e], view, i).ends_by_throwing(self)
+            }
+            ViewPart::Whole => hooks::array_view_sync(self, [e], view).ends_by_throwing(self),
+            ViewPart::Len => hooks::array_view_len(self, [e], view).ends_by_throwing(self),
+            ViewPart::Flush => hooks::array_view_flush(self, [e], view).ends_by_throwing(self),
+        }
+    }
+
     /// The call of `part` for an array of type `t`, given `args` (its header first), its result into `to`.
     pub(in crate::lower) fn view_call(
         &mut self,

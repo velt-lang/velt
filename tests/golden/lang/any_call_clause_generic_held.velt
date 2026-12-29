@@ -1,6 +1,6 @@
 // A `MyErr<number>` thrown by a function held as an `any`, leaving a call through `any` in a function
-// whose clause names `MyErr<string>`: its object doesn't hold the type argument, so it is never read
-// as that type; it ends the program as uncaught, as before the call could throw (#3916).
+// whose clause names `MyErr<string>`: the `catch` takes it, as in Node, and what it holds is what was
+// thrown (#3916).
 class MyErr<T> extends Error {
   v: T;
   constructor(v: T) {
@@ -22,6 +22,6 @@ function via(): number throws MyErr<string> {
 try {
   console.log("before");
   console.log(via());
-} catch (e) {
+} catch (e: any) {
   console.log("caught", e.v.length, e.v);
 }

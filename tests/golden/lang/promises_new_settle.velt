@@ -11,7 +11,7 @@ class Box {
 }
 
 async function main() {
-  const twice = new Promise<i64, Error>((resolve, reject) => {
+  const twice = new Promise<i64>((resolve, reject) => {
     resolve(1);
     resolve(2);
     reject(new Error("ignored"));

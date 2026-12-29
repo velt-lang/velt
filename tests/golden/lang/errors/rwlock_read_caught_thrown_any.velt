@@ -1,0 +1,23 @@
+// A value that is no error, thrown and caught as an `Error` that carries it, takes a part of what the
+// `RwLock` holds out of the `read` callback (#7066).
+class Store {
+  xs: number[] = [1];
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const errs: Error[] = [];
+  lk.read((s) => {
+    try {
+      const a: any = s.xs;
+      throw a;
+    } catch (e) {
+      if (e instanceof Error) {
+        errs.push(e);
+      }
+    }
+  });
+  console.log(errs.length, errs[0].message);
+}
+
+main();

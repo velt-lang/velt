@@ -2,7 +2,7 @@
 // TypeScript's `Generator<T, TReturn, TNext>` spellings: a `void` / `undefined` / `unknown` /
 // `any` second argument and any third argument are TS's return and `next()` types, which Velt
 // generators don't have; they mean `Generator<T>` (also for `Iterator`, `Iterable` and the async
-// types). A second argument that is an error class is the error type, as in Velt.
+// types). What a generator throws is no part of its type.
 function* a(): Generator<number, void> {
   yield 1;
 }
@@ -17,7 +17,7 @@ function* c(): Iterator<number, any> {
 
 class Boom extends Error {}
 
-function* d(): Generator<number, Boom> {
+function* d(): Generator<number> throws Boom {
   yield 4;
   throw new Boom("d failed");
 }

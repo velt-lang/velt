@@ -201,7 +201,8 @@ fn world(
             &names,
         )?);
         // Those its world's root notes for it are no program's.
-        let own = noted.iter().filter(|n| !facts.contains(&n.as_str()));
+        let own = super::prebuilt::entries::noted_in(&program, &noted);
+        let own = own.iter().filter(|n| !facts.contains(n));
         entries.extend(own.map(|n| format!("{}{n}", super::prebuilt::entries::FACT)));
     }
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its
@@ -361,7 +362,7 @@ fn imported_process_static(s: &vir::StaticData) -> bool {
 fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     let mut src = String::new();
     for &i in hooks {
-        let spec = velt_common::std_modules::specifier(&HOOKS[i].module())
+        let spec = velt_common::std_modules::specifier(HOOKS[i].module())
             .ok_or_else(|| format!("{} is not a std module", HOOKS[i].module()))?;
         src.push_str(&format!(
             "import {{ {} as h{i} }} from \"{spec}\";\n",
@@ -436,7 +437,7 @@ fn entry_points(
     let mut is_entry = vec![false; program.funcs.len()];
     for &i in hooks {
         let h = &HOOKS[i];
-        let mangled = velt_vir::mangle::mangle(&h.qualified());
+        let mangled = velt_vir::mangle::mangle(h.qualified());
         let at = (program.funcs.iter())
             .position(|f| f.symbol == mangled && !f.blocks.is_empty())
             .ok_or_else(|| format!("`{}` was not lowered", h.qualified()))?;
@@ -474,7 +475,7 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
         return;
     }
     for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
+        let symbol = velt_vir::mangle::mangle(h.qualified());
         let defined =
             (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
         if let Some(f) = defined {
@@ -494,7 +495,7 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 /// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
 /// host.c). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
-    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(&h.qualified())));
+    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(h.qualified())));
     declare(program, out)
 }
 
@@ -505,7 +506,7 @@ fn declare(
 ) -> Result<Vec<String>, String> {
     let mut calls = vec![];
     for (h, symbol) in hooks {
-        let own = velt_vir::mangle::mangle(&h.qualified());
+        let own = velt_vir::mangle::mangle(h.qualified());
         let Some(at) = (program.funcs.iter()).position(|f| f.symbol == own) else {
             continue;
         };

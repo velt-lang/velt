@@ -15,6 +15,11 @@ export function ask(timeoutMs: i64): void {
   ASKED.set(timeoutMs);
 }
 
+/** Was a wait asked for since the last `take`? */
+export function asked(): bool {
+  return ASKED.get() !== NONE;
+}
+
 /** The wait asked for since the last call (`NONE`: none), forgotten. */
 export function take(): i64 {
   const w = ASKED.get();

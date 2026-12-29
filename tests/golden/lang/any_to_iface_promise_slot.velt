@@ -1,0 +1,43 @@
+// Node twin: any_to_iface_promise_slot.mjs.
+// check: no leaks
+// An object held as `any` whose method gives a promise, or is one that rejects, converts to an
+// interface with that method: the promise settles as the object's own.
+interface Source {
+  refresh(): Promise<number>;
+}
+
+interface Task {
+  run(): Promise<void>;
+}
+
+function make(load: () => Promise<unknown>) {
+  const done = load().then((v) => {
+    console.log("loaded", v);
+  });
+  return { run: () => done };
+}
+
+async function main(): Promise<void> {
+  const plain: any = { refresh: (): Promise<number> => Promise.resolve(1) };
+  console.log(await (plain as Source).refresh());
+  const written: any = {
+    async refresh(): Promise<number> {
+      return 2;
+    },
+  };
+  console.log(await (written as Source).refresh());
+  const held: any = make(async () => "x");
+  await (held as Task).run();
+  const rejects: any = {
+    async run(): Promise<void> {
+      throw new RangeError("no");
+    },
+  };
+  try {
+    await (rejects as Task).run();
+  } catch (e: unknown) {
+    console.log("caught", String(e));
+  }
+}
+
+main().then(() => console.log("end"));

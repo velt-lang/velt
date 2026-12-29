@@ -13,12 +13,20 @@
 //! on `x`, where `l` is an aggregate local whose address is never taken and `x` and `c` are read
 //! nowhere else. The jumping block's last write to `l` that overlaps the tested bytes must be a
 //! constant store to exactly that place.
+//!
+//! A function that gives its error back in a register (`error_returns`) has no such field: the
+//! error itself is the tag, 0 for none, in a scalar local `e` (known by its name: a loop's condition
+//! `i != 0` is no such test, and keeps its shape). The test block is then
+//! only `c = e == k` (or `!=`) and the branch. `e` may be read again after it, as the error's way
+//! does: the jump leaves out the comparison alone. LLVM threads these jumps by itself; Cranelift
+//! doesn't, and a loop ran the test, and kept `e`, each time around.
 
 use velt_vir::vir::{
     AggLayout, BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt,
     Terminator, Ty,
 };
 
+use crate::error_returns::{RETURNED, TAKEN};
 use crate::locals::{place_ty, Usage};
 
 /// Thread every jump into a tag test that the jumping block decides; returns whether any was.
@@ -35,8 +43,12 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         let Some(v) = stored_constant(aggs, func, p, &test.place) else {
             continue;
         };
-        func.blocks[p].term = Terminator::Goto(test.target(v));
-        changed = true;
+        let to = test.target(v);
+        // A test that sends it to itself is jumped to already.
+        if to != b {
+            func.blocks[p].term = Terminator::Goto(to);
+            changed = true;
+        }
     }
     changed
 }
@@ -83,6 +95,23 @@ impl TagTest {
 fn tag_test(func: &Function, usage: &Usage, b: BlockId) -> Option<TagTest> {
     let block = &func.blocks[b.0 as usize];
     let read_once = |l: Local| usage.is_register(l) && usage.get(l).reads == 1;
+    if let ([Stmt::Assign(c, rv)], Terminator::Branch { cond, then, els }) =
+        (&block.stmts[..], &block.term)
+    {
+        let (e, eq, k) = compared(rv)?;
+        let tests = c.proj.is_empty() && is_local(cond, c.local) && read_once(c.local);
+        let name = func.locals[e.0 as usize].name.as_deref();
+        let error = name.is_some_and(|n| [TAKEN, RETURNED].contains(&n));
+        return (tests && error && usage.is_register(e)).then(|| TagTest {
+            place: Place::local(e),
+            kind: Kind::Compare {
+                eq,
+                k,
+                then: *then,
+                els: *els,
+            },
+        });
+    }
     let (x, place) = match block.stmts.first()? {
         Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) if d.proj.is_empty() => {
             (d.local, src.clone())
@@ -111,20 +140,12 @@ fn tag_test(func: &Function, usage: &Usage, b: BlockId) -> Option<TagTest> {
             cases: cases.clone(),
             default: *default,
         },
-        (
-            [Stmt::Assign(c, Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), l, r))],
-            Terminator::Branch { cond, then, els },
-        ) if c.proj.is_empty() && is_local(cond, c.local) && read_once(c.local) => {
-            let k = match (l, r) {
-                (a, Operand::Const(Const::Int(k), _)) | (Operand::Const(Const::Int(k), _), a)
-                    if is_local(a, x) =>
-                {
-                    k.get()
-                }
-                _ => return None,
-            };
+        ([Stmt::Assign(c, rv)], Terminator::Branch { cond, then, els })
+            if c.proj.is_empty() && is_local(cond, c.local) && read_once(c.local) =>
+        {
+            let (_, eq, k) = compared(rv).filter(|(l, ..)| *l == x)?;
             Kind::Compare {
-                eq: *op == BinOp::Eq,
+                eq,
                 k,
                 then: *then,
                 els: *els,
@@ -133,6 +154,22 @@ fn tag_test(func: &Function, usage: &Usage, b: BlockId) -> Option<TagTest> {
         _ => return None,
     };
     Some(TagTest { place, kind })
+}
+
+/// `rv` as `l == k` (true) or `l != k` of a whole local and a constant.
+fn compared(rv: &Rvalue) -> Option<(Local, bool, i128)> {
+    let Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), l, r) = rv else {
+        return None;
+    };
+    match (l, r) {
+        (Operand::Copy(p), Operand::Const(Const::Int(k), _))
+        | (Operand::Const(Const::Int(k), _), Operand::Copy(p))
+            if p.proj.is_empty() =>
+        {
+            Some((p.local, *op == BinOp::Eq, k.get()))
+        }
+        _ => None,
+    }
 }
 
 fn is_local(op: &Operand, l: Local) -> bool {

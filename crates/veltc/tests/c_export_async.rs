@@ -118,15 +118,15 @@ function worker(arg: Ptr<void> | null): Ptr<void> | null {
   return arg;
 }
 
-async function fails(): Promise<i64, string> {
-  throw "boom";
+async function fails(): Promise<i64> {
+  throw new Error("boom");
 }
 
-async function handle(p: Promise<i64, string>): Promise<void> {
+async function handle(p: Promise<i64>): Promise<void> {
   try {
     await p;
   } catch (e) {
-    console.log(`caught ${e}`);
+    console.log(`caught ${e.message}`);
   }
 }
 

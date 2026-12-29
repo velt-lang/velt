@@ -21,8 +21,7 @@
 
 import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
 import { StringBuilder } from "velt/text/string_builder";
-import { parseJsonTop, writeJsonTop } from "velt/encoding/json/generated";
-import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
+import { jsonThrowKept, parseJsonTop, writeJsonTop } from "velt/encoding/json/generated";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonParseOptions } from "velt/prelude/json/json_error";
 
@@ -55,9 +54,7 @@ export class JSON {
   static stringify<T>(value: T): string {
     const w = new StringBuilder();
     writeJsonTop<T>(w, value);
-    if (jsonFaulted()) {
-      jsonThrow();
-    }
+    jsonThrowKept<T>();
     return w.take();
   }
   // `JSON.stringify(value, replacer, space)` is written by the compiler: the text above, laid

@@ -1,0 +1,10 @@
+// A function written `throws never` calls nothing whose errors aren't known outside a `try` (#7066).
+function a(f: () => number): number throws never { return f(); }
+function b(x: any): any throws never { return x.go(); }
+interface I { go(): number; }
+function c(i: I): number throws never { return i.go(); }
+function d(): void throws never { throw new Error("d"); }
+function main() {}
+type F = () => number throws never;
+interface N { go(): void throws never; }
+class L implements N { go(): void { throw new RangeError("l"); } }

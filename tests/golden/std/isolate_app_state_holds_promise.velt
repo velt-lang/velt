@@ -1,0 +1,53 @@
+// Code on the workers that makes an object with a promise, a generator or an `Error` in it runs no
+// method of a class the program turns into an `any` elsewhere: `Tag.toString`, which changes
+// `printed`, runs on the main thread only. Prints what Node prints.
+import { installOnWorkers } from "velt/task";
+
+let printed = 0;
+
+class Tag {
+  toString(): string {
+    printed += 1;
+    return "tag";
+  }
+}
+
+async function twice(k: number): Promise<number> {
+  return k * 2;
+}
+
+async function* upTo(k: number): AsyncGenerator<number> {
+  for (let i = 1; i <= k; i++) {
+    yield i;
+  }
+}
+
+class Job {
+  done: Promise<number>;
+  steps: AsyncGenerator<number>;
+  failed: Error | null = null;
+  constructor(k: number) {
+    this.done = twice(k);
+    this.steps = upTo(k);
+  }
+}
+
+async function main() {
+  const tag: any = new Tag();
+  console.log(`${tag}`);
+  const inst = installOnWorkers(async (k: number): Promise<number> => {
+    const job = new Job(k);
+    let sum = await job.done;
+    for await (const i of job.steps) {
+      sum += i;
+    }
+    return job.failed == null ? sum : 0;
+  });
+  const sum = await inst.spawnOn(
+    0,
+    async (f: (k: number) => Promise<number>): Promise<number> => await f(3),
+  );
+  console.log(sum, printed);
+}
+
+await main();

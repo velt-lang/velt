@@ -1,0 +1,6 @@
+with 1001
+write 1001
+TypeError big 1002
+TypeError big 1002
+RangeError seen
+2

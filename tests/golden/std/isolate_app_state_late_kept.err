@@ -1,0 +1,6 @@
+isolate_app_state_late_kept.velt:17:3: error: `named` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_kept.velt:43:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_kept.velt:22:3: error: `listed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_kept.velt:48:24: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_kept.velt:27:3: error: `given` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_kept.velt:36:24: this call starts that work, and nothing awaits it on every path to the install

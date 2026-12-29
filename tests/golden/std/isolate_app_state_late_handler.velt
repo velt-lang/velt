@@ -1,0 +1,90 @@
+// E2 (#5224): what a handler given to `then` or `catch` throws is what the promise it gives rejects
+// with, wherever the handler is kept: in a variable written twice, an object or a list. `Promise.all`
+// gives up on the other promise then, which changes module state after the install.
+import { installOnWorkers } from "velt/task";
+
+let written = "a";
+let held = "a";
+let listed = "a";
+let called = "a";
+let sorted = "a";
+
+async function slow(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+async function writes(): Promise<void> {
+  await slow();
+  written = "b";
+}
+
+async function holds(): Promise<void> {
+  await slow();
+  held = "b";
+}
+
+async function lists(): Promise<void> {
+  await slow();
+  listed = "b";
+}
+
+async function calls(): Promise<void> {
+  await slow();
+  called = "b";
+}
+
+async function sorts(): Promise<void> {
+  await slow();
+  sorted = "b";
+}
+
+function order(a: number, b: number): number {
+  fails();
+  return a - b;
+}
+
+function fails(): void {
+  if (written !== "never") {
+    throw new Error("no");
+  }
+}
+
+async function main() {
+  let h = (): void => {};
+  h = fails;
+  const p = slow().then(h);
+  try {
+    await Promise.all([writes(), p]);
+  } catch (e) {}
+  const o = { h: fails };
+  const q = slow().then(o.h);
+  try {
+    await Promise.all([holds(), q]);
+  } catch (e) {}
+  const hs = [fails];
+  const r = slow().catch(() => {}).then(hs[0]);
+  try {
+    await Promise.all([lists(), r]);
+  } catch (e) {}
+  const again = (): void => h();
+  const s = slow().then(again);
+  try {
+    await Promise.all([calls(), s]);
+  } catch (e) {}
+  // Called by std, which throws nothing itself.
+  const t = slow().then(() => {
+    [2, 1].sort(order);
+  });
+  try {
+    await Promise.all([sorts(), t]);
+  } catch (e) {}
+  const inst = installOnWorkers(
+    (k: string): string => `${written} ${held} ${listed} ${called} ${sorted} ${k}`,
+  );
+  await slow();
+  await slow();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

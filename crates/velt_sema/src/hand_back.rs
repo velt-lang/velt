@@ -62,7 +62,7 @@ pub(crate) fn hands_back(cx: &Ctx, def: DefId) -> bool {
 
 /// Does extension method `def` (one of an `extend` block's, no owner) hand back its receiver:
 /// an instance method? Its calls are direct, never through a table, so no other method shares
-/// its result, and type parameters of its own (`sortDynamic<E>`) change nothing.
+/// its result, and type parameters of its own change nothing.
 fn extension_hands_back(cx: &Ctx, def: DefId) -> bool {
     let f = cx.fn_info(def);
     if f.kind != crate::defs::FnKind::Method {

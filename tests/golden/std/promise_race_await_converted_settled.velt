@@ -5,7 +5,7 @@
 // looks (#4313).
 class Failed extends Error {}
 
-async function settled(s: string, n: number): Promise<number, Failed> {
+async function settled(s: string, n: number): Promise<number> throws Failed {
   console.log(s, "s");
   await Promise.resolve(0);
   console.log(s, "e");
@@ -27,7 +27,7 @@ async function now(s: string, n: number): Promise<number> {
   return n;
 }
 
-function rejected(n: number): Promise<number, Error> {
+function rejected(n: number): Promise<number> {
   return Promise.reject(new Error("rej " + n));
 }
 
