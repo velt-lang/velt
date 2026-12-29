@@ -1,15 +1,15 @@
 //! The reference graph of a program: what each function and static refers to (`Refs`), the
 //! graph over functions and statics built from it, and its strongly connected components.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator};
 
 /// Program entities a function or static refers to.
 #[derive(Default)]
 pub(crate) struct Refs {
-    /// Functions called directly.
-    pub calls: BTreeSet<usize>,
+    /// Direct call sites per callee. A function has at most one per block.
+    pub calls: BTreeMap<usize, usize>,
     /// Functions whose address is taken.
     pub addresses: BTreeSet<usize>,
     pub statics: BTreeSet<usize>,
@@ -20,7 +20,7 @@ pub(crate) struct Refs {
 impl Refs {
     /// Without references to functions ≥ `funcs` or statics ≥ `statics`.
     pub fn within(mut self, funcs: usize, statics: usize) -> Refs {
-        self.calls.retain(|&f| f < funcs);
+        self.calls.retain(|&f, _| f < funcs);
         self.addresses.retain(|&f| f < funcs);
         self.statics.retain(|&s| s < statics);
         self
@@ -28,7 +28,7 @@ impl Refs {
 
     /// Functions called or whose address is taken.
     pub(crate) fn funcs(&self) -> impl Iterator<Item = usize> + '_ {
-        self.calls.iter().chain(&self.addresses).copied()
+        self.calls.keys().chain(&self.addresses).copied()
     }
 
     pub(crate) fn of_function(f: &vir::Function) -> Refs {
@@ -42,7 +42,7 @@ impl Refs {
                 Terminator::Call { callee, args, .. } => {
                     match callee {
                         Callee::Func(id) => {
-                            r.calls.insert(id.0 as usize);
+                            *r.calls.entry(id.0 as usize).or_default() += 1;
                         }
                         Callee::Extern(id) => {
                             r.externs.insert(id.0 as usize);
