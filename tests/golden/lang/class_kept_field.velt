@@ -1,0 +1,17 @@
+// The class of a value in a field of an object: what is read back has the static members.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+class Row {
+  constructor(public of: any) {}
+}
+const row = new Row(o.constructor);
+console.log(row.of.made, row.of.twice([1, 2]));

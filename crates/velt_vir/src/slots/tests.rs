@@ -87,6 +87,7 @@ fn func(blocks: &[(Vec<Do>, Vec<u32>)]) -> Function {
         is_poll: false,
         cold: false,
         rare: false,
+        keeps_registers: false,
         target: crate::simd::ExtSet::NONE,
         baseline: false,
         inline: Inline::Default,

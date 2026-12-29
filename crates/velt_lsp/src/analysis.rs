@@ -262,11 +262,17 @@ fn copy_module(m: &SourceModule) -> SourceModule {
 /// Fallback when the loader cannot even read the document: parse the buffer alone so that
 /// symbols and formatting keep working, and report why the program could not be loaded.
 fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> Analysis {
+    let mut alone = parsed(path, overlay.get(path).map_or("", |text| text));
+    let at = Span::new(alone.file(), 0, 0);
+    alone.diagnostics.push(Diagnostic::error(msg, at));
+    alone
+}
+
+/// The document at `path` with the text `src` alone, parsed: with its grammar errors, unchecked.
+pub fn parsed(path: &Path, src: &str) -> Analysis {
     let mut sm = SourceMap::new();
-    let src = overlay.get(path).cloned().unwrap_or_default();
     let file = sm.add(path, src);
-    let (ast, mut diagnostics) = parse(file, sm.get(file).text());
-    diagnostics.push(Diagnostic::error(msg, Span::new(file, 0, 0)));
+    let (ast, diagnostics) = parse(path, file, sm.get(file).text());
     let module = SourceModule {
         path: "main".into(),
         is_std: false,
@@ -291,8 +297,14 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
     }
 }
 
-fn parse(file: FileId, src: &str) -> (ast::Module, Diagnostics) {
-    catch_unwind(|| velt_syntax::parse_file(file, src)).unwrap_or_else(|_| {
+/// The file at `path` parsed as a program's load does it.
+fn parse(path: &Path, file: FileId, src: &str) -> (ast::Module, Diagnostics) {
+    let opts = vpm::sources::parse_options(path);
+    let parsed = catch_unwind(|| {
+        let parsed = velt_syntax::parse_with(file, src, &opts);
+        (parsed.module, parsed.diags)
+    });
+    parsed.unwrap_or_else(|_| {
         let empty = ast::Module {
             items: vec![],
             span: Span::new(file, 0, 0),

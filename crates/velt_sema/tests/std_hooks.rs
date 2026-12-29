@@ -586,6 +586,10 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "added_put",
             "added_delete",
             "added_any",
+            // The array in the program's `any` is not a Buffer.
+            "any_bytes_to_string",
+            "any_bytes_write",
+            "any_bytes_equals",
         ]
     );
 }

@@ -30,3 +30,4 @@ mod server_features;
 mod slow;
 mod ts_compat;
 mod type_value_names;
+mod while_checking;

@@ -1,0 +1,17 @@
+// The class of a value that a function gives back: the caller reads the static members.
+
+class Shape {
+  static made = 3;
+  static twice(xs: number[]): number {
+    return xs.length * 2;
+  }
+  constructor(public n: number) {}
+}
+
+const o: any = new Shape(1);
+console.log(o.constructor === Shape);
+function classOf(v: any): any {
+  return v.constructor;
+}
+const k = classOf(o);
+console.log(k.made, k.twice([1, 2]));

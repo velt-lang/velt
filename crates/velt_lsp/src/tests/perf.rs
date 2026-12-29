@@ -87,7 +87,7 @@ fn levels_and_allow_comments() {
     );
     let allowed = format!("// velt-allow(perf/class-as-data): shared on purpose\n{PAIR}");
     client.change(&doc, 2, &allowed);
-    assert_eq!(published(&mut client, &doc), [] as [Value; 0]);
+    assert_eq!(client.checked(&doc)["diagnostics"], serde_json::json!([]));
     client.shutdown();
 }
 
