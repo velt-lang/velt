@@ -69,7 +69,6 @@ fn work(p: &Program) -> (u64, usize) {
 #[test]
 fn the_work_grows_linearly_with_the_function() {
     let (small, tracked_small) = work(&segments(100));
-    // 600 segments: within `MAX_CELLS` (tracked locals times blocks).
     let (large, tracked_large) = work(&segments(600));
     // Every segment's locals are tracked: a state of all of them per block would grow as the
     // square of the length.
@@ -90,6 +89,19 @@ fn a_function_inlining_several_loops_is_analysed() {
     assert!(
         large <= small * 14,
         "12 times the length costs {large} against {small}: more than linear"
+    );
+}
+
+#[test]
+fn a_large_function_with_few_live_locals_is_analysed() {
+    // 9 million tracked locals times blocks, and three facts in each block: the step of a physics world
+    // or a renderer's frame is 6 million (2^21 was the bound of the product).
+    let (small, _) = work(&segments(300));
+    let (large, tracked) = work(&segments(3000));
+    assert!(tracked >= 3000);
+    assert!(
+        large <= small * 12,
+        "10 times the length costs {large} against {small}: more than linear"
     );
 }
 

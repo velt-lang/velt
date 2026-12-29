@@ -1,0 +1,10 @@
+// Same output in Node: a plain catch of values that are no errors.
+function raise(v: any): void { throw v; }
+class Own { message: string = "own message"; name: string = "Own"; }
+const values: any[] = ["busy", 42, null, undefined, { code: 5 }, [1, 2], new Own(), new TypeError("t")];
+for (const v of values) {
+  try { raise(v); } catch (e) { console.log(`failed: ${e}`, String(e), "failed: " + e); console.log(e); }
+  try { raise(v); } catch (e) { console.log(JSON.stringify(e)); const r: any = { e }; const a: any = [e, 1]; const n: any = { in: { e } }; console.log(r.e === v, a[0] === v, n.in.e === v, typeof e); }
+  try { raise(v); } catch (e) { const f = (): string => typeof e; console.log(f(), e instanceof Error ? e.message : String(e)); }
+}
+try { raise(new Own()); } catch (e) { console.log(e.message, e.name); }

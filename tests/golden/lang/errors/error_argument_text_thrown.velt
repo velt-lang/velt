@@ -1,0 +1,19 @@
+// A type that said a function throws a text is left out; the text thrown there, and the caught value
+// read as one, are refused where they are.
+async function thrown(n: number): Promise<number, string> {
+  if (n > 0) {
+    throw "m";
+  }
+  return 1;
+}
+
+async function read(): Promise<number> {
+  try {
+    return await thrown(1);
+  } catch (e) {
+    const text: string = e;
+    return text.length;
+  }
+}
+
+read();

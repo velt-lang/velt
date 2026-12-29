@@ -34,7 +34,6 @@ pub const RULES: &[&str] = &[
     "extend",
     "operator",
     "throws",
-    "promise-error-type",
     "interface-body",
     "velt-import",
     "outside-import",

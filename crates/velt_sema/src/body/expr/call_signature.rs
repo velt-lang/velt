@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
         let spans = self.explicit_type_spans.take();
         self.explicit_type_args(&mut slots, n, type_args, (&c.defaults, &c.params), e.span);
         self.explicit_type_spans = spans;
-        let clean = self.cx.diags.len() == diags;
+        let clean = !self.cx.diags[diags..].iter().any(|d| d.is_error());
         self.cx.diags.truncate(diags);
         let slots: Vec<TyId> = slots.into_iter().collect::<Option<_>>().filter(|_| clean)?;
         let ret = self.cx.subst(c.ret, &slots);
@@ -101,7 +101,7 @@ impl FnCx<'_, '_> {
         &mut self,
         slots: &mut [Option<TyId>],
         own: usize,
-        type_args: &[ast::TypeExpr],
+        mut type_args: &[ast::TypeExpr],
         (defaults, params): (&[Option<TyId>], &[crate::defs::ParamSig]),
         span: Span,
     ) {
@@ -120,14 +120,28 @@ impl FnCx<'_, '_> {
                 true => format!("{own}"),
                 false => format!("{required} to {own}"),
             };
-            self.cx.err(
+            let d = velt_common::Diagnostic::error(
                 format!(
                     "expected {expected} type argument(s), found {}",
                     type_args.len()
                 ),
                 span,
             );
-            return;
+            // A function of std took the errors of what it is given last until it took none
+            // (`taskScope<i64, never>(…)`).
+            if type_args.len() != own + 1 || !self.cx.took_errors(params) {
+                return self.cx.error(d);
+            }
+            let note = "leave the last type argument out, and test the error where it is caught (`if (e instanceof MyError)`)";
+            let ty = self.resolve(&type_args[own]);
+            self.cx
+                .error_argument(crate::error_arguments::ErrorArgument {
+                    ty,
+                    span: type_args[own].span,
+                    note: note.into(),
+                });
+            // The others are what the call is checked with.
+            type_args = &type_args[..own];
         }
         for (i, t) in type_args.iter().enumerate() {
             slots[start + i] = Some(self.resolve(t));

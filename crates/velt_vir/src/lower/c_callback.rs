@@ -370,7 +370,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 argv.push(a);
                 vparams.push(Ty::Ptr);
                 let callee = vir::Callee::ptr(code, vparams, Ty::Unit);
+                self.tag_neither(tmp, Some(err));
                 self.call(callee, argv, None, false);
+                self.tag_written(tmp, Some(err));
                 self.ok_or_uncaught(tmp, ret, err, hooks::Construct::NativeCallback)
             }
             (None, None) => {

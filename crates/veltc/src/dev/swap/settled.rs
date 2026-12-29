@@ -193,6 +193,7 @@ mod tests {
         let flags = Report {
             verbose: false,
             details: false,
+            hands: false,
         };
         // As `velt dev` builds the first version: like those after it.
         let mut sess = cold_session(
@@ -216,6 +217,13 @@ mod tests {
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
             closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
@@ -253,6 +261,7 @@ mod tests {
     const QUIET: Report = Report {
         verbose: false,
         details: false,
+        hands: false,
     };
 
     /// The program `text` in a directory of its own, running, with what `velt dev` keeps of it.
@@ -286,6 +295,13 @@ mod tests {
             kept_lowering: sess.kept_lowering.take(),
             dev_program: Some(first).zip(sess.debug_kept.take()),
             ahead: Default::default(),
+            library: None,
+            generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
             closures: sess.closures.take().unwrap_or_default(),
         };
         (dir, opts, session, carried)

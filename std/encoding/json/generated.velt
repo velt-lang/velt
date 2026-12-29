@@ -24,7 +24,7 @@ import {
   writeJsonResult,
 } from "velt/encoding/json/any";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
-import { keepsKeys, noInline, recordViewIs, stdUsed } from "velt/lang/intrinsics";
+import { keepsKeys, noInline, nullAs, recordViewIs, stdUsed } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
 import { Reader } from "velt/encoding/json/reader";
 import {
@@ -42,6 +42,7 @@ import {
   jsonFault,
   jsonFaulted,
   jsonThrew,
+  jsonThrow,
 } from "velt/lang/hooks/json_fault";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
 import {
@@ -87,6 +88,12 @@ export declare generated("velt/encoding/json/generate/write") function writeJson
  * (generated), for a walk of the value as an `any`.
  */
 export declare generated("velt/encoding/json/generate/write") function checkJsonStringify<T>(): void;
+
+/**
+ * Throws the error that writing a `T` met and kept (std/lang/hooks/json_fault.velt): what a writer
+ * of a whole value ends with. No code where none can be met (generated).
+ */
+export declare generated("velt/encoding/json/generate/fault") function jsonThrowKept<T>(): void;
 
 /**
  * `writeJson` of a value whose key in its parent is `key`: what a `toJSON(key)` method in it

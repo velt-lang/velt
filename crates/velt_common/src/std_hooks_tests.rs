@@ -8,7 +8,7 @@ fn names_are_unique() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), HOOKS.len(), "a hook is listed twice");
-    let mut items: Vec<String> = HOOKS.iter().map(|h| h.qualified()).collect();
+    let mut items: Vec<&str> = HOOKS.iter().map(|h| h.qualified()).collect();
     items.sort();
     items.dedup();
     assert_eq!(items.len(), HOOKS.len(), "two entries name one definition");
@@ -216,7 +216,9 @@ fn text_faults_are_hooks_that_throw() {
     // declared throwing (lazy std gives an unchecked hook its row's `throws`).
     for &name in TEXT_FAULTS {
         assert!(is_text_fault(name), "{name}");
-        if name.ends_with("::anyNumberOfBig") || !name.starts_with("std/lang/hooks/") {
+        // `thrownText` is one for what it calls, whose errors it catches: no hook.
+        let inner = ["::anyNumberOfBig", "::thrownText"];
+        if inner.iter().any(|n| name.ends_with(n)) || !name.starts_with("std/lang/hooks/") {
             continue;
         }
         let h = HOOKS.iter().find(|h| h.qualified() == name);
@@ -237,17 +239,17 @@ fn fault_variants_are_hooks_named_as_the_table_names_them() {
     // `fault_variants.rs` spells its names out: each variant is the hook of that name, and each
     // function a hook of the table or one of `Reflect`'s methods.
     use crate::std_hooks::{fault_variant, FAULT_VARIANTS};
-    let hooks: Vec<String> = HOOKS.iter().map(|h| h.qualified()).collect();
+    let hooks: Vec<&str> = HOOKS.iter().map(|h| h.qualified()).collect();
     for (f, v) in FAULT_VARIANTS {
-        assert!(hooks.iter().any(|h| h == v), "{v}");
+        assert!(hooks.contains(&v), "{v}");
         assert!(
-            hooks.iter().any(|h| h == f) || f.starts_with("std/lang/proxy/reflect::Reflect."),
+            hooks.contains(&f) || f.starts_with("std/lang/proxy/reflect::Reflect."),
             "{f}"
         );
         assert_eq!(fault_variant(f), Some(v));
     }
     assert_eq!(fault_variant("std/lang/hooks/proxy::anyHasSym"), None);
     for f in crate::std_hooks::RANGE_FAULTS {
-        assert!(hooks.iter().any(|h| h == f.variant), "{}", f.variant);
+        assert!(hooks.contains(&f.variant), "{}", f.variant);
     }
 }

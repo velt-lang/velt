@@ -35,7 +35,7 @@ async function other(n: number): Promise<number> {
   return n;
 }
 
-function rejected(): Promise<number, Failed> {
+function rejected(): Promise<number> {
   return Promise.reject(new Failed("rej"));
 }
 
@@ -60,14 +60,14 @@ function msg(e: unknown): string {
   return (e as Error).message;
 }
 
-async function both2(a: Promise<number, Failed | RangeError>, b: number): Promise<number> {
+async function both2(a: Promise<number>, b: number): Promise<number> {
   return (await a) + b;
 }
 
 function both3(
-  a: Promise<number, Failed | RangeError>,
+  a: Promise<number>,
   b: number,
-): Promise<number, Failed | RangeError> {
+): Promise<number> {
   return a;
 }
 

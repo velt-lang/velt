@@ -52,9 +52,9 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
         "function main() { const ps: P[] = [new Q()]; console.log(ps); }",
         "class R { p: P = new Q(); }\nfunction main() { console.log(new R()); }",
         "function main() { const m = new Map<string, P>(); m.set(\"a\", new Q()); console.log(m); }",
-        "function main() { throw new Q(); }",
-        "async function main() { throw new Q(); }",
-        "function f(): void throws P { throw new Q(); }\nfunction main() { f(); }",
+        "function main() { throw new Q() as any; }",
+        "async function main() { throw new Q() as any; }",
+        "function f(): void { throw new Q() as any; }\nfunction main() { f(); }",
         "interface I { f(): void; }\nclass R extends P implements I { f() { } }\n\
          function show(a: any) { console.log(a); }\n\
          function main() { const i: I = new R(); show(i); }",
@@ -67,68 +67,20 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
     }
 }
 
-/// A thrown class only an interface or a base class declares, with no function that throws it:
-/// velt_sema infers it for the call, and no code reports it (can_throw/, #7066).
-#[test]
-fn a_declared_error_nothing_throws_builds_no_format_glue() {
-    let class = "class P { v: u32 = 1; }\nclass Q extends P { w: i64 = 2; }\n";
-    for main in [
-        "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
-         function main() { new C().f(); }",
-        "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
-         function g<T extends I>(t: T) { t.f(); }\nfunction main() { g(new C()); }",
-        "interface I<E> { f(): void throws E; }\nclass C implements I<P> { f(): void { } }\n\
-         function main() { new C().f(); }",
-        // Reported where a module constant is made, with no caller to show the instance.
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         const g = new C<Q>().f();\nfunction main() { }",
-        // The same through a constructor, whatever expression reaches it.
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { constructor() { new C<E>().f(); } }\nconst g = new D<Q>();\n\
-         function main() { }",
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { x: i32 = 1; constructor() { new C<E>().f(); } }\n\
-         class K<E> extends D<E> { }\nconst g = new K<Q>();\nfunction main() { }",
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { constructor(e: E) { new C<E>().f(); } }\nconst g = new D(new Q());\n\
-         function main() { }",
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { constructor() { new C<E>().f(); } }\nconst g = { a: new D<Q>() };\n\
-         function main() { }",
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { x: i32 = 1; constructor() { new C<E>().f(); } }\n\
-         const g = new D<Q>().x;\nfunction main() { }",
-        "interface I<E> { f(): void throws E; }\nclass C<E> implements I<E> { f(): void { } }\n\
-         class D<E> { constructor() { new C<E>().f(); } }\n\
-         class S { static g = new D<Q>(); }\nfunction main() { }",
-        "abstract class A { abstract f(): void throws P; }\nclass C extends A { f(): void { } }\n\
-         function main() { new C().f(); }",
-    ] {
-        let src = format!("{class}{main}\n");
-        for target in [None, Some("x86_64-pc-windows-msvc")] {
-            let v = lower_ok(&std_src::check_src_for(&src, target));
-            let glue = v.funcs.iter().find(|f| formats_a_class(f));
-            assert!(
-                glue.is_none(),
-                "{} for {target:?}\n{main}\n{v}",
-                glue.map_or("", |f| &f.symbol)
-            );
-        }
-    }
-}
-
 /// An `Error` a function has only from what it implements declares: its report is built too.
 #[test]
 fn an_error_only_an_interface_declares_lowers() {
-    lower_src(
+    for src in [
         "interface I { f(): void throws RangeError; }\nclass C implements I { f(): void { } }\n\
          function main() { new C().f(); console.log(true); }\n",
-    );
-    lower_src(
         "class E extends Error { }\ninterface I { f(): void throws E; }\n\
          class C implements I { f(): void { } }\n\
          function main() { new C().f(); console.log(true); }\n",
-    );
+    ] {
+        for target in [None, Some("x86_64-pc-windows-msvc")] {
+            lower_ok(&std_src::check_src_for(src, target));
+        }
+    }
 }
 
 /// A function type's `throws`, with no value that throws it: inference sees the closure, so
@@ -162,8 +114,8 @@ fn formatting_a_class_sema_did_not_demand_is_an_ice() {
 /// it, an ICE on these one-line programs that no golden shows).
 #[test]
 fn an_integer_thrown_and_not_caught_lowers() {
-    lower_src("function main() { throw 5 as i32; }\n");
-    lower_src("async function main() { throw 5 as i32; }\n");
+    lower_src("function main() { throw 5 as any; }\n");
+    lower_src("async function main() { throw 5 as any; }\n");
 }
 
 /// The signature alone makes lowering print the error, whatever the body throws (#2312's review).

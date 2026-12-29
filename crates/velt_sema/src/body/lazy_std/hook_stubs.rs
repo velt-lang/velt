@@ -142,8 +142,8 @@ pub(super) fn demand_hook_calls(cx: &mut Ctx, d: DefId) {
         return;
     };
     for h in hooks.into_iter().map(|i| &HOOKS[i]) {
-        cx.demand_std(&h.module());
-        if let Some(Item::Def(f)) = cx.std_def(&h.qualified()) {
+        cx.demand_std(h.module());
+        if let Some(Item::Def(f)) = cx.std_def(h.qualified()) {
             super::live::mark(cx, f);
         }
     }
@@ -308,7 +308,7 @@ fn executor_there(cx: &mut Ctx) -> bool {
 /// loaded and whose object the build links, now declared ([`declared`]), so that its module is
 /// not loaded either. Lowering finds the declared function by its symbol.
 pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -> bool {
-    if !h.prebuilt || crate::collect::exports::std_module(cx, &h.module()).is_some() {
+    if !h.prebuilt || crate::collect::exports::std_module(cx, h.module()).is_some() {
         return false;
     }
     let Some(index) = HOOKS.iter().position(|x| x.name == h.name) else {
@@ -348,7 +348,7 @@ pub(super) fn check_loaded_declared(cx: &mut Ctx) -> bool {
     let mut marked = false;
     let mut still = vec![];
     for index in std::mem::take(&mut cx.lazy.stubs.lowered_declared) {
-        match cx.std_def(&HOOKS[index].qualified()) {
+        match cx.std_def(HOOKS[index].qualified()) {
             Some(Item::Def(d)) => marked |= super::live::mark(cx, d),
             _ => still.push(index),
         }
@@ -556,8 +556,8 @@ fn bind_one(cx: &mut Ctx, index: usize, s: DefId) -> Option<DefId> {
         cx.lazy.live.late.hooks.push(index);
         return None;
     }
-    cx.demand_std(&h.module());
-    let real = match cx.std_def(&h.qualified()) {
+    cx.demand_std(h.module());
+    let real = match cx.std_def(h.qualified()) {
         Some(Item::Def(d)) if matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) => d,
         _ => {
             let msg = format!(

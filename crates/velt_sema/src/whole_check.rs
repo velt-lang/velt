@@ -17,13 +17,14 @@ pub(crate) fn check_on_current_thread(
     if opts.units {
         units::forget_refusal();
     }
-    let out = timings::pass("check", || {
+    let mut out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
             class_views::check(m, |m| {
                 check_timed(m, root, opts, recovered, gen, loads, stack_budget)
             })
         })
     });
+    error_arguments::merge(&mut out.1);
     timings::finish();
     // Errors of the program's own bodies are the same with its packages checked beside it.
     let settled = matches!(out.0, Some(Checked::Refused));

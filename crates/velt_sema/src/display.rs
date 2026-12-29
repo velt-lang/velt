@@ -206,7 +206,7 @@ impl Ctx<'_> {
             TyKind::Option(t, n) => format!("{}{}", self.display_in(*t, names), n.suffix()),
             TyKind::Result(a, b) => with_args(self, "Result", &[*a, *b]),
             // A variable is shown as written: nothing (`throws::vars`).
-            TyKind::Promise(t, e) if *e == self.ty.never || self.only_err_vars(*e) => {
+            TyKind::Promise(t, e) if self.no_errors(*e) || self.only_err_vars(*e) => {
                 with_args(self, "Promise", &[*t])
             }
             TyKind::Promise(t, e) => with_args(self, "Promise", &[*t, *e]),
@@ -238,7 +238,7 @@ impl Ctx<'_> {
                     };
                     return format!("({}) => {ret}", ps.join(", "));
                 }
-                let th = if *throws == self.ty.never {
+                let th = if self.no_errors(*throws) {
                     String::new()
                 } else {
                     format!(" throws {}", self.display_in(*throws, names))
@@ -323,7 +323,11 @@ impl Ctx<'_> {
                         None => with_args(self, self.adt(*d).map_or("", |a| &a.name), args),
                     }
                 }
-                DefInfo::Adt(a) => with_args(self, &a.name, self.shown_args(*d, args)),
+                DefInfo::Adt(a) => with_args(
+                    self,
+                    &a.name,
+                    self.shown_args(*d, self.ty.table.written_args(*d, args)),
+                ),
                 DefInfo::Enum(e) if e.is_union => self.display_union(*d, args, names),
                 DefInfo::Enum(e) => with_args(self, &e.name, args),
                 _ => "unknown".into(),
@@ -338,7 +342,7 @@ impl Ctx<'_> {
                 self.synth_display(*d, args, names).unwrap_or_default()
             }
             TyKind::Dyn(d, args) => match self.iface(*d) {
-                Some(i) => with_args(self, &i.name, args),
+                Some(i) => with_args(self, &i.name, self.ty.table.written_args(*d, args)),
                 None => "unknown".into(),
             },
             TyKind::Op(o, args) => self.display_op(*o, args, names),

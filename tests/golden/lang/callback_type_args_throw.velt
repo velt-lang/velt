@@ -1,0 +1,23 @@
+// A callback that may throw, given to a method called with its result type written out
+// (`reduce<number>`), as in TypeScript: the type argument is the result's alone.
+function checked(n: number): number {
+  if (n > 2) {
+    throw new RangeError(`too big: ${n}`);
+  }
+  return n;
+}
+
+function caught(f: () => unknown): string {
+  try {
+    return String(f());
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+for (const xs of [[1, 2], [1, 2, 3]]) {
+  console.log(caught(() => xs.map<string>((x) => `#${checked(x)}`).length));
+  console.log(caught(() => xs.reduce<number>((sum, x) => sum + checked(x), 0)));
+  console.log(caught(() => xs.reduceRight<number>((sum, x) => sum + checked(x), 0)));
+  console.log(caught(() => xs.flatMap<number>((x) => [checked(x), x]).length));
+}

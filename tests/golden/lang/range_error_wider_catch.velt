@@ -18,7 +18,7 @@ function a(n: number): string {
 function b(n: number): string {
   try {
     return "x".repeat(n);
-  } catch (e) {
+  } catch (e: any) {
     return typeof e === "string" ? e : "other";
   }
 }
@@ -51,7 +51,7 @@ function g(n: number): string {
       throw new My("five");
     }
     return n.toFixed(n);
-  } catch (e) {
+  } catch (e: any) {
     return typeof e === "string" ? e : e instanceof My ? "my" : String(e);
   }
 }
@@ -59,10 +59,10 @@ function g(n: number): string {
 function h(n: number): string {
   try {
     if (n === 5) {
-      throw "five";
+      throw "five" as any;
     }
     return n.toFixed(n);
-  } catch (e) {
+  } catch (e: any) {
     return typeof e === "string" ? e : String(e);
   }
 }

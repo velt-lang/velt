@@ -56,6 +56,8 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             let allowed = solved(cx, decl.ty);
             let outside = match super::common::common().types {
                 true if decl.from_body => None,
+                // `own_clauses` below.
+                true if super::common::common().rules => None,
                 true => cx.clause_broken(d, decl, own),
                 false => cx.error_outside(allowed, own),
             };
@@ -79,9 +81,11 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             }
         }
     }
+    super::own_clauses::check(cx, fns);
     for g in &groups.list {
         match &g.bound {
             Some(b) => {
+                super::own_clauses::check_members(cx, b, &g.members);
                 for &m in &g.members {
                     let own = member_final(cx, m);
                     let own = solved(cx, own);
@@ -155,7 +159,10 @@ fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
     // A call through a function type that is a site throws its error-set variable, which holds
     // nothing where nothing that throws is stored there.
     let own = own_final(cx, d);
-    let own = solved(cx, own);
+    let own = match super::common::common().types {
+        true => None,
+        false => solved(cx, own),
+    };
     let Some(m) = cx.error_outside(None, own) else {
         return;
     };
@@ -249,11 +256,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if from_hook_in_generated(cx, d, m) {
         return;
     }
-    // A typed array's comparator that throws `any`: checked again sorting as an `any[]`'s.
     let (kind, span) = (cx.fn_info(d).kind, cx.fn_info(d).span);
-    if kind == FnKind::Closure && cx.any_sort_found(span, m) {
-        return;
-    }
     // The `any` calls through `any` add (`any_calls::any_call_report`); with one error type the
     // clause was checked against what is certain (`Ctx::clause_broken`).
     if super::common::common().types {
@@ -289,7 +292,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // takes no more in the next check either: a callback that may not throw (`Mutex.with`),
         // whose shape another function type of the program has. An `any` of calls through `any`
         // is then dropped, as where no type has the shape.
-        if sites.is_empty() && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+        if sites.is_empty() && cx.fn_sites.added == before && Some(m) == cx.any_error() {
             matched &= !cx.any_calls_flagged();
         }
         // An executor that calls a function value whose set, an error-set variable, holds the
@@ -297,7 +300,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // throw: the promise's site takes the solved set. (Any other error is reported, and the
         // program checked again without variables; with the traps' it would be checked again
         // without those, `proxy_fields`.)
-        let any = cx.any_calls_flagged() && Some(m) == cx.any_type();
+        let any = cx.any_calls_flagged() && Some(m) == cx.any_error();
         if !matched && !sites.is_empty() && (any || cx.fn_sites.proxy_fields) {
             matched = solved(cx, own).is_some_and(|own| {
                 cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
@@ -308,7 +311,7 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // stored as a `() => Promise<void, E> | void`). The next check is no different. The report
         // stays unless calls through `any` alone give the `any` (own_errors.rs): one `any`
         // stands for an error of the closure's own that `E` leaves out too.
-        if matched && cx.fn_sites.added == before && Some(m) == cx.any_type() {
+        if matched && cx.fn_sites.added == before && Some(m) == cx.any_error() {
             matched = !cx.any_calls_flagged()
                 || !cx.sites_had(&sites, m)
                 || !cx.only_any_calls_beside(d, allowed);
@@ -649,11 +652,6 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         || slots_found_late(cx, &c.srcs, &mut late.slots)
         || cx.recursion_found_late(&c.srcs, &mut late.recursion)
     {
-        return;
-    }
-    // A named function as a typed array's comparator that throws `any` (`any_sort_found`).
-    let outside = cx.error_outside(obs, fin);
-    if !c.exact && outside.is_some_and(|m| cx.any_sort_found(c.span, m)) {
         return;
     }
     let fs = fin.map_or("nothing".to_string(), |t| {

@@ -1,0 +1,5 @@
+// A module's constant joins an array of symbols: JavaScript's `TypeError`, in a program that makes
+// no other error and catches none.
+const names = [[Symbol("s")]];
+const text = names.toString();
+console.log(text);

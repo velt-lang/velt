@@ -42,8 +42,8 @@ async function main() {
       cb: (n: boolean, m: boolean): void => {
         thrown++;
       },
-    };
-  } catch (err) {
+    } as any;
+  } catch (err: any) {
     g = err;
   }
   const inst = installOnWorkers((n: number): number => {

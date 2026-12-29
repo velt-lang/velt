@@ -310,9 +310,9 @@ async function others(): Promise<void> {
   const cond = (b: boolean, p: P) => ({ x: 1, ...(b ? { ...p } : { y: 0 }) });
   console.log(cond(true, new P()), cond(false, new P()));
   try {
-    throw { ...new P() };
+    throw new Error("spread", { cause: { ...new P() } });
   } catch (err) {
-    console.log(err);
+    console.log(err.cause);
   }
 }
 
