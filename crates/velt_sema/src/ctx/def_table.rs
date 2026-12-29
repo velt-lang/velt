@@ -423,7 +423,7 @@ impl DefTable<Option<crate::hir::Def>> {
         for i in 0..self.items.len() {
             if self.items.get(i).or_else(|| self.under(i)).is_none() {
                 // SAFETY: a `Def` holds no borrow.
-                unsafe { self.items.put(i, Some(crate::hir::Def::Absent)) };
+                unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
             }
         }
     }
@@ -434,6 +434,10 @@ impl DefTable<Option<crate::hir::Def>> {
         for i in 0..self.items.len() {
             if self.items.get(i).is_none() && self.under(i).is_some() {
                 self.fill(i);
+            }
+            // (Asked first: to write an absent one would give it a value of its own.)
+            if !matches!(self.items.get(i), Some(Some(crate::hir::Def::Fn(_)))) {
+                continue;
             }
             if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
                 std::mem::forget(std::mem::take(&mut f.body.block.stmts));
@@ -450,7 +454,7 @@ impl DefTable<Option<crate::hir::Def>> {
         self.written(i);
         // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the table
         // was made with.
-        unsafe { self.items.put(i, Some(crate::hir::Def::Absent)) };
+        unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
     }
 }
 
