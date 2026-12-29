@@ -183,6 +183,7 @@ impl<'m> Ctx<'m> {
             canon_keys: FxHashMap::default(),
             open_unions: Default::default(),
             canon_parts: Default::default(),
+            one_types: None,
             recursive_unions: FxHashMap::default(),
             generic_recursive: FxHashMap::default(),
             recursive_union_insts: FxHashMap::default(),

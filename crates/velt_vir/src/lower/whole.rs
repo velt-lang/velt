@@ -537,6 +537,10 @@ impl<'h> Views<'h> {
         ListOf("view_tested", &self.0.tested)
     }
 
+    pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, (String, u32))> {
+        ListOf("view_walked", &self.0.walked)
+    }
+
     pub(super) fn strings(self) -> ListOf<'h, Span> {
         ListOf("view_strings", &self.0.strings)
     }
@@ -558,6 +562,7 @@ impl<'h> Views<'h> {
             "view_strings" => self.strings().ask(of),
             // (What it has is an answer of its own: any_set_tested.rs.)
             "view_tested" => <()>::unsay(of).map(|()| self.0.tested.is_empty().say()),
+            "view_walked" => self.walked().ask(of),
             "views_anywhere" => <()>::unsay(of).map(|()| self.0.anywhere.say()),
             _ => None,
         }
