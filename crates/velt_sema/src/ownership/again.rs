@@ -144,6 +144,19 @@ fn family(cx: &Ctx, d: DefId) -> Vec<DefId> {
     out
 }
 
+/// Do the functions `of` name one of the constants `consts`?
+fn names_one(cx: &Ctx, of: &[DefId], consts: &[DefId]) -> bool {
+    let mut hit = false;
+    for m in of.iter().filter(|_| !consts.is_empty()) {
+        if let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] {
+            visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                hit |= matches!(e.kind, E::Global(g) if consts.contains(&g));
+            });
+        }
+    }
+    hit
+}
+
 /// The parameters a function borrows and shares into what it keeps, itself or through one it calls
 /// (`infer::kept_by_share`): what its caller reads of its body, which no mode says.
 type Shared = FxHashSet<(DefId, usize)>;
@@ -577,12 +590,12 @@ impl<'m> Again<'_, 'm> {
         };
         // Its closures as they were: one the edit took away is as the check left it.
         let was = family(cx, d);
-        let mut keeps = self.names_kept(cx, &was);
+        let mut keeps = names_one(cx, &was, &self.kept.consts);
         swap(cx, self.early, &was);
         let mut of = family(cx, d);
         let new: Vec<DefId> = of.iter().copied().filter(|m| !was.contains(m)).collect();
         swap(cx, self.early, &new);
-        keeps |= self.names_kept(cx, &of);
+        keeps |= names_one(cx, &of, &self.kept.consts);
         if keeps {
             return Err("a function that names a constant the inference keeps");
         }
@@ -601,20 +614,6 @@ impl<'m> Again<'_, 'm> {
             true => Err("the edit reaches too many functions"),
             false => Ok(()),
         }
-    }
-
-    /// Do the functions `of` name a constant that the inference keeps ([`Kept::consts`])?
-    fn names_kept(&self, cx: &Ctx, of: &[DefId]) -> bool {
-        let consts = &self.kept.consts;
-        let mut hit = false;
-        for m in of.iter().filter(|_| !consts.is_empty()) {
-            if let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] {
-                visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-                    hit |= matches!(e.kind, E::Global(g) if consts.contains(&g));
-                });
-            }
-        }
-        hit
     }
 
     /// One of [`Self::todo`] that reads the answers of no other of them, however far.

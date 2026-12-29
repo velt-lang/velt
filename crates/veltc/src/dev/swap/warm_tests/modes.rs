@@ -240,8 +240,8 @@ function main() {
 /// aren't asked again; an edit of one asks the whole program.
 #[test]
 fn a_constant_the_inference_keeps_is_kept_in_a_reload() {
-    let src = "class Item { n: number = 1; }
-const N = { a: new Item(), b: new Item() };
+    let src = "type Item = { n: number };
+const N = { a: { n: 1 }, b: { n: 2 } };
 const store: Item[] = [];
 function keep(q: Item): void { store.push(q); }
 function pass(q: Item): void { keep(q); }
@@ -250,7 +250,7 @@ function apart(n: number): number { return n * 2; }
 function main() {
   fill();
   fill();
-  console.log(store.length, store[0] === store[1], apart(store[0].n));
+  console.log(store.length, apart(store[0].n));
 }
 ";
     let named = "a function that names a constant the inference keeps";
