@@ -264,6 +264,20 @@ impl ValueParams {
     }
 }
 
+impl ValueParams {
+    /// Do the bodies `fns`, which are all closures of those among them, do with their params what they
+    /// did when these answers were made?
+    pub(crate) fn say_the_same<'a>(&self, fns: &[(DefId, &FnDef)], calls: &dyn Calls<'a>) -> bool {
+        let captures = captures(fns);
+        fns.iter().all(|&(d, f)| {
+            let was = self.parts.get(&d);
+            let now = part_of(d, f, calls, &captures);
+            self.params.get(&d) == Some(&f.params.len())
+                && was.map_or(now == Part::default(), |was| *was == now)
+        })
+    }
+}
+
 /// Each closure's captures, in the order of the params that hold them.
 fn captures(fns: &[(DefId, &FnDef)]) -> FxHashMap<DefId, Vec<LocalId>> {
     (fns.iter())
