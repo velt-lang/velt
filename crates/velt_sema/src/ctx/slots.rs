@@ -140,6 +140,11 @@ impl<T> Slots<T> {
         self.packed.is_none()
     }
 
+    /// Are all slots filled, told without asking each?
+    pub(crate) fn all_filled(&self) -> bool {
+        self.packed.as_ref().is_none_or(Packed::all_filled)
+    }
+
     /// Is slot `i` (in bounds) filled?
     #[inline]
     fn filled(&self, i: usize) -> bool {

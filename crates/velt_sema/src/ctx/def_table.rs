@@ -134,6 +134,29 @@ impl DefTable<crate::defs::DefInfo<'_>> {
         let lazy = self.lazy.as_ref()?;
         crate::units::codec::adt_head(&mut lazy.src.reader(lazy.range(i)))
     }
+
+    /// The qualified name of entry `i`, an interface's, and how many type parameters it has: as
+    /// [`Self::adt_head`].
+    pub(crate) fn iface_head(&self, i: usize) -> Option<(String, usize)> {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
+            let crate::defs::DefInfo::Iface(a) = x else {
+                return None;
+            };
+            return Some((a.qual_name.clone(), a.generics.names.len()));
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::iface_head(&mut lazy.src.reader(lazy.range(i)))
+    }
+}
+
+impl<T: Clone> DefTable<T> {
+    /// Entry `i` for a caller to keep: decoded for it alone where nothing has read it yet.
+    pub(crate) fn owned(&self, i: usize) -> T {
+        match (self.items.get(i).or_else(|| self.under(i)), &self.lazy) {
+            (None, Some(lazy)) => lazy.get(i),
+            _ => self.at(i).clone(),
+        }
+    }
 }
 
 impl<T> DefTable<Option<T>> {
@@ -356,7 +379,7 @@ impl<T> DefTable<T> {
 
     /// Decode every entry not decoded yet.
     fn decode_all(&self) {
-        if self.items.full() {
+        if self.items.all_filled() {
             return;
         }
         for i in 0..self.items.len() {

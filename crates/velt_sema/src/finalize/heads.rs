@@ -4,7 +4,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::hir::{AdtDef, AdtKind, Def, DefId, TyId, TyKind};
+use crate::hir::{AdtDef, AdtKind, Def, DefId, InterfaceDef, TyId, TyKind};
 use crate::visit_ref;
 
 /// The classes lowering makes values of by itself, also where the program doesn't load their module
@@ -22,19 +22,29 @@ const MADE_BY_LOWERING: [&str; 4] = [
 /// hundreds there are, and to build each from its whole record cost more than those it has.
 ///
 /// Not one the app's code names (`named`, of [`named`]): a value of it is laid out there.
-pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<AdtDef> {
-    let of = cx.unit_sums.places.get(i)?;
-    if of.0 != crate::units::kind::ADT || crate::body::lazy_std::exists(cx, DefId(i as u32)) {
+pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<Def> {
+    let (kind, _) = cx.unit_sums.places.get(i)?;
+    if crate::body::lazy_std::exists(cx, DefId(i as u32)) {
         return None;
     }
     if named.contains(&DefId(i as u32)) {
         return None;
     }
+    if kind == crate::units::kind::IFACE {
+        let (name, generics) = cx.info.iface_head(i)?;
+        return Some(Def::Interface(InterfaceDef {
+            name: crate::iface_names::in_program(cx, DefId(i as u32), &name),
+            generics: generics as u32,
+            fields: vec![],
+            methods: vec![],
+            span: velt_common::Span::DUMMY,
+        }));
+    }
     let head = cx.info.adt_head(i)?;
     if head.kind != AdtKind::Class || MADE_BY_LOWERING.contains(&head.qual_name.as_str()) {
         return None;
     }
-    Some(AdtDef {
+    Some(Def::Adt(AdtDef {
         name: head.qual_name,
         kind: head.kind,
         generics: head.generics as u32,
@@ -56,7 +66,7 @@ pub(super) fn of(cx: &Ctx, i: usize, named: &FxHashSet<DefId>) -> Option<AdtDef>
         accessors: vec![],
         vtable: vec![],
         span: velt_common::Span::DUMMY,
-    })
+    }))
 }
 
 /// The classes of modules the program doesn't load that code of the app's own names, and what those
@@ -87,7 +97,7 @@ pub(super) fn named(cx: &Ctx, std_defs: usize) -> FxHashSet<DefId> {
     while let Some(t) = work.pop() {
         let kind = cx.ty.kind(t);
         let mut parts = crate::types::children(kind);
-        if let TyKind::Adt(d, _) = *kind {
+        if let TyKind::Adt(d, _) | TyKind::Dyn(d, _) = *kind {
             if !crate::body::lazy_std::exists(cx, d) && found.insert(d) {
                 if let Some(a) = cx.adt(d) {
                     parts.extend(a.fields.iter().map(|f| f.ty).chain(a.base));

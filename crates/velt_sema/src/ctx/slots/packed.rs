@@ -37,6 +37,8 @@ struct Raw {
     /// The allocations the values are in, each of [`per_chunk`], and how much of the last is used.
     chunks: RefCell<Vec<*mut ()>>,
     used: Cell<usize>,
+    /// How many slots are filled.
+    filled: Cell<usize>,
     /// The value slots have in common, in an allocation of its own (null: none has yet).
     common: *mut (),
     /// `T::clone`, for a slot that has the common value and is written.
@@ -116,6 +118,7 @@ impl<T> Packed<T> {
                 at: vec![Cell::new(std::ptr::null_mut()); n],
                 chunks: RefCell::default(),
                 used: Cell::new(0),
+                filled: Cell::new(0),
                 common: std::ptr::null_mut(),
                 clone: None,
                 drop: drop_all::<T>,
@@ -156,6 +159,11 @@ impl<T> Packed<T> {
         unsafe { self.raw.at[i].get().cast::<T>().as_ref() }
     }
 
+    /// Are all slots filled? A walk over the whole table asks first, and most come after one that filled it.
+    pub(super) fn all_filled(&self) -> bool {
+        self.raw.filled.get() == self.raw.at.len()
+    }
+
     pub(super) fn filled(&self, i: usize) -> bool {
         !self.raw.at[i].get().is_null()
     }
@@ -171,6 +179,7 @@ impl<T> Packed<T> {
         // SAFETY: room for a value, that nothing refers to yet.
         unsafe { p.write(x) };
         self.raw.at[i].set(p.cast());
+        self.raw.filled.set(self.raw.filled.get() + 1);
     }
 
     /// Slot `i` to write, when it is filled: one with the common value gets its own.
@@ -192,6 +201,7 @@ impl<T> Packed<T> {
         // SAFETY: room for a value.
         unsafe { p.write(x) };
         self.raw.at.push(Cell::new(p.cast()));
+        *self.raw.filled.get_mut() += 1;
     }
 
     /// Slot `i` has the common value from now on, `x` for the first (every call gives an equal one).
@@ -212,6 +222,7 @@ impl<T> Packed<T> {
             self.raw.clone = Some(clone_to::<T>);
         }
         let old = self.raw.at[i].replace(self.raw.common);
+        *self.raw.filled.get_mut() += usize::from(old.is_null());
         if !old.is_null() && old != self.raw.common {
             // SAFETY: the slot's own value, which nothing points at any more.
             unsafe { std::ptr::drop_in_place(old.cast::<T>()) };

@@ -23,9 +23,11 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
         return vec![];
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
+    let absent = crate::body::lazy_std::not_there(cx, base);
     // Functions and constants only: the program's tables name types of every module (an
-    // implementation's type, which lowering's scans of `Program::impls` read), so types stay,
-    // but in a check nothing lowers (`CheckOptions::check_only`).
+    // implementation's type, which lowering's scans of `Program::impls` read), and an object type of
+    // one lends its name to the same shape in the program. So types stay, but in a check nothing
+    // lowers (`CheckOptions::check_only`).
     let types = cx.lazy.check_only;
     let code = |i: usize| {
         use crate::units::kind;
@@ -35,8 +37,8 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
             _ => false,
         }
     };
-    let absent: Vec<bool> = (0..base)
-        .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+    let absent: Vec<bool> = (absent.iter().enumerate())
+        .map(|(i, &a)| a && code(i))
         .collect();
     let show = std::env::var_os("VELT_UNITS_ABSENT").is_some();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
@@ -86,13 +88,16 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
         false => heads::named(cx, std_defs),
     };
     for i in 0..cx.info.len() {
+        if absent.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let d = DefId(i as u32);
         // std's unit's definitions were finished by std's own check (`units::finish_std`
         // finishes its functions as below), and reading one decodes it; those it left to build
         // are built here, and so are the bodies the app's check checked again (`units::glue`),
         // whose errors are the program's.
         let finished = i < std_defs && cx.defs.holds(i) && !cx.unit_glue.contains(&d);
-        if absent.get(i).copied().unwrap_or(false) || finished {
+        if finished {
             continue;
         }
         if cx.defs[i].is_some() {
@@ -101,7 +106,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> (FxHashSet<DefId>, Vec<DefId>) {
         }
         if let Some(a) = (i < std_defs).then(|| heads::of(cx, i, &named)).flatten() {
             heads.push(d);
-            cx.defs[i] = Some(Def::Adt(a));
+            cx.defs[i] = Some(a);
             continue;
         }
         let def = match &cx.info[i] {

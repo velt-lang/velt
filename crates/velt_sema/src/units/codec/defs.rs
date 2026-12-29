@@ -20,6 +20,20 @@ pub(crate) struct AdtHead {
     pub generics: usize,
 }
 
+/// The head of the interface's record that starts at `r`: its qualified name and how many parameters
+/// it has ([`adt_head`]).
+pub(crate) fn iface_head(r: &mut Reader) -> Option<(String, usize)> {
+    if r.tag() != 3 {
+        return None;
+    }
+    let _name = String::dec(r);
+    let qual_name = String::dec(r);
+    let _module = usize::dec(r);
+    let _span = velt_common::Span::dec(r);
+    let generics = Generics::dec(r).names.len();
+    (!r.failed()).then_some((qual_name, generics))
+}
+
 /// The head of the record that starts at `r`, when that is a type's ([`DefInfo::Adt`]): what stands for
 /// one of a std module the program doesn't load is made from it, without the rest of the record.
 pub(crate) fn adt_head(r: &mut Reader) -> Option<AdtHead> {
