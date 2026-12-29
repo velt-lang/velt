@@ -401,6 +401,7 @@ function twice(n: number): number { return n * 2; }
         let mut carried = super::Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: None,
             kept: sess.kept.take(),
