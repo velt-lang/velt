@@ -23,7 +23,7 @@ use crate::hir::{
 use crate::known::MAX_LEVELS;
 use crate::ownership::RUNS_ELSEWHERE;
 use crate::type_reach::Look;
-use crate::visit::{self, VisitMut};
+use crate::visit_ref::{self, Visit};
 
 /// Report closures reachable from several threads at once that capture a resource without
 /// `clone()` (module docs).
@@ -31,12 +31,12 @@ pub(crate) fn check_many_threads(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     let mut checked = FxHashSet::default();
     for d in fns {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
-        let bound = closure_consts(&mut f.body.block, &f.body.locals);
+        let bound = closure_consts(&f.body.block, &f.body.locals);
         let mut points: Vec<(Vec<DefId>, bool)> = vec![];
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             let E::Call { callee, args } = &e.kind else {
                 return;
             };
@@ -46,7 +46,7 @@ pub(crate) fn check_many_threads(cx: &mut Ctx) {
                 }
             }
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
         let mut reported = FxHashSet::default();
         for (closures, is_fn) in points {
             for c in closures {
@@ -207,10 +207,10 @@ fn check_shared_captures(cx: &mut Ctx, c: DefId) {
 }
 
 /// `const` locals initialized with a closure literal or a method value (`const h = o.handle`).
-fn closure_consts(b: &mut crate::hir::Block, locals: &[LocalDef]) -> FxHashMap<LocalId, DefId> {
+fn closure_consts(b: &crate::hir::Block, locals: &[LocalDef]) -> FxHashMap<LocalId, DefId> {
     struct Lets<'a>(&'a [LocalDef], FxHashMap<LocalId, DefId>);
-    impl VisitMut for Lets<'_> {
-        fn stmt(&mut self, s: &mut Stmt) {
+    impl Visit for Lets<'_> {
+        fn stmt(&mut self, s: &Stmt) {
             if let S::Let {
                 local,
                 init: Some(init),
@@ -226,23 +226,22 @@ fn closure_consts(b: &mut crate::hir::Block, locals: &[LocalDef]) -> FxHashMap<L
         }
     }
     let mut v = Lets(locals, FxHashMap::default());
-    visit::block(b, &mut v);
+    visit_ref::block(b, &mut v);
     v.1
 }
 
 /// The closures `e` makes reachable that are visible here: literals in it and `const`s bound
 /// to one.
 fn closures_in(e: &Expr, bound: &FxHashMap<LocalId, DefId>) -> Vec<DefId> {
-    let mut e = e.clone();
     let mut out = vec![];
-    visit::expr(&mut e, &mut Found(bound, &mut out));
+    visit_ref::expr(e, &mut Found(bound, &mut out));
     out
 }
 
 struct Found<'a, 'b>(&'a FxHashMap<LocalId, DefId>, &'b mut Vec<DefId>);
 
-impl VisitMut for Found<'_, '_> {
-    fn expr(&mut self, e: &mut Expr) {
+impl Visit for Found<'_, '_> {
+    fn expr(&mut self, e: &Expr) {
         match &e.kind {
             E::Closure(c) => self.1.push(*c),
             E::Local(l, _) => {

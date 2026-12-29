@@ -11,9 +11,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S,
+    Block, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S,
 };
-use crate::visit;
+use crate::visit_ref;
 
 /// Resolves function values to closures, caching what it learns about the program.
 #[derive(Default)]
@@ -26,11 +26,14 @@ pub(super) struct Resolver {
     pending: FxHashSet<(DefId, usize)>,
     /// Functions whose results are being resolved.
     returning: FxHashSet<DefId>,
+    /// The functions whose bodies told what a function value may be.
+    pub(super) looked: FxHashSet<DefId>,
 }
 
 impl Resolver {
     /// The functions `e`, evaluated in body `d`, may be.
     pub(super) fn expr(&mut self, cx: &mut Ctx, d: DefId, e: &Expr) -> Option<Vec<DefId>> {
+        self.looked.insert(d);
         match &unwrap(e).kind {
             E::Closure(n) | E::FnRef(n, _) => Some(vec![*n]),
             E::If { then, els, .. } => {
@@ -50,8 +53,8 @@ impl Resolver {
     /// The closures function `g` may return (what each `return` may be).
     fn returned(&mut self, cx: &mut Ctx, g: DefId) -> Option<Vec<DefId>> {
         struct Returns(Vec<Expr>, bool);
-        impl visit::VisitMut for Returns {
-            fn stmt(&mut self, s: &mut crate::hir::Stmt) {
+        impl visit_ref::Visit for Returns {
+            fn stmt(&mut self, s: &crate::hir::Stmt) {
                 if let crate::hir::StmtKind::Return(e) = &s.kind {
                     match e {
                         Some(e) => self.0.push(e.clone()),
@@ -60,18 +63,17 @@ impl Resolver {
                 }
             }
         }
+        self.looked.insert(g);
         if !self.returning.insert(g) {
             return Some(vec![]);
         }
-        let Some(Def::Fn(mut f)) = cx.defs[g.0 as usize].take() else {
-            return None;
-        };
+        let f = cx.defs.lend(g)?;
         let mut r = Returns(vec![], false);
-        visit::block(&mut f.body.block, &mut r);
+        visit_ref::block(&f.body.block, &mut r);
         if let Some(v) = &f.body.block.value {
             r.0.push((**v).clone());
         }
-        cx.defs[g.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(g, f);
         let mut out = (!r.1).then_some(vec![]);
         for e in r.0 {
             match (self.expr(cx, g, &e), &mut out) {
@@ -85,17 +87,15 @@ impl Resolver {
 
     /// The closures local `l` of body `d` may be.
     pub(super) fn local(&mut self, cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Vec<DefId>> {
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
-            return None;
-        };
+        let f = cx.defs.lend(d)?;
         let pos = f.params.iter().position(|p| p.local == l);
         let ncap = f.captures.len();
         let captured = pos.filter(|&i| i < ncap).map(|i| f.captures[i].outer);
         let bound = match pos {
-            None => fn_locals(&mut f.body.block).remove(&l),
+            None => fn_locals(&f.body.block).remove(&l),
             Some(_) => None,
         };
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
         match (pos, captured) {
             (_, Some(outer)) => {
                 let parent = self.parent(cx, d)?;
@@ -152,7 +152,7 @@ fn unwrap(e: &Expr) -> &Expr {
 
 /// Locals every value of which is a closure literal or a named function (their `let`/`const`
 /// initializer and every assignment), with those functions.
-fn fn_locals(b: &mut Block) -> FxHashMap<LocalId, Vec<DefId>> {
+fn fn_locals(b: &Block) -> FxHashMap<LocalId, Vec<DefId>> {
     #[derive(Default)]
     struct Lets {
         fns: FxHashMap<LocalId, Vec<DefId>>,
@@ -168,8 +168,8 @@ fn fn_locals(b: &mut Block) -> FxHashMap<LocalId, Vec<DefId>> {
             }
         }
     }
-    impl visit::VisitMut for Lets {
-        fn stmt(&mut self, s: &mut Stmt) {
+    impl visit_ref::Visit for Lets {
+        fn stmt(&mut self, s: &Stmt) {
             match &s.kind {
                 S::Let {
                     local,
@@ -181,7 +181,7 @@ fn fn_locals(b: &mut Block) -> FxHashMap<LocalId, Vec<DefId>> {
                 _ => {}
             }
         }
-        fn expr(&mut self, e: &mut Expr) {
+        fn expr(&mut self, e: &Expr) {
             if let E::Assign { place, value } = &e.kind {
                 if let E::Local(l, _) = place.kind {
                     let value = (**value).clone();
@@ -191,7 +191,7 @@ fn fn_locals(b: &mut Block) -> FxHashMap<LocalId, Vec<DefId>> {
         }
     }
     let mut v = Lets::default();
-    visit::block(b, &mut v);
+    visit_ref::block(b, &mut v);
     let Lets { fns, other } = v;
     fns.into_iter()
         .filter(|(l, fs)| !other.contains(l) && !fs.is_empty())
@@ -205,15 +205,15 @@ fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
         if crate::ownership::creates_no_closure(cx, d) {
             continue;
         }
-        let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(d) else {
             continue;
         };
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Closure(n) = e.kind {
                 out.insert(n, d);
             }
         });
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(d, f);
     }
     out
 }
@@ -222,10 +222,10 @@ fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
 fn call_args(cx: &mut Ctx, d: DefId, i: usize) -> Vec<(DefId, Expr)> {
     let mut out = vec![];
     for caller in done_fns(cx) {
-        let Some(Def::Fn(mut f)) = cx.defs[caller.0 as usize].take() else {
+        let Some(f) = cx.defs.lend(caller) else {
             continue;
         };
-        visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
+        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Call {
                 callee: Callee::Def(g, _),
                 args,
@@ -238,7 +238,7 @@ fn call_args(cx: &mut Ctx, d: DefId, i: usize) -> Vec<(DefId, Expr)> {
                 }
             }
         });
-        cx.defs[caller.0 as usize] = Some(Def::Fn(f));
+        cx.defs.give(caller, f);
     }
     out
 }
