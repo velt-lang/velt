@@ -16,6 +16,7 @@
 //!   programs to the supervisor.
 
 pub(crate) mod ahead;
+mod asks;
 mod calls_out;
 mod child;
 mod control;
@@ -38,6 +39,7 @@ mod native;
 mod orphan;
 mod packages;
 pub(crate) mod process_statics;
+mod settle;
 mod supervisor;
 mod swap;
 mod told;
