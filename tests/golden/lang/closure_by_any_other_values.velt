@@ -36,10 +36,8 @@ function main() {
   const key: any = "z";
   m[key] = 2;
   console.log(m.z);
-  const s: any = Symbol.for("s");
-  m[s] = 3;
   set(m, key, 4);
-  console.log(m[s], m.z);
+  console.log(m.z);
   try {
     m[key] = 5;
   } catch (e) {

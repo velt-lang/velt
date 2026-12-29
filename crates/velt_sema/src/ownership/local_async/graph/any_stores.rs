@@ -146,12 +146,15 @@ fn called_by_name(cx: &Ctx, g: &Graph, d: DefId) -> bool {
 
 /// The functions of std the compiler calls for an operation of the program that is a store in the
 /// graph where it stands: a member of an `any` (`walk::any_store`), a field of a typed proxy, a field
-/// through a view (`FnFields::viewed`). What it hands them is known there, so their parameters hold
-/// what std's own code gives them, and nothing else. A new one is one the check of a build refuses
+/// through a view (`FnFields::viewed`), a value put in a record (`FnFields::in_records`). What it hands
+/// them is known there, so their parameters hold what std's own code gives them, and nothing else. A new one is one the check of a build refuses
 /// programs for that `velt check` accepts until it is here (crates/veltc/tests/check_as_build.rs).
 const COMPILER_CALLS: &[(&str, &str)] = &[
     ("lang/hooks/proxy", "anySetKey"),
     ("lang/hooks/proxy", "anySetSym"),
+    ("lang/hooks/any_record", "recordViewSetOne"),
+    ("lang/hooks/any_record", "recordViewSetRest"),
+    ("lang/hooks/any_record", "recordViewSetRestOrThrow"),
 ];
 
 /// The functions of std that store by position only, and the length: an element has no name

@@ -6,7 +6,7 @@
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Lit, LocalId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Lit, LocalId, TyId, TyKind};
 
 use super::super::call_sites::Indirect;
 use super::{Node, To, Walk, STORE, STORED};
@@ -149,7 +149,7 @@ impl Walk<'_, '_> {
         let (true, [_, rest @ .., v]) = (is_put, args) else {
             return;
         };
-        if !super::super::types::carries_fn(self.cx, v.ty) {
+        if !self.may_be_fn(v.ty) {
             return;
         }
         let name = rest.first().and_then(|k| match &k.kind {
@@ -159,6 +159,22 @@ impl Walk<'_, '_> {
         let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), v.ty);
         self.value(v, To::Node(n, None));
         self.g.fn_fields.in_records.push((name, n));
+    }
+
+    /// May what a record is given as `t`, a value or another record's values, be a function itself? Not an
+    /// object or a list with one in it, which is found by its own type.
+    fn may_be_fn(&self, t: TyId) -> bool {
+        let t = crate::body::lazy_std::record_args(self.cx, t).map_or(t, |(_, value)| value);
+        let itself = match self.cx.ty.kind(t) {
+            TyKind::Option(x, _) => *x,
+            _ => t,
+        };
+        let object = match self.cx.ty.kind(itself) {
+            TyKind::Adt(d, _) => self.cx.adt(*d).is_some(),
+            TyKind::Array(_) | TyKind::Map(..) | TyKind::Tuple(_) => true,
+            _ => false,
+        };
+        !object && super::super::types::carries_fn(self.cx, t)
     }
 
     /// The arguments of a direct call of `callee` (a function, or a constructor whose first
