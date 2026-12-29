@@ -21,6 +21,7 @@
 //! functions (`memcpy`, `fmod`, ...) through `c_symbols` on Unix (no
 //! dynamic loader needed: a static musl `velt` has none) and the loaded CRT on Windows.
 
+mod alike;
 mod classify;
 mod facts;
 mod kept;
@@ -33,6 +34,8 @@ mod roles;
 mod told;
 mod trampoline;
 mod version;
+
+pub use alike::Whole;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;

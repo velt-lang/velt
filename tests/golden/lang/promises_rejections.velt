@@ -24,13 +24,13 @@ async function main() {
   console.log("stored promise started");
   try {
     console.log(await p);
-  } catch (e) {
+  } catch (e: any) {
     console.log("stored rejected:", e.message, e.ms);
   }
 
   try {
     console.log(await Promise.race([load("slow", 200, false), load("fast", 10, true)]));
-  } catch (e) {
+  } catch (e: any) {
     console.log("race rejected:", e.ms);
   }
 

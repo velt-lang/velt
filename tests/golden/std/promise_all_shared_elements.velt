@@ -27,7 +27,7 @@ async function fails(n: number): Promise<number> {
   throw new Error("failed " + n);
 }
 
-async function caught(p: Promise<number, Error>): Promise<number> {
+async function caught(p: Promise<number>): Promise<number> {
   try {
     return await p;
   } catch (e) {

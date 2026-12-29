@@ -113,6 +113,12 @@ impl<'a, 'm> FnCx<'a, 'm> {
         self.throw_src_shown(ThrowSrc::Direct(t, span));
     }
 
+    /// What a `try` took down and doesn't catch: it leaves for the next one out. Each was recorded
+    /// where it is met, so a call of a function value stays one whose type answers for it.
+    pub fn pass_on(&mut self, srcs: Vec<ThrowSrc>) {
+        srcs.into_iter().for_each(|s| self.throw_src_shown(s));
+    }
+
     fn throw_src_shown(&mut self, s: ThrowSrc) {
         if self.any_calls_only_in(&s) {
             self.note_any_off();

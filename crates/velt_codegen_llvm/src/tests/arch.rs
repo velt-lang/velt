@@ -12,6 +12,8 @@ use velt_vir::simd::CpuArch;
 use crate::simd::{Arch, Caps};
 use crate::types::{abi_ret, abi_type};
 
+mod guards;
+
 /// The target triple and backend architecture of `arch`.
 fn target(arch: CpuArch) -> (&'static str, Arch) {
     match arch {
@@ -110,7 +112,7 @@ fn assembly(clang: &Path, lang: &str, source: &str, triple: &str, features: &str
     let mut cmd = Command::new(clang);
     cmd.args(["-S", "-O2", "-ffreestanding", "-x", lang, "-", "-o", "-"])
         .arg(format!("--target={triple}"));
-    for f in features.split(',') {
+    for f in features.split(',').filter(|f| !f.is_empty()) {
         cmd.args(["-Xclang", "-target-feature", "-Xclang", f]);
     }
     let mut child = (cmd

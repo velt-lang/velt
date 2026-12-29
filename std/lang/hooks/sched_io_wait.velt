@@ -30,6 +30,7 @@ import {
   keepWaker,
   link,
   NOT_OUT,
+  OUT,
   outcome,
   READY,
   stillLinked,
@@ -204,7 +205,12 @@ export function waitPoll(f: usize, cx: usize): u32 {
   const kind = m.ld32(f + W_KIND);
   const sat = satisfied(s, kind, m.ld(f + W_ARG));
   if (sat || expired(f)) {
-    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : sat ? READY : NOT_OUT;
+    let out = sat ? READY : NOT_OUT;
+    if (kind >= io.K_WRITTEN) {
+      // Out when it was woken: an abort or an error since then is not of these bytes.
+      const was = m.ld(f + W_OUTCOME) as i64;
+      out = sat && was === OUT ? OUT : outcome(s, kind, m.ld(f + W_ARG));
+    }
     unlinkLocked(f);
     tb.leave(s);
     if (kind === io.K_READ && bd.spent()) {

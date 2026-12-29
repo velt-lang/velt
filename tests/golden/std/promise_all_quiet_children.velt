@@ -1,0 +1,86 @@
+// Children of `Promise.all`, `allSettled`, `race` and `any` that throw nothing, beside ones that reject
+// at once, later, after another has rejected, and not at all: what each gives, which error comes out and
+// what goes on running. The output is Node 22's (with `yieldNow` as `setImmediate`).
+const log: string[] = [];
+
+async function quiet(name: string, turns: number): Promise<number> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  log.push(`${name} done`);
+  return turns;
+}
+
+async function quietText(name: string, turns: number): Promise<string> {
+  await quiet(name, turns);
+  return `${name} text`;
+}
+
+async function loud(name: string, turns: number, rejects: boolean): Promise<number> {
+  for (let i = 0; i < turns; i++) {
+    await yieldNow();
+  }
+  log.push(`${name} ${rejects ? "throws" : "done"}`);
+  if (rejects) {
+    throw new RangeError(`${name} after ${turns}`);
+  }
+  return turns;
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i++) {
+    await yieldNow();
+  }
+}
+
+async function shown(title: string, run: () => Promise<string>): Promise<void> {
+  try {
+    log.push(`gives ${await run()}`);
+  } catch (e) {
+    log.push(`caught ${(e as Error).name}: ${(e as Error).message}`);
+  }
+  await settle();
+  console.log(`${title}: ${log.join(", ")}`);
+  log.length = 0;
+}
+
+async function main() {
+  await shown("at once, first", async () =>
+    (await Promise.all([loud("l", 0, true), quiet("a", 1), quiet("b", 3)])).join());
+  await shown("at once, last", async () =>
+    (await Promise.all([quiet("a", 1), quiet("b", 0), loud("l", 0, true)])).join());
+  await shown("later, between", async () =>
+    (await Promise.all([quiet("a", 1), loud("l", 2, true), quiet("b", 4)])).join());
+  await shown("after the quiet ones", async () =>
+    (await Promise.all([quiet("a", 1), loud("l", 3, true), quiet("b", 0)])).join());
+  await shown("two, the later one first", async () =>
+    (await Promise.all([loud("l", 3, true), quiet("a", 2), loud("m", 1, true)])).join());
+  await shown("two in one turn", async () =>
+    (await Promise.all([quiet("a", 1), loud("l", 1, true), loud("m", 1, true)])).join());
+  await shown("none", async () =>
+    (await Promise.all([quiet("a", 2), loud("l", 1, false), quiet("b", 0)])).join());
+  await shown("texts", async () => {
+    const [n, s, t] = await Promise.all([loud("l", 1, false), quietText("a", 2), quietText("b", 0)]);
+    return `${n} ${s} ${t}`;
+  });
+  await shown("texts, rejected", async () => {
+    const [n, s] = await Promise.all([loud("l", 2, true), quietText("a", 1)]);
+    return `${n} ${s}`;
+  });
+  await shown("a join within", async () =>
+    (await Promise.all([
+      Promise.all([quiet("a", 1), quiet("b", 2)]),
+      Promise.all([quiet("c", 0), loud("l", 1, true)]),
+    ])).join());
+  await shown("an element throws", async () =>
+    (await Promise.all([quiet("a", 1), loud("l", 1, false), quiet("b", await loud("m", 0, true))])).join());
+  await shown("allSettled", async () => {
+    const all = await Promise.allSettled([quiet("a", 1), loud("l", 0, true), quiet("b", 2)]);
+    return all.map((x) => x.status).join();
+  });
+  await shown("race", async () => `${await Promise.race([quiet("a", 2), loud("l", 1, true)])}`);
+  await shown("race, quiet first", async () =>
+    `${await Promise.race([quiet("a", 1), loud("l", 2, true)])}`);
+  await shown("any", async () => `${await Promise.any([loud("l", 0, true), quiet("a", 1)])}`);
+}
+await main();

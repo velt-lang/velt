@@ -411,7 +411,7 @@ async function main() {
   // One accept loop per core: spawned from main, so the per-core scheduler spreads them over the workers.
   const loops = parseInt(process.env.VELT_THREADS ?? "0", 10) as i64;
   const n = loops > 0 ? loops : availableParallelism();
-  const tasks: Promise<void, IoError>[] = [];
+  const tasks: Promise<void>[] = [];
   for (let i: i64 = 0; i < n; i++) {
     tasks.push(spawn(acceptLoop(l, ids, room, readMax)));
   }

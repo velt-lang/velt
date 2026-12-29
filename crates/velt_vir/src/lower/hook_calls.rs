@@ -35,6 +35,7 @@
 //! `velt_vir::hook_args`'s doctest shows that a call with the wrong markers does not compile.
 
 mod declared;
+mod errors;
 
 use std::marker::PhantomData;
 
@@ -495,14 +496,6 @@ impl<R> Call<R> {
         }
     }
 
-    /// May the hook throw where every function's type says so (one error type for all): what its
-    /// exact type said it never throws has nowhere to go here, and is uncaught.
-    fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
-        lw.cx.hir.types().one_error.is_some()
-            && matches!(lw.cx.hir.def(self.def), hir::Def::Fn(_))
-            && lw.cx.call_sig(self.def, &self.targs).1.is_some()
-    }
-
     /// The result type and its VIR form, for a call that cannot throw.
     fn ret(&self, lw: &mut FnLower<'_, '_>) -> (TyId, Ty) {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(self.def) {
@@ -607,6 +600,14 @@ impl<R> Call<R> {
     /// already (a builder's, which its pushes take too): no second address of it.
     #[inline]
     pub(super) fn emit_at(self, lw: &mut FnLower<'_, '_>, dest: Operand) {
+        // In a release compiler too: called as one that doesn't, a hook that throws would leave its
+        // error in the builder.
+        if self.ends_by_throwing(lw) {
+            ice(format_args!(
+                "`{}`, whose caller takes no error, may throw",
+                lw.cx.fn_def(self.def).name
+            ));
+        }
         debug_assert!(
             matches!(self.ret(lw).1, Ty::Agg(_)),
             "ICE: `emit_at` of a hook whose result is no aggregate"
@@ -623,22 +624,6 @@ impl<R> Call<R> {
     pub(super) fn emit_std(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
         lw.call_std_hook(self.def, self.targs, self.argv)
-    }
-
-    /// The call of a hook that throws, its error going where one of a user call goes: to this
-    /// function's `catch`, or on to its caller.
-    pub(super) fn emit_thrown(self, lw: &mut FnLower<'_, '_>) -> Operand {
-        self.not_declared(lw);
-        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
-        let f = lw.cx.func_for(self.def, self.targs);
-        lw.finish_call(Callee::Func(f), self.argv, ret, throws)
-    }
-
-    /// The call of a hook that throws `ToString`'s `TypeError` (velt_common
-    /// `std_hooks::text_faults`), as a user call: its owned result; the error goes where
-    /// `frozen_fault` sends it.
-    pub(super) fn emit_fault(self, lw: &mut FnLower<'_, '_>) -> Operand {
-        lw.frozen_fault(|lw| self.emit_thrown(lw))
     }
 }
 

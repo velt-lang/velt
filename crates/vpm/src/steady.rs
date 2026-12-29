@@ -10,7 +10,10 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use crate::probe::{self, Kind};
 
 /// Size and modification time (`crate::probe::stat`).
 type Stat = Option<(u64, u128)>;
@@ -22,7 +25,7 @@ struct Known {
     /// Whether the directory (the second) below a package's root (the first) is past that
     /// package's boundary (`crate::graph`).
     past: HashMap<(PathBuf, PathBuf), bool>,
-    stats: HashMap<PathBuf, Stat>,
+    stats: HashMap<OsString, (u64, u128)>,
 }
 
 thread_local! {
@@ -102,18 +105,81 @@ pub(crate) fn past_boundary(root: &Path, dir: &Path, ask: impl FnOnce() -> bool)
     )
 }
 
-/// [`crate::probe::stat`] of `path`, as it was when first asked for.
+/// Resolution asks whether an import is a file, then the snapshot asks for its size and
+/// time. One lookup answers both. Keep only successful file lookups: a missing candidate
+/// can be created during a build.
+fn lookup(path: &Path) -> (Kind, Stat) {
+    KNOWN.with(|k| {
+        let mut known = k.borrow_mut();
+        let key = path.as_os_str();
+        if let Some(&stat) = known.as_ref().and_then(|k| k.stats.get(key)) {
+            return (Kind::File, Some(stat));
+        }
+        #[cfg(test)]
+        LOOKUPS.with(|n| n.set(n.get() + 1));
+        let meta = std::fs::metadata(path).ok();
+        let kind = Kind::of_metadata(meta.as_ref());
+        let stat = meta.as_ref().and_then(probe::stat_of);
+        if let (Kind::File, Some(stat), Some(k)) = (kind, stat, known.as_mut()) {
+            k.stats.insert(key.to_owned(), stat);
+        }
+        (kind, stat)
+    })
+}
+
+/// [`probe::is_file`] for the loader's import candidates. Even a hit must be noted
+/// in the current recording for the build stamp.
+pub fn is_file(path: &Path) -> bool {
+    if !path.as_os_str().as_encoded_bytes().ends_with(b".velt") {
+        return probe::is_file(path);
+    }
+    let (kind, _) = lookup(path);
+    probe::note_kind(path, kind);
+    kind == Kind::File
+}
+
+/// [`probe::stat`] of `path`, as it was when first asked for.
 pub fn stat(path: &Path) -> Stat {
-    once(
-        |k| &mut k.stats,
-        || path.to_path_buf(),
-        || crate::probe::stat(path),
-    )
+    lookup(path).1
+}
+
+/// A file's size and time if already asked for. For the first listing of std only:
+/// a check for changes since a listing must ask the file system again.
+pub fn known_stat(path: &Path) -> Stat {
+    KNOWN.with(|k| k.borrow().as_ref()?.stats.get(path.as_os_str()).copied())
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolving_and_reading_a_file_take_one_lookup_per_build() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.velt");
+        LOOKUPS.with(|n| n.set(0));
+        for text in ["a", "ab"] {
+            std::fs::write(&file, text).unwrap();
+            while_files_stay(|| {
+                assert!(is_file(&file));
+                assert!(known_stat(&file).is_some());
+                let (_, seen) = probe::record(|| assert!(is_file(&file)));
+                assert_eq!(
+                    seen.probed.values().copied().collect::<Vec<_>>(),
+                    [Kind::File]
+                );
+                assert_eq!(stat(&file).unwrap().0, text.len() as u64);
+                assert_eq!(known_stat(&file), probe::stat(&file));
+            });
+            assert!(known_stat(&file).is_none());
+        }
+        assert_eq!(LOOKUPS.with(|n| n.get()), 2);
+    }
 
     #[test]
     fn a_file_s_time_is_asked_once_while_files_stay_and_each_time_outside() {

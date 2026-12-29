@@ -17,6 +17,14 @@ import type { Owned } from "./modes";
 @intrinsic
 export declare function slotSizeOfFirst(): usize;
 
+/**
+ * Whether a promise of the first type argument of the enclosing generic function's instance may
+ * reject: then its result has room for an error (velt_vir can_throw/promises.rs). Known when the
+ * program is compiled, so an `if` on it keeps one branch.
+ */
+@intrinsic
+export declare function promiseRejectsOfFirst(): bool;
+
 /** The bytes a `T` takes in a slot (0 for none). */
 @inline("always")
 export function slotSize<T>(): usize {

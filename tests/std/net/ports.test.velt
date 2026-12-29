@@ -2,6 +2,7 @@
 // and `sendTo`): decimal digits of a value from 0 to 65535, or `EINVAL` "invalid port value".
 // `getaddrinfo` would take a larger number cut to 16 bits (99999 became port 34463) or a service
 // name.
+import { IoError } from "velt/io";
 import { connect, listen } from "velt/net";
 import { bindUdp } from "velt/net/udp";
 import { describe, expect, it } from "velt/test";
@@ -14,7 +15,7 @@ async function failure(f: () => Promise<void>): Promise<string> {
     await f();
     return "ok";
   } catch (e) {
-    return `${e.code} ${e.message}`;
+    return `${e instanceof IoError ? e.code : e.name} ${e.message}`;
   }
 }
 

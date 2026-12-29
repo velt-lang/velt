@@ -15,14 +15,14 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.forEach`. @throws what `f` throws. */
-  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
+  forEach(f: (x: T, i: i64) => void) {
     for (let i: i64 = 0; i < this.n; i++) {
       f(this.read(i), i);
     }
   }
 
   /** `Array.prototype.map`. @throws what `f` throws. */
-  map<U, E>(f: (x: T, i: i64) => U throws E): U[] throws E {
+  map<U>(f: (x: T, i: i64) => U): U[] {
     const out: U[] = [];
     for (let i: i64 = 0; i < this.n; i++) {
       out.push(f(this.read(i), i));
@@ -31,7 +31,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.flatMap`. @throws what `f` throws. */
-  flatMap<U, E>(f: (x: T, i: i64) => U | U[] throws E): U[] throws E {
+  flatMap<U>(f: (x: T, i: i64) => U | U[]): U[] {
     const out: U[] = [];
     for (let i: i64 = 0; i < this.n; i++) {
       const part = f(this.read(i), i);
@@ -47,7 +47,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.filter`: keeps the value `keep` was given. @throws what `keep` throws. */
-  filter<E>(keep: (x: T, i: i64) => bool throws E): T[] throws E {
+  filter(keep: (x: T, i: i64) => bool): T[] {
     const out: T[] = [];
     for (let i: i64 = 0; i < this.n; i++) {
       const x = this.read(i);
@@ -59,7 +59,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.reduce`. @throws what `f` throws. */
-  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+  reduce<A>(f: (acc: A, x: T, i: i64) => A, init: A): A {
     let acc = init;
     for (let i: i64 = 0; i < this.n; i++) {
       acc = f(acc, this.read(i), i);
@@ -68,7 +68,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.reduce` without an initial value. @throws what `f` throws. */
-  reduceFirst<E>(f: (acc: T, x: T, i: i64) => T throws E): T throws E {
+  reduceFirst(f: (acc: T, x: T, i: i64) => T): T {
     let acc = this.read(0);
     for (let i: i64 = 1; i < this.n; i++) {
       acc = f(acc, this.read(i), i);
@@ -77,7 +77,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.reduceRight`. @throws what `f` throws. */
-  reduceRight<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+  reduceRight<A>(f: (acc: A, x: T, i: i64) => A, init: A): A {
     let acc = init;
     for (let i: i64 = this.n - 1; i >= 0; i--) {
       acc = f(acc, this.read(i), i);
@@ -86,7 +86,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.reduceRight` without an initial value. @throws what `f` throws. */
-  reduceRightFirst<E>(f: (acc: T, x: T, i: i64) => T throws E): T throws E {
+  reduceRightFirst(f: (acc: T, x: T, i: i64) => T): T {
     let acc = this.read(this.n - 1);
     for (let i: i64 = this.n - 2; i >= 0; i--) {
       acc = f(acc, this.read(i), i);
@@ -95,7 +95,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.find`: the value `pred` was given. @throws what `pred` throws. */
-  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  find(pred: (x: T, i: i64) => bool): T | undefined {
     for (let i: i64 = 0; i < this.n; i++) {
       const x = this.read(i);
       if (pred(x, i)) {
@@ -106,7 +106,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.findIndex`. @throws what `pred` throws. */
-  findIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findIndex(pred: (x: T, i: i64) => bool): i64 {
     for (let i: i64 = 0; i < this.n; i++) {
       if (pred(this.read(i), i)) {
         return i;
@@ -116,7 +116,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.findLast`: the value `pred` was given. @throws what `pred` throws. */
-  findLast<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  findLast(pred: (x: T, i: i64) => bool): T | undefined {
     for (let i: i64 = this.n - 1; i >= 0; i--) {
       const x = this.read(i);
       if (pred(x, i)) {
@@ -127,7 +127,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.findLastIndex`. @throws what `pred` throws. */
-  findLastIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findLastIndex(pred: (x: T, i: i64) => bool): i64 {
     for (let i: i64 = this.n - 1; i >= 0; i--) {
       if (pred(this.read(i), i)) {
         return i;
@@ -137,7 +137,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.some`. @throws what `pred` throws. */
-  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  some(pred: (x: T, i: i64) => bool): bool {
     for (let i: i64 = 0; i < this.n; i++) {
       if (pred(this.read(i), i)) {
         return true;
@@ -147,7 +147,7 @@ export class TupleElements<T> {
   }
 
   /** `Array.prototype.every`. @throws what `pred` throws. */
-  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  every(pred: (x: T, i: i64) => bool): bool {
     for (let i: i64 = 0; i < this.n; i++) {
       if (!pred(this.read(i), i)) {
         return false;

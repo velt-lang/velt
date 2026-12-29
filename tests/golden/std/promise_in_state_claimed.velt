@@ -6,7 +6,7 @@ class Boom extends Error {}
 
 let held: Promise<number>[] = [];
 const byName = new Map<string, Promise<number>>();
-let later: (() => Promise<number, Boom>) | null = null;
+let later: (() => Promise<number>) | null = null;
 
 async function rejectsSoon(what: string): Promise<number> throws Boom {
   await Promise.resolve(0);

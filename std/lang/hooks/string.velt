@@ -54,12 +54,12 @@ export function stringCodePoints(s: string): string[] {
 // halves that meet.
 
 /** `s.replace(from, f)` (`all`: `s.replaceAll(from, f)`). */
-function calling<E>(
+function calling(
   s: string,
   from: string,
-  f: (match: string, offset: number, subject: string) => string throws E,
+  f: (match: string, offset: number, subject: string) => string,
   all: bool,
-): string throws E {
+): string {
   const len = from.length as i64;
   const end = s.length as i64;
   // An empty pattern matches at every position; the next search starts one unit on.
@@ -81,19 +81,19 @@ function calling<E>(
 }
 
 /** `s.replace(from, f)`: the first match only. */
-export function replaceCalling<E>(
+export function replaceCalling(
   s: string,
   from: string,
-  f: (match: string, offset: number, subject: string) => string throws E,
-): string throws E {
+  f: (match: string, offset: number, subject: string) => string,
+): string {
   return calling(s, from, f, false);
 }
 
 /** `s.replaceAll(from, f)`: every match that does not overlap an earlier one. */
-export function replaceAllCalling<E>(
+export function replaceAllCalling(
   s: string,
   from: string,
-  f: (match: string, offset: number, subject: string) => string throws E,
-): string throws E {
+  f: (match: string, offset: number, subject: string) => string,
+): string {
   return calling(s, from, f, true);
 }

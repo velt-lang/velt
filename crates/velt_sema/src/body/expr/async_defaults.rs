@@ -287,7 +287,7 @@ impl FnCx<'_, '_> {
         let TyKind::Promise(value, err) = *self.cx.ty.kind(call.ty) else {
             pre.extend(inside);
             // Not a promise (an error placeholder): the defaults throw where the call is.
-            srcs.into_iter().for_each(|s| self.throw_src(s));
+            self.pass_on(srcs);
             return self.with_pre(pre, call);
         };
         if srcs.is_empty() {

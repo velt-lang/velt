@@ -100,7 +100,7 @@ export function runKept(): void {
 export async function attempt(f: () => Promise<void> throws unknown): Promise<void> {
   try {
     await f();
-  } catch (e) {
+  } catch (e: unknown) {
     if (typeof e === "function") {
       (e as any)();
     }

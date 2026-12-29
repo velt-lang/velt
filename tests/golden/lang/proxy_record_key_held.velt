@@ -1,0 +1,186 @@
+// Keyed reads, writes, `in`, `hasOwn` and `delete` of a record in a program with proxies whose traps throw:
+// the operation holds the record and the key only where the key, the value or a trap may change them.
+type R = Record<string, any>;
+
+const S = Symbol("s");
+
+const throws = new Proxy<R>(
+  { a: 1 },
+  {
+    get(t, k) {
+      throw new RangeError("get " + String(k));
+    },
+    set(t, k, v) {
+      if (k === "no") {
+        return false;
+      }
+      throw new RangeError("set " + String(k));
+    },
+    has(t, k) {
+      throw new RangeError("has " + String(k));
+    },
+    deleteProperty(t, k) {
+      throw new RangeError("delete " + String(k));
+    },
+  },
+);
+
+function use(r: R, k: string | symbol): string {
+  const out: string[] = [];
+  const step = (name: string, f: () => any) => {
+    try {
+      out.push(name + "=" + String(f()));
+    } catch (e) {
+      out.push(name + "!" + (e as Error).name + " " + (e as Error).message);
+    }
+  };
+  step("set", () => {
+    r[k] = "v" + String(k);
+    return "ok";
+  });
+  step("get", () => r[k]);
+  step("in", () => k in r);
+  step("delete", () => delete r[k]);
+  step("after", () => r[k]);
+  return out.join("; ");
+}
+
+console.log(use({}, "x"));
+console.log(use({}, S));
+console.log(use(throws, "a"));
+console.log(use(throws, S));
+console.log(use(throws, "no"));
+
+// The key or the value changes the record's variable: the operation is on the record it was.
+function keyChanges(): void {
+  let r: R = { a: "first" };
+  const first = r;
+  const swap = (k: string | symbol): string | symbol => {
+    r = { a: "second" };
+    return k;
+  };
+  console.log(r[swap("a")], r.a);
+  r = first;
+  r[swap("b")] = "b";
+  console.log(first.b, r.b);
+  r = first;
+  let k: string | symbol = "c";
+  const value = (): string => {
+    r = { a: "third" };
+    k = "d";
+    return "value";
+  };
+  r[k] = value();
+  console.log(first.c, first.d, r.c, String(k));
+  r = first;
+  k = S;
+  r[k] = (r = { a: "fourth" }, k = "e", 5);
+  console.log(first[S], r.a, first.e);
+}
+
+keyChanges();
+
+// The trap drops the last owner of the proxy, or replaces the key, while it runs.
+const held: { r: R; k: string | symbol } = { r: {}, k: "a" };
+let cell: R = {};
+let name: string | symbol = "n" + String(1);
+
+function drops(): R {
+  const base: R = { a: "in", n1: "one" };
+  return new Proxy<R>(base, {
+    get(t, k, p) {
+      cell = { a: "gone" };
+      name = "changed" + String(k);
+      held.r = {};
+      return (t as any)[k] + ":" + String(k);
+    },
+    set(t, k, v, p) {
+      cell = {};
+      name = "set" + String(k);
+      held.r = {};
+      (t as any)[k] = v;
+      return String(k) !== "bad";
+    },
+    has(t, k) {
+      cell = {};
+      name = "has";
+      return k in t;
+    },
+  });
+}
+
+cell = drops();
+console.log(cell[name], String(name), cell.a);
+cell = drops();
+name = "a" + "";
+console.log(name in cell, String(name));
+cell = drops();
+name = "b" + "ad";
+try {
+  cell[name] = "x".repeat(3);
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message, String(name));
+}
+held.r = drops();
+held.k = "a";
+console.log(held.r[held.k], Object.keys(held.r).length);
+
+// Destructuring reads several keys of one record.
+function parts(p: R): any[] {
+  const { a, b = "none", ref: c, ...rest } = p;
+  return [a, b, c, Object.keys(rest).length];
+}
+
+console.log(parts({ a: 1, ref: 2, x: 3, y: 4 }).join());
+try {
+  console.log(parts(throws).join());
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+// So do a getter in the value, a key made by a `toString`, a closure and an `await`.
+let shared: R = { a: "old" };
+
+class Source {
+  get text(): string {
+    shared = { a: "by getter" };
+    return "text";
+  }
+}
+
+class Name {
+  toString(): string {
+    shared = { a: "by toString" };
+    return "a";
+  }
+}
+
+async function later(): Promise<string> {
+  await Promise.resolve();
+  shared = { a: "by await" };
+  return "late";
+}
+
+async function valueChanges(): Promise<void> {
+  const key: string | symbol = Date.now() > 0 ? "v" : S;
+  let first = shared;
+  shared[key] = new Source().text;
+  console.log(first.v, shared.v, shared.a);
+  first = shared;
+  console.log(shared[String(new Name())], shared.a);
+  first = shared;
+  shared[key] = await later();
+  console.log(first.v, shared.v, shared.a);
+  let mine: R = { a: "mine" };
+  const was = mine;
+  const set = () => {
+    mine = { a: "by closure" };
+    return 1;
+  };
+  mine[key] = [1].map(set)[0];
+  console.log(was.v, mine.v, mine.a);
+  console.log((mine = { a: "comma" }, mine)[key] === undefined, key in (mine = { v: 1 }), mine.v);
+}
+
+void valueChanges();

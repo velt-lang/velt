@@ -52,6 +52,7 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
+mod bytes;
 mod change;
 
 use std::collections::BTreeSet;
@@ -63,6 +64,7 @@ use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
 mod made;
 mod names;
+mod proxies;
 mod starter;
 mod text;
 mod traced;
@@ -163,7 +165,7 @@ pub struct Counted {
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
-    known: FxHashSet<String>,
+    pub(crate) known: FxHashSet<String>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
 }
@@ -199,6 +201,8 @@ struct ProxySeed {
     anywhere: bool,
     roots: BTreeSet<String>,
     types: BTreeSet<String>,
+    /// The names of the fields of `types`' (`Standing::shapes`).
+    shapes: BTreeSet<Vec<String>>,
     traced: BTreeSet<String>,
     /// The hooks of std the program called for.
     hooks: HookSet,
@@ -217,6 +221,14 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("counted under an `RwLock`"),
     Some("an overload set with its function"),
 ];
+
+/// Which of [`CountedSeed::types`] are the arrays that may be views.
+const ARRAY_VIEWS: usize = 4;
+/// And of the tuples that may be views.
+const TUPLE_VIEWS: usize = 10;
+
+/// And the records.
+const RECORD_VIEWS: usize = 8;
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
@@ -331,12 +343,14 @@ impl CountedSeed {
         self.types.iter().chain(&self.defs).map(BTreeSet::len).sum()
     }
 
-    /// Tells nothing (the first version's, or a program that counts nothing): nothing to add.
+    /// Tells nothing (the first version's, or a program that counts nothing): nothing to add. What the
+    /// check says of a program by itself is none of it.
     pub fn is_empty(&self) -> bool {
+        let said = |k: &String| k.strip_prefix('\u{1}') == Some(crate::lower::thrown_value::WRAPS);
         self.types.iter().all(BTreeSet::is_empty)
             && self.defs.iter().all(BTreeSet::is_empty)
             && !self.flags.contains(&true)
-            && self.any_call_keys.is_empty()
+            && self.any_call_keys.iter().all(said)
             && self.any_write_keys.is_empty()
             && self.proxies.is_none()
             && !self.no_await_steps
@@ -534,6 +548,7 @@ impl Cx<'_> {
                 anywhere,
                 roots: defs(&mut proxy_roots.all(o)),
                 types: types(&mut proxy_types.all(o)),
+                shapes: self.field_names_of(proxy_types.all(o)),
                 traced: types(&mut proxy_traced.all(o)),
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),
@@ -598,13 +613,13 @@ impl Cx<'_> {
         b.interior.extend(t(1, Holds::Any));
         b.identity_dyns.extend(t(2, Holds::Iface));
         b.transferred.extend(t(3, Holds::Counted));
-        b.array_views.extend(t(4, Holds::Array));
+        b.array_views.extend(t(ARRAY_VIEWS, Holds::Array));
         b.lock_values.extend(t(5, Holds::Any));
         b.lock_boxes.extend(t(6, Holds::Boxed));
         b.set_fns.extend(t(7, Holds::Object));
-        b.record_views.extend(t(8, Holds::Record));
+        b.record_views.extend(t(RECORD_VIEWS, Holds::Record));
         b.frozen_arrays.extend(t(9, Holds::Array));
-        b.tuple_views.extend(t(10, Holds::Tuple));
+        b.tuple_views.extend(t(TUPLE_VIEWS, Holds::Tuple));
         b.record_shaped.extend(t(11, Holds::Record));
         b.direct_fns.extend(t(12, Holds::Function));
         let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {
@@ -703,12 +718,9 @@ impl Cx<'_> {
             b.weak_graph.set(true);
             with_weak(&mut b, traced, &tys);
         }
-        let hooks = self.hir.hooks_demanded().set();
-        let class = self.find_proxy_class();
-        let proxies = (seed.proxies.as_ref()).filter(|p| class.is_some() && p.hooks.within(hooks));
-        if let Some(p) = proxies {
+        if let Some((p, class)) = self.seeded_proxies(seed) {
             b.proxies_anywhere.set(p.anywhere);
-            b.proxy_class.set(class);
+            b.proxy_class.set(Some(class));
             (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
             (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
             (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));

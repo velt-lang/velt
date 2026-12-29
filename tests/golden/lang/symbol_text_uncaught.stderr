@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot convert a Symbol value to a string
+symbol_text_uncaught.velt:4:13

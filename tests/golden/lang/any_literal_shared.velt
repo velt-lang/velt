@@ -131,7 +131,7 @@ function kept() {
   console.log(total, JSON.stringify(nested(2)));
   try {
     throw deep;
-  } catch (e) {
+  } catch (e: any) {
     console.log((e as Outer).name);
   }
   const { in: part, name } = deep as Outer;

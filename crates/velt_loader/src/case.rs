@@ -31,7 +31,7 @@ pub(super) struct DirNames {
 impl DirNames {
     /// Whether `path` is a file ([`vpm::probe::is_file`], noted for the build stamp).
     pub(super) fn is_file(&self, path: &Path) -> bool {
-        remember(&self.files, path, vpm::probe::is_file)
+        remember(&self.files, path, vpm::steady::is_file)
     }
 
     /// Whether `path` is a directory ([`Path::is_dir`]).

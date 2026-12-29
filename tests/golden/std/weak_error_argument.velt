@@ -1,0 +1,24 @@
+// A program that holds a weak collection as an `any` gives errors to other tasks: an `Error` may be an
+// `AggregateError`, whose `errors` are `any`, and none here holds the collection.
+class Key {
+  n = 1;
+}
+
+async function text(e: Error): Promise<string> {
+  return e.message;
+}
+
+async function count(e: AggregateError): Promise<number> {
+  return e.errors.length;
+}
+
+const key = new Key();
+const seen = new WeakMap<Key, number>();
+seen.set(key, 5);
+const kept: any = seen;
+console.log(kept.get(key));
+
+console.log(await spawn(text(new Error("one"))));
+const all = new AggregateError([new Error("a"), "b"], "all");
+console.log(await spawn(text(all)), await spawn(count(all)));
+console.log(await spawn(text(new TypeError("two", { cause: "why" }))));

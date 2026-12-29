@@ -23,13 +23,13 @@ settled, in its step
   freed rkeep s
   caught true
 settled, sibling after 0
-  freed k0.a
-  freed k0.b
-  freed rkeep k0
+  caught true
   freed k0.a
   freed k0.b
   freed keep k0
-  caught true
+  freed k0.a
+  freed k0.b
+  freed rkeep k0
 settled, sibling after 1
   freed k1.a
   freed k1.b

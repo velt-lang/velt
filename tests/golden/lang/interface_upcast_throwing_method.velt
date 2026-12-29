@@ -1,0 +1,30 @@
+// An object held in a variable converts to an interface with a method, also when its function may
+// throw (#941): the error reaches the `catch` around the call.
+
+interface V {
+  readonly value: number;
+  show(k: number): string;
+}
+
+function main(): void {
+  const o = {
+    get value() {
+      return 1;
+    },
+    show(k: number) {
+      if (k < 0) {
+        throw new Error("negative");
+      }
+      return "x" + k;
+    },
+  };
+  const v: V = o;
+  console.log(v.value, v.show(2));
+  try {
+    console.log(v.show(-1));
+  } catch (e) {
+    console.log("caught", e.message);
+  }
+}
+
+main();

@@ -1,0 +1,51 @@
+// A caught `Error` leaves a `read` callback in a program that throws values that are no errors, by
+// itself and through std (a generator's `throw`, `reject`): none of them can be a part of what the
+// lock holds (#7066).
+class Store {
+  xs: number[] = [1];
+}
+
+function* steps(): Generator<number> {
+  try {
+    yield 1;
+  } catch (e: unknown) {
+    console.log("in", e);
+  }
+  yield 2;
+}
+
+async function main() {
+  const lk = new RwLock(new Store());
+  const errs: Error[] = [];
+  lk.read((s) => {
+    try {
+      if (s.xs.length < 5) {
+        throw new RangeError("short");
+      }
+    } catch (e) {
+      errs.push(e);
+    }
+  });
+  const g = steps();
+  g.next();
+  g.throw(5);
+  const p = Promise.withResolvers<number>();
+  p.reject("text");
+  try {
+    await p.promise;
+  } catch (e: unknown) {
+    console.log("rejected", e);
+  }
+  try {
+    try {
+      throw true as any;
+    } catch (e: unknown) {
+      throw e;
+    }
+  } catch (e: unknown) {
+    console.log("again", e);
+  }
+  console.log(errs.length, errs[0].message);
+}
+
+await main();

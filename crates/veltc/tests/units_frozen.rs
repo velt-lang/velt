@@ -42,7 +42,7 @@ const OVERRIDE: &str = "class CountingError extends Error {\n  shown = 0;\n  ove
 const SLOT: &str = "class Score implements Comparable<Score> {\n  compared = 0;\n  constructor(public value: i64) {}\n  compareTo(other: Score): i64 {\n    this.compared++;\n    return this.value - other.value;\n  }\n}\n\nfunction main() {\n  const c: Comparable<Score> = new Score(2);\n  console.log(c.compareTo(new Score(1)));\n}\n";
 
 /// A program member joining a std throw group: an `Error` subclass whose `toString` throws raises
-/// the throws of std's `Error.toString` (and the check refuses it: glue can't send the error).
+/// the throws of std's `Error.toString`.
 const THROWS: &str = "class ThrowingError extends Error {\n  toString(): string {\n    throw new Error(\"toString threw\");\n  }\n}\n\nfunction main() {\n  const t = new ThrowingError(\"t\");\n  try {\n    console.log(String(t));\n  } catch (err) {\n    console.log(\"caught\", (err as Error).message);\n  }\n}\n";
 
 /// The sites a program's raises wrote before `units::raised`.
@@ -54,30 +54,27 @@ const SITES: [&str; 3] = [
 
 #[test]
 fn a_program_s_raises_leave_std_s_frozen_unit_unwritten() {
-    for (what, src, raised, valid) in [
+    for (what, src, raised) in [
         (
             "toJSON",
             TO_JSON,
             "modes std/encoding/json/generated::writeJson",
-            true,
         ),
         (
             "override",
             OVERRIDE,
             "modes std/prelude/errors::Error.toString",
-            true,
         ),
-        ("slot", SLOT, "slot compareTo", true),
+        ("slot", SLOT, "slot compareTo"),
         (
             "throws",
             THROWS,
             "throws std/prelude/errors::Error.toString",
-            false,
         ),
     ] {
         let env = [("VELT_UNITS_FREEZE", "1"), ("VELT_UNITS_RAISED", "1")];
         let (ok, said) = check(src, Some("2"), &env);
-        assert_eq!(ok, valid, "{what}:\n{said}");
+        assert!(ok, "{what}:\n{said}");
         // The program does raise std's definition, beside it.
         let line = format!("velt-units-raised: {raised}");
         assert!(
@@ -113,29 +110,25 @@ fn std_s_listed_generated_functions_are_not_raised_by_a_program() {
 }
 
 /// An `Error` subclass whose `toString` throws: its errors join the `toString` group, raising the
-/// throws of std's `Error.toString`, which glue cannot send anywhere. A check by units reports
-/// every error the whole-program check does, at std's method too, reading what the program
-/// raised. (It also reports std's `ArgError.toString`, in the same group: a check by units
-/// checks all of std, the whole-program check only what the program reaches.)
+/// throws of std's `Error.toString`. `String(e)` throws them in a build by units as in a whole one,
+/// and the `catch` around it takes them.
 #[test]
-fn a_raised_std_to_string_that_can_throw_is_reported_by_units_too() {
-    let errors = |said: &str| -> Vec<String> {
-        (said.lines())
-            .filter(|l| l.contains(": error: "))
-            .map(|l| l[l.find("std/").or(l.find("main.velt")).unwrap_or(0)..].to_string())
-            .collect()
-    };
-    let (whole_ok, whole) = check(THROWS, None, &[]);
-    let (units_ok, units) = check(THROWS, Some("2"), &[]);
-    assert!(!whole_ok && !units_ok, "{whole}\n{units}");
-    let (whole, units) = (errors(&whole), errors(&units));
-    assert!(
-        (whole.iter())
-            .any(|l| l.starts_with("std/prelude/errors.velt:")
-                && l.contains("`toString` cannot throw")),
-        "{whole:?}"
-    );
-    for l in &whole {
-        assert!(units.contains(l), "by units, no `{l}`:\n{units:?}");
+fn a_raised_std_to_string_that_throws_is_caught_by_units_too() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), THROWS).unwrap();
+    for units in ["off", "2"] {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["run", "main.velt"])
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", units)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "caught toString threw\n",
+            "VELT_UNITS={units}: {said}"
+        );
     }
 }

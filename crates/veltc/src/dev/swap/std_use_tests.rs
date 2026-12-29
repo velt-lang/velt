@@ -45,12 +45,20 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            generators: vec![],
+            c_libs: vec![],
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
             closures: Default::default(),
         };
         write(&main, after);
         let flags = super::Report {
             verbose: false,
             details: false,
+            hands: false,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(

@@ -228,9 +228,11 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     };
     // The functions a JS host's glue calls are std's, under the glue's names: the turns
     // (std/lang/hooks/sched_host.velt) and the conversions of host functions' values
-    // (std/host/rt.velt); so are velt.h's (std/ffi/velt_h.velt).
+    // (std/host/rt.velt); so are velt.h's (std/ffi/velt_h.velt), and a C
+    // library's allocator of std's own (std/lang/hooks/heap_threads_c.velt).
     let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
-        || VELT_H_EXPORTS.contains(&name.as_str()))
+        || VELT_H_EXPORTS.contains(&name.as_str())
+        || C_HEAP.contains(&name.as_str()))
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
             _ => false,
@@ -253,7 +255,9 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         );
         return;
     }
-    if let Some(at) = declared_c(cx, &name) {
+    // std's own allocator is what its `declare c` of these mean.
+    let heap = host_turn && C_HEAP.contains(&name.as_str());
+    if let Some(at) = declared_c(cx, &name).filter(|_| !heap) {
         cx.error(
             Diagnostic::error(
                 format!("`{name}` is a C function the program declares, so it can't be the name of an `@export` function"),
@@ -378,6 +382,10 @@ fn crossing(cx: &mut Ctx, d: DefId, sig: &ast::FnSig) -> Option<(Vec<CTy>, CTy)>
     ok.then_some((params, ret))
 }
 
+/// The C library's allocator, which std defines for a WebAssembly program of several threads
+/// (std/lang/hooks/heap_threads_c.velt), as wasi-libc's is made for one.
+const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
+
 /// Why `name` can't name a C symbol, if it can't.
 fn c_name(name: &str) -> Result<(), String> {
     let mut chars = name.chars();
@@ -431,6 +439,9 @@ fn declared_c(cx: &Ctx, name: &str) -> Option<Span> {
     })
 }
 
+pub(crate) const NO_EXCEPTIONS: &str =
+    "C has no exceptions: catch the error in the function and return a result C can read";
+
 /// After throws inference: an exported function that may throw is an error, since C has no
 /// exceptions to receive one.
 pub(crate) fn throws(cx: &mut Ctx) {
@@ -447,7 +458,7 @@ pub(crate) fn throws(cx: &mut Ctx) {
                 format!("the `@export` function `{name}` may throw `{shown}`, which can't reach C"),
                 span,
             )
-            .with_note("C has no exceptions: catch the error in the function and return a result C can read"),
+            .with_note(NO_EXCEPTIONS),
         );
     }
 }

@@ -138,6 +138,20 @@ fn a_build_starts_from_stds_unit_where_the_program_has_much_of_std_and_only_ther
         std::fs::write(tmp.path().join(&name), src).unwrap();
         assert!(!loads(&["build", &name, "-o", "little"], None), "{src}");
     }
+    // The root gives no hint of async code. The loaded modules must still tell a first
+    // build that the read in the imported file is worth taking std's unit for.
+    std::fs::write(
+        tmp.path().join("entry.velt"),
+        "import { read } from \"./read\";\nread().then((text) => console.log(text));\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("read.velt"),
+        "import { readFile } from \"velt/fs\";\n\
+         export async function read(): Promise<string> { return await readFile(\"entry.velt\"); }\n",
+    )
+    .unwrap();
+    assert!(loads(&["build", "entry.velt", "-o", "entry"], None));
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
     // What was compiled: the executable, but on Windows, where the linker writes the time into it,

@@ -14,7 +14,7 @@ function keep(p: Promise<unknown>): Promise<unknown> {
   return p;
 }
 
-function keepE(p: Promise<unknown, Error>): Promise<unknown, Error> {
+function keepE(p: Promise<unknown>): Promise<unknown> {
   return p;
 }
 
@@ -30,7 +30,7 @@ async function rounds(n: number): Promise<number> {
     sum += await p;
     if (i % 1000 == 999) await new Promise<void>((r) => setTimeout(() => r(), 0));
     const b = bad(i);
-    const se = new Set<Promise<unknown, Error>>();
+    const se = new Set<Promise<unknown>>();
     se.add(keepE(b));
     try {
       await b;

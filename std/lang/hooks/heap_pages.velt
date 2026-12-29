@@ -1,0 +1,218 @@
+// velt/lang/hooks (internal): the memory under the allocator of a WebAssembly program of several
+// threads (heap_threads.velt): runs of 64 KiB pages, taken from a list of free ones and from
+// `memory.grow` under one lock, and the map that finds a run from an address inside it.
+
+import {
+  addressLoad,
+  addressStore,
+  atomicAddress,
+  atomicSpinHint,
+  inline,
+  noInline,
+} from "velt/lang/intrinsics";
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
+import { wordWait, wordWake } from "./thread_wait";
+
+declare function velt_wasm_memory_size(): u32;
+declare function velt_wasm_memory_grow(pages: u32): i32;
+
+/** A page of linear memory. */
+export const PAGE: u64 = 65536;
+export const PAGE_BITS: u64 = 16;
+/** Pages the memory may have at most (4 GiB), and the pages of the map of them (2 bytes each). */
+const MAP_PAGES: u32 = 2;
+/** The least pages asked of the engine at once: each growth stops every thread for a moment. */
+const GROW_PAGES: u64 = 64;
+
+/** The page map (0: not made yet), the lock of the runs, the free runs (by address). */
+const MAP = new Atomic<u64>(0);
+const LOCK = new Atomic<u32>(0);
+const FREE_RUNS = new Atomic<u64>(0);
+
+@inline("always")
+export function ld(a: u64): u64 {
+  // SAFETY: a word of a run's header, a heap or a free block, which the caller owns.
+  return unsafe { addressLoad<u32>(a as usize) } as u64;
+}
+
+@inline("always")
+export function st(a: u64, v: u64): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressStore<u32>(a as usize, v as u32);
+  }
+}
+
+/** Takes the lock of the runs: spins a little, then sleeps until it is given back. */
+function lock(): void {
+  if (LOCK.compareExchange(0, 1, "acquire", "relaxed") === 0) {
+    return;
+  }
+  for (let i: u32 = 0; i < 100; i++) {
+    if (LOCK.load("relaxed") === 0 && LOCK.compareExchange(0, 1, "acquire", "relaxed") === 0) {
+      return;
+    }
+    atomicSpinHint();
+  }
+  while (LOCK.exchange(2, "acquire") !== 0) {
+    wordWait(atomicAddress(LOCK), 2);
+  }
+}
+
+function unlock(): void {
+  if (LOCK.exchange(0, "release") === 2) {
+    wordWake(atomicAddress(LOCK));
+  }
+}
+
+/** The first page's address of the run the address `p` is in. */
+@inline("always")
+export function runOf(p: u64): u64 {
+  const page = p >> PAGE_BITS;
+  // SAFETY: the map has two bytes for every page, written before a block of the run was given out.
+  const back = unsafe { addressLoad<u16>((MAP.load("relaxed") + page * 2) as usize) } as u64;
+  return (page - back) << PAGE_BITS;
+}
+
+/**
+ * A run of `n` pages, its map written; 0 when the memory can't grow. From the free runs, the
+ * first that fits, else from the engine.
+ */
+@noInline
+export function pagesTake(n: u64): u64 {
+  lock();
+  let map = MAP.load("relaxed");
+  if (map === 0) {
+    const at = velt_wasm_memory_grow(MAP_PAGES);
+    if (at < 0) {
+      unlock();
+      return 0;
+    }
+    map = (at as u64) << PAGE_BITS;
+    MAP.store(map, "release");
+  }
+  let before: u64 = 0;
+  let run = FREE_RUNS.load("relaxed");
+  while (run !== 0 && ld(run + 4) < n) {
+    before = run;
+    run = ld(run);
+  }
+  if (run === 0) {
+    run = grown(n);
+    if (run === 0) {
+      unlock();
+      return 0;
+    }
+    // A free run may end where the new memory starts: `release` joins them, and the look
+    // starts over.
+    release(run, ld(run + 4));
+    before = 0;
+    run = FREE_RUNS.load("relaxed");
+    while (ld(run + 4) < n) {
+      before = run;
+      run = ld(run);
+    }
+  }
+  const has = ld(run + 4);
+  let next = ld(run);
+  if (has > n) {
+    const rest = run + (n << PAGE_BITS);
+    st(rest, next);
+    st(rest + 4, has - n);
+    next = rest;
+  }
+  if (before === 0) {
+    FREE_RUNS.store(next, "relaxed");
+  } else {
+    st(before, next);
+  }
+  unlock();
+  if (MARKS) {
+    marks.runUntouched(run, run + (n << PAGE_BITS));
+  }
+  // A large block's inner pages too: an aligned block starts in one.
+  const page = run >> PAGE_BITS;
+  for (let i: u64 = 0; i < n && i < 65536; i++) {
+    // SAFETY: as `runOf`; the run is this thread's until it gives a block of it out.
+    unsafe {
+      addressStore<u16>((map + (page + i) * 2) as usize, i as u16);
+    }
+  }
+  return run;
+}
+
+/** `n` pages at least from the engine, as a free run outside the list; 0 when it has none. */
+function grown(n: u64): u64 {
+  const size = velt_wasm_memory_size() as u64;
+  // An eighth of what there is, so that a program that keeps growing asks seldom.
+  let ask = size / 8;
+  if (ask < GROW_PAGES) {
+    ask = GROW_PAGES;
+  }
+  if (ask < n) {
+    ask = n;
+  }
+  let at = velt_wasm_memory_grow(ask as u32);
+  while (at < 0) {
+    if (ask <= n) {
+      return 0;
+    }
+    // Near the most the memory may have: half as much, not at once a page for each span to come.
+    ask = ask / 2 < n ? n : ask / 2;
+    at = velt_wasm_memory_grow(ask as u32);
+  }
+  const run = (at as u64) << PAGE_BITS;
+  if (MARKS) {
+    marks.fill(run, run + (ask << PAGE_BITS));
+  }
+  st(run + 4, ask);
+  return run;
+}
+
+/**
+ * Puts the run of `n` pages at `run` among the free ones, joined with its neighbours; under
+ * `LOCK`.
+ */
+function release(run: u64, n: u64): void {
+  let before: u64 = 0;
+  let after = FREE_RUNS.load("relaxed");
+  while (after !== 0 && after < run) {
+    before = after;
+    after = ld(after);
+  }
+  let pages = n;
+  if (after !== 0 && run + (n << PAGE_BITS) === after) {
+    pages += ld(after + 4);
+    const joined = after;
+    after = ld(after);
+    if (MARKS) {
+      marks.fill(joined, joined + 8);
+    }
+  }
+  if (before !== 0 && before + (ld(before + 4) << PAGE_BITS) === run) {
+    st(before + 4, ld(before + 4) + pages);
+    st(before, after);
+    if (MARKS) {
+      marks.fill(run, run + 8);
+    }
+    return;
+  }
+  st(run, after);
+  st(run + 4, pages);
+  if (before === 0) {
+    FREE_RUNS.store(run, "relaxed");
+  } else {
+    st(before, run);
+  }
+}
+
+@noInline
+export function pagesGive(run: u64, n: u64): void {
+  if (MARKS) {
+    marks.fill(run, run + (n << PAGE_BITS));
+  }
+  lock();
+  release(run, n);
+  unlock();
+}

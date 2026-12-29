@@ -81,7 +81,7 @@ export class TarSource {
   }
 
   /** Gives an entry's `size` bytes to `write` in pieces; their padding is read too. */
-  data<E>(size: i64, write: (part: u8[]) => void throws E): void throws E | ExtractError {
+  data(size: i64, write: (part: u8[]) => void): void throws ExtractError {
     const padding = (BLOCK - (size % BLOCK)) % BLOCK;
     const got = this.copy(size, write) + this.copy(padding, (part: u8[]): void => {});
     if (got != size + padding) {
@@ -90,7 +90,7 @@ export class TarSource {
   }
 
   /** Gives the next `n` bytes to `write` in pieces; how many there were (fewer at the end). */
-  private copy<E>(n: i64, write: (part: u8[]) => void throws E): i64 throws E | ExtractError {
+  private copy(n: i64, write: (part: u8[]) => void): i64 throws ExtractError {
     let done: i64 = 0;
     while (done < n) {
       const left = (this.#piece.length as i64) - this.#at;

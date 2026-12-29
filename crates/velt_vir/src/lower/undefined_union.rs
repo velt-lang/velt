@@ -45,7 +45,9 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let mut out = UndefinedUnions::default();
-        for &(d, i) in hir.unset_fields().all(o) {
+        let mut unset: Vec<_> = hir.unset_fields().all(o).copied().collect();
+        unset.sort_unstable_by_key(|(d, i)| (d.0, *i));
+        for (d, i) in unset {
             let hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };

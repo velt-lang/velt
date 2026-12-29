@@ -3,7 +3,7 @@
 // Node's error where the method stops the program. The compiler calls them.
 
 import { IteratorHelper } from "velt/lang/map/iterator_helper";
-import { iterDrop, iterDropE, iterTake, iterTakeE } from "velt/lang/map/iterator_slices";
+import { iterDrop, iterTake } from "velt/lang/map/iterator_slices";
 
 function checkCount(n: number): void {
   if (Number.isNaN(n) || Math.trunc(n) < 0) {
@@ -21,16 +21,4 @@ export function iterTakeOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorH
 export function iterDropOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
   checkCount(n);
   return iterDrop(src, n);
-}
-
-/** `src.take(n)` of a helper that throws `E`. */
-export function iterTakeEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
-  checkCount(n);
-  return iterTakeE(src, n);
-}
-
-/** `src.drop(n)` of a helper that throws `E`. */
-export function iterDropEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
-  checkCount(n);
-  return iterDropE(src, n);
 }

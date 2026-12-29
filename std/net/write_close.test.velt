@@ -34,6 +34,16 @@ async function outcome(a: TcpStream, data: string): Promise<string> {
   }
 }
 
+/** How waiting for `a`'s buffer to go out ends: "ok" or the error's code. */
+async function emptied(a: TcpStream): Promise<string> {
+  try {
+    await a.drained();
+    return "ok";
+  } catch (e) {
+    return e instanceof IoError ? e.code : `${e}`;
+  }
+}
+
 /** Reads `b` to its end: the length and the last character. */
 async function readAll(b: TcpStream): Promise<string> {
   let total = 0;
@@ -81,5 +91,47 @@ describe("velt/net a write before a close", () => {
       b.close();
     }
     expect(seen > 0).toBe(true);
+  });
+
+  // One send lets all of them go on, on one worker. The abort is between two writes and two waits for
+  // the buffer, so in whatever order they run, one of each looks how it ended after the abort.
+  it("succeeds when its bytes went out before an abort", async () => {
+    const [a, b] = streamPair();
+    const filled = fill(a);
+    const queued = channel<bool>(3);
+    const both = async () => {
+      queued.trySend(true);
+      const written = outcome(a, "p".repeat(1000));
+      return `${await emptied(a)} ${await written}`;
+    };
+    const before = spawn(both(), { worker: 0 });
+    await queued.receive();
+    const last = spawn(
+      async () => {
+        queued.trySend(true);
+        await a.write("!");
+        a.abort();
+      },
+      { worker: 0 },
+    );
+    await queued.receive();
+    const after = spawn(both(), { worker: 0 });
+    await queued.receive();
+    let total = 0;
+    try {
+      while (total < filled + 2001) {
+        const n = (await b.readString()).length as number;
+        if (n === 0) {
+          break;
+        }
+        total += n;
+      }
+    } catch (e) {
+      // The aborted end may reset the connection: what arrived before is all there is.
+    }
+    await last;
+    expect(await before).toBe("ok ok");
+    expect(await after).toBe("ok ok");
+    b.close();
   });
 });

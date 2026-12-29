@@ -54,7 +54,7 @@ export function deepEqual<T>(a: T, b: T): bool {
  * (`assertEq(assertThrows(() => parse("x")).message, "bad input")`); throws an
  * `AssertionError` if `f` returns normally.
  */
-export function assertThrows<R, E>(f: () => R throws E, msg: string = "expected an error"): E {
+export function assertThrows<R>(f: () => R, msg: string = "expected an error"): Error {
   try {
     f();
   } catch (e) {

@@ -19,14 +19,26 @@ use super::Session;
 
 /// How many functions of std a build looks at whole, and leaves to the unit, at least for the unit to
 /// save more than reading it takes. By how many a whole one looks at alone, where one was made before
-/// ([`Used::as_whole`]), so that no program goes to and fro. Builds after an edit by the clock (#7066), whole and by the unit
-/// in ms: of 141 functions 94 and 153, 406: 154 and 172, 455: 195 and 224, 558: 177 and 198, 632: 241
-/// and 240, 689: 238 and 213, 742: 321 and 276, 1076: 400 and 302. The second is for a program that
-/// never was built whole. By the unit one with tasks counts the runtime's hooks too, which a whole
-/// build knows it doesn't need: of 272 functions 502, 399: 600, 456: 606, 962: 638, and the unit costs
-/// the first two 30 and 15 ms more, the third as much, the last 85 less. One of 689 without tasks
-/// leaves 468: it is built whole once, and goes by the unit from then on.
-const FEW_FOR_BUILD: (usize, usize) = (600, 610);
+/// ([`Used::as_whole`]), so that no program goes to and fro. Builds after an edit by the clock (#7066): what
+/// the unit costs more, in ms of 150 to 230, by the functions of a whole one (and those left to the unit):
+/// 263: 12 (170), 278: 5 (193), 333: 1 (221), 341: 11 (269), 368: 9 (300) and -19 (219), 377: -15 (244),
+/// 385: -8 (284), 403: -16 (289), 411: -16 (304), 460: -40 (308), 532: -26 (419). The second is for a program
+/// that never was built whole: one it sends whole by mistake is by the unit from the next on, one it
+/// sends to the unit stays.
+const FEW_FOR_BUILD: (usize, usize) = (350, 240);
+
+/// [`FEW_FOR_BUILD`], or `VELT_UNITS_FEW_FOR_BUILD` (`600:610`): for the tests of the ways a program goes
+/// whose warm-up makes none of std's prebuilt objects. The runtime's functions count there too: hello
+/// world looks at 505, and leaves the unit 584. A release compiler has no other limit.
+fn few_for_build() -> (usize, usize) {
+    if !cfg!(debug_assertions) {
+        return FEW_FOR_BUILD;
+    }
+    let few = std::env::var("VELT_UNITS_FEW_FOR_BUILD").ok();
+    let few = few.as_deref().and_then(|f| f.split_once(':'));
+    few.and_then(|(whole, left)| Some((whole.parse().ok()?, left.parse().ok()?)))
+        .unwrap_or(FEW_FOR_BUILD)
+}
 
 /// The same for a `velt check`, which knows of most of them what a program asks. By how many a whole one
 /// looks at alone, where one was made before ([`Used::as_whole`]): how many it leaves to the unit tells
@@ -34,8 +46,8 @@ const FEW_FOR_BUILD: (usize, usize) = (600, 610);
 /// unit is left: of 0 functions 44 and 56, 67: 57 and 65 (67), 94: 59 and 67 (95), 99: 63 and 73 (80),
 /// 103: 66 and 74 (84), 122: 68 and 73 (90), 123: 73 and 70 (92), 145: 73 and 68 (117), 176: 87 and 65
 /// (59), 197: 154 and 73 (115), 235: 168 and 77 (153). The second is for a program that never was checked
-/// whole: `Promise.all` leaves 52 and costs 20 ms more by the unit, one regular expression leaves 89
-/// and costs 20 less.
+/// whole: `Promise.all` leaves 52 and costs 20 ms more by the unit. One with a regular expression goes by
+/// the unit whatever it uses: the smallest leaves 29, and by the clock takes 95 ms whole and 65 by the unit.
 const FEW_FOR_CHECK: (usize, usize) = (130, 86);
 
 /// How much of std a program used in its last check.
@@ -124,13 +136,14 @@ impl Used {
     pub(super) fn why_whole(&self, check_only: bool) -> Option<String> {
         let (whole, by_unit) = match check_only {
             true => FEW_FOR_CHECK,
-            false => FEW_FOR_BUILD,
+            false => few_for_build(),
         };
         let (n, few) = match self.as_whole() {
             Some(n) => (n, whole),
             None => (self.functions, by_unit),
         };
-        (n < few && !self.executor)
+        let regex = check_only && self.much.0;
+        (n < few && !self.executor && !regex)
             .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
 }

@@ -1,0 +1,1060 @@
+text map 3 0 stop 0 3:488237
+text map 3 1 stop 1 3:488237
+text map 3 2 stop 2 3:488237
+text map 3 100000 3:488237 3:488237
+text map 40 0 stop 0 40:17501
+text map 40 1 stop 1 40:17501
+text map 40 39 stop 39 40:17501
+text map 40 100000 40:17501 40:17501
+text map to text 3 0 stop 0 3:488237
+text map to text 3 1 stop 1 3:488237
+text map to text 3 2 stop 2 3:488237
+text map to text 3 100000 3:144229 3:488237
+text map to text 40 0 stop 0 40:17501
+text map to text 40 1 stop 1 40:17501
+text map to text 40 39 stop 39 40:17501
+text map to text 40 100000 40:470594 40:17501
+text filter 3 0 stop 0 3:488237
+text filter 3 1 stop 1 3:488237
+text filter 3 2 stop 2 3:488237
+text filter 3 100000 3:488237 3:488237
+text filter 40 0 stop 0 40:17501
+text filter 40 1 stop 1 40:17501
+text filter 40 39 stop 39 40:17501
+text filter 40 100000 40:17501 40:17501
+text forEach 3 0 stop 0 3:488237
+text forEach 3 1 stop 1 3:488237
+text forEach 3 2 stop 2 3:488237
+text forEach 3 100000 3:488237 3:488237
+text forEach 40 0 stop 0 40:17501
+text forEach 40 1 stop 1 40:17501
+text forEach 40 39 stop 39 40:17501
+text forEach 40 100000 40:17501 40:17501
+text some 3 0 stop 0 3:488237
+text some 3 1 stop 1 3:488237
+text some 3 2 stop 2 3:488237
+text some 3 100000 false 3:488237
+text some 40 0 stop 0 40:17501
+text some 40 1 stop 1 40:17501
+text some 40 39 stop 39 40:17501
+text some 40 100000 false 40:17501
+text every 3 0 stop 0 3:488237
+text every 3 1 stop 1 3:488237
+text every 3 2 stop 2 3:488237
+text every 3 100000 true 3:488237
+text every 40 0 stop 0 40:17501
+text every 40 1 stop 1 40:17501
+text every 40 39 stop 39 40:17501
+text every 40 100000 true 40:17501
+text find 3 0 stop 0 3:488237
+text find 3 1 stop 1 3:488237
+text find 3 2 stop 2 3:488237
+text find 3 100000 true 3:488237
+text find 40 0 stop 0 40:17501
+text find 40 1 stop 1 40:17501
+text find 40 39 stop 39 40:17501
+text find 40 100000 true 40:17501
+text findIndex 3 0 stop 0 3:488237
+text findIndex 3 1 stop 1 3:488237
+text findIndex 3 2 stop 2 3:488237
+text findIndex 3 100000 -1 3:488237
+text findIndex 40 0 stop 0 40:17501
+text findIndex 40 1 stop 1 40:17501
+text findIndex 40 39 stop 39 40:17501
+text findIndex 40 100000 -1 40:17501
+text findLast 3 0 stop 0 3:488237
+text findLast 3 1 stop 1 3:488237
+text findLast 3 2 stop 2 3:488237
+text findLast 3 100000 true 3:488237
+text findLast 40 0 stop 0 40:17501
+text findLast 40 1 stop 1 40:17501
+text findLast 40 39 stop 39 40:17501
+text findLast 40 100000 true 40:17501
+text findLastIndex 3 0 stop 0 3:488237
+text findLastIndex 3 1 stop 1 3:488237
+text findLastIndex 3 2 stop 2 3:488237
+text findLastIndex 3 100000 -1 3:488237
+text findLastIndex 40 0 stop 0 40:17501
+text findLastIndex 40 1 stop 1 40:17501
+text findLastIndex 40 39 stop 39 40:17501
+text findLastIndex 40 100000 -1 40:17501
+text reduce 3 0 stop 0 3:488237
+text reduce 3 1 stop 1 3:488237
+text reduce 3 2 stop 2 3:488237
+text reduce 3 100000 t0-0t1-1t2-4 3:488237
+text reduce 40 0 stop 0 40:17501
+text reduce 40 1 stop 1 40:17501
+text reduce 40 39 stop 39 40:17501
+text reduce 40 100000 1:449779 40:17501
+text reduceRight 3 0 stop 0 3:488237
+text reduceRight 3 1 stop 1 3:488237
+text reduceRight 3 2 stop 2 3:488237
+text reduceRight 3 100000 t2-4t1-1t0-0 3:488237
+text reduceRight 40 0 stop 0 40:17501
+text reduceRight 40 1 stop 1 40:17501
+text reduceRight 40 39 stop 39 40:17501
+text reduceRight 40 100000 1:191237 40:17501
+text flatMap 3 0 stop 0 3:488237
+text flatMap 3 1 stop 1 3:488237
+text flatMap 3 2 stop 2 3:488237
+text flatMap 3 100000 6:71266 3:488237
+text flatMap 40 0 stop 0 40:17501
+text flatMap 40 1 stop 1 40:17501
+text flatMap 40 39 stop 39 40:17501
+text flatMap 40 100000 80:361969 40:17501
+text sort 3 0 stop 0 3:488237
+text sort 3 1 stop 1 3:488237
+text sort 3 2 3:488237 3:488237
+text sort 3 100000 3:488237 3:488237
+text sort 40 0 stop 0 40:17501
+text sort 40 1 stop 1 40:17501
+text sort 40 39 stop 39 40:17501
+text sort 40 100000 40:109212 40:109212
+text toSorted 3 0 stop 0 3:488237
+text toSorted 3 1 stop 1 3:488237
+text toSorted 3 2 3:488237 3:488237
+text toSorted 3 100000 3:488237 3:488237
+text toSorted 40 0 stop 0 40:17501
+text toSorted 40 1 stop 1 40:17501
+text toSorted 40 39 stop 39 40:17501
+text toSorted 40 100000 40:109212 40:17501
+text Array.from 3 0 stop 0 3:488237
+text Array.from 3 1 stop 1 3:488237
+text Array.from 3 2 stop 2 3:488237
+text Array.from 3 100000 3:488237 3:488237
+text Array.from 40 0 stop 0 40:17501
+text Array.from 40 1 stop 1 40:17501
+text Array.from 40 39 stop 39 40:17501
+text Array.from 40 100000 40:17501 40:17501
+text Array.from length 3 0 stop 0 3:488237
+text Array.from length 3 1 stop 1 3:488237
+text Array.from length 3 2 stop 2 3:488237
+text Array.from length 3 100000 3:488237 3:488237
+text Array.from length 40 0 stop 0 40:17501
+text Array.from length 40 1 stop 1 40:17501
+text Array.from length 40 39 stop 39 40:17501
+text Array.from length 40 100000 40:404210 40:17501
+text spread 3 0 stop 0 3:488237
+text spread 3 1 stop 1 3:488237
+text spread 3 2 stop 2 3:488237
+text spread 3 100000 3:488237 3:488237
+text spread 40 0 stop 0 40:17501
+text spread 40 1 stop 1 40:17501
+text spread 40 39 stop 39 40:17501
+text spread 40 100000 40:17501 40:17501
+text push spread 3 0 stop 0 3:488237
+text push spread 3 1 stop 1 3:488237
+text push spread 3 2 stop 2 3:488237
+text push spread 3 100000 6:851895 6:851895
+text push spread 40 0 stop 0 40:17501
+text push spread 40 1 stop 1 40:17501
+text push spread 40 39 stop 39 40:17501
+text push spread 40 100000 80:918676 80:918676
+text splice spread 3 0 stop 0 3:488237
+text splice spread 3 1 stop 1 3:488237
+text splice spread 3 2 stop 2 3:488237
+text splice spread 3 100000 5:12927 5:12927
+text splice spread 40 0 stop 0 40:17501
+text splice spread 40 1 stop 1 40:17501
+text splice spread 40 39 stop 39 40:17501
+text splice spread 40 100000 79:203028 79:203028
+text Array.from iterator 3 0 stop 0 3:488237
+text Array.from iterator 3 1 stop 1 3:488237
+text Array.from iterator 3 2 stop 2 3:488237
+text Array.from iterator 3 100000 3:488237 3:488237
+text Array.from iterator 40 0 stop 0 40:17501
+text Array.from iterator 40 1 stop 1 40:17501
+text Array.from iterator 40 39 stop 39 40:17501
+text Array.from iterator 40 100000 40:17501 40:17501
+text new Set 3 0 stop 0 3:488237
+text new Set 3 1 stop 1 3:488237
+text new Set 3 2 stop 2 3:488237
+text new Set 3 100000 3 3:488237
+text new Set 40 0 stop 0 40:17501
+text new Set 40 1 stop 1 40:17501
+text new Set 40 39 stop 39 40:17501
+text new Set 40 100000 40 40:17501
+text Set.forEach 3 0 stop 0 3:488237
+text Set.forEach 3 1 stop 1 3:488237
+text Set.forEach 3 2 stop 2 3:488237
+text Set.forEach 3 100000 3 3:488237
+text Set.forEach 40 0 stop 0 40:17501
+text Set.forEach 40 1 stop 1 40:17501
+text Set.forEach 40 39 stop 39 40:17501
+text Set.forEach 40 100000 40 40:17501
+text new Map 3 0 stop 0 3:488237
+text new Map 3 1 stop 1 3:488237
+text new Map 3 2 stop 2 3:488237
+text new Map 3 100000 3 3:488237
+text new Map 40 0 stop 0 40:17501
+text new Map 40 1 stop 1 40:17501
+text new Map 40 39 stop 39 40:17501
+text new Map 40 100000 40 40:17501
+text Map.forEach 3 0 stop 0 3:488237
+text Map.forEach 3 1 stop 1 3:488237
+text Map.forEach 3 2 stop 2 3:488237
+text Map.forEach 3 100000 3 3:488237
+text Map.forEach 40 0 stop 0 40:17501
+text Map.forEach 40 1 stop 1 40:17501
+text Map.forEach 40 39 stop 39 40:17501
+text Map.forEach 40 100000 40 40:17501
+text fromEntries 3 0 stop 0 3:488237
+text fromEntries 3 1 stop 1 3:488237
+text fromEntries 3 2 stop 2 3:488237
+text fromEntries 3 100000 3:488237 3:488237
+text fromEntries 40 0 stop 0 40:17501
+text fromEntries 40 1 stop 1 40:17501
+text fromEntries 40 39 stop 39 40:17501
+text fromEntries 40 100000 40:17501 40:17501
+object map 3 0 stop 0 3:315735
+object map 3 1 stop 1 3:315735
+object map 3 2 stop 2 3:315735
+object map 3 100000 3:315735 3:315735
+object map 40 0 stop 0 40:246662
+object map 40 1 stop 1 40:246662
+object map 40 39 stop 39 40:246662
+object map 40 100000 40:246662 40:246662
+object map to text 3 0 stop 0 3:315735
+object map to text 3 1 stop 1 3:315735
+object map to text 3 2 stop 2 3:315735
+object map to text 3 100000 3:919107 3:315735
+object map to text 40 0 stop 0 40:246662
+object map to text 40 1 stop 1 40:246662
+object map to text 40 39 stop 39 40:246662
+object map to text 40 100000 40:933578 40:246662
+object filter 3 0 stop 0 3:315735
+object filter 3 1 stop 1 3:315735
+object filter 3 2 stop 2 3:315735
+object filter 3 100000 3:315735 3:315735
+object filter 40 0 stop 0 40:246662
+object filter 40 1 stop 1 40:246662
+object filter 40 39 stop 39 40:246662
+object filter 40 100000 40:246662 40:246662
+object forEach 3 0 stop 0 3:315735
+object forEach 3 1 stop 1 3:315735
+object forEach 3 2 stop 2 3:315735
+object forEach 3 100000 3:315735 3:315735
+object forEach 40 0 stop 0 40:246662
+object forEach 40 1 stop 1 40:246662
+object forEach 40 39 stop 39 40:246662
+object forEach 40 100000 40:246662 40:246662
+object some 3 0 stop 0 3:315735
+object some 3 1 stop 1 3:315735
+object some 3 2 stop 2 3:315735
+object some 3 100000 false 3:315735
+object some 40 0 stop 0 40:246662
+object some 40 1 stop 1 40:246662
+object some 40 39 stop 39 40:246662
+object some 40 100000 false 40:246662
+object every 3 0 stop 0 3:315735
+object every 3 1 stop 1 3:315735
+object every 3 2 stop 2 3:315735
+object every 3 100000 true 3:315735
+object every 40 0 stop 0 40:246662
+object every 40 1 stop 1 40:246662
+object every 40 39 stop 39 40:246662
+object every 40 100000 true 40:246662
+object find 3 0 stop 0 3:315735
+object find 3 1 stop 1 3:315735
+object find 3 2 stop 2 3:315735
+object find 3 100000 true 3:315735
+object find 40 0 stop 0 40:246662
+object find 40 1 stop 1 40:246662
+object find 40 39 stop 39 40:246662
+object find 40 100000 true 40:246662
+object findIndex 3 0 stop 0 3:315735
+object findIndex 3 1 stop 1 3:315735
+object findIndex 3 2 stop 2 3:315735
+object findIndex 3 100000 -1 3:315735
+object findIndex 40 0 stop 0 40:246662
+object findIndex 40 1 stop 1 40:246662
+object findIndex 40 39 stop 39 40:246662
+object findIndex 40 100000 -1 40:246662
+object findLast 3 0 stop 0 3:315735
+object findLast 3 1 stop 1 3:315735
+object findLast 3 2 stop 2 3:315735
+object findLast 3 100000 true 3:315735
+object findLast 40 0 stop 0 40:246662
+object findLast 40 1 stop 1 40:246662
+object findLast 40 39 stop 39 40:246662
+object findLast 40 100000 true 40:246662
+object findLastIndex 3 0 stop 0 3:315735
+object findLastIndex 3 1 stop 1 3:315735
+object findLastIndex 3 2 stop 2 3:315735
+object findLastIndex 3 100000 -1 3:315735
+object findLastIndex 40 0 stop 0 40:246662
+object findLastIndex 40 1 stop 1 40:246662
+object findLastIndex 40 39 stop 39 40:246662
+object findLastIndex 40 100000 -1 40:246662
+object reduce 3 0 stop 0 3:315735
+object reduce 3 1 stop 1 3:315735
+object reduce 3 2 stop 2 3:315735
+object reduce 3 100000 b0-0b1-1b2-4 3:315735
+object reduce 40 0 stop 0 40:246662
+object reduce 40 1 stop 1 40:246662
+object reduce 40 39 stop 39 40:246662
+object reduce 40 100000 1:90808 40:246662
+object reduceRight 3 0 stop 0 3:315735
+object reduceRight 3 1 stop 1 3:315735
+object reduceRight 3 2 stop 2 3:315735
+object reduceRight 3 100000 b2-4b1-1b0-0 3:315735
+object reduceRight 40 0 stop 0 40:246662
+object reduceRight 40 1 stop 1 40:246662
+object reduceRight 40 39 stop 39 40:246662
+object reduceRight 40 100000 1:668252 40:246662
+object flatMap 3 0 stop 0 3:315735
+object flatMap 3 1 stop 1 3:315735
+object flatMap 3 2 stop 2 3:315735
+object flatMap 3 100000 6:870482 3:315735
+object flatMap 40 0 stop 0 40:246662
+object flatMap 40 1 stop 1 40:246662
+object flatMap 40 39 stop 39 40:246662
+object flatMap 40 100000 80:146237 40:246662
+object sort 3 0 stop 0 3:315735
+object sort 3 1 stop 1 3:315735
+object sort 3 2 3:315735 3:315735
+object sort 3 100000 3:315735 3:315735
+object sort 40 0 stop 0 40:246662
+object sort 40 1 stop 1 40:246662
+object sort 40 39 stop 39 40:246662
+object sort 40 100000 40:964557 40:964557
+object toSorted 3 0 stop 0 3:315735
+object toSorted 3 1 stop 1 3:315735
+object toSorted 3 2 3:315735 3:315735
+object toSorted 3 100000 3:315735 3:315735
+object toSorted 40 0 stop 0 40:246662
+object toSorted 40 1 stop 1 40:246662
+object toSorted 40 39 stop 39 40:246662
+object toSorted 40 100000 40:964557 40:246662
+object Array.from 3 0 stop 0 3:315735
+object Array.from 3 1 stop 1 3:315735
+object Array.from 3 2 stop 2 3:315735
+object Array.from 3 100000 3:315735 3:315735
+object Array.from 40 0 stop 0 40:246662
+object Array.from 40 1 stop 1 40:246662
+object Array.from 40 39 stop 39 40:246662
+object Array.from 40 100000 40:246662 40:246662
+object Array.from length 3 0 stop 0 3:315735
+object Array.from length 3 1 stop 1 3:315735
+object Array.from length 3 2 stop 2 3:315735
+object Array.from length 3 100000 3:315735 3:315735
+object Array.from length 40 0 stop 0 40:246662
+object Array.from length 40 1 stop 1 40:246662
+object Array.from length 40 39 stop 39 40:246662
+object Array.from length 40 100000 40:440256 40:246662
+object spread 3 0 stop 0 3:315735
+object spread 3 1 stop 1 3:315735
+object spread 3 2 stop 2 3:315735
+object spread 3 100000 3:315735 3:315735
+object spread 40 0 stop 0 40:246662
+object spread 40 1 stop 1 40:246662
+object spread 40 39 stop 39 40:246662
+object spread 40 100000 40:246662 40:246662
+object push spread 3 0 stop 0 3:315735
+object push spread 3 1 stop 1 3:315735
+object push spread 3 2 stop 2 3:315735
+object push spread 3 100000 6:651108 6:651108
+object push spread 40 0 stop 0 40:246662
+object push spread 40 1 stop 1 40:246662
+object push spread 40 39 stop 39 40:246662
+object push spread 40 100000 80:560122 80:560122
+object splice spread 3 0 stop 0 3:315735
+object splice spread 3 1 stop 1 3:315735
+object splice spread 3 2 stop 2 3:315735
+object splice spread 3 100000 5:897170 5:897170
+object splice spread 40 0 stop 0 40:246662
+object splice spread 40 1 stop 1 40:246662
+object splice spread 40 39 stop 39 40:246662
+object splice spread 40 100000 79:283659 79:283659
+object Array.from iterator 3 0 stop 0 3:315735
+object Array.from iterator 3 1 stop 1 3:315735
+object Array.from iterator 3 2 stop 2 3:315735
+object Array.from iterator 3 100000 3:315735 3:315735
+object Array.from iterator 40 0 stop 0 40:246662
+object Array.from iterator 40 1 stop 1 40:246662
+object Array.from iterator 40 39 stop 39 40:246662
+object Array.from iterator 40 100000 40:246662 40:246662
+object new Set 3 0 stop 0 3:315735
+object new Set 3 1 stop 1 3:315735
+object new Set 3 2 stop 2 3:315735
+object new Set 3 100000 3 3:315735
+object new Set 40 0 stop 0 40:246662
+object new Set 40 1 stop 1 40:246662
+object new Set 40 39 stop 39 40:246662
+object new Set 40 100000 40 40:246662
+object Set.forEach 3 0 stop 0 3:315735
+object Set.forEach 3 1 stop 1 3:315735
+object Set.forEach 3 2 stop 2 3:315735
+object Set.forEach 3 100000 3 3:315735
+object Set.forEach 40 0 stop 0 40:246662
+object Set.forEach 40 1 stop 1 40:246662
+object Set.forEach 40 39 stop 39 40:246662
+object Set.forEach 40 100000 40 40:246662
+object new Map 3 0 stop 0 3:315735
+object new Map 3 1 stop 1 3:315735
+object new Map 3 2 stop 2 3:315735
+object new Map 3 100000 3 3:315735
+object new Map 40 0 stop 0 40:246662
+object new Map 40 1 stop 1 40:246662
+object new Map 40 39 stop 39 40:246662
+object new Map 40 100000 40 40:246662
+object Map.forEach 3 0 stop 0 3:315735
+object Map.forEach 3 1 stop 1 3:315735
+object Map.forEach 3 2 stop 2 3:315735
+object Map.forEach 3 100000 3 3:315735
+object Map.forEach 40 0 stop 0 40:246662
+object Map.forEach 40 1 stop 1 40:246662
+object Map.forEach 40 39 stop 39 40:246662
+object Map.forEach 40 100000 40 40:246662
+object fromEntries 3 0 stop 0 3:315735
+object fromEntries 3 1 stop 1 3:315735
+object fromEntries 3 2 stop 2 3:315735
+object fromEntries 3 100000 3:315735 3:315735
+object fromEntries 40 0 stop 0 40:246662
+object fromEntries 40 1 stop 1 40:246662
+object fromEntries 40 39 stop 39 40:246662
+object fromEntries 40 100000 40:246662 40:246662
+number map 3 0 stop 0 3:724899
+number map 3 1 stop 1 3:724899
+number map 3 2 stop 2 3:724899
+number map 3 100000 3:724899 3:724899
+number map 40 0 stop 0 40:224624
+number map 40 1 stop 1 40:224624
+number map 40 39 stop 39 40:224624
+number map 40 100000 40:224624 40:224624
+number map to text 3 0 stop 0 3:724899
+number map to text 3 1 stop 1 3:724899
+number map to text 3 2 stop 2 3:724899
+number map to text 3 100000 3:446146 3:724899
+number map to text 40 0 stop 0 40:224624
+number map to text 40 1 stop 1 40:224624
+number map to text 40 39 stop 39 40:224624
+number map to text 40 100000 40:860654 40:224624
+number filter 3 0 stop 0 3:724899
+number filter 3 1 stop 1 3:724899
+number filter 3 2 stop 2 3:724899
+number filter 3 100000 1:496067 3:724899
+number filter 40 0 stop 0 40:224624
+number filter 40 1 stop 1 40:224624
+number filter 40 39 stop 39 40:224624
+number filter 40 100000 36:633485 40:224624
+number forEach 3 0 stop 0 3:724899
+number forEach 3 1 stop 1 3:724899
+number forEach 3 2 stop 2 3:724899
+number forEach 3 100000 3:724899 3:724899
+number forEach 40 0 stop 0 40:224624
+number forEach 40 1 stop 1 40:224624
+number forEach 40 39 stop 39 40:224624
+number forEach 40 100000 40:224624 40:224624
+number some 3 0 stop 0 3:724899
+number some 3 1 stop 1 3:724899
+number some 3 2 stop 2 3:724899
+number some 3 100000 false 3:724899
+number some 40 0 stop 0 40:224624
+number some 40 1 stop 1 40:224624
+number some 40 39 stop 39 40:224624
+number some 40 100000 false 40:224624
+number every 3 0 stop 0 3:724899
+number every 3 1 stop 1 3:724899
+number every 3 2 stop 2 3:724899
+number every 3 100000 true 3:724899
+number every 40 0 stop 0 40:224624
+number every 40 1 stop 1 40:224624
+number every 40 39 stop 39 40:224624
+number every 40 100000 true 40:224624
+number find 3 0 stop 0 3:724899
+number find 3 1 stop 1 3:724899
+number find 3 2 stop 2 3:724899
+number find 3 100000 true 3:724899
+number find 40 0 stop 0 40:224624
+number find 40 1 stop 1 40:224624
+number find 40 39 stop 39 40:224624
+number find 40 100000 true 40:224624
+number findIndex 3 0 stop 0 3:724899
+number findIndex 3 1 stop 1 3:724899
+number findIndex 3 2 stop 2 3:724899
+number findIndex 3 100000 -1 3:724899
+number findIndex 40 0 stop 0 40:224624
+number findIndex 40 1 stop 1 40:224624
+number findIndex 40 39 stop 39 40:224624
+number findIndex 40 100000 -1 40:224624
+number findLast 3 0 stop 0 3:724899
+number findLast 3 1 stop 1 3:724899
+number findLast 3 2 stop 2 3:724899
+number findLast 3 100000 true 3:724899
+number findLast 40 0 stop 0 40:224624
+number findLast 40 1 stop 1 40:224624
+number findLast 40 39 stop 39 40:224624
+number findLast 40 100000 true 40:224624
+number findLastIndex 3 0 stop 0 3:724899
+number findLastIndex 3 1 stop 1 3:724899
+number findLastIndex 3 2 stop 2 3:724899
+number findLastIndex 3 100000 -1 3:724899
+number findLastIndex 40 0 stop 0 40:224624
+number findLastIndex 40 1 stop 1 40:224624
+number findLastIndex 40 39 stop 39 40:224624
+number findLastIndex 40 100000 -1 40:224624
+number reduce 3 0 stop 0 3:724899
+number reduce 3 1 stop 1 3:724899
+number reduce 3 2 stop 2 3:724899
+number reduce 3 100000 n0n1.5n3 3:724899
+number reduce 40 0 stop 0 40:224624
+number reduce 40 1 stop 1 40:224624
+number reduce 40 39 stop 39 40:224624
+number reduce 40 100000 1:181512 40:224624
+number reduceRight 3 0 stop 0 3:724899
+number reduceRight 3 1 stop 1 3:724899
+number reduceRight 3 2 stop 2 3:724899
+number reduceRight 3 100000 n3n1.5n0 3:724899
+number reduceRight 40 0 stop 0 40:224624
+number reduceRight 40 1 stop 1 40:224624
+number reduceRight 40 39 stop 39 40:224624
+number reduceRight 40 100000 1:895833 40:224624
+number flatMap 3 0 stop 0 3:724899
+number flatMap 3 1 stop 1 3:724899
+number flatMap 3 2 stop 2 3:724899
+number flatMap 3 100000 6:277668 3:724899
+number flatMap 40 0 stop 0 40:224624
+number flatMap 40 1 stop 1 40:224624
+number flatMap 40 39 stop 39 40:224624
+number flatMap 40 100000 80:266305 40:224624
+number sort 3 0 stop 0 3:724899
+number sort 3 1 stop 1 3:724899
+number sort 3 2 3:724899 3:724899
+number sort 3 100000 3:724899 3:724899
+number sort 40 0 stop 0 40:224624
+number sort 40 1 stop 1 40:224624
+number sort 40 39 stop 39 40:224624
+number sort 40 100000 40:442779 40:442779
+number toSorted 3 0 stop 0 3:724899
+number toSorted 3 1 stop 1 3:724899
+number toSorted 3 2 3:724899 3:724899
+number toSorted 3 100000 3:724899 3:724899
+number toSorted 40 0 stop 0 40:224624
+number toSorted 40 1 stop 1 40:224624
+number toSorted 40 39 stop 39 40:224624
+number toSorted 40 100000 40:442779 40:224624
+number Array.from 3 0 stop 0 3:724899
+number Array.from 3 1 stop 1 3:724899
+number Array.from 3 2 stop 2 3:724899
+number Array.from 3 100000 3:724899 3:724899
+number Array.from 40 0 stop 0 40:224624
+number Array.from 40 1 stop 1 40:224624
+number Array.from 40 39 stop 39 40:224624
+number Array.from 40 100000 40:224624 40:224624
+number Array.from length 3 0 stop 0 3:724899
+number Array.from length 3 1 stop 1 3:724899
+number Array.from length 3 2 stop 2 3:724899
+number Array.from length 3 100000 3:724899 3:724899
+number Array.from length 40 0 stop 0 40:224624
+number Array.from length 40 1 stop 1 40:224624
+number Array.from length 40 39 stop 39 40:224624
+number Array.from length 40 100000 40:135110 40:224624
+number spread 3 0 stop 0 3:724899
+number spread 3 1 stop 1 3:724899
+number spread 3 2 stop 2 3:724899
+number spread 3 100000 3:724899 3:724899
+number spread 40 0 stop 0 40:224624
+number spread 40 1 stop 1 40:224624
+number spread 40 39 stop 39 40:224624
+number spread 40 100000 40:224624 40:224624
+number push spread 3 0 stop 0 3:724899
+number push spread 3 1 stop 1 3:724899
+number push spread 3 2 stop 2 3:724899
+number push spread 3 100000 6:429492 6:429492
+number push spread 40 0 stop 0 40:224624
+number push spread 40 1 stop 1 40:224624
+number push spread 40 39 stop 39 40:224624
+number push spread 40 100000 80:161199 80:161199
+number splice spread 3 0 stop 0 3:724899
+number splice spread 3 1 stop 1 3:724899
+number splice spread 3 2 stop 2 3:724899
+number splice spread 3 100000 5:555572 5:555572
+number splice spread 40 0 stop 0 40:224624
+number splice spread 40 1 stop 1 40:224624
+number splice spread 40 39 stop 39 40:224624
+number splice spread 40 100000 79:578379 79:578379
+number Array.from iterator 3 0 stop 0 3:724899
+number Array.from iterator 3 1 stop 1 3:724899
+number Array.from iterator 3 2 stop 2 3:724899
+number Array.from iterator 3 100000 3:724899 3:724899
+number Array.from iterator 40 0 stop 0 40:224624
+number Array.from iterator 40 1 stop 1 40:224624
+number Array.from iterator 40 39 stop 39 40:224624
+number Array.from iterator 40 100000 40:224624 40:224624
+number new Set 3 0 stop 0 3:724899
+number new Set 3 1 stop 1 3:724899
+number new Set 3 2 stop 2 3:724899
+number new Set 3 100000 3 3:724899
+number new Set 40 0 stop 0 40:224624
+number new Set 40 1 stop 1 40:224624
+number new Set 40 39 stop 39 40:224624
+number new Set 40 100000 40 40:224624
+number Set.forEach 3 0 stop 0 3:724899
+number Set.forEach 3 1 stop 1 3:724899
+number Set.forEach 3 2 stop 2 3:724899
+number Set.forEach 3 100000 3 3:724899
+number Set.forEach 40 0 stop 0 40:224624
+number Set.forEach 40 1 stop 1 40:224624
+number Set.forEach 40 39 stop 39 40:224624
+number Set.forEach 40 100000 40 40:224624
+number new Map 3 0 stop 0 3:724899
+number new Map 3 1 stop 1 3:724899
+number new Map 3 2 stop 2 3:724899
+number new Map 3 100000 3 3:724899
+number new Map 40 0 stop 0 40:224624
+number new Map 40 1 stop 1 40:224624
+number new Map 40 39 stop 39 40:224624
+number new Map 40 100000 40 40:224624
+number Map.forEach 3 0 stop 0 3:724899
+number Map.forEach 3 1 stop 1 3:724899
+number Map.forEach 3 2 stop 2 3:724899
+number Map.forEach 3 100000 3 3:724899
+number Map.forEach 40 0 stop 0 40:224624
+number Map.forEach 40 1 stop 1 40:224624
+number Map.forEach 40 39 stop 39 40:224624
+number Map.forEach 40 100000 40 40:224624
+number fromEntries 3 0 stop 0 3:724899
+number fromEntries 3 1 stop 1 3:724899
+number fromEntries 3 2 stop 2 3:724899
+number fromEntries 3 100000 3:724899 3:724899
+number fromEntries 40 0 stop 0 40:224624
+number fromEntries 40 1 stop 1 40:224624
+number fromEntries 40 39 stop 39 40:224624
+number fromEntries 40 100000 40:224624 40:224624
+maybe map 3 0 stop 0 3:53957
+maybe map 3 1 stop 1 3:53957
+maybe map 3 2 stop 2 3:53957
+maybe map 3 100000 3:53957 3:53957
+maybe map 40 0 stop 0 40:307109
+maybe map 40 1 stop 1 40:307109
+maybe map 40 39 stop 39 40:307109
+maybe map 40 100000 40:307109 40:307109
+maybe map to text 3 0 stop 0 3:53957
+maybe map to text 3 1 stop 1 3:53957
+maybe map to text 3 2 stop 2 3:53957
+maybe map to text 3 100000 3:814208 3:53957
+maybe map to text 40 0 stop 0 40:307109
+maybe map to text 40 1 stop 1 40:307109
+maybe map to text 40 39 stop 39 40:307109
+maybe map to text 40 100000 40:573435 40:307109
+maybe filter 3 0 stop 0 3:53957
+maybe filter 3 1 stop 1 3:53957
+maybe filter 3 2 stop 2 3:53957
+maybe filter 3 100000 0:7 3:53957
+maybe filter 40 0 stop 0 40:307109
+maybe filter 40 1 stop 1 40:307109
+maybe filter 40 39 stop 39 40:307109
+maybe filter 40 100000 32:5699 40:307109
+maybe forEach 3 0 stop 0 3:53957
+maybe forEach 3 1 stop 1 3:53957
+maybe forEach 3 2 stop 2 3:53957
+maybe forEach 3 100000 3:53957 3:53957
+maybe forEach 40 0 stop 0 40:307109
+maybe forEach 40 1 stop 1 40:307109
+maybe forEach 40 39 stop 39 40:307109
+maybe forEach 40 100000 40:307109 40:307109
+maybe some 3 0 stop 0 3:53957
+maybe some 3 1 stop 1 3:53957
+maybe some 3 2 stop 2 3:53957
+maybe some 3 100000 false 3:53957
+maybe some 40 0 stop 0 40:307109
+maybe some 40 1 stop 1 40:307109
+maybe some 40 39 stop 39 40:307109
+maybe some 40 100000 false 40:307109
+maybe every 3 0 stop 0 3:53957
+maybe every 3 1 stop 1 3:53957
+maybe every 3 2 stop 2 3:53957
+maybe every 3 100000 true 3:53957
+maybe every 40 0 stop 0 40:307109
+maybe every 40 1 stop 1 40:307109
+maybe every 40 39 stop 39 40:307109
+maybe every 40 100000 true 40:307109
+maybe find 3 0 stop 0 3:53957
+maybe find 3 1 stop 1 3:53957
+maybe find 3 2 stop 2 3:53957
+maybe find 3 100000 true 3:53957
+maybe find 40 0 stop 0 40:307109
+maybe find 40 1 stop 1 40:307109
+maybe find 40 39 stop 39 40:307109
+maybe find 40 100000 true 40:307109
+maybe findIndex 3 0 stop 0 3:53957
+maybe findIndex 3 1 stop 1 3:53957
+maybe findIndex 3 2 stop 2 3:53957
+maybe findIndex 3 100000 -1 3:53957
+maybe findIndex 40 0 stop 0 40:307109
+maybe findIndex 40 1 stop 1 40:307109
+maybe findIndex 40 39 stop 39 40:307109
+maybe findIndex 40 100000 -1 40:307109
+maybe findLast 3 0 stop 0 3:53957
+maybe findLast 3 1 stop 1 3:53957
+maybe findLast 3 2 stop 2 3:53957
+maybe findLast 3 100000 true 3:53957
+maybe findLast 40 0 stop 0 40:307109
+maybe findLast 40 1 stop 1 40:307109
+maybe findLast 40 39 stop 39 40:307109
+maybe findLast 40 100000 true 40:307109
+maybe findLastIndex 3 0 stop 0 3:53957
+maybe findLastIndex 3 1 stop 1 3:53957
+maybe findLastIndex 3 2 stop 2 3:53957
+maybe findLastIndex 3 100000 -1 3:53957
+maybe findLastIndex 40 0 stop 0 40:307109
+maybe findLastIndex 40 1 stop 1 40:307109
+maybe findLastIndex 40 39 stop 39 40:307109
+maybe findLastIndex 40 100000 -1 40:307109
+maybe reduce 3 0 stop 0 3:53957
+maybe reduce 3 1 stop 1 3:53957
+maybe reduce 3 2 stop 2 3:53957
+maybe reduce 3 100000 m0m1m2 3:53957
+maybe reduce 40 0 stop 0 40:307109
+maybe reduce 40 1 stop 1 40:307109
+maybe reduce 40 39 stop 39 40:307109
+maybe reduce 40 100000 1:728566 40:307109
+maybe reduceRight 3 0 stop 0 3:53957
+maybe reduceRight 3 1 stop 1 3:53957
+maybe reduceRight 3 2 stop 2 3:53957
+maybe reduceRight 3 100000 m2m1m0 3:53957
+maybe reduceRight 40 0 stop 0 40:307109
+maybe reduceRight 40 1 stop 1 40:307109
+maybe reduceRight 40 39 stop 39 40:307109
+maybe reduceRight 40 100000 1:10565 40:307109
+maybe flatMap 3 0 stop 0 3:53957
+maybe flatMap 3 1 stop 1 3:53957
+maybe flatMap 3 2 stop 2 3:53957
+maybe flatMap 3 100000 6:689686 3:53957
+maybe flatMap 40 0 stop 0 40:307109
+maybe flatMap 40 1 stop 1 40:307109
+maybe flatMap 40 39 stop 39 40:307109
+maybe flatMap 40 100000 80:754648 40:307109
+maybe sort 3 0 stop 0 3:53957
+maybe sort 3 1 stop 1 3:53957
+maybe sort 3 2 3:53957 3:53957
+maybe sort 3 100000 3:53957 3:53957
+maybe sort 40 0 stop 0 40:307109
+maybe sort 40 1 stop 1 40:307109
+maybe sort 40 39 stop 39 40:307109
+maybe sort 40 100000 40:500428 40:500428
+maybe toSorted 3 0 stop 0 3:53957
+maybe toSorted 3 1 stop 1 3:53957
+maybe toSorted 3 2 3:53957 3:53957
+maybe toSorted 3 100000 3:53957 3:53957
+maybe toSorted 40 0 stop 0 40:307109
+maybe toSorted 40 1 stop 1 40:307109
+maybe toSorted 40 39 stop 39 40:307109
+maybe toSorted 40 100000 40:500428 40:307109
+maybe Array.from 3 0 stop 0 3:53957
+maybe Array.from 3 1 stop 1 3:53957
+maybe Array.from 3 2 stop 2 3:53957
+maybe Array.from 3 100000 3:53957 3:53957
+maybe Array.from 40 0 stop 0 40:307109
+maybe Array.from 40 1 stop 1 40:307109
+maybe Array.from 40 39 stop 39 40:307109
+maybe Array.from 40 100000 40:307109 40:307109
+maybe Array.from length 3 0 stop 0 3:53957
+maybe Array.from length 3 1 stop 1 3:53957
+maybe Array.from length 3 2 stop 2 3:53957
+maybe Array.from length 3 100000 3:53957 3:53957
+maybe Array.from length 40 0 stop 0 40:307109
+maybe Array.from length 40 1 stop 1 40:307109
+maybe Array.from length 40 39 stop 39 40:307109
+maybe Array.from length 40 100000 40:308645 40:307109
+maybe spread 3 0 stop 0 3:53957
+maybe spread 3 1 stop 1 3:53957
+maybe spread 3 2 stop 2 3:53957
+maybe spread 3 100000 3:53957 3:53957
+maybe spread 40 0 stop 0 40:307109
+maybe spread 40 1 stop 1 40:307109
+maybe spread 40 39 stop 39 40:307109
+maybe spread 40 100000 40:307109 40:307109
+maybe push spread 3 0 stop 0 3:53957
+maybe push spread 3 1 stop 1 3:53957
+maybe push spread 3 2 stop 2 3:53957
+maybe push spread 3 100000 6:245423 6:245423
+maybe push spread 40 0 stop 0 40:307109
+maybe push spread 40 1 stop 1 40:307109
+maybe push spread 40 39 stop 39 40:307109
+maybe push spread 40 100000 80:505580 80:505580
+maybe splice spread 3 0 stop 0 3:53957
+maybe splice spread 3 1 stop 1 3:53957
+maybe splice spread 3 2 stop 2 3:53957
+maybe splice spread 3 100000 5:700251 5:700251
+maybe splice spread 40 0 stop 0 40:307109
+maybe splice spread 40 1 stop 1 40:307109
+maybe splice spread 40 39 stop 39 40:307109
+maybe splice spread 40 100000 79:428094 79:428094
+maybe Array.from iterator 3 0 stop 0 3:53957
+maybe Array.from iterator 3 1 stop 1 3:53957
+maybe Array.from iterator 3 2 stop 2 3:53957
+maybe Array.from iterator 3 100000 3:53957 3:53957
+maybe Array.from iterator 40 0 stop 0 40:307109
+maybe Array.from iterator 40 1 stop 1 40:307109
+maybe Array.from iterator 40 39 stop 39 40:307109
+maybe Array.from iterator 40 100000 40:307109 40:307109
+maybe new Set 3 0 stop 0 3:53957
+maybe new Set 3 1 stop 1 3:53957
+maybe new Set 3 2 stop 2 3:53957
+maybe new Set 3 100000 3 3:53957
+maybe new Set 40 0 stop 0 40:307109
+maybe new Set 40 1 stop 1 40:307109
+maybe new Set 40 39 stop 39 40:307109
+maybe new Set 40 100000 31 40:307109
+maybe Set.forEach 3 0 stop 0 3:53957
+maybe Set.forEach 3 1 stop 1 3:53957
+maybe Set.forEach 3 2 stop 2 3:53957
+maybe Set.forEach 3 100000 3 3:53957
+maybe Set.forEach 40 0 stop 0 40:307109
+maybe Set.forEach 40 1 stop 1 40:307109
+maybe Set.forEach 40 39 31 40:307109
+maybe Set.forEach 40 100000 31 40:307109
+maybe new Map 3 0 stop 0 3:53957
+maybe new Map 3 1 stop 1 3:53957
+maybe new Map 3 2 stop 2 3:53957
+maybe new Map 3 100000 3 3:53957
+maybe new Map 40 0 stop 0 40:307109
+maybe new Map 40 1 stop 1 40:307109
+maybe new Map 40 39 stop 39 40:307109
+maybe new Map 40 100000 31 40:307109
+maybe Map.forEach 3 0 stop 0 3:53957
+maybe Map.forEach 3 1 stop 1 3:53957
+maybe Map.forEach 3 2 stop 2 3:53957
+maybe Map.forEach 3 100000 3 3:53957
+maybe Map.forEach 40 0 stop 0 40:307109
+maybe Map.forEach 40 1 stop 1 40:307109
+maybe Map.forEach 40 39 31 40:307109
+maybe Map.forEach 40 100000 31 40:307109
+maybe fromEntries 3 0 stop 0 3:53957
+maybe fromEntries 3 1 stop 1 3:53957
+maybe fromEntries 3 2 stop 2 3:53957
+maybe fromEntries 3 100000 3:53957 3:53957
+maybe fromEntries 40 0 stop 0 40:307109
+maybe fromEntries 40 1 stop 1 40:307109
+maybe fromEntries 40 39 stop 39 40:307109
+maybe fromEntries 40 100000 31:801676 40:307109
+pair map 3 0 stop 0 3:645687
+pair map 3 1 stop 1 3:645687
+pair map 3 2 stop 2 3:645687
+pair map 3 100000 3:645687 3:645687
+pair map 40 0 stop 0 40:144466
+pair map 40 1 stop 1 40:144466
+pair map 40 39 stop 39 40:144466
+pair map 40 100000 40:144466 40:144466
+pair map to text 3 0 stop 0 3:645687
+pair map to text 3 1 stop 1 3:645687
+pair map to text 3 2 stop 2 3:645687
+pair map to text 3 100000 3:999052 3:645687
+pair map to text 40 0 stop 0 40:144466
+pair map to text 40 1 stop 1 40:144466
+pair map to text 40 39 stop 39 40:144466
+pair map to text 40 100000 40:793877 40:144466
+pair filter 3 0 stop 0 3:645687
+pair filter 3 1 stop 1 3:645687
+pair filter 3 2 stop 2 3:645687
+pair filter 3 100000 3:645687 3:645687
+pair filter 40 0 stop 0 40:144466
+pair filter 40 1 stop 1 40:144466
+pair filter 40 39 stop 39 40:144466
+pair filter 40 100000 40:144466 40:144466
+pair forEach 3 0 stop 0 3:645687
+pair forEach 3 1 stop 1 3:645687
+pair forEach 3 2 stop 2 3:645687
+pair forEach 3 100000 3:645687 3:645687
+pair forEach 40 0 stop 0 40:144466
+pair forEach 40 1 stop 1 40:144466
+pair forEach 40 39 stop 39 40:144466
+pair forEach 40 100000 40:144466 40:144466
+pair some 3 0 stop 0 3:645687
+pair some 3 1 stop 1 3:645687
+pair some 3 2 stop 2 3:645687
+pair some 3 100000 false 3:645687
+pair some 40 0 stop 0 40:144466
+pair some 40 1 stop 1 40:144466
+pair some 40 39 stop 39 40:144466
+pair some 40 100000 false 40:144466
+pair every 3 0 stop 0 3:645687
+pair every 3 1 stop 1 3:645687
+pair every 3 2 stop 2 3:645687
+pair every 3 100000 true 3:645687
+pair every 40 0 stop 0 40:144466
+pair every 40 1 stop 1 40:144466
+pair every 40 39 stop 39 40:144466
+pair every 40 100000 true 40:144466
+pair find 3 0 stop 0 3:645687
+pair find 3 1 stop 1 3:645687
+pair find 3 2 stop 2 3:645687
+pair find 3 100000 true 3:645687
+pair find 40 0 stop 0 40:144466
+pair find 40 1 stop 1 40:144466
+pair find 40 39 stop 39 40:144466
+pair find 40 100000 true 40:144466
+pair findIndex 3 0 stop 0 3:645687
+pair findIndex 3 1 stop 1 3:645687
+pair findIndex 3 2 stop 2 3:645687
+pair findIndex 3 100000 -1 3:645687
+pair findIndex 40 0 stop 0 40:144466
+pair findIndex 40 1 stop 1 40:144466
+pair findIndex 40 39 stop 39 40:144466
+pair findIndex 40 100000 -1 40:144466
+pair findLast 3 0 stop 0 3:645687
+pair findLast 3 1 stop 1 3:645687
+pair findLast 3 2 stop 2 3:645687
+pair findLast 3 100000 true 3:645687
+pair findLast 40 0 stop 0 40:144466
+pair findLast 40 1 stop 1 40:144466
+pair findLast 40 39 stop 39 40:144466
+pair findLast 40 100000 true 40:144466
+pair findLastIndex 3 0 stop 0 3:645687
+pair findLastIndex 3 1 stop 1 3:645687
+pair findLastIndex 3 2 stop 2 3:645687
+pair findLastIndex 3 100000 -1 3:645687
+pair findLastIndex 40 0 stop 0 40:144466
+pair findLastIndex 40 1 stop 1 40:144466
+pair findLastIndex 40 39 stop 39 40:144466
+pair findLastIndex 40 100000 -1 40:144466
+pair reduce 3 0 stop 0 3:645687
+pair reduce 3 1 stop 1 3:645687
+pair reduce 3 2 stop 2 3:645687
+pair reduce 3 100000 p0q0p1q1p2q2 3:645687
+pair reduce 40 0 stop 0 40:144466
+pair reduce 40 1 stop 1 40:144466
+pair reduce 40 39 stop 39 40:144466
+pair reduce 40 100000 1:476235 40:144466
+pair reduceRight 3 0 stop 0 3:645687
+pair reduceRight 3 1 stop 1 3:645687
+pair reduceRight 3 2 stop 2 3:645687
+pair reduceRight 3 100000 p2q2p1q1p0q0 3:645687
+pair reduceRight 40 0 stop 0 40:144466
+pair reduceRight 40 1 stop 1 40:144466
+pair reduceRight 40 39 stop 39 40:144466
+pair reduceRight 40 100000 1:791547 40:144466
+pair flatMap 3 0 stop 0 3:645687
+pair flatMap 3 1 stop 1 3:645687
+pair flatMap 3 2 stop 2 3:645687
+pair flatMap 3 100000 6:562973 3:645687
+pair flatMap 40 0 stop 0 40:144466
+pair flatMap 40 1 stop 1 40:144466
+pair flatMap 40 39 stop 39 40:144466
+pair flatMap 40 100000 80:2378 40:144466
+pair sort 3 0 stop 0 3:645687
+pair sort 3 1 stop 1 3:645687
+pair sort 3 2 3:645687 3:645687
+pair sort 3 100000 3:645687 3:645687
+pair sort 40 0 stop 0 40:144466
+pair sort 40 1 stop 1 40:144466
+pair sort 40 39 stop 39 40:144466
+pair sort 40 100000 40:453838 40:453838
+pair toSorted 3 0 stop 0 3:645687
+pair toSorted 3 1 stop 1 3:645687
+pair toSorted 3 2 3:645687 3:645687
+pair toSorted 3 100000 3:645687 3:645687
+pair toSorted 40 0 stop 0 40:144466
+pair toSorted 40 1 stop 1 40:144466
+pair toSorted 40 39 stop 39 40:144466
+pair toSorted 40 100000 40:453838 40:144466
+pair Array.from 3 0 stop 0 3:645687
+pair Array.from 3 1 stop 1 3:645687
+pair Array.from 3 2 stop 2 3:645687
+pair Array.from 3 100000 3:645687 3:645687
+pair Array.from 40 0 stop 0 40:144466
+pair Array.from 40 1 stop 1 40:144466
+pair Array.from 40 39 stop 39 40:144466
+pair Array.from 40 100000 40:144466 40:144466
+pair Array.from length 3 0 stop 0 3:645687
+pair Array.from length 3 1 stop 1 3:645687
+pair Array.from length 3 2 stop 2 3:645687
+pair Array.from length 3 100000 3:645687 3:645687
+pair Array.from length 40 0 stop 0 40:144466
+pair Array.from length 40 1 stop 1 40:144466
+pair Array.from length 40 39 stop 39 40:144466
+pair Array.from length 40 100000 40:607287 40:144466
+pair spread 3 0 stop 0 3:645687
+pair spread 3 1 stop 1 3:645687
+pair spread 3 2 stop 2 3:645687
+pair spread 3 100000 3:645687 3:645687
+pair spread 40 0 stop 0 40:144466
+pair spread 40 1 stop 1 40:144466
+pair spread 40 39 stop 39 40:144466
+pair spread 40 100000 40:144466 40:144466
+pair push spread 3 0 stop 0 3:645687
+pair push spread 3 1 stop 1 3:645687
+pair push spread 3 2 stop 2 3:645687
+pair push spread 3 100000 6:889540 6:889540
+pair push spread 40 0 stop 0 40:144466
+pair push spread 40 1 stop 1 40:144466
+pair push spread 40 39 stop 39 40:144466
+pair push spread 40 100000 80:946550 80:946550
+pair splice spread 3 0 stop 0 3:645687
+pair splice spread 3 1 stop 1 3:645687
+pair splice spread 3 2 stop 2 3:645687
+pair splice spread 3 100000 5:779410 5:779410
+pair splice spread 40 0 stop 0 40:144466
+pair splice spread 40 1 stop 1 40:144466
+pair splice spread 40 39 stop 39 40:144466
+pair splice spread 40 100000 79:782481 79:782481
+pair Array.from iterator 3 0 stop 0 3:645687
+pair Array.from iterator 3 1 stop 1 3:645687
+pair Array.from iterator 3 2 stop 2 3:645687
+pair Array.from iterator 3 100000 3:645687 3:645687
+pair Array.from iterator 40 0 stop 0 40:144466
+pair Array.from iterator 40 1 stop 1 40:144466
+pair Array.from iterator 40 39 stop 39 40:144466
+pair Array.from iterator 40 100000 40:144466 40:144466
+pair new Set 3 0 stop 0 3:645687
+pair new Set 3 1 stop 1 3:645687
+pair new Set 3 2 stop 2 3:645687
+pair new Set 3 100000 3 3:645687
+pair new Set 40 0 stop 0 40:144466
+pair new Set 40 1 stop 1 40:144466
+pair new Set 40 39 stop 39 40:144466
+pair new Set 40 100000 40 40:144466
+pair Set.forEach 3 0 stop 0 3:645687
+pair Set.forEach 3 1 stop 1 3:645687
+pair Set.forEach 3 2 stop 2 3:645687
+pair Set.forEach 3 100000 3 3:645687
+pair Set.forEach 40 0 stop 0 40:144466
+pair Set.forEach 40 1 stop 1 40:144466
+pair Set.forEach 40 39 stop 39 40:144466
+pair Set.forEach 40 100000 40 40:144466
+pair new Map 3 0 stop 0 3:645687
+pair new Map 3 1 stop 1 3:645687
+pair new Map 3 2 stop 2 3:645687
+pair new Map 3 100000 3 3:645687
+pair new Map 40 0 stop 0 40:144466
+pair new Map 40 1 stop 1 40:144466
+pair new Map 40 39 stop 39 40:144466
+pair new Map 40 100000 40 40:144466
+pair Map.forEach 3 0 stop 0 3:645687
+pair Map.forEach 3 1 stop 1 3:645687
+pair Map.forEach 3 2 stop 2 3:645687
+pair Map.forEach 3 100000 3 3:645687
+pair Map.forEach 40 0 stop 0 40:144466
+pair Map.forEach 40 1 stop 1 40:144466
+pair Map.forEach 40 39 stop 39 40:144466
+pair Map.forEach 40 100000 40 40:144466
+pair fromEntries 3 0 stop 0 3:645687
+pair fromEntries 3 1 stop 1 3:645687
+pair fromEntries 3 2 stop 2 3:645687
+pair fromEntries 3 100000 3:645687 3:645687
+pair fromEntries 40 0 stop 0 40:144466
+pair fromEntries 40 1 stop 1 40:144466
+pair fromEntries 40 39 stop 39 40:144466
+pair fromEntries 40 100000 40:144466 40:144466
+replace 0 stop 0
+replace 1 stop 1
+replace 2 stop 2
+replace 100000 aa1 bb2 cc3 aa4 bb5
+replaceAll 0 stop 0
+replaceAll 1 stop 1
+replaceAll 2 aa1 b2 c3 aa4 b5
+replaceAll 100000 aa1 b2 c3 aa4 b5
+stringify 0 stop 0
+stringify 1 stop 1
+stringify 2 stop 2
+stringify 100000 [{"n":1,"name":"row 1"},{"n":2,"name":"row 2"},{"n":3,"name":"row 3"}]
+toJSON 0 stop 0
+toJSON 1 stop 1
+toJSON 2 stop 2
+toJSON 100000 ["loud 1","loud 2","loud 3"]
+parse 0 stop 0
+parse 1 stop 1
+parse 2 stop 2
+parse 100000 [1,{"a":"b"},[2,"c"]]

@@ -76,3 +76,115 @@ fn closures_that_differ_in_a_literal_and_change_places_build_cold() {
         Reload::Warm => panic!("the names of the closures stayed where they were"),
     }
 }
+
+/// A function literal that takes one more capture or parameter, given to a function of another file whose
+/// caller keeps a part of what the literal gets: a reload goes warm with the cold program or refuses.
+#[test]
+fn a_closure_that_takes_more_is_right_or_refused() {
+    let lib = "export class Cell { s: string; constructor(s: string) { this.s = s; } }
+export class Holder { c: Cell = new Cell(\"a\"); }
+export function give(h: Holder, f: (h: Holder, n: number) => void): string {
+  const c = h.c;
+  f(h, 2);
+  return c.s;
+}
+";
+    let main = "import { Holder, Cell, give } from \"./lib\";
+function run(n: number): string {
+  const h = new Holder();
+  const kept = h.c;
+  const most = [n].map((x) => x + 1);
+  const got = give(h, (h) => { console.log(h.c.s); });
+  return got + kept.s + most.length;
+}
+function main() { console.log(run(1)); }
+";
+    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", lib)]).expect("builds");
+    let mut now = main.to_string();
+    let edits = [
+        ("console.log(h.c.s);", "h.c = new Cell(`b${n}`);"),
+        ("(h) => { h.c", "(h, k) => { most.push(k); h.c"),
+        ("(x) => x + 1", "(x, i) => x + i + n"),
+        ("  const got", "  const more = [1, 2].map((x) => x + n + most.length);\n  most.push(more[0]);\n  const got"),
+    ];
+    for (from, to) in edits {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        // (The reload compares a warm program with the cold one itself.)
+        if let Reload::Refused(why) = d.reload(&[("main.velt", &now)]) {
+            eprintln!("{from}: {why}");
+        }
+    }
+}
+
+/// The `<toString>` of a class whose own takes a parameter is made by the passes after the bodies' check,
+/// so its number is another's once a closure is added. Lowered code that calls it is not kept.
+#[test]
+fn a_closure_that_takes_the_number_of_a_lowered_function_lowers_whole() {
+    let main = "class P { toString(radix?: number): string { return `p${radix ?? 0}`; } }
+function text(p: P): string { const l: P[] = [p]; return `${l}` + l.join(); }
+function apply(f: (x: number) => number, x: number): number { return f(x); }
+function run(xs: number[]): number {
+  const one = apply((x) => x + xs.length, 2);
+  return one;
+}
+function main() { console.log(text(new P()), run([1])); }
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("builds");
+    let added = main.replace(
+        "  return one;",
+        "  const two = apply((x) => x * 2 + xs.length, one);\n  return two;",
+    );
+    let out = d.reload(&[("main.velt", &added)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let whole = d.whole.clone().unwrap_or_default();
+    assert!(
+        whole.contains("a function made after the bodies"),
+        "{whole}"
+    );
+}
+
+/// Two classes of one name, in two functions or two files, of which the second alone is lowered: the
+/// first one's `<toString>` takes the second's number when a closure is added, and has another name.
+#[test]
+fn classes_of_one_name_are_told_apart_when_their_numbers_move() {
+    let class = |text: &str| {
+        format!(
+            "class P {{ toString(radix?: number): string {{ return `{text}${{radix ?? 0}}`; }} }}"
+        )
+    };
+    let first = "const p = new P(); return p.toString(2).length;";
+    let second = "const l: P[] = [new P()]; return `${l}` + l.join();";
+    let rest = "function apply(f: (x: number) => number, x: number): number { return f(x); }
+function run(xs: number[]): number {
+  const one = apply((x) => x + xs.length, 2);
+  return one;
+}
+function main() { console.log(first(), second(), run([1])); }
+";
+    let (a, b) = (class("a"), class("b"));
+    let nested = format!(
+        "function first(): number {{ {a} {first} }}\nfunction second(): string {{ {b} {second} }}\n{rest}"
+    );
+    let main =
+        format!("import {{ first }} from \"./a\";\nimport {{ second }} from \"./b\";\n{rest}");
+    let a = format!("{a}\nexport function first(): number {{ {first} }}\n");
+    let b = format!("{b}\nexport function second(): string {{ {second} }}\n");
+    for files in [
+        vec![("main.velt", nested.as_str())],
+        vec![("main.velt", main.as_str()), ("a.velt", &a), ("b.velt", &b)],
+    ] {
+        let mut d = Differential::start(&files).expect("builds");
+        let added = files[0].1.replace(
+            "  return one;",
+            "  const two = apply((x) => x * 2 + xs.length, one);\n  return two;",
+        );
+        let out = d.reload(&[("main.velt", &added)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+        let whole = d.whole.clone().unwrap_or_default();
+        assert!(
+            whole.contains("a function made after the bodies"),
+            "{whole}"
+        );
+    }
+}

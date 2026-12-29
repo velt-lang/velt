@@ -180,12 +180,16 @@ impl Emitter<'_> {
         }
         let inline = match (self.atomic_call(callee), self.tls_call(callee)) {
             // An atomic instruction in place of the call (atomic.rs).
-            (Some(atomic), _) => Some(self.atomic(atomic, &params, ret, &raw)?),
+            (Some(atomic), _) => {
+                let result = self.atomic(atomic, &params, ret, &raw)?;
+                self.look_after(atomic);
+                Some(result)
+            }
             // A load or store of the thread-local value (tls.rs).
             (None, Some(tls)) => Some(self.tls(tls, &params, ret, &raw)?),
             // A WebAssembly instruction (wasm.rs).
             (None, None) => match self.wasm_call(callee) {
-                Some(call) => Some(self.wasm(call, &params, ret)?),
+                Some(call) => Some(self.wasm(call, &params, ret, &raw)?),
                 None => None,
             },
         };
@@ -217,7 +221,7 @@ impl Emitter<'_> {
             self.line(format_args!("br label {next}"));
             return Ok(());
         }
-        let target = match self.simd_helper(callee, &params, ret) {
+        let target = match self.simd_helper(callee, &params, ret, &mut values) {
             Some(name) => name,
             None => match self.string_fast_path(callee, &params, ret, args) {
                 Some(name) => name,
@@ -412,7 +416,13 @@ impl Emitter<'_> {
 
     /// The module's inline helper for the SIMD extern `callee` (`simd::helper`, defining it).
     /// (Math operations are statements, `math_target`.)
-    fn simd_helper(&mut self, callee: &Callee, params: &[Ty], ret: Ty) -> Option<String> {
+    fn simd_helper(
+        &mut self,
+        callee: &Callee,
+        params: &[Ty],
+        ret: Ty,
+        values: &mut [String],
+    ) -> Option<String> {
         let Callee::Extern(id) = callee else {
             return None;
         };
@@ -423,6 +433,11 @@ impl Emitter<'_> {
         {
             if params != want_params || ret != want_ret {
                 return None;
+            }
+            if let Some(velt_vir::simd::SimdCall::Inst(op)) =
+                velt_vir::simd::SimdCall::of_symbol(symbol)
+            {
+                self.keep_after_check(op.ext(), params[0], &mut values[0]);
             }
             for d in definitions {
                 self.intrinsics.need(d);
@@ -447,6 +462,36 @@ impl Emitter<'_> {
             return Some(name);
         }
         None
+    }
+
+    /// LLVM may speculate a pure intrinsic, even moving a constant SHA instruction out of
+    /// a loop before the CPU check (#7936). Make its first operand depend on reaching this
+    /// block. Empty side-effecting asm returns the very register it takes. Its effect on
+    /// inaccessible memory lets LLVM forward ordinary loads across it. The empty asm
+    /// cannot unwind and always returns, so a loop's final store can wait until it ends. With
+    /// memory(none) LLVM can reuse the same input from an earlier guard for a different
+    /// feature and move the second instruction ahead of its own test.
+    ///
+    /// Where the build or the function guarantees the feature, leave the instruction alone.
+    /// velt/arch operations already require such a function (verified in VIR), and calls
+    /// into one from another target stay calls (enters_gated).
+    fn keep_after_check(&mut self, ext: velt_vir::simd::Ext, param: Ty, first: &mut String) {
+        if !crate::simd::has_ext(self.simd, ext)
+            || self.function.target.covers(ext)
+            || self.baseline_has(ext)
+        {
+            return;
+        }
+        let ty = scalar_type(param);
+        let reg = match (self.simd, param) {
+            (crate::simd::Arch::Sse2, Ty::V128) => "x",
+            (_, Ty::V128) => "w",
+            _ => "r",
+        };
+        let value = self.inst(format_args!(
+            "call {ty} asm sideeffect \"\", \"={reg},0\"({first}) nounwind willreturn memory(inaccessiblemem: readwrite)"
+        ));
+        *first = format!("{ty} {value}");
     }
 
     /// What to call for math operation `op` instead of its runtime function: an LLVM

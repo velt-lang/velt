@@ -1,0 +1,67 @@
+// scripts/std-lint (tests): the `catch` rule (catches.velt), run by veltc's tests/std_lint.rs
+// (`velt test scripts/std-lint`).
+import { describe, expect, it } from "velt/test";
+import { untestedMembers } from "./catches";
+
+/** The lines reported for a `catch (e)` with the lines `body`, its first being line 4. */
+function inCatch(...body: string[]): string {
+  return untestedMembers(
+    ["try {", "  f();", "} catch (e) {", ...body, "}", "e.code;"].join("\n"),
+  ).join(",");
+}
+
+describe("untestedMembers", () => {
+  it("reports a member that not every error has", () => {
+    expect(inCatch("  return e.code;")).toBe("4");
+    expect(inCatch("  g();", "  return e?.errno + e!.syscall;")).toBe("5");
+    expect(inCatch("  return e", "    .path;")).toBe("4");
+    expect(inCatch("  return e[k];", "  e.retry();")).toBe("4,5");
+  });
+
+  it("passes what every error has, and the error itself", () => {
+    expect(inCatch("  log(e.message, e.name, e.stack, e.cause);", "  throw e;")).toBe("");
+    expect(inCatch("  all(...e.message);", "  x.fail(e);", "  x.e.code;")).toBe("");
+  });
+
+  it("passes a member after a test of the class in the same `catch`", () => {
+    expect(inCatch("  return e instanceof IoError ? e.code : `${e}`;")).toBe("");
+    expect(inCatch("  if (!(e instanceof IoError)) {", "    throw e;", "  }", "  e.code;")).toBe(
+      "",
+    );
+    expect(inCatch("  const c = e.code;", "  return e instanceof IoError ? c : 0;")).toBe("4");
+  });
+
+  it("asks for a test of its own in each `catch`", () => {
+    const src = [
+      "try { f(); } catch (e) { if (e instanceof IoError) { g(e.code); } }",
+      "try { f(); } catch (e) { g(e.code); }",
+      "try { f(); } catch (a) {",
+      "  try { f(); } catch (e) { g(e.code, a.path); }",
+      "  if (a instanceof IoError) { g(a.path); }",
+      "}",
+      "try { f(); } catch (e) {",
+      "  try { f(); } catch (e) { g(e instanceof IoError); }",
+      "  g(e.code);",
+      "}",
+    ].join("\n");
+    expect(untestedMembers(src).join(",")).toBe("2,4,9");
+  });
+
+  it("reads the code in a template, not its text, a string, a comment or a pattern", () => {
+    expect(inCatch("  return `a ${b({ c: e.code })} d`;")).toBe("4");
+    expect(inCatch("  return `e.code ${1} }`;", "  // e.code", "  e.path;")).toBe("6");
+    expect(inCatch("  g(\"} e.code\", '\"', /[/}\"]/);", "  /* } e.code", "  e.x */ e.path;")).toBe(
+      "6",
+    );
+  });
+
+  it("leaves out a `catch` with a type, and a promise's", () => {
+    const src = [
+      "try { f(); } catch (e: any) { g(e.code); }",
+      "try { f(); } catch { g(e.code); }",
+      "p.catch((e) => { g(e.code); });",
+      "p.catch(e => g(e.code));",
+    ].join("\n");
+    expect(untestedMembers(src).join(",")).toBe("");
+  });
+});

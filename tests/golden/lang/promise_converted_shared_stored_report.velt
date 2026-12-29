@@ -25,7 +25,7 @@ async function o(name: string, x: i64, hops: i64): Promise<i64> throws Other {
   return x;
 }
 
-function keep(w: Promise<i64, Failed | Other>): i64 {
+function keep(w: Promise<i64>): i64 {
   return 1;
 }
 

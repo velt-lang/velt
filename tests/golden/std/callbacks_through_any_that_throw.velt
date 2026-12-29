@@ -1,0 +1,67 @@
+// A callback that throws, given to a function of std held as `any`: its error arrives where it is
+// caught, and what a view's own code throws from a sort or a record's operation arrives as well.
+function said(what: string, run: () => void) {
+  try {
+    run();
+    console.log(what, "none");
+  } catch (e) {
+    console.log(what, String(e));
+  }
+}
+
+const map: any = new Map<string, number>([["a", 1], ["b", 2]]);
+const set: any = new Set([1, 2, 3]);
+const text: any = "abcabc";
+const refuse = (v: any): any => {
+  if (v === 2 || v === "b") {
+    throw new RangeError(`no ${v}`);
+  }
+  return v;
+};
+said("map", () => map.forEach(refuse));
+said("set", () => set.forEach(refuse));
+said("replace", () => text.replace("b", refuse));
+said("replaceAll", () => text.replaceAll("b", refuse));
+
+// The elements and keys each is given, with the changes a callback makes to what it walks.
+const seen: string[] = [];
+map.forEach((v: any, k: any, whole: any) => {
+  seen.push(`${k}=${v}/${whole === map}`);
+  if (k === "a") {
+    map.set("c", 3);
+    map.delete("b");
+  }
+});
+set.forEach((v: any, k: any, whole: any) => {
+  seen.push(`${v}/${v === k}/${whole === set}`);
+  if (v === 1) {
+    set.delete(2);
+    set.add(9);
+  }
+});
+console.log(seen.join());
+const at: string[] = [];
+const up = (x: any, i: any, whole: any): any => {
+  at.push(`${x}@${i}:${whole.length}`);
+  return x === "" ? "-" : x.toUpperCase() + i;
+};
+console.log(text.replace("b", up), text.replaceAll("b", up), text.replace("z", up), text.replaceAll("z", up));
+console.log(text.replace("", up), text.replaceAll("", up), text.replaceAll("abcabc", up), text.replaceAll("abc", (): any => 7));
+console.log(at.join(" "));
+const wide: any = "aß😀b😀";
+console.log(wide.replaceAll("😀", (_: any, i: any): any => `<${i}>`), wide.replaceAll("b", (): any => undefined), wide.replace("ß", (): any => null));
+const empty: any = "";
+console.log(`[${empty.replaceAll("", (): any => "x")}]`, `[${empty.replaceAll("a", (): any => "x")}]`, `[${empty.replace("", (): any => "x")}]`);
+
+// Typed callbacks of the same parameters beside them.
+const typed = new Map<string, number>([["x", 1], ["y", 2]]);
+let sum = 0;
+typed.forEach((v, k) => {
+  sum += v + k.length;
+});
+console.log(sum, "xyx".replaceAll("x", (m, i) => m + i));
+said("typed", () => typed.forEach((v) => {
+  if (v > 1) {
+    throw new TypeError(`typed ${v}`);
+  }
+}));

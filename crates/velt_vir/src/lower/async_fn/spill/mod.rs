@@ -17,6 +17,8 @@ mod flow;
 mod overlap;
 mod pts;
 #[cfg(test)]
+mod reference;
+#[cfg(test)]
 mod tests;
 
 use rustc_hash::FxHashMap;

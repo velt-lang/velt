@@ -6,7 +6,7 @@ async function ok(n: number): Promise<number> {
   return n;
 }
 
-async function fail(message: string): Promise<number, Failed> {
+async function fail(message: string): Promise<number> throws Failed {
   throw new Failed(message);
 }
 

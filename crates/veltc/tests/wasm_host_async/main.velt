@@ -43,7 +43,7 @@ async function failed(name: string): Promise<void> {
   try {
     console.log(await fail(name));
   } catch (e) {
-    const err: IoError = e;
+    const err: IoError = e as IoError;
     console.log(`${err.code}: ${err.message}`);
   }
 }
@@ -69,13 +69,13 @@ async function main() {
   try {
     console.log(await tooBig());
   } catch (e) {
-    const err: IoError = e;
+    const err: IoError = e as IoError;
     console.log(`${err.code}: ${err.message}`);
   }
   try {
     await box("");
   } catch (e) {
-    const err: IoError = e;
+    const err: IoError = e as IoError;
     console.log(err.code);
   }
 

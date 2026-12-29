@@ -208,8 +208,17 @@ pub(super) fn filled_fields(cx: &Ctx, f: DefId, ty: TyId, out: &mut FxHashMap<(D
         match (&cx.info[d.0 as usize], &cx.info[e.0 as usize]) {
             (DefInfo::Enum(a), DefInfo::Enum(b)) => {
                 let a = a.variants.iter().flat_map(|v| &v.payload);
-                let b = b.variants.iter().flat_map(|v| &v.payload);
-                work.extend(a.zip(b).map(|(&a, &b)| (a, b, inner.clone())));
+                let b: Vec<TyId> = (b.variants.iter())
+                    .flat_map(|v| v.payload.iter().copied())
+                    .collect();
+                // The members of a union are in an order of their types: an object type's is the
+                // one with its fields.
+                work.extend(a.zip(&b).map(|(&a, &at)| {
+                    let same =
+                        |&b: &TyId| fields(cx, a).is_some() && fields(cx, a) == fields(cx, b);
+                    let b = b.iter().copied().find(same).unwrap_or(at);
+                    (a, b, inner.clone())
+                }));
             }
             (DefInfo::Adt(a), DefInfo::Adt(b)) if d != e => {
                 for (i, (x, y)) in a.fields.iter().zip(&b.fields).enumerate() {
@@ -230,6 +239,15 @@ pub(super) fn filled_fields(cx: &Ctx, f: DefId, ty: TyId, out: &mut FxHashMap<(D
             _ => {}
         }
     }
+}
+
+/// The names of the fields of class or object type `t`.
+fn fields<'c>(cx: &'c Ctx, t: TyId) -> Option<Vec<&'c str>> {
+    let TyKind::Adt(d, _) = cx.ty.kind(t) else {
+        return None;
+    };
+    let a = cx.adt(*d)?;
+    Some(a.fields.iter().map(|f| f.name.as_str()).collect())
 }
 
 /// Is `t` a type parameter of function `d` that is only what the promises `d` takes reject with

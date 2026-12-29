@@ -33,7 +33,7 @@ async function joiner(tag: string, slow: number): Promise<number> {
 }
 async function rjoiner(tag: string, slow: number): Promise<number> {
   const keep = new Held("rkeep " + tag);
-  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", 0), maybe(tag + ".b", slow)];
+  const ps: Promise<Held>[] = [maybe(tag + ".a", 0), maybe(tag + ".b", slow)];
   try {
     const r = await Promise.all(ps);
     return r.length + keep.name.length;

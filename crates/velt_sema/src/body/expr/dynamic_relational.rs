@@ -391,6 +391,7 @@ impl FnCx<'_, '_> {
         let yn = self.rel_typeof_is(y, yt, "number", span);
         let f = self.mk(H::Lit(hir::Lit::Bool(false)), bool_, span);
         let both = self.rel_choose(xn, yn, f, bool_, span);
+        self.cx.tested_reads.insert(span);
         let (vx, vy) = (
             self.rel_any_as(x, xt, f64_, span),
             self.rel_any_as(y, yt, f64_, span),

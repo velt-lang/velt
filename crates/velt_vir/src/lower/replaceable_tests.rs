@@ -45,3 +45,31 @@ fn only_argument(e: &Expr) -> Option<&Expr> {
         _ => None,
     }
 }
+
+/// The first value of `C`'s field calls a variable of its own (`swap?.`), the first of its
+/// numbers, which in `made` is that of a closure that does nothing.
+const FIRST_VALUE: &str = "let held: { names: string[] } = { names: [] };
+let swap: ((n: number) => number) | undefined = (n) => { held.names = []; return n; };
+class C { y: number = swap?.(3) ?? 0; }
+function made(): number {
+  const twice = (n: number): number => n * 2;
+  return twice(new C().y);
+}
+function main() { made(); swap = undefined; }
+";
+
+#[test]
+fn a_first_value_calls_none_of_the_functions_own_closures() {
+    let hir = check_src(FIRST_VALUE);
+    let (at, f) = (hir.defs.iter().enumerate())
+        .find_map(|(i, d)| match d {
+            Def::Fn(f) if f.name == "made" => Some((DefId(i as u32), f)),
+            _ => None,
+        })
+        .expect("the function");
+    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+    cx.cur_def = Some(at);
+    let mut s = super::Scan::of_callee(vec![]);
+    cx.scan_block(&f.body.block, &mut s);
+    assert_eq!(s.calls.len(), 1, "of `twice`, and none of it for `swap`");
+}

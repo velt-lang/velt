@@ -1,0 +1,56 @@
+// Every overload of `vec2f`, `vec3f` and `vec4f`, called from functions that give a vector back, in a
+// program whose getters may throw through an `any`.
+import { Vec2f, vec2f, vec2i, Vec3f, vec3f, vec3i, Vec4f, vec4f, vec4i } from "velt/gpu";
+
+class Odd {
+  get value(): number {
+    if (process.argv.length > 90) {
+      throw new Error("too many");
+    }
+    return 1;
+  }
+}
+
+function read(x: any): number {
+  return x.value;
+}
+
+function two(n: f32): Vec2f[] {
+  return [vec2f(n, n + 1), vec2f(n), vec2f(vec2i(n as i32, 7))];
+}
+
+function three(n: f32): Vec3f[] {
+  return [
+    vec3f(n, n + 1, n + 2),
+    vec3f(n),
+    vec3f(vec2f(n, 0.5), -0),
+    vec3f(vec3i(n as i32, -8, 9)),
+  ];
+}
+
+function four(n: f32): Vec4f[] {
+  return [
+    vec4f(n, n + 1, n + 2, n + 3),
+    vec4f(n),
+    vec4f(vec3f(n, 0.25, -1), 0),
+    vec4f(vec2f(n, 0.5), 0, -2),
+    vec4f(vec4i(n as i32, -10, 11, 12)),
+  ];
+}
+
+try {
+  console.log(read(new Odd()));
+  for (const n of [0, 1.5, -3]) {
+    for (const v of two(n as f32)) {
+      console.log(v.x, v.y);
+    }
+    for (const v of three(n as f32)) {
+      console.log(v.x, v.y, v.z);
+    }
+    for (const v of four(n as f32)) {
+      console.log(v.x, v.y, v.z, v.w);
+    }
+  }
+} catch (e) {
+  console.log("caught", e);
+}

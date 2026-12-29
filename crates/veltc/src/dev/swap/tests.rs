@@ -231,6 +231,7 @@ fn host_reload(
     let flags = super::Report {
         verbose: false,
         details: false,
+        hands: false,
     };
     super::reload_with(session, &opts, flags, carried, |_| load)
 }
@@ -261,6 +262,13 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         kept_lowering: None,
         dev_program: None,
         ahead: Default::default(),
+        library: None,
+        generators: vec![],
+        c_libs: vec![],
+        c_inputs: vec![],
+        known: true,
+        unlike: false,
+        handed: None,
         closures: sess.closures.take().unwrap_or_default(),
     };
     (session, carried)

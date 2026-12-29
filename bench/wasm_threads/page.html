@@ -1,0 +1,12 @@
+<!doctype html><script type="module">
+import { runVelt } from "./velt_threads.mjs";
+const q = new URLSearchParams(location.search);
+const out = [];
+const dec = new TextDecoder();
+let ticks = 0; const t = setInterval(() => ticks++, 5);
+const t0 = performance.now();
+try {
+  const code = await runVelt(fetch(q.get("m")), { workers: q.has("n") ? +q.get("n") : undefined, host: q.has("host") ? new URL(q.get("host"), location.href) : undefined, write: (s, b) => out.push(dec.decode(b)) });
+  window.result = { code, out: out.join(""), ms: Math.round(performance.now() - t0), ticks, isolated: crossOriginIsolated };
+} catch (e) { window.result = { error: String(e), out: out.join("") }; }
+</script>

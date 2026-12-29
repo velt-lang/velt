@@ -180,7 +180,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
         "object_view_refused_getter",
@@ -189,7 +188,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_readonly",
         "object_view_refused_record",
         "object_view_refused_record_delete",
-        "object_view_refused_throws",
         "object_view_refused_wider",
     ] {
         let (with, without) = (vir_of(name, true), vir_of(name, false));
@@ -534,4 +532,45 @@ fn a_view_alone_compiles_no_trap() {
     for t in traps {
         assert!(vir.contains(t), "{t} not in a program that makes a proxy");
     }
+}
+
+/// A program whose write reads an object as a part (`raw.rows[0]`) that the program could tell a copy
+/// of, so that it stops there.
+const UNKEPT: &str = r#"interface Name { text: string }
+interface Row { name: Name; note: string | null }
+interface Table { rows: Row[]; label: string }
+class Holder { table: Table | undefined = undefined; }
+const raw: any = JSON.parse('{"rows":[],"label":"l"}');
+const table = raw as Table;
+const own: any = [{ name: { text: "own" }, note: null }];
+console.log((own as Row[])[0].name.text, table.rows.length);
+raw.rows = [{ name: { text: "a" }, note: null }];
+console.log(table.rows.length);
+const h = new Holder();
+const o: any = h;
+try {
+  o.table = { rows: raw.rows, label: "x" };
+  console.log((table.rows[0].name as unknown) === raw.rows[0].name);
+} catch (e) {
+  console.log(String(e));
+}
+"#;
+
+/// That a write stops at such a part is a reason for a glue of its own beside the cast's
+/// (`Glue::AnyUnboxTryWritten`). Not in a program that makes proxies, where nothing stops at one: each
+/// made twice was 118 pairs in a page of components.
+#[test]
+fn a_part_that_is_not_copied_is_no_reason_for_a_second_glue_beside_proxies() {
+    let glues = |src: &str| {
+        let vir = vir_with("unkept_part", src, &[]);
+        ["trywritten", "trylazy"].map(|kind| {
+            let glue = format!("_Ganyunbox{kind}_");
+            let of_rows =
+                |l: &&str| l.starts_with("fn#") && l.contains(&glue) && l.contains("rows");
+            vir.lines().filter(of_rows).count()
+        })
+    };
+    assert_eq!(glues(UNKEPT), [1, 1], "the write stops at the part");
+    let proxied = format!("{UNKEPT}console.log(new Proxy({{ a: 1 }}, {{}}).a);\n");
+    assert_eq!(glues(&proxied), [0, 1]);
 }

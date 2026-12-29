@@ -378,7 +378,7 @@ pub(crate) fn fill(cx: &mut Ctx) {
     let found = to_fill(cx);
     if !found.is_empty() {
         for hook in [hook_index::any_values, hook_index::any_entries] {
-            cx.demand_std(&HOOKS[hook].module());
+            cx.demand_std(HOOKS[hook].module());
         }
     }
     let written = !found.is_empty();

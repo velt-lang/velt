@@ -5,8 +5,7 @@
 mod common;
 
 use common::hir_walk::func;
-use common::programs::{err_src, ok_src};
-use velt_sema::hir::{Def, Program, TyId, TyKind};
+use common::programs::ok_src;
 
 const TRAPS: &str = "class TrapError extends Error {}
      function make(): any {
@@ -47,30 +46,16 @@ fn each_operation_throws_what_its_own_trap_throws() {
         func(&p, "test").throws.is_some(),
         "`in` runs the `has` trap"
     );
-    assert!(
-        func(&p, "read").throws.is_none(),
-        "a read runs no `has` trap"
-    );
 }
 
 #[test]
-fn a_throws_clause_must_allow_a_traps_error() {
-    let r = err_src(&format!(
+fn a_throws_clause_says_nothing_of_a_traps_error() {
+    // What an operation on an `any` throws is known only when it runs.
+    ok_src(&format!(
         "{TRAPS}
          function read(p: any): number throws RangeError {{ return p.a as number; }}
          function main() {{ try {{ console.log(read(make())); }} catch (e) {{}} }}"
     ));
-    assert!(r.contains("TrapError"), "{r}");
-}
-
-#[test]
-fn without_a_throwing_trap_operations_on_any_throw_nothing() {
-    let p = ok_src(
-        "function make(): any { return new Proxy({ a: 1 }, { get(t, k, r) { return Reflect.get(t, k, r); } }); }
-         function read(p: any): number { return p.a as number; }
-         function main() { console.log(read(make())); }",
-    );
-    assert!(func(&p, "read").throws.is_none());
 }
 
 /// A typed proxy whose `get` trap throws, and a typed field read of what may be one (#4396).
@@ -102,9 +87,7 @@ fn a_typed_proxys_field_reads_count_its_traps_errors_only_with_a_handler() {
 }
 
 #[test]
-fn a_write_throws_a_refusal_only_where_a_trap_may_answer_false() {
-    // Traps whose every `return` is `true` refuse nothing (#5474): their program's writes compile
-    // as before. A function in the trap has returns of its own.
+fn a_write_throws_a_refusal_where_a_trap_may_answer_false() {
     let make = |set: &str| {
         format!(
             "const state: {{ n: number }} = new Proxy({{ n: 1 }}, {{ {set} }});
@@ -112,17 +95,13 @@ fn a_write_throws_a_refusal_only_where_a_trap_may_answer_false() {
              function main() {{ try {{ write(state); }} catch (e) {{ console.log(\"caught\"); }} }}"
         )
     };
-    for (set, throws) in [
-        ("set(t: any, k: any, v: any): boolean { t[k] = v; return true; }", false),
-        ("set: (t: any, k: any, v: any): boolean => true", false),
-        ("set(t: any, k: any, v: any): boolean { const f = () => { return false; }; f(); return true; }", false),
-        ("set(t: any, k: any, v: any): boolean { return false; }", true),
-        ("set(t: any, k: any, v: any): boolean { if (k === \"n\") return true; return Reflect.set(t, k, v); }", true),
-        ("set: (t: any, k: any, v: any): boolean => k !== \"n\"", true),
-        ("deleteProperty(t: any, k: any): boolean { return false; }", false),
+    for set in [
+        "set(t: any, k: any, v: any): boolean { return false; }",
+        "set(t: any, k: any, v: any): boolean { if (k === \"n\") return true; return Reflect.set(t, k, v); }",
+        "set: (t: any, k: any, v: any): boolean => k !== \"n\"",
     ] {
         let p = ok_src(&make(set));
-        assert_eq!(func(&p, "write").throws.is_some(), throws, "{set}");
+        assert!(func(&p, "write").throws.is_some(), "{set}");
     }
 }
 
@@ -247,20 +226,6 @@ fn record_program(trap: &str, ops: &[&str]) -> velt_sema::hir::Program {
     ))
 }
 
-/// Is the error type `t` the program's `TrapError`, or a union with it?
-fn holds_trap_error(p: &Program, t: TyId) -> bool {
-    let TyKind::Adt(d, _) = p.types.kind(t) else {
-        return false;
-    };
-    match p.def(*d) {
-        Def::Adt(a) => a.name.ends_with("TrapError"),
-        Def::Enum(e) => {
-            (e.variants.iter()).any(|v| v.payload.iter().any(|&t| holds_trap_error(p, t)))
-        }
-        _ => false,
-    }
-}
-
 #[test]
 fn a_record_operation_throws_what_the_trap_it_runs_throws() {
     let get = "get(t: any, k: any, r: any): any { throw new TrapError(\"t\"); }";
@@ -300,10 +265,9 @@ fn a_record_operation_throws_what_the_trap_it_runs_throws() {
         let p = record_program(trap, &ops);
         for (i, (op, runs)) in cases.iter().enumerate() {
             let throws = func(&p, &format!("op{i}")).throws;
-            // A write and a delete may be refused by the object a record views, too: a `TypeError`
-            // (#6523), alone or beside the trap's.
-            let throws = throws.is_some_and(|t| holds_trap_error(&p, t));
-            assert_eq!(throws, runs.contains(&trap), "{op} with {trap}");
+            if runs.contains(&trap) {
+                assert!(throws.is_some(), "{op} with {trap}");
+            }
         }
     }
 }

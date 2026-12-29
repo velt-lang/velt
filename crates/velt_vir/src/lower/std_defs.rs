@@ -69,6 +69,26 @@ fn unlisted_method(name: &str, item: &str) {
     }
 }
 
+/// The module and the item of a definition's `name` (`std/fs::open`), as `split_once("::")` says;
+/// `last` is a module it may well be of.
+pub(super) fn module_of<'n>(name: &'n str, last: &str) -> Option<(&'n str, &'n str)> {
+    let rest = name.strip_prefix(last).filter(|_| !last.is_empty());
+    if let Some(item) = rest.and_then(|r| r.strip_prefix("::")) {
+        return Some((&name[..last.len()], item));
+    }
+    split(name)
+}
+
+/// `name.split_once("::")`, by the first colon where that is it: each search for a text sets up a
+/// searcher, and lowering asks for hooks thousands of times.
+fn split(name: &str) -> Option<(&str, &str)> {
+    let (module, rest) = name.split_once(':')?;
+    match rest.strip_prefix(':') {
+        Some(item) => Some((module, item)),
+        None => name.split_once("::"),
+    }
+}
+
 /// `ErrorExtras` (std/prelude/errors.velt) and the type of its `given`, `ErrorOptions` as it is laid
 /// out: an interface of fields alone is an object type of its own.
 fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<DefId>)> {
@@ -94,6 +114,8 @@ impl<'h> Cx<'h> {
         let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
             let mut defs = StdDefs::default();
+            // The module of the definition before: a module's definitions follow each other.
+            let mut last = "";
             for (i, d) in hir.all_defs(o).iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
@@ -105,13 +127,17 @@ impl<'h> Cx<'h> {
                 if hir.is_hook_entry(DefId(i as u32)) {
                     continue;
                 }
-                if let Some((module, item)) = name.split_once("::") {
+                if let Some((module, item)) = module_of(name, last) {
                     // A module's own functions only: not a closure in one (`anyArr_sort::{closure#0}`).
-                    if matches!(d, hir::Def::Fn(_))
+                    if item.starts_with("any")
+                        && matches!(d, hir::Def::Fn(_))
                         && module.starts_with("std/")
                         && !item.contains("::")
                     {
                         unlisted_method(name, item);
+                    }
+                    if std::mem::replace(&mut last, module) == module {
+                        continue;
                     }
                     if defs.modules.insert(module) {
                         if let Some(canonical) = canonical_std_module(module) {
@@ -211,17 +237,20 @@ impl<'h> Cx<'h> {
     }
 
     fn find_std_module_loaded(&self, name: &str, o: Overview<'_>) -> bool {
-        let module = name.split_once("::").map_or(name, |(m, _)| m);
+        let module = split(name).map_or(name, |(m, _)| m);
         self.std_defs(o).modules.contains(module)
     }
 
     /// Hook `name`, missing under its canonical name, found under a second name of its module:
     /// an internal error naming both.
     fn under_second_name(&self, name: &str) {
-        let Some((module, item)) = name.split_once("::") else {
+        let defs = super::record::table(|o| self.std_defs(o));
+        if defs.second_names.is_empty() {
+            return;
+        }
+        let Some((module, item)) = split(name) else {
             return;
         };
-        let defs = super::record::table(|o| self.std_defs(o));
         let Some(second) = defs.second_names.get(module) else {
             return;
         };
@@ -292,5 +321,36 @@ impl<'h> Cx<'h> {
     pub(super) fn std_hook_live(&self, name: &str) -> Option<DefId> {
         self.std_hook_if_loaded(name)
             .filter(|d| !self.hir.unchecked().contains(d))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{module_of, split};
+
+    #[test]
+    fn a_name_is_split_where_split_once_does() {
+        let names = [
+            "std/fs::open",
+            "std/lang/hooks/any_array::anyArr_sort::{closure#0}",
+            "main",
+            "a:b::c",
+            "a:b",
+            "::x",
+            "x::",
+            "std/fs",
+            "std/fs2::open",
+            "",
+        ];
+        for name in names {
+            assert_eq!(split(name), name.split_once("::"), "{name}");
+            for last in ["", "std/fs", "std/lang/hooks/any_array", "a", "x", "main"] {
+                assert_eq!(
+                    module_of(name, last),
+                    name.split_once("::"),
+                    "{name} {last}"
+                );
+            }
+        }
     }
 }

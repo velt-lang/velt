@@ -19,7 +19,7 @@ async function laterCase(
   });
   let late: () => void = () => {};
   let fail: (e: Error) => void = (e: Error) => {};
-  const callback = new Promise<void, Error>((r, j) => {
+  const callback = new Promise<void>((r, j) => {
     late = r;
     fail = j;
   });
@@ -48,7 +48,7 @@ async function laterCase(
         throw new Error("thrown");
       }
       if (at === -1) {
-        const now = new Promise<void, Error>((r, j) => {
+        const now = new Promise<void>((r, j) => {
           if (reject) {
             j(new Error("now"));
           } else {

@@ -1,0 +1,6 @@
+// A thrown value that is no `Error`, taken by a plain `catch`, prints as itself (#7066).
+function raise(v: any): void { throw v; }
+function show<T>(x: T): void { console.log(x); }
+function main() {
+  try { raise("busy"); } catch (e) { console.log(e); console.log({ e }, [e]); show(e); console.log("x", e); console.error(e); console.log("%o %s", e, e); }
+}

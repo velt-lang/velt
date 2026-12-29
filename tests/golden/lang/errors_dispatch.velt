@@ -119,7 +119,7 @@ function main() {
   for (const o of objs) {
     try {
       console.log(o.describe());
-    } catch (e) {
+    } catch (e: any) {
       console.log("describe failed:", e.user);
     }
   }
@@ -139,7 +139,7 @@ function main() {
   };
   try {
     console.log(pick(false), pick(true));
-  } catch (e) {
+  } catch (e: any) {
     console.log("closure:", e.user);
   }
 }

@@ -1,0 +1,21 @@
+// What the `finally` block of an async generator throws at its end goes to the loop, as that of a
+// sync generator (lang/generator_finally_throws); closed early: lang/generator_close_throws_async.
+class Boom extends Error {}
+
+function mayThrow(): void {
+  throw new Boom("x");
+}
+
+async function* throwingFinally(): AsyncGenerator<i64> {
+  try {
+    yield 1;
+  } finally {
+    mayThrow();
+  }
+}
+
+try {
+  for await (const x of throwingFinally()) console.log(x);
+} catch (e) {
+  console.log("caught", e instanceof Boom, (e as Error).message);
+}

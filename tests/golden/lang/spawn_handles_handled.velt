@@ -27,7 +27,7 @@ async function value(ms: i64): Promise<i64> {
 
 async function main() {
   const go = channel<i64>();
-  const racers: Promise<i64, Failed>[] = [spawn(value(5)), spawn(failingLater(go))];
+  const racers: Promise<i64>[] = [spawn(value(5)), spawn(failingLater(go))];
   const winner = await Promise.race(racers);
   console.log(`race: ${winner}`);
   try {
@@ -44,7 +44,7 @@ async function main() {
     console.log(`awaited: ${e.message}`);
   }
   try {
-    await taskScope<i64, Failed>(async (scope: TaskScope<Failed>): Promise<i64> throws Failed => {
+    await taskScope<i64>(async (scope: TaskScope): Promise<i64> throws Failed => {
       const child = scope.spawn(failing(5));
       return 1;
     });

@@ -5,7 +5,7 @@ use crate::ast::{self, TypeExprKind as T};
 use super::Visit;
 
 /// Visit `t` and every type inside it.
-pub(super) fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
+pub fn walk_type<'a>(t: &'a ast::TypeExpr, v: &mut dyn Visit<'a>) {
     v.ty(t);
     match &t.kind {
         T::Named { args, .. } => args.iter().for_each(|a| walk_type(a, v)),

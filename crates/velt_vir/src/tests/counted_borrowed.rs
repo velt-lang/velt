@@ -6,7 +6,7 @@
 use crate::{lower_started, CountedSeed, LowerOptions};
 
 use super::counted_seed::{
-    lower, reads, writes, COLLECTED, V3, WALK_V1, WALK_V2, WEAK_V1, WEAK_V2,
+    lower, reads, writes, COLLECTED, V3_PLAIN, WALK_V1, WALK_V2, WEAK_V1, WEAK_V2,
 };
 use super::counted_start::{
     build, functions, LOCKED, MAPPED, PROXIED, SHAPED, UNLINKED, UNPROXIED,
@@ -43,7 +43,7 @@ fn a_start_that_does_not_fit_changes_only_what_is_counted() {
     let left = [WEAK_V1, WALK_V1].map(|p| (p, lower(p, None).1.to_text()));
     let starts = [COLLECTED, LOCKED, MAPPED, PROXIED, SHAPED].map(|p| (p, build(p, None).1));
     let starts: Vec<_> = starts.into_iter().chain(left).collect();
-    for to in [V3, UNLINKED, LOCKED, UNPROXIED, WEAK_V2, WALK_V2] {
+    for to in [V3_PLAIN, UNLINKED, LOCKED, UNPROXIED, WEAK_V2, WALK_V2] {
         let hir = check_src(to);
         let (right, leaves) = build_from(&hir, None);
         let after = build_from(&hir, CountedSeed::from_text(&leaves)).0;

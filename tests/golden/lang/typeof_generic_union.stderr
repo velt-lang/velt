@@ -1,0 +1,3 @@
+typeof_generic_union.velt:11:13: warning: this `typeof` test is always false: no member of `boolean | string | f64` is a "object"
+
+typeof_generic_union.velt:18:13: warning: this `typeof` test is always false: no member of `boolean | string | f64` is a "object"

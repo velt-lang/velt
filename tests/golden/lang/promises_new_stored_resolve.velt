@@ -18,7 +18,7 @@ function readLater(name: string, ms: i64, done: (err: string | null, value: stri
   );
 }
 
-function read(name: string, ms: i64): Promise<string, Failed> {
+function read(name: string, ms: i64): Promise<string> {
   return new Promise((resolve, reject) => {
     readLater(name, ms, (err, value) => {
       if (err != null) {

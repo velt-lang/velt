@@ -40,7 +40,7 @@ pub(in crate::lower) type SlotKey = (DefId, Vec<TyId>, u32);
 impl Cx<'_> {
     /// The key of the lists of generic slot `key`: the instances of a generic function type whose
     /// method doesn't mention its arguments are one value (`Program::arg_free_generic_fns`).
-    fn slot_key(&self, key: SlotKey) -> SlotKey {
+    pub(in crate::lower) fn slot_key(&self, key: SlotKey) -> SlotKey {
         match self.hir.arg_free_generic_fns().contains(&key.0) {
             true => (key.0, vec![], key.2),
             false => key,
@@ -124,18 +124,22 @@ impl Cx<'_> {
 
     /// Appends the entry of `entry` at the slot's own type arguments `margs` to table `id`.
     fn push_slot_entry(&mut self, key: &SlotKey, id: StaticId, entry: &Entry, margs: &[TyId]) {
-        let f = match entry {
-            Entry::Method(m, targs) => {
-                let all = [targs.as_slice(), margs].concat();
-                self.entry_meets(key, (*m, &all));
-                self.self_entry(*m, all)
+        let (Entry::Method(def, targs) | Entry::Closure(def, targs)) = entry;
+        let all = [targs.as_slice(), margs].concat();
+        let adds = self.entry_adds_errors(key, *def);
+        if adds.is_none() {
+            self.entry_meets(key, (*def, &all));
+        }
+        let f = match (entry, adds) {
+            (Entry::Closure(..), adds) => {
+                self.func(Work::Thunk(ThunkKind::BoxedClosure(adds), *def, all))
             }
-            Entry::Closure(def, targs) => {
-                let all = [targs.as_slice(), margs].concat();
-                self.entry_meets(key, (*def, &all));
-                self.func(Work::Thunk(ThunkKind::BoxedClosure, *def, all))
+            (Entry::Method(..), None) => self.self_entry(*def, all),
+            (Entry::Method(..), Some(e)) => {
+                self.func(Work::Thunk(ThunkKind::SelfThrows(e), *def, all))
             }
         };
+        self.note_iface_entry(key.clone(), margs, f, None);
         let data = &mut self.statics[id.0 as usize];
         let at = 8 * data.relocs.len();
         data.bytes.resize(data.bytes.len().max(at + 8), 0);

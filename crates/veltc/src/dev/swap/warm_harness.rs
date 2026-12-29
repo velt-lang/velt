@@ -116,3 +116,102 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
     let (_, diags) = velt_syntax::parse_file(velt_common::FileId(0), &out);
     (!diags.iter().any(velt_common::Diagnostic::is_error)).then_some(out)
 }
+
+/// The places in `src` of what a check notes by its place: calls, casts, function literals, reads and
+/// what is thrown.
+fn noted_places(src: &str) -> Vec<(usize, usize)> {
+    use velt_syntax::ast::{Expr, ExprKind as E, Stmt, StmtKind as S};
+    struct Found(Vec<(usize, usize)>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Found {
+        fn stmt(&mut self, s: &'a Stmt) {
+            if let S::Throw(e) = &s.kind {
+                self.0.push((e.span.lo as usize, e.span.hi as usize));
+            }
+        }
+        fn expr(&mut self, e: &'a Expr) {
+            let noted = matches!(
+                e.kind,
+                E::Call { .. }
+                    | E::New { .. }
+                    | E::Cast { .. }
+                    | E::Arrow { .. }
+                    | E::Await(_)
+                    | E::NonNull(_)
+                    | E::Member { .. }
+                    | E::Index { .. }
+            );
+            if noted {
+                self.0.push((e.span.lo as usize, e.span.hi as usize));
+            }
+        }
+    }
+    let (module, _) = velt_syntax::parse_file(velt_common::FileId(0), src);
+    let mut found = Found(vec![]);
+    velt_syntax::visit::walk_module(&module, &mut found);
+    found.0.sort_unstable();
+    found.0.dedup();
+    found.0.retain(|&(lo, hi)| src.get(lo..hi).is_some());
+    found.0
+}
+
+/// `text`, an expression, with spaces inside so that it is `len` long.
+fn as_long(text: &str, len: usize) -> Option<String> {
+    let more = " ".repeat(len.checked_sub(text.len())?);
+    let at = match (
+        text.ends_with([')', ']']),
+        text.find("=> "),
+        text.find(" as "),
+    ) {
+        _ if more.is_empty() => 0,
+        (true, ..) => text.len() - 1,
+        (_, Some(i), _) => i + 2,
+        (_, _, Some(i)) => i,
+        _ => text.rfind('.').filter(|i| !text[i + 1..].contains('"'))?,
+    };
+    Some(format!("{}{more}{}", &text[..at], &text[at..]))
+}
+
+/// One edit inside a body of `src` that moves nothing: an expression a check may have noted something of
+/// becomes another one, as long as it was. One of the program's own, or one made with a name in it.
+pub(super) fn mutate_in_place(src: &str, rng: &mut Rng) -> Option<String> {
+    let bodies = bodies(src);
+    let all = noted_places(src);
+    let own: Vec<(usize, usize)> = (all.iter().copied())
+        .filter(|&(s, e)| bodies.iter().any(|&(lo, hi)| lo < s && e < hi))
+        .collect();
+    for _ in 0..40 {
+        let &(s, e) = own.get(rng.below(own.len()))?;
+        let text = &src[s..e];
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let names: Vec<&str> = (text.split(|c| !word(c)))
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_lowercase() || c == '_'))
+            .collect();
+        let new = match (rng.below(2), names.is_empty()) {
+            (0, false) => {
+                let n = names[rng.below(names.len())];
+                match rng.below(8) {
+                    0 | 1 => format!("({n} as any)"),
+                    2 => format!("({n} as any)()"),
+                    3 => format!("({n} as any).a"),
+                    4 => format!("String({n})"),
+                    5 => format!("(() => {n})()"),
+                    6 => format!("{n}(1)"),
+                    _ => format!("({n}!)"),
+                }
+            }
+            _ => {
+                let &(s, e) = all.get(rng.below(all.len()))?;
+                src[s..e].to_string()
+            }
+        };
+        let Some(new) = as_long(&new, e - s).filter(|n| n != text) else {
+            continue;
+        };
+        let out = format!("{}{new}{}", &src[..s], &src[e..]);
+        let (_, diags) = velt_syntax::parse_file(velt_common::FileId(0), &out);
+        if !diags.iter().any(velt_common::Diagnostic::is_error) {
+            return Some(out);
+        }
+    }
+    None
+}

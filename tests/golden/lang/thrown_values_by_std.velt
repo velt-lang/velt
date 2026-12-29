@@ -1,0 +1,84 @@
+// A value that is no `Error`, which the program gives std to throw, arrives as itself (#7066): only
+// programs that may do so have the class that carries it, found by the types of what they throw.
+type Rejecter = (reason: any) => void;
+
+function run<T>(f: (x: T) => void, v: T): void {
+  f(v);
+}
+
+class Queue {
+  waiting: { ok: (n: number) => void; no: Rejecter }[] = [];
+
+  next(): Promise<number> {
+    return new Promise<number>((ok, no) => {
+      this.waiting.push({ ok, no });
+    });
+  }
+}
+
+function* steps(): Generator<number> {
+  try {
+    yield 1;
+  } catch (e: unknown) {
+    console.log("in the generator", e);
+  }
+  yield 2;
+}
+
+async function show(name: string, p: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, "gives", await p());
+  } catch (e: unknown) {
+    console.log(name, typeof e, e instanceof Error ? e.message : e);
+  }
+}
+
+async function main(): Promise<void> {
+  await show("timer", () => new Promise<number>((_, no) => setTimeout(no, 1)));
+  await show("generic", () => new Promise<number>((_, no) => run<any>(no, 6)));
+  await show("generic number", () => new Promise<number>((_, no) => run(no, 7)));
+  await show("each", () => new Promise<number>((_, no) => [9].forEach(no)));
+  await show(
+    "any",
+    () => new Promise<number>((_, no) => {
+      const f: any = no;
+      f(12);
+    }),
+  );
+  await show(
+    "call",
+    () => new Promise<number>((_, no) => {
+      no.call(null, 13);
+    }),
+  );
+  await show("kept", async () => {
+    const q = new Queue();
+    const p = q.next();
+    q.waiting[0].no({ code: 3 });
+    return await p;
+  });
+  await show("stream", async () => {
+    const s = new ReadableStream<number>({
+      start(c) {
+        c.error(15);
+      },
+    });
+    return await s.getReader().read();
+  });
+  await show("resolvers", async () => {
+    const r = Promise.withResolvers<number>();
+    r.reject(null);
+    return await r.promise;
+  });
+  await show(
+    "again",
+    () => new Promise<number>((_, no) => {
+      Promise.reject("twice").catch(no);
+    }),
+  );
+  const g = steps();
+  g.next();
+  console.log(g.throw(5).value);
+}
+
+main();

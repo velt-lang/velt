@@ -6,7 +6,7 @@ use velt_vir::vir::{
     LocalDecl, Operand, Place, Program, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty, STR_AGG,
 };
 
-use super::slots::{plan, plan_counted};
+use super::slots::{out_beside_loops, plan, plan_counted};
 use crate::tests::{copy_local, int, str_agg, FuncBuilder};
 use velt_vir::slots::WALK_BUDGET;
 
@@ -612,4 +612,69 @@ fn a_local_whose_walk_hits_the_budget_keeps_a_slot_of_its_own() {
         assert!(l == a.0 as usize || *s != own, "local {l} shares a's slot");
     }
     assert!(slots[z.0 as usize].is_some());
+}
+
+/// `f(n, out)`: a loop that calls `use_str`, then the write of the result: `out` is alive over the
+/// loop for that alone, though a way out from its middle writes the result as well. With `named`
+/// the loop's body writes through it, without `calls` the loop makes no call, without `around` the
+/// call stands before the write in no loop.
+fn result_after_a_loop(named: bool, calls: bool, around: bool) -> vir::Function {
+    let mut fb = FuncBuilder::internal("f", &[Ty::Bool, Ty::Ptr], Ty::Unit);
+    let (more, out) = (fb.param(0), fb.param(1));
+    let (entry, body, after, done) = (fb.block(), fb.block(), fb.block(), fb.block());
+    let (leave, on) = (fb.block(), fb.block());
+    let result = |fb: &mut FuncBuilder, b: BlockId| {
+        let to = Place {
+            local: out,
+            proj: vec![Proj::Deref(Ty::U64)],
+        };
+        fb.push(b, Stmt::Assign(to, Rvalue::Use(int(1, Ty::U64))));
+    };
+    fb.term(entry, Terminator::Goto(body));
+    if named {
+        result(&mut fb, body);
+    }
+    let call = Terminator::Call {
+        callee: Callee::Extern(ExternId(0)),
+        args: vec![int(0, Ty::Ptr)],
+        dest: None,
+        next: after,
+        unwind: None,
+    };
+    fb.term(body, if calls { call } else { Terminator::Goto(after) });
+    let again = Terminator::Branch {
+        cond: copy_local(more),
+        then: if around { body } else { done },
+        els: done,
+    };
+    let middle = Terminator::Branch {
+        cond: copy_local(more),
+        then: leave,
+        els: on,
+    };
+    fb.term(after, middle);
+    result(&mut fb, leave);
+    ret(leave, &mut fb);
+    fb.term(on, again);
+    result(&mut fb, done);
+    ret(done, &mut fb);
+    let mut f = fb.finish();
+    f.locals[1].name = Some("ret.out".into());
+    f
+}
+
+#[test]
+fn the_address_of_the_result_is_no_register_s_over_a_loop_without_it() {
+    let kept = |named, calls, around| out_beside_loops(&result_after_a_loop(named, calls, around));
+    assert_eq!(kept(false, true, true), Some(Local(1)));
+    assert_eq!(kept(true, true, true), None, "the loop writes the result");
+    assert_eq!(
+        kept(false, false, true),
+        None,
+        "nothing takes the registers"
+    );
+    assert_eq!(kept(false, true, false), None, "no loop");
+    let mut other = result_after_a_loop(false, true, true);
+    other.locals[1].name = Some("p".into());
+    assert_eq!(out_beside_loops(&other), None, "a pointer like any other");
 }

@@ -334,7 +334,7 @@ impl FnLower<'_, '_> {
     /// The way on past the length of the header `hdr` of the array type `t`, for a read of element `i`: one
     /// call, whose result is the element's address ([`ViewPart::Elem`]), into `ep`. A loop's copy and a
     /// run's have the range error alone there where the array is plain (view_unswitch). `false`: written
-    /// out, as a `catch` here takes the error, or the array may have other elements there.
+    /// out, as the error goes on from here ([`Self::view_called`]), or the array may have other elements there.
     fn view_elem_call(
         &mut self,
         (hdr, t): (&Place, TyId),
@@ -344,13 +344,11 @@ impl FnLower<'_, '_> {
         reach: Reach,
         ep: &Place,
     ) -> bool {
-        let e = self.elem_ty(t);
         if at_len
             || reach.mark().is_some()
             || self.dead()
             || self.undefined_past_end(t)
-            || self.cx.is_ph(e)
-            || (self.user_body && self.cast_error_caught())
+            || !self.view_called(ViewPart::Elem(ity.is_signed()), t)
         {
             return false;
         }
@@ -415,7 +413,7 @@ impl FnLower<'_, '_> {
         self.branch(is, view, exit);
         self.switch_to(view);
         let (_, v) = self.array_view_of_hdr(&hdr);
-        match self.user_body && self.cast_error_caught() {
+        match self.user_body && self.cast_error_taken() {
             true => self.view_check_at(v.clone(), e, k.clone()),
             false => {
                 let (vw, slot) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(k.clone()));

@@ -1,0 +1,142 @@
+// Every type and function of std that took the type of its errors, written with one (#7066): each place
+// is warned of, and the program does what it did.
+import { AsyncLocalStorage } from "velt/async_context";
+import { ConcurrentMap } from "velt/collections";
+import { Atom } from "velt/sync";
+import { TaskScope, taskScope, timeout } from "velt/task";
+
+class Failed extends Error {}
+
+class Down implements Iterator<number, Failed>, Iterable<number, Failed> {
+  constructor(public n: number) {}
+  next(): IteratorResult<number> {
+    return this.n > 0 ? { value: this.n--, done: false } : { done: true };
+  }
+  [Symbol.iterator](): Iterator<number, Failed> {
+    return this;
+  }
+}
+
+class Both implements IterableIterator<number, Failed>, IteratorObject<number, Failed> {
+  #left = 2;
+  next(): IteratorResult<number> {
+    return this.#left > 0 ? { value: this.#left--, done: false } : { done: true };
+  }
+  [Symbol.iterator](): IterableIterator<number, Failed> {
+    return this;
+  }
+}
+
+class Slow implements AsyncIterator<number, Failed>, AsyncIterable<number, Failed> {
+  #left = 2;
+  async next(): Promise<IteratorResult<number>, Failed> {
+    return this.#left > 0 ? { value: this.#left--, done: false } : { done: true };
+  }
+  [Symbol.asyncIterator](): AsyncIterator<number, Failed> {
+    return this;
+  }
+}
+
+class SlowBoth implements AsyncIterableIterator<number, Failed> {
+  #left = 1;
+  async next(): Promise<IteratorResult<number>, never> {
+    return this.#left > 0 ? { value: this.#left--, done: false } : { done: true };
+  }
+  [Symbol.asyncIterator](): AsyncIterableIterator<number, Failed> {
+    return this;
+  }
+}
+
+function* gen(): Generator<number, Failed> {
+  yield 1;
+  throw new Failed("gen");
+}
+
+function* told(): Generator<number, Failed, string> {
+  const s = yield 1;
+  console.log("told", s);
+}
+
+async function* agen(): AsyncGenerator<number, Failed> {
+  yield 1;
+  throw new Failed("agen");
+}
+
+async function slow(n: number): Promise<number, Failed> {
+  if (n < 0) {
+    throw new Failed("slow");
+  }
+  return n;
+}
+
+async function sum(xs: AsyncIterable<number, Failed>): Promise<number, Failed> {
+  let all = 0;
+  for await (const x of xs) {
+    all += x;
+  }
+  return all;
+}
+
+async function caught(name: string, f: () => Promise<void, Failed>): Promise<void> {
+  try {
+    await f();
+  } catch (e) {
+    console.log(name, e instanceof Failed, (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  // The iteration types.
+  console.log([...new Down(2)], [...new Both()], await sum(new Slow()), await sum(new SlowBoth()));
+  await caught("generator", async () => {
+    for (const x of gen()) {
+      console.log(x);
+    }
+  });
+  await caught("async generator", async () => {
+    for await (const x of agen()) {
+      console.log(x);
+    }
+  });
+  const g = told();
+  g.next();
+  g.next("a text");
+
+  // The promise types.
+  const like: PromiseLike<number, Failed> = slow(1);
+  const made = new Promise<number, Failed>((resolve, reject) => reject(new Failed("made")));
+  const ready: PromiseWithResolvers<number, Failed> = Promise.withResolvers<number, Failed>();
+  ready.reject(new Failed("ready"));
+  await caught("promise", async () => console.log(await like, await made));
+  await caught("resolvers", async () => console.log(await ready.promise));
+  const settled: PromiseSettledResult<number, Failed>[] = await Promise.allSettled([
+    slow(1),
+    slow(-1),
+  ]);
+  console.log(settled.map((s) => s.status));
+
+  // Tasks.
+  const inScope = async (scope: TaskScope<Failed>): Promise<number, Failed> => {
+    const task = scope.spawn(slow(-1));
+    return await task;
+  };
+  await caught("scope", async () => console.log(await taskScope<number, Failed>(inScope)));
+  console.log(await timeout<number, Failed>(slow(2), 1000));
+
+  // Type arguments of calls.
+  const one = (x: number): number => x + 1;
+  console.log([1, 2].map<number, Failed>(one), [1, 2].reduce<number, Failed>((a, x) => a + x, 0));
+  queueMicrotask<Failed>(() => console.log("microtask"));
+  await new Promise<void, never>((resolve) => {
+    setTimeout<Failed>(() => resolve(), 1);
+  });
+  const store = new AsyncLocalStorage<string>();
+  console.log(store.run<string, Failed>("held", () => store.getStore() ?? "none"));
+  const map: ConcurrentMap<string, number> = ConcurrentMap.create(16);
+  map.set("a", 3);
+  console.log(map.read<number, Failed>("a", (v) => v ?? 0));
+  const atom = Atom.create(shared({ n: 4 }));
+  console.log(atom.read<number, Failed>((v) => v.n + 1));
+}
+
+main();

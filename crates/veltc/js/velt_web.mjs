@@ -157,6 +157,7 @@ export async function loadVelt(source, host = {}) {
   };
   const out = {
     write(stream, ptr, len) {
+      host.seen?.(ptr + len);
       write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
     },
     exit(code) {
@@ -178,7 +179,10 @@ export async function loadVelt(source, host = {}) {
     "velt:out": out,
     ...host.imports,
   };
-  const instance = await WebAssembly.instantiate(module, hostImports(module, provided, rt));
+  const imports = hostImports(module, provided, rt);
+  // A program of several threads (velt_threads.mjs) shares the memory it is given.
+  if (host.memory) imports.env = { memory: host.memory, behind: host.behind };
+  const instance = await WebAssembly.instantiate(module, imports);
   rt.exports = {
     ...instance.exports,
     velt_start() {
@@ -187,7 +191,7 @@ export async function loadVelt(source, host = {}) {
       if (!rt.hosted) rt.end(code);
     },
   };
-  rt.memory = instance.exports.memory;
+  rt.memory = host.memory ?? instance.exports.memory;
   return rt;
 }
 
@@ -319,7 +323,10 @@ const INT_RANGES = {
  * converted back. A result that does not fit the declared type is a TypeError, never wrapped.
  */
 function hostFunction(label, fn, params, result, rt) {
-  const bytes = (ptr, len) => new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  const bytes = (ptr, len) => {
+    rt.host.seen?.((ptr >>> 0) + (len >>> 0));
+    return new Uint8Array(rt.memory.buffer, ptr >>> 0, len >>> 0);
+  };
   const fromWasm = {
     i8: (v) => (v << 24) >> 24,
     i16: (v) => (v << 16) >> 16,
@@ -331,7 +338,11 @@ function hostFunction(label, fn, params, result, rt) {
     u64: (v) => BigInt.asUintN(64, v),
     f64: (v) => v,
     bool: (v) => (v & 1) === 1,
-    str: (s) => utf8.decoder.decode(bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s))),
+    str: (s) => {
+      const text = bytes(rt.exports.velt_host_str_ptr(s), rt.exports.velt_host_str_len(s));
+      // Browsers decode no bytes of a shared memory.
+      return utf8.decoder.decode(rt.host.memory ? text.slice() : text);
+    },
     ref: (slot) => rt.refs.get(slot >>> 0),
     "ref?": (slot) => (slot === 0 ? null : rt.refs.get(slot >>> 0)),
   };
@@ -415,6 +426,7 @@ function hostFunction(label, fn, params, result, rt) {
     ref: "setUint32", "ref?": "setUint32",
   };
   const store = (v, at) => {
+    rt.host.seen?.(at + 8);
     const setter = SETTERS[promised];
     if (setter) {
       const w = toWasm[promised](v);
@@ -457,6 +469,8 @@ function hostFunction(label, fn, params, result, rt) {
     try {
       result = fn(...args(raw)[0]);
     } catch (e) {
+      // The program's end, not the promise's (velt_threads.mjs).
+      if (e instanceof VeltExit) throw e;
       result = Promise.reject(e);
     }
     if (result instanceof Deferred) {

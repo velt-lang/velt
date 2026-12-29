@@ -1,0 +1,16 @@
+box before {"n":1}
+["a"] {"n":1} {"n":2}
+row before {"n":3}
+["a"] {"n":1} {"n":2}
+box RangeError kept
+["a"] {"n":1} {"n":2}
+boxes RangeError kept
+["a"] {"n":1} {"n":2}
+row RangeError kept
+["a"] {"n":1} {"n":2}
+rows RangeError kept
+["a"] {"n":1} {"n":2}
+box after {"n":1}
+["a"] {"n":1} {"n":2}
+row after {"n":3}
+["a"] {"n":1} {"n":2}

@@ -1,0 +1,8 @@
+numbers 6
+objects 3
+said to be a list TypeError
+an object said to be a list TypeError
+numbers 6
+objects RangeError
+said to be a list TypeError
+an object said to be a list TypeError

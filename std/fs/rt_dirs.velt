@@ -1,0 +1,54 @@
+// velt/fs (internal): directory operations shared by native and WebAssembly builds.
+// Keep #fs-tree out of programs that only read or write whole files.
+
+import { Dirent } from "velt/fs/dirent";
+import { hookCall } from "velt/lang/intrinsics";
+import { checkPathArg } from "velt/fs/path_arg";
+import { cBytes } from "#fs-whole";
+import { Done, take } from "velt/fs/whole/done";
+import { list, listTyped, make, removeAt } from "#fs-tree";
+
+function cOf(path: string): u8[] {
+  checkPathArg(path);
+  return cBytes(path);
+}
+
+/** The names in the directory `path`, sorted. */
+export function readDirSync(path: string): string[] {
+  return take(list(cOf(path), path));
+}
+
+export async function readDir(path: string): Promise<string[]> {
+  const c = cOf(path);
+  return take(await hookCall<Done<string[]>>("sched_blocking_run", () => list(c, path)));
+}
+
+/** The entries of the directory `path` with their types, sorted by name. */
+export function readDirEntriesSync(path: string): Dirent[] {
+  return take(listTyped(cOf(path), path));
+}
+
+export async function readDirEntries(path: string): Promise<Dirent[]> {
+  const c = cOf(path);
+  return take(await hookCall<Done<Dirent[]>>("sched_blocking_run", () => listTyped(c, path)));
+}
+
+/** Makes the directory `path`, with `recursive` its missing parents too. */
+export function mkdirSync(path: string, recursive: bool) {
+  take(make(cOf(path), path, recursive));
+}
+
+export async function mkdir(path: string, recursive: bool): Promise<void> {
+  const c = cOf(path);
+  take(await hookCall<Done<bool>>("sched_blocking_run", () => make(c, path, recursive)));
+}
+
+/** Removes a file, a link or an empty directory, with `recursive` a directory and its contents. */
+export function removeSync(path: string, recursive: bool) {
+  take(removeAt(cOf(path), path, recursive));
+}
+
+export async function remove(path: string, recursive: bool): Promise<void> {
+  const c = cOf(path);
+  take(await hookCall<Done<bool>>("sched_blocking_run", () => removeAt(c, path, recursive)));
+}

@@ -1,0 +1,72 @@
+1
+dispose h
+direct h Error: sh
+1
+dispose h
+direct d Error: sh
+dispose h
+direct throw Error: mine1
+dispose h
+direct pattern Error: sh
+h 1
+dispose h
+break Error: sh
+h 1
+dispose h
+held Error: sh
+dispose h
+return Error: sh
+dispose h
+throw Error: body1
+dispose h
+ret Error: sh
+1
+2
+dispose h
+end Error: sh
+dispose h
+pattern Error: sh
+two 1
+dispose b
+dispose a
+break SuppressedError: An error was suppressed during disposal.
+two 1
+dispose b
+dispose a
+held SuppressedError: An error was suppressed during disposal.
+dispose b
+dispose a
+return SuppressedError: An error was suppressed during disposal.
+dispose b
+dispose a
+throw Error: body1
+dispose b
+dispose a
+ret SuppressedError: An error was suppressed during disposal.
+1
+2
+dispose b
+dispose a
+end SuppressedError: An error was suppressed during disposal.
+dispose b
+dispose a
+pattern SuppressedError: An error was suppressed during disposal.
+d 1
+dispose h
+break Error: sh
+d 1
+dispose h
+held Error: sh
+dispose h
+return Error: sh
+dispose h
+throw Error: body1
+dispose h
+ret Error: sh
+1
+2
+dispose h
+end Error: sh
+dispose h
+pattern Error: sh
+end

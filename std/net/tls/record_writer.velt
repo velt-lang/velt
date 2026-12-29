@@ -333,7 +333,7 @@ export class RecordWriter {
     try {
       await this.t!.writeBytes(records, 0);
     } catch (e: unknown) {
-      throw transportError(e);
+      throw transportError(e as Error);
     }
   }
 
@@ -406,7 +406,7 @@ export class RecordWriter {
    * Records the failure `e` (sending its alert when it has one to send), closes the
    * transport, and returns the error to throw.
    */
-  async failed(e: unknown): Promise<IoError> {
+  async failed(e: Error): Promise<IoError> {
     const err = transportError(e);
     if (this.failure == null) {
       this.failure = err;
@@ -431,7 +431,7 @@ export class RecordWriter {
    * `failed` for a caller that can't wait: the alert is written now as far as the socket takes it
    * (the transport closes next), and the rest queued whole behind it.
    */
-  failedNow(e: unknown): IoError {
+  failedNow(e: Error): IoError {
     const err = transportError(e);
     if (this.failure == null) {
       this.failure = err;

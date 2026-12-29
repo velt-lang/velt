@@ -1,0 +1,40 @@
+// check: no leaks
+// A set changed while its `forEach` walks it: what is added is visited, what is deleted isn't. Prints
+// what Node prints.
+const s = new Set<string>();
+for (let i = 0; i < 5; i++) {
+  s.add("element-number-" + i);
+}
+let n = 0;
+const seen: string[] = [];
+s.forEach((x) => {
+  n++;
+  if (n < 400) {
+    s.add("added-later-on-" + n);
+  }
+  if (n % 3 == 0) {
+    s.delete(x);
+  }
+  if (n == 200) {
+    for (let i = 0; i < 150; i++) {
+      s.delete("added-later-on-" + i);
+    }
+  }
+  seen.push(x + x.length);
+});
+console.log(n, s.size, seen.length, seen.slice(-3).join(), seen[10]);
+const o = new Set<{ a: number }>();
+for (let i = 0; i < 4; i++) {
+  o.add({ a: i });
+}
+o.forEach((x) => {
+  if (x.a < 100) {
+    o.add({ a: x.a + 10 });
+  }
+  o.delete(x);
+});
+console.log(o.size);
+s.forEach((x) => {
+  s.clear();
+  console.log(x);
+});

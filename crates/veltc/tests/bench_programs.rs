@@ -85,6 +85,14 @@ fn package_graph(path: &Path) -> Result<Option<vpm::PackageGraph>, String> {
     vpm::local::graph(&root, Some(&velt_codegen_cl::host_triple())).map(Some)
 }
 
+/// What the program at `path` is built for, when that isn't this machine: those of
+/// bench/wasm_threads run on several threads in a browser, and may call host functions only a page
+/// has.
+fn target(path: &Path) -> Option<String> {
+    let browser = path.starts_with(root().join("bench/wasm_threads"));
+    browser.then(|| "wasm32-unknown-unknown-threads".to_string())
+}
+
 /// Compiles one program to verified VIR; `Some(message)` when it fails.
 fn compile(path: &Path) -> Option<String> {
     if other_os_only(path) {
@@ -97,6 +105,7 @@ fn compile(path: &Path) -> Option<String> {
     let opts = BuildOptions {
         input: path.to_path_buf(),
         emit: Emit::Vir,
+        target: target(path),
         packages,
         ..Default::default()
     };

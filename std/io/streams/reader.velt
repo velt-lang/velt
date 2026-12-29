@@ -27,7 +27,7 @@ export class ReadableStreamDefaultReader<R> {
    * The next chunk (`{ value, done: false }`), or `{ value: undefined, done: true }` once the
    * stream is closed.
    */
-  read(): Promise<ReadableStreamReadResult<R>, unknown> {
+  read(): Promise<ReadableStreamReadResult<R>> {
     const c = this.ctl;
     if (c == null) {
       return Promise.reject<ReadableStreamReadResult<R>>(
@@ -47,7 +47,7 @@ export class ReadableStreamDefaultReader<R> {
   }
 
   /** Cancels the stream (see `ReadableStream.cancel`). */
-  cancel(reason?: CancelReason): Promise<void, unknown> {
+  cancel(reason?: CancelReason): Promise<void> {
     const c = this.ctl;
     if (c == null) {
       return Promise.reject<void>(invalidState("The reader is not attached to a stream"));
@@ -59,7 +59,7 @@ export class ReadableStreamDefaultReader<R> {
    * Settles when the stream closes (or rejects when it errors); rejects with `TypeError:
    * Invalid state: Reader released` once the reader let go of the stream.
    */
-  get closed(): Promise<void, unknown> {
+  get closed(): Promise<void> {
     const c = this.ctl;
     if (c == null) {
       return Promise.reject<void>(invalidState("Reader released"));

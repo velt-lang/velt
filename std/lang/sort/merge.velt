@@ -7,6 +7,7 @@
 // holds a stale copy that is only ever overwritten.
 
 import { arrayMove, arraySwap, arrayTruncate, arrayWithCapacity } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 // Runs shorter than this are insertion sorted before merging.
 const MERGE_BLOCK: usize = 16;
@@ -26,6 +27,61 @@ export function insertionTail<T, C>(
       arraySwap(xs, j, j - 1);
       j--;
     }
+  }
+}
+
+/**
+ * Insertion sort of the whole of `xs`, `n` elements and at most 20, which are back where they were
+ * when the comparator throws. Stable.
+ */
+export function insertionUndone<T, C>(
+  xs: T[],
+  n: usize,
+  cmp: (x: T, y: T) => C,
+  neg: (c: C) => bool,
+) {
+  let i: usize = 1;
+  let j: usize = 1;
+  // How far down each element went, 5 bits for each: the last ones, and the first 12.
+  let steps: u64 = 0;
+  let first: u64 = 0;
+  try {
+    for (; i < n; i++) {
+      j = i;
+      while (j > 0 && neg(cmp(xs[j], xs[j - 1]))) {
+        arraySwap(xs, j, j - 1);
+        j--;
+      }
+      steps = (steps << 5) | ((i - j) as u64);
+      if (i == 12) {
+        first = steps;
+        steps = 0;
+      }
+    }
+  } finally {
+    // (Not a `catch` that throws on: its error would make every sort one that may throw.)
+    if (i < n) {
+      undo(xs, i, j, steps, first);
+    }
+  }
+}
+
+// Takes back the steps of `insertionUndone`: element `i` is at `j`.
+@cold
+function undo<T>(xs: T[], i: usize, j: usize, steps: u64, first: u64) {
+  while (true) {
+    for (; j < i; j++) {
+      arraySwap(xs, j, j + 1);
+    }
+    i--;
+    if (i == 0) {
+      return;
+    }
+    if (i == 12) {
+      steps = first;
+    }
+    j = i - ((steps & 31) as usize);
+    steps = steps >> 5;
   }
 }
 
@@ -159,4 +215,27 @@ function mergeTwo<T, C>(
   // The rest of the right run is already in place (k == j once the left run is used up, and
   // nothing is left of it otherwise).
   moveRange(dst, src, j, b);
+}
+
+/** floor(log2(n)) for n >= 1. */
+export function log2(n: usize): usize {
+  let r: usize = 0;
+  let m = n;
+  while (m > 1) {
+    m = m >> 1;
+    r++;
+  }
+  return r;
+}
+
+/** floor(sqrt(n)). */
+export function isqrt(n: usize): usize {
+  let r = Math.sqrt(n as f64) as usize;
+  while (r * r > n) {
+    r--;
+  }
+  while ((r + 1) * (r + 1) <= n) {
+    r++;
+  }
+  return r;
 }

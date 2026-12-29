@@ -1,0 +1,19 @@
+// velt/lang/hooks (internal): the end of a WebAssembly program of several threads, for its heap: the
+// count of its blocks where the heap checks them (heap_marks.velt) and the program runs with
+// `VELT_RC_STATS=1`, as native programs say theirs. Module state is not given back before it.
+
+import { MARKS } from "#marks";
+import * as marks from "./heap_marks";
+import { processEnv } from "./process";
+
+/** The program ends, on this thread. */
+export function heapEnds(): void {
+  if (MARKS) {
+    // Before the variable's own string is made.
+    const made = marks.made();
+    const back = marks.back();
+    if (processEnv("VELT_RC_STATS") === "1") {
+      marks.report(made, back);
+    }
+  }
+}

@@ -162,6 +162,7 @@ impl FnCx<'_, '_> {
             true => Intrinsic::LockRead,
             false => Intrinsic::MutexWith,
         };
+        self.cx.locks_held = true;
         self.intrinsic(lock, vec![recv, f], ret, span)
     }
 

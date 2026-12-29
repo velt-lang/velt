@@ -89,6 +89,8 @@ pub(crate) struct Parser<'a> {
     next_id: u32,
     /// `Module::fn_names`, in the order they were met.
     fn_names: Vec<(Span, String)>,
+    /// `Module::value_catches`, in the order they were met.
+    value_catches: Vec<(Span, bool)>,
     /// Parser diagnostics produced so far (the lexer's are collected by `finish`).
     pub(crate) diags: Vec<Diagnostic>,
     depth: u32,
@@ -225,6 +227,7 @@ impl<'a> Parser<'a> {
             prev_hi: 0,
             next_id: 0,
             fn_names: Vec::new(),
+            value_catches: Vec::new(),
             diags: Vec::new(),
             depth: 0,
             speculating: 0,

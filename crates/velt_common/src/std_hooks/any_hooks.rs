@@ -60,6 +60,8 @@ macro_rules! with_any_hooks {
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
             /// The message of a refused write through a proxy, in a program that freezes objects.
             proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
+            /// `text_type_error` of a message held as `any`, where a proxy's trap may have thrown while the value was converted.
+            any_thrown_error => lang_hooks_proxy_delete, "anyThrownError", sig((&any) -> void throws any), lowered;
             /// `proxy_innermost` for the test of a frozen mark before a typed write, `undefined` where the
             /// write runs a `set` trap (velt_sema `frozen_write.rs`).
             proxy_write_innermost => lang_hooks_proxy_delete, "proxyWriteInnermost", sig((&any) -> any), lowered;
@@ -256,6 +258,8 @@ macro_rules! with_any_hooks {
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
+            /// Node's `TypeError` of a message known when the program is compiled, thrown (`velt_vir` `any_not_fn.rs`).
+            text_type_error => lang_hooks_class_object, "textTypeError", sig((move string) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
@@ -277,11 +281,11 @@ macro_rules! with_any_hooks {
             never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
-            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
+            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move Error) -> void), lowered;
             /// The text of `JSON.stringify(value, replacer)`, or what was kept thrown (`velt_sema` `json_layout.rs`).
-            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
+            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws Error);
             /// `JSON.stringify` throws what was kept (text_faults.rs).
-            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
+            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws Error);
             // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
             // record's own table of symbol keys, else the member the symbol names.
             /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).

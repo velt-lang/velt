@@ -1,0 +1,110 @@
+// velt/lang/hooks (internal): the park of a worker (sched_park.velt) in a WebAssembly program of
+// several threads (`#sched-park`'s `threads` variant, docs/internals/design/wasm-threads.md). The
+// thread of worker 0 belongs to a JS host's event loop, whose promises, messages and pictures only
+// come while no Velt code runs. So where another worker sleeps in its reactor, worker 0 leaves its
+// park as it is, the park word up, and returns to the host (sched_host.velt); another worker's wake
+// takes the word down and has the host call the next turn, which ends the park (turns_many.velt
+// `back`).
+
+import { stdUsed } from "velt/lang/intrinsics";
+import * as r from "#reactor";
+import * as hw from "./host_wait";
+import * as ex from "./sched_exit";
+import * as io from "./sched_io";
+import * as m from "./sched_mem";
+import * as mon from "./sched_monitor";
+import * as hr from "./sched_node_handed";
+import * as ow from "./sched_order_wait";
+import * as pk from "./sched_park";
+import * as q from "./sched_queue";
+import * as mv from "./sched_sleep_move";
+import * as sn from "./sched_spin";
+import * as t from "./sched_task";
+import * as wk from "./sched_wake";
+
+export {
+  loneRoundIdle,
+  othersUp,
+  parkable,
+  quietNow,
+  resumed,
+  roundIdle,
+  tellsMain,
+  timersAny,
+  timersNext,
+  timersTick,
+  tookWork,
+} from "./sched_park";
+
+/**
+ * What else a root task's flags have: `PINNED` (sched_task.velt). `main` stays on worker 0, whose
+ * thread alone has the host's functions, values and promises.
+ */
+export const ROOT_FLAGS: u32 = 1024;
+
+/** Is worker 0's thread unlike every other? Yes: a spare never names worker 0 as its own. */
+export const ZERO_ALONE: bool = true;
+
+/** Worker `e` has nothing to run: it sleeps, or worker 0 parks for its return to the host. */
+export function park(e: usize): void {
+  if (e === m.ld(e + t.E_MAIN)) {
+    parkZero(e);
+  } else {
+    pk.park(e);
+  }
+}
+
+/** Worker 0's park, in the steps of sched_park.velt `park` up to the wait. */
+function parkZero(e: usize): void {
+  if (stdUsed("handedRejections")) {
+    hr.boundary();
+  }
+  m.st32(e + t.E_DISPATCH, t.D_INPUT);
+  if (m.ld32(e + t.E_MODE) !== 0 && sn.spin(e)) {
+    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+      mv.serve(e);
+    }
+    goesOn(e);
+    return;
+  }
+  const timers = pk.timersAny(e);
+  let timeout: i64 = -1;
+  if (timers) {
+    timeout = pk.timersNext(e);
+    if (q.any(e)) {
+      goesOn(e);
+      return;
+    }
+  }
+  m.store32(e + t.E_PARK, 1);
+  if ((m.load(e + t.E_INBOX) | m.load(e + t.E_SLEEP_ASKS)) !== 0 || q.any(e) || !pk.parkable(e)) {
+    wk.awake(e);
+    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+      mv.serve(e);
+    }
+    ex.takeExit(e);
+    if ((m.ld32(e + t.E_MODE) & t.M_MONITOR) !== 0) {
+      mon.kick(e);
+    }
+    goesOn(e);
+    return;
+  }
+  if (stdUsed("nodeTimers") && timers) {
+    timeout = ow.wait(e, timeout);
+  }
+  const b = m.ld(e + t.E_IO);
+  r.wait(m.ld(b + io.IO_REACTOR), io.waitMs(b, timeout));
+  if (!hw.asked()) {
+    // A wake came meanwhile, or a timer is due: no return to the host.
+    m.incOrdered(e + t.E_UNPARKS);
+    pk.resumed(e);
+  }
+}
+
+/** Worker 0 found work instead of a wait. */
+function goesOn(e: usize): void {
+  m.st32(e + t.E_DISPATCH, 0);
+  if (pk.timersAny(e)) {
+    pk.tookWork(e);
+  }
+}

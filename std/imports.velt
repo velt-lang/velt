@@ -1,11 +1,13 @@
 // std/imports.velt: the standard library's conditional imports, as a package's `imports` field
-// (https://veltlang.com/docs/reference/modules/ "Conditional imports"). A std module imports `#name`, and the build's
-// conditions pick the file. Paths are relative to std/; each variant is an internal file of the
-// module that imports it, and the variants of one name export the same API (`velt check --std`,
-// `velt test` and the loader's tests compare them).
+// (https://veltlang.com/docs/reference/modules/ "Conditional imports").
 
 import type { Imports } from "velt/package";
 
+/**
+ * A std module imports `#name`, and the build's conditions pick the file. Paths are relative to
+ * std/; each variant is an internal file of the module that imports it, and the variants of one
+ * name export the same API (`velt check --std`, `velt test` and the loader's tests compare them).
+ */
 export const imports: Imports = {
   /**
    * `fetch`'s transport: `send` and the `Fetched` response it resolves with. On JS hosts the
@@ -57,6 +59,7 @@ export const imports: Imports = {
    * (std/lang/hooks/sched_host.velt); elsewhere no sockets and a spinning wait.
    */
   "#reactor": {
+    threads: "./lang/hooks/reactor_threads.velt",
     darwin: "./lang/hooks/reactor_kqueue.velt",
     linux: "./lang/hooks/reactor_epoll.velt",
     win32: "./lang/hooks/reactor_afd.velt",
@@ -69,6 +72,7 @@ export const imports: Imports = {
    * mutex_slow.velt): natively; on WebAssembly's one thread the slow path stops the program.
    */
   "#word-wait": {
+    threads: "./lang/hooks/word_wait_threads.velt",
     darwin: "./lang/hooks/word_wait_darwin.velt",
     linux: "./lang/hooks/word_wait_linux.velt",
     win32: "./lang/hooks/word_wait_win32.velt",
@@ -104,22 +108,22 @@ export const imports: Imports = {
    * `VELT_DEBUG_ALLOC=1` or `VELT_RC_STATS=1` in a build that links a debug runtime.
    */
   "#heap-c": {
-    wasi: "./lang/hooks/heap_wasm.velt",
-    js: "./lang/hooks/heap_wasm.velt",
+    threads: "./lang/hooks/heap_threads.velt",
+    wasm: "./lang/hooks/heap_wasm.velt",
     "debug-runtime": "./lang/hooks/heap_check.velt",
     default: "./lang/hooks/heap_mimalloc.velt",
   },
+  /** Whether the heap of a WebAssembly program of several threads checks its blocks. */
+  "#marks": { "debug-runtime": "./lang/hooks/marks.velt", default: "./lang/hooks/no_marks.velt" },
   /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
   "#heap-os": {
     win32: "./lang/hooks/heap_check_os_win32.velt",
-    wasi: "./lang/hooks/heap_check_os_none.velt",
-    js: "./lang/hooks/heap_check_os_none.velt",
+    wasm: "./lang/hooks/heap_check_os_none.velt",
     default: "./lang/hooks/heap_check_os_posix.velt",
   },
   "#heap-guard": {
     win32: "./lang/hooks/heap_check_guard_win32.velt",
-    wasi: "./lang/hooks/heap_check_guard_none.velt",
-    js: "./lang/hooks/heap_check_guard_none.velt",
+    wasm: "./lang/hooks/heap_check_guard_none.velt",
     default: "./lang/hooks/heap_check_guard_posix.velt",
   },
   /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
@@ -129,6 +133,7 @@ export const imports: Imports = {
    * thread), `#stdout-os`: its OS calls (a JS host's glue), `#out-libc`: per C library.
    */
   "#stdout-sys": {
+    threads: "./lang/hooks/out_hooked_threads.velt",
     native: "./lang/hooks/out_hooked.velt",
     wasm: "./lang/hooks/out_hooked_wasi.velt",
   },
@@ -138,6 +143,7 @@ export const imports: Imports = {
     default: "./lang/hooks/stdout_stats.velt",
   },
   "#stdout-buffer": {
+    threads: "./lang/hooks/stdout_buffer.velt",
     wasm: "./lang/hooks/stdout_buffer_one.velt",
     default: "./lang/hooks/stdout_buffer.velt",
   },
@@ -152,12 +158,14 @@ export const imports: Imports = {
    * the one-thread buffer's static atomic).
    */
   "#sched-output": {
+    threads: "./lang/hooks/sched_output.velt",
     wasm: "./lang/hooks/sched_output_none.velt",
     default: "./lang/hooks/sched_output.velt",
   },
   /** The cycle collector as velt/mem `cycles` steers it: a JS host's programs have none. */
   "#collector": { js: "./mem/collector_none.velt", default: "./mem/collector.velt" },
   "#stdout-os": {
+    threads: "./lang/hooks/out_threads.velt",
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",
     js: "./lang/hooks/out_js.velt",
@@ -168,6 +176,7 @@ export const imports: Imports = {
    * glue's `exit` on a JS host, the C library's `exit` elsewhere.
    */
   "#exit": {
+    threads: "./lang/hooks/exit_threads.velt",
     win32: "./lang/hooks/exit_win32.velt",
     js: "./lang/hooks/exit_js.velt",
     default: "./lang/hooks/exit_c.velt",
@@ -240,9 +249,9 @@ export const imports: Imports = {
    * thread.
    */
   "#thread-yield": {
+    threads: "./sync/yield_threads.velt",
     win32: "./sync/yield_win32.velt",
-    wasi: "./sync/yield_none.velt",
-    js: "./sync/yield_none.velt",
+    wasm: "./sync/yield_none.velt",
     default: "./sync/yield_posix.velt",
   },
   /**
@@ -283,10 +292,18 @@ export const imports: Imports = {
     default: "./lang/hooks/clock_buffer_block.velt",
   },
   /**
+   * How a worker of the executor parks: worker 0 of a WebAssembly program of several threads waits
+   * in its host's event loop (std/lang/hooks/park_js.velt), any other thread in its reactor.
+   */
+  "#sched-park": { threads: "./lang/hooks/park_js.velt", default: "./lang/hooks/sched_park.velt" },
+  /** What a JS host's turn does of the executor's work, with one thread and with several. */
+  "#js-turns": { threads: "./lang/hooks/turns_many.velt", default: "./lang/hooks/turns_one.velt" },
+  /**
    * The threads of the executor in Velt's workers (std/lang/hooks/sched.velt): `pthread_create`
    * on macOS and Linux, `CreateThread` on Windows; elsewhere none (one worker).
    */
   "#sched-thread": {
+    threads: "./lang/hooks/thread_threads.velt",
     win32: "./lang/hooks/thread_win32.velt",
     native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
@@ -307,6 +324,7 @@ export const imports: Imports = {
    * WebAssembly's one thread, which build no string.
    */
   "#panic-line": {
+    threads: "./lang/hooks/panic_line.velt",
     native: "./lang/hooks/panic_line.velt",
     default: "./lang/hooks/panic_line_one.velt",
   },
@@ -326,12 +344,7 @@ export const imports: Imports = {
    * `@export`), on the targets with `#thread-end`'s call; elsewhere, WebAssembly included, no
    * call and no export (rw_end_none.velt).
    */
-  "#rw-end": {
-    darwin: "./lang/hooks/rw_end.velt",
-    linux: "./lang/hooks/rw_end.velt",
-    win32: "./lang/hooks/rw_end.velt",
-    default: "./lang/hooks/rw_end_none.velt",
-  },
+  "#rw-end": { native: "./lang/hooks/rw_end.velt", default: "./lang/hooks/rw_end_none.velt" },
   /**
    * What starting a child differs in between macOS and Linux (std/process/child/spawn_posix.velt,
    * which only those load): `posix_spawn_file_actions_addopen`'s `mode_t`, `poll`'s `nfds_t`,
@@ -371,7 +384,11 @@ export const imports: Imports = {
     wasm: "./lang/bytes/limit_wasm.velt",
     default: "./lang/bytes/limit_native.velt",
   },
-  "#sync-output": { wasm: "./sync/output_wasm.velt", default: "./sync/output.velt" },
+  "#sync-output": {
+    threads: "./sync/output.velt",
+    wasm: "./sync/output_wasm.velt",
+    default: "./sync/output.velt",
+  },
   /**
    * velt/net's TCP functions: natively (the `std-scheduler` condition), non-blocking sockets on
    * the executor's reactor (std/net/tcp_sched.velt; an OS without a reactor gets `ENOTSUP`); on
@@ -433,9 +450,8 @@ export const imports: Imports = {
    */
   "#stdin-sys": {
     win32: "./process/stdin_win32.velt",
-    native: "./process/stdin_posix.velt",
-    wasi: "./process/stdin_posix.velt",
-    default: "./process/stdin_none.velt",
+    js: "./process/stdin_none.velt",
+    default: "./process/stdin_posix.velt",
   },
   /**
    * velt/process/child's child processes: with the executor in Velt (native builds) its own
@@ -589,9 +605,9 @@ export const imports: Imports = {
    * WebAssembly's one thread. Modules that import nothing: every program loads the variant.
    */
   "#uncaught-wait": {
-    darwin: "./lang/hooks/uncaught_posix.velt",
-    linux: "./lang/hooks/uncaught_posix.velt",
+    threads: "./lang/hooks/uncaught_threads.velt",
     win32: "./lang/hooks/uncaught_win32.velt",
+    native: "./lang/hooks/uncaught_posix.velt",
     default: "./lang/hooks/uncaught_none.velt",
   },
   /**
@@ -636,11 +652,7 @@ export const imports: Imports = {
    * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): on x86-64 and arm64,
    * through std/lang/hooks/cpu_found.velt's hooks; nothing on WebAssembly.
    */
-  "#cpu-start": {
-    x64: "./lang/cpu/start.velt",
-    arm64: "./lang/cpu/start.velt",
-    wasm: "./lang/cpu/start_none.velt",
-  },
+  "#cpu-start": { native: "./lang/cpu/start.velt", wasm: "./lang/cpu/start_none.velt" },
   /**
    * The features of this CPU (std/lang/hooks/cpu_found.velt, for the start-up check): CPUID on
    * x86-64, the operating system's answer on arm64 (`#cpu-arm`), none on WebAssembly.
@@ -728,9 +740,8 @@ export const imports: Imports = {
    */
   "#tty": {
     win32: "./process/tty_win32.velt",
-    native: "./process/tty_posix.velt",
-    wasi: "./process/tty_posix.velt",
-    default: "./process/tty_wasm.velt",
+    js: "./process/tty_wasm.velt",
+    default: "./process/tty_posix.velt",
   },
   /**
    * The local time zone's offset (`Date`'s local getters, `velt/time`'s `localParts()`): the C

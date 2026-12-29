@@ -9,6 +9,7 @@
 
 use velt_sema::hir::{self, DefId, TyId};
 
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::frozen_mark::UncaughtVia;
 use super::{FnLower, Glue, ScopeKind, Work};
@@ -19,6 +20,27 @@ fn cbool(b: bool) -> Operand {
 }
 
 impl FnLower<'_, '_> {
+    /// Which errors of what `f` does with an `any` or a proxy its body routes: hands to a `catch`
+    /// or on to its caller, where others end the program.
+    pub(super) fn set_routes(&mut self, f: &hir::FnDef) {
+        let in_module = |ms: &[&str]| {
+            ms.iter().any(|m| {
+                f.name
+                    .strip_prefix(m)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            })
+        };
+        // With one error type for all, std's functions hand on what an `any` they ask throws too
+        // (can_throw/ finds which do).
+        let all = self.cx.hir.types().one_error.is_some();
+        self.proxy_routes = self.user_body
+            || in_module(&velt_common::std_modules::PROXY_MODULES)
+            || all && self.cx.trap_errors();
+        self.any_call_routes =
+            self.user_body || all || velt_common::std_modules::calls_any_for_caller(&f.name);
+        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+    }
+
     /// Field `name` of the proxy `u` through its `get` trap, whose error this body routes: the
     /// field's value (owned), an `fty`, into `dest`. `false`: this body doesn't route the trap's
     /// errors (nothing done).
@@ -26,7 +48,8 @@ impl FnLower<'_, '_> {
     /// The call of the trap and the check of its answer are out of line, one function per field
     /// type (`Glue::ProxyGetTry`): written out they are some 200 lines of VIR, at every read of a
     /// field in a program with a trap that throws. A `catch` that takes the `TypeError` of an
-    /// answer that is no `fty` too has the read written out: only the site can throw to it.
+    /// answer that is no `fty` too has the read written out: only the site can throw to it. With
+    /// one error type for all that error comes back from the function as the trap's does.
     pub(super) fn proxy_get_routed(
         &mut self,
         u: &Operand,
@@ -44,7 +67,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let ka = self.proxy_key_addr(name);
-        if !self.routes_type_error() {
+        if self.cx.hir.types().one_error.is_some() || !self.routes_type_error() {
             let out = self.addr(dest.clone());
             if self.proxy_get_try(e, [u.clone(), ka.clone(), out], fty) {
                 return true;
@@ -88,6 +111,28 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// Does a read of a proxy's field here go through `Glue::ProxyGetTry`, which throws all it refuses
+    /// (`proxy_get_routed`, with one error type for all)?
+    pub(super) fn proxy_get_tried(&mut self) -> bool {
+        let route = self.proxy_route(velt_common::std_key!(proxy_get));
+        self.cx.hir.types().one_error.is_some()
+            && route.is_some_and(|(_, r)| r.throws.is_some() && self.trap_error_goes(r.throws))
+    }
+
+    /// In `Glue::ProxyGetTry`: a read of the member whose key's string is at `key` of the `Proxy` at
+    /// `u`, a view of a nothing, is Node's `TypeError` (any_view.rs `view_member_error`).
+    fn view_read_error(&mut self, u: vir::Local, key: vir::Local) {
+        // (Before a pass found that proxies are read there is no such view.)
+        if !self.cx.has_proxies() || self.cx.view_fn().is_none() {
+            return;
+        }
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#target");
+        let target = self.proxy_hot_place(&Operand::Copy(Place::local(u)), pty, i);
+        let desc = Operand::Copy(super::operand::proj(&target, vir::Proj::Field(1)));
+        self.any_nullish_check(&desc, NullKey::Str(&Operand::Copy(Place::local(key))));
+    }
+
     /// `f`, which sends a trap's error on: one nothing takes is reported by a call
     /// (`Glue::Uncaught`), as every read through a proxy may end there.
     pub(super) fn trap_error_reported<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -104,7 +149,7 @@ impl FnLower<'_, '_> {
     /// `Glue::ProxyGetTry` of the field type `fty`: `(proxy, key: *string, out: *F, err: *E)`,
     /// the `get` trap's answer for `key` checked as an `F` into `*out`, or `false` with the error
     /// the trap threw at `*err`. An answer that is no `F` stops the program, as in
-    /// `Glue::ProxyGet`.
+    /// `Glue::ProxyGet`; with one error type for all its `TypeError` is given back too.
     pub(super) fn proxy_get_try_glue(&mut self, [data, key, out, err]: [vir::Local; 4], fty: TyId) {
         let name = velt_common::std_key!(proxy_get);
         let ready = self.proxy_method_ready(name);
@@ -119,12 +164,21 @@ impl FnLower<'_, '_> {
             slot: caught,
             ty: e,
         });
+        // (Then what the read refuses is thrown here as in the code of the read.)
+        let one = self.cx.hir.types().one_error.is_some();
+        self.cast_routes |= one;
+        self.cast_fail.written |= one;
+        if one {
+            self.view_read_error(data, key);
+        }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let res = Place::local(self.temp(avt));
         let ra = self.addr(res.clone());
         self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
-        self.scopes.pop();
+        if !one {
+            self.scopes.pop();
+        }
         self.push_scope(ScopeKind::Block);
         let v = match fty == any {
             true => Operand::Copy(res),
@@ -136,6 +190,9 @@ impl FnLower<'_, '_> {
         let to = self.deref_param(out, fty);
         self.store(to, v);
         self.scopes.pop();
+        if one {
+            self.scopes.pop();
+        }
         self.terminate(Terminator::Return(cbool(true)));
         self.switch_to(handler);
         let to = self.deref_param(err, e);
@@ -286,7 +343,7 @@ impl FnLower<'_, '_> {
     /// Never in a program where velt_sema counted no such read (`Program::proxy_field_errors`:
     /// its proxies all have an empty handler, or it makes none).
     pub(super) fn trap_error_goes(&mut self, err: Option<TyId>) -> bool {
-        let Some(err) = err.filter(|_| self.cx.hir.proxy_field_errors()) else {
+        let Some(err) = err.filter(|_| self.cx.trap_errors()) else {
             return false;
         };
         let handler = (self.scopes.iter().enumerate().rev())
@@ -313,9 +370,14 @@ impl FnLower<'_, '_> {
     /// place of its own: there it is the one that asked for the function first (`asked_from`).
     fn counted_leaves(&mut self, err: TyId) -> Option<TyId> {
         let site = self.cx.user_site;
-        match site != self.asked_from && self.cx.counted_throwing(site) {
+        let own = self.user_body && site != self.asked_from;
+        let counted = own && self.cx.counted_throwing(site);
+        match counted {
             true => self.own_error(Some(err)),
-            false => self.throws,
+            false => {
+                self.say_lost("what a proxy's trap throws");
+                self.leaves_to()
+            }
         }
     }
 }

@@ -53,21 +53,68 @@ fn address(hir: Whole<'_>) -> usize {
 #[derive(Default)]
 struct Found {
     by_expr: FxHashMap<usize, Held>,
-    /// The same by place, as a function's questions name them (keep/again.rs).
-    at: FxHashMap<Span, Held>,
+    /// The same by place in the function at an address, as its questions name them (keep/again.rs): two
+    /// functions may have one place, as a static method's copies for the subclasses of its class.
+    at: FxHashMap<(usize, Span), Held>,
+    /// The closures that a constant of a function holds, and those of them that go anywhere but to a
+    /// call as its callee.
+    named: FxHashSet<DefId>,
+    values: FxHashSet<DefId>,
+    /// What the variables called or given hold, of the function at an address.
+    vars: FxHashMap<(usize, LocalId), Held>,
     /// The functions of each file not walked yet.
     left: FxHashMap<FileId, Vec<DefId>>,
 }
 
 impl KnownCalls {
-    pub(super) fn get(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<Held> {
+    /// `of`: the function that `e` is in. An expression that lowering copied (a `finally` has a copy for
+    /// each way out of its `try`) isn't known by its address, but a variable is still that variable.
+    pub(super) fn get(
+        &self,
+        hir: Whole<'_>,
+        of: Option<&hir::FnDef>,
+        e: &hir::Expr,
+    ) -> Option<Held> {
         self.look(hir, e.span.file);
-        self.found.borrow().by_expr.get(&key(e)).copied()
+        let found = self.found.borrow();
+        let known = found.by_expr.get(&key(e)).copied();
+        known.or_else(|| match &e.kind {
+            K::Local(l, _) => found.vars.get(&(at_address(of?), *l)).copied(),
+            K::Global(d) => self.constants.get(d).copied().map(Held::Closure),
+            _ => None,
+        })
     }
 
-    pub(super) fn at(&self, hir: Whole<'_>, at: Span) -> Option<Held> {
+    /// The closures module constants hold, which every function that calls one by its name knows.
+    pub(super) fn of_constants(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.constants.values().copied()
+    }
+
+    /// The closure `e` is known to be, an expression of the program itself.
+    pub(super) fn closure(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<DefId> {
+        match self.get(hir, None, e)? {
+            Held::Closure(d) => Some(d),
+            Held::Param(_) => None,
+        }
+    }
+
+    /// Does the variable `l` of `f` hold one closure, for good? Asked to check what is known of a call.
+    pub(super) fn held_by(&self, f: &hir::FnDef, l: LocalId) -> bool {
+        let found = self.found.borrow();
+        matches!(found.vars.get(&(at_address(f), l)), Some(Held::Closure(_)))
+    }
+
+    /// Is the closure `d` one of a function's constant that is only ever called? Of one whose file was
+    /// asked about ([`KnownCalls::look`]).
+    pub(super) fn only_called(&self, d: DefId) -> bool {
+        let found = self.found.borrow();
+        found.named.contains(&d) && !found.values.contains(&d)
+    }
+
+    pub(super) fn at(&self, hir: Whole<'_>, of: &hir::FnDef, at: Span) -> Option<Held> {
         self.look(hir, at.file);
-        self.found.borrow().at.get(&at).copied()
+        let found = self.found.borrow();
+        found.at.get(&(at_address(of), at)).copied()
     }
 
     /// Walks the functions of `file`, if none asked for them yet. An expression may be of another
@@ -79,10 +126,28 @@ impl KnownCalls {
         let Some(fns) = found.left.remove(&file) else {
             return;
         };
+        self.walk(hir, fns, &mut found);
+    }
+
+    /// [`KnownCalls::look`] of every file, but for the functions that are `calm` (can_throw/calm.rs), which
+    /// make no closure and call no function value.
+    fn look_everywhere(&self, hir: Whole<'_>, calm: &[bool]) {
+        let mut found = self.found.borrow_mut();
+        let is_calm = |d: &DefId| calm.get(d.0 as usize) == Some(&true);
+        let mut fns = vec![];
+        found.left.retain(|_, left| {
+            fns.extend(left.iter().copied().filter(|d| !is_calm(d)));
+            left.retain(is_calm);
+            !left.is_empty()
+        });
+        self.walk(hir, fns, &mut found);
+    }
+
+    fn walk(&self, hir: Whole<'_>, fns: Vec<DefId>, found: &mut Found) {
         let mut w = Walk {
             hir,
             constants: &self.constants,
-            out: &mut found,
+            out: found,
         };
         super::record::table(|o| {
             for d in fns {
@@ -128,6 +193,11 @@ impl KnownCalls {
     }
 }
 
+/// Where a function of the program is, which holds still as its expressions do.
+fn at_address(f: &hir::FnDef) -> usize {
+    std::ptr::from_ref(f) as usize
+}
+
 fn key(e: &hir::Expr) -> usize {
     std::ptr::from_ref(e) as usize
 }
@@ -160,6 +230,34 @@ fn literal(e: &hir::Expr) -> Option<DefId> {
     }
 }
 
+/// The member of a recursive group of closures that `e` is, made by another of them
+/// (`Intrinsic::ClosureSibling`).
+fn sibling(e: &hir::Expr) -> Option<DefId> {
+    match &e.kind {
+        K::Call {
+            callee: Callee::Intrinsic(Intrinsic::ClosureSibling(d)),
+            ..
+        } => Some(*d),
+        _ => None,
+    }
+}
+
+/// The closure that the constant `l`, declared without its value, is given by one of the statements
+/// `then` of its block: closures written before it use it (velt_sema `forward_consts.rs`), and none
+/// calls it earlier.
+fn late(l: LocalId, then: &[hir::Stmt], f: &hir::FnDef) -> Option<DefId> {
+    if f.body.locals[l.0 as usize].mutable {
+        return None;
+    }
+    then.iter().find_map(|s| match &s.kind {
+        S::Expr(hir::Expr {
+            kind: K::Assign { place, value },
+            ..
+        }) if matches!(place.kind, K::Local(x, _) if x == l) => literal(value),
+        _ => None,
+    })
+}
+
 impl Walk<'_, '_> {
     /// What `e` holds: a literal, or a name or module constant holding one.
     fn holds(&self, e: &hir::Expr, names: &Names) -> Option<Held> {
@@ -179,7 +277,13 @@ impl Walk<'_, '_> {
     }
 
     fn block(&mut self, b: &hir::Block, f: &hir::FnDef, names: &mut Names) {
-        for s in &b.stmts {
+        for (i, s) in b.stmts.iter().enumerate() {
+            if let S::Let { local, init: None } = &s.kind {
+                if let Some(d) = late(*local, &b.stmts[i + 1..], f) {
+                    self.out.named.insert(d);
+                    names.insert(*local, Held::Closure(d));
+                }
+            }
             self.stmt(s, f, names);
         }
         if let Some(e) = &b.value {
@@ -191,8 +295,19 @@ impl Walk<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 let Some(init) = init else { return };
-                self.expr(init, f, names);
                 let l = &f.body.locals[local.0 as usize];
+                if let (Some(d), false, false) = (literal(init), l.mutable, l.boxed) {
+                    // (It may call itself.)
+                    self.out.named.insert(d);
+                    names.insert(*local, Held::Closure(d));
+                    return self.closure(d, names);
+                }
+                // In a member of a recursive group: another member, or itself, by its name.
+                if let (Some(d), false, false) = (sibling(init), l.mutable, l.boxed) {
+                    names.insert(*local, Held::Closure(d));
+                    return;
+                }
+                self.expr(init, f, names);
                 if let (Some(c), false, false) = (self.holds(init, names), l.mutable, l.boxed) {
                     names.insert(*local, c);
                 }
@@ -230,27 +345,48 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The body of the closure `d`. What it captures it knows by the names its creator does, but for its
+    /// creator's arguments.
+    fn closure(&mut self, d: DefId, names: &Names) {
+        let hir::Def::Fn(c) = self.hir.def(d) else {
+            return;
+        };
+        let captured: Names = (c.captures.iter())
+            .filter_map(|cap| match names.get(&cap.outer)? {
+                h @ Held::Closure(_) => Some((cap.inner, *h)),
+                Held::Param(_) => None,
+            })
+            .collect();
+        if !captured.is_empty() {
+            let mut own = params(c);
+            own.extend(captured);
+            self.block(&c.body.block, c, &mut own);
+        }
+    }
+
     fn expr(&mut self, e: &hir::Expr, f: &hir::FnDef, names: &mut Names) {
         match &e.kind {
             K::Block(b) => return self.block(b, f, names),
-            // What it captures it knows by the names its creator does, but for its creator's
-            // arguments.
             K::Closure(d) => {
-                let hir::Def::Fn(c) = self.hir.def(*d) else {
-                    return;
-                };
-                let captured: Names = (c.captures.iter())
-                    .filter_map(|cap| match names.get(&cap.outer)? {
-                        h @ Held::Closure(_) => Some((cap.inner, *h)),
-                        Held::Param(_) => None,
-                    })
-                    .collect();
-                if !captured.is_empty() {
-                    let mut own = params(c);
-                    own.extend(captured);
-                    self.block(&c.body.block, c, &mut own);
+                self.out.values.insert(*d);
+                return self.closure(*d, names);
+            }
+            K::Call {
+                callee: Callee::Intrinsic(Intrinsic::ClosureSibling(d)),
+                ..
+            } => _ = self.out.values.insert(*d),
+            K::Local(l, _) => {
+                if let Some(Held::Closure(d)) = names.get(l) {
+                    self.out.values.insert(*d);
                 }
-                return;
+            }
+            // The value of a constant declared without it ([`late`]).
+            K::Assign { place, value } => {
+                if let (K::Local(l, _), Some(d)) = (&place.kind, literal(value)) {
+                    if names.get(l) == Some(&Held::Closure(d)) {
+                        return self.closure(d, names);
+                    }
+                }
             }
             K::Call { callee, args } => {
                 let callee = match callee {
@@ -259,13 +395,40 @@ impl Walk<'_, '_> {
                 };
                 for x in callee.into_iter().chain(args) {
                     if let Some(h) = self.holds(x, names) {
-                        self.out.at.entry(x.span).or_insert(h);
+                        if let K::Local(l, _) = &x.kind {
+                            self.out.vars.insert((at_address(f), *l), h);
+                        }
+                        self.out.at.entry((at_address(f), x.span)).or_insert(h);
                         self.out.by_expr.insert(key(x), h);
                     }
+                }
+                let direct = callee
+                    .filter(|c| matches!(c.kind, K::Local(..)) && self.holds(c, names).is_some());
+                if direct.is_some() {
+                    return args.iter().for_each(|x| self.expr(x, f, names));
                 }
             }
             _ => {}
         }
         children(e, &mut |x| self.expr(x, f, names));
+    }
+}
+
+impl super::Cx<'_> {
+    /// Does the variable `l` of `d` hold one closure for good ([`KnownCalls::held_by`])?
+    pub(super) fn held_for_good(&mut self, d: DefId, l: hir::LocalId) -> bool {
+        let f = self.hir.def(d);
+        matches!(f, hir::Def::Fn(f) if self.known_calls().held_by(f, l))
+    }
+
+    /// The calls of every function that isn't `calm`.
+    pub(super) fn all_known_calls(&mut self, calm: &[bool]) -> std::rc::Rc<KnownCalls> {
+        let hir = self.hir;
+        self.known_calls();
+        let Some(known) = self.known_calls.clone() else {
+            super::ice("no known calls")
+        };
+        known.look_everywhere(hir, calm);
+        known
     }
 }

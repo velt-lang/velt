@@ -65,7 +65,7 @@ function main() {
   }
   try {
     new Box<string>("boxed").fail();
-  } catch (e) {
+  } catch (e: any) {
     console.log("box:", e.toUpperCase());
   }
 }

@@ -3,6 +3,7 @@
 
     bench/build/small.py count <name>=<toolchain dir>...   instructions (cachegrind), the lower of two
     bench/build/small.py time <name>=<toolchain dir>...    ms, 21 rounds in random order
+    bench/build/small.py io <name>=<toolchain dir>...      Linux strace, one edit after two builds
 
 A toolchain is what `scripts/package.sh` makes, or an installed one. Each gets a home of its own under
 $WORK (default /tmp/velt-small) and `velt cache warm`; each program is built twice before what counts.
@@ -21,6 +22,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,13 +82,38 @@ def count(sides, side, command, name, n):
     return sum(int(s[1]) for s in sums) / 1e6, way
 
 
+def trace(sides, side, command, name):
+    """Count lookups of std files (including misses), snapshot reads and bytes read from hooks."""
+    for n in range(2):
+        run(sides, side, command, name, n)
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        wrap = ["strace", "-ff", "-y", "-e", "trace=statx,pread64,read", "-o", tmp + "/log"]
+        _, way = run(sides, side, command, name, 2, wrap)
+        stats = reads = size = hooks = 0
+        for path in glob.glob(tmp + "/log.*"):
+            with open(path, errors="replace") as log:
+                for line in log:
+                    if line.startswith("statx(") and "/std/" in line:
+                        stats += 1
+                    if line.startswith(("pread64(", "read(")):
+                        file = line.partition(">")[0]
+                        length = re.search(r" = (\d+)$", line)
+                        if length and "/std-snapshot/" in file:
+                            reads += 1
+                            size += int(length[1])
+                        if length and "/lib/hooks/" in file:
+                            hooks += int(length[1])
+        print(f"{command} {name} {side} {way}: std statx {stats}, snapshot {reads} reads"
+              f" ({size} bytes), shipped hooks {hooks} bytes read", flush=True)
+
+
 def spread(diffs):
     medians = sorted(statistics.median(random.choices(diffs, k=len(diffs))) for _ in range(2000))
     return f"{statistics.median(diffs):+.1f} [{medians[50]:+.1f} .. {medians[1949]:+.1f}]"
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("count", "time"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("count", "time", "io"):
         sys.exit(__doc__)
     what = sys.argv[1]
     sides = {n: os.path.abspath(d) for n, d in (a.split("=", 1) for a in sys.argv[2:])}
@@ -103,6 +130,10 @@ def main():
     names = os.environ["ONLY"].split(",") if "ONLY" in os.environ else list(PROGRAMS)
     for command in os.environ.get("COMMANDS", "build,check").split(","):
         for name in names:
+            if what == "io":
+                for side in sides:
+                    trace(sides, side, command, name)
+                continue
             rows, ways = {side: [] for side in sides}, {}
             for n in range(-2, 2 if what == "count" else 21):
                 order = list(sides)

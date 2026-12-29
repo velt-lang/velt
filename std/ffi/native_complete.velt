@@ -19,6 +19,7 @@ import {
   slotPut,
   slotSize,
   slotTake,
+  promiseAt,
 } from "velt/lang/intrinsics";
 import { heapFree } from "velt/lang/hooks/heap";
 import { strictText } from "velt/lang/bytes/utf8_text";
@@ -28,7 +29,7 @@ import { list } from "./velt_h";
 import * as m from "velt/lang/hooks/sched_mem";
 
 /** What a call of an async C function with a `Completion<R>` returns. */
-export type CompletionPromise<R> = Promise<R, IoError>;
+export type CompletionPromise<R> = Promise<R>;
 
 /** A call waiting for its completion, which it leaves when it is dropped. */
 class Waiting {
@@ -83,7 +84,8 @@ export unsafe async function nativeComplete<R>(
   c.keep(b, () => {
     const held = call;
   });
-  await parkAfterWake<bool>(h);
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<bool>(h)) };
   if (c.state(b) == c.FAILED) {
     const [code, message] = c.failure(b);
     throw new IoError(code, message);

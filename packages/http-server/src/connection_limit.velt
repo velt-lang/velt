@@ -5,13 +5,13 @@ import { TcpStream } from "velt/net";
 /** How often the server looks which connections it gave away have ended, at the most (ms). */
 const LOOK_MS = 100;
 /** How many places it looks at for each connection it would refuse meanwhile. */
-const LOOK_AT: i64 = 8;
+export const LOOK_AT: i64 = 8;
 
 /** What there is to say of a connection (`ConnectionLimit.tell`). */
-export const ENTERS: u8 = 0;
-export const LEAVES: u8 = 1;
-export const STAYS: u8 = 2;
-export const TAKEN: u8 = 3;
+export const ENTERS: i32 = 0;
+export const LEAVES: i32 = 1;
+export const STAYS: i32 = 2;
+export const TAKEN: i32 = 3;
 
 /**
  * The connections of a server with `maxConnections`, whichever worker serves them: those a task of
@@ -19,12 +19,15 @@ export const TAKEN: u8 = 3;
  * WebSocket), open until they are closed. In a hash table by the stream's id, at most half full,
  * each behind its place where others have that; not a `Map`, which every server would compile, also
  * one without `maxConnections`.
+ *
+ * Internal to the server. `TlsLimit` uses `states`, `full` and `placeOf` and overrides
+ * `makeRoom` and `remove`.
  */
 export class ConnectionLimit {
   /** As Node takes it: 0 and less let none in, a fraction as many as the next whole number. */
   private max: number;
-  /** For each place: `STAYS` or `TAKEN` for the connection there, 0 for none (`conns` has any). */
-  private states: u8[] = [];
+  /** 0 for none, STAYS while serving, TAKEN for a handler, higher values for a delayed end (TlsLimit). */
+  states: i32[] = [];
   private conns: TcpStream[] = [];
   private size: i64 = 0;
   /** How many of them handlers took over. */
@@ -41,12 +44,11 @@ export class ConnectionLimit {
   /**
    * `conn` asks to be served (`ENTERS`): whether the server may, and it counts then. Its task has
    * ended or its end goes out now (`LEAVES`): a client that sees it may ask again at once, on another
-   * connection, and finds the place free. That end is held up by a client that takes nothing
-   * (`STAYS`), or a handler took it over (`TAKEN`): it counts, once, whatever it counted as. Not one
-   * whose handler has closed it already: its place may be another's by now (`makeRoom`), and its task
-   * can say so late, after many others came and went.
+   * connection, and finds the place free. Still served (`STAYS`) or taken over by a handler
+   * (`TAKEN`): it counts once. A handler can report a closed stream long after its place went to
+   * another connection (`makeRoom`).
    */
-  tell(conn: TcpStream, what: u8): bool {
+  tell(conn: TcpStream, what: i32): bool {
     if (what == ENTERS && this.full() && !this.makeRoom()) {
       return false;
     }
@@ -64,12 +66,22 @@ export class ConnectionLimit {
     return conn.peerAddr() == "" && !conn.isLingering();
   }
 
-  private full(): bool {
+  /** A plain connection has nothing more to send. */
+  end(conn: TcpStream) {
+    this.tell(conn, LEAVES);
+    try {
+      conn.shutdown();
+    } catch (e) {
+      // Already gone.
+    }
+  }
+
+  full(): bool {
     return (this.size as number) >= this.max;
   }
 
   /** Whether there is room for one more, once those that needn't be there are gone. */
-  private makeRoom(): bool {
+  makeRoom(): bool {
     if (this.size == 0) {
       return false;
     }
@@ -100,7 +112,7 @@ export class ConnectionLimit {
     return !this.full();
   }
 
-  private add(conn: TcpStream, state: u8) {
+  private add(conn: TcpStream, state: i32) {
     if (this.size * 2 >= (this.states.length as i64)) {
       const states = this.states;
       const conns = this.conns;
@@ -122,7 +134,7 @@ export class ConnectionLimit {
     this.given += state == TAKEN ? 1 : 0;
   }
 
-  private put(conn: TcpStream, state: u8) {
+  private put(conn: TcpStream, state: i32) {
     const at = this.placeOf(conn.id());
     this.states[at] = state;
     this.conns[at] = conn;
@@ -133,7 +145,7 @@ export class ConnectionLimit {
   }
 
   /** The place of the connection `id`, or the empty one where it would be. */
-  private placeOf(id: u64): i64 {
+  placeOf(id: u64): i64 {
     let at = this.home(id);
     while (this.states[at] != 0 && this.conns[at].id() != id) {
       at = (at + 1) & this.mask();
@@ -147,7 +159,7 @@ export class ConnectionLimit {
   }
 
   /** Empties place `at`, if one is there, and moves up those that lay behind it for it. */
-  private remove(at: i64) {
+  remove(at: i64) {
     if (this.states[at] == 0) {
       return;
     }
@@ -169,7 +181,7 @@ export class ConnectionLimit {
 }
 
 /** `ConnectionLimit.tell` of a limit that all workers share. */
-export function tell(limit: shared<Mutex<ConnectionLimit>>, conn: TcpStream, what: u8): bool {
+export function tell(limit: shared<Mutex<ConnectionLimit>>, conn: TcpStream, what: i32): bool {
   return limit.with((l) => l.tell(conn, what));
 }
 

@@ -54,6 +54,17 @@ pub fn locked_access_work() -> u64 {
     WORK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The constants of std's unit that are stored, as its own check listed them (`Summaries::slots`, which
+/// leaves out the classes' values); `None` in a check without one.
+fn stored_of_unit(cx: &Ctx) -> Option<rustc_hash::FxHashSet<DefId>> {
+    if cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    let mut all = class_value_set(cx);
+    all.extend(cx.unit_sums.slots.iter().copied());
+    Some(all)
+}
+
 /// The module-level `let`s in initialization order (empty when there are none); reports reads
 /// of a `let` before its initializer runs.
 pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
@@ -61,12 +72,18 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     // In a check by units, std is held whole: a std module the program does not link has no
     // state when it runs (`crate::linked`).
     let linked = crate::linked::linked(cx);
-    // Of std's unit, the constants of the linked modules (`lazy_std::defs_of_modules`): reading
+    // Of std's unit, the stored constants of the linked modules (`lazy_std::defs_of_modules`): reading
     // the others would decode them.
     let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
     let globals =
         crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let stored = stored_of_unit(cx);
+    let may_be = |i: usize| {
+        let d = DefId(i as u32);
+        d.0 >= cx.unit_base || stored.as_ref().is_none_or(|s| s.contains(&d))
+    };
     let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .filter(|&i| may_be(i))
         .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
@@ -512,6 +529,11 @@ fn check_locked_access_of(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     let state = has_state(cx);
     if !state && !props && !for_later {
+        return;
+    }
+    // Most programs hold no lock: there is nothing to follow then. (A unit's own calls are in its facts.)
+    let over_unit = cx.units_stage == crate::units::Stage::App;
+    if !cx.locks_held && !over_unit && !for_later && !c_calls(cx) {
         return;
     }
     locked_props::reset();

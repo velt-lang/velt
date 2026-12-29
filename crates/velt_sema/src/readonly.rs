@@ -9,8 +9,6 @@
 //! ([`Ctx::readonly_twins`]), so lowering sees one type per layout: the conversion is a no-op
 //! and both views share one object.
 
-use std::collections::HashMap;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -24,7 +22,7 @@ use crate::visit;
 pub(crate) fn erase(
     cx: &mut Ctx,
     generated: &mut crate::generated::bind::Bound,
-) -> HashMap<TyId, String> {
+) -> FxHashMap<TyId, String> {
     let mut named: Vec<(TyId, String)> = (cx.alias_names.iter())
         .map(|(t, n)| (*t, crate::namespaces::written(n).into_owned()))
         .collect();
@@ -343,8 +341,8 @@ impl Ctx<'_> {
 }
 
 /// Each type's name, when only one name calls it.
-fn unique_names(named: Vec<(TyId, String)>) -> HashMap<TyId, String> {
-    let mut out: HashMap<TyId, Option<String>> = HashMap::new();
+fn unique_names(named: Vec<(TyId, String)>) -> FxHashMap<TyId, String> {
+    let mut out: FxHashMap<TyId, Option<String>> = FxHashMap::default();
     for (t, n) in named {
         let short = n.rsplit([':', '.', '/']).next().unwrap_or(&n).to_string();
         out.entry(t)

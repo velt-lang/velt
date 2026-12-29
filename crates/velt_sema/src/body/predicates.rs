@@ -60,6 +60,7 @@ impl FnCx<'_, '_> {
         let Some(arg) = args.get(index) else {
             return (vec![], vec![]);
         };
+        self.believe(arg);
         // A guard that a constant holds narrows where the program needs it (`asked_guards`), but
         // for the literals of a `string`, which change nothing until one is expected.
         if held.is_some() && !self.guards_string(arg, target) {
@@ -349,6 +350,7 @@ impl FnCx<'_, '_> {
         if !is_plain_name(arg) {
             return None;
         }
+        self.believe(arg);
         if let Some(l) = self.named_local(arg) {
             self.f.untested.retain(|u| *u != l);
         }
@@ -420,6 +422,13 @@ impl FnCx<'_, '_> {
             });
         }
         p.when_true.iter().for_each(|f| self.narrow(f));
+    }
+
+    /// A predicate of the program says what the variable `arg` holds.
+    fn believe(&mut self, arg: &ast::Expr) {
+        if let Some(l) = self.named_local(super::expr::object_builtins::strip_parens(arg)) {
+            self.mark_local(l, super::readonly_arrays::BELIEVED);
+        }
     }
 
     /// The type and the parameter's index of the predicate of the constant or function `callee`

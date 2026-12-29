@@ -20,7 +20,7 @@ use super::any::TAG_STRING;
 use super::any_member::ST_OK;
 use super::glue::Glue;
 use super::operand::proj;
-use super::{cfunc, cint, Cx, FnLower, ThunkKind, Work};
+use super::{cint, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 pub(super) const SLOT_ACCESSOR: i128 = 21;
@@ -257,7 +257,7 @@ impl FnLower<'_, '_> {
         };
         // A proxy may be its `this`.
         self.cx.facts.proxy_targets.insert(this);
-        let throws = match self.cx.fn_throws(def, targs) {
+        let throws = match self.cx.type_throws(def, targs) {
             Some(e) => e,
             None => self.cx.intern(TyKind::Never),
         };
@@ -270,11 +270,9 @@ impl FnLower<'_, '_> {
             throws,
             rest: false,
         });
-        let thunk = Work::Thunk(ThunkKind::Env(None), def, targs.to_vec());
-        let code = cfunc(self.cx.func(thunk));
-        let ca = self.cx.closure_agg();
-        let v = Rvalue::Aggregate(ca, vec![code, cint(0, Ty::Ptr)]);
-        let v = self.rvalue_temp(Ty::Agg(ca), v);
+        // In the form of every value of its type, whether this one throws or not.
+        let fty = self.sub(fty);
+        let v = self.fn_ref(def, targs, fty);
         self.any_box_into(v, fty, out);
         true
     }

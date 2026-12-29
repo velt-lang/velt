@@ -51,13 +51,16 @@ pub type Stat = Option<(u64, u128)>;
 /// [`source_files`], each with its size and time as the listing has them: Windows gives both with the
 /// name, and is asked nothing for each file. (A file changed through another hard link keeps its old size
 /// and time there, until it is opened by this name.)
-pub fn source_files_with_stats(dir: &Path) -> Result<Vec<(PathBuf, Stat)>, String> {
+pub fn source_files_with_stats(
+    dir: &Path,
+    known: fn(&Path) -> Stat,
+) -> Result<Vec<(PathBuf, Stat)>, String> {
     let mut out = vec![];
     collect(dir, &vpm::sources::walk_keeps, &mut |path, entry| {
-        let stat = match entry.metadata() {
+        let stat = known(&path).or_else(|| match entry.metadata() {
             Ok(m) if !m.is_symlink() => vpm::probe::stat_of(&m),
             _ => vpm::probe::stat(&path),
-        };
+        });
         out.push((path, stat));
     })?;
     Ok(out)

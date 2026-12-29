@@ -1,0 +1,48 @@
+// A `catch` in a callback under a lock: the error it catches runs no generator of the program, so
+// one that changes a module's variable doesn't matter to it, also where the program calls
+// `Promise.any`, whose errors hold values of any type.
+let steps = 0;
+
+function* counted(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    steps += 1;
+  }
+}
+
+class Box {
+  n: number = 1;
+}
+
+function halve(b: Box) {
+  if (b.n % 2 !== 0) {
+    throw new RangeError("odd");
+  }
+  b.n = b.n / 2;
+}
+
+function tryHalve(b: Box) {
+  try {
+    halve(b);
+  } catch (e) {
+    b.n = -1;
+  }
+}
+
+async function main() {
+  for (const x of counted()) {
+    console.log(x);
+    break;
+  }
+  const first = await Promise.any([Promise.reject<number>(new Error("no")), Promise.resolve(3)]);
+  console.log(first, steps);
+  const box = shared(new Mutex(new Box()));
+  box.with((b) => {
+    tryHalve(b);
+  });
+  console.log(box.with((b) => b.n));
+}
+
+main();

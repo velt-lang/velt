@@ -1,0 +1,16 @@
+// A class whose setter and getter may refuse: callbacks that take one of its objects throw nothing by that.
+class Meter {
+  n: number = 1;
+  get level(): number { if (this.n < 0) { throw new RangeError("level"); } return this.n; }
+  set level(v: number) { if (v < 0) { throw new RangeError("negative"); } this.n = v; }
+}
+function reads(f: (m: Meter) => number, m: Meter, d: number): number { return d > 0 ? reads(f, m, d - 1) : f(m); }
+function writes(f: (m: Meter, v: number) => void, m: Meter, d: number): void { if (d > 0) { writes(f, m, d - 1); } else { f(m, d); } }
+const m = new Meter();
+const held: any = m;
+let s = 0;
+for (let i = 0; i < 3; i++) { writes((x, v) => { x.n = v + i; }, m, 2); s += reads((x) => x.n * 2, m, 2); }
+console.log(s, held.n);
+try { m.level = -1; } catch (e) { console.log((e as Error).message); }
+m.n = -1;
+try { console.log(held.level); } catch (e) { console.log((e as Error).message); }

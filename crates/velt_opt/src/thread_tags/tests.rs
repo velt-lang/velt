@@ -119,3 +119,99 @@ fn an_undecided_tag_stays_tested() {
         assert_eq!(jump(&p, 1), Some(BlockId(test as u32)));
     }
 }
+
+/// How the way without an error leaves the error's local ([`in_a_register`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Left {
+    /// `e = 0`.
+    None,
+    /// `e = 0`, then `e` from the parameter.
+    Written,
+}
+
+/// A callee's error that comes back in a register: `if (p) { e = q } else { e = 0 }; c = e != 0;
+/// branch c, err, ok`, or `c = 0 == e; branch c, ok, err`. `err` returns `e`, `ok` returns 2.
+fn in_a_register(name: &str, left: Left, eq: bool, address_taken: bool) -> Program {
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::internal("f", &[Ty::Bool, Ty::U64], Ty::U64);
+    let (p, q) = (fb.param(0), fb.param(1));
+    let e = fb.local(Ty::U64);
+    let (c, a) = (fb.local(Ty::Bool), fb.local(Ty::Ptr));
+    let blocks: Vec<BlockId> = (0..6).map(|_| fb.block()).collect();
+    let [entry, throws, returns, test, err, ok] = blocks[..] else {
+        unreachable!()
+    };
+    if address_taken {
+        fb.assign(entry, a, Rvalue::AddrOf(Place::local(e)));
+    }
+    fb.branch(entry, p, throws, returns);
+    fb.assign(throws, e, Rvalue::Use(copy_local(q)));
+    fb.goto(throws, test);
+    fb.assign(returns, e, Rvalue::Use(int(0, Ty::U64)));
+    if left == Left::Written {
+        fb.assign(returns, e, Rvalue::Use(copy_local(q)));
+    }
+    fb.goto(returns, test);
+    match eq {
+        true => {
+            fb.assign(test, c, bin(BinOp::Eq, int(0, Ty::U64), copy_local(e)));
+            fb.branch(test, c, ok, err);
+        }
+        false => {
+            fb.assign(test, c, bin(BinOp::Ne, copy_local(e), int(0, Ty::U64)));
+            fb.branch(test, c, err, ok);
+        }
+    }
+    fb.ret(err, copy_local(e));
+    fb.ret(ok, int(2, Ty::U64));
+    let mut f = fb.finish();
+    f.locals[e.0 as usize].name = Some(name.into());
+    pb.add(f);
+    pb.finish()
+}
+
+#[test]
+fn an_error_in_a_register_is_its_own_tag() {
+    for name in [TAKEN, RETURNED] {
+        for eq in [false, true] {
+            let mut p = in_a_register(name, Left::None, eq, false);
+            let aggs = p.aggs.clone();
+            assert!(run(&aggs, &mut p.funcs[0]), "{name} {eq}");
+            assert_valid(&p);
+            // The error's way keeps its test, and reads the error after it.
+            assert_eq!(jump(&p, 1), Some(BlockId(3)), "{name} {eq}");
+            assert_eq!(jump(&p, 2), Some(BlockId(5)), "{name} {eq}");
+            assert!(!run(&aggs, &mut p.funcs[0]), "it changes for ever");
+        }
+    }
+}
+
+#[test]
+fn a_register_that_may_hold_something_else_keeps_its_test() {
+    let kept = [
+        // Written again after the 0.
+        in_a_register(TAKEN, Left::Written, false, false),
+        // Something may write to it through its address.
+        in_a_register(TAKEN, Left::None, false, true),
+        // No error: a loop's counter, say.
+        in_a_register("i", Left::None, false, false),
+    ];
+    for (k, mut p) in kept.into_iter().enumerate() {
+        let aggs = p.aggs.clone();
+        assert!(!run(&aggs, &mut p.funcs[0]), "{k}");
+    }
+}
+
+/// A block that sets the error and tests it itself, and jumps to itself, stays as it is.
+#[test]
+fn a_test_that_jumps_to_itself_ends() {
+    let mut p = in_a_register(TAKEN, Left::None, false, false);
+    // The way without an error tests again and again.
+    let Terminator::Branch { els, .. } = &mut p.funcs[0].blocks[3].term else {
+        panic!("the test")
+    };
+    *els = BlockId(3);
+    let aggs = p.aggs.clone();
+    let rounds = (0..5).take_while(|_| run(&aggs, &mut p.funcs[0])).count();
+    assert!(rounds < 2, "{rounds}");
+}

@@ -11,7 +11,7 @@ async function task(round: i64, i: i64): Promise<i64> throws Failed {
   return (round * 1000 + i) % 7919;
 }
 
-function three(round: i64): Promise<i64, Failed>[] {
+function three(round: i64): Promise<i64>[] {
   return [task(round, 1), task(round, 2), task(round, 3)];
 }
 

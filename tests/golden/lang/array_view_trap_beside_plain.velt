@@ -1,0 +1,105 @@
+// A proxy of an array whose traps throw, held as a `T[]`: each operation on it gives the `catch` what
+// the trap threw, and the same functions given a plain array of that type, or of a type no proxy is
+// ever held as, go on as they do without one.
+let armed = false;
+
+function guarded(xs: any[], length: boolean = false): any {
+  return new Proxy(xs, {
+    get(o: any, k: any): any {
+      if (armed && k === "1") {
+        throw new RangeError("read of 1");
+      }
+      if (armed && length && k === "length") {
+        throw new RangeError("length asked");
+      }
+      return o[k];
+    },
+    set(o: any, k: any, v: any): boolean {
+      if (armed && k === "0") {
+        throw new TypeError("write of 0");
+      }
+      o[k] = v;
+      return true;
+    },
+  });
+}
+
+function said(name: string, f: () => unknown): void {
+  armed = true;
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "threw", `${e}`);
+  }
+  armed = false;
+}
+
+function text(xs: string[], i: number): string {
+  return xs[i];
+}
+
+function num(xs: number[], i: number): number {
+  return xs[i] + 1;
+}
+
+function sum(xs: number[]): number {
+  let all = 0;
+  for (const x of xs) {
+    all += x;
+  }
+  return all;
+}
+
+function at<T>(xs: T[], i: number): T {
+  return xs[i];
+}
+
+function put<T>(xs: T[], x: T): number {
+  xs[0] = x;
+  return xs.length;
+}
+
+function add<T>(xs: T[], x: T): number {
+  return xs.push(x);
+}
+
+function flags(xs: boolean[]): number {
+  let n = 0;
+  for (let i = 0; i < xs.length; i++) {
+    if (xs[i]) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+function main() {
+  const texts = guarded(["a", "b", "c"]) as string[];
+  const nums = guarded([1, 2, 3]) as number[];
+  const long = guarded([1, 2, 3, 4], true) as number[];
+  const plainTexts = ["d", "e", "f"];
+  const plainNums = [4, 5, 6];
+  for (const [name, t, n] of [
+    ["proxy", texts, nums],
+    ["plain", plainTexts, plainNums],
+  ] as [string, string[], number[]][]) {
+    said(`${name} text 0`, () => text(t, 0));
+    said(`${name} text 1`, () => text(t, 1));
+    said(`${name} number 0`, () => num(n, 0));
+    said(`${name} number 1`, () => num(n, 1));
+    said(`${name} sum`, () => sum(n));
+    said(`${name} generic text`, () => at(t, 1));
+    said(`${name} generic number`, () => at(n, 1));
+    said(`${name} write`, () => put(n, 9));
+    said(`${name} write of a text`, () => put(t, "z"));
+    said(`${name} push`, () => add(n, 7));
+    said(`${name} sort`, () => n.sort((a, b) => b - a).length);
+    said(`${name} map`, () => t.map((x) => x + "!").join(" "));
+  }
+  said("length", () => long.length);
+  said("long sum", () => sum(long));
+  said("flags", () => flags([true, false, true]));
+  said("flags by a generic", () => at([true, false], 1));
+}
+
+main();

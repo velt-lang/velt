@@ -1,0 +1,91 @@
+// A promise's `reject` that the program keeps and calls where no name says so gives the value to whom
+// catches it, whatever it is: through an object, an array, a Map, a class or a record held as an `any`,
+// or a function type of another shape. The forms alone in a program: rejecter_by_another_name_alone,
+// rejecter_typed_as_text, rejecter_called_by_std, rejecter_in_rest_parameter.
+type Reject = (e?: any) => void;
+type Take = { p: Promise<number>; no: Reject };
+
+function taken(): Take {
+  let no: Reject = () => {};
+  const p = new Promise<number>((ok, reject) => {
+    no = reject;
+  });
+  return { p, no };
+}
+
+async function show(what: string, p: Promise<number>): Promise<void> {
+  try {
+    await p;
+  } catch (e: unknown) {
+    console.log(what, typeof e, e instanceof Error, JSON.stringify(e));
+  }
+}
+
+class Held {
+  constructor(public stop: Reject) {}
+}
+
+function dynamic<T>(x: T): any {
+  return x;
+}
+
+async function each(value: any): Promise<void> {
+  const a = taken();
+  const o: any = { stop: a.no };
+  o.stop(value);
+  await show("object", a.p);
+
+  const b = taken();
+  const xs: any = [b.no];
+  xs[0](value);
+  await show("array", b.p);
+
+  const c = taken();
+  const m: any = new Map<string, Reject>([["n", c.no]]);
+  m.get("n")(value);
+  await show("map", c.p);
+
+  const d = taken();
+  const h: any = new Held(d.no);
+  h.stop(value);
+  await show("class", d.p);
+
+  const f = taken();
+  const wide: (e: any) => unknown = f.no;
+  const g: any = wide;
+  g(value);
+  await show("wide", f.p);
+
+  const i = taken();
+  dynamic(i.no)(value);
+  await show("generic", i.p);
+
+  const j = taken();
+  const r: Record<string, unknown> = { stop: j.no };
+  (r["stop"] as Reject)(value);
+  await show("record", j.p);
+
+  const k = taken();
+  const s: any = { stop: k.no };
+  s.stop(...[value]);
+  await show("spread", k.p);
+
+  const w: any = Promise.withResolvers<number>();
+  const settle = w["rej" + "ect"];
+  settle(value);
+  await show("resolvers", w.promise);
+
+  const p = new Promise<number>((...settlers) => {
+    const second: any = settlers[1];
+    second(value);
+  });
+  await show("rest", p);
+}
+
+async function main() {
+  await each("x");
+  await each(5);
+  await each({ k: 1 });
+}
+
+main();

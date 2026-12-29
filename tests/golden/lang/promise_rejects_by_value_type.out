@@ -1,0 +1,31 @@
+all plain 1,2,3
+race plain 4
+await given 6 1
+given rejects b7
+settled ok 8; no b9; ok 0
+all mixed b2
+wider 10
+either rejects b11
+either 12
+mapped 14
+mapped rejects c14
+finally
+then 15
+caught -1
+later 17
+later rejects true later
+slot 1
+slot rejects bad 1
+slot 2
+slot rejects bad 2
+value 2
+value rejects arrow 2
+step 0
+step 1
+steps reject steps end
+held 19 true
+held rejects b20
+nested 21
+made 22
+made rejects refused
+end

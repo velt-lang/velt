@@ -114,6 +114,13 @@ fn any_live(cx: &Ctx) -> bool {
     cx.lazy.live.kinds & super::DYNAMIC != 0
 }
 
+/// Is this a whole program whose live code is known, and has no `any`? Then none converts a value to one.
+/// (By units a walk over std's part is another's.)
+pub(crate) fn no_any_live(cx: &Ctx) -> bool {
+    let whole = !cx.units && cx.units_stage != crate::units::Stage::App;
+    whole && cx.lazy.live.finishing && !any_live(cx)
+}
+
 /// The methods (and constructors) of class or struct `d` that are live with it (module docs).
 pub(super) fn with_class(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     let ms = methods(cx).get(&d).cloned().unwrap_or_default();
@@ -194,6 +201,30 @@ pub(super) fn note_cause_again(cx: &mut Ctx) {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
 }
+
+/// Drops, of the types `types[from..]` that walking `d` found, the `unknown` of an error's `cause` when
+/// `d` is of the errors' module, which has no other dynamic type, and the program names none. By units
+/// `Error`'s table has the accessors whatever the program does, as a class of std's overrides them; a
+/// value there comes from code that converts it, which makes `unknown` live itself (as in
+/// `names_cause::field_types`). Once the program's types are erased, it is an `any` in these bodies.
+/// (Another `any` or `unknown` added to that module would be left out too: it needs a rule of its own.)
+pub(super) fn forget_cause(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
+    if types.len() <= from || cx.lazy.live.std_noted.contains(CAUSE_NAMED) {
+        return;
+    }
+    let of_errors = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => cx.modules[f.module].path == ERRORS,
+        _ => false,
+    };
+    if of_errors {
+        let found = types.split_off(from);
+        let kept = |t: &TyId| !crate::names_cause::holds_dynamic(cx, *t);
+        types.extend(found.into_iter().filter(kept));
+    }
+}
+
+/// The module of `Error`, its `ErrorOptions` and what holds its `cause`.
+const ERRORS: &str = "std/prelude/errors";
 
 /// Bring the methods of the implementations up to date ([`named_only`]).
 fn note_impl_methods(cx: &mut Ctx) {

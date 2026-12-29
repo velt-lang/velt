@@ -1,0 +1,35 @@
+// An `Error` itself may be any error of the program, and still takes its `cause` along: an async
+// closure that changes what it captured can't go to another task in it, on a channel or thrown.
+import { Channel, channel } from "velt/sync";
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function assigned(line: Channel<Error>): Promise<number> {
+  let a = 0;
+  const e = new Error("m");
+  e.cause = async () => {
+    await tick();
+    a++;
+  };
+  await line.send(e);
+  return a;
+}
+
+async function given(line: Channel<Error>): Promise<number> {
+  let b = 0;
+  const cause = async () => {
+    await tick();
+    b++;
+  };
+  await line.send(new Error("m", { cause }));
+  return b;
+}
+
+async function main() {
+  const line = channel<Error>(2);
+  console.log(await assigned(line), await given(line));
+}
+
+main();

@@ -285,9 +285,10 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+            let mut keys: Vec<(TyId, TyId)> = super::record::table(|o| {
                 self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
             });
+            keys.sort_unstable_by_key(|(k, _)| k.0);
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -389,6 +390,8 @@ impl<'h> Cx<'h> {
         // Provisional answer for recursive types (a type reached again through itself).
         self.lay.drop_memo.insert(t, false);
         let b = match self.kind(t) {
+            // (The options of an error, in a program that gives none a `cause`.)
+            TyKind::Adt(d, _) if self.never_made_def(d) => false,
             _ if self.boxed(t) => true,
             TyKind::Str
             | TyKind::Array(_)

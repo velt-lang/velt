@@ -1,0 +1,217 @@
+// velt/lang/hooks (internal): the checks of the heap of a WebAssembly program of several threads
+// (heap_spans.velt), in a program that a debug-built `velt` makes (`#marks`); heap_check.velt's part,
+// which native programs have, over that heap:
+//
+// - A block given back is filled with `FILL`, its second word `GIVEN`, until it is handed out
+//   again; so are the pages of a run given back, but for the two words of a free run's header.
+// - A block given back twice, an address no block starts at, and a block or pages that hold
+//   anything else when they are handed out next (somebody wrote to memory given back) end the
+//   program with a sentence and `abort`'s code.
+// - The blocks made and given back are counted, and the program's end says both numbers when it
+//   runs with `VELT_RC_STATS=1` (`blocks=<made>/<given back>`, as heap_check_report.velt).
+//
+// Nothing here allocates, and no check runs under the lock of the runs: the sentence is put together
+// in a page of its own.
+
+import { Ptr } from "velt/ffi/ptr";
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  noInline,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
+
+declare c("c") function memset$heap(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+declare function velt_wasm_memory_grow(pages: u32): i32;
+declare host("velt:out") function write(stream: u32, ptr: u32, len: u32): void;
+declare host("velt:out") function exit(code: i32): void;
+
+const FILL: u64 = 0xa5a5a5a5;
+const GIVEN: u64 = 0x6e657667;
+const LIVE: u64 = 0;
+
+const NO_START = "an address no block starts at was given back";
+
+const MADE = new Atomic<u64>(0);
+const BACK = new Atomic<u64>(0);
+/** Whether a thread writes its sentence already: another one that fails waits for the end. */
+const SAID = new Atomic<bool>(false);
+
+function ld(a: u64): u64 {
+  // SAFETY: a word of memory the heap holds.
+  return unsafe { addressLoad<u32>(a as usize) } as u64;
+}
+
+function st(a: u64, v: u64): void {
+  // SAFETY: as `ld`.
+  unsafe {
+    addressStore<u32>(a as usize, v as u32);
+  }
+}
+
+/** Fills the bytes from `from` to `to`. */
+export function fill(from: u64, to: u64): void {
+  if (to > from) {
+    // SAFETY: memory the heap holds.
+    unsafe {
+      memset$heap(Ptr.orNull<u8>(from as usize), 0xa5, (to - from) as usize);
+    }
+  }
+}
+
+/** The first word from `from` to `to` that isn't `FILL`; 0: none. */
+function changed(from: u64, to: u64): u64 {
+  for (let a = from; a < to; a += 4) {
+    if (ld(a) !== FILL) {
+      return a;
+    }
+  }
+  return 0;
+}
+
+/** The block `p` of `size` bytes, never handed out, among filled bytes, is free from now. */
+export function fresh(p: u64): void {
+  st(p + 4, GIVEN);
+}
+
+/** The free block `p` of `size` bytes is as it was left. */
+@noInline
+export function untouched(p: u64, size: u64): void {
+  if (ld(p + 4) !== GIVEN) {
+    fail("a block was written to after it was given back", p, size, p + 4);
+  }
+  const at = changed(p + 8, p + size);
+  if (at !== 0) {
+    fail("a block was written to after it was given back", p, size, at);
+  }
+}
+
+/** The free block `p` of `size` bytes is handed out. */
+@noInline
+export function handed(p: u64, size: u64): void {
+  untouched(p, size);
+  st(p + 4, LIVE);
+}
+
+/** The block `p` of `size` bytes, of a span whose first block is at `first`, comes back. */
+@noInline
+export function returned(p: u64, size: u64, first: u64): void {
+  if (p < first || (p - first) % size !== 0) {
+    fail(NO_START, p, size, p);
+  }
+  if (ld(p + 4) === GIVEN && changed(p + 8, p + size) === 0) {
+    fail("a block was given back twice", p, size, p);
+  }
+  fill(p + 8, p + size);
+  st(p + 4, GIVEN);
+}
+
+/** A block at `p` comes back whose run's page count is at `pages`: is the run a free one? */
+@noInline
+export function runLive(p: u64, pages: u64): void {
+  if (ld(pages) === FILL) {
+    fail("a block was given back twice", p, 0, p);
+  }
+}
+
+/** A large block comes back by the address `p`: is it `block`, its own? */
+@noInline
+export function starts(p: u64, block: u64): void {
+  if (p !== block) {
+    fail(NO_START, p, 0, block);
+  }
+}
+
+/** The free run from `run` to `end` is handed out: as it was left, but for its header. */
+@noInline
+export function runUntouched(run: u64, end: u64): void {
+  const at = changed(run + 8, end);
+  if (at !== 0) {
+    fail("memory was written to after it was given back", run, end - run, at);
+  }
+}
+
+/** A block was made for the program (`back`: given back by it). */
+export function count(back: bool): void {
+  if (back) {
+    BACK.add(1);
+  } else {
+    MADE.add(1);
+  }
+}
+
+/** The blocks made so far, and those given back. */
+export function made(): u64 {
+  return MADE.load();
+}
+
+export function back(): u64 {
+  return BACK.load();
+}
+
+/** Says how many blocks were made and given back. */
+@noInline
+export function report(blocks: u64, returns: u64): void {
+  const buf = page();
+  let n = put(buf, 0, "rc stats: blocks=");
+  n = putNumber(buf, n, blocks, 10);
+  n = put(buf, n, "/");
+  n = putNumber(buf, n, returns, 10);
+  n = put(buf, n, "\n");
+  write(2, buf as u32, n as u32);
+}
+
+/** Says what was found of block `p` at address `at`, and ends the program. */
+@noInline
+function fail(what: string, p: u64, size: u64, at: u64): never {
+  while (SAID.exchange(true)) {}
+  const buf = page();
+  let n = put(buf, 0, "velt heap: ");
+  n = put(buf, n, what);
+  n = put(buf, n, " (block 0x");
+  n = putNumber(buf, n, p, 16);
+  n = put(buf, n, ", size ");
+  n = putNumber(buf, n, size, 10);
+  n = put(buf, n, ", at 0x");
+  n = putNumber(buf, n, at, 16);
+  n = put(buf, n, ")\n");
+  write(2, buf as u32, n as u32);
+  exit(134);
+  while (true) {}
+}
+
+/** A page for a sentence; where the memory is full, over the program's first data: it is ending. */
+function page(): u64 {
+  const at = velt_wasm_memory_grow(1);
+  return at < 0 ? 1024 : (at as u64) * 65536;
+}
+
+/** Appends `text` at `buf`, `n` bytes long so far; the new length. */
+function put(buf: u64, n: u64, text: string): u64 {
+  const len = strByteLen(text);
+  // SAFETY: the bytes of a literal, into a page of this file's.
+  unsafe {
+    addressCopy((buf + n) as usize, strDataAddress(text), len);
+  }
+  return n + (len as u64);
+}
+
+/** Appends `v` in base `base` (10 or 16). */
+function putNumber(buf: u64, n: u64, v: u64, base: u64): u64 {
+  let digits: u64 = 1;
+  for (let rest = v / base; rest > 0; rest = rest / base) {
+    digits++;
+  }
+  let rest = v;
+  for (let i = digits; i > 0; i--) {
+    const d = rest % base;
+    // SAFETY: as `put`.
+    unsafe {
+      addressStore<u8>((buf + n + i - 1) as usize, (d < 10 ? 48 + d : 87 + d) as u8);
+    }
+    rest = rest / base;
+  }
+  return n + digits;
+}

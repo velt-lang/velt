@@ -765,7 +765,7 @@ impl FnCx<'_, '_> {
         let h = match self.cx.ty.kind(h.ty).clone() {
             TyKind::Promise(v, _) => {
                 self.awaited_using_shares(&h);
-                self.await_throws(&h);
+                self.await_shown(&h);
                 let span = h.span;
                 self.mk(H::Await(Box::new(h)), v, span)
             }

@@ -45,6 +45,12 @@ fn closing_tags_name_their_component() {
     let hover = client.request("textDocument/hover", at(&doc, line, col));
     let text = hover["contents"]["value"].as_str().unwrap_or_default();
     assert!(text.contains("function Card("), "{text}");
+    // With a small first letter the tag would be an element of the page.
+    let mut params = at(&doc, line, col);
+    params["newName"] = json!("div");
+    let answer = client.request_raw("textDocument/rename", params);
+    let error = answer.response_result.unwrap_err();
+    assert!(error.message.contains("begins with a capital"), "{error:?}");
     // Rename edits both tags (and the import, and the declaration in the other module).
     let mut params = at(&doc, line, col);
     params["newName"] = json!("Panel");

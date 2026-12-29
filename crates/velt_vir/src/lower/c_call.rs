@@ -359,15 +359,16 @@ impl FnLower<'_, '_> {
             shown,
             sig,
         });
-        let id = self.cx.extern_sym_c(link, vparams, vret, c.variadic, None);
-        self.cx.externs[id.0 as usize].c_decl = Some(decl);
+        let callee = match self.cx.own_c_heap(link) {
+            Some(f) => vir::Callee::Func(f),
+            None => {
+                let id = self.cx.extern_sym_c(link, vparams, vret, c.variadic, None);
+                self.cx.externs[id.0 as usize].c_decl = Some(decl);
+                vir::Callee::Extern(id)
+            }
+        };
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
-        self.call(
-            vir::Callee::Extern(id),
-            cargs,
-            dest.map(Place::local),
-            false,
-        );
+        self.call(callee, cargs, dest.map(Place::local), false);
         // Before any drop or other call of the statement, for `lastOsError()`. Only where the
         // declaration asks: it is about 9% of a query that reads a hundred rows from SQLite.
         if c.errno {
@@ -488,7 +489,7 @@ impl FnLower<'_, '_> {
         super::host::js_host(&self.cx.target)
             && library == "c"
             && self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
-            && JS_HOST_C.contains(&base)
+            && super::c_export::JS_HOST_C.contains(&base)
     }
 
     /// A read of the C constant `d` of type `ty` (`declare c const`): its value for this target,
@@ -531,18 +532,6 @@ impl FnLower<'_, '_> {
         })
     }
 }
-
-/// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
-const JS_HOST_C: &[&str] = &[
-    "malloc",
-    "calloc",
-    "realloc",
-    "aligned_alloc",
-    "free",
-    "memcpy",
-    "memmove",
-    "memset",
-];
 
 /// `wasm32-wasip1` (`wasm32-wasi` is its older name, `wasm32-unknown-wasip1` its full triple):
 /// WebAssembly with wasi-libc.

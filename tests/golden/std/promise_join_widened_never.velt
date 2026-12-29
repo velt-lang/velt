@@ -1,6 +1,6 @@
 // check: no leaks
 // Joins over promises of different error types that nobody can settle, in tasks that are then
-// found parked for ever and freed (#3126). In an array of `Promise<number, Error>`s a
+// found parked for ever and freed (#3126). In an array of `Promise<number>`s a
 // `Promise<number>` is boxed in a lazy wrapper the join polls, which awaits the started promise
 // inside it: the join's record holds a reference to that promise, so it can see it
 // (std/lang/hooks/sched_join_dead.velt `hide`). `Promise.any` with children that rejected and
@@ -70,7 +70,7 @@ async function anyMixed(i: number): Promise<number> throws AggregateError {
 }
 
 async function raceWide(i: number): Promise<number> throws Boom {
-  const each: Promise<number, Boom>[] = [later()];
+  const each: Promise<number>[] = [later()];
   return await Promise.race(each);
 }
 
@@ -83,7 +83,7 @@ let caught = 0;
 
 async function allGivesUp(i: number): Promise<number> {
   try {
-    const each: Promise<number, Boom>[] = [later(), rejectsLate()];
+    const each: Promise<number>[] = [later(), rejectsLate()];
     const r = await Promise.all(each);
     return r[0];
   } catch (e) {
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
     void spawn(raceWide(i));
     void spawn(allGivesUp(i));
   }
-  const done: Promise<number, Boom>[] = [];
+  const done: Promise<number>[] = [];
   for (let i = 0; i < 5; i++) {
     done.push(settles(i));
   }

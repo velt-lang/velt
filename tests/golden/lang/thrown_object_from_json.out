@@ -1,0 +1,6 @@
+Mine { tag: 1, list: [ 'a', 'b' ] } true
+{ code: 7 }
+text
+Mine { tag: 1, list: [ 'a', 'b' ] } 2
+Mine { tag: 1, list: [ 'a', 'b' ] }
+2 1

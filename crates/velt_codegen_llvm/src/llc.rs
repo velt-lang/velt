@@ -165,15 +165,22 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
             "-",
             "-o",
             "-",
-        ]);
+        ])
+        .args(target.threads.then_some(THREAD_FEATURES));
         input = run_piped(cmd, &input, "opt")?.into();
     }
     let mut cmd = Command::new(&tools.llc);
     cmd.arg(debug.unwrap_or("-O3"))
         .args(["-filetype=obj", &format!("-mtriple={}", target.triple)])
+        .args(target.threads.then_some(THREAD_FEATURES))
         .args(["-", "-o", "-"]);
     run_piped(cmd, &input, "llc")
 }
+
+/// The features of a program of several threads: atomic instructions, without which LLVM lowers
+/// atomic operations to plain ones and the linker refuses to share the memory, and the bulk ones,
+/// with which the linker lays that memory out once.
+const THREAD_FEATURES: &str = "-mattr=+atomics,+bulk-memory";
 
 /// zig's name for a WebAssembly target.
 fn zig_target(triple: &str) -> &'static str {
@@ -198,7 +205,11 @@ pub(crate) fn compile_with_zig(
     let (input, output) = (dir.0.join("unit.ll"), dir.0.join("unit.o"));
     std::fs::write(&input, ir).map_err(|e| format!("codegen: cannot write the IR for zig: {e}"))?;
     let mut cmd = Command::new(zig);
-    cmd.args(["cc", "-target", zig_target(&target.triple), "-mcpu=generic"])
+    let cpu = match target.threads {
+        true => "-mcpu=generic+atomics+bulk_memory",
+        false => "-mcpu=generic",
+    };
+    cmd.args(["cc", "-target", zig_target(&target.triple), cpu])
         // The IR names `wasm32-unknown-unknown`, which zig spells with one more `-unknown`.
         .arg("-Wno-override-module")
         .arg(level)

@@ -939,8 +939,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   for `-march=native`. `--background` starts it detached (own process group, lowest
   priority; on Windows `CREATE_NO_WINDOW`, `IDLE_PRIORITY_CLASS`) with `VELT_JOBS` at half of
   the cores, unless it is set, and returns; it does nothing when `$CI` is set (non-empty) or
-  `$VELT_CACHE_WARM` is `off`. The cache off → a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
-  after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
+  `$VELT_CACHE_WARM` is `off`. The cache off → a note, exit 0; no warm-up directory → an
+  error that names it and `$VELT_SHARE`, exit 1, also with `--background`, which starts first (std's
+  unit and table are made without one). The launcher runs `velt cache warm --background` after
+  installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
   Not in the background, it first writes the cache's table of what std's functions throw
   (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the

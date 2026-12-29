@@ -27,12 +27,17 @@ impl Cx<'_> {
     pub(in crate::lower) fn find_answered_shapes(&mut self, endless: &FxHashSet<DefId>) {
         let (hir, o) = (self.hir, crate::lower::record::between());
         let ends = |cx: &Self, t: TyId| endless.is_empty() || !mentions_one(&cx.types, t, endless);
+        // (The types made canonical here are numbered as they come: in one order.)
+        let mut objects: Vec<_> = hir.anon_shapes().all(o).collect();
+        objects.sort_unstable_by_key(|(_, d)| d.0);
+        let mut unions: Vec<_> = hir.union_shapes().all(o).collect();
+        unions.sort_unstable_by_key(|(_, d)| d.0);
         let mark = self.unreduced.len();
         for _ in 0..ROUNDS {
             let mut found = AnsweredShapes::default();
             // Of two definitions of one shape the first stands for both, whatever the order here.
             let first = |at: &mut DefId, d: DefId| *at = (*at).min(d);
-            for (key, &d) in hir.anon_shapes().all(o) {
+            for (key, &d) in &objects {
                 if !key.iter().all(|f| ends(self, f.1)) {
                     continue;
                 }
@@ -40,18 +45,18 @@ impl Cx<'_> {
                     (f.0.clone(), cx.canon(f.1), f.2, f.3)
                 };
                 let own: Fields = key.iter().map(|f| of(self, f)).collect();
-                if own != *key {
+                if own != **key {
                     first(found.objects.entry(own).or_insert(d), d);
                 }
             }
-            for (key, &d) in hir.union_shapes().all(o) {
+            for (key, &d) in &unions {
                 if !key.iter().all(|&t| ends(self, t)) {
                     continue;
                 }
                 let mut own: Vec<TyId> = key.iter().map(|&t| self.canon(t)).collect();
                 own.sort_unstable();
                 own.dedup();
-                if own != *key {
+                if own != **key {
                     first(found.unions.entry(own).or_insert(d), d);
                 }
             }

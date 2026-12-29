@@ -16,13 +16,15 @@ import { HeldEngine, letGo, withHeld } from "velt/net/tls/held_engine";
 import { BUFFER } from "velt/net/tls/record_reader";
 import { DATA, ENDED, NOTHING_YET, TlsEngine } from "velt/net/tls/tls_engine";
 
-// Runs `f` on the engine of `h`, `got` bytes having arrived; its failure becomes `FAILED`.
-function run(h: u64, got: i64, f: (x: HeldEngine) => i64 throws Error): i64 {
+// Runs `f` on the engine of `h`, `got` bytes having arrived; its failure becomes `FAILED`. `f` is given
+// `h` as well, which makes its type another than that of the function `withHeld` runs: whether a call
+// of a function value throws is known by the value's type, and none of the functions here may.
+function run(h: u64, got: i64, f: (x: HeldEngine, h: u64) => i64 throws Error): i64 {
   b.sent(h as usize);
   b.arrived(h as usize, got);
   return withHeld(h, (x) => {
     try {
-      return f(x);
+      return f(x, h);
     } catch (e) {
       x.fail(e);
       return b.FAILED;
@@ -30,14 +32,16 @@ function run(h: u64, got: i64, f: (x: HeldEngine) => i64 throws Error): i64 {
   });
 }
 
+// (The functions below that are given to `run` name `h` whether they use it or not: see there.)
+
 /** Runs the handshake as far as what arrived allows: DONE, MORE or FAILED. */
 export function step(h: u64, got: i64): i64 {
-  return run(h, got, (x) => (x.settled() ? b.DONE : b.MORE));
+  return run(h, got, (x, h) => (x.settled() ? b.DONE : b.MORE));
 }
 
 /** Whether a read finds something now, once the handshake is done: 1 when it does, MORE or FAILED. */
 export function ready(h: u64, got: i64): i64 {
-  return run(h, got, (x) => {
+  return run(h, got, (x, h) => {
     const e = taken(h, x);
     return e.hasBuffered() || e.tryFill() != NOTHING_YET ? (1 as i64) : b.MORE;
   });
@@ -50,7 +54,7 @@ export function ready(h: u64, got: i64): i64 {
  * 0: a caller that took all may read them there first and then call `fill` with how many came.
  */
 export function fill(h: u64, got: i64): i64 {
-  return run(h, got, (x) => {
+  return run(h, got, (x, h) => {
     const e = taken(h, x);
     const found = e.tryFill();
     if (found != DATA) {
@@ -81,7 +85,7 @@ function taken(h: u64, x: HeldEngine): TlsEngine {
  * something else has to go first, which is there to be sent: then call it again.
  */
 export function seal(h: u64, p: usize, n: usize): i64 {
-  return run(h, 0, (x) => {
+  return run(h, 0, (x, h) => {
     const e = x.engine!;
     // SAFETY: the caller's bytes, borrowed for the call and only read.
     const bytes = unsafe { addressArray<u8>(p, n) };
@@ -96,7 +100,7 @@ export function seal(h: u64, p: usize, n: usize): i64 {
 
 /** Ends what this side sends with close_notify, once the handshake is done: DONE or FAILED. */
 export function shut(h: u64): i64 {
-  return run(h, 0, (x) => {
+  return run(h, 0, (x, h) => {
     const e = x.engine;
     if (e != null && x.code == "" && x.server == null && x.client == null) {
       e.out.shutdownNow();

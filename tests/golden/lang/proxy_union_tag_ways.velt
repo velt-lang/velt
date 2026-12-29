@@ -1,0 +1,164 @@
+// check: no leaks
+// Which member of a union a proxy is: the rest of the ways its tag is written or decided
+// (proxy_union_tag_asked.velt, proxy_union_tag_places.velt), each asked with the trap as it is and with
+// one that throws.
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+type Cell = { kind: "on"; at: State } | { kind: "off"; n: number };
+
+let refuses = false;
+const guard = {
+  get(o: any, k: any): any {
+    if (refuses) throw new RangeError("no " + String(k));
+    return o[k];
+  },
+};
+const proxy = (o: any): any => new Proxy(o, guard);
+const behind = (kind: string): any => proxy({ kind, n: 1 });
+
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+function chosen(s: State): string {
+  switch (s.kind) {
+    case "on":
+      return "on";
+    case "off":
+      return "off";
+    default:
+      return "none";
+  }
+}
+
+function show(name: string, make: () => () => string): void {
+  const parts: string[] = [];
+  for (const no of [false, true]) {
+    const f = make();
+    refuses = no;
+    try {
+      parts.push(f());
+    } catch (e) {
+      parts.push(`${(e as Error).name}: ${(e as Error).message}`);
+    }
+    refuses = false;
+  }
+  console.log(`${name}: ${parts.join(" | ")}`);
+}
+
+show("a copy with another tag", () => {
+  const b = behind("on");
+  const c: any = { ...b, kind: "off" };
+  const [s, d] = [b as State, c as State];
+  return () => told(d) + " " + told(s);
+});
+show("a proxy of the copy", () => {
+  const c = proxy({ ...behind("on"), kind: "off" });
+  const s = c as State;
+  return () => told(s);
+});
+show("parsed", () => {
+  const p = proxy(JSON.parse('{"kind":"on","n":1}'));
+  const s = p as State;
+  p.kind = "off";
+  return () => told(s) + " " + chosen(s);
+});
+show("entries copied", () => {
+  const b = behind("on");
+  const s = b as State;
+  for (const [k, v] of Object.entries({ kind: "off" })) b[k] = v;
+  return () => told(s);
+});
+show("no member's tag", () => {
+  const b = behind("on");
+  const s = b as State;
+  b.kind = "x";
+  return () => told(s) + " " + chosen(s);
+});
+show("switch in a closure", () => {
+  const b = behind("on");
+  const s = b as State;
+  const ask = (): string => {
+    switch (s.kind) {
+      case "on":
+        return "on";
+      default:
+        return "not on";
+    }
+  };
+  b.kind = "off";
+  return ask;
+});
+show("two closures deep", () => {
+  const b = behind("on");
+  const s = b as State;
+  const ask = (): (() => string) => () => told(s) + " " + (s.kind === "off" ? "off" : "on");
+  b.kind = "off";
+  return () => ask()();
+});
+
+// An object in it, taken before the tag was written.
+const inside = behind("on");
+const cell = { kind: "on", at: inside } as any as Cell;
+inside.kind = "off";
+console.log(cell.kind === "on" ? told(cell.at) : "none");
+
+// The union beside others, which no proxy is asked of.
+const beside = behind("on") as State;
+refuses = true;
+const plain = (x: number | string): string => (typeof x === "number" ? "number" : "text");
+console.log(plain(1), plain("a"), beside === null);
+refuses = false;
+
+// A class whose method writes it, and one whose accessor decides, both seen through `any`.
+class Turned {
+  kind: string = "on";
+  n: number = 1;
+  turn(): void {
+    this.kind = "off";
+  }
+}
+const turned = new Turned();
+const seen = turned as any as State;
+const at = proxy(turned) as State;
+turned.turn();
+console.log(told(seen), told(at));
+
+class Asked {
+  count = 0;
+  n: number = 1;
+  get kind(): string {
+    if (refuses) throw new RangeError("the accessor");
+    return this.count++ > 0 ? "off" : "on";
+  }
+}
+// (Counted from after the conversion, which looks for a member too.)
+show("an accessor", () => {
+  const o = new Asked();
+  const s = o as any as State;
+  o.count = 0;
+  return () => told(s) + " " + told(s);
+});
+show("an accessor behind a proxy", () => {
+  const o = new Asked();
+  const s = new Proxy(o as any, {}) as State;
+  o.count = 0;
+  return () => told(s) + " " + told(s);
+});
+
+// Tasks: a `switch` after a wait, and one that throws.
+async function later(s: State): Promise<string> {
+  await null;
+  switch (s.kind) {
+    case "on":
+      return "on";
+    case "off":
+      return "off";
+    default:
+      return "none";
+  }
+}
+const b = behind("on");
+const waits = [later(b as State), later(b as State)];
+b.kind = "off";
+console.log((await Promise.all(waits)).join(" "));
+const late = b as State;
+refuses = true;
+console.log(await later(late).catch((e: any) => `caught ${e.message}`));
+refuses = false;

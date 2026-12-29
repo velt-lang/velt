@@ -28,7 +28,7 @@ function last<T>(it: Iterator<T>): IteratorResult<T> {
   return r;
 }
 
-async function lastAsync<T, E>(it: AsyncIterator<T, E>): Promise<IteratorResult<T>, E> {
+async function lastAsync<T>(it: AsyncIterator<T>): Promise<IteratorResult<T>> {
   let r = await it.next();
   while (!r.done) {
     r = await it.next();

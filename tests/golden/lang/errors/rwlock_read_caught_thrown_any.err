@@ -1,0 +1,1 @@
+rwlock_read_caught_thrown_any.velt:16:19: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it

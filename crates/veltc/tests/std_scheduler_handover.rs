@@ -597,7 +597,7 @@ function main() {
 }
 
 /// The program of [`a_view_s_take_handles_nothing`].
-const VIEW_TAKE: &str = r#"async function fail(): Promise<string, Error> {
+const VIEW_TAKE: &str = r#"async function fail(): Promise<string> {
   await Promise.resolve();
   throw new Error("boom");
 }
@@ -605,7 +605,7 @@ async function main() {
   const p = fail();
   const p2 = p;
   // Kept, so it starts and awaits `p` through a view; nobody awaits `q` or `p`.
-  const q: Promise<unknown, Error> = p2;
+  const q: Promise<unknown> = p2;
   await new Promise<void>((r) => setTimeout(() => r(), 5));
   console.log("end", q !== null, p !== null);
 }

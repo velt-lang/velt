@@ -20,7 +20,10 @@ impl FnCx<'_, '_> {
         dynamic: bool,
     ) -> hir::Expr {
         let hinted = value.is_some_and(|v| {
-            dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
+            dynamic
+                && (super::any_hints::dynamic_hinted(v)
+                    || self.holds_written_literal(v)
+                    || self.lists_caught(v))
         });
         let any = match hinted {
             true => self.any_ty(),
@@ -64,6 +67,7 @@ impl FnCx<'_, '_> {
         // a view of the object can have at `number[]` (`crate::view_refusal`).
         let h = match any {
             Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            _ if dynamic && self.may_be_caught(h.ty) => self.caught_as_any(h),
             _ => h,
         };
         match (any, value) {

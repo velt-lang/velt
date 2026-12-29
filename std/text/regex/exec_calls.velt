@@ -139,11 +139,11 @@ export function foundByExec(re: RegExp, s: string): RegExpMatch[] {
 /** The end of `s.replace(re, …)`: `s` with each of `found` (`foundByExec`) replaced by `f` of
  * it. A match that starts before the previous one ended is left out, after `f` was called for
  * it, and a position outside `s` counts as its nearest end. */
-export function replaceFound<E>(
+export function replaceFound(
   s: string,
   found: RegExpMatch[],
-  f: (m: RegExpMatch, s: string) => string throws E,
-): string throws E {
+  f: (m: RegExpMatch, s: string) => string,
+): string {
   let out = "";
   let next: number = 0;
   for (const m of found) {

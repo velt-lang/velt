@@ -37,7 +37,7 @@ const a: A = new Checked();
 const b = make(2) as B;
 const c = make(3) as A;
 
-function once(f: (x: number) => number throws never): number {
+function once(f: (x: number) => number): number {
   return f(1);
 }
 

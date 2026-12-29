@@ -1,0 +1,20 @@
+// Beside a generic literal with a getter, another literal whose getter throws is a view at a known
+// type. A struct's field reads and std's number formatting run no getter.
+interface Cell<T> { readonly value: T; }
+function cell<T>(list: T[], at: number): Cell<T> {
+  return { get value(): T { return list[at]; } };
+}
+interface Size { readonly wide: number; readonly high: number; }
+function size(n: number): Size {
+  return {
+    get wide(): number { if (n < 0) { throw new RangeError("negative"); } return n; },
+    get high(): number { return n * 2; },
+  };
+}
+struct Pair { a: number; b: number; }
+function sum(p: Pair, depth: number): number { return depth > 0 ? sum(p, depth - 1) : p.a + p.b; }
+function text(n: number): string { return n.toString() + n.toFixed(2); }
+function area(s: Size): string {
+  try { return text(s.wide * s.high); } catch (e) { return (e as RangeError).message; }
+}
+console.log(cell([1, 2], 1).value, cell(["x"], 0).value, area(size(2)), area(size(-1)), sum({ a: 1, b: 2 }, 3), text(1.5));

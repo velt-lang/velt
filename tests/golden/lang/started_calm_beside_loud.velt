@@ -1,0 +1,60 @@
+// check: no leaks
+// Promises started where they are made, of async functions that throw nothing beside others of the same
+// type that reject: kept, dropped, joined, raced. What Node prints.
+// quiet and loud async functions of one promise type
+async function quiet(n: number): Promise<void> {
+  await null;
+  seen += n;
+}
+
+async function loud(n: number): Promise<void> {
+  await null;
+  if (n > 2) {
+    throw new RangeError("loud " + n);
+  }
+  seen += n;
+}
+
+async function text(n: number): Promise<string> {
+  await null;
+  return "t".repeat(30) + n;
+}
+
+async function badText(n: number): Promise<string> {
+  await null;
+  if (n > 0) {
+    throw new TypeError("bad " + n);
+  }
+  return "ok";
+}
+
+let seen = 0;
+quiet(1);
+loud(2);
+const kept = quiet(10);
+const later = loud(5);
+const words = text(3);
+text(4);
+await kept;
+try {
+  await later;
+} catch (e) {
+  console.log(`${e}`);
+}
+console.log(await words, seen);
+const all = await Promise.all([quiet(1), loud(1), quiet(2)]);
+console.log(all.length, seen);
+const jobs: Promise<string>[] = [];
+for (let i = 0; i < 3; i++) {
+  jobs.push(text(i));
+  jobs.push(badText(0));
+}
+console.log((await Promise.all(jobs)).map((s) => s.length).join());
+const settled = await Promise.allSettled([text(1), badText(1), text(2)]);
+console.log(settled.map((s) => s.status).join());
+try {
+  await Promise.all([text(1), badText(2)]);
+} catch (e) {
+  console.log(`${e}`);
+}
+console.log(await Promise.race([text(9), badText(0)]) !== "");

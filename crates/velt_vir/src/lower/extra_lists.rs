@@ -23,12 +23,17 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, e, cint(0, Ty::Ptr))))
     }
 
-    /// `KeepsKeys(x)`.
+    /// `KeepsKeys(x)`; of a `nullAs<T>()`, which is not evaluated: may any object of the type `T`?
     pub(super) fn keeps_keys(&mut self, x: &hir::Expr) -> Operand {
         let t = self.sub(x.ty);
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
         if self.cx.extras_slot(t).is_none() {
             return no;
+        }
+        if matches!(&x.kind, hir::ExprKind::Call { callee, .. }
+            if matches!(callee, hir::Callee::Intrinsic(hir::Intrinsic::NullAs)))
+        {
+            return Operand::Const(Const::Bool(true), Ty::Bool);
         }
         // An instance of a class that others extend has the field where its own class has it: the
         // `any` it converts to tells.

@@ -91,6 +91,27 @@ fn rename_edits_every_file_and_keeps_aliases() {
     );
     assert!(in_main.iter().all(|e| e["newText"] == json!("double")));
 
+    // The alias is this module's own name, at its import too.
+    for from in ["twice }", "twice(2)"] {
+        let (l, c) = pos_of(MAIN, from, 0);
+        let mut params = at(&main, l, c);
+        params["newName"] = json!("double");
+        let edit = client.request("textDocument/rename", params);
+        assert_eq!(edit["changes"].as_object().unwrap().len(), 1, "{edit}");
+        let starts: Vec<_> = (edit["changes"][main.as_str()].as_array().unwrap().iter())
+            .map(|e| e["range"]["start"].clone())
+            .collect();
+        let place = |needle| {
+            let (line, character) = pos_of(MAIN, needle, 0);
+            json!({ "line": line, "character": character })
+        };
+        assert_eq!(
+            starts,
+            [place("twice }"), place("twice(2)")],
+            "from `{from}`"
+        );
+    }
+
     let (l, c) = pos_of(MAIN, "count)", 0);
     let mut params = at(&main, l, c);
     params["newName"] = json!("total");
@@ -107,5 +128,60 @@ fn rename_edits_every_file_and_keeps_aliases() {
     params["newName"] = json!("while");
     let err = client.request_raw("textDocument/rename", params);
     assert!(err.response_result.is_err(), "keywords are not identifiers");
+    client.shutdown();
+}
+
+/// The signatures of an overloaded function and its implementation are one name, and a call takes one of
+/// them: renamed from any of them, all the others go along.
+#[test]
+fn rename_of_an_overloaded_function_edits_every_signature_and_call() {
+    let lib_src = "export function size(of: string): number;
+export function size(of: number[]): number;
+export function size(of: string | number[]): number { return of.length; }
+";
+    let main_src = "import { size } from \"./overload_lib\";
+import { size as measure } from \"./overload_lib\";
+function main() { console.log(size(\"abc\"), size([1, 2]), measure([3])); }
+";
+    let mut client = Client::start();
+    let (lib, main) = (uri("overload_lib.velt"), uri("overload_main.velt"));
+    client.open(&lib, lib_src);
+    client.open(&main, main_src);
+    assert_eq!(client.diagnostics(&main)["diagnostics"], json!([]));
+    let places = |changes: &Value, doc: &lsp_types::Url| {
+        let edits = changes[doc.as_str()].as_array().cloned();
+        let mut out: Vec<(u64, u64)> = (edits.unwrap_or_default().iter())
+            .map(|e| {
+                let start = &e["range"]["start"];
+                (
+                    start["line"].as_u64().unwrap(),
+                    start["character"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    let mut renamed = |needle: &str| {
+        let (line, col) = pos_of(main_src, needle, 0);
+        let mut params = at(&main, line, col);
+        params["newName"] = json!("extent");
+        let edit = client.request("textDocument/rename", params);
+        (
+            places(&edit["changes"], &lib),
+            places(&edit["changes"], &main),
+        )
+    };
+    let all = (
+        vec![(0, 16), (1, 16), (2, 16)],
+        vec![(0, 9), (1, 9), (2, 30), (2, 43)],
+    );
+    for from in ["size } from", "size as", "size(\"abc", "size([1"] {
+        assert_eq!(renamed(from), all, "from `{from}`");
+    }
+    let alias = (vec![], vec![(1, 17), (2, 57)]);
+    for from in ["measure }", "measure([3"] {
+        assert_eq!(renamed(from), alias, "from `{from}`");
+    }
     client.shutdown();
 }

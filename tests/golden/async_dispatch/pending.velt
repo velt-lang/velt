@@ -39,8 +39,8 @@ class LoudBell extends Bell {
   }
 }
 
-function start(d: Door, ns: i64[]): Promise<i64, Closed>[] {
-  const ps: Promise<i64, Closed>[] = [];
+function start(d: Door, ns: i64[]): Promise<i64>[] {
+  const ps: Promise<i64>[] = [];
   for (const n of ns) {
     ps.push(d.knock(n)); // the receiver is a borrowed parameter; each promise keeps its own
   }

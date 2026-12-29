@@ -1,0 +1,22 @@
+// The `get message()` of an error class can't throw, and what it calls through an interface may, as
+// the method's `throws` clause says: no error is lost where a text is made of the error (#7066).
+interface Source {
+  text(): string throws RangeError;
+}
+
+class Late extends Error {
+  constructor(private readonly from: Source) {
+    super("late");
+  }
+  override get message(): string {
+    return this.from.text();
+  }
+}
+
+class Broken implements Source {
+  text(): string throws RangeError {
+    throw new RangeError("no text");
+  }
+}
+
+console.log(new Late(new Broken()).name);

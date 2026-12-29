@@ -1,7 +1,7 @@
-//! What a function type written without `throws` throws goes up a chain of stored functions in one
-//! more check of the program, however long the chain is and in whatever order it is written, also
+//! What a function type written without `throws` throws goes up a chain of stored functions with no
+//! check of the program more, however long the chain is and in whatever order it is written, also
 //! through what a `catch` reads and throws on (`body::expr::errors::untested`). Each step took a
-//! check of its own.
+//! check of its own once.
 //! The round counter is the process's: this file has one test.
 
 mod common;
@@ -58,7 +58,7 @@ fn a_chain_takes_the_same_rounds_however_long() {
     ];
     for (step, asynchronous) in steps {
         for n in [3, 10, 20] {
-            assert_eq!(rounds(&chain(n, step, asynchronous)), 2, "{step} of {n}");
+            assert_eq!(rounds(&chain(n, step, asynchronous)), 1, "{step} of {n}");
         }
     }
     // In the same test, as the counter above counts every check.

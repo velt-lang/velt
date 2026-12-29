@@ -1,0 +1,16 @@
+// What a handler of a rejection gets: an `Error`, or the thrown value as an `unknown` (#7066).
+class Fail<T> extends Error { value: T; code: number = 7; constructor(v: T) { super("fail"); this.value = v; } }
+function f(): void { throw new Fail<number>(5); }
+try { f(); } catch (e) {
+  if (e instanceof Fail) {
+    const v = e.value;
+    if (typeof v === "number") console.log(v + 1, e.code + 1, e.message);
+  }
+}
+const src = new Map<number, number>([[1, 1]]).keys();
+const it = src.map((x): number => { throw new RangeError("map throws " + x); });
+try { it.next(); } catch (e) { console.log(e instanceof RangeError, e.message); }
+await Promise.reject<number>(new TypeError("t")).catch((e) => { console.log(e.name, e.message); return 1; });
+await Promise.reject<number>(new TypeError("t")).catch((e: unknown) => { console.log(typeof e); return 1; });
+class T { constructor(private f: () => string) {} toString(): string { return this.f(); } }
+console.log(`${new T(() => "ok")}`);

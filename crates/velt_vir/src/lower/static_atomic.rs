@@ -128,7 +128,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // object. No table: the WebAssembly runtime has no leak counters.
             for h in velt_common::std_hooks::HOOKS.iter() {
                 if matches!(h.sig, velt_common::hook_sig::Sig::ProcessStatic) {
-                    if let Some(d) = self.cx.global_def(&h.qualified()) {
+                    if let Some(d) = self.cx.global_def(h.qualified()) {
                         self.static_atomic_data(d);
                     }
                 }

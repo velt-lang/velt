@@ -1,0 +1,27 @@
+// A union's tag written, through another name, to a value of none of its members: a function that must
+// give one throws a `TypeError` to its caller's `catch` (#7010, #7066).
+type Shape = { kind: "a"; n: number } | { kind: "b"; s: string };
+
+const raw: any = { kind: "a", n: 1, s: "q" };
+const shape = raw as Shape;
+
+function name(x: Shape): string {
+  switch (x.kind) {
+    case "a":
+      return "a";
+    case "b":
+      return "b";
+  }
+}
+
+console.log(name(shape));
+raw.kind = "c";
+let r = "";
+try {
+  r = name(shape);
+} catch {
+  r = "caught";
+}
+console.log(r);
+raw.kind = "b";
+console.log(name(shape));

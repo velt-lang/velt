@@ -128,6 +128,8 @@ impl SourceModule {
             items,
             span: self.ast.span,
             jsx_import_source: self.ast.jsx_import_source.clone(),
+            typescript: self.ast.typescript,
+            value_catches: self.ast.value_catches.clone(),
             fn_names: self.ast.fn_names.clone(),
         })
     }

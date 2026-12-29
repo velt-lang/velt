@@ -1,0 +1,11 @@
+// A listener object whose `handleEvent` is an arrow function is a listener object, as in TypeScript.
+const seen = {
+  handleEvent: (e: Event) => {
+    console.log("seen", e.type);
+  },
+};
+const target = new EventTarget();
+target.addEventListener("ready", seen);
+target.dispatchEvent(new Event("ready"));
+target.removeEventListener("ready", seen);
+target.dispatchEvent(new Event("ready"));

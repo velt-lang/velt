@@ -78,6 +78,11 @@ impl Ctx<'_> {
         let sites = &self.fn_sites;
         let seeds = &sites.seeds;
         let errors = crate::error_count(self) > 0;
+        // With one error type no type says what such a call throws, so no error comes from it but
+        // that of a `throws never`, which is the program's.
+        if super::common::common().types {
+            return None;
+        }
         if seeds.any_calls_off {
             let (at, refused) = seeds.any_calls_from.as_ref().filter(|_| !errors)?;
             let only = self.only_any_calls();
@@ -121,6 +126,17 @@ impl Ctx<'_> {
     pub(crate) fn any_calls_tell(&self) -> bool {
         let seeds = &self.fn_sites.seeds;
         self.any_calls_flagged() && !seeds.any_calls_off && seeds.any_calls_tried == 0
+    }
+
+    /// Is a check with the errors reported so far started over without some errors of proxies or of
+    /// calls through `any` ([`Self::without_proxy_fields`], [`Self::without_any_calls`]), whatever
+    /// a further round adds to them?
+    pub(crate) fn starts_over_with_errors(&self) -> bool {
+        let s = &self.fn_sites;
+        let any_calls = self.any_calls_flagged() && !s.seeds.any_calls_off;
+        !super::common::common().types
+            && crate::error_count(self) > 0
+            && (s.counts_proxy_fields() || any_calls)
     }
 
     /// The functions that throw nothing in this check, in which no call through `any` does, and

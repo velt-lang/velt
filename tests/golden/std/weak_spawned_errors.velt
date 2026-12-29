@@ -1,0 +1,98 @@
+// What a spawned task is known to throw is refused where it can't cross (#7066): every error is an
+// `Error` to a promise's type, but the function the `spawn` calls, or one it calls by name, writes
+// the class in a `throw` or its clause.
+class V {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+class WErr extends Error {
+  r: WeakRef<V>;
+  constructor(v: V) {
+    super("w");
+    this.r = new WeakRef(v);
+  }
+}
+
+class LockErr extends Error {
+  m = new Mutex(1);
+}
+
+class Holds<T> extends Error {
+  v: T;
+  constructor(v: T) {
+    super("h");
+    this.v = v;
+  }
+}
+
+async function bad(i: number): Promise<number> {
+  if (i >= 0) {
+    throw new WErr(new V(i));
+  }
+  return 0;
+}
+
+async function through(i: number): Promise<number> {
+  return await bad(i);
+}
+
+function returned(i: number): Promise<number> {
+  return bad(i);
+}
+
+async function again(i: number): Promise<number> {
+  try {
+    return await bad(i);
+  } catch (e) {
+    throw e;
+  }
+}
+
+async function clause(): Promise<number> throws Holds<WeakRef<V>> {
+  return 1;
+}
+
+async function given<T>(v: T): Promise<number> {
+  throw new Holds<T>(v);
+}
+
+async function lock(): Promise<number> {
+  throw new LockErr("l");
+}
+
+// Nothing of these crosses but plain values.
+async function caught(i: number): Promise<number> {
+  try {
+    return await bad(i);
+  } catch (e) {
+    return 7;
+  }
+}
+
+class Run {
+  async go(): Promise<number> {
+    throw new WErr(new V(1));
+  }
+}
+
+async function main() {
+  const p = bad(1);
+  const f = async (): Promise<number> => {
+    throw new WErr(new V(1));
+  };
+  await spawn(p);
+  await spawn(through(1));
+  await spawn(returned(1));
+  await spawn(again(1));
+  await spawn(clause());
+  await spawn(lock());
+  await spawn(f());
+  await spawn(new Run().go());
+  await spawn(Promise.all([caught(1), bad(1)]));
+  await spawn(caught(1));
+  await spawn(given(3));
+  await bad(1);
+}

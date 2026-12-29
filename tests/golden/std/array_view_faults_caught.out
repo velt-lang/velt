@@ -1,0 +1,9 @@
+direct caught true
+plain catch caught
+loop caught true
+cast inside caught true
+bools caught true
+grid caught true
+frozen caught true
+pushed caught true
+popped caught true

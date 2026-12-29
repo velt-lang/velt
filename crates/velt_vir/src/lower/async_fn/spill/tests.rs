@@ -5,7 +5,8 @@
 
 use super::super::{DONE, PLACEHOLDER};
 use super::flow::{live_in_at, maybe_written, Accesses, Bits, Susp, Universe, WORDS};
-use super::overlap::{interference, interference_reference, LIVE_VISITS, ROW_UNIONS};
+use super::overlap::{interference, LIVE_VISITS, ROW_UNIONS};
+use super::reference::interference_reference;
 use crate::lower::successors;
 use crate::vir::{
     BasicBlock, BlockId, Callee, Const, FuncId, Function, Linkage, Local, LocalDecl, Operand,

@@ -1,0 +1,18 @@
+// check: no leaks
+// A method taken off its object and called alone, in a function a `try` calls: the only `try` of the
+// program has no call through `any` in it, and takes the `TypeError` of the missing `this`.
+const o: any = {
+  n: 4,
+  get() {
+    return this.n;
+  },
+};
+const g = o.get;
+function alone(): number {
+  return g();
+}
+try {
+  console.log(alone());
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}

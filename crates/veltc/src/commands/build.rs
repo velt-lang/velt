@@ -304,6 +304,9 @@ pub fn failure_code(err: &BuildError) -> ExitCode {
 /// package's entry, the backend, the CPU (`--cpu`, `$VELT_CPU`, the package's `build.cpu`) and
 /// the default output.
 pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
+    if let Some(target) = &args.target {
+        super::wasm::refuse_wasi_threads(target)?;
+    }
     let backend = match args.emit {
         // Printing IR needs neither clang nor a backend choice.
         Emit::Vir | Emit::Llvm => args.backend,

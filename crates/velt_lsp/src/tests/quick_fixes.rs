@@ -9,7 +9,11 @@ use crate::line_index::LineIndex;
 
 /// Open `text` as `name`; returns the client, the URI and the published diagnostics.
 fn open(name: &str, text: &str) -> (Client, Url, Vec<Value>) {
-    let mut client = Client::start();
+    open_in(Client::start(), name, text)
+}
+
+/// [`open`] with `client`, just started.
+fn open_in(mut client: Client, name: &str, text: &str) -> (Client, Url, Vec<Value>) {
     let doc = uri(name);
     client.open(&doc, text);
     let diags = client.diagnostics(&doc)["diagnostics"]
@@ -102,9 +106,22 @@ fn removes_mut_and_links_the_diagnostic() {
     client.shutdown();
 }
 
+/// `text` has no error, and at `needle` nobody offers to make anything `async`.
+fn needs_no_async(name: &str, text: &str, needle: &str) {
+    let (mut client, doc, diags) = open_in(Client::start_with_std(), name, text);
+    assert_eq!(diags, [] as [Value; 0]);
+    let offered = actions(&mut client, &doc, text, needle, &diags);
+    assert!(
+        !offered.iter().any(|a| a["title"] == json!("Add `async`")),
+        "{offered:#?}"
+    );
+    client.shutdown();
+}
+
+/// A call of it throws what it throws, as in JavaScript.
 #[test]
-fn makes_a_promise_returning_override_async() {
-    let text = "class Jammed {}
+fn a_promise_returning_override_needs_no_async() {
+    let text = "class Jammed extends Error {}
 
 class Machine {
   async run(): Promise<i64> {
@@ -127,31 +144,16 @@ async function main() {
   }
 }
 ";
-    let (mut client, doc, diags) = open("fix_async.velt", text);
-    let offered = actions(
-        &mut client,
-        &doc,
+    needs_no_async(
+        "fix_async.velt",
         text,
-        "run(): Promise<i64> {
-    throw new Jammed();
-  }
-}
-
-async",
-        &diags,
+        "run(): Promise<i64> {\n    throw new Jammed();\n  }\n}\n\nasync",
     );
-    let fixed = apply(text, find(&offered, "Add `async`"), &doc);
-    assert!(
-        fixed.contains("override async run(): Promise<i64>"),
-        "{fixed}"
-    );
-    assert_eq!(errors_after(&mut client, &doc, &fixed), [] as [Value; 0]);
-    client.shutdown();
 }
 
 #[test]
-fn no_async_fix_for_a_getter() {
-    let text = "class Jammed {}
+fn a_promise_getter_that_throws_needs_no_async() {
+    let text = "class Jammed extends Error {}
 
 interface Reader {
   get ready(): Promise<bool>;
@@ -168,14 +170,7 @@ async function main() {
   console.log(await r.ready);
 }
 ";
-    let (mut client, doc, diags) = open("fix_async_getter.velt", text);
-    assert_eq!(diags.len(), 1, "{diags:?}");
-    let offered = actions(&mut client, &doc, text, "ready(): Promise<bool> {", &diags);
-    assert!(
-        !offered.iter().any(|a| a["title"] == json!("Add `async`")),
-        "{offered:#?}"
-    );
-    client.shutdown();
+    needs_no_async("fix_async_getter.velt", text, "ready(): Promise<bool> {");
 }
 
 #[test]

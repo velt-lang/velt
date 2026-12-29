@@ -173,6 +173,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed
@@ -204,6 +205,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FieldUnset
         | I::FieldLeftUnset
         | I::FnLength

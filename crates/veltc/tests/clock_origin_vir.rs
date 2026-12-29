@@ -120,7 +120,7 @@ fn the_executor_s_hooks_track_no_caller_in_a_debug_build() {
     let v = vir(src, &[]);
     let hooks: Vec<String> = (HOOKS.iter())
         .filter(|h| h.prebuilt && prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR)
-        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
+        .map(|h| velt_vir::mangle::mangle(h.qualified()))
         .collect();
     let tracked: Vec<&String> = (hooks.iter())
         .filter(|h| v.contains(&format!("{h}_LA(")))

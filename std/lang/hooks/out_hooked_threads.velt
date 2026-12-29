@@ -1,0 +1,32 @@
+// velt/lang/hooks (internal): standard output and standard error in a WebAssembly program of
+// several threads (`#stdout-sys`' `threads` variant): the native writer (out_hooked.velt), but for
+// the flush before an exit, which the end of `velt_main` runs too, with the program going on in its
+// host's turns (host_running.velt).
+
+import { hookCall } from "velt/lang/intrinsics";
+import { hostRunning } from "./host_running";
+
+export {
+  awaitOutput,
+  flushBounded,
+  flushIdle,
+  flushOutput,
+  initOutput,
+  publishOutput,
+  registerExitFlush,
+  stdoutWriteBytes,
+  threadEnd,
+  trackThreads,
+  writeBool,
+  writeByte,
+  writeStr,
+} from "./out_hooked";
+
+/** Writes out what stdout holds; for the end of the program, stdout is this thread's from then on. */
+export function flushForExit(): void {
+  if (hostRunning()) {
+    hookCall("out_flush_bounded");
+  } else {
+    hookCall("out_flush_for_exit");
+  }
+}

@@ -1,0 +1,63 @@
+// A call of unknown code that throws before it gives a promise, spawned: through an interface's
+// method, an overridden method and a function value. The error reaches the `catch` around the
+// `await` of the task, as Node's rejection does (#7516, #7066).
+
+interface Goes {
+  own(n: number): Promise<number>;
+}
+
+class Fails implements Goes {
+  own(n: number): Promise<number> {
+    if (n > 1) {
+      throw new RangeError(`own ${n}`);
+    }
+    return Promise.resolve(n);
+  }
+}
+
+class Base {
+  own(n: number): Promise<number> {
+    return Promise.resolve(n);
+  }
+}
+
+class Over extends Base {
+  override own(n: number): Promise<number> {
+    if (n > 1) {
+      throw new TypeError(`over ${n}`);
+    }
+    return Promise.resolve(n + 10);
+  }
+}
+
+async function tried(name: string, f: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, "caught", e.name, e.message);
+  }
+}
+
+const goes: Goes[] = [new Fails()];
+const bases: Base[] = [new Base(), new Over()];
+const values: ((n: number) => Promise<number>)[] = [(n) => new Fails().own(n)];
+for (const n of [1, 2]) {
+  await tried("interface", async () => await spawn(goes[0].own(n)));
+  await tried("base", async () => await spawn(bases[0].own(n)));
+  await tried("override", async () => await spawn(bases[1].own(n)));
+  await tried("value", async () => await spawn(values[0](n)));
+  for (const g of goes) {
+    try {
+      console.log("here", await spawn(g.own(n)));
+    } catch (e) {
+      console.log("here caught", e.message);
+    }
+  }
+  for (const b of bases) {
+    try {
+      console.log("here", await spawn(b.own(n)));
+    } catch (e) {
+      console.log("here caught", e.message);
+    }
+  }
+}

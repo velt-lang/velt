@@ -22,7 +22,7 @@ type Shape = Vec<(String, String)>;
 /// The shapes of a program's named definitions, by kind and qualified name. One name may be
 /// several definitions' (the hidden structs of object literals, overloads).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::lower) struct Shapes(FxHashMap<String, Vec<Shape>>);
+pub(in crate::lower) struct Shapes(pub(super) FxHashMap<String, Vec<Shape>>);
 
 impl Shapes {
     /// How a definition both versions have changed, as a restart's reason; the first by name.
@@ -109,7 +109,11 @@ impl Cx<'_> {
             }
             Def::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|p| self.type_key(p.ty)).collect();
-                let throws = f.throws.map(|t| self.type_key(t)).unwrap_or_default();
+                // With one error type for all it tells nothing: whether a function throws is in its
+                // compiled signature. (A closure the edit removed, whose definition a warm check
+                // leaves, has none.)
+                let own = (f.throws).filter(|_| self.hir.types().one_error.is_none());
+                let throws = own.map(|t| self.type_key(t)).unwrap_or_default();
                 let ret = self.type_key(f.ret);
                 let sig = format!("({}) => {ret} throws {throws}", params.join(", "));
                 let mut out = vec![(format!("fn {}", f.name), vec![(String::new(), sig)])];

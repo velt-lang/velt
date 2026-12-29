@@ -1,0 +1,4 @@
+// velt/lang/hooks (internal): `#marks` in a program a debug-built `velt` makes: the heap of a
+// WebAssembly program of several threads checks its blocks (heap_marks.velt).
+
+export const MARKS: bool = true;

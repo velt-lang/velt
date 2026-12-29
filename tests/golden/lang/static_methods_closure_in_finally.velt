@@ -1,0 +1,58 @@
+// A static method that uses `this` has a copy for each subclass: a constant's closure called in its
+// `finally` is that copy's own.
+const log: string[] = [];
+let refuses = false;
+
+class A {
+  static label(): string {
+    return "A";
+  }
+
+  static run(k: number): string {
+    const f = (): string => this.label();
+    try {
+      if (k === 1) {
+        return "early";
+      }
+      log.push("body");
+    } finally {
+      log.push(f());
+    }
+    return "end";
+  }
+}
+
+class B extends A {
+  static label(): string {
+    if (refuses) {
+      throw new RangeError("B refuses");
+    }
+    return "B";
+  }
+}
+
+class C extends A {
+  static label(): string {
+    return "C" + log.length;
+  }
+}
+
+function tried(run: () => string): void {
+  let r = "";
+  try {
+    r = run();
+  } catch (e) {
+    r = (e as Error).message;
+  }
+  console.log(r, log.join());
+  log.length = 0;
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  for (const k of [1, 2]) {
+    tried(() => A.run(k));
+    tried(() => B.run(k));
+    tried(() => C.run(k));
+  }
+}

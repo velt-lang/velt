@@ -9,7 +9,7 @@ function* count(k: i64): Generator<i64> throws i64 {
     yield total(n);
     n += 1;
   }
-  throw n;
+  throw n as any;
 }
 try {
   for (const x of count(2)) console.log(x);
@@ -23,7 +23,7 @@ class Counter {
       yield total(n);
       n += 1;
     }
-    throw n;
+    throw n as any;
   }
 }
 class More extends Counter {

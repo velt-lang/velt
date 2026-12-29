@@ -30,7 +30,7 @@ function find(id: i64): Todo | ApiError {
 function title(id: i64): string {
   try {
     return must(find(id)).title;
-  } catch (e) {
+  } catch (e: any) {
     return `${e.status} ${e.message}`;
   }
 }

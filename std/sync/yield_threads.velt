@@ -1,0 +1,9 @@
+// velt/sync (internal): `#thread-yield`, letting another thread run, for `Backoff.snooze`: in a
+// WebAssembly program of several threads a sleep of a microsecond (thread_wait.velt).
+
+import { yieldCore } from "velt/lang/hooks/thread_wait";
+
+/** Gives the core to another thread for a moment. */
+export function yieldThread(): void {
+  yieldCore();
+}

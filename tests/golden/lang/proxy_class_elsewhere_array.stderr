@@ -1,1 +1,2 @@
-the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+Uncaught TypeError: the value is a Proxy of an object that is no `Table`. Cast it to `Table` where the Proxy is made, give the Proxy a `Table` as its target, or cast it to an object type or an interface
+proxy_class_elsewhere_array.velt:20:13

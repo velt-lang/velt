@@ -1,7 +1,7 @@
 // check: no leaks
 // An interface extending `Iterator` / `Iterable` with its type parameters in another order:
-// what `next()` throws is `Iterator`'s `E`, which is `Swapped`'s `X`. Calls through the
-// interface value, through a bound and through `for...of` all see the right error type. So
+// calls through the interface value, through a bound and through `for...of` all pass on what
+// `next()` throws. So
 // does a call through `Pull.next`, an unrelated interface without a `throws` clause that
 // `Lines.next` implements too.
 class Read extends Error {
@@ -10,9 +10,9 @@ class Read extends Error {
   }
 }
 
-interface Swapped<X, Y> extends Iterator<Y, X> {}
+interface Swapped<X, Y> extends Iterator<Y> {}
 
-interface SwappedSource<X, Y> extends Iterable<Y, X> {}
+interface SwappedSource<X, Y> extends Iterable<Y> {}
 
 interface Pull<A> {
   next(): IteratorResult<A>;
@@ -30,7 +30,7 @@ class Lines implements Swapped<Read, string>, Pull<string> {
 }
 
 class File implements SwappedSource<Read, string> {
-  [Symbol.iterator](): Iterator<string, Read> {
+  [Symbol.iterator](): Iterator<string> {
     return new Lines();
   }
 }

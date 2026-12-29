@@ -38,6 +38,6 @@ console.log(y, rest);
 const j: J = { ...({ z: 1 } as J), ...({ y: 2, x: 3 } as J) };
 console.log([j, { ...j }]);
 const k: K = { ...({ z: 1 } as K), ...({ y: 2, x: 3 } as K) };
-try { throw k; } catch (err) { console.log(err); }
+try { throw k as any; } catch (err) { console.log(err); }
 const l: L = { ...({ z: 1 } as L), ...({ y: 2, x: 3 } as L) };
 Promise.resolve(l).then((v) => console.log("p", v));

@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn new_class(
         &mut self,
         d: DefId,
-        slots: Vec<Option<TyId>>,
+        mut slots: Vec<Option<TyId>>,
         written: (Span, Option<&[ast::TypeExpr]>),
         args: &[ast::Expr],
         exp: Option<TyId>,
@@ -109,6 +109,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        self.cx.error_param_slots(d, &mut slots);
         let n = slots.len();
         let self_ty = crate::collect::self_type(self.cx, d, n);
         let ctor = self.cx.adt(d).and_then(|a| a.ctor);

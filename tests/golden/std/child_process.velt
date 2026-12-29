@@ -61,7 +61,7 @@ async function parent() {
   try {
     const missing = await exec("velt-no-such-program", [], { env: noPath });
     console.log(missing.code);
-  } catch (err) {
+  } catch (err: any) {
     console.log(err.code, err.message == "spawn velt-no-such-program ENOENT");
   }
 
@@ -71,7 +71,7 @@ async function parent() {
   console.log("killed", (await idle.wait()) != 0);
   try {
     console.log(await idle.readStdout());
-  } catch (err) {
+  } catch (err: any) {
     console.log(err.code);
   }
   idle.close();

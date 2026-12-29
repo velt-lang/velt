@@ -31,13 +31,13 @@ async function main() {
   console.log(await Promise.all([fa(true), fb(true), fc()]));
   try {
     await Promise.all([fa(true), fb(false)]);
-  } catch (e) {
+  } catch (e: any) {
     console.log(`all rejected with ${which(e)}`);
   }
   console.log(await Promise.race([fa(true), fb(true)]));
   console.log(await Promise.any([fa(false), fb(true)]));
   const settled = await Promise.allSettled([fa(false), fc()]);
   console.log(settled.map((s) => s.status));
-  const typed: Promise<string, A>[] = [fa(true), fc()];
+  const typed: Promise<string>[] = [fa(true), fc()];
   console.log(await Promise.all(typed));
 }

@@ -45,7 +45,7 @@ fn an_object_for_a_debugger_has_its_debug_information_on_windows_too() {
 fn a_program_comes_back_as_it_was_written() {
     let step = std::env::var("VELT_CODEC_STEP").ok();
     let step = step.and_then(|s| s.parse().ok()).unwrap_or(1200);
-    let (mut programs, mut described) = (0, 0);
+    let (mut programs, mut described, mut seeds) = (0, 0, 0);
     for input in goldens().into_iter().step_by(step) {
         for debug_vars in [false, true] {
             let opts = BuildOptions {
@@ -59,6 +59,9 @@ fn a_program_comes_back_as_it_was_written() {
                 ..Default::default()
             };
             let mut sess = Session::new();
+            // (What `velt dev` starts from.)
+            sess.counted_seed = (!debug_vars).then(Default::default);
+            sess.closures_before = (!debug_vars).then(Default::default);
             let program = match debug_vars {
                 false => compile_for_jit(&mut sess, &opts),
                 true => compile_to_vir(&mut sess, &opts),
@@ -72,10 +75,20 @@ fn a_program_comes_back_as_it_was_written() {
                 "{} comes back another",
                 input.display()
             );
+            if let (Some(seed), Some(closures)) = (&sess.counted_seed, &sess.closures) {
+                let back = velt_vir::CountedSeed::read(&seed.written());
+                assert!(back.as_ref() == Some(seed), "{}", input.display());
+                let back = velt_sema::ClosureNames::read(&closures.written());
+                assert!(back.as_ref() == Some(&**closures), "{}", input.display());
+                seeds += 1;
+            }
             programs += 1;
             described += usize::from(!program.debug_types.is_empty());
         }
     }
-    println!("{programs} programs, {described} of them for a debugger");
-    assert!(programs > 5 && described > 2, "{programs}, {described}");
+    println!("{programs} programs, {described} of them for a debugger, {seeds} with counted types");
+    assert!(
+        programs > 5 && described > 2 && seeds > 2,
+        "{programs}, {described}, {seeds}"
+    );
 }

@@ -1,6 +1,6 @@
 // Only the object the closure changes is still used here, not the closure; a weak reference to it
 // is no use of it.
-async function use(p: Promise<number, any>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   try {
     await p;
   } catch (e) {

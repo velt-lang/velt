@@ -28,6 +28,11 @@ pub(crate) const READONLY_ELEMENTS: u8 = 4;
 /// [`super::Frame::local_marks`]: a name of the value of a pair that may be none of its type
 /// (`expr/kept_lists.rs`).
 pub(crate) const PAIR_VALUE: u8 = 8;
+/// [`super::Frame::local_marks`]: an `any` that a `typeof`, a `===` or a `switch` told the type of.
+pub(crate) const TESTED: u8 = 16;
+/// [`super::Frame::local_marks`]: a local that a type predicate of the program was asked about, which
+/// may say of it what isn't so (`(x: unknown): x is string => true`).
+pub(crate) const BELIEVED: u8 = 32;
 
 impl FnCx<'_, '_> {
     /// Marks local `l` with `mark` ([`super::Frame::local_marks`]).
@@ -38,6 +43,12 @@ impl FnCx<'_, '_> {
     /// Does local `l` have `mark`?
     pub(crate) fn local_marked(&self, l: LocalId, mark: u8) -> bool {
         self.f.local_marks.get(&l).is_some_and(|m| m & mark != 0)
+    }
+
+    /// Does the local `l` hold a `t`, a string, a number or a `bool` it is narrowed to, by a test and not
+    /// by what the program says?
+    pub(crate) fn surely_holds(&mut self, l: LocalId, t: TyId) -> bool {
+        self.is_value_type(t) && self.local_marked(l, TESTED) && !self.local_marked(l, BELIEVED)
     }
 
     /// Records local `l` declared with the written type `ty` when that is a read-only array.

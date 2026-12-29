@@ -54,16 +54,6 @@ export function check(s: usize): IoStatus {
   return e !== 0 ? osError(e) : ok();
 }
 
-/** The state of the stream of handle `h` now (`check` under its lock). */
-export function checkNow(h: u64): IoStatus {
-  const s = tb.enter(h);
-  const st = check(s);
-  if (s !== 0) {
-    tb.leave(s);
-  }
-  return st;
-}
-
 /**
  * Before a send hands work to the peer (a task of this program may run it on another worker at
  * once): what this thread printed comes first (`wk.publish`, as the runtime did at its
@@ -220,15 +210,18 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
     if (got.code !== 0) {
       return failed({ code: got.code, message: got.message }, "");
     }
-    const s = tb.enter(h);
-    if (s === 0) {
-      return failed(closed(), "");
-    }
     let bytes = got.value;
-    const carried = m.ld32(s + io.S_CARRY_LEN);
-    const word = m.ld32(s + io.S_CARRY);
-    m.st32(s + io.S_CARRY_LEN, 0);
-    tb.leave(s);
+    let carried: u32 = 0;
+    let word: u32 = 0;
+    const s = tb.enter(h);
+    // Another worker may have closed it since the read: what was read is the caller's all the same,
+    // as `read`'s. The bytes kept from the read before went with the stream.
+    if (s !== 0) {
+      carried = m.ld32(s + io.S_CARRY_LEN);
+      word = m.ld32(s + io.S_CARRY);
+      m.st32(s + io.S_CARRY_LEN, 0);
+      tb.leave(s);
+    }
     if (carried !== 0) {
       const all: u8[] = [];
       for (let i: u32 = 0; i < carried; i++) {
@@ -257,11 +250,12 @@ export async function readString(h: u64, max: u64): Promise<IoResult<string>> {
         m.st32(c + io.S_CARRY, word);
         m.st32(c + io.S_CARRY_LEN, keep as u32);
         tb.leave(c);
+        arrayTruncate(bytes, from);
+        if (bytes.length === 0) {
+          continue;
+        }
       }
-      arrayTruncate(bytes, from);
-      if (bytes.length === 0) {
-        continue;
-      }
+      // Closed: there is no next read to keep it for, and it shows as U+FFFD, as at the end.
     }
     return value(utf8DecodeLossy(bytes));
   }

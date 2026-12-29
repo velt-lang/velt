@@ -277,18 +277,13 @@ impl FnLower<'_, '_> {
                 _ => this,
             };
             let targs = self.cx.method_targs(m, ty);
-            let f = self.cx.func_for_direct(m, targs, self.mode);
             let out = self.temp(Ty::Ptr);
             // User code runs outside a transfer under way (std's transfer map): its own
             // copies are not looked up in the transfer's map.
             let depth = Place::local(self.temp(Ty::U32));
             self.xfer_suspend(depth.clone());
-            self.call(
-                vir::Callee::Func(f),
-                vec![this],
-                Some(Place::local(out)),
-                false,
-            );
+            // A copy has no one to hand an error to: one out of it is uncaught, as out of a drop.
+            self.call_plain(m, targs, vec![this], Some(Place::local(out)));
             self.xfer_resume(Operand::Copy(depth));
             self.terminate(Terminator::Return(Operand::Copy(Place::local(out))));
             return;
@@ -361,8 +356,7 @@ impl FnLower<'_, '_> {
             crate::lower::ice(format_args!("std's `Map` has no `rehashCopied`"));
         };
         let targs = self.cx.method_targs(m, ty);
-        let f = self.cx.func_for_direct(m, targs, self.mode);
-        self.call(vir::Callee::Func(f), vec![new], None, false);
+        self.call_plain(m, targs, vec![new], None);
     }
 
     /// May a `Map` key of type `k` hash by its identity (an address: glue/eq.rs `hash_value`)?
