@@ -16,6 +16,7 @@ mod features;
 mod fresh;
 mod marks;
 mod requests;
+mod says_same;
 mod slow;
 mod tokens;
 
@@ -42,6 +43,8 @@ use crate::{manifest, workspace_symbols, ProgramLoader};
 pub(crate) use checks::work as check;
 use checks::{Checked, Checks};
 use fresh::{beside_disk, Analyses, What};
+#[cfg(test)]
+pub(crate) use says_same::moved_along;
 
 /// Quiet time after an edit before the document is re-analyzed.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -275,8 +278,12 @@ impl Server<'_> {
                     let doc = p.text_document;
                     let old = self.docs.get(&doc.uri).map(|d| d.text.clone());
                     self.docs.change(&doc.uri, change.text, doc.version);
-                    self.drop_waiting(&doc.uri, &old.unwrap_or_default());
+                    let old = old.unwrap_or_default();
+                    self.drop_waiting(&doc.uri, &old);
                     self.say_at_once(&doc.uri);
+                    if self.only_moved(&doc.uri, &old) {
+                        return Ok(());
+                    }
                     let what = match manifest::is_manifest(&documents::uri_to_path(&doc.uri)) {
                         true => What::Existence,
                         false => What::Text,
