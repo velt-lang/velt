@@ -12,8 +12,8 @@
 // can run again (sched_end.velt). The exit code reaches the host through `done`.
 //
 // A turn whose tasks are always ready (a loop on `yieldNow()`) never comes to that wait, and no host
-// promise settles while it runs. So while one is pending, a turn that has run for `SLICE_NS` returns
-// too and has the host call the next one at once (`again`).
+// promise settles while it runs. So while one is pending, a turn that has run for `SLICE_NS` and has a
+// task ready returns too and has the host call the next one at once (`again`).
 //
 // Host promises (`declare host("m") async function`, rt_abi_async.md §1.4) are leaves of this
 // executor (`schedHostPromise`): a heap future under the id the glue keeps the JS promise by,
@@ -35,6 +35,7 @@ import * as end from "./sched_end";
 import * as hw from "./host_wait";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
+import * as q from "./sched_queue";
 import * as rt from "./sched_root";
 import { clock } from "./sched_sleep";
 import * as t from "./sched_task";
@@ -149,6 +150,15 @@ function sliceOver(): bool {
   return false;
 }
 
+/**
+ * Does worker `e` have a task to run now: queued, woken from elsewhere, or the last one again? With
+ * none the next step comes to the turn's own end, and a turn asked for would find nothing: a worker
+ * would keep a request open for it (`waitUntil`).
+ */
+function ready(e: usize): bool {
+  return q.any(e) || (m.ld(e + t.E_AGAIN) | m.load(e + t.E_INBOX)) !== 0;
+}
+
 /** `velt_turn()`: a turn (module docs). Nothing to do once the program ended. */
 @cExport("velt_turn")
 export function velt_turn(): void {
@@ -205,7 +215,7 @@ function turn(): void {
       return;
     }
     if (stdUsed("hostPromises")) {
-      if (PENDING.get() !== 0 && sliceOver()) {
+      if (PENDING.get() !== 0 && sliceOver() && ready(e)) {
         hs.pause();
         again();
         return;
