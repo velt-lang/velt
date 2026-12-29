@@ -1,0 +1,3 @@
+closure_by_any_key_in_sent_list.velt:22:5: error: this function can be called on another thread, and it changes `n`
+closure_by_any_key_in_sent_list.velt:25:3: but it is stored in a `Parcel[]`, which is sent on a channel here
+closure_by_any_key_in_sent_list.velt:13:3: it is stored in a field of an `any` here, by a name that isn't known: it may be `Parcel.work`

@@ -1,0 +1,412 @@
+// A function stored through an `any` crosses with the object it was stored in, however the `any` came to
+// be that object: errors/closure_by_any_in_sent_list has the lists an object is sent in. (Each here
+// has a field and a type of its own, which tells it from the others.)
+import { channel } from "velt/sync";
+
+class Other {
+  cb: ((s: string[]) => number) | null = null;
+}
+
+class Kept {
+  n = 0;
+}
+
+class Root {}
+
+class PBox {
+  n = 0;
+  box: (() => void) | null = null;
+}
+
+class Base {}
+
+class Box<T> extends Base {
+  constructor(public inner: T) {
+    super();
+  }
+}
+
+function fillBox(b: Base, f: () => void) {
+  const a: any = b;
+  a.inner.box = f;
+}
+
+class PDerived {
+  n = 0;
+  derived: ((a: string) => void) | null = null;
+}
+
+class Derived extends PDerived {
+  more = 1;
+}
+
+class Leaf extends Root {
+  leaf: ((a: number) => void) | null = null;
+}
+
+function fillRoot(r: Root, f: (a: number) => void) {
+  const a: any = r;
+  a.leaf = f;
+}
+
+class PSecond {
+  n = 0;
+  second: ((a: boolean) => void) | null = null;
+}
+
+function fillTwo(o: any, f: (a: boolean) => void) {
+  o.second = f;
+}
+
+class PAssigned {
+  n = 0;
+  assigned: ((a: string, b: string) => void) | null = null;
+}
+
+class PTurned {
+  n = 0;
+  turned: ((a: string, b: number) => void) | null = null;
+}
+
+class PReturned {
+  n = 0;
+  returned: ((a: number, b: string) => void) | null = null;
+}
+
+function made(x: PReturned): any {
+  return x;
+}
+
+class PField {
+  n = 0;
+  field: ((a: number, b: number) => void) | null = null;
+}
+
+class Reg {
+  map: any = null;
+}
+
+class PElement {
+  n = 0;
+  element: ((a: boolean, b: string) => void) | null = null;
+}
+
+class PEach {
+  n = 0;
+  each: ((a: string, b: boolean) => void) | null = null;
+}
+
+class PValue {
+  n = 0;
+  value: ((a: boolean, b: boolean) => void) | null = null;
+}
+
+function fillBy(o: any, f: (a: boolean, b: boolean) => void) {
+  o.value = f;
+}
+
+function run(
+  g: (o: any, f: (a: boolean, b: boolean) => void) => void,
+  x: any,
+  f: (a: boolean, b: boolean) => void,
+) {
+  g(x, f);
+}
+
+class PGeneric {
+  n = 0;
+  generic: ((a: number, b: boolean) => void) | null = null;
+}
+
+function fillAny<T>(o: T, f: (a: number, b: boolean) => void) {
+  const a: any = o;
+  a.generic = f;
+}
+
+class PCaught {
+  n = 0;
+  caught: ((a: boolean, b: number) => void) | null = null;
+}
+
+class PEither {
+  n = 0;
+  either: ((a: string, b: string, c: string) => void) | null = null;
+}
+
+class PSlot {
+  n = 0;
+  slot: ((a: string, b: string, c: number) => void) | null = null;
+}
+
+interface Filler {
+  fill(o: any, f: (a: string, b: string, c: number) => void): void;
+}
+
+class Fills implements Filler {
+  fill(o: any, f: (a: string, b: string, c: number) => void) {
+    o.slot = f;
+  }
+}
+
+class PCalled {
+  n = 0;
+  called: ((a: string, b: number, c: number) => void) | null = null;
+}
+
+class Calls {
+  fill(o: any, f: (a: string, b: number, c: number) => void) {
+    o.called = f;
+  }
+}
+
+class PLater {
+  n = 0;
+  later: ((a: number, b: string, c: string) => void) | null = null;
+}
+
+async function fillLater(o: any, f: (a: number, b: string, c: string) => void) {
+  await sleep(1);
+  o.later = f;
+}
+
+class PBuilt {
+  n = 0;
+  built: ((a: string, b: number, c: string) => void) | null = null;
+}
+
+class Maker {
+  constructor(o: any, f: any) {
+    o.built = f;
+  }
+}
+
+class PStat {
+  n = 0;
+  stat: ((a: number, b: number, c: string) => void) | null = null;
+}
+
+class Puts {
+  static put(o: any, f: (a: number, b: number, c: string) => void) {
+    o.stat = f;
+  }
+}
+
+class PViewed {
+  n = 0;
+  viewed: ((a: number, b: string, c: number) => void) | null = null;
+}
+
+type Viewed = { viewed: ((a: number, b: string, c: number) => void) | null };
+
+class PWritten {
+  n = 0;
+  written: ((a: boolean, b: string, c: string) => void) | null = null;
+}
+
+async function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+
+  {
+    const p = new PBox();
+    fillBox(new Box<PBox>(p), () => {
+      n += 1;
+    });
+    channel<PBox[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PDerived();
+    const s = new Derived();
+    const a: any = s;
+    a.derived = (a: string) => {
+      n += 1;
+    };
+    channel<PDerived[]>(1).trySend([s]);
+  }
+
+  {
+    const s = new Leaf();
+    fillRoot(s, (a: number) => {
+      n += 1;
+    });
+    channel<Leaf[]>(1).trySend([s]);
+  }
+
+  {
+    const p = new PSecond();
+    fillTwo(new Kept(), () => {});
+    fillTwo(p, (a: boolean) => {
+      n += 1;
+    });
+    channel<PSecond[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PAssigned();
+    let a: any = new Kept();
+    a = p;
+    a.assigned = (a: string, b: string) => {
+      n += 1;
+    };
+    channel<PAssigned[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PTurned();
+    let a: any = new Kept();
+    const turn = () => {
+      a = p;
+    };
+    turn();
+    a.turned = (a: string, b: number) => {
+      n += 1;
+    };
+    channel<PTurned[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PReturned();
+    const a = made(p);
+    a.returned = (a: number, b: string) => {
+      n += 1;
+    };
+    channel<PReturned[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PField();
+    const r = new Reg();
+    r.map = p;
+    r.map.field = (a: number, b: number) => {
+      n += 1;
+    };
+    channel<PField[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PElement();
+    const all: any[] = [p];
+    all[0].element = (a: boolean, b: string) => {
+      n += 1;
+    };
+    channel<PElement[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PEach();
+    const all: any[] = [p];
+    all.forEach((a) => {
+      a.each = (a: string, b: boolean) => {
+        n += 1;
+      };
+    });
+    channel<PEach[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PValue();
+    fillBy(new Kept(), () => {});
+    run(fillBy, p, (a: boolean, b: boolean) => {
+      n += 1;
+    });
+    channel<PValue[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PGeneric();
+    fillAny(p, (a: number, b: boolean) => {
+      n += 1;
+    });
+    channel<PGeneric[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PCaught();
+    try {
+      throw p;
+    } catch (e) {
+      (e as any).caught = (a: boolean, b: number) => {
+        n += 1;
+      };
+    }
+    channel<PCaught[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PEither();
+    const a: any = p.n > 5 ? new Kept() : p;
+    a.either = (a: string, b: string, c: string) => {
+      n += 1;
+    };
+    channel<PEither[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PSlot();
+    new Fills().fill(new Kept(), () => {});
+    const q: Filler = new Fills();
+    q.fill(p, (a: string, b: string, c: number) => {
+      n += 1;
+    });
+    channel<PSlot[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PCalled();
+    new Calls().fill(new Kept(), () => {});
+    const r: any = new Calls();
+    r.fill(p, (a: string, b: number, c: number) => {
+      n += 1;
+    });
+    channel<PCalled[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PLater();
+    await fillLater(p, (a: number, b: string, c: string) => {
+      n += 1;
+    });
+    channel<PLater[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PBuilt();
+    const make: any = Maker;
+    new make(p, (a: string, b: number, c: string) => {
+      n += 1;
+    });
+    channel<PBuilt[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PStat();
+    const puts: any = Puts;
+    puts.put(p, (a: number, b: number, c: string) => {
+      n += 1;
+    });
+    channel<PStat[]>(1).trySend([p]);
+  }
+
+  {
+    const p = new PViewed();
+    const a: any = p;
+    a.viewed = (a: number, b: string, c: number) => {
+      n += 1;
+    };
+    const s = a as Viewed;
+    channel<Viewed[]>(1).trySend([s]);
+  }
+
+  {
+    const p = new PWritten();
+    p.written = null;
+    const a: any = p;
+    a.written = (a: boolean, b: string, c: string) => {
+      n += 1;
+    };
+    channel<PWritten[]>(1).trySend([p]);
+  }
+  console.log(n);
+}
