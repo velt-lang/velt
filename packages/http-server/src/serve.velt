@@ -9,6 +9,7 @@ import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
 import { SocketWatch } from "./websocket/watch";
 import { ConnectionLimit } from "./connection_limit";
+import { TlsLimit } from "./tls_limit";
 import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
 import { SpeaksH2 } from "./h2/serve";
 import { acceptEach, acceptOn, closeAll, OwnListeners } from "./accept";
@@ -74,7 +75,9 @@ async function serveAny<E, H extends Http2>(
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
   const listener = await listenTls(addr, { ...tls, alpn: alpn });
-  return await serveOn(opts, handler, listener, true, "", http2);
+  const max = opts.maxConnections;
+  const limit = max === undefined || Number.isNaN(max) ? null : new TlsLimit(max);
+  return await serveOn(opts, handler, listener, true, "", http2, limit);
 }
 
 /**
@@ -175,6 +178,7 @@ async function serveOn<E, H extends Http2>(
   secure: bool,
   later: string,
   http2: H,
+  tlsLimit: ConnectionLimit | null = null,
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -216,7 +220,9 @@ async function serveOn<E, H extends Http2>(
       connections:
         opts.maxConnections === undefined || Number.isNaN(opts.maxConnections)
           ? null
-          : shared(new Mutex(new ConnectionLimit(opts.maxConnections))),
+          : shared(
+            new Mutex<ConnectionLimit>(tlsLimit ?? new ConnectionLimit(opts.maxConnections)),
+          ),
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),
