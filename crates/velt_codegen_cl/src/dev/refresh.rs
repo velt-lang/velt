@@ -183,7 +183,10 @@ impl DevSession {
         let pause = self.pause.filter(|_| reload);
         Told::around(told, || {
             for &(slot, code) in &stores {
-                slot.set(code as *const u8);
+                match reload {
+                    true => slot.set(code as *const u8),
+                    false => slot.starts_with(code as *const u8),
+                }
                 if let Some(pause) = pause {
                     std::thread::sleep(pause);
                 }

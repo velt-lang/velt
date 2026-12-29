@@ -43,6 +43,8 @@ pub(crate) struct Inputs<'a> {
     pub runtime: &'a [(String, usize)],
     /// The session's first version (sizes its arena).
     pub first: bool,
+    /// The threads to compile on.
+    pub jobs: usize,
     /// Describe the code to debuggers (`debug_info::jit`).
     pub debug_info: bool,
     /// The statics of the program this version imports under a symbol (in `imports`) instead of
@@ -67,6 +69,7 @@ pub(crate) fn compile(
         imports,
         runtime,
         first,
+        jobs,
         debug_info,
         shared_statics,
         wanted_statics,
@@ -101,7 +104,7 @@ pub(crate) fn compile(
             kept: None,
             ready: None,
             used,
-            jobs: velt_vir::parallel::jobs(),
+            jobs,
         },
     )?;
     #[cfg(all(windows, target_arch = "x86_64"))]

@@ -22,7 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use std::collections::HashSet;
 use velt_build_cache::{Key, KeyHasher};
+use velt_codegen_cl::Called;
 use velt_common::chunks::{self, Chunks};
 
 use super::handed::{self, Handed};
@@ -38,6 +40,13 @@ pub const KEEP_ENV: &str = "VELT_DEV_KEEP";
 /// The build cache's kind of file.
 const KIND: &str = "dev-start";
 const HEADER: &str = "velt-dev-start 1";
+
+/// `off`: a start makes the code of every function before the program runs, also of those the last start did not
+/// call.
+pub const LATE_ENV: &str = "VELT_DEV_LATE";
+
+/// When the functions a start called are written for the next: once soon, for a program that is ended soon.
+const AFTER_ITS_START: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)];
 
 /// So long nobody saved: then the version that runs is written in place of the one a save made old.
 const AFTER_A_SAVE: Duration = Duration::from_secs(30);
@@ -129,6 +138,39 @@ impl Place {
         }))
     }
 
+    /// The functions the program's last start called (`velt_codegen_cl::called_as`); none where that isn't known.
+    /// Only the order goes by it in which code is made, so it needn't be of this very program.
+    pub fn called(&self) -> HashSet<u64> {
+        let off = std::env::var(LATE_ENV).is_ok_and(|v| v == "off" || v == "0");
+        let bytes = (!off).then(|| std::fs::read(self.calls()).ok()).flatten();
+        let list = bytes.as_deref().and_then(calls_in).unwrap_or_default();
+        list.into_iter().collect()
+    }
+
+    fn calls(&self) -> PathBuf {
+        self.file.with_extension("calls")
+    }
+
+    /// Writes for the next start what the program has called some seconds from now.
+    pub fn notes_calls(self, called: Called) {
+        let write = move || {
+            stands_back();
+            let mut last = 0;
+            for wait in AFTER_ITS_START {
+                std::thread::sleep(wait);
+                let now = called.now();
+                if now.len() != last {
+                    last = now.len();
+                    let _ = write_whole(&self.calls(), &calls_of(&now));
+                }
+            }
+        };
+        // (Without the thread the next start makes all code first.)
+        let _ = std::thread::Builder::new()
+            .name("velt-dev-calls".into())
+            .spawn(write);
+    }
+
     /// Takes the version there away: it is damaged, or not what its sources give.
     pub fn drop_it(&self) {
         let _ = std::fs::remove_file(&self.file);
@@ -144,18 +186,37 @@ impl Place {
         let failed = |e: std::io::Error| e.to_string();
         let dir = cache.own_dir_for_write(KIND).map_err(failed)?;
         make_room(&dir, &self.file, most - bytes.len() as u64);
-        // (Another write of this process may not be done.)
-        static WRITES: AtomicU32 = AtomicU32::new(0);
-        let n = WRITES.fetch_add(1, Ordering::Relaxed);
-        let name = format!("{}-{n}.tmp", std::process::id());
-        let beside = self.file.with_extension(name);
-        let moved =
-            std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, &self.file));
-        moved.map_err(|e| {
-            let _ = std::fs::remove_file(&beside);
-            failed(e)
-        })
+        write_whole(&self.file, bytes).map_err(failed)
     }
+}
+
+/// Writes `file` whole or not at all.
+fn write_whole(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // (Another write of this process may not be done.)
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let beside = file.with_extension(format!("{}-{n}.tmp", std::process::id()));
+    let moved = std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, file));
+    moved.inspect_err(|_| {
+        let _ = std::fs::remove_file(&beside);
+    })
+}
+
+/// The bytes of a list of functions, after their checksum.
+fn calls_of(list: &[u64]) -> Vec<u8> {
+    let mut all = vec![];
+    chunks::list(&mut all, list.iter(), |out, n| chunks::number(out, *n));
+    let mut out = vec![];
+    chunks::number(&mut out, contents_hash(&all));
+    out.extend(all);
+    out
+}
+
+/// What [`calls_of`] wrote.
+fn calls_in(bytes: &[u8]) -> Option<Vec<u64>> {
+    let mut c = Chunks(bytes);
+    (c.number()? == contents_hash(c.0)).then_some(())?;
+    c.list(Chunks::number)
 }
 
 /// Removes the files of `dir` but `file`, the oldest first, until they take at most `left` bytes; and those
@@ -168,7 +229,7 @@ fn make_room(dir: &Path, file: &Path, left: u64) {
             let meta = e.metadata().ok()?;
             Some((meta.modified().ok()?, meta.len(), e.path()))
         })
-        .filter(|(.., path)| path != file)
+        .filter(|(.., path)| path != file && *path != file.with_extension("calls"))
         .collect();
     there.sort_unstable_by_key(|(time, ..)| std::cmp::Reverse(*time));
     let mut taken = 0;
