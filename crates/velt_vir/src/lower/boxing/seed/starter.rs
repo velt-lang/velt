@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use velt_sema::hir::{self, Def};
+use velt_sema::hir::{self, Def, Defs};
 
 use super::traced::TracedSeed;
 use super::wanted::BETWEEN;
@@ -96,7 +96,7 @@ fn in_all<'a>(
 }
 
 /// The modules `defs` are of, std's left out. (A definition of the program's own file names none.)
-pub(super) fn modules_of(defs: &[Def]) -> BTreeSet<String> {
+pub(super) fn modules_of(defs: &Defs) -> BTreeSet<String> {
     let mut last = "";
     let modules = defs.iter().filter_map(|d| {
         let name = match d {

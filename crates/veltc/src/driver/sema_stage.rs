@@ -95,6 +95,9 @@ pub(super) fn sema_stage(
                     super::units_background::want_packages(&opts.input, missed);
                 }
             }
+            if hir.is_none() {
+                super::jsx_runtime::settle(sess, opts, &scope, loaded);
+            }
             return finish_sema(sess, opts, hir);
         }
         let unserved = unserved || late.is_some();

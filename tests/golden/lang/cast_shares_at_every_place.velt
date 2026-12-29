@@ -1,0 +1,243 @@
+// Two names of one object, whatever place gives the second: a typed callback, a pattern, a list in a list,
+// a rest parameter, a field's first value, a setter, a static, an `await`. The last lines write and delete a
+// key known only at run time, of another object: it may be any field, and the casts share all the same
+// (#7852).
+// check: no leaks
+type P = { n: number; t?: string; o?: { k: number } };
+type W = { n: number | string; o?: { k: number } };
+
+const js = (x: any): string => JSON.stringify(x);
+
+function say(what: string, run: () => string): void {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, "stops", (e as Error).name);
+  }
+}
+
+let held: any = null;
+
+class D {
+  p: P = held;
+}
+
+class St {
+  static p: P | null = null;
+}
+
+const mk = (): any => ({ n: 1, t: "a", o: { k: 1 } });
+
+function both(s: any, v: P): string {
+  v.n = 2;
+  s.t = "b";
+  v.o!.k = 3;
+  const a = js(s) + js(v);
+  s.o = { k: 4 };
+  s.n = 5;
+  v.t = "c";
+  return a + " " + js(s) + js(v) + v.o!.k + s.o.k;
+}
+
+class Two {
+  n = 1;
+  t = "a";
+}
+
+say("forEach typed callback", () => {
+  const s = mk();
+  const xs: any = [s];
+  xs.forEach((v: P) => {
+    v.n = 7;
+  });
+  return js(s);
+});
+say("map typed callback", () => {
+  const s = mk();
+  const xs: any = [s];
+  const r: P[] = xs.map((v: P) => v);
+  return both(s, r[0]);
+});
+say("for of cast list", () => {
+  const s = mk();
+  const xs: any = [s];
+  let r = "";
+  for (const v of xs as P[]) {
+    r += both(s, v);
+  }
+  return r;
+});
+say("destructured", () => {
+  const s = mk();
+  const w: any = { p: s };
+  const { p } = w as { p: P };
+  return both(s, p);
+});
+say("nested lists", () => {
+  const s = mk();
+  const w: any = [[s]];
+  return both(s, (w as P[][])[0][0]);
+});
+say("Object.values", () => {
+  const s = mk();
+  const w: any = { a: s };
+  return both(s, (Object.values(w) as P[])[0]);
+});
+say("map values", () => {
+  const s = mk();
+  const w: any = new Map<string, any>([["a", s]]);
+  return both(s, (w as Map<string, any>).get("a") as P);
+});
+say("closure result", () => {
+  const s = mk();
+  const f: any = () => s;
+  return both(s, f() as P);
+});
+say("conditional", () => {
+  const s = mk();
+  const v = (s.n === 1 ? s : null) as P | null;
+  return both(s, v!);
+});
+say("or default", () => {
+  const s = mk();
+  const w: any = {};
+  const v: P = (w.no ?? s) as P;
+  return both(s, v);
+});
+say("rest args", () => {
+  const s = mk();
+  const f = (...ps: P[]): string => both(s, ps[0]);
+  return f(...([s] as any));
+});
+say("default field", () => {
+  const s = mk();
+  held = s;
+  return both(s, new D().p);
+});
+say("setter", () => {
+  const s = mk();
+  class C {
+    #p: P | null = null;
+    set p(x: any) {
+      this.#p = x;
+    }
+    get q(): P {
+      return this.#p!;
+    }
+  }
+  const c = new C();
+  c.p = s;
+  return both(s, c.q);
+});
+say("static", () => {
+  const s = mk();
+  St.p = s;
+  return both(s, St.p!);
+});
+say("wide list push", () => {
+  const s: any = [{ n: 1 }];
+  const v = s as W[];
+  v.push({ n: "y" });
+  v[0].n = "z";
+  s.push({ n: 3 });
+  return js(s) + js(v) + v.length + s.length;
+});
+say("wide inner", () => {
+  const s: any = { in: { n: 1 } };
+  const v = s as { in: W };
+  v.in.n = "q";
+  const a = js(s);
+  v.in = { n: 8, o: { k: 2 } };
+  s.in.n = 9;
+  return a + js(s) + js(v);
+});
+say("array index any", () => {
+  const s: any = [{ n: 1 }, { n: 2 }];
+  const v = s as { n: number }[];
+  s[0] = { n: 9 };
+  v[1] = { n: 8 };
+  s[1].n = 7;
+  return js(s) + js(v);
+});
+say("splice", () => {
+  const s: any = [{ n: 1 }, { n: 2 }];
+  const v = s as { n: number }[];
+  s.splice(0, 1);
+  v[0].n = 5;
+  v.reverse();
+  return js(s) + js(v);
+});
+say("tuple", () => {
+  const s: any = [{ n: 1 }, "a"];
+  const v = s as [{ n: number }, string];
+  v[1] = "b";
+  s[0].n = 4;
+  v[0] = { n: 6 };
+  return js(s) + js(v);
+});
+say("added key any", () => {
+  const s: any = { n: 1 };
+  const v = s as P;
+  s.t = "new";
+  const a = v.t;
+  v.o = { k: 1 };
+  return js(s) + js(v) + a + s.o?.k;
+});
+say("added key computed", () => {
+  const s: any = { n: 1 };
+  const v = s as P;
+  const k = ["t"][0];
+  s[k] = "new";
+  return js(s) + js(v) + v.t;
+});
+say("generic field", () => {
+  const s = mk();
+  class Box<T> {
+    constructor(public v: T) {}
+  }
+  const b = new Box<P>(s);
+  return both(s, b.v);
+});
+say("spread keeps inner", () => {
+  const s = mk();
+  const v = { ...(s as P) };
+  v.o!.k = 42;
+  v.n = 43;
+  return js(s) + js(v);
+});
+say("union of lists", () => {
+  const s: any = { list: [{ n: 1 }] };
+  const v = s as { list: { n: number }[] | string };
+  if (typeof v.list !== "string") {
+    v.list[0].n = 2;
+    v.list.push({ n: 3 });
+  }
+  s.list[1].n = 4;
+  return js(s) + js(v);
+});
+
+async function later(): Promise<void> {
+  const s = mk();
+  const give = async (): Promise<any> => s;
+  const v: P = await give();
+  console.log("await", both(s, v));
+  const all = (await Promise.all([give()])) as P[];
+  console.log("all", both(s, all[0]));
+}
+
+await later();
+say("computed key of a class", () => {
+  const s: any = new Two();
+  const v: P = s;
+  const k = ["n"][0];
+  s[k] = 4;
+  v.t = "z";
+  return js(s) + js(v);
+});
+say("computed delete", () => {
+  const q: any = {};
+  const k = ["z"][0];
+  q[k] = 1;
+  delete q[k];
+  return js(q);
+});

@@ -20,7 +20,7 @@ export type InstallOptions = {
   std?: string;
 };
 
-/** The package others are dependencies of. */
+/** The package others are dependencies of; its `dependencies` are also those of its tests and tools. */
 export type RootPackage = { manifest: Manifest; dir: string; dependencies: string[] };
 
 /** One package of a build. Its settings are in its manifest. */
@@ -32,6 +32,8 @@ export type GraphPackage = {
   dependencies: Map<string, string>;
   /** npm package → its directory, for those its git dependencies provide. */
   npm: Map<string, string>;
+  /** Those of `npm` that only its dev dependencies provide. */
+  devNpm: string[];
   /** Whether it comes from a registry or a repository, not from this machine. */
   fetched: bool;
   /** Whether it is a commit's checkout: the whole tree is there, its C headers too. */
@@ -69,6 +71,9 @@ export type Installed = {
   pin: string | null;
   /** The directories of the workspace's members; none outside a workspace. */
   members: string[];
-  /** The manifests on this machine that the result depends on, as absolute paths. */
+  /**
+   * The manifests on this machine that the result depends on, and the files of other workspaces, as
+   * absolute paths.
+   */
   manifests: string[];
 };

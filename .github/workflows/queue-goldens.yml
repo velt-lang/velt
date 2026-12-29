@@ -386,6 +386,10 @@ jobs:
         with:
           name: goldens-${{ inputs.os }}
           path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # The programs of several threads run in it, whose test is in the first shard
+      # (crates/xtask/src/golden_archive.rs `shard_tests`).
+      - if: inputs.os == 'ubuntu-latest' && startsWith(matrix.shard, '1/')
+        uses: ./.github/actions/chrome
       - name: cargo xtask check --full --part wasm --archive golden.tar
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}

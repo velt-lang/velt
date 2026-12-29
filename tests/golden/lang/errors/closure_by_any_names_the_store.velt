@@ -1,0 +1,32 @@
+// A function an `any` puts into two objects, of which one is sent: the error names the store in that
+// one.
+import { channel } from "velt/sync";
+
+class Parcel {
+  work: (() => void) | null = null;
+}
+
+class Kept {
+  own: (() => void) | null = null;
+}
+
+class Other {
+  cb: ((s: string) => number) | null = null;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+  const hit = () => {
+    n += 1;
+  };
+  const k = new Kept();
+  const kept: any = k;
+  kept.own = hit;
+  const p = new Parcel();
+  const a: any = p;
+  a.work = hit;
+  channel<Parcel[]>(1).trySend([p]);
+  console.log(n);
+}
