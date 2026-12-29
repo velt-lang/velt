@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use std::collections::HashSet;
 use velt_codegen_cl::{DevSession, JitProgram};
 
 use super::handed::{self, Handed};
@@ -122,13 +123,16 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             let _ = crate::dev::handover::report_read(socket);
         }
     };
+    // The functions the last start called: their code is made before the program starts, the others' behind it.
+    let called = place.as_ref().map(Place::called).unwrap_or_default();
     // The version the last process built, if there is one and this process can run it.
     let mut behind = None;
     let handed = (socket.as_ref())
         .filter(|_| !ahead && std::env::var_os(handed::HANDED_ENV).is_some())
         .and_then(|socket| {
             let take = || Ok(Some((handed::take(socket)?, None)));
-            run_version(take, RUNS_HANDED, &opts, args.build.verbose, &mut session)
+            let build = (&opts, args.build.verbose);
+            run_version(take, RUNS_HANDED, build, &called, &mut session)
         });
     let handed = handed.or_else(|| {
         // (What a version that could not run left there.)
@@ -140,7 +144,13 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             let kept = place.take()?;
             Ok(kept.map(|k| (k.version, Some((k.stamp, k.said)))))
         };
-        run_version(take, RUNS_KEPT, &opts, args.build.verbose, &mut session)
+        run_version(
+            take,
+            RUNS_KEPT,
+            (&opts, args.build.verbose),
+            &called,
+            &mut session,
+        )
     });
     let mut stamp = None;
     let loaded = match handed {
@@ -197,6 +207,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     .is_ok()
                     .then(|| super::edits::Snapshot::of_build(&sess, &opts.input));
                 let built_here = behind.is_none();
+                let calls_to = place.clone().filter(|_| loaded.is_ok());
                 let mut keeper = Keeper::of(place.take(), stamp.take(), &files);
                 if built_here {
                     keeper.runs(&mut sess, &files, Duration::ZERO);
@@ -204,6 +215,9 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                 let built = built_here.then_some((&mut sess, own));
                 let state = super::swap::Carried::of_start(behind.as_ref(), built).with(keeper);
                 let hands = takes && !args.control;
+                if let Some(place) = calls_to {
+                    place.notes_calls(session.called());
+                }
                 super::swap::serve_reloads(
                     channel,
                     opts.clone(),
@@ -213,7 +227,18 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     (&args.build, hands),
                 )
             }
-            Ok(None) => {}
+            Ok(None) => {
+                // Nobody asks for a reload: only what is left of the code is made behind the program.
+                let verbose = args.build.verbose;
+                if let Some(program) = behind.as_mut().and_then(|b| b.left(&session)) {
+                    let make = move || drop(super::swap::made(session, &program, verbose));
+                    let made = std::thread::Builder::new().name("velt-dev-code".into());
+                    if let Err(e) = made.spawn(make) {
+                        crate::style::error(&format!("velt dev: cannot start a thread: {e}"));
+                        return left(1);
+                    }
+                }
+            }
             Err(e) => {
                 crate::style::error(&format!("velt dev: {e}"));
                 return left(1);
@@ -239,13 +264,14 @@ const RUNS_KEPT: &str = "the version kept from the last start";
 /// The stamp and the warnings that go with a version kept on disk.
 type With = Option<(String, String)>;
 
-/// Loads the version that `take` gives, `called` so, into `session`; `None`: this process builds the program
+/// Loads the version that `take` gives, `called` so, into `session`, the functions `first` before the program
+/// starts and the others behind it (all before it, where there are none); `None`: this process builds the program
 /// itself, and `-v` says why, where there was a version.
 fn run_version(
     take: impl FnOnce() -> Result<Option<(Handed, With)>, String>,
     called: &str,
-    opts: &BuildOptions,
-    verbose: bool,
+    (opts, verbose): (&BuildOptions, bool),
+    first: &HashSet<u64>,
     session: &mut DevSession,
 ) -> Option<(JitProgram, Behind, With)> {
     let start = Instant::now();
@@ -256,7 +282,10 @@ fn run_version(
         // Its constants are those of the headers as they were: the libraries are of the same ones.
         super::native::load_c_libraries_if(opts, &version.c_libs, || version.holds())?;
         let taken = start.elapsed();
-        let loaded = super::calls_out::load(session, &version.program, &mut vec![])?;
+        let loaded = match first.is_empty() {
+            true => super::calls_out::load(session, &version.program, &mut vec![])?,
+            false => super::calls_out::load_called(session, &version.program, first)?,
+        };
         if verbose {
             crate::style::line(format_args!(
                 "velt dev: runs {called}: read in {} ms, compiled in {} ms",

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use velt_codegen_cl::{DevSession, Whole};
 use velt_vir::vir::Program;
 
+use super::late::Ready;
 use super::{cold_session, Carried, Report};
 use crate::dev::edits::{self, Snapshot};
 use crate::dev::handed::{self, Handed};
@@ -65,6 +66,11 @@ impl Behind {
             program: Some(program),
             running: None,
         }
+    }
+
+    /// The program, where `session` has still to make code of it.
+    pub(in crate::dev) fn left(&mut self, session: &DevSession) -> Option<Program> {
+        self.program.take_if(|_| session.has_rest())
     }
 
     /// What was read of each file. One that is named twice counts as read where it once was.
@@ -165,7 +171,7 @@ fn now(was: &Snapshot, changed: &[PathBuf]) -> Option<Snapshot> {
 
 /// Checks the version `behind` tells of, which `session` runs.
 pub(super) fn check(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -217,7 +223,15 @@ pub(super) fn check(
     {
         return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
     }
-    match same(session, opts, carried, behind, (&mut sess, built.ok())) {
+    // (Its code may still be made, beside this check.)
+    behind.running = behind.running.take().or_else(|| session.whole());
+    match same(
+        session.ready(),
+        opts,
+        carried,
+        behind,
+        (&mut sess, built.ok()),
+    ) {
         Ok(()) => Ended::Same,
         Err(why) => match behind.unsure(&sess) {
             Some(changed) => Ended::Superseded(changed),

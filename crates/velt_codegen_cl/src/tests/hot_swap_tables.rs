@@ -12,7 +12,7 @@ use crate::{DevSession, Reload};
 /// and `told`, which gives it as code that converts one compares with (one of them edited at a
 /// time), and `run`, called by `velt_main`, which returns whether they are the same. `entries`: how many functions
 /// the table points at.
-fn program(made: i64, told: i64, entries: usize) -> Program {
+pub(super) fn program(made: i64, told: i64, entries: usize) -> Program {
     let (mut pb, _) = ProgramBuilder::new();
     let glue = |name: &str| {
         let mut fb = FuncBuilder::internal(name, &[], Unit);

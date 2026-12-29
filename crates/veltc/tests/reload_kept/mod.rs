@@ -82,6 +82,8 @@ impl Place {
         }
         let mut found = vec![];
         files(self.cache.path(), &mut found);
+        // (The list of what it called lies beside it.)
+        found.retain(|f| f.extension().is_none());
         assert_eq!(found.len(), 1, "{found:?}");
         found.remove(0)
     }
@@ -315,6 +317,59 @@ fn a_version_unlike_its_sources_is_taken_away() {
     let dev = place.start(&[]);
     prints(&dev, mark, "one");
     assert_eq!(count(&dev, RUNS), 0, "{}", dev.transcript());
+}
+
+/// The next start makes the code of what the last one called before the program runs, and the rest behind it. A
+/// function that nothing called yet is there when it is called, and a save is taken meanwhile and after it.
+#[test]
+fn code_that_was_not_called_is_made_behind_the_program() {
+    const LATER: &str = "export function part(): string { return performance.now() > 4000 ? other() : \"part1\"; }\nfunction other(): string { return \"other1\"; }\n";
+    const MADE: &str = "functions behind the program in";
+    let place = Place::new();
+    place.save("part.velt", LATER);
+    let dev = place.start(&[]);
+    says(&dev, Mark::default(), KEPT);
+    // (Its list is written 2 s after the start.)
+    let calls = place.file().with_extension("calls");
+    // timing: a limit on a list that isn't written.
+    let limit = std::time::Instant::now() + Duration::from_secs(30);
+    while !calls.exists() {
+        assert!(std::time::Instant::now() < limit, "{}", dev.transcript());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(dev);
+    for env in [&[][..], &[("VELT_DEV_LATE", "off")]] {
+        let dev = place.start(env);
+        assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+        prints(&dev, Mark::default(), "part1");
+        prints(&dev, Mark::default(), "other1");
+        says(&dev, Mark::default(), CHECKED);
+        assert_eq!(count(&dev, MADE), usize::from(env.is_empty()));
+        let mark = dev.mark();
+        place.save("part.velt", &LATER.replace("other1", "other2"));
+        says(&dev, mark, "velt dev: hot-swapped 1 ");
+        prints(&dev, mark, "other2");
+        says(&dev, mark, KEPT);
+        drop(dev);
+        // As it was, and kept as that.
+        place.save("part.velt", LATER);
+        let dev = place.start(env);
+        says(&dev, Mark::default(), KEPT);
+    }
+    // A save as soon as the program runs.
+    let dev = place.start(&[]);
+    assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+    let mark = dev.mark();
+    place.save("part.velt", &LATER.replace("part1", "part2"));
+    prints(&dev, mark, "part2");
+    // A damaged list is none.
+    drop(dev);
+    place.save("part.velt", LATER);
+    drop(place.start(&[]));
+    std::fs::write(&calls, b"no list").unwrap();
+    let dev = place.start(&[]);
+    prints(&dev, Mark::default(), "part1");
+    assert_eq!(count(&dev, MADE), 0, "{}", dev.transcript());
 }
 
 /// Two at once, and many in a row, some ended before their version is checked.

@@ -20,6 +20,7 @@ mod keep_exports;
 mod keeps_registers;
 mod kept;
 mod kept_lines;
+mod late_code;
 mod link;
 mod math_ops;
 mod objects;
