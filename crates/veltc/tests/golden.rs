@@ -158,7 +158,9 @@ fn golden() {
     let root = root();
     // The runtime staticlib must exist next to the velt binary before we can link anything.
 
-    let velt = env!("CARGO_BIN_EXE_velt");
+    // Test a package with its shipped std objects (bench/build/compact.py).
+    let installed = std::env::var("VELT_GOLDEN_COMPILER").ok();
+    let velt = installed.as_deref().unwrap_or(env!("CARGO_BIN_EXE_velt"));
     let filters = name_filters();
     // `VELT_GOLDEN_WORK` moves the build directory (e.g. to a disk with more space).
     let work = std::env::var_os("VELT_GOLDEN_WORK")
