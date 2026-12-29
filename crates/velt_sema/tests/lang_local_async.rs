@@ -564,3 +564,66 @@ fn a_parameter_both_sent_and_used_to_settle_still_crosses() {
         }
     }
 }
+
+/// The same call through an any can pass a closure, even at the limit of the
+/// search for instances. A primitive instance beside it doesn't change that.
+#[test]
+fn dynamic_call_to_a_resolver_that_takes_a_job() {
+    let mut wrappers = String::new();
+    for i in 0..17 {
+        let from = if i == 0 {
+            "Promise.withResolvers".into()
+        } else {
+            format!("wrap{}", i - 1)
+        };
+        wrappers.push_str(&format!(
+            "function wrap{i}<T>() {{ return {from}<T>(); }}\n"
+        ));
+    }
+    for (ty, value) in [
+        ("Work", "job"),
+        ("Box", "{ job }"),
+        ("any", "job"),
+        ("unknown", "job"),
+        ("Work | string", "job"),
+    ] {
+        for make in ["Promise.withResolvers", "wrap16"] {
+            let src = format!(
+                r#"import {{ channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                type Box = {{ job: Work }};
+                {wrappers}
+                function give() {{
+                    let n = 0;
+                    const job = async (): Promise<void> => {{ n++; }};
+                    const text = Promise.withResolvers<string>();
+                    const p = {make}<{ty}>();
+                    channel<(v: {ty}) => void>(1).trySend(p.resolve);
+                    const f: any = {{ put: p.resolve, text: text.resolve }};
+                    f.put({value});
+                    console.log(n);
+                }}
+                give();"#
+            );
+            let e = err_src(&src);
+            assert!(e.contains("modifies captured `n`"), "{ty} {make}: {e}");
+        }
+    }
+}
+
+#[test]
+fn an_any_call_can_pass_a_job_to_a_generic_function() {
+    let e = err_src(
+        r#"import { channel } from "velt/sync";
+        type Work = () => Promise<void>;
+        function send<T>(v: T): void { channel<T>(1).trySend(v); }
+        function give() {
+            let n = 0;
+            const put: (v: Work) => void = send;
+            const f: any = put;
+            f(async (): Promise<void> => { n++; });
+        }
+        give();"#,
+    );
+    assert!(e.contains("modifies captured `n`"), "{e}");
+}
