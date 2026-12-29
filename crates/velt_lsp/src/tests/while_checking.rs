@@ -778,3 +778,29 @@ fn a_request_that_waits_can_be_cancelled() {
     drop(checks);
     client.shutdown();
 }
+
+/// A program that reads a file through a link is checked again when the file changes, which is told of by
+/// its own name.
+#[cfg(unix)]
+#[test]
+fn a_file_read_through_a_link_is_checked_again() {
+    let mut client = Client::start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().canonicalize().unwrap().join(name);
+    let of = |name: &str| Url::from_file_path(file(name)).unwrap();
+    std::fs::write(file("dep.velt"), "export const x = 1;\n").unwrap();
+    std::os::unix::fs::symlink(file("dep.velt"), file("alias.velt")).unwrap();
+    let app = of("app.velt");
+    let text = "import { x } from \"./alias\";\nfunction main() {\n  const n: number = x;\n  console.log(n);\n}\n";
+    std::fs::write(file("app.velt"), text).unwrap();
+    client.open(&app, text);
+    assert_eq!(marks(&mut client, &app, 1), [""; 0]);
+    std::fs::write(file("dep.velt"), "export const x = \"one\";\n").unwrap();
+    let changes = json!([{ "uri": of("dep.velt"), "type": 2 }]);
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": changes }),
+    );
+    assert_eq!(marks(&mut client, &app, 1).len(), 1);
+    client.shutdown();
+}

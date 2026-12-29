@@ -7,13 +7,13 @@
 
 use std::collections::HashMap;
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use lsp_types::Url;
 
 use super::{Server, DEBOUNCE};
-use crate::analysis::{self, Analysis};
+use crate::analysis::{self, resolved, Analysis};
 use crate::{documents, manifest};
 
 /// The changes so far, and the latest analysis of each open document.
@@ -161,28 +161,18 @@ impl Server<'_> {
     }
 }
 
-/// May the program of `analysis` have read the file at `path`? The same file may be written in two ways.
+/// May the program of `analysis` have read the file at `path`? Either may have come to it through a link,
+/// or spelled it otherwise.
 pub(super) fn may_read(analysis: &Analysis, path: &Path) -> bool {
+    let is = |p: &Path| analysis.sm.files().any(|(_, f)| f.path == p);
     let name = |p: &Path| p.file_name().map(|n| n.to_ascii_lowercase());
-    // A link may have another name than its file.
-    let real = resolved(path);
-    let names = [name(path), real.as_deref().and_then(name)];
     !analysis.loaded_whole
-        || analysis.sm.files().any(|(_, f)| {
-            // (The names first: few files have the same.)
-            f.path == path
-                || names.contains(&name(&f.path))
-                    && match (&real, resolved(&f.path)) {
-                        (Some(a), Some(b)) => *a == b,
-                        _ => true,
-                    }
-        })
-}
-
-/// `path` without links; of a file that isn't on disk its folder's.
-fn resolved(path: &Path) -> Option<PathBuf> {
-    let folder = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
-    path.canonicalize().ok().or_else(folder)
+        || is(path)
+        || match resolved(path) {
+            Some(real) => is(&real) || analysis.linked().contains(&real),
+            // Nothing is known of its folder: by its name alone.
+            None => (analysis.sm.files()).any(|(_, f)| name(&f.path) == name(path)),
+        }
 }
 
 /// How the text a document has, or had, differs from the file at `path`: what that is to who reads the
@@ -198,12 +188,11 @@ pub(super) fn beside_disk(path: &Path, text: &str) -> Option<What> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    /// A change is told of by the link's name, and the program read the file it leads to.
-    #[cfg(unix)]
+    /// A change is told of by any name the file has, and the program may have read it by any other.
     #[test]
     fn a_link_is_the_file_it_leads_to() {
         let dir = tempfile::tempdir().unwrap();
@@ -211,11 +200,16 @@ mod tests {
         for name in ["dep.velt", "other.velt"] {
             std::fs::write(file(name), "").unwrap();
         }
-        std::os::unix::fs::symlink(file("dep.velt"), file("alias.velt")).unwrap();
-        let mut analysis = analysis::parsed(&file("dep.velt"), "");
-        analysis.loaded_whole = true;
-        assert!(may_read(&analysis, &file("alias.velt")));
-        assert!(may_read(&analysis, &file("dep.velt")));
-        assert!(!may_read(&analysis, &file("other.velt")));
+        for name in ["alias.velt", "second.velt"] {
+            std::os::unix::fs::symlink(file("dep.velt"), file(name)).unwrap();
+        }
+        for read in ["dep.velt", "alias.velt", "second.velt"] {
+            let mut analysis = analysis::parsed(&file(read), "");
+            analysis.loaded_whole = true;
+            for changed in ["dep.velt", "alias.velt", "second.velt"] {
+                assert!(may_read(&analysis, &file(changed)), "{read}, {changed}");
+            }
+            assert!(!may_read(&analysis, &file("other.velt")), "{read}");
+        }
     }
 }

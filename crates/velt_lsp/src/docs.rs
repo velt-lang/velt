@@ -392,6 +392,7 @@ type Props = {
             ide: None,
             lint: vec![],
             docs: Cache::default(),
+            links: Default::default(),
         };
         (analysis, file)
     }

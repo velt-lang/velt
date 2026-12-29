@@ -6,9 +6,10 @@
 //! document in a package's `tsCompat` folders is then linted on the same modules
 //! ([`crate::lint`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use velt_common::{give_up, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::{ide, SourceModule};
@@ -37,9 +38,28 @@ pub struct Analysis {
     pub lint: Vec<Diagnostic>,
     /// Doc comment lookups ([`crate::docs`]), filled on demand.
     pub docs: crate::docs::Cache,
+    /// [`Analysis::linked`].
+    pub links: OnceLock<HashSet<PathBuf>>,
+}
+
+/// `path` without links; of a file that isn't on disk its folder's.
+pub fn resolved(path: &Path) -> Option<PathBuf> {
+    let folder = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    path.canonicalize().ok().or_else(folder)
 }
 
 impl Analysis {
+    /// The files that were read by another path than their own, through a link or spelled otherwise, by
+    /// their own. Found once: it asks the disk for each file.
+    pub fn linked(&self) -> &HashSet<PathBuf> {
+        self.links.get_or_init(|| {
+            let paths = self.sm.files().map(|(_, f)| &f.path);
+            paths
+                .filter_map(|p| resolved(p).filter(|real| real != p))
+                .collect()
+        })
+    }
+
     /// The document's module.
     pub fn module(&self) -> &SourceModule {
         &self.modules[self.root]
@@ -82,26 +102,37 @@ pub fn analyze(
     overlay: &HashMap<PathBuf, String>,
     ts_folders: &mut crate::lint::FolderCache,
 ) -> Analysis {
+    let mut analysis = check(loader, path, overlay);
+    let linted = isolated(|| crate::lint::findings(&analysis, path, overlay, ts_folders));
+    // A crash in the lint costs its findings, not the document's analysis.
+    analysis.lint = linted.unwrap_or_default();
+    // Here, not on the thread that hears of the first change.
+    analysis.linked();
+    analysis
+}
+
+/// [`analyze`] without the lint.
+pub fn check(
+    loader: &dyn ProgramLoader,
+    path: &Path,
+    overlay: &HashMap<PathBuf, String>,
+) -> Analysis {
     // The prelude's modules loaded on use (std/prelude/on_use.velt), for their completions.
     let on_use = [
         velt_common::std_module!(prelude_bits),
         velt_common::std_module!(prelude_int_arith_wide),
     ];
     let mut preload: Vec<String> = on_use.iter().map(|m| m.to_string()).collect();
-    let mut analysis = loop {
+    loop {
         let (analysis, refused) = analyze_once(loader, path, overlay, &preload);
         let fresh: Vec<String> = (refused.into_iter())
             .filter(|p| !preload.contains(p))
             .collect();
         if fresh.is_empty() {
-            break analysis;
+            return analysis;
         }
         preload.extend(fresh);
-    };
-    let linted = isolated(|| crate::lint::findings(&analysis, path, overlay, ts_folders));
-    // A crash in the lint costs its findings, not the document's analysis.
-    analysis.lint = linted.unwrap_or_default();
-    analysis
+    }
 }
 
 /// `work`, whose internal error is its own; not one that was told to stop, which ends the analysis.
@@ -151,6 +182,7 @@ fn analyze_once(
         ide: None,
         lint: vec![],
         docs: Default::default(),
+        links: Default::default(),
     };
     let refused = run_sema(
         &mut analysis,
@@ -295,6 +327,7 @@ pub fn parsed(path: &Path, src: &str) -> Analysis {
         ide: None,
         lint: vec![],
         docs: Default::default(),
+        links: Default::default(),
     }
 }
 
