@@ -10,7 +10,7 @@ use crate::manifest::{AllowedFrom, Dependency, Manifest};
 use crate::record::configure;
 use crate::relpath;
 use crate::with_std;
-use crate::workspace::Workspace;
+use crate::workspace::{self, Workspace};
 
 /// The graph of the package rooted at `root` (absolute) for `target`, the root package first.
 pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> {
@@ -22,7 +22,7 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     let mut named = BTreeMap::from([(real(&root), root.clone())]);
     let mut allowed: Vec<String> = vec![];
     while let Some(dir) = todo.pop_front() {
-        let manifest = manifest_of(&dir)?;
+        let manifest = manifest_of(&dir, &root)?;
         let name = manifest.package.name.clone();
         match names.get(&name) {
             Some(known) if *known == dir => continue,
@@ -65,14 +65,24 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
     Ok(graph)
 }
 
-/// The manifest of the package in `dir`, a workspace's member with what the workspace says.
-fn manifest_of(dir: &Path) -> Result<Manifest, String> {
-    if let Some(ws) = Workspace::find(dir)? {
-        if let Some(member) = ws.member_at(dir) {
-            return Ok(ws.effective_manifest(member));
-        }
+/// The manifest of the package in `dir` for a build of `root`, a workspace's member with what the
+/// workspace says. The package manager reads them by the same rule
+/// (packages/vpm/src/workspace/member_manifests.velt): the workspace of another package than the root
+/// is read only when the manifest has a `"workspace"`, and only when it lists the package.
+fn manifest_of(dir: &Path, root: &Path) -> Result<Manifest, String> {
+    let manifest = Manifest::from_dir(dir)?;
+    if dir != root && !manifest.dependencies.values().any(Dependency::is_workspace) {
+        return Ok(manifest);
     }
-    Manifest::from_dir(dir)
+    // A link (npm's `node_modules/x`) is no member; what it leads to may be.
+    let own = manifest_base(dir, root);
+    if workspace::listing(&own)?.is_none() {
+        return Ok(manifest);
+    }
+    let workspace = Workspace::find(&own)?;
+    let member =
+        (workspace.as_ref()).and_then(|ws| Some(ws.effective_manifest(ws.member_at(&own)?)));
+    Ok(member.unwrap_or(manifest))
 }
 
 /// The C libraries of `manifest` that aren't checked against headers, for the refusal.
@@ -223,6 +233,33 @@ mod tests {
         let modules = app.join("node_modules");
         let base = std::fs::canonicalize(tmp.path().join("ws/base")).unwrap();
         check(&app, &modules.join("lib"), &modules.join("util"), &base);
+    }
+
+    #[test]
+    fn a_member_of_another_workspace_finds_its_neighbors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = package(tmp.path(), "app", "app", "ui: { path: \"../ws/ui\" }");
+        package(tmp.path(), "ws/ui", "ui", "low: \"workspace\"");
+        let low = package(tmp.path(), "ws/low", "low", "");
+        let members = |list: &str| {
+            let text = format!("export const workspace: Workspace = {{ members: [{list}] }};");
+            std::fs::write(tmp.path().join("ws").join(workspace::WORKSPACE_FILE), text).unwrap();
+        };
+        members("\"ui\", \"low\"");
+        assert_eq!(
+            graph(&app, None).unwrap().packages()[1].dependencies["low"],
+            low
+        );
+        // A workspace that doesn't list the package says nothing about it.
+        members("\"low\", \"gone\"");
+        let err = graph(&app, None).unwrap_err();
+        assert!(err.contains("`low` of `ui`"), "{err}");
+        // One that does has to be in order, but only for a package that needs it.
+        members("\"ui\", \"low\", \"gone\"");
+        let err = graph(&app, None).unwrap_err();
+        assert!(err.contains("`gone` matches no package"), "{err}");
+        package(tmp.path(), "ws/ui", "ui", "low: { path: \"../low\" }");
+        graph(&app, None).unwrap();
     }
 
     #[test]
