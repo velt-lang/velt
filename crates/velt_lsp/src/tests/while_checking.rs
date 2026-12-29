@@ -44,7 +44,8 @@ struct Checks {
 impl Checks {
     /// Waits until a check of `text` begins, and lets go on those of others before it.
     fn begins_with(&self, text: &str) {
-        while self.begins.recv().unwrap() != text {
+        let long = std::time::Duration::from_secs(30);
+        while self.begins.recv_timeout(long).unwrap() != text {
             self.go_on.send(()).unwrap();
         }
     }
@@ -545,5 +546,261 @@ fn a_removed_export_is_not_imported_before_its_check_ends() {
     assert!(offered(&mut client, "measureNew"));
     assert!(!offered(&mut client, "measureOld"), "it is gone");
     drop(checks);
+    client.shutdown();
+}
+
+/// A newer letter ends the check of the older text: it isn't waited for, and nothing is said of it.
+#[test]
+fn a_newer_text_ends_the_check_that_runs() {
+    let (mut client, checks) = start();
+    let doc = uri("held_newer.velt");
+    let wrong = GOOD.replace("= 1", "= \"one\"");
+    client.open(&doc, &wrong);
+    checks.begins_with(&wrong);
+    let other = wrong.replace("one", "two");
+    client.change(&doc, 2, &other);
+    client.synced();
+    // Its load ends, and with it the check: at its first place to stop.
+    checks.go_on();
+    checks.begins_with(&other);
+    assert_eq!(client.unread(&doc), 0);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 2).len(), 1);
+    // The check of another document ends, too, and is made again after the one that changed.
+    let beside = uri("held_beside.velt");
+    let text = "export const beside = 1;\n";
+    client.open(&beside, text);
+    checks.begins_with(text);
+    client.change(&doc, 3, GOOD);
+    client.synced();
+    checks.go_on();
+    checks.begins_with(GOOD);
+    client.synced();
+    assert_eq!(client.unread(&beside), 0, "its check went on to its end");
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 3), [""; 0]);
+    checks.begins_with(text);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &beside, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+/// So does a file on disk that changed, which the check that runs may have read as it was.
+#[test]
+fn a_changed_file_ends_the_check_that_may_have_read_it() {
+    let (mut client, checks) = start();
+    let doc = uri("held_disk.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let changes = json!([{ "uri": uri("held_other.velt"), "type": 2 }]);
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": changes }),
+    );
+    client.synced();
+    checks.go_on();
+    checks.begins_with(GOOD);
+    client.synced();
+    assert_eq!(client.unread(&doc), 0, "the first check went on to its end");
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+fn changed_on_disk(client: &mut Client, file: &Url) {
+    let changes = json!([{ "uri": file, "type": 2 }]);
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": changes }),
+    );
+    client.synced();
+}
+
+/// A file that changes all the time, which the document doesn't import: what waits is answered by the
+/// check that runs, and without a request the second check comes to its end.
+#[test]
+fn a_file_that_keeps_changing_keeps_no_check_from_its_end() {
+    let (mut client, checks) = start();
+    let (doc, other) = (uri("held_kept.velt"), uri("held_changes.velt"));
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+    changed_on_disk(&mut client, &other);
+    changed_on_disk(&mut client, &other);
+    checks.go_on();
+    client.answer(&hover).response_result.unwrap();
+    assert!(checks.begins.try_recv().is_err(), "it was checked again");
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    let wrong = GOOD.replace("= 1", "= \"one\"");
+    client.change(&doc, 2, &wrong);
+    for _ in 0..2 {
+        checks.begins_with(&wrong);
+        changed_on_disk(&mut client, &other);
+        checks.go_on();
+    }
+    assert_eq!(marks(&mut client, &doc, 2).len(), 1);
+    drop(checks);
+    client.shutdown();
+}
+
+/// Not one of the same name elsewhere either, nor where the document doesn't parse.
+#[test]
+fn a_request_is_answered_beside_a_file_of_the_same_name_that_keeps_changing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |folder: &str| {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        let path = dir.path().join(folder).join("index.velt");
+        std::fs::write(&path, GOOD).unwrap();
+        Url::from_file_path(path).unwrap()
+    };
+    let (doc, other) = (file("a"), file("b"));
+    let unfinished = GOOD.replace("console.log(n);", "console.log(n;");
+    for text in [GOOD, &unfinished] {
+        let (mut client, checks) = start();
+        client.open(&doc, text);
+        checks.begins_with(text);
+        let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+        changed_on_disk(&mut client, &other);
+        checks.go_on();
+        client.answer(&hover).response_result.unwrap();
+        assert!(checks.begins.try_recv().is_err(), "it was checked again");
+        drop(checks);
+        client.shutdown();
+    }
+}
+
+/// Where each check is of older files when it ends, a request isn't kept waiting for ever, and isn't
+/// answered by those. The document is checked on.
+#[test]
+fn a_request_waits_for_three_checks() {
+    let (mut client, checks) = start();
+    let (doc, made) = (uri("held_tries.velt"), uri("held_made.velt"));
+    client.open(&doc, GOOD);
+    let hover = client.send("textDocument/hover", at(&doc, 1, 8));
+    for _ in 0..3 {
+        checks.begins_with(GOOD);
+        // A file made may be one that was looked for.
+        let changes = json!([{ "uri": made, "type": 1 }]);
+        client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": changes }),
+        );
+        client.synced();
+        checks.go_on();
+    }
+    let error = client.answer(&hover).response_result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ContentModified as i32);
+    checks.begins_with(GOOD);
+    checks.go_on();
+    assert_eq!(marks(&mut client, &doc, 1), [""; 0]);
+    drop(checks);
+    client.shutdown();
+}
+
+/// But a file it did read: the answer is of the new text.
+#[test]
+fn what_waits_is_answered_by_the_files_as_they_are() {
+    let (mut client, checks) = start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| Url::from_file_path(dir.path().join(name)).unwrap();
+    let app = "import { size } from \"./lib\";\nfunction main() { console.log(size()); }\n";
+    let lib = |text: &str| std::fs::write(dir.path().join("lib.velt"), text).unwrap();
+    lib("export function size(): string { return \"a\"; }\n");
+    client.open(&file("app.velt"), app);
+    checks.begins_with(app);
+    let hover = client.send("textDocument/hover", at(&file("app.velt"), 1, 31));
+    lib("export function size(): boolean { return true; }\n");
+    changed_on_disk(&mut client, &file("lib.velt"));
+    checks.go_on();
+    // The first check read it, before or after it changed.
+    checks.begins_with(app);
+    checks.go_on();
+    let said = client.answer(&hover).response_result.unwrap().to_string();
+    assert!(said.contains("function size(): boolean"), "{said}");
+    drop(checks);
+    client.shutdown();
+}
+
+/// A check that was stopped leaves nothing behind: what is said after it is what a server says that never
+/// saw the text before.
+#[test]
+fn a_stopped_check_leaves_nothing_behind() {
+    let doc = uri("held_nothing_left.velt");
+    let before = "interface Box { w: number; }\nfunction main() { const b: Box = { w: 1 }; console.log(b.w); }\n";
+    let after = "interface Box { w: string; }\nfunction main() { const b: Box = { w: 1 }; console.log(b.w); }\n";
+    let said = |stops: bool| {
+        let (mut client, checks) = start();
+        let version = if stops {
+            client.open(&doc, before);
+            checks.begins_with(before);
+            client.change(&doc, 2, after);
+            client.synced();
+            checks.go_on();
+            2
+        } else {
+            client.open(&doc, after);
+            1
+        };
+        checks.begins_with(after);
+        checks.go_on();
+        let marks = marks(&mut client, &doc, version);
+        let hover = client.request("textDocument/hover", at(&doc, 1, 57));
+        drop(checks);
+        client.shutdown();
+        (marks, hover)
+    };
+    let alone = said(false);
+    assert_eq!(alone.0.len(), 1, "{alone:?}");
+    assert!(alone.1.to_string().contains("w: string"), "{alone:?}");
+    assert_eq!(said(true), alone);
+}
+
+#[test]
+fn a_request_that_waits_can_be_cancelled() {
+    let (mut client, checks) = start();
+    let doc = uri("held_cancel.velt");
+    client.open(&doc, GOOD);
+    checks.begins_with(GOOD);
+    let (first, second) = (
+        client.send("textDocument/hover", at(&doc, 1, 8)),
+        client.send("textDocument/hover", at(&doc, 1, 8)),
+    );
+    client.notify("$/cancelRequest", json!({ "id": first }));
+    // Answered before what is asked next, not when the check ends.
+    let next = client.send("workspace/symbol", json!({ "query": "no such name" }));
+    let error = client.answer(&first).response_result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::RequestCanceled as i32);
+    client.answer(&next).response_result.unwrap();
+    checks.go_on();
+    client.answer(&second).response_result.unwrap();
+    drop(checks);
+    client.shutdown();
+}
+
+/// A program that reads a file through a link is checked again when the file changes, which is told of by
+/// its own name.
+#[cfg(unix)]
+#[test]
+fn a_file_read_through_a_link_is_checked_again() {
+    let mut client = Client::start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().canonicalize().unwrap().join(name);
+    let of = |name: &str| Url::from_file_path(file(name)).unwrap();
+    std::fs::write(file("dep.velt"), "export const x = 1;\n").unwrap();
+    std::os::unix::fs::symlink(file("dep.velt"), file("alias.velt")).unwrap();
+    let app = of("app.velt");
+    let text = "import { x } from \"./alias\";\nfunction main() {\n  const n: number = x;\n  console.log(n);\n}\n";
+    std::fs::write(file("app.velt"), text).unwrap();
+    client.open(&app, text);
+    assert_eq!(marks(&mut client, &app, 1), [""; 0]);
+    std::fs::write(file("dep.velt"), "export const x = \"one\";\n").unwrap();
+    let changes = json!([{ "uri": of("dep.velt"), "type": 2 }]);
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": changes }),
+    );
+    assert_eq!(marks(&mut client, &app, 1).len(), 1);
     client.shutdown();
 }
