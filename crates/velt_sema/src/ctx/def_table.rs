@@ -9,6 +9,8 @@
 //! write by the caller's location, and [`report`] prints the counts at the end of a check, so one
 //! run over the goldens lists every place that still writes across the boundary.
 
+mod program_defs;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::{Index, IndexMut};
@@ -114,6 +116,24 @@ struct Layer<T> {
 unsafe fn clone_to<T: Clone>(from: *const (), to: *mut ()) {
     // SAFETY: the caller's promise.
     unsafe { to.cast::<T>().write((*from.cast::<T>()).clone()) };
+}
+
+impl DefTable<crate::defs::DefInfo<'_>> {
+    /// The head of entry `i`, a type's, without decoding the rest of its record or keeping it.
+    pub(crate) fn adt_head(&self, i: usize) -> Option<crate::units::codec::AdtHead> {
+        if let Some(x) = self.items.get(i).or_else(|| self.under(i)) {
+            let crate::defs::DefInfo::Adt(a) = x else {
+                return None;
+            };
+            return Some(crate::units::codec::AdtHead {
+                qual_name: a.qual_name.clone(),
+                kind: a.kind,
+                generics: a.generics.names.len(),
+            });
+        }
+        let lazy = self.lazy.as_ref()?;
+        crate::units::codec::adt_head(&mut lazy.src.reader(lazy.range(i)))
+    }
 }
 
 impl<T> DefTable<Option<T>> {
@@ -376,6 +396,7 @@ impl<T> DefTable<T> {
     }
 
     /// Every entry, to write: a whole-table write while a prefix is frozen is counted once.
+    #[cfg(test)]
     #[track_caller]
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         if self.frozen_below > 0 {
@@ -402,7 +423,8 @@ impl<T> DefTable<T> {
             .filter_map(|i| Some((i, self.items.get(i).or_else(|| self.under(i))?)))
     }
 
-    /// The entries, for `hir::Program`.
+    /// The entries, one after another.
+    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Vec<T> {
         self.decode_all();
         self.items.into_vec()
@@ -413,63 +435,6 @@ impl<T> DefTable<T> {
         if self.is_frozen(i) {
             violation(Location::caller());
         }
-    }
-}
-
-impl DefTable<Option<crate::hir::Def>> {
-    /// Definition `i` taken out to be read while the rest of the context is changed; the caller
-    /// gives it back as it was ([`DefTable::give_back`]), so this is no write of a frozen entry.
-    pub(crate) fn lift(&mut self, i: usize) -> Option<crate::hir::Def> {
-        self.at_mut(i).take()
-    }
-
-    /// Put back definition `i`, which [`DefTable::lift`] took out.
-    pub(crate) fn give_back(&mut self, i: usize, def: crate::hir::Def) {
-        *self.at_mut(i) = Some(def);
-    }
-
-    /// Mark every entry not decoded yet absent, without decoding it: the std definitions a
-    /// check by units that nothing lowers never read (`CheckOptions::check_only`), which the
-    /// passes over every definition after the bodies would otherwise decode.
-    pub(crate) fn absent_unread(&mut self) {
-        if self.lazy.is_none() || self.items.full() {
-            return;
-        }
-        for i in 0..self.items.len() {
-            if self.items.get(i).or_else(|| self.under(i)).is_none() {
-                // SAFETY: a `Def` holds no borrow.
-                unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
-            }
-        }
-    }
-
-    /// Take the code out of every function, for a check whose program nothing lowers. It is not
-    /// freed: the command ends with the check.
-    pub(crate) fn leave_out_code(&mut self) {
-        for i in 0..self.items.len() {
-            if self.items.get(i).is_none() && self.under(i).is_some() {
-                self.fill(i);
-            }
-            // (Asked first: to write an absent one would give it a value of its own.)
-            if !matches!(self.items.get(i), Some(Some(crate::hir::Def::Fn(_)))) {
-                continue;
-            }
-            if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
-                std::mem::forget(std::mem::take(&mut f.body.block.stmts));
-                std::mem::forget(f.body.block.value.take());
-            }
-        }
-    }
-
-    /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
-    /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
-    /// already is marked too: which are depends on whether std's unit was just checked or loaded
-    /// from disk.
-    pub(crate) fn mark_absent(&mut self, i: usize) {
-        self.written(i);
-        // SAFETY: a `Def` holds no borrow, so `Some(Def::Absent)` is valid for the type the table
-        // was made with.
-        unsafe { self.items.put_common(i, || Some(crate::hir::Def::Absent)) };
     }
 }
 

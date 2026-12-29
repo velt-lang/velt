@@ -98,7 +98,7 @@ fn a_variadic_call_without_its_fixed_arguments_is_an_error() {
         const n = unsafe { printf(f, 1 as i32) };\n  console.log(n);\n}\n";
     let (mut p, sm) = check_for(src, TARGET);
     let main = p.entry.expect("main");
-    let hir::Def::Fn(f) = &mut p.defs[main.0 as usize] else {
+    let Some(hir::Def::Fn(f)) = p.defs.get_mut(main.0 as usize) else {
         panic!("main is a function")
     };
     let mut calls = vec![];

@@ -292,7 +292,7 @@ fn functions_of_the_same_name_are_all_compared() {
             .expect("f");
         let twin = p.defs[i].clone();
         if change_first {
-            let Def::Fn(f) = &mut p.defs[i] else {
+            let Some(Def::Fn(f)) = p.defs.get_mut(i) else {
                 unreachable!()
             };
             f.is_async = true;

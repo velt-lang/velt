@@ -15,7 +15,7 @@ const SRC: &str = "  let z\n  print before\n  print 10 / z\n  print after\n";
 /// Point statement `i` of `main`'s body at line `i + 1`, column 3 of [`SRC`].
 fn place_statements(p: &mut Program) {
     let main = p.entry.expect("entry");
-    let Def::Fn(f) = &mut p.defs[main.0 as usize] else {
+    let Some(Def::Fn(f)) = p.defs.get_mut(main.0 as usize) else {
         panic!("main is not a function")
     };
     let starts: Vec<u32> = std::iter::once(0)

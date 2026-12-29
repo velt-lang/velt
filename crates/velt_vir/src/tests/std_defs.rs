@@ -16,7 +16,7 @@ fn without(p: hir::Program, name: &str) -> hir::Program {
 /// `p` with the function named `name` named `to`.
 fn renamed_fn(mut p: hir::Program, name: &str, to: &str) -> hir::Program {
     let mut renamed = false;
-    for d in &mut p.defs {
+    for (_, d) in p.defs.present_mut() {
         if let hir::Def::Fn(f) = d {
             if f.name == name {
                 f.name = to.to_string();
@@ -87,7 +87,7 @@ fn under_second_name(p: hir::Program, module: &str) -> hir::Program {
 fn renamed_module(mut p: hir::Program, module: &str, to: &str) -> hir::Program {
     let (from, to) = (format!("{module}::"), format!("{to}::"));
     let mut renamed = false;
-    for d in &mut p.defs {
+    for (_, d) in p.defs.present_mut() {
         let name = match d {
             hir::Def::Fn(f) => &mut f.name,
             hir::Def::Adt(a) => &mut a.name,
@@ -100,6 +100,22 @@ fn renamed_module(mut p: hir::Program, module: &str, to: &str) -> hir::Program {
     }
     assert!(renamed, "no definition of `{module}` in the program");
     p
+}
+
+/// A class the program has by its name alone, without its fields (`hir::Defs::is_head`), whose value
+/// is laid out after all: never an object without fields.
+#[test]
+#[should_panic(
+    expected = "`Point` is in the program by its name alone, and a value of it is laid out"
+)]
+fn a_value_of_a_class_without_its_fields_is_an_ice() {
+    let src = "class Point { x: number = 1; }\nconst p = new Point();\nconsole.log(p.x);\n";
+    let mut p = std_src::check_src(src);
+    use velt_sema::hir::Def;
+    let is = |d: &Def| matches!(d, Def::Adt(a) if a.name == "Point");
+    let at = p.defs.iter().position(is).expect("the class");
+    p.defs = std::mem::take(&mut p.defs).with_heads(vec![velt_sema::hir::DefId(at as u32)]);
+    lower_ok(&p);
 }
 
 /// The feature's module loaded only under a second name: its hook is there, but not by the name

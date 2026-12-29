@@ -405,6 +405,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             ice("object layout of a non-class type")
         };
+        if self.hir.is_head(d) {
+            let class = self.type_name(t);
+            ice(format_args!("class `{class}` is in the program by its name alone, and a value of it is laid out"));
+        }
         let mut tys = vec![];
         if self.has_header(d) {
             tys.push(Ty::Ptr);
