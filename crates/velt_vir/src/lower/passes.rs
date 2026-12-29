@@ -260,7 +260,7 @@ fn lower_passes<'h>(
         cx.check_can_throw();
         cx.find_rejecting();
         cx.lay.endless = Some(endless.clone());
-        cx.find_answered_shapes(&endless);
+        cx.open_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
@@ -531,12 +531,14 @@ fn lower_passes<'h>(
                     start: start_after(&mut cx, &next, last),
                 },
             };
-            let types_now = cx.types.clone();
             let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
             let wrong_guess = steps_guessed && cx.observes_steps();
+            // For the pass that one of the reasons below asks for.
+            let types_now = (wrong_guess || !no_await_steps).then(|| cx.types.clone());
+            let kept_types = || types_now.unwrap_or_else(|| ice("a pass more without its types"));
             let only_inline_all = (cx.sched_observers.iter())
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
@@ -549,7 +551,7 @@ fn lower_passes<'h>(
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -558,7 +560,7 @@ fn lower_passes<'h>(
                 // Lower again without the steps: the program then has no step code at all.
                 again(pass, "nothing observes its await steps");
                 no_await_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
@@ -572,7 +574,7 @@ fn lower_passes<'h>(
                 // Lower again without the entry's steps.
                 again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
-                types = types_now;
+                types = kept_types();
                 (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
