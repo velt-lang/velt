@@ -201,6 +201,7 @@ fn load_where_it_pays(
         units_pay::pays(sess, opts, scope, &note, loaded, for_unit)
     };
     if for_unit {
+        sess.std_file_list.begin();
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does. A large program that is to go whole is told by its size, and
         // the load ends there.
