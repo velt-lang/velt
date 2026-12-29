@@ -15,8 +15,10 @@ use std::path::Path;
 /// time) that is reported as a rejection.
 pub const MAX_REJECTED_PERCENT: usize = 2;
 
-/// The share of generated programs that Node may refuse, in percent as above: nothing is compared of one.
+/// The share of generated programs that Node may refuse, and the share it may be too slow for, in percent
+/// as above: nothing is compared of one.
 const MAX_NODE_REJECTED_PERCENT: usize = 2;
+const MAX_ORACLE_TIMEOUT_PERCENT: usize = 2;
 
 /// The share of `--casts` programs that may stop with a `TypeError` where Node goes on, in percent of the
 /// seeds: of 300 58 do (19 %). More, and `velt` refuses what it shared before.
@@ -98,6 +100,11 @@ pub fn fuzz(
 fn too_few_compared(tally: &BTreeMap<String, usize>, total: usize) -> usize {
     let shares = [
         ("node-rejected", MAX_NODE_REJECTED_PERCENT, "Node refused"),
+        (
+            "oracle-timeout",
+            MAX_ORACLE_TIMEOUT_PERCENT,
+            "the oracle ran out of time for",
+        ),
         ("stopped", MAX_STOPPED_PERCENT, "velt stopped in"),
     ];
     let mut failed = 0;
@@ -226,7 +233,7 @@ mod tests {
     fn a_campaign_that_compares_too_little_fails() {
         let of = |kind: &str, n: usize| BTreeMap::from([(kind.to_string(), n)]);
         assert_eq!(too_few_compared(&of("agree", 200), 200), 0);
-        for (kind, allowed) in [("stopped", 60), ("node-rejected", 4)] {
+        for (kind, allowed) in [("stopped", 60), ("node-rejected", 4), ("oracle-timeout", 4)] {
             assert_eq!(too_few_compared(&of(kind, allowed), 200), 0, "{kind}");
             assert_eq!(too_few_compared(&of(kind, allowed + 1), 200), 1, "{kind}");
         }
