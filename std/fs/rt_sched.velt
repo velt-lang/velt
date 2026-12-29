@@ -1,20 +1,5 @@
-// velt/fs (internal): the runtime functions velt/fs calls, in a build compiled with the executor
-// in Velt (#2649 step 4): the `std-scheduler` variant of `#fs-rt`
-// (std/imports.velt), with the names and signatures of the runtime's (std/fs/rt.velt).
-//
-// Reading, writing and appending whole files, `stat`, `lstat` and `exists`, and listing, making
-// and removing directories, are rt_files.velt's, which WebAssembly builds (std/fs/rt_wasi.velt)
-// share. Renaming, linking and copying are Velt code too (`#fs-paths`: the C library on macOS
-// and Linux, Win32 on Windows), their async forms on the executor's blocking pool
-// (std/lang/hooks/sched_blocking.velt), which has threads on every OS a native build targets.
-// File streams (`openRead`, `openWrite` and their readers and writers) are Velt code too
-// (std/fs/stream_sched.velt over `#fs-stream-os`), each operation a job on the same pool.
-
-import { hookCall } from "velt/lang/intrinsics";
-import * as rt from "./rt";
-import { cBytes } from "#fs-whole";
-import { Done, take } from "velt/fs/whole/done";
-import { copyAt, readlinkAt, realpathAt, renameAt, symlinkAt } from "#fs-paths";
+// velt/fs (internal): the native variant of #fs-rt. Separate re-exports let a whole-file
+// read leave out directory operations, path operations and streams.
 
 export {
   readTextSync,
@@ -25,6 +10,11 @@ export {
   write,
   statSync,
   stat,
+  existsSync,
+  exists,
+} from "./rt_files";
+
+export {
   readDirSync,
   readDir,
   readDirEntriesSync,
@@ -33,14 +23,20 @@ export {
   mkdir,
   removeSync,
   remove,
-  existsSync,
-  exists,
-} from "./rt_files";
+} from "./rt_dirs";
 
-/** `path` as `#fs-paths` takes it (the caller has checked it holds no 0). */
-function bytesOf(path: string): u8[] {
-  return cBytes(path);
-}
+export {
+  renameSync,
+  rename,
+  copyFileSync,
+  copyFile,
+  symlinkSync,
+  symlink,
+  readlinkSync,
+  readlink,
+  realpathSync,
+  realpath,
+} from "./rt_paths";
 
 export {
   fsOpenRead,
@@ -55,55 +51,3 @@ export {
   fsWriterFree,
   fsWriterWriteBytes,
 } from "./stream_sched";
-
-// Renaming, linking and copying: Velt code over the C library or Win32 (`#fs-paths`). The
-// callers (velt/fs/entries.velt, metadata.velt) have checked the paths with Node's argument names.
-
-export function renameSync(from: string, to: string) {
-  take(renameAt(bytesOf(from), from, bytesOf(to), to));
-}
-
-export async function rename(from: string, to: string): Promise<void> {
-  const cf = bytesOf(from);
-  const ct = bytesOf(to);
-  take(await hookCall<Done<bool>>("sched_blocking_run", () => renameAt(cf, from, ct, to)));
-}
-
-/** `mode`: copy_mode.velt's bits, checked by the caller. */
-export function copyFileSync(from: string, to: string, mode: u32) {
-  take(copyAt(bytesOf(from), from, bytesOf(to), to, mode));
-}
-
-export async function copyFile(from: string, to: string, mode: u32): Promise<void> {
-  const cf = bytesOf(from);
-  const ct = bytesOf(to);
-  take(await hookCall<Done<bool>>("sched_blocking_run", () => copyAt(cf, from, ct, to, mode)));
-}
-
-export function symlinkSync(target: string, path: string) {
-  take(symlinkAt(bytesOf(target), target, bytesOf(path), path));
-}
-
-export async function symlink(target: string, path: string): Promise<void> {
-  const ct = bytesOf(target);
-  const cp = bytesOf(path);
-  take(await hookCall<Done<bool>>("sched_blocking_run", () => symlinkAt(ct, target, cp, path)));
-}
-
-export function readlinkSync(path: string): string {
-  return take(readlinkAt(bytesOf(path), path));
-}
-
-export async function readlink(path: string): Promise<string> {
-  const c = bytesOf(path);
-  return take(await hookCall<Done<string>>("sched_blocking_run", () => readlinkAt(c, path)));
-}
-
-export function realpathSync(path: string): string {
-  return take(realpathAt(bytesOf(path), path));
-}
-
-export async function realpath(path: string): Promise<string> {
-  const c = bytesOf(path);
-  return take(await hookCall<Done<string>>("sched_blocking_run", () => realpathAt(c, path)));
-}
