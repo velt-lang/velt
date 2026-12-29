@@ -710,3 +710,26 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
         }
     }
 }
+
+/// A package with a crate waits for the check. The bundle lock is the very first thing a
+/// build makes, before even asking cargo for its version. Nothing may start on a type error.
+#[test]
+fn a_program_with_an_error_starts_no_crate_build() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    std::fs::write(
+        app.join("src/main.velt"),
+        format!("{MAIN}const wrong: string = 1;\n"),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let o = velt(&app, &home, &["build"]);
+        assert!(!o.status.success(), "{}", text(&o));
+        assert!(text(&o).contains("mismatched types"), "{}", text(&o));
+        assert!(!dir.path().join("md/target/velt-native").exists());
+    }
+}

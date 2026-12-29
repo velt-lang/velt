@@ -198,6 +198,19 @@ export type Build = {
   /// `"znver4"`. `--cpu` and `VELT_CPU` take precedence; a CPU of another architecture does not
   /// apply to a build for this one.
   cpu?: string;
+  /// How the program is built for WebAssembly.
+  wasm?: Wasm;
+};
+
+/// How a package's program is built for WebAssembly.
+export type Wasm = {
+  /// Runs the program's tasks on several threads in a browser, as `velt build --threads`: tasks on
+  /// workers, locks and channels work as in a native program. For `wasm32-unknown-unknown`; other
+  /// builds do not use it. The page needs the headers
+  /// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`;
+  /// without them the program runs on one thread. Only the root package's applies; a browser build
+  /// without threads names the dependencies that ask for them.
+  threads?: bool;
 };
 
 export type Workers = {

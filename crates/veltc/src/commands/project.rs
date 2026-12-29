@@ -210,6 +210,7 @@ fn velt_files(dir: &Path) -> Vec<String> {
 /// probably meant (the same name with `.velt`, a similarly named file, or the package inside a
 /// directory).
 pub fn check_input_file(file: &Path) -> Result<(), String> {
+    use velt_common::shown::shown;
     if file.is_file() {
         return Ok(());
     }
@@ -217,17 +218,17 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
         let hint = if file.join(vpm::manifest::MANIFEST_FILE).is_file() {
             format!(
                 "it is a package: run `velt build`/`velt run` without a file inside `{}`",
-                file.display()
+                shown(file)
             )
         } else {
             "name a `.velt`, `.ts` or `.tsx` file".to_string()
         };
-        return Err(format!("`{}` is a directory ({hint})", file.display()));
+        return Err(format!("`{}` is a directory ({hint})", shown(file)));
     }
-    let mut msg = format!("`{}` does not exist", file.display());
+    let mut msg = format!("`{}` does not exist", shown(file));
     let with_ext = file.with_extension("velt");
     if file.extension().is_none() && with_ext.is_file() {
-        msg.push_str(&format!("; did you mean `{}`?", with_ext.display()));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&with_ext)));
         return Err(msg);
     }
     let dir = file
@@ -241,10 +242,7 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
     let files = velt_files(dir);
     let candidates: Vec<&str> = files.iter().map(String::as_str).collect();
     if let Some(similar) = crate::cli::suggest::closest(&name, &candidates) {
-        msg.push_str(&format!(
-            "; did you mean `{}`?",
-            dir.join(similar).display()
-        ));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&dir.join(similar))));
     }
     Err(msg)
 }
