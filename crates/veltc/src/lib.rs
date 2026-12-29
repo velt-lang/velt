@@ -8,7 +8,7 @@
 /// (the runtime's `velt_heap_alloc` and std's heap hooks call the same mimalloc). Declared by the
 /// library, so the test binaries that drive it allocate the same way as `velt`.
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: heap::Heap = heap::Heap;
 
 #[cfg(test)]
 mod allocator_tests {
@@ -35,6 +35,7 @@ pub mod debugger;
 pub mod dev;
 pub mod driver;
 pub mod generate;
+mod heap;
 pub mod link;
 pub mod native;
 mod numbers_report;
