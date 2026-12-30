@@ -115,3 +115,12 @@ const seen = cast<{ id: number }[]>(own);
 const first = seen[0]!;
 first.id = 16;
 console.log(own[0]!.id, own[0]!.note);
+
+// Deeper, an interface with an index signature, and empty lists.
+const deep = load<Record<string, Record<string, R[]>>>('{"a":{"b":[{"id":18}]}}');
+console.log(deep["a"]!["b"]![0]!.id);
+interface Groups {
+  [k: string]: R[];
+}
+console.log(load<Groups>('{"g":[{"id":19}]}')["g"]![0]!.id);
+console.log(load<R[]>("[]").length, JSON.stringify(load<Groups>('{"g":[]}')));
