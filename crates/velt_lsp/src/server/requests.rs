@@ -317,9 +317,12 @@ impl Server<'_> {
         rename::is_right(analysis, &edits, &p.new_name, check)
             .map_err(RequestError::InvalidParams)?;
         let lost = rename::exports_lost(analysis, &edits);
-        let inside = (analysis.modules.iter())
-            .map(|m| (analysis.sm.get(m.file).path.clone(), imports_of(&m.ast)))
-            .collect();
+        let inside = match lost.is_empty() {
+            true => vec![],
+            false => (analysis.modules.iter())
+                .map(|m| (analysis.sm.get(m.file).path.clone(), imports_of(&m.ast)))
+                .collect(),
+        };
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
         for (at, text) in edits {
             let loc = self.location(analysis, at).ok_or_else(|| {

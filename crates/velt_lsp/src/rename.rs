@@ -26,10 +26,11 @@ use crate::index;
 use crate::references::{declarations, named_at, uses};
 
 mod checked;
+mod indirect;
 mod same;
 
 pub use checked::is_right;
-use same::parsed_as;
+pub(crate) use same::parsed_as;
 
 /// The texts that rename the definition at `offset` to `new_name`, or why it cannot be renamed.
 pub fn rename(
@@ -44,10 +45,14 @@ pub fn rename(
             false => Err(format!("`{new_name}` cannot be a name")),
         };
     }
+    let before = same::resolved(analysis, &HashMap::new());
     // A shorthand `{ x }` names a property too.
     let (def, alias) = match named.filter(|(d, _)| can_be_renamed(d)) {
         Some(named) => named,
-        None => match (beside(analysis, offset), named_at(analysis, offset)) {
+        None => match (
+            beside(analysis, offset).or_else(|| indirect::at(analysis, &before, offset)),
+            named_at(analysis, offset),
+        ) {
             (Some(def), _) => (def, None),
             (None, named) => named.ok_or("there is no symbol to rename here")?,
         },
@@ -70,7 +75,7 @@ pub fn rename(
         .as_ref()
         .ok_or("the program has not been analyzed")?;
     let declared = declarations(analysis, &def);
-    let what = Renamed {
+    let mut what = Renamed {
         analysis,
         refs: uses(ide, &def, &declared),
         name: analysis.snippet(def.span),
@@ -78,6 +83,7 @@ pub fn rename(
         def,
         places: Default::default(),
     };
+    indirect::add(&mut what, &before);
     what.starts_nothing(new_name)?;
     let edits = match what.local_import(offset, alias) {
         Some(import) => what.local(import, new_name)?,
@@ -90,7 +96,7 @@ pub fn rename(
             what.name
         ));
     }
-    what.is_the_same(&edits, new_name)?;
+    what.is_the_same(&before, &edits, new_name)?;
     Ok(edits)
 }
 
@@ -394,6 +400,20 @@ impl<'a> Renamed<'a> {
     /// The definition itself, wherever its own name is written.
     fn everywhere(&self, new: &str) -> Edits {
         self.has_one_meaning(self.def.module, self.name, false)?;
+        // A declared namespace exports its types as members. They keep
+        // their own names even through an import that renames the namespace.
+        let namespace_type = self.def.kind.is_type()
+            && self.analysis.modules[self.def.module]
+                .ast
+                .items
+                .iter()
+                .any(|i| {
+                    let at = self.def.span;
+                    (matches!(i.kind, I::Namespace(_))
+                        || matches!(&i.kind, I::Augment(a) if a.module.is_none()))
+                        && i.span.lo <= at.lo
+                        && at.hi <= i.span.hi
+                });
         let exports = self.exporters();
         let mut edits: Vec<(Span, String)> = vec![];
         for (m, module) in self.analysis.modules.iter().enumerate() {
@@ -419,6 +439,8 @@ impl<'a> Renamed<'a> {
                     if changes {
                         edits.push((at, new.to_string()));
                     }
+                } else if namespace_type && self.is_member(m, at) {
+                    edits.push((at, new.to_string()));
                 } else if self.is_member(m, at) && m != self.def.module {
                     let first = places.members.get(&at).and_then(|f| f.as_deref());
                     match first.and_then(|ns| self.namespace(m, ns)) {

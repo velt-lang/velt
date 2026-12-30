@@ -166,7 +166,7 @@ fn importers_in_a_package_without_an_open_folder() {
         write(file, "import { make } from \"other/il\";");
         assert_eq!(ask(&mut client, &doc, LIB, "make"), Ok(1), "{file}");
     }
-    for k in 0..40 {
+    for k in 0..70 {
         write(&format!("many/m{k}.velt"), "");
     }
     left(
@@ -175,6 +175,118 @@ fn importers_in_a_package_without_an_open_folder() {
         &["too many files"],
     );
     client.shutdown();
+}
+
+/// The words of a file that doesn't parse: what was read of its imports may not be all.
+#[test]
+fn an_importer_with_an_error() {
+    let broken = "function mess( {\nimport { make } from \"./il\";\nmake(";
+    left(
+        asked(&[("il.velt", LIB), ("im.velt", broken)], "make"),
+        "make",
+        &["im.velt"],
+    );
+    let other = broken.replace("./il", "./other");
+    let files = [("il.velt", LIB), ("im.velt", other.as_str())];
+    assert_eq!(asked(&files, "make"), Ok(1));
+}
+
+/// A folder that hides, one of a build, and links to a file and to a folder: whichever way a file is loaded,
+/// it is one, and what it imports is.
+#[cfg(unix)]
+#[test]
+fn importers_behind_links_and_in_hidden_folders() {
+    use std::os::unix::fs::symlink;
+    // (Files: the first is renamed in. Links: from, to.)
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, &'a str)], &'a str);
+    let make = |spec: &str| format!("import {{ make }} from \"{spec}\";\nconsole.log(make());");
+    let (alias, lib, up, other) = (
+        make("./alias"),
+        make("./il"),
+        make("../il"),
+        make("./other"),
+    );
+    let cases: [Case; 8] = [
+        (
+            &[("il.velt", LIB), ("use.velt", &alias)],
+            &[("alias.velt", "il.velt")],
+            "use.velt",
+        ),
+        (
+            &[("ws/linked/il.velt", LIB), ("real/use.velt", &lib)],
+            &[("ws/linked", "../real")],
+            "use.velt",
+        ),
+        (&[("il.velt", LIB), (".example/u.velt", &up)], &[], "u.velt"),
+        (&[("il.velt", LIB), ("target/u.velt", &up)], &[], "u.velt"),
+        (
+            &[
+                ("il.velt", LIB),
+                ("node_modules/x/u.velt", &make("../../il")),
+            ],
+            &[],
+            "u.velt",
+        ),
+        (
+            &[("src/index.velt", LIB), ("use.velt", &other)],
+            &[("other", "src")],
+            "use.velt",
+        ),
+        // `../il` from where the link is, not from where it leads.
+        (
+            &[("ws/il.velt", LIB), ("real/deep/use.velt", &up)],
+            &[("ws/linked", "../real/deep")],
+            "use.velt",
+        ),
+        // A folder in itself.
+        (
+            &[("il.velt", LIB), ("use.velt", &lib)],
+            &[("again", ".")],
+            "use.velt",
+        ),
+    ];
+    for (files, links, left_behind) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        for (link, to) in links {
+            let link = tmp.path().join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let target = link.parent().unwrap().join(to);
+            if !to.ends_with(".velt") {
+                std::fs::create_dir_all(target).unwrap();
+            }
+            symlink(to, link).unwrap();
+        }
+        for (name, text) in files {
+            let path = tmp.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        if files[0].0.starts_with("src/") {
+            let package = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"core\", version: \"0.1.0\" };\n";
+            std::fs::write(tmp.path().join("package.velt"), package).unwrap();
+        }
+        let ws = tmp.path().join("ws");
+        let root = Url::from_file_path(if ws.is_dir() { &ws } else { tmp.path() }).unwrap();
+        let doc = Url::from_file_path(tmp.path().join(files[0].0)).unwrap();
+        for init in [
+            json!({ "capabilities": {} }),
+            json!({ "capabilities": {}, "rootUri": root }),
+        ] {
+            let mut client = Client::start_with(init);
+            client.open(&doc, LIB);
+            let said = ask(&mut client, &doc, LIB, "make");
+            assert!(said.is_err(), "{files:?} {links:?}: {said:?}");
+            // One file, named once.
+            assert_eq!(
+                said.as_ref().unwrap_err().matches(".velt`").count(),
+                1,
+                "{said:?}"
+            );
+            left(said, "make", &[left_behind]);
+            assert_eq!(ask(&mut client, &doc, LIB, "LIMIT"), Ok(1));
+            client.shutdown();
+        }
+    }
 }
 
 #[test]

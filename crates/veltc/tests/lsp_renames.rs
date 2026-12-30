@@ -194,7 +194,7 @@ fn a_name_that_would_hide_a_value_is_refused() {
     }
 }
 
-/// `K` of `import { KEY as K }` in a computed key, which its rename from another use can't follow.
+/// `K` of `import { KEY as K }` in a computed key and its import change together.
 #[test]
 fn an_alias_in_a_computed_key_is_not_left_behind() {
     let tmp = tempfile::tempdir().expect("temp dir");
@@ -205,21 +205,16 @@ main();
 ";
     write("lib.velt", "export const KEY = \"slot\";\n");
     write("main.velt", src);
-    run(tmp.path());
-    let said = renamed_in(tmp.path(), src, "K, {", "Z");
-    match said {
-        Err(why) => assert!(why.contains("main.velt:2"), "{why}"),
-        Ok(after) => {
-            assert_eq!(
-                after,
-                src.replace("K)", "Z)")
-                    .replace("K,", "Z,")
-                    .replace("[K]", "[Z]")
-            );
-            write("main.velt", &after);
-            run(tmp.path());
-        }
-    }
+    let before = run(tmp.path());
+    let after = renamed_in(tmp.path(), src, "K, {", "Z").expect("rename K");
+    assert_eq!(
+        after,
+        src.replace("as K }", "as Z }")
+            .replace("K,", "Z,")
+            .replace("[K]", "[Z]")
+    );
+    write("main.velt", &after);
+    assert_eq!(run(tmp.path()), before);
 }
 
 /// A class goes along wherever it is named: as a value, as a type, after `new` and `instanceof`.
@@ -313,5 +308,123 @@ fn a_member_that_is_not_open_keeps_the_name() {
         assert!(given["result"]["changes"][&lib].is_array(), "{given:#}");
         server.request(4, "shutdown", Value::Null);
         server.notify("exit", Value::Null);
+    }
+}
+
+/// The rename of `alpha` in `lib` of `dir`, the only file that is open, by the editor that has `folder` open.
+#[cfg(unix)]
+fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
+    let text = std::fs::read_to_string(dir.join(lib)).expect(lib);
+    let lib = url(&dir.join(lib));
+    let mut server = Server::start(dir);
+    let init = json!({ "capabilities": {}, "rootUri": url(&dir.join(folder)) });
+    server.request(1, "initialize", init);
+    server.notify("initialized", json!({}));
+    let doc = json!({ "uri": lib, "languageId": "velt", "version": 1, "text": text });
+    server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    let at = position(&text, text.find("alpha").expect("alpha"));
+    let params = json!({ "textDocument": { "uri": lib }, "position": at, "newName": "renamed" });
+    let answer = server.request(2, "textDocument/rename", params);
+    server.request(3, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+    answer
+}
+
+/// Whichever way a program reaches the file, it is that file: through a link to it or to its folder, or
+/// from a folder that hides.
+#[cfg(unix)]
+#[test]
+fn an_importer_behind_a_link_keeps_the_name() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = |name: &str| {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("directory");
+        dir
+    };
+    let import = |spec: &str| format!("import {{ alpha }} from \"{spec}\";\nconsole.log(alpha);\n");
+    let write = |path: &Path, text: &str| std::fs::write(path, text).expect("a file");
+    let lib = "export const alpha = 1;\n";
+    let use_it = [
+        ("file", "file", "lib.velt", "use.velt"),
+        ("ws", "ws", "linked/lib.velt", "real/use.velt"),
+        ("index", "index", "src/index.velt", "use.velt"),
+        ("hidden", "hidden", "lib.velt", ".example/use.velt"),
+    ];
+    let file = dir("file");
+    write(&file.join("lib.velt"), lib);
+    symlink("lib.velt", file.join("alias.velt")).expect("a link");
+    write(&file.join("use.velt"), &import("./alias"));
+    let real = dir("real");
+    write(&real.join("lib.velt"), lib);
+    write(&real.join("use.velt"), &import("./lib"));
+    symlink("../real", dir("ws").join("linked")).expect("a link");
+    let index = dir("index");
+    write(&dir("index/src").join("index.velt"), lib);
+    symlink("src", index.join("other")).expect("a link");
+    write(&index.join("use.velt"), &import("./other"));
+    write(&dir("hidden").join("lib.velt"), lib);
+    write(&dir("hidden/.example").join("use.velt"), &import("../lib"));
+    for (folder, of, lib, user) in use_it {
+        let answer = alone(tmp.path(), folder, &format!("{of}/{lib}"));
+        let said = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains(user), "{folder}: {answer:#}");
+    }
+    write(&file.join("use.velt"), &import("./other"));
+    let answer = alone(tmp.path(), "file", "file/lib.velt");
+    assert!(answer["result"]["changes"].is_object(), "{answer:#}");
+}
+
+/// A computed key, a folded index and a type bound can lose their written uses.
+#[test]
+fn names_in_computed_keys_and_type_arguments() {
+    let src = r#"const KEY = Symbol("n");
+interface Has { [KEY](): number; }
+class Value implements Has { [KEY](): number { return 1; } }
+function first() { const key = "a"; const o = { [key]: 1 }; return o[key]; }
+function second() { const key = "b"; const o = { [key]: 2 }; return o[key]; }
+const v: Has = new Value(); console.log(v[KEY](), KEY in v, first(), second());
+enum Name { First = "first" }
+const o: any = { first: (n: number) => n * 2 };
+console.log(o[Name.First](4));
+function pick(x: string): string { return x; }
+function f<T extends Parameters<typeof pick>[0]>(x: T): ReturnType<typeof pick> { return pick(x); }
+console.log(f("ok"));"#;
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let write = |text: &str| std::fs::write(tmp.path().join("main.velt"), text).expect("main");
+    write(src);
+    let before = run(tmp.path());
+    for (needle, want) in [
+        ("KEY]()", src.replace("KEY", "slot")),
+        ("key]: 1", src.replacen("key", "slot", 3)),
+        ("Name {", src.replace("Name", "slot")),
+        ("pick(", src.replace("pick", "slot")),
+    ] {
+        write(src);
+        let got = renamed_in(tmp.path(), src, needle, "slot").expect(needle);
+        assert_eq!(got, want);
+        write(&got);
+        assert_eq!(run(tmp.path()), before);
+    }
+}
+
+#[test]
+fn the_constant_a_generator_calls_by_its_own_name() {
+    let src = "function run() {
+  const named = function* named(n: number): Generator<number> {
+    if (n > 0) { yield* named(n - 1); }
+    yield n;
+  };
+  console.log([...named(2)]);
+}
+run();";
+    let after = src.replace("named", "walk");
+    is_right(&after);
+    for needle in ["named =", "named(n:", "named(n -", "named(2)"] {
+        assert_eq!(
+            renamed(src, needle, "walk").as_deref(),
+            Ok(after.as_str()),
+            "from {needle}"
+        );
     }
 }
