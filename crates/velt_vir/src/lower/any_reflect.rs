@@ -247,7 +247,7 @@ impl FnLower<'_, '_> {
         });
         let tp = Place {
             local: text,
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
         };
         let vp = self.any_out(value);
         // Info.

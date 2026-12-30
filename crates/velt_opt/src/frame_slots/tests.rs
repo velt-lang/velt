@@ -11,7 +11,10 @@ use velt_vir::vir::{BinOp, BlockId, Callee, Const, Program, Terminator};
 fn at(p: Local, ty: Ty, path: &[u32]) -> Place {
     let mut proj = vec![Proj::Deref(ty)];
     proj.extend(path.iter().map(|n| Proj::Field(*n)));
-    Place { local: p, proj }
+    Place {
+        local: p,
+        proj: proj.into(),
+    }
 }
 
 /// What the test program does besides the plain slot accesses.
