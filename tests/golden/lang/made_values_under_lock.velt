@@ -1,0 +1,62 @@
+// Under a lock, an object made from a literal is of no class, whatever the program converts an `any` to
+// elsewhere (#8059): in the callback, or by a function it calls that gives only such.
+type Got = { is: "some"; names: readonly string[] } | { is: "none" };
+type Point = { x: number; y: number };
+type Line = { from: Point; to: Point };
+
+const ended: number[] = [];
+
+class Counts {
+  [Symbol.dispose](): void {
+    ended.push(1);
+  }
+}
+
+class Odd {
+  is: "some" = "some";
+  names: readonly string[] = [];
+  x = 1;
+  y = 2;
+  readonly counts: Counts = new Counts();
+}
+
+function make(names: string): Got {
+  return names === "" ? { is: "none" } : { is: "some", names: names.split(",") };
+}
+
+function at(n: number): Point {
+  const p = { x: n, y: n };
+  if (n > 2) return p;
+  return { ...p, y: 0 };
+}
+
+function line(n: number): Line {
+  const l: Line = { from: at(n), to: at(n + 1) };
+  l.to = { x: l.to.x, y: 9 };
+  return l;
+}
+
+function from(x: any): Got {
+  return x as Got;
+}
+
+function point(x: any): Point {
+  return x as Point;
+}
+
+const lock = new Mutex<string[]>([]);
+lock.with((all) => {
+  const got = make("a,b");
+  all.push(got.is);
+  all.push(got.is === "some" ? got.names.join("+") : "-");
+  let p: Point | null = null;
+  for (let i = 1; i < 4; i++) p = i === 2 ? { x: 0, y: i } : at(i);
+  all.push(p === null ? "null" : JSON.stringify(p));
+  const l = line(2);
+  all.push(`${l.from.x}${l.from.y}${l.to.x}${l.to.y}`);
+});
+const odd: any = new Odd();
+console.log(from(odd).is, point(odd).x, ended.length);
+lock.with((all) => {
+  console.log(all.join(" "));
+});

@@ -26,6 +26,8 @@ mod facts;
 mod locked_plain;
 #[path = "locked_props.rs"]
 mod locked_props;
+#[path = "module_state_made.rs"]
+mod made;
 #[path = "module_state_order.rs"]
 mod order;
 #[path = "module_state_reach.rs"]

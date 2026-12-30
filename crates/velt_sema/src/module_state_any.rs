@@ -12,7 +12,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::facts::{Edge, Facts};
+use super::made;
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::error_message::error_class;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
 use crate::ownership::locked::hidden::{written, Hidden};
@@ -232,7 +234,7 @@ pub(super) fn note_any_uses(
             continue;
         };
         let mut names: Vec<&str> = u.called.iter().map(String::as_str).collect();
-        if known.any_dynamic(f.tys.iter().copied()) {
+        if known.any_dynamic(f.tys.iter().copied()) && !known.all_made(d) {
             // Not where the code calls such a method by its name: that may be the way.
             if !names_unsaid(known.cx, &f.written) {
                 seen_as.extend(known.types.seen_as(known.cx, &f.tys).map(|v| (d, v)));
@@ -324,7 +326,7 @@ fn views(cx: &mut Ctx, uses: &[(DefId, AnyUses)]) -> FxHashMap<TyId, (usize, Spa
     out
 }
 
-fn is_list(cx: &Ctx, t: TyId) -> bool {
+pub(super) fn is_list(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Array(_))
 }
 
@@ -347,6 +349,12 @@ struct Known<'a, 'm> {
 impl Known<'_, '_> {
     fn any_dynamic(&mut self, tys: impl Iterator<Item = TyId>) -> bool {
         tys.into_iter().any(|t| self.types.has(self.cx, t))
+    }
+
+    /// Is each value of body `d` that may be any object by its type known to be made from a literal?
+    fn all_made(&self, d: DefId) -> bool {
+        let counts = |t: TyId| self.cx.dynamic(t).is_some() || self.types.views.contains_key(&t);
+        made::all_made(self.cx, &counts, d)
     }
 
     fn runs(&mut self, hidden: &Hidden, way: (bool, bool, bool)) -> &[DefId] {
@@ -414,19 +422,23 @@ impl Dynamics {
     }
 }
 
-/// The types of what a value of type `t` holds, but for what std's classes have inside.
-fn held_in(cx: &Ctx, t: TyId) -> Vec<TyId> {
+/// The types of what a value of type `t` holds: of a union its members, of std's classes what they are told
+/// to hold.
+pub(super) fn held_in(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    let mut held = crate::types::children(cx.ty.kind(t));
     match cx.ty.kind(t) {
-        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => vec![*x],
-        TyKind::Map(k, v) | TyKind::Promise(k, v) | TyKind::Result(k, v) => vec![*k, *v],
-        TyKind::Tuple(xs) => xs.clone(),
-        TyKind::Adt(d, args) => {
-            let own = (cx.adt(*d)).filter(|a| !cx.modules[a.module].is_std);
-            let fields = own.into_iter().flat_map(|a| a.fields.iter().map(|f| f.ty));
-            args.iter().copied().chain(fields).collect()
-        }
-        _ => vec![],
+        // One is told only what it is called with, or converted to.
+        TyKind::FnPtr { .. } | TyKind::Dyn(..) | TyKind::Ptr(_) => return vec![],
+        TyKind::Adt(d, _) => match &cx.info[d.0 as usize] {
+            DefInfo::Adt(a) if !cx.modules[a.module].is_std => {
+                held.extend(a.fields.iter().map(|f| f.ty));
+            }
+            DefInfo::Enum(e) => held.extend(e.variants.iter().flat_map(|v| &v.payload)),
+            _ => {}
+        },
+        _ => {}
     }
+    held
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
