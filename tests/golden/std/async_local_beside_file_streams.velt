@@ -1,0 +1,78 @@
+import { openRead, openWrite, removeSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { uuidv4 } from "velt/random/uuid";
+
+async function openAndClose(path: string): Promise<void> {
+  const file = await openRead(path);
+  file.close();
+}
+
+async function create(path: string): Promise<void> {
+  const file = await openWrite(path);
+  await file.close();
+}
+
+// Go past the limit on how far the checker follows generic calls. The stream
+// wakes a waiter with a resolver of void. It never gives that resolver a job.
+function take0<T>() { return Promise.withResolvers<T>(); }
+function take1<T>() { return take0<T>(); }
+function take2<T>() { return take1<T>(); }
+function take3<T>() { return take2<T>(); }
+function take4<T>() { return take3<T>(); }
+function take5<T>() { return take4<T>(); }
+function take6<T>() { return take5<T>(); }
+function take7<T>() { return take6<T>(); }
+function take8<T>() { return take7<T>(); }
+function take9<T>() { return take8<T>(); }
+function take10<T>() { return take9<T>(); }
+function take11<T>() { return take10<T>(); }
+function take12<T>() { return take11<T>(); }
+function take13<T>() { return take12<T>(); }
+function take14<T>() { return take13<T>(); }
+function take15<T>() { return take14<T>(); }
+function take16<T>() { return take15<T>(); }
+const keep = take16<string>();
+keep.resolve("x");
+
+class Handle {
+  value = 42;
+  [Symbol.dispose](): void {}
+}
+class Cabinet {
+  items = new Map<string, Handle>();
+  constructor() {
+    this.items.set("a", new Handle());
+  }
+}
+type Display = { show: () => number };
+function display(c: Cabinet): Display {
+  return { show: () => c.items.get("a")!.value };
+}
+
+type Work = () => Promise<void>;
+type Sink = { put: (job: Work) => void };
+function sink(jobs: Work[]): Sink {
+  return {
+    put: (job) => {
+      jobs.push(job);
+    },
+  };
+}
+async function run(): Promise<void> {
+  const jobs: Work[] = [];
+  const d = display(new Cabinet());
+  sink(jobs).put(async (): Promise<void> => {
+    await null;
+    console.log(d.show());
+  });
+  for (const job of jobs) await job();
+}
+
+const name = `${tmpdir()}/velt-file-${uuidv4()}.txt`;
+await create(name);
+try {
+  await openAndClose(name);
+} finally {
+  removeSync(name);
+}
+await run();

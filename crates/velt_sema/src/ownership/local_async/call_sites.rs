@@ -174,8 +174,12 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
+        let lit = g.ids.get(&Node::Lit(c));
         let calls = (g.indirect_by_ty.iter())
             .filter(|(cty, _)| types::may_be(cx, ty, *cty))
+            // At the limits of `instances`, a generic resolver still matches any argument.
+            // Ask what the call itself can settle, as for a wired call (`stays_wired`).
+            .filter(|(cty, _)| !lit.is_some_and(|&n| p.settles_here(cx, n, param, *cty)))
             .flat_map(|(_, calls)| calls.iter())
             // A wired call's arguments flow into the parameters of the closures it may reach
             // (`graph::wire`): a crossing parameter makes its argument cross along that edge.
