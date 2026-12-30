@@ -228,6 +228,7 @@ mod tests {
             unlike: false,
             handed: None,
             stale: Default::default(),
+            stand_for: vec![],
             closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
@@ -310,6 +311,7 @@ mod tests {
             unlike: false,
             handed: None,
             stale: Default::default(),
+            stand_for: vec![],
             closures: sess.closures.take().unwrap_or_default(),
         };
         (dir, opts, session, carried)

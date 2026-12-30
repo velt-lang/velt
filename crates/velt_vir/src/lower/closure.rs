@@ -648,7 +648,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         });
         lw.terminate(Terminator::Return(super::unit()));
         let sym = format!(
-            "_Genv_drop_{}",
+            "{}_{}",
+            lw.cx.env_drop_prefix(def),
             lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
         );
         lw.finish(sym, vec![Ty::Ptr], Ty::Unit)

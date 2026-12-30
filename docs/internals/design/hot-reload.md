@@ -430,7 +430,8 @@ runtime keeps.
 - `veltc` `src/dev/swap/tests.rs` (real sources: body, async-body and generic edits swap; layout,
   signature and `main` changes restart); `src/dev/swap/warm_tests/closures.rs` (numbers of closures, also where
   they capture something else) and `src/dev/swap/stale.rs` (when old code asks for a restart); `tests/reload_old_code`
-  (the restart behind a swap: made, called off, overtaken by a save; every way a function value ends is counted);
+  (the restart behind a swap: made, called off, overtaken by a save; every way a function value ends is counted); `tests/reload_outdated`
+  (what `outdated` answers of a setup, a kept function, a helper's and a package's after each kind of save);
 - the reload tests in `tests/reload/`, run by `crates/veltc/tests/reload.rs` in JIT and `--exe`
   mode, with a probe asserting that no connection is refused. Each case is a sequence of saves
   with the expected outcome: swaps that keep state (`shared_counter`'s count continues,
@@ -456,6 +457,22 @@ in place, the host writes the count and calls the function, on its own thread (`
 one is std's: it calls the program's functions from a list that is never changed, only replaced, so
 one added or taken off during the calls counts from the next swap.
 A version that compiled nothing doesn't count. Without `velt dev` they are a load and a store.
+
+A library that keeps functions of the program makes them anew after a swap (decision 6), and `outdated(f, since)`
+tells it which: `f` was itself made by a version whose closure was left, or the code of `f` made such a closure, at
+any depth, that still lives and that a swap after number `since` left (the last one, if left out). It looks at the
+two words of the function value. The host keeps a sorted table of addresses (`dev/outdated.rs`), whose own address is
+in a static atomic of std/dev/outdated.velt:
+
+- the function that gives back the environments of a closure that was left: an environment names it in its first word;
+- every function around such a closure, with the swap that left it and the word that counts its living values;
+- the closures lowering makes to give a function another type. One that holds the function says where, and is asked
+  as that function is; one that calls it by name (`mount(App)`, where `App` takes fewer parameters) has the entries of the
+  function (`Session::stand_for`).
+
+A table is replaced, never changed or freed, as a thread may be reading it; only a swap that leaves a closure, or
+one after it, makes one, and only for a program that uses `outdated`. A program that gave `onSwap` a function has
+three seconds instead of one until its old code asks for a restart, as such a library mends itself first.
 
 ## Runtime cost
 

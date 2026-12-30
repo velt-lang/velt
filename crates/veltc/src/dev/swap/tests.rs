@@ -273,6 +273,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         unlike: false,
         handed: None,
         stale: Default::default(),
+        stand_for: vec![],
         closures: sess.closures.take().unwrap_or_default(),
     };
     (session, carried)

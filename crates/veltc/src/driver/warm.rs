@@ -236,8 +236,22 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
                 .renumber(checked, &sess.sm, sess.closures_in_place)
                 .into(),
         );
+        sess.stand_for = stand_for(checked);
         sess.record("closures", t);
     }
+}
+
+/// [`Session::stand_for`] of `checked`.
+fn stand_for(checked: &hir::Program) -> Vec<(String, String)> {
+    let name = |d: &hir::DefId| match checked.defs.get(d.0 as usize) {
+        Some(hir::Def::Fn(f)) if !f.name.starts_with("std/") => Some(f.name.clone()),
+        _ => None,
+    };
+    let pair = |(wrapper, of): (&hir::DefId, &hir::FnWrapped)| match of {
+        hir::FnWrapped::Fn(f, _) | hir::FnWrapped::HiddenFn(f, ..) => name(wrapper).zip(name(f)),
+        _ => None,
+    };
+    checked.fn_wrappers.iter().filter_map(pair).collect()
 }
 
 /// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by

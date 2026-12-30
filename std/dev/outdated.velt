@@ -1,0 +1,137 @@
+// velt/dev (internal): which function values a swap of `velt dev` left with their old code
+// (hot-reload.md, decision 6). `velt dev`'s host writes the address of a table into `OLD` once every
+// function of a swap is in place, before `swaps()` counts it (velt_codegen_cl `dev/outdated.rs`,
+// which finds the word by its name). Without it the word stays 0.
+
+import {
+  addressLoad,
+  rawAlloc,
+  rawFree,
+  slotSize,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+import { swaps } from "velt/dev/swaps";
+
+/**
+ * The address of the table, or 0: how many entries it has, then those, sorted by their first word, each four
+ * words: the address of a function, what it says (`LEFT`, `MADE`, `WRAPS`) and two words of that. A table is never
+ * changed: a swap that leaves something puts another here.
+ */
+const OLD = new Atomic<u64>(0);
+
+/** An environment that this function gives back is of a closure that was left. */
+const LEFT: u64 = 0;
+/**
+ * Code of this address made a closure that swap number `a` left; the word at `b` counts how many
+ * of those live.
+ */
+const MADE: u64 = 1;
+/**
+ * An environment that this function gives back is of a closure the compiler made, to give the function that the
+ * environment holds at `a` another type.
+ */
+const WRAPS: u64 = 2;
+
+const ENTRY: usize = 32;
+
+/**
+ * Does `f` run old code under `velt dev`, or do functions that `f` made? For a library that keeps
+ * functions of the program (a component's render function, its effects) and can make them anew after a swap.
+ *
+ * A save that changes what a function captures is swapped in at once, but a function made before goes
+ * on with its old code until it is made again. `outdated(f)` is true when
+ *
+ * - `f` itself is such a function: made before a swap that changed what it captures, or took it out; or
+ * - the code of `f` made one, at any depth, that still lives, and that a swap after number `since` left (what
+ *   `swaps()` gave when the functions were last made anew; left out: the last swap alone).
+ *
+ * It is false where only the body changed, as every function runs the new body already, after a restart, and always
+ * without `velt dev`. A function that only calls `f` is another one: ask `f` itself.
+ *
+ * Ask all first, then make anew those that said yes: `f` is told by its code, so while functions
+ * that another use of `f` made live, it says yes for every use.
+ *
+ * ```ts
+ * import { outdated, swaps } from "velt/dev";
+ * import { cycles } from "velt/mem";
+ *
+ * let seen = swaps();
+ *
+ * // Before each frame. A component has the setup it is made by, and the functions that made.
+ * function mend(all: Component[]) {
+ *   const now = swaps();
+ *   if (now === seen) return;
+ *   const old = all.filter((c) => outdated(c.setup, seen) || c.functions.some((f) => outdated(f)));
+ *   for (const c of old) c.makeAnew();
+ *   // What the old ones held only among themselves goes too: `velt dev` restarts the program when
+ *   // functions with old code still live some seconds after the swap.
+ *   cycles.collect();
+ *   seen = now;
+ * }
+ * ```
+ */
+export function outdated<F extends (...args: never[]) => unknown>(f: F, since?: number): bool {
+  const table = OLD.load("acquire") as usize;
+  if (table === 0) {
+    return false;
+  }
+  // SAFETY: a value put into memory of its size, looked at there, and taken out again.
+  unsafe {
+    const at = rawAlloc(slotSize<F>());
+    slotStore<F>(at, f);
+    const old = find(table, at, (since ?? swaps() - 1) as u64);
+    slotTake<F>(at);
+    rawFree(at, slotSize<F>());
+    return old;
+  }
+}
+
+/** [`outdated`] of the function value at address `at`: its code, and its environment or 0. */
+function find(table: usize, at: usize, since: u64): bool {
+  // SAFETY: a function value is two words; the table and the counts it names stay for the program's life; an
+  // environment starts with the address of the function that gives it back (docs/internals/design/hot-reload.md).
+  unsafe {
+    const code = addressLoad<u64>(at);
+    // (The lowest bit says that it is a wrapper's.)
+    const env = (addressLoad<u64>(at + 8) & ~1) as usize;
+    if (env !== 0) {
+      const ends = first(table, addressLoad<u64>(env));
+      if (ends !== 0) {
+        // A closure that was left, or one the compiler made: ask what that calls.
+        return addressLoad<u64>(ends + 8) !== WRAPS ||
+          find(table, env + (addressLoad<u64>(ends + 16) as usize), since);
+      }
+    }
+    let entry = first(table, code);
+    const end = table + 8 + (addressLoad<u64>(table) as usize) * ENTRY;
+    for (; entry !== 0 && entry < end && addressLoad<u64>(entry) === code; entry += ENTRY) {
+      // (`MADE`.)
+      const swap = addressLoad<u64>(entry + 16);
+      if (swap > since && addressLoad<u64>(addressLoad<u64>(entry + 24) as usize) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The address of the first entry of the function at `address`, or 0. */
+function first(table: usize, address: u64): usize {
+  // SAFETY: as in `find`.
+  unsafe {
+    let low: usize = 0;
+    let high = addressLoad<u64>(table) as usize;
+    const entry = (i: usize): usize => table + 8 + i * ENTRY;
+    const n = high;
+    while (low < high) {
+      const middle = (low + high) / 2;
+      if (addressLoad<u64>(entry(middle)) < address) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low < n && addressLoad<u64>(entry(low)) === address ? entry(low) : 0;
+  }
+}
