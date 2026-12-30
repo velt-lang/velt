@@ -329,6 +329,7 @@ fn make_fn_views(cx: &mut Ctx) {
         held: None,
     };
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
+        velt_common::give_up::point();
         let made = make_view(cx, t, (module, span), &mut fns, false);
         cx.fn_views.made.insert(t, made);
     }
@@ -336,6 +337,7 @@ fn make_fn_views(cx: &mut Ctx) {
     let mut methods: Vec<TyId> = methods.map(|(t, _)| *t).collect();
     methods.sort_unstable_by_key(|t| t.0);
     for t in methods {
+        velt_common::give_up::point();
         let made = make_view(cx, t, (cx.root, Span::DUMMY), &mut fns, true);
         cx.fn_views.methods.insert(t, made);
     }
