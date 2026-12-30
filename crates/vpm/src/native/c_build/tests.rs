@@ -45,6 +45,7 @@ fn unchanged_sources_are_read_once() {
         velt_h: None,
         compiling: &|| {},
         first_for_target: &|| {},
+        needs_redistributable: &|_, _| {},
         stop: &Default::default(),
     };
     let read = std::cell::Cell::new(0);
@@ -100,6 +101,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             velt_h: None,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
             stop: &Default::default(),
         })
         .unwrap()
@@ -187,6 +189,7 @@ fn the_key_covers_the_target_s_platforms() {
             velt_h: None,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
             stop: &Default::default(),
         };
         full_key(&req).unwrap()
@@ -441,6 +444,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             velt_h,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
             stop: &Default::default(),
         })
         .unwrap()
