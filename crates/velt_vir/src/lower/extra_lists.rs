@@ -45,7 +45,22 @@ impl FnLower<'_, '_> {
             return no;
         }
         let p = self.place_of(v, t);
-        self.has_extras(&p, t).unwrap_or(no)
+        if !self.cx.proxiable(t) {
+            return self.has_extras(&p, t).unwrap_or(no);
+        }
+        // A view keeps none itself: the `any` it converts to is its object, which has them all.
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
+        let at = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
+        let view = self.proxy_tagged(at);
+        let (own, done) = (self.new_block(), self.new_block());
+        self.branch(view, done, own);
+        self.switch_to(own);
+        let has = self.has_extras(&p, t).unwrap_or(no);
+        self.assign(out.clone(), Rvalue::Use(has));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// `KeptKey(x, k, other)`: has the object `x` the key `k`, which its type lacks? `other` is

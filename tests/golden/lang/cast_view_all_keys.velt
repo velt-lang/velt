@@ -1,0 +1,19 @@
+// check: no leaks
+// What goes over all the keys of a parsed object that is seen through a cast: they are the object's own, also
+// those the type lacks (#8084).
+type S = { d?: number; m: number };
+const parse = (s: string): any => JSON.parse(s);
+const g = parse('{"d":1,"m":5,"e":2}');
+const s = g as S;
+s.d = 3;
+console.log(Object.keys(s).join(), Object.values(s).join(), JSON.stringify(Object.entries(s)));
+const ks: string[] = [];
+for (const k in s) ks.push(k);
+console.log(ks.join(), "e" in s, "q" in s, Object.hasOwn(s, "e"));
+console.log(JSON.stringify({ ...s, x: 1 }), JSON.stringify(Object.assign({}, s)));
+const { d, ...rest } = s;
+console.log(d, JSON.stringify(rest), JSON.stringify([s]));
+const copy = structuredClone(s);
+copy.m = 9;
+console.log(JSON.stringify(copy), s.m, g.m);
+console.log(s, [s]);
