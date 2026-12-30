@@ -132,6 +132,11 @@ impl Packer {
                 blocks: funcs[i].blocks.len() as u32,
                 calls: None,
             };
+            debug_assert!(
+                funcs[i].is_written_as(&packed),
+                "ICE: `{}` was changed before it was put away",
+                funcs[i].symbol
+            );
             funcs[i].put_away(packed);
             end = start;
         }
@@ -144,6 +149,9 @@ impl Function {
     /// not defined, which no code can be made of. Its parameters' locals stay, as the code of its
     /// callers reads them ([`crate::slots::has_out_pointer`]). Several at once: [`Packer`].
     pub fn pack(&mut self) {
+        if self.blocks.is_empty() {
+            return;
+        }
         let mut packer = Packer {
             bytes: Vec::with_capacity(codec::FUNCTION),
             of: vec![],

@@ -456,6 +456,19 @@ fn functions_put_away_together_come_back() {
     assert!(!p.funcs.iter().any(Function::is_packed));
 }
 
+/// What was written is what comes back: a change after it would be lost.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "was changed before it was put away")]
+fn a_function_changed_after_it_was_written_is_an_error() {
+    let mut p = program();
+    let i = (p.funcs.iter().position(|f| !f.blocks.is_empty())).expect("one with a body");
+    let mut packer = Packer::default();
+    packer.add(i, &p.funcs[i]);
+    p.funcs[i].blocks.pop();
+    packer.finish(&mut p.funcs);
+}
+
 /// A `NaN` keeps its bits, which printing doesn't show.
 #[test]
 fn a_nan_keeps_its_bits() {
