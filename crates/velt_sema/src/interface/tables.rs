@@ -227,18 +227,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             slots,
             deferred,
             process,
-            fns,
+            // With each function (`Summary::of`): one more or fewer is that one's.
+            fns: _,
         } = m;
-        // Without the closures: each is compared as a function, and one more or fewer in an edited
-        // body is that body's.
-        let mut declared = h.names(fns.iter().copied());
-        declared.retain(|name| super::outer(name) == *name);
-        (
-            h.ty(*ty),
-            h.names(slots.iter().copied()),
-            deferred,
-            (process, declared),
-        )
+        (h.ty(*ty), h.names(slots.iter().copied()), deferred, process)
     });
     // As a set: two stubs may share a name.
     let mut reached = h.sorted_names(unchecked.iter().copied());

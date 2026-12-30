@@ -15,6 +15,9 @@ pub struct Room {
     gaps: Vec<(u32, u32)>,
 }
 
+/// The blanks of each place in definitions added at the end of a text ([`Room::refit`]).
+const MORE: u32 = 4096;
+
 impl Room {
     /// `src` with blanks at each of `ends`, offsets in order (`velt_syntax::bodies`: where
     /// blanks change nothing), as many as `size` says for each by its number; `None` when one is not in the text or the text would be too long
@@ -27,12 +30,14 @@ impl Room {
     /// where it is in the text this room belongs to. `None` when there are more or fewer of them,
     /// or a body outgrew its room.
     pub fn refit(&self, src: &str, ends: &[u32]) -> Option<(String, Room)> {
-        if ends.len() != self.gaps.len() {
+        // More places than there were: definitions after the last one. The first of them begins where the
+        // text's end had its room, and they have room of their own.
+        if ends.len() < self.gaps.len() {
             return None;
         }
-        Room::with(src, ends, |i, at| {
-            let (start, len) = self.gaps[i];
-            (start + len).checked_sub(at)
+        Room::with(src, ends, |i, at| match self.gaps.get(i) {
+            Some((start, len)) => (start + len).checked_sub(at),
+            None => Some(MORE),
         })
     }
 
@@ -178,5 +183,26 @@ mod tests {
         assert!(room.refit(V1, &closes(V1)[1..]).is_none());
         assert!(Room::open(V1, &[9, 5], |_| 10).is_none());
         assert!(Room::open(V1, &[1000], |_| 10).is_none());
+    }
+
+    #[test]
+    fn bodies_after_the_last_have_room_of_their_own_and_move_nothing() {
+        // Before the new one, at its brace, and at the end of the text.
+        let end = |t: &str| {
+            let new = t.find("k()").map(|at| at as u32);
+            let mut ends = [closes(t), vec![t.len() as u32]].concat();
+            ends.extend(new);
+            ends.sort_unstable();
+            ends
+        };
+        let (text, room) = Room::open(V1, &end(V1), |_| 10).unwrap();
+        let v2 = format!("{V1}\nk() {{ d }}");
+        let (next, kept) = room.refit(&v2, &end(&v2)).unwrap();
+        assert_eq!(kept.written(&next), v2);
+        assert_eq!(closes(&next)[..3], closes(&text)[..]);
+        // The next version starts from the kept room too, which has none of the new places.
+        let v3 = format!("{V1}\nk() {{ d + 1 }}");
+        let (after, _) = room.refit(&v3, &end(&v3)).unwrap();
+        assert_eq!(closes(&after)[..3], closes(&text)[..]);
     }
 }

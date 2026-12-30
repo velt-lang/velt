@@ -59,6 +59,8 @@ mod iterable;
 mod lookup;
 mod member_halves;
 mod method_fields;
+mod more;
+pub(crate) use more::collect_more;
 mod narrow_overrides;
 mod nested;
 mod operators;

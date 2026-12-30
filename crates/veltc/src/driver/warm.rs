@@ -18,6 +18,9 @@ use super::{
 /// blank lines between its definitions changed: only its lines are others.
 pub const PLACES: &str = "";
 
+/// Before the name of a function that wasn't there, after all that was in its file.
+pub const MORE: &str = "+";
+
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
 /// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
 type Located<'a> = dyn Fn(&Session) -> Result<Vec<(PathBuf, String)>, String> + 'a;
@@ -298,7 +301,9 @@ fn other_interfaces(
     let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
         return false;
     };
-    let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
+    let edited: Vec<&str> = (edited.iter())
+        .map(|(_, name)| name.trim_start_matches(MORE))
+        .collect();
     let mut left = running.changes(now);
     left.retain(|c| !c.is_in(&edited));
     let Some(first) = left.first() else {

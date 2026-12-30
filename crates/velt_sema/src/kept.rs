@@ -373,7 +373,7 @@ impl KeptCheck {
                 .map(|name| find_fn(&cx, name))
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
-            let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
+            let from = check_again(&mut cx, &defs, &[], |_, _| Ok(()))?;
             finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
         })
     }
@@ -501,7 +501,14 @@ impl KeptCheck {
             cx.std_missed = false;
             // Everything edited is found in the old modules before any is swapped.
             let mut found = vec![];
+            // The modules with functions more (`+name`), after all they had.
+            let mut grown: Vec<usize> = vec![];
             for (module, name) in edited {
+                if name.starts_with('+') {
+                    let m = (0..cx.modules.len()).find(|&m| cx.modules[m].path == *module);
+                    grown.extend(m.filter(|m| !grown.contains(m)));
+                    continue;
+                }
                 let (def, m, at) = find_code(&cx, module, name)?;
                 (modules.get(m))
                     .filter(|n| n.path == cx.modules[m].path)
@@ -509,6 +516,11 @@ impl KeptCheck {
                 found.push((def, m, at));
             }
             let mut edited_modules: Vec<usize> = found.iter().map(|&(_, m, _)| m).collect();
+            edited_modules.extend(&grown);
+            let had: Vec<(usize, usize)> = grown
+                .iter()
+                .map(|&m| (m, cx.modules[m].ast.items.len()))
+                .collect();
             edited_modules.sort_unstable();
             edited_modules.dedup();
             // What the source rewrites and scans find of the program: the same as the kept
@@ -595,9 +607,13 @@ impl KeptCheck {
                     return Err("the edit changes which array literals hold any value".into());
                 }
             }
+            let mut more = vec![];
+            for (m, had) in had {
+                more.extend(crate::collect::collect_more(&mut cx, m, had)?);
+            }
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
-            let from = check_again(&mut cx, &ids, |cx, def| {
+            let from = check_again(&mut cx, &ids, &more, |cx, def| {
                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
                     // SAFETY: as for the module above, in both.
                     Some(Code::Fn(decl)) => cx
@@ -613,6 +629,8 @@ impl KeptCheck {
                 Ok(())
             })?;
             crate::timings::record("kept: bodies again", again.elapsed());
+            // From here on a function more is an edited one.
+            let ids: Vec<DefId> = ids.into_iter().chain(more).collect();
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
@@ -694,6 +712,7 @@ impl KeptCheck {
 fn check_again(
     cx: &mut Ctx<'static>,
     defs: &[DefId],
+    more: &[DefId],
     mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
 ) -> Result<usize, String> {
     // The clone checks on this thread: how deep its checks nest is measured from here.
@@ -720,11 +739,15 @@ fn check_again(
     for &(_, d) in &order {
         swap(cx, d)?;
     }
+    crate::body::before_more(cx, more);
     for &(_, d) in &order {
         match cx.global(d).is_some() {
             true => crate::body::ensure_global(cx, d),
             false => crate::body::ensure_body(cx, d),
         }
+    }
+    for &d in more {
+        crate::body::ensure_body(cx, d);
     }
     crate::body::recheck::put_back(cx);
     if let Some(why) = crate::body::recheck::made_otherwise(cx) {

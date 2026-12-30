@@ -227,6 +227,16 @@ get their new lines (below), and no body is checked again. A reload checks again
 since the running version (`located_since`): a body edited and then undone is the kept check's
 text again, but the running version has the edit. `velt dev -v` reports what a save changed.
 
+*A function more.* Functions added after everything else in a file (`edits/more.rs`) are edited ones too: the
+kept context, which never had them, collects them after the declarations it has (`collect::collect_more`), so no
+definition gets another number, and their bodies are checked with the edited ones. The kept check stays the one
+without them, so each later save makes them again from its text, and one that changes their signature or name, or
+takes them out, is no other edit than one of a body. Lowering lowers them with their file: only code that was
+edited can name them. The cold front end takes a function whose name the file uses already or that means
+something there (a global, a type, a tag, a name it exports), since code that isn't checked again would mean
+the new one, an exported one in a module that is imported or exported whole (`import * as`, `export *`), `main`, a
+default export, one in a file with top-level statements, and any other definition.
+
 *Room for edits.* The kept code names places by their byte offsets, so an edit must leave every
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
@@ -240,7 +250,8 @@ tables and diagnostics show the text as written. Lines are resolved from the new
 edited file's functions are lowered again, so those after the edit get the lines they have now, and
 so are the functions of other files whose code has places of the edited one (a constant evaluated
 where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
-left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
+left out when definitions are compared. Functions added at the end begin where the file's end had its room, and
+have room of their own. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other

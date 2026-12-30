@@ -8,12 +8,13 @@
 //! body counts as a body edit, and one inside a type or a parameter list as another change. One between
 //! definitions changes no code, but the lines of what is below it ([`PLACES`]).
 
+mod more;
 mod runs_once;
 mod users;
 
 use std::path::{Path, PathBuf};
 
-use crate::driver::PLACES;
+use crate::driver::{MORE, PLACES};
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -324,14 +325,18 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
         Ok(changed) if changed.is_empty() => Edit::None,
         Ok(changed) if changed.iter().all(|(_, name)| name == PLACES) => Edit::Comments,
         Ok(changed) => {
-            let names = changed.into_iter().map(|(_, name)| name);
-            Edit::Bodies(names.filter(|n| n != PLACES).collect())
+            let names = changed
+                .iter()
+                .map(|(_, name)| name.trim_start_matches(MORE));
+            let names = names.filter(|n| *n != PLACES).map(str::to_string);
+            Edit::Bodies(names.collect())
         }
     }
 }
 
-/// The function bodies changed from `old` to `new`, each with its file, in file order, and [`PLACES`] of a
-/// file that is another without one; why not when something else changed.
+/// The function bodies changed from `old` to `new`, each with its file, in file order, the functions more after
+/// all that was in a file ([`MORE`] before their names), and [`PLACES`] of a file that is another without
+/// either; why not when something else changed.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
         return Err("a file of a fetched package changed".into());
@@ -350,7 +355,11 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
-        if a.rest != b.rest || a.made != b.made || a.defs.len() != b.defs.len() {
+        let more = more::functions(a, b);
+        if a.rest != b.rest && more.is_none()
+            || a.made != b.made
+            || a.defs.len() + more.as_ref().map_or(0, Vec::len) != b.defs.len()
+        {
             return Err(format!(
                 "{}: a definition or import outside the functions changed",
                 path.display()
@@ -372,6 +381,8 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 }
             }
         }
+        let more = more.unwrap_or_default();
+        changed.extend(more.iter().map(|n| (path.clone(), format!("{MORE}{n}"))));
         if changed.len() == before && a.src != b.src {
             changed.push((path, PLACES.to_string()));
         }
@@ -427,13 +438,20 @@ pub fn located_since(
     new: &Snapshot,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     let mut found = located(base, new)?;
+    more::has_no_name_used(base, &found)?;
     if let Some(last) = last {
-        for edit in located(last, new)? {
+        let (last, more) = last.without_more(base);
+        for edit in located(&last, new)?.into_iter().chain(more) {
             if !found.contains(&edit) {
                 found.push(edit);
             }
         }
     }
+    // One that is new to the kept check is all new.
+    let new_ones: Vec<(PathBuf, String)> = (found.iter())
+        .filter_map(|(p, n)| Some((p.clone(), n.strip_prefix(MORE)?.to_string())))
+        .collect();
+    found.retain(|e| !new_ones.contains(e));
     let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
     users::with_users(&before, new, found)
 }
@@ -614,7 +632,8 @@ const SPEED = 5;
         assert!(other(
             V1.replace("import { helper }", "import { helper, more }")
         ));
-        assert!(other(format!("{V1}\nfunction added() {{}}\n")));
+        assert!(other(format!("{V1}\nclass Added {{}}\n")));
+        assert!(other(format!("function added() {{}}\n{V1}")));
         assert!(other(V1.replace("function twice", "function thrice")));
         // Code between definitions, whatever stands with it.
         let script = |s: &str| format!("{V1}\n{s}");

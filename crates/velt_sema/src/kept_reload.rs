@@ -322,7 +322,7 @@ pub(crate) fn others_stay(
     new: &ast::Module,
     edited: &[(usize, Member)],
 ) -> bool {
-    if old.items.len() != new.items.len() {
+    if old.items.len() > new.items.len() {
         return false;
     }
     old.items

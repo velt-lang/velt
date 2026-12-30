@@ -105,3 +105,53 @@ fn a_comment_that_may_mean_something_is_cold() {
     );
     refused(&out, "`#");
 }
+
+/// A warning in the code below a comment names its line as it is now (`Differential` compares what is said
+/// with a cold build's).
+#[test]
+fn a_warning_below_a_comment_has_its_new_line() {
+    let src = "function f(x?: number): number {
+  if (x === null) return 1;
+  return x ?? 0;
+}
+function main() { console.log(f()); }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    d.roomless = true;
+    for edit in [format!("// One.\n// Two.\n{src}"), src.to_string()] {
+        let out = d.reload(&[("main.velt", &edit)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}: {edit}");
+    }
+}
+
+/// The comment that says why unsafe code is safe is one of its rules: without it the save is the cold front
+/// end's, which reports it; another comment beside it is warm.
+#[test]
+fn a_safety_comment_taken_out_is_cold() {
+    let main = "import { one } from \"kit\";\nfunction main() { console.log(one()); }\n";
+    let kit = "// SAFETY: for any number.
+unsafe function raw(n: number): number { return n; }
+export function one(): number {
+  // SAFETY: nothing here needs any.
+  return unsafe { raw(1) };
+}
+";
+    let package = "import type { Package } from \"velt/package\";\nexport const pkg: Package = ";
+    let app = format!(
+        "{package}{{ name: \"app\", version: \"0.1.0\", dependencies: {{ kit: {{ path: \"../kit\" }} }}, allowNative: [\"kit\"] }};\n"
+    );
+    let native =
+        format!("{package}{{ name: \"kit\", version: \"0.1.0\", native: {{ c: {{}} }} }};\n");
+    let files = [
+        ("app/main.velt", main),
+        ("app/package.velt", &app),
+        ("kit/package.velt", &native),
+        ("kit/src/lib.velt", kit),
+    ];
+    let mut d = Differential::start_at(&files, "app/main.velt").expect("the program builds");
+    let out = d.reload(&[("kit/src/lib.velt", &format!("// The kit.\n{kit}"))]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let without = kit.replacen("// SAFETY: for any number.\n", "", 1);
+    let out = d.reload(&[("kit/src/lib.velt", &without)]);
+    refused(&[out], "unsafe code");
+}

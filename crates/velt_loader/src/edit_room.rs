@@ -97,7 +97,21 @@ fn ends(path: &Path, src: &str) -> Vec<(u32, u32)> {
     }
     // (The module ends with its text.)
     out.push((src.len() as u32, PER_GAP));
-    out.sort_unstable();
+    // Of two at one place (the last body, without a `;` or a line break after it, and the file's end) the
+    // larger.
+    out.sort_unstable_by_key(|&(at, size)| (at, std::cmp::Reverse(size)));
     out.dedup_by_key(|b| b.0);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_at_the_end_of_the_file_keeps_its_room() {
+        let src = "const a = 1;\nconst f = (n: number) => n + 1";
+        let last = *ends(Path::new("a.velt"), src).last().expect("some room");
+        assert_eq!(last, (src.len() as u32, PER_BODY));
+    }
 }

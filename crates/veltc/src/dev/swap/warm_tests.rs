@@ -26,6 +26,7 @@ mod lazy_return;
 mod literals;
 mod made_items;
 mod modes;
+mod more;
 mod numbers;
 mod plain;
 mod plain_tuples;

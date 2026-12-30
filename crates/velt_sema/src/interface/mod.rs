@@ -158,6 +158,9 @@ impl Summary {
         let mut h = Hashing::new(p);
         let mut fns: FxHashMap<String, Vec<u64>> = FxHashMap::default();
         let mut unchecked = FxHashSet::default();
+        let declared: FxHashSet<DefId> = (p.module_state.iter())
+            .flat_map(|m| m.fns.iter().copied())
+            .collect();
         for (i, d) in p.defs.iter().enumerate() {
             let Def::Fn(f) = d else { continue };
             // What is left of a closure nothing refers to, and how many a check leaves says nothing.
@@ -168,7 +171,9 @@ impl Summary {
             if p.unchecked.contains(&id) {
                 unchecked.insert(f.name.clone());
             } else {
-                let hash = h.function(id, f);
+                // (A closure is its function's, whatever list it is in.)
+                let declared = outer(&f.name) == f.name && declared.contains(&id);
+                let hash = hashing::finish((h.function(id, f), declared));
                 fns.entry(f.name.clone()).or_default().push(hash);
             }
         }
@@ -223,6 +228,11 @@ impl Summary {
         fns.sort();
         out.extend(fns);
         out
+    }
+
+    /// Does the program have a function of this name, checked?
+    pub fn has(&self, name: &str) -> bool {
+        self.fns.contains_key(name)
     }
 
     /// The number of functions summarized.
