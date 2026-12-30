@@ -170,3 +170,22 @@ const n: Other.NumberOf = 1; console.log(n);"#;
         ])
     );
 }
+
+#[test]
+fn a_type_in_an_unused_alias_must_not_be_left_behind() {
+    for src in [
+        "namespace G { export type Al = number; export type Lst = Al[]; }
+const x: G.Al = 1; console.log(x);",
+        "declare global { namespace G { type Al = number; type Lst = Al[]; } }
+const x: G.Al = 1; console.log(x);",
+        "function f() { type Al = number; const y: Al = 1; type L = Al[]; console.log(y); } f();",
+        "namespace G { export type Al = number; export type Lst = Al[]; }",
+        "namespace G { export type Al = number; } type Lst = G.Al[];",
+        "function f() { type Al = number; type L = Al[]; } f();",
+    ] {
+        let edit = renamed(&[("rename_types.velt", src)], "Al =", "Zz9");
+        if let Ok(files) = edit {
+            assert_eq!(files, [src.replace("Al", "Zz9")]);
+        }
+    }
+}

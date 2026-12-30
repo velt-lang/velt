@@ -230,6 +230,11 @@ impl<'a> Program<'a> {
                 Role::Outer
             };
             out.type_ends.insert((last.lo, role), last);
+            if let Some(&decl) = found.signature_types.get(&last.lo) {
+                out.at
+                    .insert((last.lo, Role::Type), What::Declared(vec![(m, decl)]));
+                continue;
+            }
             let first = &path[0].name;
             // By its letters where an inner declaration may be meant.
             // In `namespace A { namespace B { ... } type X = B.T }`, only
@@ -326,6 +331,8 @@ struct Found<'a> {
     /// `a.b`: a name before the point, if that is all there is, and the one after it.
     members: Vec<(Option<&'a Ident>, &'a Ident)>,
     types: Vec<&'a [Ident]>,
+    /// A parameter or return type spelled as a type parameter of its own signature.
+    signature_types: HashMap<u32, u32>,
     /// Type parameters and the types declared in functions.
     inner_types: HashSet<&'a str>,
     /// A nested namespace can share its name with a type in the module.
@@ -377,6 +384,17 @@ impl<'a> Found<'a> {
 
     fn signature(&mut self, sig: &'a ast::FnSig) {
         self.generics(&sig.generics);
+        if !sig.generics.is_empty() {
+            for ty in sig.params.iter().map(|p| &p.ty).chain(&sig.ret) {
+                let ast::TypeExprKind::Named { path, .. } = &ty.kind else {
+                    continue;
+                };
+                let [id] = path.as_slice() else { continue };
+                if let Some(p) = sig.generics.iter().find(|p| p.name.name == id.name) {
+                    self.signature_types.insert(id.span.lo, p.name.span.lo);
+                }
+            }
+        }
         for p in &sig.params {
             match &p.pattern {
                 Some(p) => self.pattern(p),

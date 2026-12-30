@@ -69,19 +69,28 @@ impl Renamed<'_> {
                 let Some(to) = left.remove(&dest) else {
                     return Err(self.refusal(new, m, *lo));
                 };
-                if to == moved(what) {
-                    continue;
-                }
-                // A namespace member, a local type, or a name also used by a type
-                // parameter somewhere in the file may be known only by its letters
-                // here. Use the checked declaration at that exact type name instead.
-                // `is_right` checks that the edited program still names it.
                 let known = || {
                     let span = *before.type_ends.get(&(*lo, *role))?;
                     after.type_ends.get(&dest)?;
                     let def = self.analysis.ide.as_ref()?.def_of(span)?;
                     (def.kind.is_type() && def.span != Span::DUMMY).then_some(def)
                 };
+                if to == moved(what) {
+                    // A use inside an unused alias need not have been checked.
+                    // Unchanged spelling there is no proof that an edit is complete.
+                    if self.def.kind.is_type()
+                        && matches!(what, What::Letters(word) if word == self.name)
+                        && before.type_ends.contains_key(&(*lo, *role))
+                        && known().is_none_or(|d| d.same_def(&self.def))
+                    {
+                        return Err(self.refusal(new, m, *lo));
+                    }
+                    continue;
+                }
+                // A namespace member, a local type, or a name also used by a type
+                // parameter somewhere in the file may be known only by its letters
+                // here. Use the checked declaration at that exact type name instead.
+                // `is_right` checks that the edited program still names it.
                 let same_type = self.def.kind.is_type()
                     && matches!(what, What::Letters(_))
                     && known().is_some_and(|d| match to {
