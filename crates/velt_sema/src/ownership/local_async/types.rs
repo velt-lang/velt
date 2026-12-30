@@ -460,10 +460,17 @@ pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefI
 /// each type the program holds takes [`subclass_map`] once instead. For checks that run while
 /// classes are still made: [`subclasses`] keeps what it found.
 pub(crate) fn subclasses_now(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
+    let mut out = all_subclasses(cx, d);
+    out.retain(|&s| crate::body::lazy_std::exists(cx, s));
+    out
+}
+
+/// [`subclasses_now`] with those of std's unit in modules the program doesn't load, or none is known to
+/// yet: for who asks before that is known (`lazy_std::prepare_walk`).
+pub(crate) fn all_subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
         let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();
-        out.retain(|&s| crate::body::lazy_std::exists(cx, s));
         let mut app = FxHashMap::default();
         add_subclasses(cx, &mut app, cx.unit_base as usize);
         out.extend(app.remove(&d).unwrap_or_default());

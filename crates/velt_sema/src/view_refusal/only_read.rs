@@ -146,11 +146,14 @@ impl Ctx<'_> {
         }
         let at: FxHashSet<Span> = given.iter().map(|g| g.1).collect();
         let mut read: FxHashSet<Span> = FxHashSet::default();
-        for (i, d) in self.defs.iter().enumerate() {
-            let Some(Def::Fn(f)) = d else { continue };
+        for i in 0..self.defs.len() {
+            // Asked before a definition is read: reading one of std's unit decodes it.
             if std_def(self, DefId(i as u32)) {
                 continue;
             }
+            let Some(Def::Fn(f)) = &self.defs[i] else {
+                continue;
+            };
             let mut lets = Lets(vec![]);
             visit::block(&f.body.block, &mut lets);
             for (local, span) in lets.0 {

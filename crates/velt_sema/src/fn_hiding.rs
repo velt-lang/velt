@@ -362,6 +362,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     }
     let widened = |h: &Hidden| h.unwrap == Unwrap::Widened;
     let made = hides.iter().filter(|h| !widened(h)).map(|h| h.span);
+    crate::body::lazy_std::prepare_walk(cx);
     let calls = Calls::of(cx, made.collect());
     let hides: Vec<Hidden> = (hides.into_iter())
         .filter(|h| h.dynamic || widened(h) || !stays(cx, h.span, &calls))

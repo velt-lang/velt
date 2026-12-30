@@ -106,8 +106,15 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     };
     // The classes a view adds a field to an instance of (#7208).
     if !cx.object_impls.views.added_classes.is_empty() {
-        let all = (0..cx.info.len() as u32).map(DefId);
-        out.extend(all.filter(|&d| cx.gains_field(d)));
+        // By the modules their names say: which the program loads is what this walk is finding out.
+        let named = |m: usize| {
+            let path = cx.modules[m].path.as_str();
+            let of = |c: &String| c.strip_prefix(path).is_some_and(|c| c.starts_with("::"));
+            cx.object_impls.views.added_classes.iter().any(of)
+        };
+        let types = super::super::defs_of_modules(cx, crate::units::kind::ADT, &named);
+        let types = types.into_iter().map(|i| DefId(i as u32));
+        out.extend(types.filter(|&d| cx.gains_field(d)));
     }
     out
 }

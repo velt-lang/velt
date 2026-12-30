@@ -6,7 +6,7 @@
 //!   with the reference's type arguments like a call;
 //! - `new C<A>(…)` and a literal of `C<A>`: the constructor runs with the arguments of the class
 //!   that declares it, and the field initializers of `C` and of each base class with theirs
-//!   (the initializers of a class are a unit of their own, keyed by the class: [`for_each_init`]);
+//!   (the initializers of a class are a unit of their own, keyed by the class: [`for_each_init_of`]);
 //! - a method call through a type parameter with type arguments of its own
 //!   (`s.area<string>(…)`, `s: S`, `S extends Sh`): which method runs is only known once `S`
 //!   is ([`ParamCall`]).
@@ -380,17 +380,7 @@ pub(crate) fn constructed(cx: &mut Ctx, def: DefId, targs: Vec<TyId>) -> Vec<(De
 
 /// Visits the field initializers of every struct and class (own fields and the inherited ones
 /// it gives an initializer), in terms of its type parameters, with the type's def.
-pub(crate) fn for_each_init(
-    tys: &Types,
-    infos: &crate::ctx::DefTable<DefInfo>,
-    globals: bool,
-    f: &mut dyn FnMut(&Types, DefId, &Expr),
-) {
-    for_each_init_of(tys, infos, globals, &|_| true, f);
-}
-
-/// [`for_each_init`] of the definitions `keep` holds, asked before each is read (reading one of
-/// a unit's decodes it).
+/// Of the definitions `keep` holds, asked before each is read (reading one of a unit's decodes it).
 pub(crate) fn for_each_init_of(
     tys: &Types,
     infos: &crate::ctx::DefTable<DefInfo>,

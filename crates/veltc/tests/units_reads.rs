@@ -72,3 +72,81 @@ fn passes_over_every_definition_leave_std_s_unread() {
         );
     }
 }
+
+/// Gives work to the steps that ask something of functions held as values, of objects seen as other types,
+/// and of classes whose constructor calls a method of theirs.
+const VIEWS_AND_VALUES: &str = r#"import { readFile } from "velt/fs";
+class Base {
+  constructor() { this.start(); }
+  start(): void {}
+}
+class Late extends Base {
+  parts: Map<string, number> = new Map();
+  override start(): void { console.log("start"); }
+}
+class Product { name = "pen"; price = 2; }
+interface Noted { name: string; note?: string }
+interface Named { name: string }
+const p: any = new Product();
+const n = p as Noted;
+n.note = "seen";
+const s: string = p.name;
+const m: Named = p;
+const calls: any = { run: (a: number) => a + 1, go(b: number): number { return b; } };
+type Fit = (a: number, b: number) => number;
+const rest = (...all: number[]): number => all.length;
+const fit: Fit = rest;
+const wide: (a: number, b: number) => number = fit;
+const boxed: any = wide;
+type Press = (x: number, y: number) => void;
+type Any1 = (x: number) => void;
+const presses: Press[] = [];
+function on(f: Press): void { presses.push(f); }
+const hide: Any1 = (x: number) => { console.log("x", x); };
+on(hide);
+const held: any = presses[0];
+const again = held as (x: number, y: number, z: number) => void;
+again(1, 2, 3);
+async function main2(): Promise<void> {
+  const text = await readFile("main.velt");
+  console.log(text.length > 0, n.note, s, m.name, calls.run(1), calls["go"](2), fit(1, 2), boxed(3, 4), new Late().parts.size);
+}
+const later: (() => Promise<void>)[] = [main2];
+for (const f of later) await f();
+"#;
+
+/// No step of a check, or of a build, looks at every definition of std's unit, which has 137,000 entries
+/// in all, 18,000 of them functions' bodies and as many records: a step asks whether the program has one
+/// before it reads it (`lazy_std::walks`, `lazy_std::defs_of`), or takes a list the unit has. What is read
+/// stays in memory: six steps that didn't ask held 70 MB for a program of UI components.
+#[test]
+fn no_step_reads_every_definition_of_std() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("main.velt"), VIEWS_AND_VALUES).unwrap();
+    velt(dir, &["check", "main.velt"], None);
+    // A build reaches 5,500 functions of std, those of the runtime among them; two rounds each.
+    for (args, step, all) in [
+        (&["check", "main.velt"][..], 5_000, 25_000),
+        (&["build", "main.velt", "--emit", "vir"], 15_000, 75_000),
+    ] {
+        let said = velt(dir, args, Some("sites"));
+        let total = (said.lines())
+            .find_map(|l| l.strip_prefix("velt-decode: total "))
+            .and_then(|l| l.split(' ').next()?.parse::<usize>().ok());
+        let total = total.unwrap_or_else(|| panic!("{args:?}: no total in {said}"));
+        // The first step to ask for an entry is the one in the list, so any that asks for all shows.
+        let most = (said.lines())
+            .filter_map(|l| l.strip_prefix("velt-decode:"))
+            .filter_map(|l| l.split_whitespace().next()?.parse::<usize>().ok())
+            .max();
+        assert!(
+            most.is_some_and(|n| (100..step).contains(&n)),
+            "{args:?}: {said}"
+        );
+        assert!(
+            (1_000..all).contains(&total),
+            "{args:?}: {total} entries read: {said}"
+        );
+    }
+}

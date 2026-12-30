@@ -101,30 +101,20 @@ pub(crate) fn check(cx: &mut Ctx) {
         return;
     }
     // Each class's subclasses, which hold its fields at the same indexes.
-    let classes: Vec<DefId> = (0..cx.defs.len() as u32)
-        .map(DefId)
-        .filter(|&d| cx.adt(d).is_some_and(|a| a.base.is_some()))
-        .collect();
+    let mut below: rustc_hash::FxHashMap<DefId, Vec<DefId>> = Default::default();
     for (class, f) in marked {
+        let subs = below.entry(class);
+        let subs = subs.or_insert_with(|| crate::ownership::all_subclasses(cx, class));
         cx.unset_fields.insert((class, f));
-        for &sub in &classes {
-            if is_subclass(cx, sub, class) {
-                cx.unset_fields.insert((sub, f));
-            }
-        }
+        (cx.unset_fields).extend(subs.iter().map(|&sub| (sub, f)));
     }
 }
 
-/// Is `d` a (transitive) subclass of `of`?
 /// The own fields of each subclass of `class` that hold no value before they are assigned.
 fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
     let mut out = vec![];
-    for i in 0..cx.defs.len() {
-        let sub = DefId(i as u32);
+    for sub in crate::ownership::all_subclasses(cx, class) {
         let Some(a) = cx.adt(sub) else { continue };
-        if a.base.is_none() || !is_subclass(cx, sub, class) {
-            continue;
-        }
         let fields: Vec<u32> = (a.own_fields_start..a.fields.len())
             .map(|f| f as u32)
             .filter(|&f| holds_no_value(cx, sub, f))
@@ -134,23 +124,6 @@ fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
         }
     }
     out
-}
-
-fn is_subclass(cx: &Ctx, d: DefId, of: DefId) -> bool {
-    let mut cur = d;
-    for _ in 0..64 {
-        let Some(b) = cx.adt(cur).and_then(|a| a.base) else {
-            return false;
-        };
-        let Some((b, _)) = cx.class_of(b) else {
-            return false;
-        };
-        if b == of {
-            return true;
-        }
-        cur = b;
-    }
-    false
 }
 
 /// Does the slot of field `f` of `class` hold no value before the field is assigned: is it a

@@ -516,9 +516,9 @@ impl Builder {
 /// (`class Box<T> extends Base<i64>`), with `any` for each.
 fn subclasses(cx: &mut Ctx, d: DefId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>) {
     let (mut out, mut generic) = (vec![], vec![]);
-    for i in 0..cx.info.len() {
-        let c = DefId(i as u32);
-        let n = match &cx.info[i] {
+    // By the unit's own list for its classes, which reads none of its definitions.
+    for c in crate::ownership::all_subclasses(cx, d) {
+        let n = match &cx.info[c.0 as usize] {
             DefInfo::Adt(a) if a.kind == AdtKind::Class && c != d => a.generics.names.len(),
             _ => continue,
         };

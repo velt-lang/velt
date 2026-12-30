@@ -691,6 +691,10 @@ fn methods(cx: &Ctx) -> FxHashMap<String, Vec<DefId>> {
     crate::check_work::add_lock_steps(cx.fn_defs.len() as u64);
     let mut out: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
     for &d in &cx.fn_defs {
+        // Asked before a record is read: reading one of std's unit decodes it.
+        if !crate::body::lazy_std::walks(cx, d) {
+            continue;
+        }
         let info = cx.fn_info(d);
         if info.this.is_none() || cx.scopes[info.module].is_std {
             continue;

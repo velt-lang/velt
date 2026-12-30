@@ -8,6 +8,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::{is_setter_key, key_member_name};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::units::Stage;
 
 impl Ctx<'_> {
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
@@ -151,7 +152,21 @@ impl Ctx<'_> {
             .filter_map(|&t| self.class_of(t).map(|c| c.0))
             .collect();
         let (mut found, mut generic) = (vec![], FxHashSet::default());
-        for d in (0..self.info.len() as u32).map(DefId) {
+        // Every class with a base in a whole check. The unit says which of its classes extend one of
+        // `heads`: to look at each of its definitions would read them all from it.
+        let from = match self.units_stage {
+            Stage::App => self.unit_base,
+            _ => 0,
+        };
+        let of = |c: &DefId| self.unit_sums.subclasses.get(c).cloned();
+        let mut below: Vec<DefId> = match from {
+            0 => vec![],
+            _ => heads.iter().filter_map(of).flatten().collect(),
+        };
+        below.sort_unstable();
+        below.dedup();
+        below.extend((from..self.info.len() as u32).map(DefId));
+        for d in below {
             let Some(a) = self.adt(d).filter(|a| a.base.is_some()) else {
                 continue;
             };
