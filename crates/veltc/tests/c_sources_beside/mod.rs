@@ -126,7 +126,7 @@ fn after_a_changed_c_source_the_program_is_linked_again_once() {
     let build = || text(&ok(velt(&app, &home, &[], &["build", "-v", "-o", "made"])));
     let unchanged = "unchanged: nothing to compile";
     let made = || {
-        std::fs::metadata(app.join("made"))
+        std::fs::metadata(app.join(format!("made{}", std::env::consts::EXE_SUFFIX)))
             .unwrap()
             .modified()
             .unwrap()
