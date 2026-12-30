@@ -104,14 +104,14 @@ impl FnCx<'_, '_> {
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,
-                iface_args: f.args,
+                iface_args: f.args.into(),
                 slot: slot as u32,
-                method_type_args: vec![],
+                method_type_args: vec![].into(),
             }
         } else {
             Callee::Dyn {
                 slot: slot as u32,
-                method_type_args: vec![],
+                method_type_args: vec![].into(),
             }
         };
         let kind = H::Call {

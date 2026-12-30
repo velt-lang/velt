@@ -273,7 +273,7 @@ impl FnLower<'_, '_> {
         if self.half_of(ty).is_some() {
             let f = match l {
                 Lit::Float(f) => *f,
-                Lit::Int(n) => *n as f64,
+                Lit::Int(n) => n.get() as f64,
                 _ => super::ice("a non-number literal pattern on a storage float"),
             };
             let v = self.float_as_f64(Operand::Copy(place.clone()), ty);

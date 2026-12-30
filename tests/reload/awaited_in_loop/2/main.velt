@@ -1,5 +1,5 @@
 // `main` awaits `report` in a loop and never ends: each round calls the function as it is now.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let mark = "new";
 let latest = "";

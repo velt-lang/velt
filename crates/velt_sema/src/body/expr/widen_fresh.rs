@@ -384,9 +384,9 @@ impl FnCx<'_, '_> {
         };
         let kind = S::ForOf {
             label: None,
-            binding,
-            iter,
-            body,
+            binding: Box::new(binding),
+            iter: Box::new(iter),
+            body: Box::new(body),
             consume: !copy,
             share_elems: false,
             elems_stay: false,
@@ -425,7 +425,7 @@ impl FnCx<'_, '_> {
         let source = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
         let lit = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: values,
             converted: hir::Conversion::No,
             spread: self.copied_order(&source, exp),

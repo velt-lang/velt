@@ -29,13 +29,13 @@ function moved(dep: string): string {
 describe("the tags of velt's own packages", () => {
   it("are the release's afterwards, and all else is as it was", () => {
     const before = (tag: string): string => manifest(
-      `\n    // serves\n    "http-server": {\n      ${OURS}, tag:  "${tag}", // the release\n      path: "packages/http-server" },\n` +
+      `\n    // serves\n    "velt/net/http/server": {\n      ${OURS}, tag:  "${tag}", // the release\n      path: "packages/http-server" },\n` +
         `    json: "1.2", w: { ${OURS}, path: 'packages/web', tag: '${tag}' }`,
     );
     const { text, packages } = withReleaseTags(before("v0.6.0"), "v0.7.0");
     expect(text).toBe(before("v0.7.0").replace("'v0.7.0'", `"v0.7.0"`));
     expect(packages.map((p) => `${p.name} ${p.tag} ${p.moved ?? "-"}`)).toEqual([
-      "http-server v0.6.0 -",
+      "velt/net/http/server v0.6.0 -",
       "w v0.6.0 -",
     ]);
   });
@@ -45,7 +45,9 @@ describe("the tags of velt's own packages", () => {
       "https://github.com/velt-lang/velt.git",
       "https://github.com/Velt-Lang/velt/",
     ]) {
-      const dep = (tag: string): string => `"http-server": { git: "${url}", tag: "${tag}" }`;
+      const dep = (
+        tag: string,
+      ): string => `"velt/net/http/server": { git: "${url}", tag: "${tag}" }`;
       expect(moved(dep("v0.6.0"))).toBe(dep("v0.7.0"));
     }
   });
@@ -53,16 +55,16 @@ describe("the tags of velt's own packages", () => {
   it("stay where they are not of an older release of ours", () => {
     for (const dep of [
       // Somebody else's of the same name.
-      `"http-server": { git: "https://github.com/other/velt", tag: "v0.6.0", path: "packages/http-server" }`,
-      `"http-server": { git: "https://github.com/velt-lang/velt-2", tag: "v0.6.0" }`,
-      `"http-server": { ${OURS}, branch: "main", path: "packages/http-server" }`,
-      `"http-server": { ${OURS}, rev: "${"a".repeat(40)}", path: "packages/http-server" }`,
-      `"http-server": { ${OURS}, path: "packages/http-server" }`,
-      `"http-server": { path: "../http-server" }`,
-      `"http-server": "0.1"`,
-      `"http-server": { ${OURS}, tag: "nightly", path: "packages/http-server" }`,
-      `"http-server": { ${OURS}, tag: "v0.7.0", path: "packages/http-server" }`,
-      `"http-server": { ${OURS}, tag: "v0.8.0", path: "packages/http-server" }`,
+      `"velt/net/http/server": { git: "https://github.com/other/velt", tag: "v0.6.0", path: "packages/http-server" }`,
+      `"velt/net/http/server": { git: "https://github.com/velt-lang/velt-2", tag: "v0.6.0" }`,
+      `"velt/net/http/server": { ${OURS}, branch: "main", path: "packages/http-server" }`,
+      `"velt/net/http/server": { ${OURS}, rev: "${"a".repeat(40)}", path: "packages/http-server" }`,
+      `"velt/net/http/server": { ${OURS}, path: "packages/http-server" }`,
+      `"velt/net/http/server": { path: "../http-server" }`,
+      `"velt/net/http/server": "0.1"`,
+      `"velt/net/http/server": { ${OURS}, tag: "nightly", path: "packages/http-server" }`,
+      `"velt/net/http/server": { ${OURS}, tag: "v0.7.0", path: "packages/http-server" }`,
+      `"velt/net/http/server": { ${OURS}, tag: "v0.8.0", path: "packages/http-server" }`,
       // This release has no such package.
       `web: { ${OURS}, tag: "v0.6.0", path: "packages/registry-cloudflare" }`,
     ]) {
@@ -81,8 +83,24 @@ describe("the tags of velt's own packages", () => {
     ]);
   });
 
+  it("stay for a package with another name in this release, which is told of", () => {
+    for (const [name, place, now] of [
+      ["http-server", `, path: "packages/http-server"`, "velt/net/http/server"],
+      ["http-server", "", "velt/net/http/server"],
+      ["host-cloudflare", `, path: "packages/host-cloudflare"`, "velt/cloudflare/host"],
+      ["web", `, path: "packages/web"`, "velt/web"],
+    ]) {
+      const dep = `"${name}": { ${OURS}, tag: "v0.6.0"${place} }`;
+      const { text, packages } = withReleaseTags(manifest(dep), "v0.7.0");
+      expect(text).toBe(manifest(dep));
+      expect(packages.map((p) => `${p.name} ${p.tag} ${p.renamed ?? "-"}`)).toEqual([
+        `${name} v0.6.0 ${now}`,
+      ]);
+    }
+  });
+
   it("stay with a velt that is no release", () => {
-    const text = manifest(`"http-server": { ${OURS}, tag: "v0.6.0" }`);
+    const text = manifest(`"velt/net/http/server": { ${OURS}, tag: "v0.6.0" }`);
     expect(withReleaseTags(text, "")).toEqual({ text, packages: [] });
   });
 
@@ -99,7 +117,7 @@ describe("the tags of velt's own packages", () => {
   it("are moved in a workspace's file as in a package's", () => {
     const text = (
       tag: string,
-    ): string => `export const workspace: Workspace = {\n  members: ["*"], // all\n  dependencies: { "http-server": { ${OURS}, tag: "${tag}" } },\n};\n`;
+    ): string => `export const workspace: Workspace = {\n  members: ["*"], // all\n  dependencies: { "velt/net/http/server": { ${OURS}, tag: "${tag}" } },\n};\n`;
     const { text: after } = withReleaseTags(text("v0.6.0"), "v0.7.0", WORKSPACE_FILE);
     expect(after).toBe(text("v0.7.0"));
   });
