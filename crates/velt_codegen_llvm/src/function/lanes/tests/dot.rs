@@ -21,7 +21,7 @@ fn a_dot_product_multiplies_once() {
         fb.assign(b, t[4], bin(BinOp::Add, copy_local(t[2]), copy_local(t[3])));
         let out = Place {
             local: Local(2),
-            proj: vec![Proj::Deref(F64)],
+            proj: [Proj::Deref(F64)].into(),
         };
         fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_local(t[4]))));
     });
@@ -86,7 +86,7 @@ fn changed_dot(change: impl FnOnce(&mut FuncBuilder, BlockId, &mut [(Local, Rval
         }
         let out = Place {
             local: Local(2),
-            proj: vec![Proj::Deref(F64)],
+            proj: [Proj::Deref(F64)].into(),
         };
         fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_local(t[4]))));
     });
