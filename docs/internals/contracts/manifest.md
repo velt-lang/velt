@@ -312,13 +312,15 @@ export const local: LocalPackage = {
   members have one resolution, so the file with dependencies is beside `velt.workspace.velt`, and one
   beside a member has the other fields. Only those of the package that is built count.
 - **Not where other users have a say** (`packages/vpm/src/files/rights.velt`, the one place with this
-  rule but for the compiler's twin of it for `velt.workspace.velt`). A file isn't used, and the line on stderr says so, when every user may write to it, to a folder
-  above the package on the way to it (`/tmp`) or to the folder its link leads to, or when one of these
-  belongs to somebody who is neither the administrator, the owner of the package's folder nor the user
-  who runs velt. When the package's own folder is open to all, as everything is on some mounted disks, the
-  letters say nothing: the owners decide, and the file must belong to one of the last two. The rights are
-  asked for only when there is a file. A change of rights alone doesn't make an install out of
-  date: `velt install` looks again. On Windows no rights are looked at.
+  rule but for the compiler's twin of it for `velt.workspace.velt`). A file isn't used, and the line on
+  stderr says so, when every user may write to it, to a folder above the package on the way to it
+  (`/tmp`) or to the folder its link leads to, or when it belongs to somebody who is neither the
+  administrator, the owner of the package's folder, the user who runs velt nor the owner of a folder on
+  the way (who may replace the package as well: a container's administrator in a user's repository, a CI
+  job in the runner's folder). When the package's own folder is open to all, as everything is on some
+  mounted disks, the letters say nothing: the owners decide, and the file must belong to one of the last
+  two. The rights are asked for only when there is a file. A change of rights alone doesn't make an
+  install out of date: `velt install` looks again. On Windows no rights are looked at.
 - **A path leads to a whole workspace.** Where a file takes `ui` from a folder that is a member of another
   workspace, every member of that one which the package or one it uses names comes from there too. A
   version that isn't one that is asked for is an error. A path also goes before `"workspace"`, wherever
