@@ -254,7 +254,6 @@ impl Differential {
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
         let (warm_lines, cold_lines) = (lines(&program), lines(&built));
-        let dbg = (Some(program.to_string()), Some(built.to_string()));
         let (warm, cold) = comparable(program, built);
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
@@ -271,10 +270,6 @@ impl Differential {
         }
         for (name, places) in &cold_lines {
             let now = warm_lines.get(name).unwrap_or(places);
-            if now != places {
-                let of = |t: &str| t.split("\nfn").find(|f| f.lines().next().is_some_and(|l| l.contains(name.as_str()))).map(String::from);
-                eprintln!("DBG {name}\n{:?}\n--- cold\n{:?}", dbg.0.as_deref().and_then(of), dbg.1.as_deref().and_then(of));
-            }
             assert_eq!(
                 now, places,
                 "{files:?}: the line table of {name}, warm and cold"
