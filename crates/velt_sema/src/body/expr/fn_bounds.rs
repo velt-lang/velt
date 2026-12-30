@@ -16,12 +16,100 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 const MAX_ALIASES: u32 = 16;
 
 impl FnCx<'_, '_> {
+    /// A fixed function bound whose result may be ignored gives the parameters
+    /// of an arrow but must not force it to discard a value. Its calls use the
+    /// same adapters as a function bound written with an `any` result.
+    pub(super) fn void_bound_result(&mut self, b: TyId, infer: bool) -> Option<TyId> {
+        let TyKind::FnPtr {
+            ret, rest: false, ..
+        } = self.cx.ty.kind(b)
+        else {
+            return None;
+        };
+        if *ret != self.cx.ty.unit || self.cx.has_type_params(b) {
+            return None;
+        }
+        let mut ty = self.cx.ty.kind(b).clone();
+        if let TyKind::FnPtr { ret, .. } = &mut ty {
+            // Like an open result in error_slots, let the body infer it.
+            // Using any here too would make keep(() => 1) return () => any.
+            *ret = if infer {
+                self.cx.ty.error
+            } else {
+                self.any_ty()?
+            };
+        }
+        Some(self.cx.ty.intern(ty))
+    }
+
+    /// A callback and the elements of a plain array can each supply a
+    /// result. A stored field, tuple or packed rest argument needs the
+    /// declared signature, even if another parameter is the callback itself.
+    pub(super) fn infer_callback_result(&self, c: &Callable, k: usize) -> bool {
+        let ty = &self.cx.ty;
+        let is_slot = |t: &TyKind| matches!(t, TyKind::Param(n) if *n as usize == k);
+        let mut found = false;
+        for (i, p) in c.params.iter().enumerate() {
+            let t = ty.opt_payload(p.ty).unwrap_or(p.ty);
+            if !(c.rest && i + 1 == c.params.len())
+                && is_slot(ty.kind(ty.array_elem(t).unwrap_or(t)))
+            {
+                found = true;
+            } else if ty.any_in(t, &mut |_, kind| is_slot(kind)) {
+                return false;
+            }
+        }
+        found
+    }
+
+    /// For an inferred `F extends (...) => void` use the same parameter
+    /// hint for each callback, even after the first has supplied a result.
+    pub(super) fn callback_bound(
+        &mut self,
+        c: &Callable,
+        p: TyId,
+        given: &[bool],
+    ) -> Option<(usize, TyId, TyId)> {
+        let TyKind::Param(n) = *self.cx.ty.kind(p) else {
+            return None;
+        };
+        let k = n as usize;
+        if *given.get(k)? {
+            return None;
+        }
+        let bound = (*c.constraints.get(k)?)?;
+        Some((k, bound, self.void_bound_result(bound, true)?))
+    }
+
+    /// Keep the call's actual result in `inner(() => f())`. Only that
+    /// expression is forwarded, not calls among its arguments or elsewhere.
+    pub(super) fn forwarding_body(e: &ast::Expr) -> Option<Span> {
+        let ast::ExprKind::Arrow {
+            body: ast::ArrowBody::Expr(body),
+            ret: None,
+            ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let body = super::method_value::strip_parens(body);
+        match &body.kind {
+            ast::ExprKind::Await(inner) => Some(super::method_value::strip_parens(inner).span),
+            _ => Some(body.span),
+        }
+    }
+
     /// What a call of `f` calls: for a type parameter's value what its bound says it is, `f`
     /// itself otherwise. The function `f` is where every call site makes the parameter the bound
     /// (`fn_bound_value`), the one in an object type's call signature, and the value as an `any`
     /// where the bound takes any arguments: the call then converts them to the types the function
     /// has.
-    pub(super) fn bound_callee(&mut self, f: hir::Expr) -> hir::Expr {
+    pub(super) fn bound_callee(
+        &mut self,
+        f: hir::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         let f = match self.fn_bound_value(f) {
             Ok(h) => return h,
             Err(f) => f,
@@ -42,6 +130,27 @@ impl FnCx<'_, '_> {
         let boxed = match self.generic_as_any(f) {
             Ok(h) => h,
             Err(f) => return f,
+        };
+        // The static result is still void in a typed context. Where the
+        // caller keeps it as an any or unknown, ask for the actual result.
+        // An await gives its operand a promise hint even if it gives
+        // a plain value. Look through that hint only at the awaited call.
+        let result = exp.map(|t| {
+            if self.awaited_call == Some(span) {
+                self.cx.ty.promise_payload(t).unwrap_or(t)
+            } else {
+                t
+            }
+        });
+        let forwarded = self.void_bound_arg.is_some_and(|(at, _)| at == span);
+        let b = if forwarded
+            || matches!(
+                result.and_then(|t| self.cx.dynamic(t)),
+                Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+            ) {
+            self.void_bound_result(b, false).unwrap_or(b)
+        } else {
+            b
         };
         match self.takes_and_gives_any(b) {
             true => boxed,

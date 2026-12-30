@@ -147,7 +147,10 @@ impl Ctx<'_> {
         else {
             return false;
         };
-        !*rest
+        // A void bound allows a value too. Keep the actual function type so that
+        // a call whose result goes into an `any` can still get that value.
+        *ret != self.ty.unit
+            && !*rest
             && !self.has_type_params(b)
             && params
                 .iter()
