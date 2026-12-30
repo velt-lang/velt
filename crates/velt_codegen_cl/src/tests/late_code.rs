@@ -274,7 +274,9 @@ fn first_calls_from_several_threads_and_a_save() {
 #[test]
 #[ignore = "takes minutes"]
 fn first_calls_thousands_of_times() {
-    first_calls(3000);
+    // Each round has a session of its own, whose notes (dev/notes.rs) are 40 MB of address space for as long as
+    // the process lives. A `velt dev` has one; Windows commits them, and has no room for thousands.
+    first_calls(if cfg!(windows) { 100 } else { 3000 });
 }
 
 fn first_calls(rounds: usize) {
