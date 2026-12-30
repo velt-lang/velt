@@ -4,6 +4,10 @@ use velt_common::Span;
 
 use super::{DefId, TyId};
 
+/// What the names of the conversions to a method of an object literal begin with
+/// (`Program::any_fn_views`): its type takes the object first.
+pub const METHOD_VIEW: &str = "<any as method ";
+
 /// The conversions that make an object a view at an object type of another layout
 /// (hir_encodings.md): an `AnyTo` at one of `casts`, or in one of `getters`, of
 /// an object of type `.0` of one of `pairs` to its `.1`. Any other conversion, and of any

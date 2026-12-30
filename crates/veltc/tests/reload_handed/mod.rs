@@ -147,6 +147,33 @@ fn edits_are_handed_over(case: &Case) {
     case.was_right();
 }
 
+/// Closures the cycle collector looks into are in its list of types in the same order, whether the version was
+/// made from the one before or anew: one that comes between others, goes and comes again.
+#[test]
+fn a_closure_that_comes_and_goes_is_no_other_program() {
+    const NODE: &str =
+        "class Node { next: Node | null = null; run: (() => void) | null = null; }\n";
+    let rows = |more: &str| {
+        let row = |name: &str| {
+            format!("  const {name} = new Node();\n  {name}.run = () => {{ {name}.next = {name}; }};\n  {name}.run?.();\n")
+        };
+        let more = if more.is_empty() {
+            String::new()
+        } else {
+            row(more)
+        };
+        format!("{}{more}{}", row("a"), row("c"))
+    };
+    let case = Case::start(&program(NODE, "one", &rows("")), &[]);
+    for (text, more) in [("two", "b"), ("three", ""), ("four", "b")] {
+        let mark = case.save("main.velt", &program(NODE, text, &rows(more)));
+        case.says(mark, RESTARTED);
+        case.prints(mark, text);
+        case.says(mark, CHECKED);
+    }
+    case.was_right();
+}
+
 /// Saves while the check behind the program is not done: one of a body waits for it, and is swapped in
 /// from what it leaves; one of a class stops it and is built at once.
 #[test]
@@ -308,6 +335,9 @@ fn a_version_that_is_another_program_is_said_and_replaced() {
             let printed = case.dev.stdout_since(mark);
             printed.iter().filter(|l| *l == "two").count()
         };
+        // Both say so. (It is ready before its first line is here.)
+        let twice = case.dev.wait_stdout_times(mark, "two", 2);
+        twice.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(starts(mark), 2);
         let own = program("", "two", "").replace("own1", "own2");
         let next = case.save("main.velt", &own);
@@ -535,4 +565,66 @@ fn a_child_of_the_program_has_no_dev_channel() {
         !printed.iter().any(|l| l.contains("socket:")),
         "{printed:?}"
     );
+}
+
+/// A type that the code of one version alone made counted (an array a closure changes, one held twice) is counted by
+/// none that comes after it, though it keeps its number in them: the version handed over is what its sources give.
+#[test]
+fn a_version_handed_over_counts_no_type_of_the_one_before() {
+    let main = |body: &str, text: &str| {
+        format!(
+            "import {{ part }} from \"./part\";
+function use(n: number): number {{
+  {body}
+}}
+async function main() {{
+  console.log(\"{text}\");
+  while (true) {{ console.log(part(), use(3)); await sleep(10); }}
+}}
+"
+        )
+    };
+    let changed =
+        "const xs: number[][] = [[n]]; const f = () => { xs.push([1]); }; f(); return xs.length;";
+    let held = "const xs: number[][] = [[n]]; const ys = xs; ys.push([1]); return xs.length + 5;";
+    let plain = "return n;";
+    let case = Case::start(&main(plain, "one"), &[]);
+    case.prints(Mark::default(), "part1 3");
+    for (body, prints) in [(changed, "part1 2"), (held, "part1 7")] {
+        let mark = case.save("main.velt", &main(body, "one"));
+        case.prints(mark, prints);
+        let mark = case.save("main.velt", &main(plain, "one"));
+        case.prints(mark, "part1 3");
+        // (A closure that is gone may still be called; an array that is gone restarts nothing.)
+        if body == held {
+            case.says(mark, "velt dev: hot-swapped");
+        } else {
+            case.says(mark, RESTARTED);
+            case.says(mark, CHECKED);
+            case.was_right();
+        }
+        let mark = case.save("main.velt", &main(plain, "two"));
+        case.prints(mark, "two");
+        case.says(mark, CHECKED);
+        case.was_right();
+        let mark = case.save("main.velt", &main(plain, "one"));
+        case.prints(mark, "one");
+        case.says(mark, CHECKED);
+    }
+    // One type, then another of its name.
+    let mut last = Mark::default();
+    let named = |field: &str| {
+        format!("class Box {{ {field} = 0; }} const b = new Box(); b.{field} = n; const f = () => {{ b.{field} += 1; }}; f(); return b.{field};")
+    };
+    for (body, text, prints) in [
+        (named("a"), "one", "part1 4"),
+        (plain.into(), "one", "part1 3"),
+        (named("b"), "one", "part1 4"),
+        (named("b"), "two", "two"),
+    ] {
+        last = case.save("main.velt", &main(&body, text));
+        case.prints(last, prints);
+    }
+    case.says(last, CHECKED);
+    case.was_right();
 }
