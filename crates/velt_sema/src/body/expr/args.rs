@@ -149,9 +149,11 @@ impl FnCx<'_, '_> {
             if slot.is_none() {
                 if self.cx.exact_fn_bound(*b) {
                     *slot = Some(*b);
-                } else if let Some(hint) = self.void_bound_result(*b, true) {
+                } else if let Some(hint) =
+                    self.void_bound_result(*b, super::fn_bounds::CallbackResult::Infer)
+                {
                     if !self.infer_callback_result(c, k) {
-                        *slot = Some(*b);
+                        *slot = Some(self.common_callback(*b));
                         continue;
                     }
                     // A neighbouring callback may have supplied the result

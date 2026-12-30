@@ -149,10 +149,9 @@ impl FnCx<'_, '_> {
             };
             let bound_arg = self.callback_bound(c, p.ty, &given);
             let mut site_arg = None;
-            if let Some((_, bound, hint)) = bound_arg {
-                if let Some(a) = arrow {
+            if let Some((_, _, hint)) = bound_arg {
+                if arrow.is_some() {
                     expected = hint;
-                    site_arg = Self::forwarding_body(a).map(|at| (at, bound));
                 }
             } else if let Some(elem) = self.cx.ty.array_elem(p.ty) {
                 let a = super::method_value::strip_parens(&args[i]);
@@ -206,7 +205,7 @@ impl FnCx<'_, '_> {
             self.void_bound_arg = outer_bound;
             if let Some((k, bound, _)) = bound_arg {
                 if slots[k].is_some_and(|t| self.callback_results_differ(t, h.ty)) {
-                    slots[k] = Some(bound);
+                    slots[k] = Some(self.common_callback(bound));
                 }
             }
             self.c_handle_arg = outer_handle;

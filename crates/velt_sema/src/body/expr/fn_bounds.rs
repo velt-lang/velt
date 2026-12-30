@@ -15,11 +15,21 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 /// Aliases followed to the function type a bound is written as.
 const MAX_ALIASES: u32 = 16;
 
+/// How a fixed void bound is being used.
+pub(super) enum CallbackResult {
+    /// An arrow supplies its own result.
+    Infer,
+    /// The call is read as an `any`, or the bound is being tested.
+    Any,
+    /// The value must survive but the caller has no concrete type for it.
+    Unknown,
+}
+
 impl FnCx<'_, '_> {
     /// A fixed function bound whose result may be ignored gives the parameters
     /// of an arrow but must not force it to discard a value. Its calls use the
     /// same adapters as a function bound written with an `any` result.
-    pub(super) fn void_bound_result(&mut self, b: TyId, infer: bool) -> Option<TyId> {
+    pub(super) fn void_bound_result(&mut self, b: TyId, result: CallbackResult) -> Option<TyId> {
         let TyKind::FnPtr {
             ret, rest: false, ..
         } = self.cx.ty.kind(b)
@@ -33,10 +43,12 @@ impl FnCx<'_, '_> {
         if let TyKind::FnPtr { ret, .. } = &mut ty {
             // Like an open result in error_slots, let the body infer it.
             // Using any here too would make keep(() => 1) return () => any.
-            *ret = if infer {
-                self.cx.ty.error
-            } else {
-                self.any_ty()?
+            *ret = match result {
+                CallbackResult::Infer => self.cx.ty.error,
+                CallbackResult::Any => self.any_ty()?,
+                CallbackResult::Unknown => {
+                    self.cx.ty.intern(TyKind::Dyn(self.cx.any?.unknown, vec![]))
+                }
             };
         }
         Some(self.cx.ty.intern(ty))
@@ -44,7 +56,7 @@ impl FnCx<'_, '_> {
 
     /// A callback and the elements of a plain array can each supply a
     /// result. A stored field, tuple or packed rest argument needs the
-    /// declared signature, even if another parameter is the callback itself.
+    /// same signature at every use of the parameter, even a direct one.
     pub(super) fn infer_callback_result(&self, c: &Callable, k: usize) -> bool {
         let ty = &self.cx.ty;
         let is_slot = |t: &TyKind| matches!(t, TyKind::Param(n) if *n as usize == k);
@@ -78,24 +90,35 @@ impl FnCx<'_, '_> {
             return None;
         }
         let bound = (*c.constraints.get(k)?)?;
-        Some((k, bound, self.void_bound_result(bound, true)?))
+        Some((
+            k,
+            bound,
+            self.void_bound_result(bound, CallbackResult::Infer)?,
+        ))
     }
 
-    /// Keep the call's actual result in `inner(() => f())`. Only that
-    /// expression is forwarded, not calls among its arguments or elsewhere.
-    pub(super) fn forwarding_body(e: &ast::Expr) -> Option<Span> {
-        let ast::ExprKind::Arrow {
-            body: ast::ArrowBody::Expr(body),
-            ret: None,
-            ..
-        } = &e.kind
-        else {
-            return None;
-        };
-        let body = super::method_value::strip_parens(body);
-        match &body.kind {
-            ast::ExprKind::Await(inner) => Some(super::method_value::strip_parens(inner).span),
-            _ => Some(body.span),
+    /// One signature for a stored callback or callbacks with unlike
+    /// results. Keep their parameter types, and carry the result opaquely.
+    /// No concrete result may be assumed when the bound says `void`.
+    pub(super) fn common_callback(&mut self, bound: TyId) -> TyId {
+        self.void_bound_result(bound, CallbackResult::Unknown)
+            .unwrap_or(bound)
+    }
+
+    /// An arrow returning a call can forward its value even when it is
+    /// first stored in a local. Only the returned call supplies the value.
+    pub(crate) fn forwarded_result(&mut self, e: &ast::Expr) {
+        if self.outer.is_empty()
+            || (self.constraints.is_empty() && self.cx.closure_constraints.is_none())
+        {
+            return;
+        }
+        let mut value = super::method_value::strip_parens(e);
+        if let ast::ExprKind::Await(inner) = &value.kind {
+            value = super::method_value::strip_parens(inner);
+        }
+        if matches!(value.kind, ast::ExprKind::Call { .. }) {
+            self.f.result_spans.push(value.span);
         }
     }
 
@@ -142,13 +165,13 @@ impl FnCx<'_, '_> {
                 t
             }
         });
-        let forwarded = self.void_bound_arg.is_some_and(|(at, _)| at == span);
-        let b = if forwarded
-            || matches!(
-                result.and_then(|t| self.cx.dynamic(t)),
-                Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
-            ) {
-            self.void_bound_result(b, false).unwrap_or(b)
+        let b = if matches!(
+            result.and_then(|t| self.cx.dynamic(t)),
+            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+        ) {
+            self.void_bound_result(b, CallbackResult::Any).unwrap_or(b)
+        } else if self.f.result_spans.contains(&span) {
+            self.common_callback(b)
         } else {
             b
         };

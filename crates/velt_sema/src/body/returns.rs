@@ -482,6 +482,7 @@ impl FnCx<'_, '_> {
         self.mark_value(e, false);
         if !self.f.written_paths.is_empty() || !self.outer.is_empty() {
             self.mark_result(e);
+            self.forwarded_result(e);
         }
         let h = self.expr(e, hint, Want::Move);
         self.payload_spans.truncate(marks.0);
