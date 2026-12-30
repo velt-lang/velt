@@ -15,7 +15,10 @@ fn at(line: u32) -> SrcLoc {
 
 fn copy(local: u32, proj: Vec<Proj>) -> Operand {
     let local = Local(local);
-    Operand::Copy(Place { local, proj })
+    Operand::Copy(Place {
+        local,
+        proj: proj.into(),
+    })
 }
 
 fn int(n: i128) -> Operand {
@@ -75,11 +78,12 @@ fn statements() -> Vec<Stmt> {
     use BinOp::*;
     let place = || Place {
         local: Local(2),
-        proj: vec![
+        proj: [
             Proj::Field(1),
             Proj::Deref(Ty::Agg(AggId(4))),
             Proj::Cast(AggId(5)),
-        ],
+        ]
+        .into(),
     };
     let binary = [
         Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, UShr, Eq, Ne, Lt, Le, Gt, Ge,
