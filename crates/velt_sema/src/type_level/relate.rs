@@ -21,6 +21,10 @@ pub(super) struct Slots {
     flipped: bool,
     /// The object types being related: a recursive type meets its pair again, and holds there.
     relating: Vec<(TyId, TyId)>,
+    /// Only types are related, no value is taken as the other type: a function type whose result nobody
+    /// takes, or with more parameters that a call may leave out, extends one that says so. A function of
+    /// the one type can't be called as one of the other without a conversion.
+    pub(super) types_only: bool,
 }
 
 impl Slots {
@@ -30,6 +34,7 @@ impl Slots {
             contra: vec![vec![]; n],
             flipped: false,
             relating: vec![],
+            types_only: false,
         }
     }
 }
@@ -208,15 +213,16 @@ impl Ctx<'_> {
                     (true, _) => self.relate_from_rest(&sp, &pp, p_rest, slots),
                     // More than the pattern has where a call may leave them out (`b?: string`).
                     (false, false) => {
-                        (sp.iter().skip(pp.len())).all(|x| self.may_be_left_out(*x))
+                        let may_miss = |x: &TyId| slots.types_only && self.may_be_left_out(*x);
+                        sp.iter().skip(pp.len()).all(may_miss)
                             && sp
                                 .iter()
                                 .zip(&pp)
                                 .all(|(x, y)| self.relate_param(*x, *y, slots))
                     }
                 };
-                // A result nobody takes may be any.
-                ok && (pr == self.ty.unit || self.relate(sr, pr, slots))
+                let untaken = slots.types_only && pr == self.ty.unit;
+                ok && (untaken || self.relate(sr, pr, slots))
             }
             // A function with members is its function (`crate::callables`).
             (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
@@ -257,7 +263,30 @@ impl Ctx<'_> {
         if self.dynamic(s) == Some(Dynamic::Any) || self.has_type_params(c) {
             return true;
         }
+        let s = self.without_optional_params(s, c).unwrap_or(s);
         self.relate(s, c, &mut Slots::default())
+    }
+
+    /// Function type `s` (or a function with members') with the parameters function type `c` lists,
+    /// when it has more and a call may leave those out (`(x: number, y?: string) => …` for a `(x:
+    /// number) => …`).
+    fn without_optional_params(&mut self, s: TyId, c: TyId) -> Option<TyId> {
+        let s = self.call_type(s).unwrap_or(s);
+        let (TyKind::FnPtr { params: want, .. }, TyKind::FnPtr { params, .. }) =
+            (self.ty.kind(c), self.ty.kind(s))
+        else {
+            return None;
+        };
+        let more = params.get(want.len()..).filter(|m| !m.is_empty())?;
+        if !more.iter().all(|t| self.may_be_left_out(*t)) {
+            return None;
+        }
+        let n = want.len();
+        let mut kind = self.ty.kind(s).clone();
+        if let TyKind::FnPtr { params, .. } = &mut kind {
+            params.truncate(n);
+        }
+        Some(self.ty.intern(kind))
     }
 
     /// May a call leave out a parameter of type `t`? An optional one's type has `undefined`, as that of
@@ -294,7 +323,11 @@ impl Ctx<'_> {
             slots.flipped = !slots.flipped;
             ok
         } else {
-            self.relate(p, s, &mut Slots::default())
+            let mut within = Slots {
+                types_only: slots.types_only,
+                ..Slots::default()
+            };
+            self.relate(p, s, &mut within)
         }
     }
 
