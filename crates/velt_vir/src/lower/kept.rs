@@ -136,6 +136,16 @@ impl KeptLowering {
         self
     }
 
+    /// The interfaces of `program`, the next version, where they plainly are those of the last.
+    pub fn same_interfaces(&self, program: &hir::Program) -> Option<Arc<Summary>> {
+        let (known, last) = (self.interfaces.as_ref()?, self.hir.as_deref()?);
+        let same = velt_sema::interface::plainly_same(last, program);
+        if same && verifies() && **known != Summary::of(program) {
+            super::ice("interfaces that plainly are the same differ");
+        }
+        same.then(|| known.clone())
+    }
+
     /// Drops the program the last splice replaced: the dev host calls this once it has answered
     /// the reload, when nobody waits for it.
     pub fn settle(&mut self) {
@@ -336,10 +346,15 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 
 /// Did a closure's interface change? Refuse the splice for any other interface change.
 fn changed_closures(
-    (old, was): (&hir::Program, &Summary),
-    (new, is): (&hir::Program, &Summary),
+    (old, was): (&hir::Program, &Arc<Summary>),
+    (new, is): (&hir::Program, &Arc<Summary>),
     files: &[FileId],
 ) -> Result<FxHashSet<String>, String> {
+    // The last version's, where the two plainly are the same (`KeptLowering::same_interfaces`).
+    if Arc::ptr_eq(was, is) {
+        debug_assert!(other_types(old, new).is_none() && new.defs.len() == old.defs.len());
+        return Ok(FxHashSet::default());
+    }
     if let Some(which) = other_types(old, new) {
         return Err(format!("the edit makes other types: {which}"));
     }
