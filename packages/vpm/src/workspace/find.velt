@@ -13,6 +13,7 @@ import { utf8Decode } from "velt/encoding";
 import { join } from "velt/path";
 import { isFile } from "../files/kind";
 import { absolute, parentOf, relative } from "../files/paths";
+import { notToFollow } from "../files/rights";
 import { ManifestRefused } from "../manifest/manifest_refused";
 import { VpmError } from "../vpm_error";
 import { lists } from "./globs";
@@ -38,9 +39,32 @@ export function findPackageRoot(start: string): string | null {
   return nearest(start, [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]);
 }
 
-/** The root of the workspace around the directory `start`, or null. */
+/** The nearest folder with a workspace's file at or above `start`, and why the search ends there, or null. */
+function searched(start: string): { root: string; ends: string | null } | null {
+  const root = nearest(start, [WORKSPACE_FILE]);
+  if (root == null) {
+    return null;
+  }
+  // Asked only when there is one above: most builds pay nothing.
+  const from = absolute(start);
+  return { root, ends: root == from ? null : notToFollow(from, join(root, WORKSPACE_FILE)) };
+}
+
+/**
+ * The root of the workspace around the directory `start`, or null. The search ends where another user has a
+ * say in the file, as the one for a package.local.velt does.
+ */
 export function findWorkspaceRoot(start: string): string | null {
-  return nearest(start, [WORKSPACE_FILE]);
+  const found = searched(start);
+  return found?.ends == null ? (found?.root ?? null) : null;
+}
+
+/** What an error or a note says of a workspace's file above `start` that isn't used, or null. */
+export function workspaceNotUsed(start: string): string | null {
+  const found = searched(start);
+  return found?.ends == null
+    ? null
+    : `${join(found.root, WORKSPACE_FILE)} is not used: ${found.ends}`;
 }
 
 /** A workspace file and its text. */
