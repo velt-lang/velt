@@ -254,7 +254,7 @@ impl FnCx<'_, '_> {
             };
             let kind = H::Variant {
                 def,
-                type_args: type_args.clone(),
+                type_args: type_args.clone().into(),
                 variant: variant as u32,
                 args: vec![],
             };

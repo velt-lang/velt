@@ -16,9 +16,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
+use crate::facts::{Known, Record};
 use crate::hir::{Def, DefId, TyId};
 use crate::kept_rules::{differing, written, Written};
-use crate::module_state::{called_by_c, says_of_locks, OF_LOCKS, OF_STD};
+use crate::module_state::called_by_c;
 use crate::ownership::exclusive::again as exclusive;
 use crate::ownership::reach::{below, outer, Reach};
 use crate::ownership::WeakCrossings;
@@ -28,6 +29,10 @@ use crate::units::codec::{content_of, shape_of};
 pub(crate) struct Kept {
     /// What the passes before had written of the definitions, over what a reload shares with it.
     before: (Written, Written),
+    /// How many definitions there were. A pass may add one that a reload doesn't, for a part of std the
+    /// program used and no longer does. (Where a reload has as many, a number may mean another one: each
+    /// is compared by what it holds, [`differing`], and all that reach one that differs are asked again.)
+    definitions: usize,
     surroundings: [u64; 3],
     /// How many types there were at first.
     types: usize,
@@ -48,7 +53,7 @@ fn shape(cx: &Ctx, d: DefId) -> (u64, u64) {
 
 /// What the checks read of the program beside its definitions: its types from `types` on, the
 /// implementations, the functions used as values.
-fn surroundings(cx: &Ctx, types: usize) -> [u64; 3] {
+pub(crate) fn surroundings(cx: &Ctx, types: usize) -> [u64; 3] {
     let table = &cx.ty.table;
     let types: Vec<u64> = (types..table.len())
         .map(|t| content_of(table.kind(TyId(t as u32))))
@@ -70,7 +75,9 @@ impl Kept {
     /// go by them.
     pub(crate) fn of(cx: &mut Ctx, types: usize) -> Option<Kept> {
         let before = before(cx);
+        let definitions = cx.defs.len();
         let surroundings = surroundings(cx, types);
+        velt_common::give_up::point();
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
         let variables = (0..cx.info.len() as u32)
@@ -78,9 +85,11 @@ impl Kept {
             .filter(|d| d.0 >= cx.unit_base && matches!(cx.info[d.0 as usize], DefInfo::Global(_)))
             .map(|d| (d, shape(cx, d)))
             .collect();
+        velt_common::give_up::point();
         let exclusive = exclusive::Kept::of(cx)?;
         Some(Kept {
             before,
+            definitions,
             surroundings,
             types,
             reach,
@@ -93,7 +102,15 @@ impl Kept {
     /// The functions of a reload's `cx`, before the checks, that are other than in the kept check.
     /// `Err`: more than functions is.
     pub(crate) fn other(&self, cx: &Ctx) -> Result<Vec<DefId>, String> {
+        if cx.defs.len() < self.definitions {
+            return Err("fewer definitions".into());
+        }
         let now = before(cx);
+        let (defs, records) = (now.0.len(), now.1.len());
+        crate::check_work::add_written(defs, records);
+        crate::timings::say(|| {
+            format!("kept: {defs} definitions and {records} records written since the modes")
+        });
         let mut other = differing(&cx.defs, (&self.before.0, &now.0));
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
         other.sort_unstable();
@@ -170,22 +187,23 @@ fn unnamed(cx: &Ctx) -> FxHashSet<DefId> {
 /// `module_state::check_locked_access`).
 ///
 /// They look downwards: at the callbacks of `with`, `read` and `write` ([`Callbacks`]) and all that runs
-/// below them. Where none of that is other, no function that tells which they are is, and the functions that are say of locks what the program said
-/// ([`says_of_locks`]), all they look at is as in the kept check, and so is what they find: a function
-/// that runs under a lock now and didn't before is named by one below a lock, which would be other, or
-/// given to one that takes a function there, which `says_of_locks` tells.
+/// below them. Where none of that is other, no function that tells which they are is, and the functions that
+/// are say of locks what the program said (`crate::facts::Said::locks_after_modes`), all they look at is as
+/// in the kept check, and so is what they find: a function that runs under a lock now and didn't before is
+/// named by one below a lock, which would be other, or given to one that takes a function there, which the
+/// record tells.
 ///
 /// A body one of them changed is put back only over the body it was made of.
 pub(crate) struct Locks {
+    /// How many definitions there were ([`Kept`]).
+    definitions: usize,
     callbacks: Callbacks,
     below: FxHashSet<DefId>,
     /// The program converts an `any` to a type parameter somewhere.
     generic: bool,
     /// The functions C calls, which are asked about as a lock's callbacks are.
     by_c: Vec<DefId>,
-    said: FxHashMap<DefId, Box<[u64]>>,
-    /// By what is said: how many functions say it.
-    by: FxHashMap<u64, u32>,
+    record: Record,
     weak: WeakCrossings,
     /// The functions `check_locked` changed, with what they held before and as it left them.
     changed: Vec<(DefId, u64, Def)>,
@@ -224,7 +242,8 @@ impl Callbacks {
 
 /// [`Locks`] between the two checks.
 pub(crate) struct LockDraft {
-    said: FxHashMap<DefId, Box<[u64]>>,
+    definitions: usize,
+    record: Record,
     weak: WeakCrossings,
     changed: Vec<(DefId, u64, Def)>,
     clean: bool,
@@ -232,9 +251,11 @@ pub(crate) struct LockDraft {
 
 impl LockDraft {
     /// Runs `check_locked` over the whole program.
-    pub(crate) fn of(cx: &mut Ctx) -> (WeakCrossings, LockDraft) {
+    /// `known`: the names the kept check has numbers for already.
+    pub(crate) fn of(cx: &mut Ctx, known: Known) -> (WeakCrossings, LockDraft) {
         let fns = cx.unit_fns();
-        let said = fns.iter().map(|d| (*d, says_of_locks(cx, *d))).collect();
+        let record =
+            crate::timings::pass("kept: what functions say", || Record::of(cx, &fns, known));
         let hashed = |cx: &Ctx| -> Vec<u64> {
             let of = |d: &DefId| content_of(&cx.defs[d.0 as usize]);
             fns.iter().map(of).collect()
@@ -247,7 +268,8 @@ impl LockDraft {
             .filter_map(|((d, was), _)| Some((*d, was, cx.defs[d.0 as usize].clone()?)))
             .collect();
         let draft = LockDraft {
-            said,
+            definitions: cx.defs.len(),
+            record,
             weak: weak.clone(),
             changed,
             clean,
@@ -264,17 +286,13 @@ impl LockDraft {
         generic: bool,
         refused: usize,
     ) -> Option<Locks> {
-        let mut by: FxHashMap<u64, u32> = FxHashMap::default();
-        for s in self.said.values().flat_map(|s| s.iter()) {
-            *by.entry(*s).or_default() += 1;
-        }
         self.clean.then(|| Locks {
+            definitions: self.definitions,
             callbacks,
             below,
             generic,
             by_c: called_by_c(cx),
-            by,
-            said: self.said,
+            record: self.record,
             weak: self.weak,
             changed: self.changed,
             lock_free: cx.lock_free_callbacks.clone(),
@@ -292,6 +310,9 @@ impl Locks {
         kept: &Kept,
         other: &[DefId],
     ) -> Option<&'static str> {
+        if cx.defs.len() < self.definitions {
+            return Some("fewer definitions");
+        }
         let locks = &self.callbacks;
         if locks.unknown && !other.is_empty() {
             return Some("a callback of a lock that isn't known");
@@ -314,21 +335,9 @@ impl Locks {
         if !self.changed.iter().all(as_before) {
             return Some("a body it changes");
         }
-        // How many more functions say each thing now.
-        let mut more: FxHashMap<u64, i64> = FxHashMap::default();
-        for d in other {
-            let Some(was) = self.said.get(d) else {
-                return Some("a function that wasn't there");
-            };
-            was.iter().for_each(|s| *more.entry(*s).or_default() -= 1);
-            let now = says_of_locks(cx, *d);
-            now.iter().for_each(|s| *more.entry(*s).or_default() += 1);
-        }
-        let changed = more.iter().find(|(s, more)| {
-            let was = self.by.get(s).map_or(0, |n| i64::from(*n));
-            (self.generic || **s >> 61 != OF_STD) && (was == 0) != (was + **more == 0)
-        });
-        changed.map(|(s, _)| OF_LOCKS[(s >> 61) as usize])
+        crate::timings::pass("kept: what is said anew", || {
+            self.record.news(cx, other, self.generic)
+        })
     }
 
     pub(crate) fn check_locked(&self, cx: &mut Ctx) -> WeakCrossings {
@@ -342,5 +351,27 @@ impl Locks {
         cx.lock_free_callbacks = self.lock_free.clone();
         cx.viewless_callbacks = self.viewless.clone();
         cx.state_refused.extend(&self.refused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program of `definitions` definitions, all functions left out.
+    fn program(definitions: usize) -> Ctx<'static> {
+        let mut cx = Ctx::new(&[], 0);
+        (0..definitions).for_each(|_| cx.defs.push(None));
+        cx
+    }
+
+    /// What a pass after the modes made in the kept check isn't there where an edit no longer needs it.
+    #[test]
+    fn fewer_definitions_ask_the_whole_program() {
+        let mut kept = Kept::of(&mut program(0), 0).expect("the answers");
+        // One more was written, as the pass that makes it does.
+        (kept.definitions, _) = (3, kept.before.0.insert(2, 7));
+        let why = kept.other(&program(2));
+        assert_eq!(why.unwrap_err(), "fewer definitions");
     }
 }

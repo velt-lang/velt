@@ -1,0 +1,46 @@
+// Only one call's result is sent. The changing callback is kept or
+// replaced first, except when the task takes its whole environment.
+import { channel } from "velt/sync";
+
+type F = () => void;
+function box<T>(x: T): { v: T } { return { v: x }; }
+function replace(o: { v: F }) { o.v = () => {}; }
+
+function kept() {
+  let n = 0;
+  const bump: F = () => { n++; };
+  const calm: F = () => {};
+  const beside: { cb: F } = { cb: calm };
+  beside.cb();
+  const c = channel<{ v: F }>(4);
+  const local = box(bump);
+  c.trySend(box(calm));
+  local.v();
+
+  const first = box(bump);
+  const alias = first;
+  replace(first);
+  c.trySend(alias);
+
+  let f = bump;
+  const index = [0];
+  const zero = index[(f = calm, 0)];
+  c.trySend(box(f));
+
+  let g = bump;
+  const chosen = zero === 0 ? (g = calm) : (g = calm);
+  c.trySend(box(g));
+  n++;
+  console.log(n);
+}
+
+type Add = () => Promise<number>;
+async function twice(o: { v: Add }): Promise<number> {
+  return (await o.v()) * 100 + (await o.v());
+}
+async function moved() {
+  let n = 0;
+  console.log(await spawn(twice(box<Add>(async (): Promise<number> => { n++; return n; }))));
+}
+kept();
+await moved();

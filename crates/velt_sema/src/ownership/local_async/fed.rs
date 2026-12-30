@@ -32,6 +32,7 @@ pub(super) fn fed_fields(cx: &mut Ctx) -> Option<FxHashSet<Field>> {
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         // Asked before the definition is taken out of `cx.defs`.
         let library = super::changes::in_library(cx, DefId(i as u32));
+        velt_common::give_up::point();
         let Some(def) = &cx.defs[i] else {
             continue;
         };

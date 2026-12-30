@@ -140,7 +140,7 @@ pub(super) fn adt_lit(def: DefId, fields: Vec<Expr>, ty: TyId) -> Expr {
     ex(
         ExprKind::AdtLit {
             def,
-            type_args: vec![],
+            type_args: vec![].into(),
             fields,
             converted: velt_sema::hir::Conversion::No,
             spread: None,
@@ -152,7 +152,7 @@ pub(super) fn variant(def: DefId, v: u32, args: Vec<Expr>, ty: TyId) -> Expr {
     ex(
         ExprKind::Variant {
             def,
-            type_args: vec![],
+            type_args: vec![].into(),
             variant: v,
             args,
         },
@@ -166,7 +166,7 @@ pub(super) fn new_obj(def: DefId, args: Vec<Expr>, ty: TyId) -> Expr {
     ex(
         ExprKind::New {
             def,
-            type_args: vec![],
+            type_args: vec![].into(),
             args,
         },
         ty,
@@ -211,7 +211,11 @@ pub(super) fn match_(scrutinee: Expr, arms: Vec<(Pat, Option<Expr>, Expr)>, ty: 
             scrutinee: bx(scrutinee),
             arms: arms
                 .into_iter()
-                .map(|(pat, guard, body)| Arm { pat, guard, body })
+                .map(|(pat, guard, body)| Arm {
+                    pat,
+                    guard: guard.map(Box::new),
+                    body,
+                })
                 .collect(),
         },
         ty,
@@ -234,9 +238,9 @@ pub(super) fn pvariant(def: DefId, variant: u32, args: Vec<Pat>, ty: TyId) -> Pa
 pub(super) fn for_of(binding: Pat, iter: Expr, body: Vec<Stmt>) -> Stmt {
     super::builder::st(StmtKind::ForOf {
         label: None,
-        binding,
-        iter,
-        body: super::builder::block(body),
+        binding: Box::new(binding),
+        iter: Box::new(iter),
+        body: Box::new(super::builder::block(body)),
         consume: false,
         share_elems: false,
         elems_stay: false,
@@ -248,9 +252,9 @@ pub(super) fn try_(
     finally: Option<Vec<Stmt>>,
 ) -> Stmt {
     super::builder::st(StmtKind::Try {
-        body: super::builder::block(body),
+        body: Box::new(super::builder::block(body)),
         catch: catch.map(|(l, b)| (l, super::builder::block(b))),
-        finally: finally.map(super::builder::block),
+        finally: finally.map(super::builder::block).map(Box::new),
     })
 }
 

@@ -1,0 +1,23 @@
+// check: no leaks
+function take<T extends () => void>(f: T): any {
+  return f();
+}
+function ignore<T extends () => void>(f: T): void {
+  f();
+}
+let n = 0;
+const text = (): string => "a long dynamically made string " + (++n);
+const point = () => ({ x: ++n, label: text() });
+const compute = async (): Promise<number> => ++n;
+async function test() {
+  const s = take(text);
+  ignore<() => string>(text);
+  const object = take(point);
+  ignore(point);
+  console.log(s, object.x, object.label, n);
+  console.log(await take(compute));
+  console.log(await take(async () => 87));
+  ignore(compute);
+  console.log(n);
+}
+await test();
