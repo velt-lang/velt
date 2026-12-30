@@ -252,9 +252,12 @@ impl FnLower<'_, '_> {
     /// members of the functions the program made plain ones of. A function that lacks one can't be told
     /// from one that lost it, so such a key is not supported. Continues in the block for another key.
     pub(super) fn bared_members(&mut self, key: vir::Local) {
-        let bared = super::record::answer("bared_fns", (), |o| {
-            self.cx.boxing.bared_fns.all(o).copied().collect::<Vec<_>>()
-        });
+        let bared = &self.cx.boxing.bared_fns;
+        if bared.is_empty() {
+            return;
+        }
+        super::record::own("the members of the functions made plain ones");
+        let bared: Vec<TyId> = bared.all(super::record::between()).copied().collect();
         let mut names: Vec<String> = vec![];
         for t in bared {
             if let TyKind::Adt(d, _) = self.cx.kind(t) {
