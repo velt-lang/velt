@@ -26,7 +26,7 @@ mod classify;
 pub(crate) mod entry_stubs;
 mod facts;
 mod kept;
-mod late;
+pub(crate) mod late;
 pub(crate) mod notes;
 mod old_code;
 mod part;

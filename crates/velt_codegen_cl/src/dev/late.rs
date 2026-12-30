@@ -120,14 +120,23 @@ fn reaches_state(symbol: &str) -> bool {
     of.contains(&symbol)
 }
 
-/// The functions C calls (`stops_unwind`), and what they call by name. No start may have called them, and none may
-/// wait: a signal's handler runs in the middle of anything, also of [`wait`] and on the thread that makes the
-/// code, and the exit's flush of standard output on a thread that may be the last one. What they call through a
-/// pointer or a closure isn't followed, which would take most of a program: std's handlers call nothing so, and
-/// one of the program's own that does may wait.
-fn called_by_c(program: &vir::Program) -> FxHashSet<usize> {
+/// std's functions that must never wait for code: the handlers of signals and faults, which run in the middle
+/// of anything, also of [`wait`] and on the thread that makes the code, and the exit's flush of standard output, on
+/// a thread that may be the last one. No start may have called them.
+pub(crate) const NEVER_WAIT: [&str; 5] = [
+    "std_sched_signal",
+    "std_fs_mapped_bus_error",
+    "std_heap_check_fault",
+    "std_heap_check_exception",
+    "std_stdout_flush_at_exit",
+];
+
+/// [`NEVER_WAIT`], and what they call by name. (They call nothing through a pointer. A handler of the program's
+/// own may wait: which of the functions C calls are handlers isn't known, and all of them with what they call are
+/// half as many again as a start needs.)
+fn never_wait(program: &vir::Program) -> FxHashSet<usize> {
     let mut all: Vec<usize> = (program.funcs.iter().enumerate())
-        .filter(|(_, f)| f.stops_unwind && f.has_body())
+        .filter(|(_, f)| f.has_body() && NEVER_WAIT.contains(&f.symbol.as_str()))
         .map(|(i, _)| i)
         .collect();
     let mut seen: FxHashSet<usize> = all.iter().copied().collect();
@@ -191,9 +200,9 @@ impl DevSession {
         velt_vir::verify_changed(program, &[]).map_err(invalid)?;
         let goes_first =
             |s: &str| s == "velt_main" || roles::is_pinned(s) || reaches_state(s) || called(s);
-        let from_c = called_by_c(program);
+        let never_wait = never_wait(program);
         let first: Vec<usize> = (program.funcs.iter().enumerate())
-            .filter(|(i, f)| f.has_body() && (goes_first(&f.symbol) || from_c.contains(i)))
+            .filter(|(i, f)| f.has_body() && (goes_first(&f.symbol) || never_wait.contains(i)))
             .map(|(i, _)| i)
             .collect();
         let main = *(first.iter())
