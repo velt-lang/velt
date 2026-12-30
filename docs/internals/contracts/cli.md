@@ -701,7 +701,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   holds, and the program calls `velt_hook_<entry>` there. The lasting library is taken by a process's first check that
   finds objects, or never; an edit of a std file of its modules restarts the program, which has them compiled
   in from then on. A library the cache lacks is linked by a detached process (its
-  own process group, no inherited streams; started once per key per host), the internal
+  own process group, no inherited streams; started once per key per host, and once more if it fails), the internal
   `velt cache hook-library --target <t> --key <hex> [<tls symbol>...] [<word>=<bytes in hex>...] <object>...`, while that check compiles the
   modules in. On Unix its niceness is the host's plus 10, at most 19 (`nice`). It holds the
   lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
@@ -711,7 +711,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
   When it ends, a thread of the host's opens the library, so the reload that takes it opens no
   file. While the host runs, `-v` prints
-  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  `velt: std's prebuilt hook library is linked and open` (or why not, and `: it is linked once more`), and a reload that finds
   it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
   The library calls the mimalloc inside `velt`,
   which exports its functions dynamically (veltc `build.rs`). The std files of the

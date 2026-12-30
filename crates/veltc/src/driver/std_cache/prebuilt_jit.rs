@@ -217,19 +217,14 @@ fn is_there(key: Key) {
     }
 }
 
-/// A new directory in the temporary directory that only this user can write to, removed when
-/// dropped; named as pin directories are, so a sweep of stale pins takes one a killed build left.
-fn private_dir() -> Option<Pinned> {
+/// A directory for a link ([`own_dir`]); named as pin directories are, so a sweep of stale pins takes one
+/// a killed build left.
+fn link_dir() -> Result<Pinned, String> {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("{PIN_PREFIX}lib-{}-{n}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    #[cfg(unix)]
-    let created =
-        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir);
-    #[cfg(not(unix))]
-    let created = std::fs::DirBuilder::new().create(&dir);
-    created.ok().map(|()| Pinned(dir))
+    let temp = std::env::temp_dir();
+    let name = |n| format!("{PIN_PREFIX}lib-{}-{n}", std::process::id());
+    own_dir::new(&temp, &NEXT, name)
+        .map_err(|e| format!("no directory of its own in {}: {e}", temp.display()))
 }
 
 /// Modules (table entries) and their objects.
@@ -425,8 +420,9 @@ fn files_of(found: &Modules) -> Vec<String> {
 }
 
 /// Link `objects` (compiled for `target`) into the library of `key` in a process of its own
-/// (`velt cache hook-library`, [`link_library`]), once per key in this host: the start that finds
-/// no library goes on with the modules compiled in, as before, and does not wait for a linker (on
+/// (`velt cache hook-library`, [`link_library`]), once per key in this host, and once more if that
+/// fails: the start that finds no library goes on with the modules compiled in, as before, and does not
+/// wait for a linker (on
 /// macOS also the first load of a new signed file). The process is detached (its own process
 /// group, no standard input or output), so a host that exits, restarts or is killed does not stop
 /// it. Under `-v` (`verbose`) it shares the host's standard error and says itself when it is done,
@@ -489,11 +485,50 @@ fn link_in_background(link: Link) {
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = match spawn(&mut cmd) {
+        Ok(child) => child,
+        Err(e) => return say(&format!(": cannot start its link: {e}")),
+    };
+    // Reaps it and opens what it linked; ends with the host, which the link outlives. The link
+    // says how it ended, unless a signal stopped it.
+    let waited = std::thread::Builder::new()
+        .name("hook library".into())
+        .spawn(move || {
+            let mut status = child.wait();
+            // One that failed is tried once more: what refused it may be gone (a full disk, a file another
+            // program had open), and nothing else would link it while this host runs.
+            if matches!(&status, Ok(s) if s.code().is_some_and(|c| c != 0)) {
+                say(": it is linked once more");
+                status = spawn(&mut cmd).and_then(|mut child| child.wait());
+            }
+            match status {
+                Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
+                    Some(library) => match velt_codegen_cl::open_hook_library(&library) {
+                        Ok(()) => {
+                            is_there(key);
+                            say(" is linked and open");
+                        }
+                        Err(e) => say(&format!(" is linked but does not open: {e}")),
+                    },
+                    None => say(" is linked but gone from the build cache"),
+                },
+                Ok(status) if status.code().is_none() => {
+                    say(&format!(": its link stopped ({status})"))
+                }
+                Ok(_) => {}
+                Err(e) => say(&format!(": {e}")),
+            }
+        });
+    drop(waited);
+}
+
+/// Starts a link, `cmd`.
+fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     // Windows: a process group of its own (Ctrl-C doesn't reach it), out of the job that kills
     // `velt dev`'s programs with it (dev/job.rs, which lets them leave); where `velt` itself runs
     // in a job that lets nothing leave, the link stays in it.
     #[cfg(windows)]
-    let spawned = {
+    {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -502,33 +537,9 @@ fn link_in_background(link: Link) {
             cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
             cmd.spawn()
         })
-    };
+    }
     #[cfg(not(windows))]
-    let spawned = cmd.spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => return say(&format!(": cannot start its link: {e}")),
-    };
-    // Reaps it and opens what it linked; ends with the host, which the link outlives. The link
-    // says how it ended, unless a signal stopped it.
-    let waited = std::thread::Builder::new()
-        .name("hook library".into())
-        .spawn(move || match child.wait() {
-            Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
-                Some(library) => match velt_codegen_cl::open_hook_library(&library) {
-                    Ok(()) => {
-                        is_there(key);
-                        say(" is linked and open");
-                    }
-                    Err(e) => say(&format!(" is linked but does not open: {e}")),
-                },
-                None => say(" is linked but gone from the build cache"),
-            },
-            Ok(status) if status.code().is_none() => say(&format!(": its link stopped ({status})")),
-            Ok(_) => {}
-            Err(e) => say(&format!(": {e}")),
-        });
-    drop(waited);
+    cmd.spawn()
 }
 
 /// What [`link_in_background`] links and then opens.
@@ -557,48 +568,6 @@ fn lower_priority() {
     unsafe {
         libc::nice(10);
     }
-}
-
-/// The argument of `velt cache hook-library` that makes it say how the link ended ([`say_link`]).
-pub(crate) const SAY: &str = "--say";
-
-/// How `velt cache hook-library --say` ended (`linked`), as its exit code, said on its standard
-/// error, which is `velt dev`'s (the host's `-v`): "velt: std's prebuilt hook library is linked",
-/// or why not. A standard error that is gone (`velt dev` ended) changes nothing: the library is
-/// stored either way.
-pub(crate) fn say_link(name: &str, linked: Result<(), String>) -> std::process::ExitCode {
-    let line = match &linked {
-        Ok(()) => " is linked".to_string(),
-        Err(e) => format!(": its link failed: {}", one_line(e)),
-    };
-    crate::style::line(format_args!("velt: {name}{line}"));
-    match linked {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(_) => std::process::ExitCode::from(1),
-    }
-}
-
-/// How long [`one_line`] keeps a message: with the line's start, under the 512 bytes of the
-/// smallest `PIPE_BUF`, so the line is one write no other process cuts (`style::line`).
-const SAID_MAX: usize = 400;
-
-/// `why` (a linker's message and output, over several lines) as one line of at most
-/// [`SAID_MAX`] bytes: its lines joined with ` | `, cut at a character boundary with `…`.
-fn one_line(why: &str) -> String {
-    let mut s = (why.lines())
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" | ");
-    if s.len() > SAID_MAX {
-        let mut end = SAID_MAX - '…'.len_utf8();
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        s.truncate(end);
-        s.push('…');
-    }
-    s
 }
 
 /// `velt cache hook-library --target <target> --key <key> <objects>...`: link the library of
@@ -662,7 +631,7 @@ fn parse_key(hex: &str) -> Option<Key> {
 /// middle: far longer than any link runs.
 const STALE_LINK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
-/// Remove the temporary directories of links ([`private_dir`]) in `temp` last changed more than
+/// Remove the temporary directories of links ([`link_dir`]) in `temp` last changed more than
 /// [`STALE_LINK`] before `now`. One another user owns stays.
 fn sweep_stale_link_dirs(temp: &Path, now: std::time::SystemTime) {
     let Ok(entries) = std::fs::read_dir(temp) else {
@@ -704,7 +673,7 @@ pub(super) fn link(
     );
     // In a new directory of this user's alone (removed when `dir` goes, or swept as a stale pin
     // when a killed link leaves it): not a name others could make first.
-    let dir = private_dir().ok_or("no temporary directory of its own for the link")?;
+    let dir = link_dir()?;
     let tmp = dir.0.join(name);
     let one = |(n, o): (usize, &PathBuf)| {
         super::super::prebuilt_pair::catching(&dir.0, &format!("object{n}"), o)
@@ -774,21 +743,6 @@ pub(super) fn accessors(thread_locals: &[String]) -> Vec<String> {
 #[path = "prebuilt_lasting.rs"]
 pub(crate) mod lasting;
 
-#[cfg(test)]
-mod say_tests {
-    use super::{one_line, SAID_MAX};
-
-    /// A linker's message over several lines is said on one, short enough for one write.
-    #[test]
-    fn a_failed_link_is_said_on_one_short_line() {
-        let why = "linker `cc` failed (exit code 1)\n  ld: symbol not found\n\n  clang: error\n";
-        assert_eq!(
-            one_line(why),
-            "linker `cc` failed (exit code 1) | ld: symbol not found | clang: error"
-        );
-        let long = format!("linker failed\n{}", "é".repeat(600));
-        let said = one_line(&long);
-        assert!(said.len() <= SAID_MAX, "{}", said.len());
-        assert!(said.starts_with("linker failed | é") && said.ends_with('…'));
-    }
-}
+#[path = "prebuilt_say.rs"]
+mod say;
+pub(crate) use say::{say_link, SAY};

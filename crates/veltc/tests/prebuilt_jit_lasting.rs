@@ -214,6 +214,32 @@ fn a_process_that_began_without_it_goes_without() {
     assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
 }
 
+/// A link that fails is tried once more: the next start or save has that library, and `velt dev` isn't without
+/// it for as long as it runs.
+#[cfg(unix)]
+#[test]
+fn a_link_that_fails_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new(TASKS);
+    let linker = place.app.join("fails-once");
+    let failed = place.app.join("failed");
+    // (Of all runs one makes the directory.)
+    let script = format!(
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null && exit 1\nexec cc \"$@\"\n",
+        failed.display()
+    );
+    std::fs::write(&linker, script).unwrap();
+    std::fs::set_permissions(&linker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dev = place.start_with(&[("VELT_LINKER", linker.to_str().unwrap())]);
+    let again = ": it is linked once more";
+    says(&dev, Mark::default(), again);
+    // Of either library: both are there then.
+    says(&dev, Mark::default(), LINKED);
+    says(&dev, Mark::default(), "hook library is linked and open");
+    assert_eq!(count(&dev, again), 1, "{}", dev.transcript());
+    assert_eq!(count(&dev, "its link failed"), 1, "{}", dev.transcript());
+}
+
 /// A version that goes without the library, as it wasn't there when its process began, is not the next start's, nor is
 /// one that process hands over. One that has it is kept, and the start that runs it has it too: its tasks go on
 /// through a save.
