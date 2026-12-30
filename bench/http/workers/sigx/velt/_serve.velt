@@ -1,7 +1,7 @@
 // "Velt today": the same render behind http-server's `serve`, which spreads connections over
 // VELT_THREADS workers. build.sh builds it with the provider (provider/); with sigx 1.0.2 it does
 // not compile yet (#5212, #5231, then the thread checks of #5224: README.md).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { spreadsConnections } from "velt/net";
 import { workerCount } from "velt/task";
 import { createRenderer } from "../src/render";
