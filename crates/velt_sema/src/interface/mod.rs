@@ -114,6 +114,11 @@ pub(crate) fn taken_out(name: &str, d: DefId) -> String {
     format!("{}{TAKEN_OUT}#{}}}", outer(name), d.0)
 }
 
+/// Is `name` that of what a warm check leaves of a closure the edit removed: a definition no code refers to?
+pub fn is_gone_closure(name: &str) -> bool {
+    left_of(name).is_some()
+}
+
 /// The function that `name` is in, if it is a closure's or what is left of one; else `name`.
 fn outer(name: &str) -> &str {
     let closure = || name.find(CLOSURE).map(|at| &name[..at]);
