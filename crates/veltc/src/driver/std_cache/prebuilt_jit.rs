@@ -114,9 +114,6 @@ fn wanted() -> std::sync::MutexGuard<'static, Option<(Key, bool)>> {
 const REPLACED: &str = "std's prebuilt hook library";
 const LASTING: &str = "the library of std's lasting modules";
 
-/// The modules no library has yet: a program compiles in what it uses of them.
-pub(super) const IN_NONE: [&str; 2] = [prebuilt::TLS, prebuilt::REGEX];
-
 /// Is the library there whose modules the last check compiled in only because it wasn't?
 pub(crate) fn waits() -> bool {
     matches!(*wanted(), Some((_, true)))
@@ -391,7 +388,6 @@ impl Finder {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
             .filter(|h| h.prebuilt)
             .map(|h| h.module_entry)
-            .filter(|m| !IN_NONE.contains(m))
             .collect();
         modules.sort_unstable();
         modules.dedup();
