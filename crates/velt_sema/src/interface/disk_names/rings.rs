@@ -3,7 +3,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::hir::{self, Def, DefId, TyId, TyKind};
+use crate::hir::{self, Def, DefId, TyId, TyKind, TyOp};
 
 /// Is `name` a type's text, not the name of a declaration? One of those ends in an identifier after its module's
 /// path, which may have any character a file's name has.
@@ -23,13 +23,14 @@ pub(super) fn name(def: &Def) -> Option<&str> {
     Some(name.as_str()).filter(|name| is_text(name))
 }
 
-/// `kind` without the numbers in it, its definition, and the types in it.
-pub(super) fn parts(kind: &TyKind) -> (String, Option<DefId>, Vec<TyId>) {
-    let of = |what: &str, of: &[TyId]| (what.to_string(), None, of.to_vec());
+/// `kind` without the numbers in it, its definition, and the types in it. The first is `None` for a form that
+/// sema has by a number of its own: another program's of that number is another form.
+pub(super) fn parts(kind: &TyKind) -> (Option<String>, Option<DefId>, Vec<TyId>) {
+    let of = |what: &str, of: &[TyId]| (Some(what.to_string()), None, of.to_vec());
     match kind {
-        TyKind::Adt(d, args) => ("adt".into(), Some(*d), args.clone()),
-        TyKind::Dyn(d, args) => ("dyn".into(), Some(*d), args.clone()),
-        TyKind::Closure(d) => ("closure".into(), Some(*d), vec![]),
+        TyKind::Adt(d, args) => (Some("adt".into()), Some(*d), args.clone()),
+        TyKind::Dyn(d, args) => (Some("dyn".into()), Some(*d), args.clone()),
+        TyKind::Closure(d) => (Some("closure".into()), Some(*d), vec![]),
         TyKind::Array(x) => of("array", &[*x]),
         TyKind::Shared(x) => of("shared", &[*x]),
         TyKind::Ptr(x) => of("ptr", &[*x]),
@@ -38,7 +39,15 @@ pub(super) fn parts(kind: &TyKind) -> (String, Option<DefId>, Vec<TyId>) {
         TyKind::Promise(a, b) => of("promise", &[*a, *b]),
         TyKind::Tuple(xs) => of("tuple", xs),
         TyKind::Option(x, nothing) => of(&format!("option {nothing:?}"), &[*x]),
-        TyKind::Op(op, args) => of(&format!("op {op:?}"), args),
+        TyKind::Op(op, args) => match op {
+            TyOp::Alias(_) | TyOp::Convert(_) | TyOp::Inline(_) | TyOp::ErrSite(_) => {
+                (None, None, args.clone())
+            }
+            // (The number of the tuple's part that is spread.)
+            TyOp::Intersect | TyOp::Spread | TyOp::Assign | TyOp::TupleRest(_) => {
+                of(&format!("op {op:?}"), args)
+            }
+        },
         TyKind::FnPtr {
             params,
             ret,
@@ -77,20 +86,42 @@ fn within(def: &Def) -> Vec<TyId> {
     }
 }
 
-/// The undeclared types of `p` that have themselves in them, with a number for those that have each other.
-pub(super) fn of(p: &hir::Program) -> FxHashMap<DefId, usize> {
-    let undeclared = |d: DefId| {
-        p.defs
-            .get(d.0 as usize)
-            .is_some_and(|def| name(def).is_some())
-    };
-    let all: Vec<DefId> = (0..p.defs.len() as u32)
-        .map(DefId)
-        .filter(|d| undeclared(*d))
-        .collect();
-    // The undeclared ones directly in each: behind other types, but not in one of their own.
-    let next: FxHashMap<DefId, Vec<DefId>> = (all.iter())
-        .map(|&d| {
+/// The text of a type without the digests in it (`…b96b35c33fdaba97` for a long part, `@…` after an
+/// interface's), which are made of the program's names.
+pub(super) fn without_digests(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['…', '@']) {
+        let (before, mark) = rest.split_at(at);
+        let end = mark.chars().next().map_or(0, char::len_utf8);
+        out.push_str(before);
+        out.push_str(&mark[..end]);
+        let digits = mark[end..]
+            .bytes()
+            .take_while(u8::is_ascii_hexdigit)
+            .count();
+        rest = &mark[end + if digits >= 16 { digits } else { 0 }..];
+    }
+    out + rest
+}
+
+/// The undeclared types of `p`, each after those it has in it, and those that have themselves in them with a
+/// number for the ones that have each other.
+pub(super) struct Rings {
+    pub order: Vec<DefId>,
+    pub of: FxHashMap<DefId, usize>,
+}
+
+impl Rings {
+    /// One walk (Tarjan's), without recursion: types nest as deep as a program has them.
+    pub fn new(p: &hir::Program) -> Rings {
+        let undeclared = |d: DefId| {
+            p.defs
+                .get(d.0 as usize)
+                .is_some_and(|def| name(def).is_some())
+        };
+        // The undeclared ones directly in one: behind other types, but not in one of their own.
+        let next = |d: DefId| {
             let (mut work, mut seen) = (within(p.def(d)), FxHashSet::default());
             let mut found = vec![];
             while let Some(t) = work.pop() {
@@ -100,29 +131,88 @@ pub(super) fn of(p: &hir::Program) -> FxHashMap<DefId, usize> {
                     work.extend(of);
                 }
             }
-            (d, found)
-        })
-        .collect();
-    // Two are in one ring when each is reached from the other. Few are in any: those that reach themselves.
-    let reached = |from: DefId| {
-        let (mut work, mut seen) = (next[&from].clone(), FxHashSet::default());
-        while let Some(d) = work.pop() {
-            if seen.insert(d) {
-                work.extend(&next[&d]);
+            found
+        };
+        let mut rings = Rings {
+            order: vec![],
+            of: FxHashMap::default(),
+        };
+        // When each was met, and the first met that it reaches of those still open.
+        let mut met: FxHashMap<DefId, (usize, usize)> = FxHashMap::default();
+        let mut open: Vec<DefId> = vec![];
+        let mut done: FxHashSet<DefId> = FxHashSet::default();
+        for first in (0..p.defs.len() as u32)
+            .map(DefId)
+            .filter(|d| undeclared(*d))
+        {
+            if met.contains_key(&first) {
+                continue;
+            }
+            let mut path: Vec<(DefId, Vec<DefId>, bool)> = vec![];
+            let mut enter = Some(first);
+            loop {
+                if let Some(d) = enter.take() {
+                    let at = met.len();
+                    met.insert(d, (at, at));
+                    open.push(d);
+                    let next = next(d);
+                    let has_itself = next.contains(&d);
+                    path.push((d, next, has_itself));
+                }
+                let Some((d, next, has_itself)) = path.last_mut() else {
+                    break;
+                };
+                let d = *d;
+                if let Some(n) = next.pop() {
+                    match met.get(&n) {
+                        None => enter = Some(n),
+                        Some(&(at, _)) if !done.contains(&n) => {
+                            let low =
+                                &mut met.get_mut(&d).expect("ICE: a type on the path was met").1;
+                            *low = (*low).min(at);
+                        }
+                        Some(_) => {}
+                    }
+                    continue;
+                }
+                let has_itself = *has_itself;
+                path.pop();
+                let (at, low) = met[&d];
+                if let Some((around, ..)) = path.last() {
+                    let of = &mut met
+                        .get_mut(around)
+                        .expect("ICE: a type on the path was met")
+                        .1;
+                    *of = (*of).min(low);
+                }
+                if low == at {
+                    let from = open.iter().rposition(|o| *o == d).unwrap_or_default();
+                    let ring = open.split_off(from);
+                    done.extend(&ring);
+                    if ring.len() > 1 || has_itself {
+                        rings.of.extend(ring.iter().map(|m| (*m, at)));
+                    }
+                    rings.order.extend(ring);
+                }
             }
         }
-        seen
-    };
-    let own: Vec<(DefId, FxHashSet<DefId>)> = (all.iter())
-        .map(|&d| (d, reached(d)))
-        .filter(|(d, seen)| seen.contains(d))
-        .collect();
-    let mut rings = FxHashMap::default();
-    for (d, seen) in &own {
-        let other = own
-            .iter()
-            .find(|(o, from)| seen.contains(o) && from.contains(d));
-        rings.insert(*d, other.map_or(d.0, |o| o.0 .0) as usize);
+        rings
     }
-    rings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_digests;
+
+    #[test]
+    fn a_text_loses_its_digests_alone() {
+        for (text, plain) in [
+            ("{ a: …b96b35c33fdaba97, b: string }", "{ a: …, b: string }"),
+            ("<T>(T) => void@0123456789abcdef", "<T>(T) => void@"),
+            ("\"…\" | \"@media\" | …b96b", "\"…\" | \"@media\" | …b96b"),
+            ("string | null", "string | null"),
+        ] {
+            assert_eq!(without_digests(text), plain);
+        }
+    }
 }

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use common::programs::load_file;
+use velt_common::FileId;
 use velt_sema::hir::{self, Def, DefId, TyId};
 use velt_sema::interface::{DiskNames, Place, Root};
 
@@ -43,12 +44,13 @@ impl Checkout {
             loaded.render(&said)
         );
         let here = self.0.path().to_string_lossy().replace('\\', "/");
-        let place = |module: &str| {
+        let place = |module: &str, file_id: FileId| {
             if let Some(path) = module.strip_prefix("std/") {
                 let path = format!("{path}.velt");
                 return Some(Place {
                     root: Root::Std,
                     path,
+                    file: file_id,
                 });
             }
             // They go from the program's first file, those beside its directory from the checkout.
@@ -68,11 +70,15 @@ impl Checkout {
                 },
             };
             let path = path.into();
-            Some(Place { root, path })
+            Some(Place {
+                root,
+                path,
+                file: file_id,
+            })
         };
         let places = (loaded.modules.iter().enumerate()).filter_map(|(i, m)| {
             let name = if i == loaded.root { "" } else { &m.path };
-            Some((name.to_string(), place(name)?))
+            Some((name.to_string(), place(name, m.file)?))
         });
         Checked {
             places: places.collect(),
@@ -403,3 +409,124 @@ fn what_is_not_told_apart_has_no_name() {
     );
     assert!(checked.name("lib::each").is_some());
 }
+
+/// Sema makes an interface of a generic function type, and the finished program doesn't have what its method takes:
+/// two of one text, with another module's class each, can't be told apart. Nor has it a name in what has it in it.
+#[test]
+fn an_interface_with_methods_that_nobody_declared_has_no_name() {
+    let main = "import { User } from \"./lib\";
+type Get = <T>(u: User, t: T) => T;
+function made(): Get { return (u, t) => t; }
+function held(): { get: Get } { return { get: made() }; }
+console.log(made()(new User(), 1), held().get(new User(), 2));
+";
+    let checkout = Checkout::new(&[("app/src/main.velt", main), ("app/src/lib.velt", LIB)]);
+    let checked = checkout.check("app/src/main.velt");
+    assert_eq!(
+        (checked.result("made"), checked.result("held")),
+        (None, None)
+    );
+    let made = Some("fn own:app:src/main.velt::made".to_string());
+    assert_eq!(checked.name("made"), made, "the function itself has one");
+}
+
+/// A type that waits for its arguments is a number of sema's.
+#[test]
+fn a_deferred_type_has_no_name() {
+    let main = "type Kind<T> = T extends string ? \"text\" : \"other\";
+function kind<T>(x: T, k: Kind<T>): Kind<T> { return k; }
+console.log(kind(\"a\", \"text\"));
+";
+    let checkout = Checkout::new(&[("app/src/main.velt", main)]);
+    let checked = checkout.check("app/src/main.velt");
+    assert_eq!(checked.result("kind"), None);
+    assert!(checked.name("kind").is_some());
+}
+
+/// A class in a function of the first module is `f::C`, as one of a module `f` is.
+#[test]
+fn what_a_function_declares_is_told_from_what_a_module_does() {
+    let main = "import { C } from \"./f\";
+function f(): number { class C { a = 1; } class D { b = 2; } return new C().a + new D().b; }
+console.log(f(), new C().c);
+";
+    let module = "export class C { c = 3; }\n";
+    let checkout = Checkout::new(&[("app/src/main.velt", main), ("app/src/f.velt", module)]);
+    let checked = checkout.check("app/src/main.velt");
+    let mut found: Vec<Option<String>> = (checked.names().into_iter())
+        .filter(|(n, _)| ["f::C", "f::D"].contains(&n.as_str()))
+        .map(|(_, name)| name)
+        .collect();
+    found.sort();
+    let expected = [
+        "type own:app:src/f.velt::C",
+        "type own:app:src/main.velt::f::C",
+        "type own:app:src/main.velt::f::D",
+    ];
+    assert_eq!(found, expected.map(|n| Some(n.to_string())));
+}
+
+/// A file's name may have what stands between a module and its items.
+#[cfg(unix)]
+#[test]
+fn a_module_s_path_is_known_whole() {
+    let main = "import { K } from \"./a::b\";\nconsole.log(new K().k);\n";
+    let files = [
+        ("app/src/main.velt", main),
+        ("app/src/a::b.velt", "export class K { k = 1; }\n"),
+    ];
+    let checked = Checkout::new(&files).check("app/src/main.velt");
+    let expected = Some("type own:app:src/a::b.velt::K".to_string());
+    assert_eq!(checked.name("K"), expected);
+}
+
+/// The text of a long type has digests of its parts, made of the program's names.
+#[test]
+fn a_long_type_has_the_same_name_in_another_program() {
+    let fields: Vec<String> = (0..50).map(|n| format!("f{n}: User")).collect();
+    let part = format!("{{ {} }}", fields.join(", "));
+    let lib = format!(
+        "{LIB}type Long = {{ one: {part}, two: {part}[], three: (a: {part}, b: {part}) => {part} }};
+export function long(): Long | null {{ return null; }}
+export function either_long(n: i64): Long | User | string {{ return n > 0 ? new User() : \"\"; }}
+"
+    );
+    let program = |from: &str| {
+        format!("import {{ long, either_long }} from \"{from}\";\nconsole.log(long() === null, either_long(1) === \"\");\n")
+    };
+    let (main, test) = (program("./lib"), program("../src/lib"));
+    let checkout = Checkout::new(&[
+        ("app/src/main.velt", &main),
+        ("app/src/lib.velt", &lib),
+        ("app/tests/a.velt", &test),
+    ]);
+    let (main, test) = (
+        checkout.check("app/src/main.velt"),
+        checkout.check("app/tests/a.velt"),
+    );
+    let shortened = |(name, _): &(String, _)| name.contains("one: …");
+    assert!(main.names().iter().any(shortened));
+    for of in ["lib::long", "lib::either_long"] {
+        assert!(main.result(of).is_some(), "{of}");
+        assert_eq!(main.result(of), test.result(of), "{of}");
+    }
+}
+
+/// Types in types, thousands deep.
+#[test]
+fn deep_types_are_named_without_a_call_for_each() {
+    let types: String = (1..DEEP)
+        .map(|n| format!("type T{n} = {{ of: T{} | null }};\n", n - 1))
+        .collect();
+    let main = format!(
+        "type T0 = {{ n: number }};\n{types}function deep(): T{} | null {{ return null; }}\nconsole.log(deep() === null);\n",
+        DEEP - 1
+    );
+    let checkout = Checkout::new(&[("app/src/main.velt", &main)]);
+    let checked = checkout.check("app/src/main.velt");
+    let began = std::time::Instant::now();
+    assert!(checked.result("deep").is_some());
+    println!("{DEEP} deep: {:?}", began.elapsed());
+}
+
+const DEEP: usize = 2000;
