@@ -22,7 +22,7 @@ impl Builder {
         let twin_of = |x: DefId| twin_of(cx, x);
         let n = cx.key_orders.len() + cx.anon.len();
         if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            self.key_orders = Some((n, agreed(cx)));
+            self.key_orders = Some((n, agreed(cx, &cx.key_orders)));
         }
         let Some((_, orders)) = &self.key_orders else {
             return (vec![], false);
@@ -58,9 +58,9 @@ impl Builder {
     }
 }
 
-/// The orders the program's literals write each type's keys in, merged.
-fn agreed(cx: &Ctx) -> KeyOrders {
-    let mut entries = crate::alike_orders::model_orders(cx, |x| twin_of(cx, x));
+/// The orders the program's literals write each type's keys in (`noted`: `Ctx::key_orders`), merged.
+fn agreed(cx: &Ctx, noted: &[(DefId, Vec<u32>)]) -> KeyOrders {
+    let mut entries = crate::alike_orders::model_orders(cx, noted, |x| twin_of(cx, x));
     entries.extend(crate::key_order_shapes::shape_orders(cx, &entries));
     let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
     let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
@@ -77,7 +77,13 @@ fn one_of(orders: &KeyOrders, d: DefId) -> (Vec<u32>, bool) {
 pub(crate) fn model_orders_differ(cx: &Ctx) -> bool {
     let asked = cx.for_reload.model_orders.borrow();
     !asked.is_empty() && {
-        let now = agreed(cx);
+        let now = agreed(cx, &cx.key_orders);
         asked.iter().any(|(d, was)| one_of(&now, *d) != *was)
     }
+}
+
+/// Do the literals of a program with the types of `cx` agree on the same orders where they write their keys as `a` says
+/// and as `b` does?
+pub(crate) fn same_orders(cx: &Ctx, a: &[(DefId, Vec<u32>)], b: &[(DefId, Vec<u32>)]) -> bool {
+    agreed(cx, a) == agreed(cx, b)
 }
