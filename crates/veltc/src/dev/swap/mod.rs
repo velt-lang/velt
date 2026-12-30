@@ -88,7 +88,7 @@ pub fn serve_reloads(
             };
             keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
-            while let Some(changed) = requests.wait() {
+            while let Some(changed) = requests.wait(flags.verbose) {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
@@ -166,7 +166,8 @@ struct Requests {
     /// Asks for the next to be read. Only once the last is answered: on Windows a read of the channel
     /// under way holds up a write of it.
     next: mpsc::Sender<()>,
-    read: mpsc::Receiver<Vec<PathBuf>>,
+    /// Each with when it came.
+    read: mpsc::Receiver<(Vec<PathBuf>, Instant)>,
 }
 
 impl Requests {
@@ -184,9 +185,10 @@ impl Requests {
                     let Ok(changed) = wait_reload(&from) else {
                         return;
                     };
+                    let came = Instant::now();
                     seen.store(true, Ordering::Relaxed);
                     behind::saved(&was, &changed);
-                    if give.send(changed).is_err() {
+                    if give.send((changed, came)).is_err() {
                         return;
                     }
                 }
@@ -205,11 +207,17 @@ impl Requests {
         let _ = self.next.send(());
     }
 
-    /// The next request; `None` once the supervisor has gone away.
-    fn wait(&self) -> Option<Vec<PathBuf>> {
-        let changed = self.read.recv().ok();
+    /// The next request; `None` once the supervisor has gone away. `-v` (`verbose`) says how long one waited
+    /// for what is made between saves.
+    fn wait(&self, verbose: bool) -> Option<Vec<PathBuf>> {
+        let request = self.read.recv().ok();
         self.waiting.store(false, Ordering::Relaxed);
-        changed
+        let (changed, came) = request?;
+        let waited = came.elapsed().as_millis();
+        if verbose && waited > 0 {
+            crate::style::line(format_args!("velt dev: the save waited {waited} ms"));
+        }
+        Some(changed)
     }
 }
 
@@ -311,7 +319,15 @@ fn reload(
     carried: &mut Carried,
     changed: &[PathBuf],
 ) -> Reloaded {
-    let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
+    let open = std::cell::RefCell::new(carried.open_libs.take());
+    let load = |sess: &Session| {
+        if open.borrow().as_ref() == Some(&sess.c_libs) {
+            return Ok(());
+        }
+        super::native::load_c_libraries(opts, &sess.c_libs)?;
+        open.replace(Some(sess.c_libs.clone()));
+        Ok(())
+    };
     if flags.verbose && !changed.is_empty() {
         let names: Vec<_> = (changed.iter())
             .map(|p| velt_common::shown::shown(p).to_string())
@@ -322,6 +338,7 @@ fn reload(
         // Files that change all the time are taken as they are in the end.
         let last = again == ATTEMPTS;
         if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
+            carried.open_libs = open.take();
             return done;
         }
     }

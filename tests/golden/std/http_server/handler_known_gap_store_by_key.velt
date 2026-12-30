@@ -6,7 +6,7 @@
 // docs/internals/design/write-effects.md; acceptance test E2 on #854). The same stores through
 // the program's own code are errors (lang/errors/http_server/http_handler_store_by_key). Prints
 // one request's lengths, which match Node.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

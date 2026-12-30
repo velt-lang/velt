@@ -40,6 +40,17 @@ pub(super) enum Made {
     ByCall(Span, String),
 }
 
+impl Made {
+    pub(super) fn span(&self) -> Span {
+        match self {
+            Made::Here(span, _)
+            | Made::ByCall(span, _)
+            | Made::Resource(span, _)
+            | Made::Kept(span) => *span,
+        }
+    }
+}
+
 /// The promises body `f` (of `def`) makes from the locked value; with `copy`, the ones that
 /// only read it are given copies instead.
 pub(super) fn made_from_value(

@@ -76,6 +76,7 @@ impl Kept {
         let before = before(cx);
         let definitions = cx.defs.len();
         let surroundings = surroundings(cx, types);
+        velt_common::give_up::point();
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
         let variables = (0..cx.info.len() as u32)
@@ -83,6 +84,7 @@ impl Kept {
             .filter(|d| d.0 >= cx.unit_base && matches!(cx.info[d.0 as usize], DefInfo::Global(_)))
             .map(|d| (d, shape(cx, d)))
             .collect();
+        velt_common::give_up::point();
         let exclusive = exclusive::Kept::of(cx)?;
         Some(Kept {
             before,
@@ -103,6 +105,11 @@ impl Kept {
             return Err("fewer definitions".into());
         }
         let now = before(cx);
+        let (defs, records) = (now.0.len(), now.1.len());
+        crate::check_work::add_written(defs, records);
+        crate::timings::say(|| {
+            format!("kept: {defs} definitions and {records} records written since the modes")
+        });
         let mut other = differing(&cx.defs, (&self.before.0, &now.0));
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
         other.sort_unstable();

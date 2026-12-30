@@ -15,8 +15,15 @@
 //! Where something else has given the slots by then, also a body of std that the program's bodies
 //! had checked, the next round would have them too, and none is made.
 //!
+//! **Sized numbers.** A type with an `f32`, or an array of them, is built from a literal's `number`s,
+//! but an object made as that type has the fields themselves and needs no slots. Where no other type is
+//! asked for and the program makes no `any` of an object that would be converted ([`Ctx::fills_made`]),
+//! they are taken back too: with them each array of the type's may be a view, which every read pays for.
+//! The end of the round asks again.
+//!
 //! `VELT_FILLS_ROUND=1` turns this off (for the tests, which compare the two).
 
+use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::units::Stage;
 
@@ -32,6 +39,8 @@ pub(crate) struct EarlyFills {
     asked: bool,
     /// They stop: the program has no member slots of theirs.
     taken: bool,
+    /// Taken back as no object would be converted.
+    unmade: bool,
 }
 
 impl EarlyFills {
@@ -39,10 +48,42 @@ impl EarlyFills {
     pub(crate) fn start(&mut self, late: bool) {
         self.asked = late;
         self.taken = false;
+        self.unmade = false;
     }
 
     pub(super) fn taken(&self) -> bool {
         self.taken
+    }
+}
+
+impl Ctx<'_> {
+    /// At the end of a round that took the slots back as no object would be converted: does one turn up
+    /// after all? `None` in any other round.
+    pub(super) fn fills_made_late(&mut self, assumed: &mut Assumed) -> Option<bool> {
+        if !self.fills_early.unmade {
+            return None;
+        }
+        let made = self.object_impls.views.fills_wider || self.fills_made();
+        assumed.fills_late |= made;
+        Some(made)
+    }
+
+    /// Does the program make an `any` of an object that a type of [`Views::fills`] would be built from:
+    /// one of another type with one of its fields, or whose fields are not known from its type?
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    pub(super) fn fills_made(&mut self) -> bool {
+        let mut fills = self.object_impls.views.fills.clone();
+        fills.sort_unstable();
+        fills.dedup();
+        self.view_sources().into_iter().any(|s| {
+            let open = self.view_record(s).is_some();
+            let hidden = open || self.view_class(s) || self.literal_struct(s);
+            (open || !self.declared_by_std(s))
+                && fills
+                    .iter()
+                    .any(|&t| !self.one_type(s, t) && (hidden || self.shares_field(s, t)))
+        })
     }
 }
 
@@ -62,6 +103,12 @@ pub(crate) fn decide(cx: &mut Ctx) {
     if cx.fills_early.members_noted {
         cx.fills_early.members_asked = true;
         return;
+    }
+    if !cx.object_impls.views.fills_wider && !cx.fills_made() {
+        crate::timings::mark("mark: no object to fill a type with sized numbers from");
+        cx.fills_early.unmade = true;
+        cx.object_impls.views.no_fills = true;
+        return set_members(cx, false);
     }
     // Taken back before the question, which may walk std (in a check by units, for what the program
     // reaches): one that saw the slots would keep more of it live, code that asks for them among it.
