@@ -46,6 +46,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
     let mut uses = inst_sites::collect(cx, true);
     let mut dispatch = Dispatch::default();
     for (_, u) in &mut uses {
+        velt_common::give_up::point();
         for (t, span) in &u.types {
             for (m, args) in dispatch.targets(cx, *t) {
                 u.dyn_calls.push((m, args, *span));
@@ -73,6 +74,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
     let mut mneeds: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
     let mut made_seen: FxHashSet<TyId> = FxHashSet::default();
     while let Some(i) = rounds.pop() {
+        velt_common::give_up::point();
         let (f, u) = &uses[i];
         let mut found: Vec<(TyId, u64, Chain)> = vec![];
         let mut pending: Vec<ParamCall> = u.param_calls.iter().map(|(p, _)| p.clone()).collect();
