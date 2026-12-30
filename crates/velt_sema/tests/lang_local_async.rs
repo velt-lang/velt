@@ -544,3 +544,84 @@ fn swapping_parameters_does_not_limit_the_other_callers_of_a_recursive_function(
         .replace("CALLS", &calls),
     );
 }
+
+#[test]
+fn a_generic_literal_halfway_to_the_task_keeps_the_callers_type() {
+    // At step nine, eight more generic calls separate the literal from
+    // the send. The callback also exists in the program that sends a number.
+    let mut steps = String::new();
+    for i in 1..=18 {
+        let next = if i == 1 {
+            "send".into()
+        } else {
+            format!("step{}", i - 1)
+        };
+        let arg = if i == 9 { "VALUE" } else { "x" };
+        steps.push_str(&format!(
+            "function step{i}<T>(x: T): void {{ {next}({arg}); }}\n"
+        ));
+    }
+    for value in ["{ v: x }", "box(x)"] {
+        check_boxed_send(&steps.replace("VALUE", value), "step18");
+    }
+}
+
+#[test]
+fn a_generic_literal_sent_alongside_many_other_types() {
+    // Send the argument last. Stopping at the first 64 instantiations
+    // would miss the only function that can reach the task.
+    let mut fan = String::from("function fan<T>(x: T): void {\n");
+    for i in 0..65 {
+        fan.push_str(&format!("send(box<[{i}, number]>([{i}, 1]));\n"));
+    }
+    fan.push_str("send(box(x)); }");
+    check_boxed_send(&fan, "fan");
+}
+
+fn check_boxed_send(functions: &str, call: &str) {
+    let source = format!(
+        r#"
+        function box<T>(x: T): {{ v: T }} {{ return {{ v: x }}; }}
+        function send<T>(x: T): void {{
+            const values: T[] = [x];
+            const v: any = values[0];
+            spawn(async () => {{ const kind = typeof v; }});
+        }}
+        {functions}
+        async function main() {{
+            let n = 0;
+            const jobs: (() => Promise<void>)[] = [async (): Promise<void> => {{ n++; }}];
+            {call}(ARG);
+            await jobs[0]();
+            console.log(n);
+        }}
+    "#
+    );
+    ok_src(&source.replace("ARG", "1"));
+    let errors = err_src(&source.replace("ARG", "jobs[0]"));
+    assert!(errors.contains("modifies captured `n`"), "{errors}");
+
+    // The same path with an ordinary function sent on a channel (#8045).
+    let channel = format!(
+        r#"
+        import {{ channel }} from "velt/sync";
+        function box<T>(x: T): {{ v: T }} {{ return {{ v: x }}; }}
+        function send<T>(x: T): void {{ channel<T>(1).trySend(x); }}
+        {functions}
+        async function main() {{
+            let n = 0;
+            const bump: () => void = () => {{ n += 1; }};
+            bump();
+            {call}(ARG);
+            n++;
+            console.log(n);
+        }}
+    "#
+    );
+    ok_src(&channel.replace("ARG", "1"));
+    let errors = err_src(&channel.replace("ARG", "bump"));
+    assert!(
+        errors.contains("`n`") && errors.contains("sent on a channel"),
+        "{errors}"
+    );
+}
