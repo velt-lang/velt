@@ -312,7 +312,7 @@ fn a_server_s_first_build_finds_what_the_warm_up_kept_of_std() {
     let uses = format!(
         "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{\n  \
          name: \"app\",\n  version: \"0.1.0\",\n  \
-         dependencies: {{ \"http-server\": {{ path: {:?} }} }},\n}};\n",
+         dependencies: {{ \"velt/net/http/server\": {{ path: {:?} }} }},\n}};\n",
         package.to_string_lossy()
     );
     std::fs::write(app.join("package.velt"), uses).unwrap();

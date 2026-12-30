@@ -1,5 +1,5 @@
 // cloudflare: Cloudflare's bindings for Velt programs on Workers (`velt build --host
-// host-cloudflare`): R2, D1, KV, the cache and Durable Object stubs, with the Workers API's
+// velt/cloudflare/host`): R2, D1, KV, the cache and Durable Object stubs, with the Workers API's
 // shapes (README.md). A binding is named as in the Worker's env; the package's host module
 // (src/cloudflare.mjs) calls Cloudflare's JavaScript API. Async methods reject with `IoError`.
 

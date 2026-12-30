@@ -1,6 +1,6 @@
 // An edit that moves the lines of `main` leaves it running: the places in the source its messages
 // name move with the edit, and the program keeps its state.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let mark = "new";
 
