@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use units_packages_ways::*;
 
-const APP: &str = r#"import { contentType, serve } from "http-server";
+const APP: &str = r#"import { contentType, serve } from "velt/net/http/server";
 
 const server = await serve({ port: 0 }, (req: Request): Response => {
   return new Response(contentType(new URL(req.url).pathname));
@@ -27,7 +27,7 @@ const AS_USERS: How = How::Units {
 };
 
 const REFUSED: &str =
-    "`http-server` is checked with the program: its files are not those that were tested";
+    "`velt/net/http/server` is checked with the program: its files are not those that were tested";
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/http-server")
@@ -52,7 +52,7 @@ fn program(dir: &Path) -> PathBuf {
         copy(&repository().join(part), &server.join(part));
     }
     std::fs::create_dir_all(dir.join("app")).unwrap();
-    let manifest = "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = { name: \"app\", version: \"0.1.0\", dependencies: { \"http-server\": { path: \"../http-server\" } } };\n";
+    let manifest = "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = { name: \"app\", version: \"0.1.0\", dependencies: { \"velt/net/http/server\": { path: \"../http-server\" } } };\n";
     std::fs::write(dir.join("app/package.velt"), manifest).unwrap();
     std::fs::write(dir.join("app/main.velt"), APP).unwrap();
     server

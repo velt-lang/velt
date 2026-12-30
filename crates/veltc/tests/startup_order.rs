@@ -37,7 +37,7 @@ fn hello_server() -> test_dir::TestDir {
     std::fs::write(
         dir.path().join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"startup-order\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"startup-order\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();

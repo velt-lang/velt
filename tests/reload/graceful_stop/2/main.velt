@@ -2,7 +2,7 @@
 // what joined velt/dev's graceful stop sees its signal aborted, finishes and says it drained,
 // and the program exits.
 import { drained, joinStop } from "velt/dev";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 function greet(name: string, times: number): string {
   return `hello ${name} x${times}`;

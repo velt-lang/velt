@@ -29,7 +29,7 @@ a walk over checked code that checks each definition as it enters the set:
   or not code reads it. A dependency package's definitions are live, as std's, once live code
   names them (they are checked whole either way), except the functions C calls (`@export`), which
   lowering builds whatever the program calls: what a package can do and the program never asks
-  of it demands nothing (`http-server`'s TLS server, for options written without `tls`);
+  of it demands nothing (`velt/net/http/server`'s TLS server, for options written without `tls`);
 - what lowering looks up by name ([Roots](#roots));
 - closed over: every definition live code names (a call, a function value, a closure, a constant);
 - the methods lowering builds for each class or struct a live type mentions, with its fields'
