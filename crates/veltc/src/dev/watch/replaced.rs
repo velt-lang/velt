@@ -1,7 +1,7 @@
 //! Watched directories that were replaced by others under their names: moved away with a new copy put
 //! there, or deleted and made again. The system's notifications are of a directory, wherever it is by
 //! then, and nothing reports what is made under its old name, so the names are looked at again every
-//! [`LOOK`].
+//! [`LOOK`], less often where that takes long.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,12 @@ use super::{Notifier, Watcher};
 
 /// How often each watched directory is looked for under its name: one call to the system for each.
 pub(super) const LOOK: Duration = Duration::from_millis(250);
+
+/// How long to wait after a look that took `took`: at most a fiftieth of the time goes to looking, also
+/// where a call takes long (a network, a disk whose files are scanned).
+fn rest_after(took: Duration) -> Duration {
+    LOOK.max(took * 50)
+}
 
 /// Which directory one is, whatever its name. A number is given again once its directory is gone, so
 /// the time it was made counts too, where the file system knows it.
@@ -104,14 +110,17 @@ impl Notifier {
 
     /// The directories whose names lead to others than those watched, looked at every [`LOOK`].
     fn replaced(&mut self) -> Vec<PathBuf> {
-        if self.looked.elapsed() < LOOK {
+        if self.looked.elapsed() < self.rest {
             return vec![];
         }
-        self.looked = Instant::now();
-        (self.watched.iter())
+        let start = Instant::now();
+        let replaced = (self.watched.iter())
             .filter(|(dir, which)| self.lost.contains(*dir) || Which::at(dir) != **which)
             .map(|(dir, _)| dir.clone())
-            .collect()
+            .collect();
+        self.looked = Instant::now();
+        self.rest = rest_after(start.elapsed());
+        replaced
     }
 }
 
@@ -137,5 +146,19 @@ impl Watcher {
         }
         // (What links lead to, and new source files.)
         changed | self.check_all()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_looks_are_far_apart() {
+        assert_eq!(rest_after(Duration::from_micros(300)), LOOK);
+        assert_eq!(
+            rest_after(Duration::from_millis(300)),
+            Duration::from_secs(15)
+        );
     }
 }

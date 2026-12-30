@@ -89,8 +89,9 @@ struct Notifier {
     watched: BTreeMap<PathBuf, Option<replaced::Which>>,
     /// Those of them a notification said were deleted or renamed.
     lost: BTreeSet<PathBuf>,
-    /// When they were last looked for under their names.
+    /// When they were last looked for under their names, and how long to wait before the next look.
     looked: Instant,
+    rest: Duration,
 }
 
 /// What a notification says happened to a path.
@@ -449,6 +450,7 @@ impl Notifier {
             watched: BTreeMap::new(),
             lost: BTreeSet::new(),
             looked: Instant::now(),
+            rest: replaced::LOOK,
         })
     }
 
