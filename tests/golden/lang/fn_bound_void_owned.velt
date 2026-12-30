@@ -11,7 +11,7 @@ const point = () => ({ x: ++n, label: text() });
 const compute = async (): Promise<number> => ++n;
 async function test() {
   const s = take(text);
-  ignore(text);
+  ignore<() => string>(text);
   const object = take(point);
   ignore(point);
   console.log(s, object.x, object.label, n);
