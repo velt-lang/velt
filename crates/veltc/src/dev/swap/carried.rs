@@ -56,6 +56,9 @@ pub struct Carried {
     pub library: Option<driver::HookLibrary>,
     /// Likewise the library of std's lasting modules.
     pub lasting: Option<driver::HookLibrary>,
+    /// `kept` is of a build that had to compile in what this process has in that library
+    /// (`driver::lasting::refused`): a version that goes on from it restarts.
+    pub refused: bool,
     /// What the generators read at the last cold check, whose code a warm version keeps.
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
@@ -115,6 +118,7 @@ impl Carried {
             ahead: Default::default(),
             library: handed.and_then(|h| h.library.clone()),
             lasting: handed.and_then(|h| h.lasting.clone()),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             c_inputs: vec![],
@@ -202,6 +206,7 @@ impl Carried {
         self.c = sess.has_c;
         self.library = driver::library_checked();
         self.lasting = driver::lasting::library();
+        self.refused = driver::lasting::refused();
         self.generators = sess.generator_inputs.clone();
         self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
