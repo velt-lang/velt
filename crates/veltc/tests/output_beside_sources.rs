@@ -52,3 +52,28 @@ fn a_program_built_beside_its_sources_is_built_once() {
     write("two.txt", "");
     assert!(!unchanged(dir, &two));
 }
+
+/// Windows can't replace a program that runs: a link leaves the old one beside the new one until it ended.
+#[test]
+fn a_program_that_still_runs_is_no_change_either() {
+    let tmp = test_dir::TestDir::new();
+    let dir = &tmp.path().join("app");
+    std::fs::create_dir_all(dir).unwrap();
+    let write = |n: usize| {
+        let text = format!("console.log({n});\nsetTimeout(() => {{}}, 60000);\n");
+        std::fs::write(dir.join("long.velt"), text).unwrap();
+    };
+    let long = ["long.velt", "-o", "long"];
+    write(1);
+    assert!(!unchanged(dir, &long));
+    let exe = dir.join(format!("long{}", std::env::consts::EXE_SUFFIX));
+    let mut runs = no_window::command(exe.to_str().unwrap())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    write(2);
+    let built = std::panic::catch_unwind(|| [unchanged(dir, &long), unchanged(dir, &long)]);
+    let _ = runs.kill();
+    let _ = runs.wait();
+    assert_eq!(built.unwrap(), [false, true]);
+}

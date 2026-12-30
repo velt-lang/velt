@@ -791,7 +791,9 @@ fn a_published_package_needs_no_zig() {
     assert!(sources.is_some() || find_file(&home.join("registry"), "tiny.c").is_some());
     let musl = |envs: &[(&str, &str)]| {
         let args = ["build", "--target", "x86_64-unknown-linux-musl"];
-        let o = velt(&user, &home, envs, &args);
+        // The machine's build cache may have the library.
+        let envs = [envs, &[("VELT_BUILD_CACHE", "off")]].concat();
+        let o = velt(&user, &home, &envs, &args);
         assert!(!o.status.success(), "{}", text(&o));
         text(&o)
     };

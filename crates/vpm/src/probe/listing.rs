@@ -62,7 +62,18 @@ impl Output {
             let number = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
             (number && ["o", "obj"].contains(&extension)).then_some(())
         };
-        !self.stem.is_empty() && (OUTPUTS.contains(&rest) || unit().is_some())
+        // While it is linked, and the one before it where that still runs: `<stem>.link-<process>-<n>`,
+        // `<executable>.old-<process>-<n>` (veltc `link.rs`).
+        let linking = || {
+            let numbers = [".link-", ".old-"]
+                .iter()
+                .find_map(|p| rest.strip_prefix(p));
+            let (process, n) = numbers?.split_once('-')?;
+            let number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+            (number(process) && number(n)).then_some(())
+        };
+        let is_own = OUTPUTS.contains(&rest) || unit().is_some() || linking().is_some();
+        !self.stem.is_empty() && is_own
     }
 
     /// `entries`, those of `dir`, but for what the build writes.
@@ -233,6 +244,8 @@ mod tests {
                 "app.o",
                 "app.cgu12.obj",
                 "app.std",
+                "app.link-4711-0",
+                "app.exe.old-4711-12",
                 dll,
             ];
             let made = [&[exe][..], &own].concat();
@@ -247,6 +260,8 @@ mod tests {
                 "app.cgu.o",
                 "application",
                 "app.d.ts",
+                "app.old-1",
+                "app.link-a-1",
                 "b.o",
                 "b.dll",
             ] {
