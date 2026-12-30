@@ -641,6 +641,12 @@ impl<'m> Again<'_, 'm> {
         of.retain(|m| matches!(&self.early.defs[m.0 as usize], Some(Def::Fn(_))));
         // A closure that is no longer made is nobody's.
         for gone in was.iter().filter(|m| !of.contains(m)) {
+            // As many definitions, but its number may be another's now, which nobody would visit.
+            let i = gone.0 as usize;
+            let (now, then) = (&self.early.info[i], &self.kept.after.info[i]);
+            if crate::kept_rules::named(now) != crate::kept_rules::named(then) {
+                return Err("another definition in the place of a closure");
+            }
             cx.kept_fns.parents.remove(gone);
             cx.kept_fns.closure_free.remove(gone);
             cx.kept_fns.forced.retain(|(d, _)| d != gone);
