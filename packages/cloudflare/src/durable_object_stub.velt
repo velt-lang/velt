@@ -4,7 +4,7 @@
 // request that made it).
 
 import { Request, RequestInit, Response } from "velt/net/http";
-import { durableFetch } from "./host";
+import { durableFetch } from "./host_functions";
 import { receivedResponse, requestWire } from "./http";
 import { DurableObjectId } from "./durable_object_id";
 

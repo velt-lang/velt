@@ -163,6 +163,25 @@ impl Ctx<'_> {
         Some(self.subst(base, &args))
     }
 
+    /// A class's fields start with those of its base. The storage of a
+    /// `Map` or `Set` is not an enumerable property of a subclass.
+    pub(crate) fn collection_fields(&self, d: DefId) -> usize {
+        let mut cur = self.adt(d).and_then(|a| a.base);
+        for _ in 0..64 {
+            let Some(TyKind::Adt(base, _)) = cur.map(|b| self.ty.kind(b)) else {
+                break;
+            };
+            let Some(a) = self.adt(*base) else { break };
+            if self.modules[a.module].is_std
+                && [self.prelude_adt("Map"), self.prelude_adt("Set")].contains(&Some(*base))
+            {
+                return a.fields.len();
+            }
+            cur = a.base;
+        }
+        0
+    }
+
     /// Is class `sub` class `sup` or one of its (transitive) subclasses?
     pub fn class_extends(&self, sub: DefId, sup: DefId) -> bool {
         let mut cur = Some(sub);

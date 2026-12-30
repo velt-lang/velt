@@ -1,0 +1,60 @@
+// vpm (internal): the official packages' names before they were import paths. The compiler has the
+// same table (crates/vpm/src/manifest/names.rs).
+
+/** The name now of the official package that was `name`, or null. */
+export function renamedPackage(name: string): string | null {
+  switch (name) {
+    case "cloudflare":
+      return "velt/cloudflare";
+    case "gui":
+      return "velt/gui";
+    case "host-cloudflare":
+      return "velt/cloudflare/host";
+    case "http-server":
+      return "velt/net/http/server";
+    case "postgres":
+      return "velt/db/postgres";
+    case "redis":
+      return "velt/db/redis";
+    case "sqlite":
+      return "velt/db/sqlite";
+    case "web":
+      return "velt/web";
+    default:
+      return null;
+  }
+}
+
+/** The directory in velt's `packages` of the official package `name`: what it was called before. */
+export function directoryOf(name: string): string {
+  switch (name) {
+    case "velt/cloudflare":
+      return "cloudflare";
+    case "velt/cloudflare/host":
+      return "host-cloudflare";
+    case "velt/gui":
+      return "gui";
+    case "velt/net/http/server":
+      return "http-server";
+    case "velt/web":
+      return "web";
+    default:
+      return name;
+  }
+}
+
+/** What an error about a package `name` that isn't in a registry adds: its new name, if it has one. */
+export function renamedNote(name: string): string {
+  const now = renamedPackage(name);
+  return now == null ? "" : `; Velt's package of that name is now \`${now}\``;
+}
+
+/**
+ * What an error about the dependency `key` adds when the package there is `name`: what to do, if
+ * that is its new name.
+ */
+export function renamedKeyNote(key: string, name: string): string {
+  return renamedPackage(key) == name
+    ? `, its name now: write \`${name}\` for \`${key}\` in package.velt and in the imports`
+    : "";
+}
