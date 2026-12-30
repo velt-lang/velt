@@ -71,10 +71,31 @@ fn a_store_std_makes_for_the_compiler_is_no_other_store() {
 
 #[test]
 fn a_generic_literal_can_supply_a_function_field() {
+    generic_literal("");
+}
+
+#[test]
+fn the_same_calls_beside_an_unrelated_function_field() {
+    // When the program already has a function field, the ordinary field
+    // table alone doesn't tell us about the field written as T.
+    generic_literal("const beside: { cb: F } = { cb: () => {} }; beside.cb();");
+}
+
+fn generic_literal(beside: &str) {
     const BOX: &str = "function box<T>(x: T): { v: T } { return { v: x }; }";
     for (name, maker, send) in [
         ("object", BOX, "channel<{v:F}>(1).trySend(box(bump));"),
         ("argument", BOX, "channel<F>(1).trySend(box(bump).v);"),
+        (
+            "binding",
+            BOX,
+            "const f = box(bump).v; channel<F>(1).trySend(f);",
+        ),
+        (
+            "copy by spread",
+            "function box<T>(x: T) { const o = { v: x }; return { ...o, w: 1 }; }",
+            "channel<{v:F;w:number}>(1).trySend(box(bump));",
+        ),
         (
             "nested",
             "function box<T>(x: T) { return { sub: { v: x } }; }",
@@ -115,6 +136,7 @@ async function main() {{
     let n = 0;
     const bump: F = () => {{ n += 1; }};
     bump();
+    {beside}
     {send}
     n += 1;
     console.log(n);
@@ -381,4 +403,128 @@ main();
         "o.f",
         "`n`",
     );
+}
+
+#[test]
+fn a_callback_taken_from_a_getter_or_carried_through_two_calls() {
+    for (boundary, program) in [
+        (
+            "sent on a channel",
+            r#"import { channel } from "velt/sync";
+type F = () => void;
+async function main() {
+    let n = 0;
+    const bump: F = () => { n++; };
+    const { f } = { get f(): F { return bump; } };
+    channel<F>(1).trySend(f);
+    console.log(n);
+}"#,
+        ),
+        (
+            "reaches `spawn`",
+            r#"async function run<T>(item: T): Promise<number> {
+    const box: T[] = [item];
+    const v: any = box[0];
+    return await spawn(async (): Promise<number> => await v.add());
+}
+async function send<U>(f: U): Promise<number> {
+    return await run({ add: f });
+}
+async function main() {
+    let n = 0;
+    const beside: { cb: () => void } = { cb: () => {} };
+    beside.cb();
+    const jobs: (() => Promise<number>)[] = [async () => { n++; return n; }];
+    const task = send(jobs[0]);
+    n += 100;
+    console.log(await task, n);
+}
+await main();"#,
+        ),
+    ] {
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), program).unwrap();
+        let (ok, said) = velt("check", dir.path());
+        assert!(
+            !ok && said.contains(boundary) && said.contains("`n`"),
+            "{boundary}: {said}"
+        );
+        assert_eq!(velt("build", dir.path()), (false, said));
+    }
+}
+
+/// The maker's result matters only on a path that sends it and then
+/// uses the same captured variable. A read in the other arm is separate.
+#[test]
+fn sending_the_result_of_a_generic_call_on_one_path() {
+    const CASES: &[(&str, bool)] = &[
+        ("if (n > 0) { c.trySend(box(bump)); }", true),
+        (
+            "for (let i = 0; i < 2; i++) { c.trySend(box(bump)); }",
+            true,
+        ),
+        (
+            "try { c.trySend(box(bump)); } catch (e) { console.log(1); }",
+            true,
+        ),
+        (
+            "const ok = n > 0 ? c.trySend(box(bump)) : false; console.log(ok);",
+            true,
+        ),
+        ("let o = box(bump); c.trySend(o);", true),
+        ("let o = box(bump); c.trySend(o); o = box(calm);", true),
+        (
+            "let o = box(bump); (o = box(calm), c).trySend(o); o = box(calm);",
+            false,
+        ),
+        (
+            "let other = box(bump); c.trySend(box(bump)); other = box(calm); other.v();",
+            true,
+        ),
+        ("const o = box(bump); c.trySend(o); c.trySend(o);", true),
+        ("c.trySend(either(bump, true));", true),
+        ("channel<{ v: F | null }>(1).trySend(maybe<F>(bump));", true),
+        ("if (n > 0) { c.trySend(box(bump)); return; }", false),
+        ("if (n > 0) { c.trySend(box(calm)); }", false),
+        ("let o = box(bump); o = box(calm); c.trySend(o);", false),
+        (
+            "let o = box(bump); o.v = calm; c.trySend(o); c.trySend(o);",
+            false,
+        ),
+        ("c.trySend(choose(bump, calm, false));", false),
+    ];
+    for &(body, refused) in CASES {
+        let program = format!(
+            r#"import {{ channel }} from "velt/sync";
+type F = () => void;
+function box<T>(x: T): {{ v: T }} {{ return {{ v: x }}; }}
+function either<T>(x: T, k: boolean) {{ if (k) return {{ v: x }}; return {{ v: x }}; }}
+function choose<T>(x: T, y: T, k: boolean) {{ if (k) return {{ v: x }}; return {{ v: y }}; }}
+function maybe<T>(x?: T): {{ v: T | null }} {{ return {{ v: x ?? null }}; }}
+async function main() {{
+    let n = 0;
+    const bump: F = () => {{ n += 1; }};
+    const calm: F = () => {{}};
+    bump();
+    const beside: {{ cb: F }} = {{ cb: calm }};
+    beside.cb();
+    const c = channel<{{ v: F }}>(2);
+    {body}
+    n += 1;
+    console.log(n);
+}}"#
+        );
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), &program).unwrap();
+        let checked = velt("check", dir.path());
+        assert_eq!(checked, velt("build", dir.path()), "{program}");
+        let (ok, said) = checked;
+        assert_eq!(ok, !refused, "{program}\n{said}");
+        if refused {
+            assert!(
+                said.contains("`n`") && said.contains("sent on a channel"),
+                "{program}\n{said}"
+            );
+        }
+    }
 }
