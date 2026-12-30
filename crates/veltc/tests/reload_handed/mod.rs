@@ -147,6 +147,33 @@ fn edits_are_handed_over(case: &Case) {
     case.was_right();
 }
 
+/// Closures the cycle collector looks into are in its list of types in the same order, whether the version was
+/// made from the one before or anew: one that comes between others, goes and comes again.
+#[test]
+fn a_closure_that_comes_and_goes_is_no_other_program() {
+    const NODE: &str =
+        "class Node { next: Node | null = null; run: (() => void) | null = null; }\n";
+    let rows = |more: &str| {
+        let row = |name: &str| {
+            format!("  const {name} = new Node();\n  {name}.run = () => {{ {name}.next = {name}; }};\n  {name}.run?.();\n")
+        };
+        let more = if more.is_empty() {
+            String::new()
+        } else {
+            row(more)
+        };
+        format!("{}{more}{}", row("a"), row("c"))
+    };
+    let case = Case::start(&program(NODE, "one", &rows("")), &[]);
+    for (text, more) in [("two", "b"), ("three", ""), ("four", "b")] {
+        let mark = case.save("main.velt", &program(NODE, text, &rows(more)));
+        case.says(mark, RESTARTED);
+        case.prints(mark, text);
+        case.says(mark, CHECKED);
+    }
+    case.was_right();
+}
+
 /// Saves while the check behind the program is not done: one of a body waits for it, and is swapped in
 /// from what it leaves; one of a class stops it and is built at once.
 #[test]
