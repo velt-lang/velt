@@ -309,6 +309,25 @@ fn restarts_say_why() {
     }
 }
 
+/// A version that is no edit, but what the running one's sources give: `main` stays as it runs, all else is
+/// swapped in. The next one is an edit again.
+#[test]
+fn the_same_sources_leave_main_as_it_runs() {
+    let mut session = DevSession::new(&stub_symbols());
+    let loaded = session.load(&program(&V1)).expect("load v1");
+    let other = Edit {
+        value: 2,
+        main_extra: true,
+        ..V1
+    };
+    session.same_sources();
+    assert_eq!(session.reload(&program(&other)), Ok(swapped(1)));
+    assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".into()));
+    let out = session.reload(&program(&Edit { value: 3, ..V1 }));
+    let ran = Reload::Restart("main changed (it already ran)".into());
+    assert_eq!(out, Ok(ran));
+}
+
 #[test]
 fn repeated_swaps_keep_redirecting_old_code() {
     let mut session = DevSession::new(&stub_symbols());

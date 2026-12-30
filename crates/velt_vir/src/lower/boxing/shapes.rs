@@ -17,7 +17,7 @@ use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};
 use crate::lower::Cx;
 
 /// A definition's parts in order: a name and what is said of it.
-pub(super) type Shape = Vec<(String, String)>;
+type Shape = Vec<(String, String)>;
 
 /// A pointer looks the same whether the caller or the callee keeps the argument.
 /// Record the final modes used by call.rs and abi.rs, including the receiver. A
@@ -110,7 +110,7 @@ impl Cx<'_> {
         let mut out: FxHashMap<String, Vec<Shape>> = FxHashMap::default();
         for i in 0..self.hir.all_defs(crate::lower::record::between()).len() {
             let d = DefId(i as u32);
-            if self.is_left_over(d) {
+            if self.is_left_over(d) || !self.is_used(d) {
                 continue;
             }
             for (name, shape) in self.shapes_of(self.hir.def(d)) {

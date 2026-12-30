@@ -135,8 +135,12 @@ pub(super) enum Ended {
     Elsewhere,
     /// The sources are those of the program that runs, and give another: a fault of the compiler's.
     Another(String),
-    /// Likewise, but the program that runs has only more than they give: it counts more types, or has cases for
-    /// classes they don't use. Its values and its code agree, so it runs on. The next save is built from nothing.
+    /// Likewise, and the program they give was taken in by the swap of any version that was built from nothing:
+    /// in how many functions, what differed, and whether a function of the program's own did.
+    Brought(usize, String, bool),
+    /// It couldn't be, but no function of the program's own differs (one that is left as it runs, `main`, apart),
+    /// and the program that runs counts all the types they count, and lays out and calls what both have the same
+    /// way: its values and its code agree, so it runs on. The next save is built from nothing.
     More(String),
 }
 
@@ -220,39 +224,75 @@ pub(super) fn check(
     {
         return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
     }
-    match same(session, opts, carried, behind, (&mut sess, built.ok())) {
-        Ok(()) => Ended::Same,
-        Err((why, more)) => match behind.unsure(&sess) {
-            Some(changed) => Ended::Superseded(changed),
-            None if more && !super::compare::verify_enabled() => Ended::More(why),
-            None => Ended::Another(why),
-        },
+    let mut unlike = match compared(session, carried, behind, (&mut sess, built.ok())) {
+        Ok(built) => {
+            takes(opts, carried, &mut sess, built);
+            return Ended::Same;
+        }
+        Err(unlike) => unlike,
+    };
+    if let Some(changed) = behind.unsure(&sess) {
+        return Ended::Superseded(changed);
+    }
+    if super::compare::verify_enabled() {
+        return Ended::Another(unlike.why);
+    }
+    // A save goes first, and is built from nothing.
+    if waiting.load(Ordering::Relaxed) {
+        return Ended::Stopped;
+    }
+    if let Some(built) = unlike.built.take() {
+        match brought(session, carried, &mut sess, &built) {
+            Ok(functions) => {
+                takes(opts, carried, &mut sess, *built);
+                return Ended::Brought(functions, unlike.why, unlike.own);
+            }
+            Err(why) => unlike.why = format!("{}; no swap: {why}", unlike.why),
+        }
+    }
+    match unlike.more {
+        true => Ended::More(unlike.why),
+        false => Ended::Another(unlike.why),
     }
 }
 
-/// Is `program`, what `sess` built of the sources of the version `behind` tells of, that version? Then the next
-/// save goes on from it. `Err`: in what it is another, and whether that program has only more
-/// ([`Ended::More`]).
-fn same(
+/// What the check built of the sources.
+struct Built {
+    program: Program,
+    seed: velt_vir::CountedSeed,
+    closures: Arc<velt_sema::ClosureNames>,
+}
+
+/// In what the program the sources give isn't the one that runs.
+struct Unlike {
+    why: String,
+    /// The one that runs may go on ([`Ended::More`]).
+    more: bool,
+    /// A function of the program's own differs, `main` apart: nothing that is left over of std.
+    own: bool,
+    /// Where the two can stand in one process.
+    built: Option<Box<Built>>,
+}
+
+/// Is `program`, what `sess` built of the sources of the version `behind` tells of, that version?
+fn compared(
     session: &mut DevSession,
-    opts: &BuildOptions,
-    carried: &mut Carried,
+    carried: &Carried,
     behind: &mut Behind,
     (sess, program): (&mut Session, Option<Program>),
-) -> Result<(), (String, bool)> {
-    let otherwise = |why: &str| (why.to_string(), false);
+) -> Result<Built, Unlike> {
+    let otherwise = |why: &str| Unlike {
+        why: why.to_string(),
+        more: false,
+        own: false,
+        built: None,
+    };
     let program = program.ok_or_else(|| otherwise("its sources don't build"))?;
     let running = (behind.running.take()).ok_or_else(|| otherwise("it was checked before"))?;
-    let counted = carried.seed.clone().unwrap_or_default();
-    let next = (sess.counted_seed.take()).ok_or_else(|| otherwise("its types were not counted"))?;
-    let closures = sess.closures.take();
-    // One that counts more types and has the same code is the same: none of its code has a value of them.
-    let more = counted.beyond(&next).map_err(|what| {
-        let why = format!("other types are counted: {what}");
-        (why, false)
-    })?;
+    let seed = (sess.counted_seed.take()).ok_or_else(|| otherwise("its types were not counted"))?;
     // By number: how many each function has had before matters to the closures of a process, which this one
     // started without.
+    let closures = sess.closures.take();
     let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
         return Err(otherwise("its closures have other numbers"));
     };
@@ -262,26 +302,97 @@ fn same(
     if sess.c_libs != behind.c_libs {
         return Err(otherwise("it names other C libraries"));
     }
-    if let Err(unlike) = session.is_running(&program, &running) {
-        let some = unlike[..unlike.len().min(5)].join(", ");
-        let others = match unlike.len() {
-            0..=5 => String::new(),
-            n => format!(" and {} more", n - 5),
-        };
-        let counts = more.map_or(String::new(), |what| format!("; {what}"));
-        let only_more = running.has_only_more_than(&Whole::of(&program));
-        return Err((format!("other code in {some}{others}{counts}"), only_more));
+    // One that counts more types and has the same code is the same. It is the first version this process runs, so
+    // what lives in it was made by that code, and none of it makes a value of those types.
+    let counted = carried.seed.clone().unwrap_or_default().beyond(&seed);
+    let unlike = session.is_running(&program, &running).err();
+    if unlike.is_none() && counted.is_ok() {
+        return Ok(Built {
+            program,
+            seed,
+            closures,
+        });
     }
+    let unlike = unlike.unwrap_or_default();
+    // `main` stays whatever becomes of the rest, as it already ran.
+    let left_over = |symbol: &String| {
+        symbol.starts_with("_V3std") || symbol.starts_with("_G") || session.already_ran(symbol)
+    };
+    let own = !unlike.iter().all(left_over);
+    let mut why = match unlike.len() {
+        0 => "the same code".to_string(),
+        1..=5 => format!("other code in {}", unlike.join(", ")),
+        n => format!(
+            "other code in {} and {} more",
+            unlike[..5].join(", "),
+            n - 5
+        ),
+    };
+    let more = !own && counted.is_ok() && running.is_called_as(&Whole::of(&program));
+    match counted {
+        Ok(None) => {}
+        Ok(Some(what)) => why = format!("{why}; {what}"),
+        Err(what) => why = format!("other types are counted: {what}; {why}"),
+    }
+    Err(Unlike {
+        why,
+        more,
+        own,
+        built: Some(Box::new(Built {
+            program,
+            seed,
+            closures,
+        })),
+    })
+}
+
+/// The next save goes on from what the check built, which is what runs.
+fn takes(opts: &BuildOptions, carried: &mut Carried, sess: &mut Session, built: Built) {
     let own = Snapshot::of_build(sess, &opts.input);
     carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
-    carried.seed = Some(next);
-    carried.closures = closures;
+    carried.seed = Some(built.seed);
+    carried.params = sess.dev_params.clone();
+    carried.closures = built.closures;
     if carried.kept_lowering.is_some() {
-        carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
+        carried.dev_program = sess.debug_kept.take().map(|kept| (built.program, kept));
     }
-    Ok(())
+}
+
+/// Takes the program the sources give in where another runs, as a save that was built from nothing is
+/// (`super::attempt`): what a kept check still has of uses that were taken out goes, and nobody's values with
+/// it. In how many functions; `Err`, and nothing touched, why only a restart could.
+fn brought(
+    session: &mut DevSession,
+    carried: &mut Carried,
+    sess: &mut Session,
+    built: &Built,
+) -> Result<usize, String> {
+    let running = carried.seed.clone().unwrap_or_default();
+    let changed = running
+        .representation_change(&built.seed)
+        .or_else(|| running.retired_change(&built.seed, &mut carried.retired));
+    if let Some(why) = changed {
+        return Err(why);
+    }
+    #[cfg(test)]
+    if tests::NO_SWAP.take() {
+        return Err("refused by a test".into());
+    }
+    super::step(super::Step::Swapping);
+    session.retired_bytes_are(carried.retired.retired_bytes());
+    session.edited_are(vec![]);
+    session.same_sources();
+    session.widening(carried.params.widened(&sess.dev_params));
+    session.knows(std::mem::take(&mut sess.dev_read));
+    let outcome = session.reload_timed(&built.program, &mut vec![]);
+    crate::dev::calls_out::reloaded(session, &outcome);
+    super::step(super::Step::Done);
+    match outcome? {
+        velt_codegen_cl::Reload::Swapped { functions } => Ok(functions),
+        velt_codegen_cl::Reload::Restart(why) => Err(why),
+    }
 }
 
 /// For tests: the check of a version that was handed over is done once the file this names is there; where

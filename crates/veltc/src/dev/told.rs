@@ -56,6 +56,11 @@ pub(super) fn unlike(why: &str) -> String {
     )
 }
 
+/// Likewise of one in whose place the program its sources give was taken in.
+pub(super) fn mended(why: &str) -> String {
+    format!("{}; it is what they give now", unlike(why))
+}
+
 /// Likewise of one that has only more than its sources give, which goes on.
 pub(super) fn goes_on(why: &str) -> String {
     format!(

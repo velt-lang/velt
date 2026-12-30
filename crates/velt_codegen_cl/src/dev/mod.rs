@@ -119,6 +119,8 @@ pub struct DevSession {
     memory: Option<usize>,
     /// The functions whose own text the next version changes ([`Self::edited_are`]).
     edited: Vec<String>,
+    /// The next reload is no edit ([`Self::same_sources`]).
+    same_sources: bool,
     /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
     pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
@@ -217,6 +219,7 @@ impl DevSession {
             replaced_from: None,
             memory: None,
             edited: vec![],
+            same_sources: false,
             pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
@@ -456,7 +459,13 @@ impl DevSession {
         timings.push(("facts", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
-        match classify::classify(running, facts) {
+        let same_sources = std::mem::take(&mut self.same_sources)
+            && (share || !classify::main_has_state(running, facts));
+        let decision = match same_sources {
+            true => classify::classify_same_sources(running, facts),
+            false => classify::classify(running, facts),
+        };
+        match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
                 let users = (facts.module_state.as_ref()).map_or(vec![], |m| m.users.clone());
@@ -467,6 +476,7 @@ impl DevSession {
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },
                 };
+                keys.retain(|k| !(same_sources && facts.main.contains(k)));
                 // State::New also covers programs without any module state.
                 let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
                 // Nothing compiled (e.g. only comments changed): no new module either.

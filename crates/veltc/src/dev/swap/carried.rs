@@ -175,6 +175,15 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
+            Ended::Brought(functions, why, own) => {
+                say(format_args!(
+                    "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
+                ));
+                if own {
+                    crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
+                    crate::style::flush();
+                }
+            }
             Ended::More(why) => {
                 // Nothing is known of it but its code, as before the check: the next save is built cold, and
                 // compared with what runs by the types that counts.
