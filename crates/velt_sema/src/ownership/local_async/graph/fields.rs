@@ -7,6 +7,7 @@
 //! ([`untraced_field`]). One that copies a field (`m.data = this.data`, `m.data ??= 1`, a spread)
 //! is traced: the value comes from that field's node ([`Walk::trace`]).
 
+use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use velt_common::Span;
 
@@ -474,7 +475,11 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
-        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x) {
+        // Not the object lowering makes of a list of the fields of one of the same type, for a spread of
+        // it (`crate::spread_sources`): it holds what is stored in those.
+        let copied = lists_fields(self.cx, x);
+        let holds_fn = !copied && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x);
+        if !dynamic(e.ty) && holds_fn {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
         let mut fields = vec![];
@@ -589,6 +594,23 @@ impl Graph {
             .filter(move |(k, _)| matches!(k, FieldKey::Class(_, n) if n == name))
             .map(|(_, &n)| n)
     }
+}
+
+/// Is `x` the list of an object's fields a spread of a typed proxy reads: a call of std's
+/// `proxySpreadFields` or `proxySpreadFieldsUncaught` (`body/expr/spread_proxy.rs`)?
+fn lists_fields(cx: &Ctx, x: &Expr) -> bool {
+    let E::Call {
+        callee: Callee::Def(d, _),
+        ..
+    } = &x.kind
+    else {
+        return false;
+    };
+    (cx.try_fn(*d)).is_some_and(|f| {
+        let name = f.name.rsplit("::").next().unwrap_or_default();
+        matches!(name, "proxySpreadFields" | "proxySpreadFieldsUncaught")
+            && cx.scopes[f.module].is_std
+    })
 }
 
 /// What is stored in a member of an `any` may be stored in each field of that name, and what is
