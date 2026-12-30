@@ -113,6 +113,8 @@ pub(super) type Site = Option<(Span, Home)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    /// A growing recursive instantiation made the check fall back to the generic type.
+    pub recursive_limit: std::cell::Cell<Option<DefId>>,
     /// The program's named functions used as values in its function bodies, each with
     /// where it goes ([`super::module_installs`]).
     pub named: Vec<(DefId, To)>,

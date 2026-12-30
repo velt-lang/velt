@@ -476,3 +476,36 @@ fn a_value_that_holds_no_function_takes_nothing_across() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn guarded_growth_names_the_function_when_the_check_stops_expanding_it() {
+    // The branch can only run once at run time, but the crossing check sees both paths.
+    let errors = err_src(
+        r#"
+        type Primitive = string | number | boolean | symbol | bigint | null | undefined;
+        function isPrimitive(x: unknown): x is Primitive {
+            return x === null || (typeof x !== "object" && typeof x !== "function");
+        }
+        function send<T>(x: T): void {
+            const box: T[] = [x];
+            const v = box[0];
+            spawn(async () => { const kind = typeof v; });
+        }
+        function relay<T>(x: T): void {
+            send(x);
+            if (isPrimitive(x)) relay({ value: x });
+        }
+        async function main() {
+            let n = 0;
+            const jobs: (() => Promise<void>)[] = [async (): Promise<void> => { n++; }];
+            relay(2);
+            await jobs[0]();
+            console.log(n);
+        }
+    "#,
+    );
+    assert!(
+        errors.contains("growing recursive instantiations of `relay`"),
+        "{errors}"
+    );
+}

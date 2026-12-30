@@ -189,6 +189,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
+    let before = cx.diags.len();
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
@@ -408,6 +409,14 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
+    if let Some(f) = g.recursive_limit.get() {
+        let name = &cx.fn_info(f).name;
+        let limit = instances::RECURSIVE_LIMIT;
+        let note = format!("reached the limit of {limit} growing recursive instantiations of `{name}` when checking what crosses between tasks; its type parameters may carry any closure");
+        for d in &mut cx.diags[before..] {
+            d.notes.push(note.clone());
+        }
+    }
 }
 
 /// A sync closure handed to a standard-library function that runs it on other threads (a
