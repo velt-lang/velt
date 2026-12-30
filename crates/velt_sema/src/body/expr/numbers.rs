@@ -168,6 +168,7 @@ impl FnCx<'_, '_> {
         let read = self.mk(H::Local(l, UseMode::Copy), ty, span);
         let init = self.mk(H::Cast(Box::new(read)), f64_, span);
         let shadow = self.new_local(&name, f64_, mutable, span, kind);
+        self.rec_shadow(l, shadow);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(name, shadow);
         hir::Stmt {

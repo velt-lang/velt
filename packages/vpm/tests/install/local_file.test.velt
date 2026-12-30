@@ -216,16 +216,19 @@ describe("a package.local.velt in a folder above", () => {
     expect(installed.localLine ?? "").toContain(
       `${at} is not used: ${open} is a folder that other users of this machine may write to`,
     );
-    // One that belongs to somebody else is as open; only an administrator can make it so here.
+    // One that belongs to somebody else is no reason: who has it may replace the package too. A file of one
+    // who has none of the folders is; only an administrator can make it so here.
     execSync("chmod", ["755", open]);
     expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
     if (execSync("chown", ["12345", open]).ok) {
-      expect((await install(app, d.loc, PLAIN)).localLine ?? "").toContain(
-        `${at} is not used: ${open} is`,
-      );
-      // Unless it is the owner of the package too, as in a container that works on a mounted folder.
-      execSync("chown", ["12345", app]);
       expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+      execSync("chown", ["12345", at]);
+      expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+      execSync("chown", ["0", open]);
+      expect((await install(app, d.loc, PLAIN)).localLine ?? "").toContain(
+        `${at} is not used: it is a file of another user`,
+      );
+      execSync("chown", ["0", at]);
     }
     // The package's own folder counts whatever its rights are.
     execSync("chown", ["-R", "0", open]);

@@ -669,6 +669,83 @@ fn the_default_of_a_type_parameter_is_not_captured() {
     );
 }
 
+/// The key's name of an index signature says what the key is, and nothing can use it.
+#[test]
+fn the_key_of_an_index_signature_is_renamed_alone() {
+    let src = "interface Counts { [text: string]: number }
+type Lists = { readonly [text: string]: { [at: string]: string }; };
+function main() {
+  const text: Counts = { a: 1 };
+  const lists: Lists = { b: { c: \"d\" } };
+  console.log(text.a, lists.b.c);
+}
+";
+    let once = |from: &str, to: &str| src.replacen(from, to, 1);
+    gives(
+        src,
+        &["text: string]: number"],
+        "word",
+        &once("text: string]: number", "word: string]: number"),
+    );
+    gives(
+        src,
+        &["text: string]: {"],
+        "word",
+        &once("text: string]: {", "word: string]: {"),
+    );
+    gives(src, &["at: string"], "text", &once("[at", "[text"));
+    refused(
+        &[("renames_one.velt", src)],
+        "at: string",
+        "a b",
+        "cannot be a name",
+    );
+}
+
+/// A type named in the signatures of an overloaded function and of a method.
+#[test]
+fn a_type_in_overloads_is_renamed() {
+    let src = "interface Given { s: number }
+function make(o: Given): number;
+function make(o: string): string;
+function make(o: Given | string): number | string { return typeof o === \"string\" ? o : o.s; }
+class Maker {
+  get(o: Given): number;
+  get(o: string): string;
+  get(o: Given | string): number | string { return typeof o === \"string\" ? o : o.s; }
+}
+function main() { console.log(make({ s: 1 }), new Maker().get({ s: 2 })); }
+";
+    gives(
+        src,
+        &["Given { s", "Given): number;", "Given | string"],
+        "Taken",
+        &src.replace("Given", "Taken"),
+    );
+}
+
+/// `x` of `x is T` is the parameter.
+#[test]
+fn the_parameter_of_a_predicate_is_renamed() {
+    let src = "class Base { a = 1; }
+class Sub extends Base { b = 2; }
+function isSub(x: Base): x is Sub { return x instanceof Sub; }
+function main() {
+  const small = (n: Base): n is Sub => n instanceof Sub;
+  console.log(isSub(new Sub()), small(new Base()));
+}
+";
+    let after = src.replace("(x:", "(value:").replace(" x i", " value i");
+    gives(src, &["x: Base", "x is", "x instanceof"], "value", &after);
+    let after = src.replace("(n:", "(value:").replace(" n i", " value i");
+    gives(
+        src,
+        &["n: Base", "n is Sub =>", "n instanceof"],
+        "value",
+        &after,
+    );
+}
+
 /// Edits that are wrong, given to the check of the edited program by itself: one place left out, and two
 /// names of one type that trade places, which no diagnostic tells of.
 #[test]
