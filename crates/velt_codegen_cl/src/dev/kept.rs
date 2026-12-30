@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
 use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId};
+use velt_vir::Changed;
 
 use super::classify::{self, Decision};
 use super::facts::{self, Facts, FunctionFacts};
@@ -98,25 +99,30 @@ impl Kept {
         self.names.static_fingerprint(StaticId(i as u32))
     }
 
-    /// Compare `program`, whose functions other than `changed` are the running version's, with
+    /// Compare `program`, of which what isn't `changed` is as in the running version, with
     /// that version, whose facts are `facts`. `None`: something this doesn't follow changed, and
     /// this is of no more use.
     pub fn change(
         &mut self,
         facts: &Facts,
         program: &Program,
-        changed: &[usize],
+        changed: &Changed,
     ) -> Option<Change> {
         let known = self.keys.len();
-        if program.funcs.len() < known || !self.same_tables(program) {
+        if program.funcs.len() < known || !self.same_tables(program, changed) {
             return None;
         }
-        let mut at: Vec<usize> = changed.to_vec();
+        let mut at: Vec<usize> = changed.functions.clone();
         at.extend(known..program.funcs.len());
         at.sort_unstable();
         at.dedup();
         // An index is one function's for good; its key could still get a repeated symbol's suffix.
-        if (self.keys.iter().zip(&program.funcs)).any(|(key, f)| f.symbol != *key) {
+        let others = || (self.keys.iter().zip(&program.funcs)).any(|(key, f)| f.symbol != *key);
+        debug_assert!(
+            changed.symbols || !others(),
+            "ICE: another symbol nobody told"
+        );
+        if changed.symbols && others() {
             return None;
         }
         let desc = facts.module_state.as_ref().map(|m| m.desc);
@@ -171,11 +177,25 @@ impl Kept {
     }
 
     /// Are the running version's aggregates and statics the first ones of `program`?
-    fn same_tables(&self, program: &Program) -> bool {
-        program.aggs.len() >= self.aggs.len()
+    fn same_tables(&self, program: &Program, changed: &Changed) -> bool {
+        let agg = |i: usize| {
+            self.aggs
+                .get(i)
+                .is_none_or(|h| *h == agg_hash(&program.aggs[i]))
+        };
+        let data = |i: usize| {
+            let had = self.statics.get(i);
+            had.is_none_or(|h| *h == static_hash(&program.statics[i]))
+        };
+        let same = program.aggs.len() >= self.aggs.len()
             && program.statics.len() >= self.statics.len()
-            && (self.aggs.iter().zip(&program.aggs)).all(|(h, a)| *h == agg_hash(a))
-            && (self.statics.iter().zip(&program.statics)).all(|(h, s)| *h == static_hash(s))
+            && changed.aggs.iter().all(|&i| agg(i))
+            && changed.statics.iter().all(|&i| data(i));
+        debug_assert!(
+            !same || (0..self.aggs.len()).all(agg) && (0..self.statics.len()).all(data),
+            "ICE: another table nobody told"
+        );
+        same
     }
 
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
@@ -426,7 +446,8 @@ mod tests {
                 changed.push(i);
             }
             let now = program(&refs);
-            let change = (kept.change(&facts, &now, &changed)).expect("only functions changed");
+            let change = (kept.change(&facts, &now, &Changed::functions_of(&now, changed.clone())))
+                .expect("only functions changed");
             let whole = facts::unused(&now);
             let told = change.unused.as_ref().unwrap_or(&facts.unused);
             assert_eq!(*told, whole, "{refs:?}");

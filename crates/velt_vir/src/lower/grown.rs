@@ -66,14 +66,18 @@ impl<T: Clone> Grown<T> {
     }
 }
 
-impl<T> New<T> {
+impl<T: PartialEq> New<T> {
     /// Puts it into `table`, which is as it was handed over the last time, but for entries of others after it:
-    /// the numbers of what is new.
+    /// the numbers of what is new. (One written to may hold what it held.)
     pub(in crate::lower) fn put(self, table: &mut Vec<T>) -> Vec<usize> {
         table.truncate(self.from);
-        let mut new: Vec<usize> = self.changed.iter().map(|(i, _)| *i as usize).collect();
+        let mut new = vec![];
         for (i, entry) in self.changed {
-            table[i as usize] = entry;
+            let i = i as usize;
+            if table[i] != entry {
+                table[i] = entry;
+                new.push(i);
+            }
         }
         table.extend(self.added);
         new.extend(self.from..table.len());
@@ -132,7 +136,8 @@ mod tests {
         let new = t.take_new();
         assert!(new.changed.is_empty() && new.added.is_empty());
         t[5] = 51;
-        t.take_new().put(&mut given);
+        t[2] = 2;
+        assert_eq!(t.take_new().put(&mut given), [5]);
         assert_eq!(given, t.into_all());
     }
 }

@@ -246,7 +246,7 @@ pub struct Session {
     pub dev_params: velt_opt::DevParams,
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
-    pub dev_changed: Option<Vec<usize>>,
+    pub dev_changed: Option<velt_vir::Changed>,
     /// The program being compiled goes to an object function by function (`one_go`), whose code is
     /// then here.
     one_go: bool,
@@ -606,7 +606,7 @@ fn lower_checked(
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
             velt_opt::debug_delta_heap_calls(&mut program, &changed.functions);
-            sess.dev_changed = Some(changed.functions);
+            sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
         None if sess.dev_start != DevStart::Not && dest == VirFor::Jit => {

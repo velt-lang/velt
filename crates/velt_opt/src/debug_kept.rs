@@ -4,7 +4,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use velt_vir::vir;
+use velt_vir::{vir, Changed};
 
 use crate::PassTimings;
 use crate::{debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg};
@@ -19,39 +19,25 @@ pub struct DebugKept {
     helper_bodies: rustc_hash::FxHashMap<usize, vir::Function>,
     /// Each function's part of the parameter facts, after inlining (`numrep::params`).
     calls: Vec<numrep::params::Calls>,
-    /// The parameter facts the run used (`numrep::params::merge_rounded`).
-    params: Arc<numrep::params::ParamFacts>,
+    /// The parameter facts the run used (`numrep::params::merge_rounded`), in what the passes read.
+    env: numrep::Env<'static>,
     /// What else those are made of.
     rest: FactsRest,
 }
 
 /// What the parameter facts are made of besides the calls (`numrep::params::merge`).
-#[derive(PartialEq)]
 struct FactsRest {
     /// Of each function: a hash of its symbol, linkage and parameters.
     heads: Vec<u64>,
     /// Of each function: do the statics hold its address?
     held: Vec<bool>,
+    /// How many statics there were.
+    statics: usize,
 }
 
 impl FactsRest {
-    /// Of `program`, where the functions `changed` alone are others than `was` has.
-    fn of(program: &vir::Program, was: Option<(&FactsRest, &[usize])>) -> FactsRest {
-        let head = |f: &vir::Function| {
-            let mut h = rustc_hash::FxHasher::default();
-            (&f.symbol, &f.params).hash(&mut h);
-            matches!(f.linkage, vir::Linkage::Internal).hash(&mut h);
-            h.finish()
-        };
-        let heads = match was {
-            None => program.funcs.iter().map(head).collect(),
-            Some((was, changed)) => {
-                let mut heads = was.heads.clone();
-                heads.extend(program.funcs.iter().skip(heads.len()).map(head));
-                (changed.iter()).for_each(|&i| heads[i] = head(&program.funcs[i]));
-                heads
-            }
-        };
+    fn of(program: &vir::Program) -> FactsRest {
+        let heads = program.funcs.iter().map(head).collect();
         let mut held = vec![false; program.funcs.len()];
         for (_, c) in program.statics.iter().flat_map(|s| &s.relocs) {
             if let vir::Const::Func(f) = c {
@@ -60,8 +46,41 @@ impl FactsRest {
                     .for_each(|h| *h = true);
             }
         }
-        FactsRest { heads, held }
+        let statics = program.statics.len();
+        FactsRest {
+            heads,
+            held,
+            statics,
+        }
     }
+
+    fn is(&self, other: &FactsRest) -> bool {
+        self.heads == other.heads && self.held == other.held
+    }
+
+    /// Is it the same for `program`, where only what is `changed` is new since? `false` where that isn't known.
+    fn stays(&self, program: &vir::Program, changed: &Changed) -> bool {
+        let heads = |&i: &usize| self.heads.get(i) == Some(&head(&program.funcs[i]));
+        // (Another table where one was: it may hold an address no more.)
+        let held = |&i: &usize| {
+            i >= self.statics
+                && (program.statics[i].relocs.iter()).all(|(_, c)| match c {
+                    vir::Const::Func(f) => self.held.get(f.0 as usize) == Some(&true),
+                    _ => true,
+                })
+        };
+        self.heads.len() == program.funcs.len()
+            && changed.functions.iter().all(heads)
+            && changed.statics.iter().all(held)
+    }
+}
+
+/// Of a function what the parameter facts are made of.
+fn head(f: &vir::Function) -> u64 {
+    let mut h = rustc_hash::FxHasher::default();
+    (&f.symbol, &f.params).hash(&mut h);
+    matches!(f.linkage, vir::Linkage::Internal).hash(&mut h);
+    h.finish()
 }
 
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
@@ -86,36 +105,37 @@ pub fn optimize_debug_kept(
         &program.statics,
         &calls,
     ));
-    debug_passes(
-        program,
+    let params = Arc::new(params);
+    let env = numrep::Env::with_params(
+        &program.externs,
+        &program.funcs,
+        &program.aggs,
         params.clone(),
-        (0..program.funcs.len()).collect(),
-        t,
     );
+    let env = env.owned();
+    let all: Vec<usize> = (0..program.funcs.len()).collect();
+    debug_passes(program, &env, &all, t);
     // The allocator calls become std's hooks, as in the whole debug pipeline (`velt dev`'s
     // programs allocate through them).
     t.time("heap_calls", || heap_calls::run(program, false));
-    let rest = FactsRest::of(program, None);
-    let params = Arc::new(params);
+    let rest = FactsRest::of(program);
     *running = crate::DevParams::used(params.clone());
     DebugKept {
         helpers,
         helper_bodies,
         calls,
-        params,
+        env,
         rest,
     }
 }
 
-/// The debug pipeline's per-function passes over the functions `which`, with the parameter
-/// facts `params`.
+/// The debug pipeline's per-function passes over the functions `which`.
 fn debug_passes(
     program: &mut vir::Program,
-    params: numrep::params::ParamFacts,
-    which: Vec<usize>,
+    env: &numrep::Env<'_>,
+    which: &[usize],
     t: &mut PassTimings,
 ) {
-    let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
     let mut wanted = vec![false; program.funcs.len()];
     which.iter().for_each(|&i| wanted[i] = true);
     // Each function on its own, on every core: the passes read only `env` and the aggregates.
@@ -128,7 +148,7 @@ fn debug_passes(
     let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
         let narrow = |func: &mut &mut vir::Function| {
             t.time("simplify_cfg", || simplify_cfg::run(func));
-            if t.time("numrep", || numrep::run(&env, func)) {
+            if t.time("numrep", || numrep::run(env, func)) {
                 numrep_cleanup(aggs, func, t);
             }
         };
@@ -144,11 +164,12 @@ fn debug_passes(
 pub fn optimize_debug_delta(
     program: &mut vir::Program,
     kept: &mut DebugKept,
-    changed: &[usize],
+    new: &Changed,
     t: &mut PassTimings,
     running: &mut crate::DevParams,
 ) -> Result<(), String> {
     let n = program.funcs.len();
+    let changed = &new.functions[..];
     for &i in changed {
         let was = kept.helpers.get(i).copied().unwrap_or(false);
         if was || is_inlined(&program.funcs, &kept.helpers, i) {
@@ -176,7 +197,11 @@ pub fn optimize_debug_delta(
         before.push((i, function, calls));
     }
     // The facts are of every call of the program: the same calls, the same facts.
-    let rest = FactsRest::of(program, Some((&kept.rest, changed)));
+    let rest = (!kept.rest.stays(program, new)).then(|| FactsRest::of(program));
+    debug_assert!(
+        rest.is_some() || FactsRest::of(program).is(&kept.rest),
+        "ICE: another function or table nobody told"
+    );
     let whole = |program: &vir::Program, kept: &DebugKept| {
         running.include_running(numrep::params::merge_rounded(
             &program.funcs,
@@ -184,8 +209,8 @@ pub fn optimize_debug_delta(
             &kept.calls,
         ))
     };
-    if others || rest != kept.rest {
-        if whole(program, kept) != *kept.params {
+    if others || rest.as_ref().is_some_and(|rest| !rest.is(&kept.rest)) {
+        if whole(program, kept) != *kept.env.params {
             for (i, function, calls) in before {
                 program.funcs[i] = function;
                 kept.calls[i] = calls;
@@ -194,13 +219,17 @@ pub fn optimize_debug_delta(
         }
     } else {
         debug_assert!(
-            whole(program, kept) == *kept.params,
+            whole(program, kept) == *kept.env.params,
             "ICE: the same calls give other facts"
         );
     }
-    kept.rest = rest;
-    *running = crate::DevParams::used(kept.params.clone());
-    debug_passes(program, (*kept.params).clone(), changed.to_vec(), t);
+    if let Some(rest) = rest {
+        kept.rest = rest;
+    }
+    kept.rest.statics = program.statics.len();
+    *running = crate::DevParams::used(kept.env.params.clone());
+    (kept.env).again(&program.externs, &program.funcs, &program.aggs, new);
+    debug_passes(program, &kept.env, changed, t);
     Ok(())
 }
 

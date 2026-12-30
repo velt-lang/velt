@@ -184,7 +184,7 @@ impl Ty {
 
 /// Memory layout of an aggregate. For enums, lowering emits one "view" aggregate per variant
 /// (tag + payload fields at their offsets) and uses `Proj::Cast` to reinterpret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AggLayout {
     /// Debug name, e.g. `string`, `Point`, `Shape::Circle`.
     pub name: String,
@@ -462,7 +462,7 @@ impl LocalDecl {
 }
 
 /// Read-only data (string literal bytes, vtables, …), or a word the program writes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StaticData {
     pub bytes: Vec<u8>,
     pub align: u32,

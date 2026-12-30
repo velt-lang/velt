@@ -13,6 +13,34 @@ pub struct Changed {
     pub statics: Vec<usize>,
 }
 
+impl Changed {
+    /// `functions` of `program`, and whatever else of it: nothing is known of its tables.
+    pub fn functions_of(program: &vir::Program, functions: Vec<usize>) -> Changed {
+        Changed {
+            functions,
+            symbols: true,
+            aggs: (0..program.aggs.len()).collect(),
+            statics: (0..program.statics.len()).collect(),
+        }
+    }
+
+    /// With what changed before: two versions' changes in one.
+    pub fn and(mut self, before: Changed) -> Changed {
+        self.symbols |= before.symbols;
+        let all = [
+            (&mut self.functions, before.functions),
+            (&mut self.aggs, before.aggs),
+            (&mut self.statics, before.statics),
+        ];
+        for (now, before) in all {
+            now.extend(before);
+            now.sort_unstable();
+            now.dedup();
+        }
+        self
+    }
+}
+
 /// What a splice changed in the program the kept lowering last gave: the functions it lowered
 /// (again or new), by index, and what is new in the program's tables.
 pub struct Delta {
