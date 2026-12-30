@@ -114,6 +114,8 @@ pub(crate) struct ForReload {
     pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The numbers left free after the bodies.
+    pub places: crate::kept_places::Places,
 }
 
 impl Facts {
@@ -607,6 +609,7 @@ pub(crate) fn reanalyze(
     if crate::analysis::before_generated_differs(&mut cx) {
         return Err("other key orders or methods called through `any`".into());
     }
+    crate::kept_places::fill(&mut cx);
     crate::analyze_after_phase(&mut cx);
     // Such a pass went on without it: a conversion a cold check writes with a function of the module
     // is a panic here.

@@ -32,7 +32,9 @@ pub(crate) fn analyze(
         // A body edit starts from this copy. Give lowering's union templates their
         // definitions now so a new closure cannot take one of their numbers.
         cx.union_templates();
+        crate::kept_places::leave(cx);
         kept::stash(cx);
+        crate::kept_places::fill(cx);
         analyze_after_phase(cx);
     } else {
         analyze_after_bodies(cx);

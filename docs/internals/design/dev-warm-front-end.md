@@ -298,7 +298,7 @@ before them.
   reload starts from the kept check and checks all functions edited since again, so these answers
   are always the kept check's and no series of edits makes them stale. A reload runs the passes
   before the inference over the whole program. Where they leave every other function as they left it
-  for the kept check, and the edit made no definition and no type, the inference
+  for the kept check, and the edit made no definition but closures of its functions, the inference
   (`ownership/again.rs`) visits only the edited functions, with their closures, in the kept check's
   finished surroundings, from their bodies as checked. What others can read of them (their modes,
   what they change; `answers` names every field of both records, so a new one doesn't compile
@@ -309,6 +309,12 @@ before them.
   a slot with others, a program that begins or ends to keep borrowed function values: the whole
   program is asked, as before. A debug compiler, or `VELT_RELOAD_CHECK=1`, runs the whole inference
   beside it and compares every definition and table.
+
+  The passes before the inference make definitions and types of their own, and what is kept goes by number. So
+  a check that keeps itself leaves numbers free after the bodies (`crates/velt_sema/src/kept_places.rs`: 64
+  definitions, 256 types), and fills those nobody took with empty ones before the passes: a reload whose edit
+  makes a closure has it there, and what the passes make has the numbers it has in the kept check. An edit that
+  makes more asks the whole program.
 
   The clones share the definition tables (`DefTable::share`): each has an entry of its own from its
   first write on, and a write of the shared part stops the compiler.

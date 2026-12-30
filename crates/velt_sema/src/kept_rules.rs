@@ -174,7 +174,6 @@ pub(crate) fn differing<T: Codec>(
 /// by them, `None` where somebody came to wait.
 pub(crate) fn of(mut cx: Ctx<'static>, waiting: &Waiting) -> Option<Option<Rc<Rules<'static>>>> {
     cx.stack_base = crate::stack_address();
-    let types = cx.ty.table.len();
     // As a reload begins (`kept_reload::reanalyze`).
     let kept = cx.for_reload.kept_demand.take();
     if kept.is_some_and(|k| k != crate::demanded(&mut cx)) {
@@ -184,7 +183,9 @@ pub(crate) fn of(mut cx: Ctx<'static>, waiting: &Waiting) -> Option<Option<Rc<Ru
     if crate::analysis::before_generated_differs(&mut cx) {
         return Some(None);
     }
-    cx.rules = Asked::Keep(types, waiting.clone());
+    crate::kept_places::fill(&mut cx);
+    // (The edit's own types are nobody else's.)
+    cx.rules = Asked::Keep(cx.ty.table.len(), waiting.clone());
     if !cx.rules.over() {
         crate::analyze_after_phase(&mut cx);
     }
@@ -251,10 +252,11 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                     return crate::ownership::infer_modes(cx);
                 }
             };
+            let makes = crate::kept_places::makes(cx);
             for (_, now) in rules.tables.iter().zip(&found).filter(|(a, b)| a != b) {
                 crate::timings::say(|| format!("kept: another table before: {}", now.0));
                 assert!(
-                    UNREAD.contains(&now.0),
+                    UNREAD.contains(&now.0) || makes && OF_NEW.contains(&now.0),
                     "ICE: the edit changes `{}` before the modes are inferred: compare it in \
                      `again::surroundings`, or name it in `UNREAD` if the inference never reads it",
                     now.0
@@ -412,14 +414,18 @@ pub(crate) fn checks() -> bool {
     cfg!(debug_assertions) || std::env::var_os("VELT_RELOAD_CHECK").is_some()
 }
 
+/// Those that only an edit that makes a closure or a type changes: with the types it alone names (the others
+/// are compared).
+const OF_NEW: [&str; 1] = ["ty"];
+
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
-/// make copies of objects (`whole`).
-const UNREAD: [&str; 31] = [
+/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`).
+const UNREAD: [&str; 32] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -451,6 +457,7 @@ const UNREAD: [&str; 31] = [
     "union_views",
     "union_written",
     "whole",
+    "widening_values",
 ];
 
 /// Every table beside the definitions, by name, as a number for what it holds; none where nothing is
@@ -484,10 +491,8 @@ impl<'m> Rules<'m> {
     /// Did the passes before leave every function but the `edited` ones as they left it for the kept
     /// check?
     fn others_as_before(&self, cx: &Ctx<'m>, edited: &[DefId]) -> Result<(), String> {
-        if !self.modes.as_many(cx) {
-            return Err("other definitions or types".into());
-        }
         let edited = self.modes.edited(cx, edited);
+        self.modes.as_many(cx, &edited)?;
         let leave = |d: u32| self.modes.within(DefId(d), &edited);
         let now = (written(&cx.defs, leave), written(&cx.info, leave));
         let others = |of: Vec<DefId>| of.into_iter().find(|d| !leave(d.0));

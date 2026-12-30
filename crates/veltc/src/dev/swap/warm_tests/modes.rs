@@ -284,3 +284,77 @@ async function main(): Promise<void> {
         "{out:?}"
     );
 }
+
+/// [`CALLS`] with closures and what they are given to: a program's first is checked cold.
+fn calls() -> String {
+    CALLS.replacen(
+        "const xs = [1, 2, 3];",
+        "const one = () => 1;\n  const xs = [one(), 2, 3].map((x) => x + 0).filter((x) => x > 0);",
+        1,
+    )
+}
+
+/// A closure the edit makes is asked with the function that makes it, and nobody else, or whoever goes by an
+/// answer it changes: one that writes a captured list makes `total` and all that call it change theirs.
+#[test]
+fn a_closure_the_edit_makes_is_asked_with_its_function() {
+    let edits = [
+        (
+            "return n * 2",
+            "const f = (k: number) => k * 2; return f(n)",
+        ),
+        (
+            "return n * 2",
+            "const f = (k: number) => { const g = () => k + n; return g; }; return f(n)()",
+        ),
+    ];
+    assert_eq!(asked(&calls(), &edits), vec![None; edits.len()]);
+    followed(
+        &calls(),
+        &[
+            (
+                "let sum = 0;",
+                "const grow = () => { xs.push(7); }; grow(); let sum = 0;",
+            ),
+            (
+                "xs.push(4);\n  return xs.length;",
+                "const read = () => xs.length; return read();",
+            ),
+            (
+                "return sum;",
+                "const least = xs.filter((x) => x > 1); return sum + least.length;",
+            ),
+        ],
+    );
+}
+
+/// More of them than there is room for ask the whole program.
+#[test]
+fn more_closures_than_there_is_room_for_ask_the_whole_program() {
+    let many: String = (0..70)
+        .map(|i| format!("const f{i} = () => n + {i}; "))
+        .collect();
+    let sum: Vec<String> = (0..70).map(|i| format!("f{i}()")).collect();
+    let edit = format!("{many}return {};", sum.join(" + "));
+    let out = asked(&calls(), &[("return n * 2;", &edit)]);
+    assert_eq!(out, [Some("other definitions or types".to_string())]);
+}
+
+/// Which literals keep their type is a table of the bodies' check, which the inference doesn't read: an edit of
+/// one is no reason to ask more, nor for a compiler that compares to stop.
+#[test]
+fn an_edit_of_a_literal_that_keeps_its_type_asks_nobody_else() {
+    let src = "function shown(s: string): string {
+  let last = \"\";
+  const show = () => (last === \"\" ? \"none\" : last);
+  if (s.length > 1) { last = s; }
+  return show();
+}
+function main() { console.log(shown(\"a\"), shown(\"ab\")); }
+";
+    let edits = [
+        ("? \"none\" : last", "? last : \"some\""),
+        ("last = s;", "last = s.length > 2 ? \"long\" : \"short\";"),
+    ];
+    assert_eq!(asked(src, &edits), vec![None; edits.len()]);
+}

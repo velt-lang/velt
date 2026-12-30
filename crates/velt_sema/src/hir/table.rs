@@ -176,6 +176,13 @@ impl TyTable {
         }
     }
 
+    /// Makes it `len` types long, with some that nothing finds.
+    pub(crate) fn fill(&mut self, len: usize) {
+        while self.kinds.len() < len {
+            self.push(TyKind::Unit, Mentions::default());
+        }
+    }
+
     fn push(&mut self, kind: TyKind, mentions: Mentions) -> TyId {
         let id = TyId(self.kinds.len() as u32);
         self.kinds.push(kind);

@@ -176,6 +176,7 @@ mod kept_literals;
 mod kept_numbers;
 mod kept_orders;
 mod kept_owned;
+mod kept_places;
 mod kept_plain;
 mod kept_probe;
 mod kept_reload;

@@ -17,16 +17,20 @@
 //! calls, a method raised with those that share its slot, a program whose rules for kept function
 //! values (`super::kept_fns`) are turned on or off, anything reported.
 
+mod answers;
+
 use std::collections::hash_map::Entry;
 use std::hash::Hasher;
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
-use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnInfo};
-use crate::hir::{Body, Def, DefId, Expr, ExprKind as E, FnDef, PassMode, TyId};
+use crate::ctx::{Ctx, DefTable};
+use crate::defs::DefInfo;
+use crate::hir::{Def, DefId, Expr, ExprKind as E, PassMode, TyId};
 use crate::units::codec::content_of;
 use crate::visit_ref;
+
+use answers::{answers, share_again, shared_params, Shared};
 
 use super::evidence::global_closure;
 use super::infer::{finish_body, settle, settle_kept_fns};
@@ -127,11 +131,15 @@ fn sizes(cx: &Ctx) -> [usize; 3] {
 /// The function or closure `d` and the closures made in it, however deep: each after the one that makes
 /// it. (Of a body as checked or as the inference left it: it makes no closure and takes none away.)
 fn family(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    family_in(&cx.defs, d)
+}
+
+fn family_in(defs: &DefTable<Option<Def>>, d: DefId) -> Vec<DefId> {
     let mut out = vec![d];
     let mut at = 0;
     while let Some(&d) = out.get(at) {
         at += 1;
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+        if let Some(Def::Fn(f)) = &defs[d.0 as usize] {
             visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
                 if let E::Closure(c) = e.kind {
                     if !out.contains(&c) {
@@ -155,123 +163,6 @@ fn names_one(cx: &Ctx, of: &[DefId], consts: &[DefId]) -> bool {
         }
     }
     hit
-}
-
-/// The parameters a function borrows and shares into what it keeps, itself or through one it calls
-/// (`infer::kept_by_share`): what its caller reads of its body, which no mode says.
-type Shared = FxHashSet<(DefId, usize)>;
-
-/// [`Shared`] of all of `fns`.
-fn shared_params(cx: &Ctx, fns: &[DefId]) -> Shared {
-    let mut from: FxHashMap<(DefId, usize), Vec<(DefId, usize)>> = FxHashMap::default();
-    let mut work = vec![];
-    for &d in fns {
-        super::infer::param_shares(cx, d, &mut |k, to| match to {
-            None => work.push((d, k)),
-            Some(to) => from.entry(to).or_default().push((d, k)),
-        });
-    }
-    let mut out = Shared::default();
-    while let Some(p) = work.pop() {
-        if out.insert(p) {
-            work.extend(from.get(&p).into_iter().flatten());
-        }
-    }
-    out
-}
-
-/// Notes in `shared`, which is right for every function they call, what the functions `of` share.
-fn share_again(cx: &Ctx, of: &[DefId], shared: &mut Shared) {
-    shared.retain(|(d, _)| !of.contains(d));
-    let mut on = vec![];
-    for &d in of {
-        super::infer::param_shares(cx, d, &mut |k, to| match to {
-            None => _ = shared.insert((d, k)),
-            Some(to) => on.push(((d, k), to)),
-        });
-    }
-    // One of them may call itself.
-    while let Some(at) = on.iter().position(|(_, to)| shared.contains(to)) {
-        shared.insert(on.swap_remove(at).0);
-    }
-}
-
-/// What others can read of the answers for the functions `of`, as one number. Every field of both
-/// records is named here, so that a new one is decided on.
-fn answers(cx: &Ctx, of: &[DefId], shared: &Shared) -> u64 {
-    let mut h = FxHasher::default();
-    let modes = |h: &mut FxHasher, m: PassMode| h.write_u8(m as u8);
-    for &d in of {
-        let (DefInfo::Fn(info), Some(Def::Fn(f))) =
-            (&cx.info[d.0 as usize], &cx.defs[d.0 as usize])
-        else {
-            continue;
-        };
-        #[rustfmt::skip]
-        let FnInfo {
-            this, params, fixed_modes, escaping, keeps_fn_params, soft_params, modified_params,
-            modified_captures, written_params, written_captures, known_params, known_captures,
-            lent_fn_params,
-            // Its declaration's, or its check's, which a reload has compared already
-            // (`kept_reload::signature`).
-            name: _, name_span: _, span: _, module: _, kind: _, generics: _, ret: _, ret_span: _,
-            ret_source: _, source: _, state: _, throw_srcs: _, declared_throws: _, owner: _,
-            is_async: _, host: _, c: _, intrinsic: _, unsafe_intrinsic: _, rest: _, sig_unsafe: _,
-            generator: _, extern_sig: _, is_generator: _, is_async_gen: _, is_private: _,
-            is_getter: _, inline_marker: _, variants: _, inherits_this: _, ret_this: _,
-            assigns_capture: _,
-            // Read for its own body alone.
-            local_kinds: _, soft_moves: _, mutated_captures: _, mutated_through: _, body_facts: _,
-            // Later rules'.
-            throws: _,
-        } = &**info;
-        h.write_u32(d.0);
-        this.iter().for_each(|t| modes(&mut h, t.mode));
-        params.iter().for_each(|p| modes(&mut h, p.mode));
-        for b in [*fixed_modes, *escaping, *keeps_fn_params] {
-            h.write_u8(u8::from(b));
-        }
-        soft_params.iter().for_each(|k| h.write_usize(*k));
-        h.write_u8(0xff);
-        for w in [
-            *modified_params,
-            *modified_captures,
-            *written_params,
-            *written_captures,
-            *known_params,
-            *known_captures,
-            *lent_fn_params,
-        ] {
-            h.write_u64(w);
-        }
-        #[rustfmt::skip]
-        let FnDef {
-            params, captures, body: Body { locals, block: _ }, shares_captures,
-            name: _, generics: _, ret: _, is_async: _, is_generator: _, self_ty: _, span: _,
-            // Later rules'.
-            let_go: _, throws: _,
-        } = f;
-        for p in params {
-            modes(&mut h, p.mode);
-            h.write_u8(u8::from(locals[p.local.0 as usize].mutable));
-        }
-        for c in captures {
-            modes(&mut h, c.mode);
-            h.write_u8(u8::from(locals[c.inner.0 as usize].mutable));
-        }
-        h.write_u8(u8::from(*shares_captures));
-        for k in (0..params.len()).filter(|k| shared.contains(&(d, *k))) {
-            h.write_usize(k);
-        }
-        h.write_u8(0xff);
-        let mut forced: Vec<u32> = (cx.kept_fns.forced.iter())
-            .filter(|(of, _)| *of == d)
-            .map(|(_, l)| l.0)
-            .collect();
-        forced.sort_unstable();
-        forced.into_iter().for_each(|l| h.write_u32(l));
-    }
-    h.finish()
 }
 
 /// Visits `of` ([`family`]), whose bodies are as checked, to the end in the surroundings `cx` has.
@@ -395,9 +286,23 @@ impl<'m> Kept<'m> {
         &self.after.defs[d.0 as usize]
     }
 
-    /// Has `cx` as many definitions and types as the kept check had: did the edit make none?
-    pub(crate) fn as_many(&self, cx: &Ctx) -> bool {
-        sizes(cx) == self.sizes
+    /// Has `cx` as many definitions and types as the kept check had, where all that the edit made are closures of
+    /// the `edited` functions ([`Self::edited`]), in the places left for them (`crate::kept_places`)? The
+    /// inference visits them with the function they are in, and no other function can name one.
+    pub(crate) fn as_many(&self, cx: &Ctx, edited: &FxHashSet<DefId>) -> Result<(), String> {
+        if sizes(cx) != self.sizes {
+            return Err("other definitions or types".into());
+        }
+        let other = crate::kept_places::made(cx).find(|&d| {
+            !matches!(&cx.info[d.0 as usize], DefInfo::Fn(_)) || !self.within(d, edited)
+        });
+        match other {
+            None => Ok(()),
+            Some(d) => {
+                let name = crate::kept_rules::name(cx, d.0 as usize);
+                Err(format!("the edit makes `{name}`"))
+            }
+        }
     }
 
     /// The functions outside every other with the code of the `edited` ones, as they are now and as
@@ -471,7 +376,9 @@ impl<'m> Kept<'m> {
         cx: &mut Ctx<'m>,
         edited: &[DefId],
     ) -> Result<Vec<DefId>, &'static str> {
-        if values(cx) != self.values {
+        let new: FxHashSet<DefId> = crate::kept_places::made(cx).collect();
+        let values = values(cx);
+        if !(values.iter().filter(|d| !new.contains(d))).eq(&self.values) {
             return Err("other functions used as values");
         }
         if surroundings(cx, self.from) != self.surroundings {
@@ -492,6 +399,8 @@ impl<'m> Kept<'m> {
         after[2] += self.consts.len();
         let done = Again {
             kept: self,
+            values: &values,
+            new: &new,
             early: &early,
             shared: self.shared.clone(),
             families: FxHashMap::default(),
@@ -567,6 +476,9 @@ fn swap<'m>(
 /// [`Kept::again`] on its way.
 struct Again<'a, 'm> {
     kept: &'a Kept<'m>,
+    /// The functions used as values now, and those the edit made.
+    values: &'a [DefId],
+    new: &'a FxHashSet<DefId>,
     early: &'a Functions<'m>,
     /// Of the functions as they are now.
     shared: Shared,
@@ -613,14 +525,27 @@ impl<'m> Again<'_, 'm> {
             if global_closure(cx, d) != held {
                 return Err("a constant holds another function");
             }
-            out.extend(self.kept.unmade(cx, d));
+            out.extend(self.unmade(cx, d, &out));
             out.sort_unstable();
             out.dedup();
             return Ok(out);
         }
         let mut out = vec![self.kept.outer(d)];
-        out.extend(self.kept.unmade(cx, d));
+        out.extend(self.unmade(cx, d, &out));
         Ok(out)
+    }
+
+    /// [`Kept::unmade`], but for the closures the edit made that one of the bodies `of` makes: they are visited
+    /// with it.
+    fn unmade(&self, cx: &Ctx<'m>, d: DefId, of: &[DefId]) -> Vec<DefId> {
+        let mut out = self.kept.unmade(cx, d);
+        if out.iter().any(|c| self.new.contains(c)) {
+            let held: FxHashSet<DefId> = (of.iter())
+                .flat_map(|d| family_in(&self.early.defs, *d))
+                .collect();
+            out.retain(|c| !(self.new.contains(c) && held.contains(c)));
+        }
+        out
     }
 
     /// `d` is to be visited.
@@ -632,7 +557,8 @@ impl<'m> Again<'_, 'm> {
         let was = family(cx, d);
         let mut keeps = names_one(cx, &was, &self.kept.consts);
         swap(cx, self.early, &was);
-        let mut of = family(cx, d);
+        // (As checked, those made in new closures too.)
+        let mut of = family_in(&self.early.defs, d);
         let new: Vec<DefId> = of.iter().copied().filter(|m| !was.contains(m)).collect();
         swap(cx, self.early, &new);
         keeps |= names_one(cx, &of, &self.kept.consts);
@@ -776,8 +702,11 @@ impl<'m> Again<'_, 'm> {
         if (noted.waits || keep) != self.kept.kept_fns.on {
             return Err("the program keeps function values, or no longer does");
         }
+        if self.new.iter().any(others) {
+            return Err("a function the edit made that no edited one holds");
+        }
         lower(cx, &noted.lowered, &set);
-        for d in &self.kept.values {
+        for d in self.values {
             if set.contains(d) {
                 super::finish::demote(cx, *d);
             }

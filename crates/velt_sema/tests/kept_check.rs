@@ -357,10 +357,12 @@ fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: 
     // last) than in the cold check (made in order): named by what they are.
     let (cold_names, warm_names) = (id_names(&cold), id_names(&warm));
     let (mut cold, mut warm) = (cold, warm);
-    // Their definitions too are in another order: compared as a set, by what they say.
+    // Their definitions too are in another order: compared as a set, by what they say. The closure has one of the
+    // places left free after the bodies, which are empty (`kept_places`): nothing refers to those.
+    let empty = |d: &velt_sema::hir::Def| matches!(d, velt_sema::hir::Def::Fn(f) if velt_sema::interface::is_gone_closure(&f.name));
     let defs =
         |p: &mut velt_sema::hir::Program, names: &(Vec<String>, Vec<String>)| -> Vec<String> {
-            let mut v: Vec<String> = (p.defs.iter())
+            let mut v: Vec<String> = (p.defs.iter().filter(|d| !empty(d)))
                 .map(|d| without_positions(&with_names(&format!("{d:#?}"), names)))
                 .collect();
             v.sort();
@@ -391,7 +393,10 @@ fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: 
         // The rest (the definitions are compared above): maps keyed by position sort otherwise
         // once positions are left out, so as sorted lines.
         let lines = |t: &str| -> String {
-            let mut v: Vec<&str> = t.lines().collect();
+            // (And without the empty definitions, which the list of the live ones has.)
+            let mut v: Vec<&str> = (t.lines())
+                .filter(|l| !l.contains("<fn ::{taken out#"))
+                .collect();
             v.sort_unstable();
             v.join("\n")
         };
