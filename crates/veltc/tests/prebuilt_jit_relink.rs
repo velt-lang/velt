@@ -93,14 +93,11 @@ fn a_library_importing_from_another_executable_is_linked_again() {
     // The first start links the libraries.
     dev_until(dir, &linked);
     let stored = libraries(dir);
-    // One of each kind, by a hook it exports.
-    for hook in ["velt_hook_string_trim\0", "velt_hook_sched_all\0"] {
-        let exports = |f: &&PathBuf| {
-            let image = std::fs::read(f).unwrap();
-            (image.windows(hook.len())).any(|w| w == hook.as_bytes())
-        };
-        let n = stored.iter().filter(exports).count();
-        assert_eq!(n, 1, "{hook}: {stored:?}");
+    // One of each kind, by a hook it exports: the program trims a string and prints it.
+    let hooks: Vec<Vec<String>> = stored.iter().map(|f| hooks_in(f)).collect();
+    for hook in ["velt_hook_string_trim", "velt_hook_out_write_str"] {
+        let n = hooks.iter().filter(|h| h.iter().any(|h| h == hook)).count();
+        assert_eq!(n, 1, "{hook}: {stored:?} have {hooks:?}");
     }
     let to = b"velx.exe";
     for file in &stored {
@@ -127,6 +124,19 @@ fn a_library_importing_from_another_executable_is_linked_again() {
     // The one after loads them.
     let said = dev_until(dir, &found);
     assert!(!said.contains("imports from"), "{said}");
+}
+
+/// The names of hooks in the library `file`.
+fn hooks_in(file: &Path) -> Vec<String> {
+    let image = std::fs::read(file).unwrap();
+    let names = image.split(|&b| !(b.is_ascii_alphanumeric() || b == b'_'));
+    let mut hooks: Vec<String> = names
+        .filter(|n| n.starts_with(b"velt_hook_"))
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect();
+    hooks.sort();
+    hooks.dedup();
+    hooks
 }
 
 /// The library `stored` in the build cache under `dir` imports from executable `to`, not from `velt.exe`.

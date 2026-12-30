@@ -957,14 +957,15 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
         let Ok(line) = line else { break };
         said.push_str(&line);
         said.push('\n');
-        if line.contains("their library is being linked") {
+        // (That of the lasting modules, then the other.)
+        if line.contains("hook modules are compiled in: their library is being linked") {
             break;
         }
     }
-    assert!(said.contains("being linked"), "{said}");
-    // The link shares that standard error (`-v`): read it to its end, as a terminal would.
+    assert_eq!(said.matches("is being linked").count(), 2, "{said}");
+    // The links share that standard error (`-v`): read it to its end, as a terminal would.
     std::thread::spawn(move || err.for_each(drop));
-    // Killed at once: the link has just started.
+    // Killed at once: the links have just started.
     child.kill().unwrap();
     child.wait().unwrap();
     // An entry of the build cache's (its checksum beside it is a `.check`).
@@ -975,14 +976,15 @@ fn a_link_outlives_the_velt_dev_that_started_it() {
             .flatten()
             .flatten())
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .any(|f| f.path().extension().is_none())
+        .filter(|f| f.path().extension().is_none())
+        .count()
     };
     // timing: a limit on a link that never ends, which only a killed or broken link reaches.
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    while !stored() {
+    while stored() < 2 {
         assert!(
             std::time::Instant::now() < limit,
-            "no library in {}",
+            "not both libraries in {}",
             libraries.display()
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
