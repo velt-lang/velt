@@ -100,7 +100,8 @@ impl Project {
                 local: Default::default(),
             },
         };
-        if let Some(line) = opened.local.line.as_ref().filter(|_| warns) {
+        let short = (opened.local.short.as_ref()).filter(|_| !crate::style::verbose());
+        if let Some(line) = short.or(opened.local.line.as_ref()).filter(|_| warns) {
             crate::style::line(format_args!("note: {line}"));
         }
         for warning in &opened.warnings {
