@@ -16,10 +16,19 @@ use velt_vir::vir::{
 const NAME: &str = "_Gcast_exit";
 
 pub(crate) fn run(p: &mut Program) -> bool {
-    let hook = velt_vir::mangle::mangle(velt_common::std_hook!(assertion_failed));
-    let Some(i) = p.funcs.iter().position(|f| f.symbol == hook) else {
-        return false;
+    // Lowering prefers textTypeError in programs that already use it.
+    let hook = |name| {
+        let symbol = velt_vir::mangle::mangle(name);
+        p.funcs
+            .iter()
+            .position(|f| f.symbol == symbol)
+            .map(|i| FuncId(i as u32))
     };
+    let assertion = hook(velt_common::std_hook!(assertion_failed));
+    let text = hook(velt_common::std_hook!(text_type_error));
+    if assertion.is_none() && text.is_none() {
+        return false;
+    }
     let Some(fill) = thrown_exits::hook(p) else {
         return false;
     };
@@ -42,8 +51,8 @@ pub(crate) fn run(p: &mut Program) -> bool {
         let mut addresses = None;
         for at in 0..f.blocks.len() {
             if !matches!(f.blocks[at].term, Terminator::Call {
-                callee: Callee::Func(FuncId(n)), unwind: None, ..
-            } if n == i as u32)
+                callee: Callee::Func(id), unwind: None, ..
+            } if Some(id) == assertion || Some(id) == text)
             {
                 continue;
             }
@@ -115,7 +124,6 @@ fn exit(f: &Function, at: usize, fill: FuncId) -> Option<Exit> {
     let block = |id: BlockId| &f.blocks[id.0 as usize];
     let Call {
         next: tag,
-        dest: None,
         unwind: None,
         ..
     } = f.blocks[at].term
@@ -196,31 +204,42 @@ fn read(l: Local) -> Operand {
 
 fn extract(f: &Function, ids: &Exit, taken: &[usize]) -> Option<(Function, Vec<Operand>)> {
     let start = &f.blocks[ids[0].0 as usize];
-    let [Stmt::Assign(_, Rvalue::Cast(Operand::Const(Const::Static(_), Ty::Ptr), _)), Stmt::Assign(msg, Rvalue::Aggregate(_, fields)), Stmt::Assign(text_ptr, Rvalue::AddrOf(text)), Stmt::Assign(out_ptr, Rvalue::AddrOf(result))] =
+    let [Stmt::Assign(_, Rvalue::Cast(Operand::Const(Const::Static(_), Ty::Ptr), _)), Stmt::Assign(msg, Rvalue::Aggregate(_, fields)), Stmt::Assign(text_ptr, Rvalue::AddrOf(text)), tail @ ..] =
         &start.stmts[..]
     else {
         return None;
     };
-    let Terminator::Call { args, .. } = &start.term else {
+    let Terminator::Call { args, dest, .. } = &start.term else {
         return None;
     };
-    if !matches!(&args[..], [Operand::Copy(a), Operand::Copy(b)] if a==text_ptr && b==out_ptr)
-        || !text_ptr.proj.is_empty()
-        || !out_ptr.proj.is_empty()
-        || text_ptr == out_ptr
-    {
+    let [Operand::Copy(a), rest @ ..] = &args[..] else {
         return None;
-    }
-    if msg != text
+    };
+    if a != text_ptr
+        || !text_ptr.proj.is_empty()
+        || msg != text
         || !text.proj.is_empty()
-        || !result.proj.is_empty()
-        || text == result
         || fields.len() != 3
         || !matches!(fields[1], Operand::Const(Const::Int(_), Ty::U64))
     {
         return None;
     }
-    let slots = [text.local, result.local];
+    // An ordinary result has its own slot. A single word returned directly
+    // needs no slot: its local is written by the call before the tag test.
+    let mut slots = vec![text.local];
+    match (tail, rest, dest) {
+        ([Stmt::Assign(out, Rvalue::AddrOf(result))], [Operand::Copy(b)], None)
+            if b == out
+                && out.proj.is_empty()
+                && text_ptr != out
+                && result.proj.is_empty()
+                && text != result =>
+        {
+            slots.push(result.local)
+        }
+        ([], [], Some(d)) if d.proj.is_empty() && f.locals[d.local.0 as usize].ty == Ty::U64 => {}
+        _ => return None,
+    }
     if slots.iter().any(|l| (l.0 as usize) < f.params.len()) {
         return None;
     }
@@ -271,7 +290,7 @@ fn extract(f: &Function, ids: &Exit, taken: &[usize]) -> Option<(Function, Vec<O
     }
     let mut locals = inputs.clone();
     locals.extend(&temps);
-    // The only addresses are those of the string and result passed to the
+    // The only addresses are those of the string and any result slot passed to the
     // hook here. No pointer from outside can see a moved local's storage.
     if locals
         .iter()

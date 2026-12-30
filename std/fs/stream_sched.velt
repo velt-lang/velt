@@ -129,7 +129,11 @@ export function fsReaderOpenedStats(r: u64): IoResult<Stats> {
   const st = table().with((s) => s.statsOf(r));
   if (st === null) {
     const c = closed();
-    return { code: c.code, message: c.message, value: { size: 0, mtimeMs: 0, bits: 0 } };
+    return {
+      code: c.code,
+      message: c.message,
+      value: { mode: 0, uid: 0, gid: 0, size: 0, mtimeMs: 0 },
+    };
   }
   return { code: 0, message: "", value: st };
 }

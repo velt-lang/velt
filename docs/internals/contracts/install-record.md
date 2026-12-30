@@ -61,8 +61,8 @@ packages of the last install, so that a build opens them without resolving anyth
 | `locked` | whether `--locked` accepts the lockfile as it is |
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
 | `inputs` | every manifest, each place a `package.local.velt` could be, the lockfile, the workspace file and those of other workspaces whose members are path dependencies, each with its SHA-256 (`""` for one that wasn't there) |
-| `localChoice`, `localFound` | which local files were asked for (`auto`, `none`, `locked`, a path, or `held:` and those `velt dev` started with), and whether there is one; without one each choice gives the same |
-| `localFiles`, `localLine`, `localManifest` | the files that changed something, what every command says of them, and the text of the root's `package.velt` with their fields (`null`: its own) |
+| `localChoice`, `localFound` | which local files were asked for (`auto`, `none`, `locked`, a path, or `held:` and those `velt dev` started with), and whether there is one; without one each choice but a path gives the same |
+| `localFiles`, `localLine`, `localShort`, `localManifest` | the files that changed something, what is said of them (`localShort`: by a command without `-v`, with many changes of a file counted), and the text of the root's `package.velt` with their fields (`null`: its own) |
 | `warnings` | what each command tells the user (a yanked version) |
 | `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory; the root's and a member's own have its `devDependencies` too), `devNpm` (the names of `npm` that only those provide), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
 | `trees` | every fetched tree: `kind`, `dir`, `checksum`, `fetchedAt` |

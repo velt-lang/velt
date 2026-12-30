@@ -535,3 +535,95 @@ function main() { console.log(make(), total); }
     let by_c = matches!(&told, Reload::Refused(why) if why.contains("may not use module state"));
     assert!(by_c, "{told:?}");
 }
+
+/// A page as an app writes it: a constant made of functions. A save in one of them is an edit of
+/// these: neither the modes nor the checks go over the whole program for the constant around them.
+const PAGE: &str = "class Signal { constructor(public value: number) {} }
+type Setup = (ends: (() => void)[]) => () => string;
+class Component { constructor(readonly setup: Setup) {} }
+function component(setup: Setup): Component { return new Component(setup); }
+const Page = component((ends) => {
+  const presses = new Signal(0);
+  const seen: number[] = [];
+  const save = () => { presses.value += 1; };
+  ends.push(() => { seen.push(presses.value); });
+  save();
+  return () => [1, 2].map((n) => `${n} ${presses.value}`).join() + seen.length;
+});
+const count = new Mutex<number>(0);
+function bump(): void { count.with((n) => { n += 1; }); }
+function main() {
+  const ends: (() => void)[] = [];
+  const show = Page.setup(ends);
+  bump();
+  for (const end of ends) end();
+  console.log(show());
+}
+";
+
+#[test]
+fn an_edit_in_a_constant_of_functions_asks_nobody_else() {
+    let mut d = Differential::start(&[("main.velt", PAGE)]).expect("the program builds");
+    let edits = [
+        ("presses.value += 1;", "presses.value = presses.value + 2;"),
+        (
+            "presses.value += 1;",
+            "presses.value -= 1; console.log(\"less\");",
+        ),
+        ("`${n} ${presses.value}`", "`${n} of ${presses.value * 2}`"),
+    ];
+    for (from, to) in edits {
+        assert!(PAGE.contains(from), "{from}");
+        let out = d.reload(&[("main.velt", &PAGE.replacen(from, to, 1))]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let kept = d.kept.as_ref().expect("kept");
+        assert_eq!(kept.over_the_whole_program(), None, "{to}");
+        assert_eq!(kept.checks_over_the_whole_program(), None, "{to}");
+    }
+}
+
+/// What the constant's value says beside its functions is of the whole program still: another call
+/// around them, and what one of them gives a function that keeps it.
+#[test]
+fn the_value_around_the_functions_is_followed() {
+    series(
+        PAGE,
+        &[
+            ("component((ends) =>", "new Component((ends) =>"),
+            ("save();", "ends.push(save);"),
+            ("presses.value += 1;", "presses.value += 1; seen.push(4);"),
+            ("save();", "count.with((n) => { n += presses.value; });"),
+            ("save();", "count.with(() => { save(); });"),
+        ],
+    );
+}
+
+/// A function given for a handler of a wider type leaves a wrapper behind that no code holds
+/// (`page::{closure#5}` here): it has the places the edit moved, and is nobody's reason to ask the
+/// whole program.
+#[test]
+fn a_wrapper_nobody_holds_asks_nobody() {
+    let src =
+        "interface Props { onPress?: () => void | Promise<void>; onMore?: (n: number) => void }
+class Node { constructor(readonly tag: string, readonly props: Props) {} }
+function h(tag: string, props: Props): Node { return new Node(tag, props); }
+let presses = 0;
+function page(s: string): string {
+  const save = () => { presses += 1; };
+  save();
+  const a = h(\"a\", { onPress: save });
+  const b = h(\"b\", { onMore: save });
+  a.props.onPress?.();
+  b.props.onMore?.(1);
+  return s + a.tag + b.tag;
+}
+function main() { console.log(page(\"p\"), presses); }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for to in ["presses = presses + 2;", "presses = 5 + presses;"] {
+        let out = d.reload(&[("main.velt", &src.replacen("presses += 1;", to, 1))]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let kept = d.kept.as_ref().expect("kept");
+        assert_eq!(kept.over_the_whole_program(), None, "{to}");
+    }
+}

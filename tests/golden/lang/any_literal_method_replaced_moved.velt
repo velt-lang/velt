@@ -1,0 +1,11 @@
+// A method of one literal written to another: the only functions the program holds as `any` are the
+// literals' own methods.
+const make = (n: number): any => ({
+  n,
+  m(): number { return this.n; },
+  sub(): number { return -this.n; },
+});
+const a: any = make(1);
+const b: any = make(2);
+a.m = b.sub;
+console.log(a.m(), a.m === b.sub, b.m());

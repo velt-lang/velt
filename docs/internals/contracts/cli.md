@@ -1076,7 +1076,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   has them (native_abi.md);
   `--native-only` adds bundles for targets not yet published to the published version. The package's
   license files go with it (manifest.md "Archives") and are named: `License LICENSE-APACHE, LICENSE-MIT`;
-  a link and a name that only begins like one are left out with a warning.
+  a workspace's member with none beside its `package.velt` goes out with those beside
+  `velt.workspace.velt` (`… (the workspace's)`), one with any of its own with only those. A link to one
+  of the workspace's asks for that one; another link, a file with a name like `UNLICENSE`, a folder
+  `LICENSES`, or any of these in a folder between the two says that something else may hold, so nothing
+  is added and a line says so. Without any license there is a warning; a link and a name that only begins like one are left out
+  with a warning.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`
   files, plus `.ts`/`.tsx` (not `.d.ts`) under a package's `src/` and `tests/`; skips
@@ -1148,9 +1153,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Set by `velt` for its compiler: `VELT_CLI` (its own path).
   Set by `velt dev` for the program (not for users): `VELT_DEV_SOCKET` (a Unix socket path, or a
   named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows). Set by the launcher for the toolchain:
-  `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`. Set by the test runner for a
-  harness: `VELT_TEST_PLAN`, `VELT_TEST_MARK`, `VELT_SCRIPT` (and the runner's own
-  `VELT_TEST_FILE`, `VELT_TEST_FROM`, `VELT_TEST_FILTER`, `VELT_TEST_EXACT`).
+  `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`; like the launcher's own, they
+  are no part of what a kept answer, a build stamp or a test stamp goes by (veltc
+  `stamp::CHOOSES_VELT`). Set by the test runner for a harness: `VELT_TEST_PLAN`,
+  `VELT_TEST_MARK`, `VELT_SCRIPT` (and the runner's own `VELT_TEST_FILE`, `VELT_TEST_FROM`,
+  `VELT_TEST_FILTER`, `VELT_TEST_EXACT`).
 - Lockfile (`velt.lock.json`, written by `packages/vpm/src/lock/lockfile.velt`,
   read by `crates/vpm/src/lockfile.rs`; generated JSON):
   `{"version": 1, "velt"?, "allowNative"?, "packages": [...]}`, each package `{"name",

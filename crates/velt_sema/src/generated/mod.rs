@@ -25,6 +25,7 @@ pub mod member;
 pub mod model;
 mod model_adt;
 mod model_key_order;
+pub(crate) use model_key_order::{model_orders_differ, same_orders};
 pub(crate) mod phase;
 mod plain_data;
 mod quote;
