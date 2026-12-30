@@ -324,6 +324,7 @@ impl<'p> Digests<'p> {
             Some(FnWrapped::Local(l)) => Some((0u8, l.0, "", vec![], "")),
             Some(FnWrapped::Fn(f, ts)) => Some((1, 0, self.name(*f)?, self.tys_of(ts)?, "")),
             Some(FnWrapped::Rest(l)) => Some((2, l.0, "", vec![], "")),
+            Some(FnWrapped::Method(l)) => Some((7, l.0, "", vec![], "")),
             Some(FnWrapped::Hidden(e)) => Some((3, 0, self.name(*e)?, vec![], "")),
             Some(FnWrapped::Entry(h)) => Some((4, 0, self.name(*h)?, vec![], "")),
             Some(FnWrapped::HiddenLocal(l, e)) => Some((5, l.0, self.name(*e)?, vec![], "")),
