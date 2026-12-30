@@ -51,6 +51,9 @@ pub enum Role {
 #[derive(Default)]
 pub struct Names {
     pub at: BTreeMap<(u32, Role), What>,
+    /// The final name of a type path, such as `T` in `N.T`. Only this part can
+    /// be resolved to a type by the check, even where syntax has just the letters.
+    pub type_ends: BTreeMap<(u32, Role), Span>,
     /// The names that are given twice: in one scope, at the top of the module, or among its exports.
     pub twice: Vec<String>,
     /// What it exports, by name.
@@ -219,9 +222,27 @@ impl<'a> Program<'a> {
             out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
         }
         for path in &found.types {
+            let Some(last) = path.last() else { continue };
+            let last = last.span;
+            let role = if path.len() == 1 {
+                Role::Type
+            } else {
+                Role::Outer
+            };
+            out.type_ends.insert((last.lo, role), last);
             let first = &path[0].name;
             // By its letters where an inner declaration may be meant.
+            // In `namespace A { namespace B { ... } type X = B.T }`, only
+            // the qualified B belongs to the nested namespace.
+            let nested = || {
+                found.nested.get(first.as_str()).is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|b| b.lo <= path[0].span.lo && last.hi <= b.hi)
+                })
+            };
             let by_letters = found.inner_types.contains(first.as_str())
+                || path.len() > 1 && nested()
                 || path.len() == 1 && velt_sema::is_built_in_type_name(first);
             let what = match by_letters {
                 true => letters(first),
@@ -307,6 +328,8 @@ struct Found<'a> {
     types: Vec<&'a [Ident]>,
     /// Type parameters and the types declared in functions.
     inner_types: HashSet<&'a str>,
+    /// A nested namespace can share its name with a type in the module.
+    nested: HashMap<&'a str, Vec<Span>>,
     /// `<Card>` and `</Card>`.
     closing: Vec<(&'a Ident, &'a Ident)>,
     texts: Vec<Span>,
@@ -466,6 +489,14 @@ impl<'a> Visit<'a> for Found<'a> {
                 // Its names are inner ones.
                 let names = n.items.iter().flat_map(index::item_names);
                 self.inner_types.extend(names.map(|id| id.name.as_str()));
+                for child in &n.items {
+                    if let I::Namespace(inner) = &child.kind {
+                        self.nested
+                            .entry(&inner.name.name)
+                            .or_default()
+                            .push(item.span);
+                    }
+                }
             }
             I::Var(_) | I::Import(_) | I::Augment(_) => {}
         }

@@ -1,5 +1,5 @@
 //! What a rename changes held against what every name of the program denotes: before and after, by the
-//! syntax alone ([`crate::names`]).
+//! syntax ([`crate::names`]) and checked type references.
 
 use std::collections::HashMap;
 
@@ -65,8 +65,32 @@ impl Renamed<'_> {
             };
             let mut left = after.at.clone();
             for ((lo, role), what) in &before.at {
-                let to = left.remove(&(moves[m].to(*lo, *role), *role));
-                if to != Some(moved(what)) {
+                let dest = (moves[m].to(*lo, *role), *role);
+                let Some(to) = left.remove(&dest) else {
+                    return Err(self.refusal(new, m, *lo));
+                };
+                if to == moved(what) {
+                    continue;
+                }
+                // A namespace member, a local type, or a name also used by a type
+                // parameter somewhere in the file may be known only by its letters
+                // here. Use the checked declaration at that exact type name instead.
+                // `is_right` checks that the edited program still names it.
+                let known = || {
+                    let span = *before.type_ends.get(&(*lo, *role))?;
+                    after.type_ends.get(&dest)?;
+                    let def = self.analysis.ide.as_ref()?.def_of(span)?;
+                    (def.kind.is_type() && def.span != Span::DUMMY).then_some(def)
+                };
+                let same_type = self.def.kind.is_type()
+                    && matches!(what, What::Letters(_))
+                    && known().is_some_and(|d| match to {
+                        What::Letters(_) => d.same_def(&self.def),
+                        // After an inner type changes name, the syntax alone may
+                        // resolve an unchanged use of a module type again.
+                        _ => to == moved(&What::Declared(vec![(d.module, d.span.lo)])),
+                    });
+                if !same_type {
                     return Err(self.refusal(new, m, *lo));
                 }
             }
