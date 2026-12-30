@@ -20,6 +20,7 @@ mod differential;
 mod errors_asked;
 mod found;
 mod generators;
+mod key_orders;
 mod lazy_return;
 mod literals;
 mod made_items;

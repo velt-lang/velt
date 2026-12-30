@@ -46,6 +46,9 @@ pub(in crate::lower) struct Unread {
     out: Option<Vec<bool>>,
     /// `velt_main` was built as of a program without module state.
     main_without: bool,
+    /// The types counted at the start of the pass are of this program, by a pass before it: they
+    /// tell which may be a proxy.
+    proxies_known: bool,
 }
 
 /// Is `w` a function built for every slot of the module state?
@@ -77,7 +80,9 @@ impl Unread {
 
 impl Cx<'_> {
     /// Finds the slots that may be left out: the app's whose initializers only make a value.
-    pub(in crate::lower) fn find_silent_slots(&mut self) {
+    /// `known`: a pass before this one, or the version before, found what the program counts.
+    pub(in crate::lower) fn find_silent_slots(&mut self, known: bool) {
+        self.unread.proxies_known = known;
         let Some(ms) = self.hir.module_state() else {
             return;
         };
@@ -119,7 +124,7 @@ impl Cx<'_> {
     /// After such a pass: is there a slot that one which leaves out does without?
     pub(in crate::lower) fn may_leave_out(&mut self) -> bool {
         let read = std::mem::take(&mut self.unread.needed);
-        self.find_silent_slots();
+        self.find_silent_slots(true);
         let open = std::mem::take(&mut self.unread.open);
         (open.iter().zip(&read)).any(|(open, read)| *open && !read)
     }
@@ -160,6 +165,7 @@ impl Cx<'_> {
             return;
         };
         let jit = self.jit;
+        self.unread.proxies_known = true;
         let mut silent = Silent {
             cx: self,
             memo: FxHashMap::default(),
@@ -334,7 +340,9 @@ impl Silent<'_, '_> {
             }
             E::Binary { op, lhs, .. } if !self.plain(lhs.ty) || self.may_trap(*op, lhs.ty) => None,
             // A field of a proxy asks its handler.
-            E::Field { .. } | E::Match { .. } if self.cx.proxy_loaded => None,
+            E::Field { base: x, .. } | E::Match { scrutinee: x, .. } if self.may_be_proxy(x.ty) => {
+                None
+            }
             E::Match { arms, .. } if !arms.iter().all(|a| self.tells(&a.pat)) => None,
             E::AdtLit {
                 converted, spread, ..
@@ -481,6 +489,22 @@ impl Silent<'_, '_> {
     fn plain(&self, t: hir::TyId) -> bool {
         let k = self.cx.raw_kind(t);
         matches!(k, TyKind::Float(_) | TyKind::Bool | TyKind::Str) || self.whole(t)
+    }
+
+    /// May a value of `t` be a proxy, or hold one that looking at its parts asks? Only what the
+    /// passes before found tells which types may (proxy_close.rs), so the first one takes it of all.
+    fn may_be_proxy(&self, t: hir::TyId) -> bool {
+        if !self.cx.proxy_loaded || self.plain(t) {
+            return false;
+        }
+        if !self.cx.has_proxies() {
+            return !self.cx.unread.proxies_known;
+        }
+        match self.cx.raw_kind(t) {
+            // Functions are looked at as they are written, whatever their type arguments are.
+            TyKind::Adt(..) => self.cx.mentions_params(t) || self.cx.proxiable(t),
+            _ => true,
+        }
     }
 
     fn whole(&self, t: hir::TyId) -> bool {

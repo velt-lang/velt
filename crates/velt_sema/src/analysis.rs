@@ -151,6 +151,7 @@ fn before_generated(cx: &mut ctx::Ctx) {
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
     crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
         || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
+        || generated::model_orders_differ(cx)
         || body::expr::kept_lists::differ(cx)
         || object_copies::whole_copies::differ(cx)
 }

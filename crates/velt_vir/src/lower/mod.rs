@@ -117,7 +117,7 @@ mod kept;
 mod kept_params;
 pub(crate) mod passes;
 mod view_record;
-pub use boxing::{packages_of, CountedSeed};
+pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
@@ -146,7 +146,7 @@ mod callers_own;
 mod can_throw;
 pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in};
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in, MADE_COMPARED};
 mod cell_fields;
 mod cells;
 mod cfg;
