@@ -347,10 +347,15 @@ fn a_changed_source_rebuilds_and_an_unchanged_one_does_not() {
             "an unchanged build ran zig or lost its library (release: {release})"
         );
     }
-    // A bundle gone is built again, though nothing else changed.
+    // A bundle gone is there again, though nothing else changed: from the build cache, and without that
+    // it is built.
     let bundles = tiny.join("target/velt-native");
-    std::fs::remove_dir_all(bundles.join(host_triple(&bundles))).unwrap();
-    let o = velt(&app, &home, &no_zig, &["run", "--release"]);
+    let bundle = bundles.join(host_triple(&bundles));
+    std::fs::remove_dir_all(&bundle).unwrap();
+    assert_eq!(run_host(&app, &home, &no_zig, true), "42\n4\n9\n");
+    std::fs::remove_dir_all(&bundle).unwrap();
+    let no_cache = [no_zig[0], ("VELT_BUILD_CACHE", "off")];
+    let o = velt(&app, &home, &no_cache, &["run", "--release"]);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("no-such-zig"), "{}", text(&o));
     assert_eq!(run_host(&app, &home, &[], true), "42\n4\n9\n");
