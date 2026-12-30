@@ -703,3 +703,50 @@ fn concurrent_runs_never_start_a_program_being_linked() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// Where a link can't replace a program that runs (Windows) it moves it aside, and for a moment there is none of
+/// that name (`link.rs`): a run that starts it then looks again. Here the program does that to itself, and ends:
+/// the rest of its tests needs another start.
+#[test]
+fn a_program_that_is_being_replaced_is_started_when_it_is_there_again() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let text = "import { renameSync } from \"velt/fs\";\n\n\
+                export function test_a() {\n  \
+                renameSync(process.argv[0], `${process.argv[0]}.old-1-0`);\n  process.exit(3);\n}\n\n\
+                export function test_b() {}\n";
+    write(dir, "t/a.test.velt", text);
+    let ended = std::sync::atomic::AtomicBool::new(false);
+    let out = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(aside) = moved_aside(dir) {
+                    // So long the runner finds none.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    std::fs::rename(&aside, aside.with_extension("")).unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["test", "--no-cache", "t"])
+            .current_dir(dir)
+            .env("VELT_HOME", dir.join("home"))
+            .output()
+            .unwrap();
+        ended.store(true, std::sync::atomic::Ordering::Relaxed);
+        out
+    });
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("ok test_b"), "{said}");
+    assert!(said.contains("1 passed; 1 failed"), "{said}");
+}
+
+/// The program below `dir` that a test moved aside.
+fn moved_aside(dir: &Path) -> Option<std::path::PathBuf> {
+    let paths = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+    paths.into_iter().find_map(|path| match path.is_dir() {
+        true => moved_aside(&path),
+        false => Some(path).filter(|p| p.to_string_lossy().ends_with(".old-1-0")),
+    })
+}

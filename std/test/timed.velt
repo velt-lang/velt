@@ -3,6 +3,10 @@
 
 import { ExecResult } from "velt/process/child/exec_result";
 import { ChildProcess, spawn } from "velt/process/child/child_process";
+import { SpawnError } from "velt/process/child/spawn_error";
+import { readDirSync } from "velt/fs/dirs";
+import { existsSync } from "velt/fs/entries";
+import { basename, dirname } from "velt/path";
 
 /** How long a test process counting blocks may keep running after its tests (ms). */
 const LEAK_WAIT = 120000;
@@ -49,7 +53,7 @@ export async function runTimed(
   timeout: number,
   done: string,
 ): Promise<Timed> {
-  const child = spawn(exe, [], { env: env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = await started(exe, env);
   const ended = shared(NOT_ENDED);
   const ends = ended.clone();
   const limit = setTimeout(
@@ -69,6 +73,40 @@ export async function runTimed(
   }
   child.close();
   return { result: new ExecResult(code as number, out.text, err), ended: ended.get() };
+}
+
+/**
+ * Starts `exe`, again where it isn't there because a link replaces it just now: Windows can't replace a
+ * running program, so the old one is moved aside to `<exe>.old-…` first (veltc `link.rs`, whose `start`
+ * does the same).
+ */
+async function started(exe: string, env: Map<string, string>): Promise<ChildProcess> {
+  const until = Date.now() + 10000;
+  let found = 0;
+  while (true) {
+    try {
+      return spawn(exe, [], { env: env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    } catch (e) {
+      if (!(e instanceof SpawnError) || e.code != "ENOENT" || Date.now() > until) {
+        throw e;
+      }
+      if (isAside(exe)) {
+        await new Promise<void>((done) => {
+          setTimeout(done, 5);
+        });
+      } else if (existsSync(exe) && found < 20) {
+        found++;
+      } else if (!isAside(exe)) {
+        throw e;
+      }
+    }
+  }
+}
+
+/** Is there what a link moved aside from `exe`? */
+function isAside(exe: string): bool {
+  const old = `${basename(exe)}.old-`;
+  return readDirSync(dirname(exe)).some((name) => name.startsWith(old));
 }
 
 /** Kill `child` for `why`, unless the other timer already did. */
