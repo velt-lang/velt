@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use super::super::slots::Slots;
-use super::{clone_to, DefTable, Layer};
+use super::{clone_to, Away, DefTable, Layer, Written};
+use crate::units::codec::Codec;
 
 impl<T> DefTable<T> {
     /// Gives what the table holds to all copies made of it from now on, with what it shared already: a copy takes no entry with it,
@@ -15,7 +16,11 @@ impl<T> DefTable<T> {
         let n = self.items.len();
         let slots = std::mem::replace(&mut self.items, Slots::empty(n)).seal();
         let below = self.under.take();
-        self.under = Some(Rc::new(Layer { slots, below }));
+        self.under = Some(Rc::new(Layer {
+            slots,
+            below,
+            away: None,
+        }));
         self.clone_entry = Some(clone_to::<T>);
         self.items.note_writes();
     }
@@ -48,6 +53,66 @@ impl<T> DefTable<T> {
         }
         self.share();
         true
+    }
+
+    /// A copy that has the entries written out (`units/codec/away.rs`), as after [`Self::share`]: they are not
+    /// copied first.
+    pub(crate) fn written_out(&self) -> Self
+    where
+        T: Codec + Clone + 'static,
+    {
+        let n = self.items.len();
+        let away = Away::of(n, |i| self.items.get(i));
+        let slots = self.items.but_for(|i| away.has(i));
+        let mut items = Slots::empty(n);
+        items.note_writes();
+        DefTable {
+            items,
+            lazy: self.lazy.clone(),
+            frozen_below: self.frozen_below,
+            thawed: self.thawed.clone(),
+            kept: self.kept.clone(),
+            under: Some(Rc::new(Layer {
+                slots: slots.seal(),
+                below: self.under.clone(),
+                away: Some(Written {
+                    away,
+                    read: Away::read::<T>,
+                }),
+            })),
+            clone_entry: Some(clone_to::<T>),
+            #[cfg(debug_assertions)]
+            lent: Default::default(),
+        }
+    }
+
+    /// Has the table entries it shares with its copies?
+    pub(crate) fn is_shared(&self) -> bool {
+        self.under.is_some()
+    }
+
+    /// Forgets what was read back of the entries written out ([`Self::written_out`]), for the memory it
+    /// takes: an entry is read again when it is asked for. A table with none is left as it is.
+    ///
+    /// # Safety
+    ///
+    /// Nothing refers to an entry of this table or of a copy of it, nor holds one lent
+    /// ([`DefTable::lend`]), and no other thread uses one now.
+    pub(crate) unsafe fn put_away(&self)
+    where
+        T: Clone,
+    {
+        let Some(layer) = &self.under else {
+            return;
+        };
+        let Some(Written { away, .. }) = &layer.away else {
+            return;
+        };
+        let slots = layer.slots.but_for(|i| away.has(i));
+        let layer = Rc::as_ptr(layer).cast_mut();
+        // SAFETY: the caller's promise: the copies' `Rc`s are there, but nobody reads through one now
+        // (as `Rc::get_mut_unchecked` asks).
+        unsafe { (*layer).slots = slots.seal() };
     }
 
     /// How many entries the last [`Self::share`] took out of the table itself.
