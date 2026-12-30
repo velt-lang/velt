@@ -513,7 +513,7 @@ fn apply(
     velt_opt::optimize_debug_delta(
         &mut program,
         &mut kept,
-        &changed.functions,
+        &changed,
         &mut passes,
         &mut sess.dev_params,
     )?;
