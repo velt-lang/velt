@@ -535,7 +535,7 @@ impl Cx<'_> {
             self.funcs[id.0 as usize] = None;
             self.building.remove(id);
         }
-        let works = self.work_map.len();
+        let (works, functions) = (self.work_map.len(), self.funcs.len());
         // `velt_main`, never built again, runs a synchronous `main` as a root task when the
         // program reaches tasks (entry.rs): an edit that first starts one needs it built again.
         let tasks = self.reaches_tasks();
@@ -618,6 +618,9 @@ impl Cx<'_> {
                 let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
             }
+        }
+        if let Some(name) = self.is_there_twice(functions) {
+            return Err(format!("`{name}` is in the program again"));
         }
         self.unfreeze_module_reach();
         self.version_deferred();
@@ -712,6 +715,18 @@ impl Cx<'_> {
         self.cycle_table_fill();
         self.drain_splice();
         Ok(())
+    }
+
+    /// A function lowered since there were `before` whose symbol one before it has: a part of std that was taken
+    /// out, whose definitions have other numbers as it comes back. What was lowered of it first is still there.
+    fn is_there_twice(&self, before: usize) -> Option<String> {
+        let (old, new) = self.funcs.split_at(before);
+        let new: FxHashSet<&str> = (new.iter().flatten()).map(|f| f.symbol.as_str()).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let mut old = old.iter().flatten().map(|f| f.symbol.as_str());
+        old.find(|s| new.contains(s)).map(crate::mangle::demangle)
     }
 
     /// The functions `which` as a [`Delta`], with the program's tables.

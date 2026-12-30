@@ -28,7 +28,11 @@ function main(): void {{ const h = made() as Held; h.name = \"x\"; console.log(h
     ];
     let mut d = Differential::start(&[("main.velt", same.as_str())]).expect("the program builds");
     let warm: Vec<bool> = (steps.iter())
-        .map(|e| matches!(d.reload(&[("main.velt", e.as_str())]), Reload::Warm))
+        .map(|e| {
+            let r = d.reload(&[("main.velt", e.as_str())]);
+            eprintln!("TMPSTEP {r:?} {:?}", d.whole);
+            matches!(r, Reload::Warm)
+        })
         .collect();
     assert!(warm[0] && !warm[1], "{warm:?}");
 }
