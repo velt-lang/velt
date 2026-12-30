@@ -11,22 +11,22 @@ use crate::{DevSession, Reload};
 
 /// One version of the test program.
 #[derive(Clone)]
-struct Edit {
+pub(super) struct Edit {
     /// What `answer` returns (plus `helper()`'s 100 when there is a helper).
-    value: i64,
+    pub value: i64,
     /// `answer` takes an (unused) parameter: a signature change.
-    param: bool,
+    pub param: bool,
     /// Fields of the `Point` layout `answer` uses.
-    point_fields: u32,
+    pub point_fields: u32,
     /// `velt_main` prints one more line: an edit of `main`.
-    main_extra: bool,
+    pub main_extra: bool,
     /// A new function `helper` that `answer` calls, inserted first (shifting every `FuncId`).
-    helper: bool,
+    pub helper: bool,
     /// What the pinned `task$poll` returns.
-    poll: i64,
+    pub poll: i64,
 }
 
-const V1: Edit = Edit {
+pub(super) const V1: Edit = Edit {
     value: 1,
     param: false,
     point_fields: 1,
@@ -38,7 +38,7 @@ const V1: Edit = Edit {
 /// `answer`, `task` (returns `task$poll`'s address, like an async entry storing it in a future
 /// header), `main`, which prints `answer()`, `(&answer)()` and `task()(0, 0)`, and
 /// `velt_main`.
-fn program(e: &Edit) -> Program {
+pub(super) fn program(e: &Edit) -> Program {
     numbered(e, false)
 }
 
@@ -149,7 +149,7 @@ fn main_fn(e: &Edit, rt: &Rt, answer: FuncId, task: FuncId) -> Function {
 }
 
 /// `velt_main`: calls the user `main`.
-fn entry_fn(main: FuncId) -> Function {
+pub(super) fn entry_fn(main: FuncId) -> Function {
     let (mut fb, b) = main_fb();
     let cur = fb.call(b, Callee::Func(main), vec![], None);
     finish_main(fb, cur, 0)
