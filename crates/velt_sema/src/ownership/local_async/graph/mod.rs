@@ -113,6 +113,8 @@ pub(super) type Site = Option<(Span, Home)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    /// A growing recursive instantiation made the check fall back to the generic type.
+    pub recursive_limit: std::cell::Cell<Option<DefId>>,
     /// The program's named functions used as values in its function bodies, each with
     /// where it goes ([`super::module_installs`]).
     pub named: Vec<(DefId, To)>,
@@ -169,6 +171,9 @@ pub(super) struct Graph {
     pub fills_records: bool,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
+    getters: fn_fields::Getters,
+    /// Closure sources by field, shared by propagation and reporting.
+    pub elements: super::elements::Elements,
     /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
     /// where the graph shows no path (`super::from_std`).
     pub std_given: FxHashSet<usize>,
@@ -375,6 +380,12 @@ pub(super) fn build(cx: &Ctx) -> Graph {
     }
     super::unknown_callees::mark(cx, &mut g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
+    let getters = std::mem::take(&mut g.getters);
+    for (key, to) in getters.reads {
+        if let Some(&n) = getters.results.get(&key) {
+            g.connect(n, to);
+        }
+    }
     dynamic::finish(cx, &mut g);
     g.dyn_calls.finish(cx);
     g
@@ -433,13 +444,21 @@ impl Walk<'_, '_> {
 
     /// Values of node `n` go to `to`.
     fn connect(&mut self, n: usize, to: To) {
+        self.g.connect(n, to);
+    }
+}
+
+impl Graph {
+    fn connect(&mut self, n: usize, to: To) {
         match to {
-            To::Drop => self.g.held.escapes.push(n),
-            To::Node(m, site) => self.g.srcs[m].push((n, site)),
-            To::Flag(f, why) => self.g.seeds.push((n, f, why)),
+            To::Drop => self.held.escapes.push(n),
+            To::Node(m, site) => self.srcs[m].push((n, site)),
+            To::Flag(f, why) => self.seeds.push((n, f, why)),
         }
     }
+}
 
+impl Walk<'_, '_> {
     /// The value of `e` has an origin the graph does not follow.
     fn unknown(&mut self, e: &Expr, to: To) {
         match to {
@@ -612,6 +631,7 @@ impl Walk<'_, '_> {
             // what it holds (`super::generic_closures`). A generic function value's own `ToDyn`
             // (its interface) is no conversion.
             E::ToDyn { expr: x, .. } => {
+                self.literal_getters(e.ty, x);
                 if !super::types::mentions_dynamic(self.cx, e.ty) {
                     return self.value(x, to);
                 }
@@ -698,6 +718,7 @@ impl Walk<'_, '_> {
             }
             E::Field { base, .. } => {
                 self.value(base, To::Drop);
+                let to = self.field_argument(e, to);
                 self.unknown(e, to);
             }
             E::Index { base, index, .. } => {
