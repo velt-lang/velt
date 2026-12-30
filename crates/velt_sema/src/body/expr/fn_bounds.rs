@@ -16,12 +16,38 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 const MAX_ALIASES: u32 = 16;
 
 impl FnCx<'_, '_> {
+    /// A fixed function bound whose result may be ignored gives the parameters
+    /// of an arrow but must not force it to discard a value. Its calls use the
+    /// same adapters as a function bound written with an `any` result.
+    pub(super) fn void_bound_result(&mut self, b: TyId, infer: bool) -> Option<TyId> {
+        let TyKind::FnPtr {
+            ret, rest: false, ..
+        } = self.cx.ty.kind(b)
+        else {
+            return None;
+        };
+        if *ret != self.cx.ty.unit || self.cx.has_type_params(b) {
+            return None;
+        }
+        let mut ty = self.cx.ty.kind(b).clone();
+        if let TyKind::FnPtr { ret, .. } = &mut ty {
+            // Like an open result in error_slots, let the body infer it.
+            // Using any here too would make keep(() => 1) return () => any.
+            *ret = if infer {
+                self.cx.ty.error
+            } else {
+                self.any_ty()?
+            };
+        }
+        Some(self.cx.ty.intern(ty))
+    }
+
     /// What a call of `f` calls: for a type parameter's value what its bound says it is, `f`
     /// itself otherwise. The function `f` is where every call site makes the parameter the bound
     /// (`fn_bound_value`), the one in an object type's call signature, and the value as an `any`
     /// where the bound takes any arguments: the call then converts them to the types the function
     /// has.
-    pub(super) fn bound_callee(&mut self, f: hir::Expr) -> hir::Expr {
+    pub(super) fn bound_callee(&mut self, f: hir::Expr, exp: Option<TyId>) -> hir::Expr {
         let f = match self.fn_bound_value(f) {
             Ok(h) => return h,
             Err(f) => f,
@@ -42,6 +68,16 @@ impl FnCx<'_, '_> {
         let boxed = match self.generic_as_any(f) {
             Ok(h) => h,
             Err(f) => return f,
+        };
+        // The static result is still void in a typed context. Where the
+        // caller keeps it as an any or unknown, ask for the actual result.
+        let b = if matches!(
+            exp.and_then(|t| self.cx.dynamic(t)),
+            Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
+        ) {
+            self.void_bound_result(b, false).unwrap_or(b)
+        } else {
+            b
         };
         match self.takes_and_gives_any(b) {
             true => boxed,

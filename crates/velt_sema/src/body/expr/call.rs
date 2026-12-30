@@ -306,12 +306,22 @@ impl FnCx<'_, '_> {
 
     /// Call through a function value (`TyKind::FnPtr`).
     pub(crate) fn call_value(&mut self, f: hir::Expr, args: &[ast::Expr], span: Span) -> hir::Expr {
+        self.call_value_as(f, args, None, span)
+    }
+
+    pub(super) fn call_value_as(
+        &mut self,
+        f: hir::Expr,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         self.cx.reject_called(f.ty);
         if self.too_few_for_bound(f.ty, args, span) {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        let f = self.bound_callee(f);
+        let f = self.bound_callee(f, exp);
         let f = match self.dynamic_apply(f, args, span) {
             Ok(h) => return h,
             Err(f) => f,
