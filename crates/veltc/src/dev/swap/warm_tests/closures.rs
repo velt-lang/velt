@@ -283,3 +283,109 @@ function main() { console.log(first(), second(), run([1])); }
         assert_eq!(d.whole, None);
     }
 }
+
+/// A closure that captures a variable more or less is a new one from then on, and those made before keep
+/// their code: each version is the cold one's, however often the edit is taken back.
+#[test]
+fn a_closure_that_captures_something_else_has_another_number() {
+    let main = "class Signal { constructor(public value: number) {} }
+type Setup = (ends: (() => void)[]) => () => string;
+class Component { constructor(readonly setup: Setup) {} }
+function component(setup: Setup): Component { return new Component(setup); }
+const Page = component((ends) => {
+  const saving = new Signal(0);
+  const presses = new Signal(0);
+  let timer: number | null = null;
+  const save = () => {
+    saving.value = 1;
+    timer = saving.value;
+  };
+  ends.push(() => {
+    if (timer !== null) { console.log(\"end\"); }
+  });
+  return () => [1, 2].map((n) => `${n} ${presses.value}`).join() + apply(save);
+});
+function apply(f: () => void): string { f(); return \"\"; }
+function main() {
+  const ends: (() => void)[] = [];
+  const show = Page.setup(ends);
+  console.log(show());
+  for (const end of ends) end();
+}
+";
+    let edits = [
+        ("timer !== null)", "timer !== null && presses.value > 1)"),
+        (
+            "saving.value = 1;",
+            "saving.value = 1; console.log(`${presses.value}`);",
+        ),
+        ("+ apply(save)", "+ apply(() => save())"),
+        // Its variable becomes one that two closures change.
+        ("console.log(\"end\");", "timer = 3;"),
+    ];
+    let mut d = Differential::start(&[("main.velt", main)]).expect("builds");
+    // What an edit counts stays counted when it is taken back.
+    d.counted = Some(Default::default());
+    for (from, to) in edits {
+        assert_eq!(main.matches(from).count(), 1, "{from}");
+        let edited = main.replacen(from, to, 1);
+        for text in [edited.as_str(), main, edited.as_str(), main] {
+            let out = d.reload(&[("main.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        }
+    }
+}
+
+/// The same where the cycle collector looks through function values: the environment that holds the edited
+/// closure is looked into by glue that names the closures of its type.
+#[test]
+fn a_closure_that_captures_something_else_is_looked_into() {
+    let main = "class Button { onPress: () => void = () => {}; next: Button | null = null; }
+class Page { buttons: Button[] = []; presses = 0; saving = false; }
+function build(): Page {
+  const page = new Page();
+  const one = new Button();
+  let timer: number | null = null;
+  const save = () => {
+    page.saving = true;
+  };
+  const end = () => {
+    if (timer !== null) page.presses = 0;
+  };
+  one.onPress = () => { save(); page.presses += 1; };
+  const two = new Button();
+  two.onPress = () => { save(); end(); one.onPress(); timer = page.presses; };
+  one.next = two;
+  two.next = one;
+  page.buttons.push(one, two);
+  return page;
+}
+function main() {
+  for (let i = 0; i < 3; i++) {
+    const page = build();
+    for (const b of page.buttons) b.onPress();
+    console.log(page.presses, page.saving);
+  }
+}
+";
+    let edits = [
+        (
+            "if (timer !== null) page",
+            "if (timer !== null && one.next === null) page",
+        ),
+        ("page.saving = true;", "page.saving = timer === null;"),
+        ("save(); page.presses += 1;", "page.presses += 1;"),
+    ];
+    let mut d = Differential::start(&[("main.velt", main)]).expect("builds");
+    d.counted = Some(Default::default());
+    for (from, to) in edits {
+        assert_eq!(main.matches(from).count(), 1, "{from}");
+        let edited = main.replacen(from, to, 1);
+        for text in [edited.as_str(), main, edited.as_str(), main] {
+            let out = d.reload(&[("main.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+            // Only what reads the closure is lowered again.
+            assert_eq!(d.whole, None, "{to}");
+        }
+    }
+}

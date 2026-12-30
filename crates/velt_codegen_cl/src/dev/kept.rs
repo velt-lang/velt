@@ -245,6 +245,7 @@ impl Kept {
 
     /// Take `change` in: `program` is the running version now, and `facts` its facts.
     pub fn apply(&mut self, facts: &mut Facts, program: &Program, change: Change) {
+        facts.leaving.clear();
         for (_, key, ..) in &change.funcs {
             if let Some(old) = facts.funcs.remove(key) {
                 self.remove(facts, key, &old);

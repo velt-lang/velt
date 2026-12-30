@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::dev::handover::reload::{reply_reload, say_ahead, wait_reload, Reloaded};
 use crate::dev::handover::{ReadFile, Stream};
@@ -39,12 +39,13 @@ pub fn serve_reloads(
     mut session: DevSession,
     mut carried: Carried,
     behind: Option<Behind>,
-    (args, hands): (&BuildArgs, bool),
+    (args, hands, behind_a_swap): (&BuildArgs, bool, bool),
 ) {
     let flags = Report {
         verbose: args.verbose,
         details: args.timings,
         hands,
+        behind: behind_a_swap,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
     let locked = args.locked;
@@ -73,8 +74,9 @@ pub fn serve_reloads(
                 ran = start(&carried);
             }
             carried.prepare(&requests.waiting);
-            while let Some(changed) = requests.wait() {
+            while let Some(changed) = requests.wait(|| carried.look(&session, flags)) {
                 step(Step::Started);
+                carried.stale.saved();
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
                     Some("stay") => {
@@ -112,6 +114,7 @@ pub fn serve_reloads(
                     let _ = say_ahead(&requests.channel, &word);
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
+                carried.stale.broken = matches!(reply, Reloaded::Failed { .. });
                 // (One built and not taken in is `own` too.)
                 if matches!(reply, Reloaded::Swapped { .. }) {
                     ran = start(&carried);
@@ -193,9 +196,19 @@ impl Requests {
         let _ = self.next.send(());
     }
 
-    /// The next request; `None` once the supervisor has gone away.
-    fn wait(&self) -> Option<Vec<PathBuf>> {
-        let changed = self.read.recv().ok();
+    /// The next request; `None` once the supervisor has gone away. Meanwhile `look` is called, and again as
+    /// long after as it says.
+    fn wait(&self, mut look: impl FnMut() -> Option<Duration>) -> Option<Vec<PathBuf>> {
+        let changed = loop {
+            let Some(next) = look() else {
+                break self.read.recv().ok();
+            };
+            match self.read.recv_timeout(next) {
+                Ok(changed) => break Some(changed),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            }
+        };
         self.waiting.store(false, Ordering::Relaxed);
         changed
     }
@@ -236,6 +249,8 @@ struct Report {
     details: bool,
     /// A version that restarts the program goes to the process that will run it (`dev/handed.rs`).
     hands: bool,
+    /// The supervisor restarts the program behind a swap that leaves old code in use (`stale`).
+    behind: bool,
 }
 
 impl Report {
@@ -472,6 +487,7 @@ fn attempt(
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
     let mut edited = vec![];
+    let mut left = stale::Left::default();
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
             Some(own) => own,
@@ -481,6 +497,9 @@ fn attempt(
         };
         let interfaces = sess.interfaces.take();
         if let Some(closures) = sess.closures.take() {
+            if flags.behind {
+                left = stale::Left::of(&closures, &sess.sm).counted(session);
+            }
             carried.closures = closures;
         }
         if let Some(before) = &carried.own {
@@ -589,6 +608,7 @@ fn attempt(
     }
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
+    session.may_leave(left.names());
     session.widening(carried.params.widened(&sess.dev_params));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
@@ -643,6 +663,9 @@ fn attempt(
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
     let files = files_read(&sess, opts, carried);
+    if taken {
+        carried.stale.swapped(left, &files);
+    }
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -658,6 +681,7 @@ mod behind;
 mod carried;
 mod compare;
 mod settled;
+mod stale;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,
 /// the first by name, or all of them and why (`whole`).

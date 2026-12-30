@@ -595,14 +595,8 @@ async function main() {{
         case.prints(mark, prints);
         let mark = case.save("main.velt", &main(plain, "one"));
         case.prints(mark, "part1 3");
-        // (A closure that is gone may still be called; an array that is gone restarts nothing.)
-        if body == held {
-            case.says(mark, "velt dev: hot-swapped");
-        } else {
-            case.says(mark, RESTARTED);
-            case.says(mark, CHECKED);
-            case.was_right();
-        }
+        // (Neither the closure, of which none is left, nor the array that is gone restarts anything.)
+        case.says(mark, "velt dev: hot-swapped");
         let mark = case.save("main.velt", &main(plain, "two"));
         case.prints(mark, "two");
         case.says(mark, CHECKED);

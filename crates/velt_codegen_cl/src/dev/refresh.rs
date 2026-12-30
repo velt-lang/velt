@@ -50,6 +50,14 @@ impl DevSession {
         self.edited = functions;
     }
 
+    /// The closures of the running version, by their names in the source, that the next version may lack,
+    /// said before its reload: values of them go on with the code they have.
+    pub fn may_leave(&mut self, closures: Vec<String>) {
+        if let Some(running) = &mut self.running {
+            running.leaving = closures;
+        }
+    }
+
     /// What the version `program`, which compiles `keys`, has the running one's block and other
     /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get what the block is reached through when
     /// an initializer runs again.

@@ -120,7 +120,7 @@ descriptor must change too, the host restarts the program.
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
 their names and types, in order, its base and its table's slots; an enum's members and their values;
-a function's parameter, result and error types, who keeps each argument, and what a closure captures; the type of a
+a function's parameter, result and error types, and who keeps each argument; the type of a
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
 its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
@@ -155,9 +155,9 @@ finish on the old code: the right behavior for a server.
 
 **Which edits hot-swap.** The host has the old and new VIR in memory and compares them per function
 key. It restarts when a type changed whose values may be alive ("What counts as the same type"), a
-closure's environment layout changed, a function's signature changed (old frames would call the new
+function's signature changed (old frames would call the new
 code with the old ABI), `main`'s already-executed part changed, a key that live data may still
-reference disappeared, a closure has the number of another, an ambiguous key changed, or a value would be
+reference disappeared (a closure's counts its values: decision 6), a closure has the number of another, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
 string and constant changes, and async bodies (through pinning). Module state is kept, but for the
@@ -243,6 +243,18 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    version that created it.
 5. **Handler state survives**: closure environments (such as `shared` counters) carry over a hot
    swap when the environment layout is unchanged, the common case.
+6. **Old code never runs on without a word.** A closure that captures something else than before, or that is
+   gone, is swapped too: values made before keep their environment and their code, new ones get the new. The
+   program counts the values of each of its closures (velt_vir `lower/closure/living.rs`: one word per
+   closure, more where an environment is made or copied, less where its memory is given back; only in code
+   for `velt dev`). When no old one is left a second after the swap (a page drawn again makes its handlers
+   anew), nothing is said. While some are, `velt dev` says which closure it is and makes the restart ready
+   beside the running program (veltc `dev/swap/stale.rs`, `dev/restart_behind.rs`), as if the save had
+   restarted it; if the last old one ends first, that is given up. A save in between gives it up too, and
+   the old ones of all versions count from then on, each with its second from the swap that left it. The
+   count never says too few: what is not given back in the way of all others counts for good. A closure that
+   captures nothing has no environment, so one that was made may live anywhere: then the save restarts at
+   once. So it does under `velt dev --control`, where the editor says when to restart.
 
 ## Compilation
 
@@ -285,7 +297,7 @@ order, each with its message:
 |---|---|
 | an ambiguous key changed | `` `k` has an ambiguous name `` |
 | a field's type, its place or a member changed | `the type of Holder.part changed`, `the fields of Holder changed` |
-| a layout name lost a structure and gained another | `Point gained a field`, `the captures of main::{closure#0} changed` |
+| a layout name lost a structure and gained another | `Point gained a field` |
 | the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
@@ -303,11 +315,12 @@ captures of one the version before had takes that one's number, wherever it is n
 the same name (`const tick = () => …`, the only one of that name in the function) is that one, edited;
 and so is one that is the only closure edited, added or taken out between the same two neighbours
 directly in the same closure (an edit of a handler is one of the closure around it as well, and each
-is told where it stands). Any other gets a number no version has used in that function. So a closure written before others leaves
-them alone, and a value made before runs its own code. One taken out restarts the program, as a live
-value may still call it, and one that may be either of two counts as taken out: a handler without a
-name that is edited in the save that also writes another beside it. The warm and the cold check of a
-save are given the same numbers.
+is told where it stands). Any other gets a number no version has used in that function, and so does one
+that captures something else than before, or holds it otherwise: its environment has another layout. So a closure
+written before others leaves them alone, and a value made before runs its own code. One taken out leaves
+the values made of it with their old code (decision 6), and one that may be either of two counts as taken
+out: a handler without a name that is edited in the save that also writes another beside it. The warm
+and the cold check of a save are given the same numbers.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
@@ -405,12 +418,14 @@ runtime keeps.
   direct calls, function values and a pinned entry; restart reasons; repeated swaps) and
   `src/tests/hot_swap_state.rs` (which module state descriptor swapped code reaches);
 - `veltc` `src/dev/swap/tests.rs` (real sources: body, async-body and generic edits swap; layout,
-  signature, `main` and capture changes restart);
+  signature and `main` changes restart); `src/dev/swap/warm_tests/closures.rs` (numbers of closures, also where
+  they capture something else) and `src/dev/swap/stale.rs` (when old code asks for a restart); `tests/reload_old_code`
+  (the restart behind a swap: made, called off, overtaken by a save; every way a function value ends is counted);
 - the reload tests in `tests/reload/`, run by `crates/veltc/tests/reload.rs` in JIT and `--exe`
   mode, with a probe asserting that no connection is refused. Each case is a sequence of saves
   with the expected outcome: swaps that keep state (`shared_counter`'s count continues,
   `module_state_kept`; `moved_lines` adds lines above a running `main`), restarts with their reasons (`struct_field`, `signature_change`,
-  `closure_captures`, `closure_removed`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
+  `closure_captures`, `closure_removed_whole`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
   `in_flight` (a slow request started before the swap answers from the old code while new
   requests get the new code).
 

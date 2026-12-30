@@ -36,6 +36,9 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
+    /// The counted types of the running version (`Carried::seed`), which `velt dev` gives to every
+    /// build of the next. `None`: none is given, so that a version counts what its own text asks for.
+    pub(super) counted: Option<velt_vir::CountedSeed>,
     /// The closures of the last version (`Session::closures`).
     pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
 }
@@ -144,6 +147,7 @@ impl Differential {
             last_own: None,
             closures: sess.closures.take().unwrap_or_default(),
             roomless: false,
+            counted: None,
         })
     }
 
@@ -161,7 +165,7 @@ impl Differential {
         }
         warm.interfaces = Some(Default::default());
         warm.running = self.interfaces.clone();
-        warm.counted_seed = Some(velt_vir::CountedSeed::default());
+        warm.counted_seed = Some(self.counted.clone().unwrap_or_default());
         warm.closures_before = Some(self.closures.clone());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
@@ -190,8 +194,12 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start(&now) {
-                let roomless = self.roomless;
-                *self = Differential { roomless, ..next };
+                let (roomless, counted) = (self.roomless, self.counted.take());
+                *self = Differential {
+                    roomless,
+                    counted,
+                    ..next
+                };
             }
             return Reload::Refused(why);
         };
@@ -225,10 +233,13 @@ impl Differential {
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
-        cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        cold.counted_seed = Some(self.counted.clone().unwrap_or_default());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
         self.closures = warm.closures.take().unwrap_or_default();
+        if self.counted.is_some() {
+            self.counted = warm.counted_seed.take();
+        }
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
         }

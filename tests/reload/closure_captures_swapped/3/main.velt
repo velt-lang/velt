@@ -1,0 +1,29 @@
+// A handler that captures another variable is swapped in: what was made of it before goes on with the
+// old code, and what is made of it after runs the new.
+import { serve } from "http-server";
+
+class Hits { n: i64 = 0; }
+
+const made: (() => string)[] = [];
+
+function handler(hits: Hits, name: string): () => string {
+  return () => {
+    hits.n += 1;
+    return `old ${hits.n}`;
+  };
+}
+
+const hits = new Hits();
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path === "/make") {
+      made.push(handler(hits, path.slice(1, 2)));
+      return new Response(`${made.length}`);
+    }
+    return new Response(path === "/show" ? made.map((f) => f()).join(", ") : "here");
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}
