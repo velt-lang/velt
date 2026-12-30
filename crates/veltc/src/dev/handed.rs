@@ -41,6 +41,8 @@ pub struct Handed {
     pub closures: ClosureNames,
     /// Where its calls of std's prebuilt hooks go; `None`: they are compiled in.
     pub library: Option<HookLibrary>,
+    /// Likewise std's lasting modules (`driver::lasting`).
+    pub lasting: Option<HookLibrary>,
     /// Every source file it was built from, with what was read of it.
     pub files: Vec<ReadFile>,
     /// The program's own files among them, by which an edit is told from another.
@@ -141,7 +143,7 @@ pub fn written(
     program: &Program,
     (seed, params): (&CountedSeed, &velt_opt::DevParams),
     closures: &ClosureNames,
-    library: Option<&HookLibrary>,
+    libraries: [Option<&HookLibrary>; 2],
     files: &[ReadFile],
     own: Vec<PathBuf>,
     [generators, c_libs, c_inputs]: [&[String]; 3],
@@ -151,18 +153,20 @@ pub fn written(
     chunks::put(out, &seed.written());
     chunks::put(out, &params.written());
     chunks::put(out, &closures.written());
-    chunks::list(out, library.into_iter(), |out, l| {
-        let HookLibrary {
-            key,
-            file,
-            symbols,
-            entries,
-        } = l;
-        text(out, key);
-        path(out, file);
-        chunks::list(out, symbols.iter(), |out, s| text(out, s));
-        chunks::list(out, entries.iter(), |out, s| text(out, s));
-    });
+    for library in libraries {
+        chunks::list(out, library.into_iter(), |out, l| {
+            let HookLibrary {
+                key,
+                file,
+                symbols,
+                entries,
+            } = l;
+            text(out, key);
+            path(out, file);
+            chunks::list(out, symbols.iter(), |out, s| text(out, s));
+            chunks::list(out, entries.iter(), |out, s| text(out, s));
+        });
+    }
     chunks::list(out, files.iter(), |out, f| {
         path(out, &f.path);
         chunks::list(out, f.contents.iter(), |out, h| chunks::number(out, *h));
@@ -208,14 +212,18 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
     let seed = CountedSeed::read(c.bytes()?)?;
     let params = velt_opt::DevParams::read(c.bytes()?)?;
     let closures = ClosureNames::read(c.bytes()?)?;
-    let library = c.list(|c| {
-        Some(HookLibrary {
-            key: c.text()?,
-            file: path(c)?,
-            symbols: c.list(Chunks::text)?,
-            entries: c.list(Chunks::text)?,
-        })
-    })?;
+    let mut library = || {
+        let library = c.list(|c| {
+            Some(HookLibrary {
+                key: c.text()?,
+                file: path(c)?,
+                symbols: c.list(Chunks::text)?,
+                entries: c.list(Chunks::text)?,
+            })
+        });
+        library.map(|l| l.into_iter().next())
+    };
+    let (library, lasting) = (library()?, library()?);
     let files = c.list(|c| {
         Some(ReadFile {
             path: path(c)?,
@@ -226,7 +234,8 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
         seed,
         params,
         closures,
-        library: library.into_iter().next(),
+        library,
+        lasting,
         files,
         own: c.list(path)?,
         generators: c.list(Chunks::text)?,
@@ -245,12 +254,13 @@ fn os_text(bytes: &[u8]) -> Option<OsString> {
     String::from_utf8(bytes.to_vec()).ok().map(OsString::from)
 }
 
-/// Takes the version the supervisor has for this process, ready to be loaded: std's hook library is open.
+/// Takes the version the supervisor has for this process, ready to be loaded: std's hook libraries are open.
 pub fn take(socket: &std::ffi::OsStr) -> Result<Handed, String> {
     let bytes = super::handover::program::ask(socket).map_err(|e| e.to_string())?;
     let handed = read(&bytes)?;
     drop(bytes);
     driver::pin_library(handed.library.clone())?;
+    driver::lasting::pin(handed.lasting.clone())?;
     Ok(handed)
 }
 
