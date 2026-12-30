@@ -96,6 +96,7 @@ mod host;
 mod int;
 mod intrinsic;
 mod packed;
+mod path;
 mod place;
 mod print;
 mod trim;
@@ -105,6 +106,7 @@ pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
 pub use packed::Packed;
+pub use path::ProjPath;
 pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -543,14 +545,14 @@ pub enum Proj {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub local: Local,
-    pub proj: Vec<Proj>,
+    pub proj: ProjPath,
 }
 
 impl Place {
     pub fn local(l: Local) -> Self {
         Place {
             local: l,
-            proj: vec![],
+            proj: [].into(),
         }
     }
 }
