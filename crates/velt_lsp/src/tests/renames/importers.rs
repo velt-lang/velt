@@ -177,60 +177,78 @@ fn importers_in_a_package_without_an_open_folder() {
     client.shutdown();
 }
 
-/// The words of a file that doesn't parse: what was read of its imports may not be all.
+/// A file that doesn't parse and has the name as a word: what was read of its imports may not be all.
 #[test]
 fn an_importer_with_an_error() {
-    let broken = "function mess( {\nimport { make } from \"./il\";\nmake(";
-    left(
-        asked(&[("il.velt", LIB), ("im.velt", broken)], "make"),
-        "make",
-        &["im.velt"],
-    );
-    let other = broken.replace("./il", "./other");
-    let files = [("il.velt", LIB), ("im.velt", other.as_str())];
-    assert_eq!(asked(&files, "make"), Ok(1));
+    for broken in [
+        "function mess( {\nimport { make } from \"./il\";\nmake(",
+        "const m = ( ;\nimport { make } from \"./has space\";",
+    ] {
+        let said = asked(&[("il.velt", LIB), ("im.velt", broken)], "make");
+        left(said, "make", &["im.velt", "syntax error"]);
+        let other = broken.replace("make", "remake");
+        let files = [("il.velt", LIB), ("im.velt", other.as_str())];
+        assert_eq!(asked(&files, "make"), Ok(1));
+    }
 }
 
-/// A folder that hides, one of a build, and links to a file and to a folder: whichever way a file is loaded,
-/// it is one, and what it imports is.
+/// Links, from and to.
+type Links<'a> = &'a [(&'a str, &'a str)];
+
+/// Asks for a rename of `make` and one of `LIMIT` in the first of `files`, on disk with `links` between them;
+/// with the workspace's folder (`ws`, if there is one) and without.
+#[cfg(unix)]
+fn asked_on_disk(files: &[(&str, &str)], links: Links) -> Vec<[Result<usize, String>; 2]> {
+    let tmp = tempfile::tempdir().unwrap();
+    for (link, to) in links {
+        let link = tmp.path().join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let target = link.parent().unwrap().join(to);
+        if !to.ends_with(".velt") {
+            std::fs::create_dir_all(target).unwrap();
+        }
+        std::os::unix::fs::symlink(to, link).unwrap();
+    }
+    for (name, text) in files {
+        let path = tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    if files[0].0.starts_with("src/") {
+        let package = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"core\", version: \"0.1.0\" };\n";
+        std::fs::write(tmp.path().join("package.velt"), package).unwrap();
+    }
+    let ws = tmp.path().join("ws");
+    let root = Url::from_file_path(if ws.is_dir() { &ws } else { tmp.path() }).unwrap();
+    let doc = Url::from_file_path(tmp.path().join(files[0].0)).unwrap();
+    let starts = [
+        json!({ "capabilities": {} }),
+        json!({ "capabilities": {}, "rootUri": root }),
+    ];
+    let answers = starts.map(|init| {
+        let mut client = Client::start_with(init);
+        client.open(&doc, LIB);
+        let said = ["make", "LIMIT"].map(|name| ask(&mut client, &doc, LIB, name));
+        client.shutdown();
+        said
+    });
+    answers.into()
+}
+
+/// A folder that hides, one of a build, one of npm, and a link that an importer is behind.
 #[cfg(unix)]
 #[test]
 fn importers_behind_links_and_in_hidden_folders() {
-    use std::os::unix::fs::symlink;
-    // (Files: the first is renamed in. Links: from, to.)
-    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, &'a str)], &'a str);
     let make = |spec: &str| format!("import {{ make }} from \"{spec}\";\nconsole.log(make());");
-    let (alias, lib, up, other) = (
-        make("./alias"),
-        make("./il"),
-        make("../il"),
-        make("./other"),
-    );
-    let cases: [Case; 8] = [
-        (
-            &[("il.velt", LIB), ("use.velt", &alias)],
-            &[("alias.velt", "il.velt")],
-            "use.velt",
-        ),
-        (
-            &[("ws/linked/il.velt", LIB), ("real/use.velt", &lib)],
-            &[("ws/linked", "../real")],
-            "use.velt",
-        ),
+    let (up, npm) = (make("../il"), make("../../il"));
+    let (linked, folder) = (make("./node_modules/core/il"), make("./node_modules/core"));
+    let cases: [(&[(&str, &str)], Links, &str); 6] = [
         (&[("il.velt", LIB), (".example/u.velt", &up)], &[], "u.velt"),
         (&[("il.velt", LIB), ("target/u.velt", &up)], &[], "u.velt"),
         (
-            &[
-                ("il.velt", LIB),
-                ("node_modules/x/u.velt", &make("../../il")),
-            ],
+            &[("il.velt", LIB), ("node_modules/x/u.velt", &npm)],
             &[],
             "u.velt",
-        ),
-        (
-            &[("src/index.velt", LIB), ("use.velt", &other)],
-            &[("other", "src")],
-            "use.velt",
         ),
         // `../il` from where the link is, not from where it leads.
         (
@@ -238,55 +256,65 @@ fn importers_behind_links_and_in_hidden_folders() {
             &[("ws/linked", "../real/deep")],
             "use.velt",
         ),
-        // A folder in itself.
+        // npm's link to a package of the workspace.
         (
-            &[("il.velt", LIB), ("use.velt", &lib)],
-            &[("again", ".")],
+            &[("packages/a/il.velt", LIB), ("use.velt", &linked)],
+            &[("node_modules/core", "../packages/a")],
+            "use.velt",
+        ),
+        (
+            &[("src/index.velt", LIB), ("use.velt", &folder)],
+            &[("node_modules/core", "../src")],
             "use.velt",
         ),
     ];
     for (files, links, left_behind) in cases {
-        let tmp = tempfile::tempdir().unwrap();
-        for (link, to) in links {
-            let link = tmp.path().join(link);
-            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-            let target = link.parent().unwrap().join(to);
-            if !to.ends_with(".velt") {
-                std::fs::create_dir_all(target).unwrap();
+        for (k, [make, limit]) in asked_on_disk(files, links).into_iter().enumerate() {
+            // Without the workspace's folder only a package's files are known.
+            if k == 0 && files[0].0.starts_with("packages/") {
+                continue;
             }
-            symlink(to, link).unwrap();
-        }
-        for (name, text) in files {
-            let path = tmp.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
-        if files[0].0.starts_with("src/") {
-            let package = "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"core\", version: \"0.1.0\" };\n";
-            std::fs::write(tmp.path().join("package.velt"), package).unwrap();
-        }
-        let ws = tmp.path().join("ws");
-        let root = Url::from_file_path(if ws.is_dir() { &ws } else { tmp.path() }).unwrap();
-        let doc = Url::from_file_path(tmp.path().join(files[0].0)).unwrap();
-        for init in [
-            json!({ "capabilities": {} }),
-            json!({ "capabilities": {}, "rootUri": root }),
-        ] {
-            let mut client = Client::start_with(init);
-            client.open(&doc, LIB);
-            let said = ask(&mut client, &doc, LIB, "make");
-            assert!(said.is_err(), "{files:?} {links:?}: {said:?}");
+            assert!(make.is_err(), "{files:?} {links:?}: {make:?}");
             // One file, named once.
-            assert_eq!(
-                said.as_ref().unwrap_err().matches(".velt`").count(),
-                1,
-                "{said:?}"
-            );
-            left(said, "make", &[left_behind]);
-            assert_eq!(ask(&mut client, &doc, LIB, "LIMIT"), Ok(1));
-            client.shutdown();
+            let times = make.as_ref().unwrap_err().matches(".velt`").count();
+            assert_eq!(times, 1, "{make:?}");
+            left(make, "make", &[left_behind]);
+            assert_eq!(limit, Ok(1));
         }
     }
+}
+
+/// A module that a link leads to, or that is in a folder one leads to, has other names: which files import it
+/// by those isn't told, and nothing it exports is renamed.
+#[cfg(unix)]
+#[test]
+fn a_module_with_a_link_to_it() {
+    let cases: [(&str, Links, &str); 5] = [
+        ("il.velt", &[("alias.velt", "il.velt")], "alias.velt`"),
+        (
+            "il.velt",
+            &[("sub/index.velt", "../il.velt")],
+            "sub/index.velt`",
+        ),
+        ("ws/linked/il.velt", &[("ws/linked", "../real")], "linked`"),
+        ("src/index.velt", &[("other", "src")], "other`"),
+        // A folder in itself.
+        ("il.velt", &[("again", ".")], "again`"),
+    ];
+    for (module, links, link) in cases {
+        let answers = asked_on_disk(&[(module, LIB)], links);
+        // (Without the workspace's folder nothing is known of a link beside the module's own.)
+        let known = if module.starts_with("ws/") { 1 } else { 0 };
+        for said in answers.into_iter().skip(known).flatten() {
+            let said = said.expect_err("a link leads to it");
+            assert!(said.contains("also reached through the link"), "{said}");
+            assert!(said.contains(link), "{said}");
+        }
+    }
+    // One to something else.
+    let files = [("ws/il.velt", LIB), ("real/a.velt", "console.log(1);")];
+    let said = asked_on_disk(&files, &[("ws/linked", "../real")]);
+    assert_eq!(said, [[Ok(1), Ok(1)], [Ok(1), Ok(1)]]);
 }
 
 #[test]

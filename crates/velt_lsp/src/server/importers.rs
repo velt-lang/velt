@@ -2,8 +2,9 @@
 //! disk. The rename doesn't change them, so with one it is refused.
 //!
 //! A file is known by its real path, whatever links lead to it, and every source file of the workspace is
-//! looked at ([`super::sources`]). What can't be told is a no: a folder that can't be read, an import that
-//! isn't resolved here and may be of the module, a file that doesn't parse and has the words.
+//! looked at ([`super::sources`]). What can't be told is a no: a folder that can't be read, a module that a
+//! link leads to, an import that isn't resolved here and may be of the module, a file that doesn't parse and
+//! has the name as a word.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -74,6 +75,13 @@ impl Server<'_> {
         while next < lost.len() {
             let (module, name) = lost[next].clone();
             next += 1;
+            if let Some(link) = sources.link_to(&module) {
+                return Err(unknown(format!(
+                    "`{}` is also reached through the link `{}`",
+                    self.shown(&module),
+                    self.shown(link)
+                )));
+            }
             let ends = sources.ends(&module);
             for (path, says) in &files {
                 let names = |spec: &str| {
@@ -84,7 +92,13 @@ impl Server<'_> {
                 let imports = match says {
                     Says::Imports(imports) => imports,
                     Says::Words(text) => {
-                        let has = takes_all(text) || text.contains(&name) || text.contains(new);
+                        if has_word(text, &name) && !reached.contains(&real(path)) {
+                            return Err(unknown(format!(
+                                "`{}` has a syntax error and names `{name}`",
+                                self.shown(path)
+                            )));
+                        }
+                        let has = takes_all(text) || text.contains(new);
                         if has && specs(text).any(names) {
                             found.insert(real(path), path);
                         }
@@ -184,6 +198,14 @@ fn may_end_so(spec: &str, ends: &HashSet<String>) -> bool {
     ends.contains(&last) || cuts.any(|stem| ends.contains(stem))
 }
 
+/// Is `word` in `text`, and no part of a longer name?
+fn has_word(text: &str, word: &str) -> bool {
+    let of_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].ends_with(of_name) && !text[at + word.len()..].starts_with(of_name)
+    })
+}
+
 /// May `text` have an `import * as` or an `export * from`? Most files have a `*` for something else.
 fn takes_all(text: &str) -> bool {
     text.split('*').skip(1).any(|after| {
@@ -217,6 +239,16 @@ fn a_relative_import_is_told_by_its_last_part() {
     let index = ends(&["index", "ui", "", ".", ".."]);
     for spec in ["./ui", "./ui/index", ".", "..", "./"] {
         assert!(may_end_so(spec, &index), "{spec}");
+    }
+}
+
+#[test]
+fn a_word_is_no_part_of_a_name() {
+    for text in ["make", "x.make()", "{make}", "remake make"] {
+        assert!(has_word(text, "make"), "{text}");
+    }
+    for text in ["", "remake", "makes", "make_", "$make", "make2"] {
+        assert!(!has_word(text, "make"), "{text}");
     }
 }
 

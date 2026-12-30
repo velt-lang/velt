@@ -14,8 +14,11 @@ pub(super) struct Sources {
     pub files: Vec<PathBuf>,
     /// The links to folders, and where each leads.
     folders: Vec<(PathBuf, PathBuf)>,
-    /// What the links are called, without the extension, in lowercase.
-    links: HashSet<String>,
+    /// Every link to a file or folder, and where it leads; without those in a `node_modules`, where npm puts
+    /// one to each package of a workspace.
+    links: Vec<(PathBuf, PathBuf)>,
+    /// What the links in a `node_modules` are called, without the extension, in lowercase.
+    installed: HashSet<String>,
     walked: HashSet<PathBuf>,
     entries: usize,
 }
@@ -31,7 +34,8 @@ impl Sources {
         let mut sources = Sources {
             files: vec![],
             folders: vec![],
-            links: HashSet::new(),
+            links: vec![],
+            installed: HashSet::new(),
             walked: HashSet::new(),
             entries: 0,
         };
@@ -68,7 +72,10 @@ impl Sources {
             }
             let kind = entry.file_type().map_err(cannot)?;
             if kind.is_symlink() {
-                self.links.insert(stem(&path));
+                match path.components().any(|c| c.as_os_str() == "node_modules") {
+                    true => _ = self.installed.insert(stem(&path)),
+                    false => self.links.push((path.clone(), real(&path))),
+                }
             }
             if kind.is_dir() || kind.is_symlink() && path.is_dir() {
                 // (It has no source file: its branches' names may end like one's.)
@@ -90,9 +97,10 @@ impl Sources {
     }
 
     /// What the last part of an import that names `module` can be, in lowercase and without an extension:
-    /// its own name, its folder's for an `index`, or any link's.
+    /// its own name, its folder's for an `index`, or that of a link in a `node_modules`. (With another link to
+    /// it nothing is told: [`Sources::link_to`].)
     pub fn ends(&self, module: &Path) -> HashSet<String> {
-        let mut ends = self.links.clone();
+        let mut ends = self.installed.clone();
         for module in [module.to_path_buf(), real(module)] {
             let own = stem(&module);
             if own == "index" {
@@ -102,6 +110,14 @@ impl Sources {
             ends.insert(own);
         }
         ends
+    }
+
+    /// A link to `module` or to a folder it is in: by it the module has other names.
+    pub fn link_to(&self, module: &Path) -> Option<&Path> {
+        let module = real(module);
+        let mut links = self.links.iter();
+        let (link, _) = links.find(|(link, to)| module.starts_with(to) && *link != module)?;
+        Some(link)
     }
 
     /// The paths by which the file at `path` may be loaded: its own, and those through links to a folder it

@@ -330,11 +330,11 @@ fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
     answer
 }
 
-/// Whichever way a program reaches the file, it is that file: through a link to it or to its folder, or
-/// from a folder that hides.
+/// A file that a link leads to, or to a folder it is in, has other names, and an importer may be in a
+/// folder that hides: the name stays.
 #[cfg(unix)]
 #[test]
-fn an_importer_behind_a_link_keeps_the_name() {
+fn a_link_or_a_hidden_importer_keeps_the_name() {
     use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir().expect("temp dir");
     let dir = |name: &str| {
@@ -345,15 +345,16 @@ fn an_importer_behind_a_link_keeps_the_name() {
     let import = |spec: &str| format!("import {{ alpha }} from \"{spec}\";\nconsole.log(alpha);\n");
     let write = |path: &Path, text: &str| std::fs::write(path, text).expect("a file");
     let lib = "export const alpha = 1;\n";
-    let use_it = [
-        ("file", "file", "lib.velt", "use.velt"),
-        ("ws", "ws", "linked/lib.velt", "real/use.velt"),
-        ("index", "index", "src/index.velt", "use.velt"),
-        ("hidden", "hidden", "lib.velt", ".example/use.velt"),
+    let cases = [
+        ("file", "lib.velt", "`alias.velt`"),
+        ("ws", "linked/lib.velt", "`linked`"),
+        ("index", "src/index.velt", "`other`"),
+        ("hidden", "lib.velt", "`.example/use.velt`"),
     ];
     let file = dir("file");
     write(&file.join("lib.velt"), lib);
-    symlink("lib.velt", file.join("alias.velt")).expect("a link");
+    let alias = file.join("alias.velt");
+    symlink("lib.velt", &alias).expect("a link");
     write(&file.join("use.velt"), &import("./alias"));
     let real = dir("real");
     write(&real.join("lib.velt"), lib);
@@ -365,11 +366,12 @@ fn an_importer_behind_a_link_keeps_the_name() {
     write(&index.join("use.velt"), &import("./other"));
     write(&dir("hidden").join("lib.velt"), lib);
     write(&dir("hidden/.example").join("use.velt"), &import("../lib"));
-    for (folder, of, lib, user) in use_it {
-        let answer = alone(tmp.path(), folder, &format!("{of}/{lib}"));
+    for (folder, lib, why) in cases {
+        let answer = alone(tmp.path(), folder, &format!("{folder}/{lib}"));
         let said = answer["error"]["message"].as_str().unwrap_or_default();
-        assert!(said.contains(user), "{folder}: {answer:#}");
+        assert!(said.contains(why), "{folder}: {answer:#}");
     }
+    std::fs::remove_file(alias).expect("the link");
     write(&file.join("use.velt"), &import("./other"));
     let answer = alone(tmp.path(), "file", "file/lib.velt");
     assert!(answer["result"]["changes"].is_object(), "{answer:#}");
