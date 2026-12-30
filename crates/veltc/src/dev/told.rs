@@ -66,6 +66,16 @@ pub(super) fn unlike(why: &str) -> String {
     )
 }
 
+/// Likewise of one in whose place the program its sources give was taken in.
+pub(super) fn mended(why: &str) -> String {
+    format!("{}; it is what they give now", unlike(why))
+}
+
+/// Of a version whose `main` isn't what its sources give, where the rest was taken in.
+pub(super) fn stays_as_it_ran() -> &'static str {
+    "`main` already ran and stays as it was made: a build of its sources gives another"
+}
+
 /// Likewise of one that has only more than its sources give, which goes on.
 pub(super) fn goes_on(why: &str) -> String {
     format!(

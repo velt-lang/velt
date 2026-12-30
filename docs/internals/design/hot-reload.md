@@ -371,7 +371,7 @@ the time of the code alone, not of the front end.
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
   its lines, the counted types, the closures' numbers and the
-  hook library. It ends in one of six ways:
+  hook library. It ends in one of seven ways:
   - the *same*: the next save goes on from it;
   - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
     watcher was not there yet, which builds them once until the next save. A program that isn't the same
@@ -381,14 +381,16 @@ the time of the code alone, not of the front end.
   - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
     ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
     `-v` says so, and the next save is built;
-  - *more than its sources give*: it counts more types (one that only code taken out by now had stays counted
-    while the program runs), or a function of std's or of the compiler's is called the same and has more code (a
-    case for a class of a std module that is loaded and not used any more). Its values and its code agree, so
-    it runs on. A line says so, with what differs, to be reported; the next save is built from nothing and
-    compared with what runs. Nothing it lacks, nothing laid out, called or counted otherwise, and no other
-    function of the program's own passes for more (velt_vir `CountedSeed::beyond`, velt_codegen_cl
-    `Whole::has_only_more_than`). With `VELT_DEV_VERIFY=1` it is a fault like the next.
-  - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
+  - *brought to its sources*: where the two differ, the version the sources give, which the check has built, is
+    taken in by the swap any save built from nothing goes through, and the next save goes on from it. A kept
+    check still has what uses of std needed that were taken out since (classes, cases, an error a function may
+    throw), so such a version is seldom a fault. `main` stays as it already ran, and a line says so where the
+    sources give another. Another function of the program's own that differed is said, always, to be reported. A save that has come meanwhile goes first, and is built;
+  - *runs on*: that swap isn't possible, as values that live would be of two kinds. No function of the program's own
+    differs, all types the sources count are counted, types both know are laid out the same (velt_vir
+    `CountedSeed::beyond`) and functions both have are called the same (velt_codegen_cl `Whole::is_called_as`). A
+    line says so and why, to be reported; the next save is built from nothing;
+  - *another program of the same sources*, anything else, or with `VELT_DEV_VERIFY=1` any difference: a fault of the compiler's. That version doesn't run on: the
     supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
     then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the
     program's process ends itself.

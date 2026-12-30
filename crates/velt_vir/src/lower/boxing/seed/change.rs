@@ -253,30 +253,42 @@ impl CountedSeed {
             let first = runs.difference(of_sources).next();
             more = more.or_else(|| first.map(|name| more_of(name, what)));
         }
-        if self.any_call_keys != sources.any_call_keys
-            || self.any_write_keys != sources.any_write_keys
-        {
-            return Err("other members are called or written through an `any`".into());
+        // Code that takes a member to be called or written through an `any` where none is does more than it must.
+        for (runs, of_sources, what) in [
+            (&self.any_call_keys, &sources.any_call_keys, "called"),
+            (&self.any_write_keys, &sources.any_write_keys, "written"),
+        ] {
+            let said = |name: &String| format!("`{name}` is {what} through an `any`");
+            if let Some(name) = of_sources.difference(runs).next() {
+                return Err(format!("{} in its sources alone", said(name)));
+            }
+            more = more.or_else(|| runs.difference(of_sources).next().map(said));
         }
-        if let Some(what) = self.choice_change(sources) {
+        // A word more in every `any` table, that nobody asks for once the sources hold no such value.
+        let wider = |runs: bool, of_sources: bool| runs && !of_sources;
+        let weak = |seed: &Self| seed.unseeded_flags.contains(&true);
+        if let Some(what) = self.table_change(sources) {
+            if wider(sources.any_walked, self.any_walked) || wider(weak(sources), weak(self)) {
+                return Err(what);
+            }
+            more = more.or(Some(what));
+        }
+        if let Some(what) = self.flag_change(sources) {
             return Err(what);
         }
         for (name, shape) in &sources.shapes.0 {
-            match self.shapes.0.get(name) {
-                Some(runs) if runs == shape => {}
-                Some(runs) if is_stub_of(shape, runs) => {
-                    more = more.or_else(|| Some(more_of(name, "used")));
-                }
-                _ => return Err(format!("{} is made otherwise", shown_name(name))),
+            if self.shapes.0.get(name) != Some(shape) {
+                return Err(format!("{} is made otherwise", shown_name(name)));
             }
         }
+        // One the sources alone have is called by nothing that runs: a function may have an instance of its own
+        // for a type that is counted (`f_Z1`).
         for (function, passing) in &sources.shapes.1 {
-            let runs = self.shapes.1.get(function);
-            if runs != Some(passing) {
-                let how = runs.map_or("is in its sources alone", |_| {
-                    "takes its arguments otherwise"
-                });
-                return Err(format!("{} {how}", crate::mangle::demangle(function)));
+            let shown = || crate::mangle::demangle(function);
+            match self.shapes.1.get(function) {
+                Some(runs) if runs == passing => {}
+                Some(_) => return Err(format!("{} takes its arguments otherwise", shown())),
+                None => more = more.or_else(|| Some(format!("{} is not there", shown()))),
             }
         }
         let first = (self.shapes.0.keys()).find(|name| !sources.shapes.0.contains_key(*name));
@@ -304,12 +316,21 @@ impl CountedSeed {
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {
+        (self.table_change(next)).or_else(|| self.flag_change(next))
+    }
+
+    /// A choice of the whole program that gives the tables of `any` values another word.
+    fn table_change(&self, next: &Self) -> Option<String> {
         if self.unseeded_flags != next.unseeded_flags {
             return Some("whether `object` values can be held weakly changed".to_string());
         }
         if self.any_walked != next.any_walked {
             return Some("the `any` tables' trace slot changed".to_string());
         }
+        None
+    }
+
+    fn flag_change(&self, next: &Self) -> Option<String> {
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
             .map(|(_, what)| format!("{what} changed"))
@@ -374,19 +395,6 @@ impl CountedSeed {
     }
 }
 
-/// Is `shape` that of a class of std's no code of its program uses, whose fields alone are known, and `runs` the
-/// same class in a program that does?
-fn is_stub_of(shape: &[super::super::shapes::Shape], runs: &[super::super::shapes::Shape]) -> bool {
-    let of_table = |(name, is): &(String, String)| name == "extends" || is.is_empty();
-    let stub = |(fields, all): (&super::super::shapes::Shape, &super::super::shapes::Shape)| {
-        let rest = all.strip_prefix(fields.as_slice());
-        rest.is_some_and(|rest| {
-            rest.first().is_some_and(|f| f.0 == "extends") && rest.iter().all(of_table)
-        })
-    };
-    shape.len() == runs.len() && shape.iter().zip(runs).all(stub)
-}
-
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.
 fn shown_name(name: &str) -> String {
     match name.split_once(' ') {
@@ -429,16 +437,28 @@ fn a_running_program_may_count_more_and_nothing_less_or_otherwise() {
     assert_eq!(made("a", "own").beyond(&made("a", "own")), Ok(None));
     assert!(made("a", "own").beyond(&made("b", "own")).is_err());
     assert!(made("a", "own").beyond(&made("a", "borrow")).is_err());
-    // A class that no code of the sources uses is known by its fields alone.
-    let mut used = made("a", "own");
-    let parts = &mut used.shapes.0.get_mut("adt C").expect("the class")[0];
-    parts.push(("extends".into(), "B".into()));
-    parts.push(("C.text".into(), String::new()));
-    assert!(matches!(used.beyond(&made("a", "own")), Ok(Some(_))));
-    assert!(made("a", "own").beyond(&used).is_err() && used.beyond(&made("b", "own")).is_err());
+    let writes = of(&|s| _ = s.any_write_keys.insert("x".into()));
+    assert!(matches!(
+        writes.beyond(&CountedSeed::default()),
+        Ok(Some(_))
+    ));
+    assert!(CountedSeed::default().beyond(&writes).is_err());
+    let walked = of(&|s| s.any_walked = true);
+    let weak = of(&|s| s.unseeded_flags = vec![true]);
+    let neither = of(&|s| s.unseeded_flags = vec![false]);
+    let both = of(&|s| (s.any_walked, s.unseeded_flags) = (true, vec![true]));
+    for one in [&walked, &weak] {
+        assert!(matches!(one.beyond(&neither), Ok(Some(_))));
+        assert!(matches!(both.beyond(one), Ok(Some(_))));
+        assert!(neither.beyond(one).is_err() && one.beyond(&both).is_err());
+    }
+    assert!(walked.beyond(&weak).is_err() && weak.beyond(&walked).is_err());
     let nothing = CountedSeed::default();
     assert!(matches!(made("a", "own").beyond(&nothing), Ok(Some(_))));
     assert!(nothing.beyond(&made("a", "own")).is_err());
+    // A function is called in one way by both, or by one of the two alone.
+    let called = |f: &'static str| of(&move |s| _ = s.shapes.1.insert(f.into(), "o".into()));
+    assert!(matches!(called("f_Z1").beyond(&called("f")), Ok(Some(_))));
 }
 
 #[test]
