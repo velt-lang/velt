@@ -1,1 +1,1 @@
-stdout: a+b
+stdout: b a | 15 | b a3 | a+b

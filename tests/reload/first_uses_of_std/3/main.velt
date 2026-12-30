@@ -1,10 +1,13 @@
-// Edits whose code is the first to use something of std, each in place of the one before: a number
-// printed, a Map, a sort with a function, an `any`, a regular expression, JSON, a mark of
-// `performance` (whose module keeps a Map of them), a date.
+// Edits whose code is the first to use something of std, each beside the ones before: a number's text,
+// a Map, a sort with a function, an `any`, a regular expression, JSON, a mark of `performance` (whose
+// module keeps a Map of them), a date.
 let n = 3;
 
 function use(s: string): string {
-  const m = new Map<string, number>([[s, n]]); let all = ""; m.forEach((v, k) => { all += k + v; }); return all;
+  const out = [s];
+  out.push(String(n * 5));
+  const m = new Map<string, number>([[s, n]]); m.forEach((v, k) => { out.push(k + v); });
+  return out.join(" | ");
 }
 
 async function main() {

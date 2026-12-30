@@ -44,7 +44,7 @@ impl Cx<'_> {
             hir::Def::Adt(a) => {
                 a.kind != AdtKind::Class
                     && !a.is_copy
-                    && self.marked(crate::lower::not_there::Mark::Assigned, d)
+                    && self.marked(crate::lower::std_defs::not_there::Mark::Assigned, d)
             }
             _ => false,
         }

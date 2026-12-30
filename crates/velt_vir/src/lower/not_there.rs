@@ -8,13 +8,13 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId};
 
-use super::record::{between, Overview};
-use super::whole::Whole;
-use super::Cx;
+use crate::lower::record::{between, Overview};
+use crate::lower::whole::Whole;
+use crate::lower::Cx;
 
 /// How it was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum By {
+pub(in crate::lower) enum By {
     /// `Cx::prelude_def`: a function or class that is loaded.
     Name,
     /// `Cx::std_module_loaded`, by a name in the module.
@@ -31,7 +31,7 @@ pub(super) enum By {
 
 /// What sema found the program's code to do with the objects of a type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum Mark {
+pub(in crate::lower) enum Mark {
     /// `Program::assigned_objects`.
     Assigned,
     /// `Program::freezable`.
@@ -53,7 +53,7 @@ impl Mark {
 /// What was asked for in vain; and what else code newly reached in std may answer otherwise, whatever the
 /// answer was: the hooks the program needs, by index, and the [`Mark`]s of types.
 #[derive(Default)]
-pub(super) struct NotThere {
+pub(in crate::lower) struct NotThere {
     names: RefCell<FxHashSet<(By, String)>>,
     hooks: RefCell<FxHashSet<usize>>,
     marks: RefCell<FxHashSet<(Mark, DefId)>>,
@@ -61,7 +61,7 @@ pub(super) struct NotThere {
 
 impl Cx<'_> {
     /// Notes that `name` isn't there, for a reload that brings it.
-    pub(super) fn note_not_there(&self, by: By, name: &str) {
+    pub(in crate::lower) fn note_not_there(&self, by: By, name: &str) {
         if self.glue_slots.keep_all {
             let mut asked = self.not_there.names.borrow_mut();
             asked.insert((by, name.into()));
@@ -69,7 +69,7 @@ impl Cx<'_> {
     }
 
     /// Does the program need the hook `index` of std (velt_common `std_hooks::hook_index`)?
-    pub(super) fn demands(&self, index: usize) -> bool {
+    pub(in crate::lower) fn demands(&self, index: usize) -> bool {
         if self.glue_slots.keep_all {
             self.not_there.hooks.borrow_mut().insert(index);
         }
@@ -77,7 +77,7 @@ impl Cx<'_> {
     }
 
     /// Has the type `d` the mark `mark`?
-    pub(super) fn marked(&self, mark: Mark, d: DefId) -> bool {
+    pub(in crate::lower) fn marked(&self, mark: Mark, d: DefId) -> bool {
         if self.glue_slots.keep_all {
             self.not_there.marks.borrow_mut().insert((mark, d));
         }
@@ -86,7 +86,7 @@ impl Cx<'_> {
 
     /// Does the program have the code of `d`, a definition of std's? Sema leaves out what no live code
     /// reaches (`hir::Program::unchecked`).
-    pub(super) fn has_code(&self, d: DefId) -> bool {
+    pub(in crate::lower) fn has_code(&self, d: DefId) -> bool {
         let has = !self.hir.unchecked().contains(&d);
         if !has {
             self.note_not_there(By::Code, self.name_of(d));
@@ -105,7 +105,7 @@ impl Cx<'_> {
     }
 
     /// What was asked for and has another answer now, in a reload's program, whose last one is `old`.
-    pub(super) fn there_now(&self, old: &hir::Program) -> Vec<String> {
+    pub(in crate::lower) fn there_now(&self, old: &hir::Program) -> Vec<String> {
         let (old, o) = (Whole::new(old), between());
         let new = self.hir;
         let mut found: BTreeSet<String> = self.names_there_now(o).into_iter().collect();

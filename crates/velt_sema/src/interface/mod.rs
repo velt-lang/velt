@@ -197,8 +197,8 @@ impl Summary {
         let mut fns: FxHashMap<String, Vec<u64>> = FxHashMap::default();
         let mut unchecked = FxHashSet::default();
         let mut defs = Defined::default();
-        let made: FxHashSet<DefId> = (p.anon_shapes.iter().map(|(_, d)| *d))
-            .chain(p.union_shapes.iter().map(|(_, d)| *d))
+        let made: FxHashSet<DefId> = (p.anon_shapes.values().copied())
+            .chain(p.union_shapes.values().copied())
             .chain(p.union_templates.values().copied())
             .collect();
         for (i, d) in p.defs.iter().enumerate() {

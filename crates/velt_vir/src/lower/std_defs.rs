@@ -22,12 +22,15 @@
 //! function named by a receiver's prefix without a row (`anyStr_trimLeft`), which lowering would
 //! never call, is an internal error in any program that loads its module (`unlisted_method`).
 
+#[path = "not_there.rs"]
+pub(super) mod not_there;
+use not_there::By;
+
 use std::cell::OnceCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::not_there::By;
 use super::whole::Whole;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
