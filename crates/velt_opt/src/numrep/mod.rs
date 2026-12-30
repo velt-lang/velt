@@ -100,6 +100,12 @@ pub(crate) fn int32_helpers(funcs: &[Function]) -> Vec<bool> {
     instances_of(funcs, &INT32_HELPERS)
 }
 
+/// The arrays' aggregate.
+fn array_of(aggs: &[AggLayout]) -> Option<AggId> {
+    let at = aggs.iter().position(|a| a.name == velt_vir::ARRAY_AGG_NAME);
+    at.map(|i| AggId(i as u32))
+}
+
 fn fields_of(agg: &AggLayout) -> Vec<Ty> {
     agg.fields.iter().map(|f| f.0).collect()
 }
@@ -113,7 +119,7 @@ pub(crate) struct Env<'p> {
     /// inline ASCII path (`velt_vir` `lower/strings.rs`)?
     char_code_at: Vec<bool>,
     /// The arrays' aggregate: its field 1 is a length, below 2^53.
-    array: Option<AggId>,
+    pub array: Option<AggId>,
     /// Per aggregate, its field types: the type of a value read from a field.
     field_tys: std::sync::Arc<Vec<Vec<Ty>>>,
     /// Facts about parameters that every call passes a constant (`params`).
@@ -144,10 +150,7 @@ impl<'p> Env<'p> {
     ) -> Env<'p> {
         let float_index = instances_of(funcs, &FLOAT_INDEX);
         let char_code_at = instances_of(funcs, &[flow::CHAR_CODE_AT]);
-        let array = aggs
-            .iter()
-            .position(|a| a.name == velt_vir::ARRAY_AGG_NAME)
-            .map(|i| AggId(i as u32));
+        let array = array_of(aggs);
         let field_tys = std::sync::Arc::new(aggs.iter().map(fields_of).collect());
         Env {
             externs: Cow::Borrowed(externs),
@@ -186,7 +189,19 @@ impl<'p> Env<'p> {
         tys.resize(aggs.len(), vec![]);
         for &i in &changed.aggs {
             tys[i] = fields_of(&aggs[i]);
+            // The program's first array.
+            if self.array.is_none() && aggs[i].name == velt_vir::ARRAY_AGG_NAME {
+                self.array = Some(AggId(i as u32));
+            }
         }
+        debug_assert!(
+            self.array == array_of(aggs)
+                && self
+                    .field_tys
+                    .iter()
+                    .eq(&aggs.iter().map(fields_of).collect::<Vec<_>>()),
+            "ICE: a layout is new, and nobody told"
+        );
     }
 
     /// The same, borrowing nothing of the program.

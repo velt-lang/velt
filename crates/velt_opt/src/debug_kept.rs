@@ -69,7 +69,9 @@ impl FactsRest {
                     _ => true,
                 })
         };
-        self.heads.len() == program.funcs.len()
+        // (With other symbols a function that isn't `changed` may have another, `$dup2` say.)
+        !changed.symbols
+            && self.heads.len() == program.funcs.len()
             && changed.functions.iter().all(heads)
             && changed.statics.iter().all(held)
     }
@@ -271,4 +273,60 @@ fn debug_inlined_at(funcs: &[vir::Function], helpers: &[bool], changed: &[usize]
     (changed.iter().copied())
         .filter(|&i| (mask[i] && !before[i]) || int32[i] || inline::is_append(&funcs[i]))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_vir::vir::{AggLayout, Function, Linkage, Program, Ty};
+
+    fn program(symbols: &[&str], aggs: &[&str]) -> Program {
+        let function = |s: &&str| Function::new(s.to_string(), vec![], Ty::Unit, Linkage::Internal);
+        let agg = |name: &&str| AggLayout {
+            name: name.to_string(),
+            size: 24,
+            align: 8,
+            fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
+        };
+        Program {
+            aggs: aggs.iter().map(agg).collect(),
+            funcs: symbols.iter().map(function).collect(),
+            externs: vec![],
+            statics: vec![],
+            files: vec![],
+            debug_types: vec![],
+        }
+    }
+
+    /// A function that takes another's symbol makes that one's another, which nobody lowered again.
+    #[test]
+    fn another_symbol_may_be_that_of_a_function_that_was_not_changed() {
+        let rest = FactsRest::of(&program(&["a", "b"], &[]));
+        let next = program(&["b", "b$dup2"], &[]);
+        let mut changed = Changed {
+            functions: vec![0],
+            ..Changed::default()
+        };
+        assert!(rest.stays(&program(&["a", "b"], &[]), &changed));
+        changed.symbols = true;
+        assert!(!rest.stays(&next, &changed));
+        assert!(!FactsRest::of(&next).is(&rest));
+    }
+
+    /// The layout of arrays is made where a program has its first one.
+    #[test]
+    fn the_first_array_of_a_program_is_known_from_the_save_that_brings_it() {
+        let of = |p: &Program| {
+            let params = Arc::new(numrep::params::ParamFacts::default());
+            numrep::Env::with_params(&p.externs, &p.funcs, &p.aggs, params).owned()
+        };
+        let mut env = of(&program(&["a"], &["string"]));
+        let next = program(&["a"], &["string", velt_vir::ARRAY_AGG_NAME]);
+        let changed = Changed {
+            aggs: vec![1],
+            ..Changed::default()
+        };
+        env.again(&next.externs, &next.funcs, &next.aggs, &changed);
+        assert!(env.array.is_some() && env.array == of(&next).array);
+    }
 }
