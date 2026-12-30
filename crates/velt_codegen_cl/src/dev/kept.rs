@@ -72,15 +72,24 @@ impl Change {
 }
 
 impl Kept {
-    /// What to keep of `program`, the running version, whose facts are `facts`.
-    pub fn of(program: &Program, facts: &Facts) -> Kept {
+    /// What to keep of `program`, the running version, whose facts are `facts`, and `known` what its
+    /// functions refer to, if that was read with them ([`facts::Read::refs`]).
+    pub fn of(program: &Program, facts: &Facts, known: Option<Vec<Box<[u32]>>>) -> Kept {
+        let found = known.unwrap_or_else(|| {
+            crate::bodies::each(&program.funcs, |f| refs_of(facts::references(&f.whole())))
+        });
+        debug_assert!(
+            (found.iter().zip(&program.funcs)).all(|(r, f)| *r == refs(&f.whole()))
+                && found.len() == program.funcs.len(),
+            "ICE: what was read of the running version is another's"
+        );
         let mut kept = Kept {
             names: Canon::new(program, Mode::HotReload).into_names(),
             keys: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
             addresses: FxHashMap::default(),
-            refs: program.funcs.iter().map(refs).collect(),
+            refs: found,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
@@ -332,7 +341,12 @@ impl Kept {
 
 /// The functions `f` calls or takes the address of, by index, each once.
 fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
-    let mut to: Vec<u32> = facts::references(f).into_iter().map(|(f, _)| f).collect();
+    refs_of(facts::references(f))
+}
+
+/// The functions in `references`, each once.
+pub(super) fn refs_of(references: Vec<(u32, bool)>) -> Box<[u32]> {
+    let mut to: Vec<u32> = references.into_iter().map(|(f, _)| f).collect();
     to.sort_unstable();
     to.dedup();
     to.into()
@@ -407,7 +421,7 @@ mod tests {
         let mut refs: Vec<Vec<u32>> = vec![vec![1, 2], vec![3], vec![], vec![1], vec![5], vec![4]];
         let first = program(&refs);
         let mut facts = Facts::of(&first);
-        let mut kept = Kept::of(&first, &facts);
+        let mut kept = Kept::of(&first, &facts, None);
         let (mut asked, mut lost) = (0, 0);
         for _ in 0..200 {
             let mut changed = vec![];

@@ -131,6 +131,7 @@ pub(crate) struct DevFunction {
 }
 
 /// Declare and define everything in `program` inside `module`, whose ISA is `isa`.
+#[cfg(test)]
 pub(crate) fn build_module<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
@@ -146,6 +147,7 @@ pub(crate) fn build_module<M: Module>(
             cache: None,
             kept: None,
             ready: None,
+            used: None,
             jobs: velt_vir::parallel::jobs(),
         },
     )
@@ -159,6 +161,8 @@ pub(crate) struct How<'a> {
     pub kept: Option<&'a dyn KeptCode>,
     /// … or were compiled before (ready.rs).
     pub ready: Option<Ready>,
+    /// The externs the program uses ([`crate::externs::used`]), where that is known.
+    pub used: Option<Vec<bool>>,
     /// The threads to compile on.
     pub jobs: usize,
 }
@@ -175,6 +179,7 @@ pub(crate) fn build_module_cached<M: Module>(
         cache,
         kept,
         ready,
+        used,
         jobs,
     } = how;
     let start = Instant::now();
@@ -187,10 +192,10 @@ pub(crate) fn build_module_cached<M: Module>(
         eh_unwind: mut unwind,
     } = {
         let program = program.get();
-        let used = match &ready {
+        let used = used.unwrap_or_else(|| match &ready {
             Some(ready) => ready.used_externs(program),
             None => crate::externs::used(program),
-        };
+        });
         declare_all(module, program, naming, (used, &more))?
     };
     // What is kept, taken or given, reads the statics to the end.
@@ -236,7 +241,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (_, func, at) = defined[i];
         let body = bodies.take(i);
-        let func = body.as_ref().unwrap_or(func);
+        let func = &*body.as_ref().unwrap_or(func).whole();
         let extent = kept.and_then(|k| k.extent(at));
         let compiled = compile_function(target_of(func), &with, at, extent, func, builder_ctx)?;
         Ok(Outcome::Compiled(Box::new(compiled)))
