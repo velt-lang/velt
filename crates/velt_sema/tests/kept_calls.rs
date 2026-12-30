@@ -77,3 +77,15 @@ function main() { far<A>(new A()); console.log(seen<A>(new A())); }",
         &[("n += r.get<number>(1);", CALLED)],
     );
 }
+
+/// An object with a text method in an `any` turns on a flag of what an `any` is, which the modes don't read.
+#[test]
+fn an_any_that_holds_a_text_method_first_is_asked() {
+    each(
+        "class C { toString(): string { return \"c\"; } }
+function seen(a: any): void { console.log(a === 1); }
+function far(c: C): void { let n = 0; HERE; console.log(n); }
+function main() { far(new C()); seen({ y: 1 }); }",
+        &[("const h: any = c; if (h === 1) n += 1;", TYPED)],
+    );
+}

@@ -415,9 +415,11 @@ pub(crate) fn checks() -> bool {
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
-/// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 28] = [
+/// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
+/// whose types it reads, and an edit may turn on a flag: members read by name).
+const UNREAD: [&str; 29] = [
     "adapter_uses",
+    "any",
     "any_thread_callbacks",
     "c_thunks",
     "closure_changes",

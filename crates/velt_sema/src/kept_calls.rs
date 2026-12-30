@@ -47,7 +47,6 @@ impl Kept {
 }
 
 /// What these checks read beside the bodies' calls and types.
-#[derive(PartialEq)]
 pub(crate) struct Around {
     defs: usize,
     /// The types from the first the passes made on, the implementations, the functions used as values.
@@ -58,6 +57,10 @@ pub(crate) struct Around {
     undefined: bool,
     /// Generic code writes a field of a type parameter's value, or makes a proxy of one.
     params: bool,
+    /// The program reads members by name: every method of a value converted to `any` may run then.
+    /// (An edit that turns it on brings live std code too, or an object type, and is refused before; it is
+    /// asked all the same, as these checks read it.)
+    by_name: bool,
 }
 
 impl Around {
@@ -74,7 +77,36 @@ impl Around {
             throws: content_of(&throws),
             undefined: cx.writes_undefined,
             params: !cx.param_field_writes.is_empty() || !cx.param_proxy_targets.is_empty(),
+            by_name: crate::glue_reach::members_by_name(cx),
         }
+    }
+
+    /// What is another in `now`.
+    fn other(&self, now: &Around) -> Option<&'static str> {
+        let Around {
+            defs,
+            of_program,
+            throws,
+            undefined,
+            params,
+            by_name,
+        } = self;
+        [
+            (*defs != now.defs, "other definitions"),
+            (
+                *of_program != now.of_program,
+                "other types, implementations or function values",
+            ),
+            (*throws != now.throws, "what a function throws"),
+            (*undefined != now.undefined, "the first `undefined`"),
+            (
+                *params != now.params,
+                "a type parameter that can't be a struct",
+            ),
+            (*by_name != now.by_name, "the first member read by name"),
+        ]
+        .into_iter()
+        .find_map(|(other, what)| other.then_some(what))
     }
 }
 
@@ -146,6 +178,10 @@ impl<'m> Way<'m> {
             Way::Left { rules, twin } => {
                 make(cx, 0, rules);
                 if let Some(twin) = twin {
+                    // The order they are made in goes by which function says a type first.
+                    // (So a type kept though nobody says it any more isn't seen here: the comparison of
+                    // calls and types refuses that edit.)
+                    make(twin, 0, rules);
                     run(twin);
                     crate::json::check_json_types(twin);
                 }
@@ -184,6 +220,7 @@ impl<'m> Way<'m> {
             Way::Left { rules, twin } => {
                 make(cx, 1, &rules);
                 if let Some(mut twin) = twin {
+                    make(&mut twin, 1, &rules);
                     let uses = crate::inst_sites::collect(&mut twin, false);
                     run(&mut twin, &uses);
                     if let Some(what) = differs(cx, &twin) {
@@ -207,10 +244,9 @@ fn refused<'m>(cx: &mut Ctx<'m>, rules: &Rules<'m>, asked: &[DefId]) -> Option<&
     if !asked.iter().all(is_fn) {
         return Some("other than functions");
     }
-    if Around::of(cx, rules.types()) != kept.around {
-        return Some("other types, implementations, function values or thrown types");
-    }
-    kept.calls.news(cx, asked, |d| rules.body(d).clone())
+    let now = Around::of(cx, rules.types());
+    let other = kept.around.other(&now);
+    other.or_else(|| kept.calls.news(cx, asked, |d| rules.body(d).clone()))
 }
 
 fn made_from(cx: &Ctx, from: usize) -> Vec<TyKind> {
