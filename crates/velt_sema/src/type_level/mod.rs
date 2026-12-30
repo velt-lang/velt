@@ -508,6 +508,7 @@ impl Ctx<'_> {
             return Err(());
         };
         let mut slots = Slots::new(names.len());
+        slots.types_only = true;
         let ok = match s {
             Subject::Ty(t) => self.relate(t, p, &mut slots),
             Subject::Nothing(n) => self.relate_nothing(n, p),
