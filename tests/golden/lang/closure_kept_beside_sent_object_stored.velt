@@ -1,0 +1,55 @@
+// A function that stays on its thread, kept in a list or under a lock, and an object sent to another
+// that has a field of the same type, as closure_kept_beside_sent_object, in a program that stores
+// another function in a field.
+import { channel } from "velt/sync";
+
+type Job = () => void;
+
+class Parcel {
+  work: Job | null = null;
+}
+
+class Filled {
+  work: Job = () => {};
+}
+
+class Other {
+  cb: ((s: string) => number) | null = null;
+}
+
+function sendText(x: string | Parcel): boolean {
+  if (typeof x === "string") {
+    return channel<string>(1).trySend(x);
+  }
+  return false;
+}
+
+function text(s: string): string {
+  return s;
+}
+
+function sendAgain(x: string | Parcel): boolean {
+  if (typeof x === "string") {
+    return channel<string>(1).trySend(text(x));
+  }
+  return false;
+}
+
+function main() {
+  const o = new Other();
+  o.cb = (s) => s.length;
+  let n = 0;
+  const hit: Job = () => {
+    n += 1;
+  };
+  const list: Job[] = [hit];
+  const locked = new Mutex<Job[]>([hit]);
+  console.log(channel<Parcel>(1).trySend(new Parcel()));
+  console.log(channel<Filled>(1).trySend(new Filled()));
+  console.log(sendText("a"), sendAgain("b"));
+  list[0]!();
+  locked.with((fs) => fs[0]!());
+  console.log(n, o.cb("abc"));
+}
+
+main();
