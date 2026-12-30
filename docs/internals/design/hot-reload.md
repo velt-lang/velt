@@ -406,8 +406,9 @@ over, or kept on disk) makes the code of those before the program starts, and th
   same program, and without one all code is made first. The functions no slot stands for (above, "pinned") and
   those that reach the module state always go first.
 - **A call of a function without code** waits: its slot points at a stub that keeps the arguments, asks for the
-  function and blocks its thread until it is there. It goes before the others, with up to 256 it calls on to.
-  `-v` says how many calls waited, and the longest.
+  function and blocks its thread until it is there. It goes before the others, with up to 256 it names, called or
+  as closures. What is new to a program (a click on a page nobody opened) calls hundreds of such functions one
+  after the other, so for 50 ms after one nothing else is begun. `-v` says how many calls waited, and the longest.
 - **In pieces** of about 40,000 statements, each a module of its own. The first defines all of the program's
   statics, and the others name them by address, so a type has one table, as when all code is made at once.
 - **Beside the check of the version**, on one core less than there are. A save needs both; what a reload compares
