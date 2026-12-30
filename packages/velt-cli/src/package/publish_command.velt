@@ -8,21 +8,21 @@ import { UsageError } from "../args/usage_error";
 import { Selection, selectsNothing, takeSelection } from "../members/selection";
 import { status, warning } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
-import { isLicenseFile, Manifest, WORKSPACE_FILE } from "registry-core";
+import { Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
 import {
   addNative,
   below,
-  changedBy,
   Bundles,
+  changedBy,
   checkPublic,
-  findPackageRoot,
   findWorkspaceRoot,
   isFile,
-  listFiles,
+  licensesFor,
   Locations,
-  ownManifestAt,
   META_FILE,
+  ownManifestAt,
+  packageAround,
   promisedTargets,
   publish,
   unpublishedLicenses,
@@ -116,7 +116,7 @@ export async function publishCommand(
 /** The current package; at the root of a workspace, outside its members, the error says how to go on. */
 function publishedPackage(): string throws UsageError | VpmError {
   const dir = currentDirectory();
-  const root = findPackageRoot(dir);
+  const root = packageAround(dir);
   const workspace = findWorkspaceRoot(dir);
   if (workspace != null && (root == null || workspace.startsWith(`${root}/`))) {
     throw new UsageError(
@@ -184,12 +184,28 @@ async function publishOne(root: string, args: PublishArgs): Promise<void> throws
 
 /** Names the license files that go with the package, and what looks like one and doesn't. */
 function sayLicenses(root: string): void throws VpmError {
-  const licenses = listFiles(root).filter(isLicenseFile);
-  if (licenses.length > 0) {
-    status("License", licenses.join(", "));
+  const { dir, names, left, why } = licensesFor(root);
+  const shared = dir != root;
+  if (names.length > 0) {
+    status("License", `${names.join(", ")}${shared ? " (the workspace's)" : ""}`);
+  } else {
+    const where = shared ? `, or beside ${WORKSPACE_FILE} for every member` : "";
+    warning(
+      `no license file, so nobody is told what they may do with it: put a LICENSE beside ${MANIFEST_FILE}${where}`,
+    );
   }
-  for (const left of unpublishedLicenses(root)) {
-    warning(`not published: ${left}`);
+  if (left.length > 0) {
+    warning(
+      `not published: the workspace's ${left.join(", ")}, as ${why ?? ""}; put a copy beside ${MANIFEST_FILE} if it holds for it`,
+    );
+  }
+  for (const other of unpublishedLicenses(root, !shared)) {
+    warning(`not published: ${other}`);
+  }
+  if (shared) {
+    for (const other of unpublishedLicenses(dir)) {
+      warning(`not published: ${other}, beside ${WORKSPACE_FILE}`);
+    }
   }
 }
 

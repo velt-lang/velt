@@ -46,6 +46,7 @@ impl Cx<'_> {
         let mut begin = String::new();
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
+            .filter(|&t| !self.types.left.has_type(t))
             .filter(|&t| self.may_be_named(&mentioned, t))
             .filter(|&t| {
                 let can = self.begins_a_name(&begins, t, &mut begin);
