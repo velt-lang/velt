@@ -1,0 +1,45 @@
+lit true none
+two x true undefined
+let x true
+assign true false
+swap false true
+default d
+rest true 1
+nested true x
+in object true
+object in true
+obj true
+obj default d
+cond true
+from const true
+at true
+chain true
+as const true
+for of true
+param true
+let later true
+field true
+mixed true 5
+spread true
+exec true x undefined
+closure [ true, 'x' ]
+named true
+index true
+index two a true
+len 0
+other default 5
+missing default true
+two defaults d x
+index default d
+index there b
+assigned default q x
+once called x 1
+as texts 2 X xx
+empty false true  n ["",null] {"q1":""}
+falsy undefined undefined
+deep undefined undefined z
+var true
+number 12 name ab
+default z
+index default z
+let then true x

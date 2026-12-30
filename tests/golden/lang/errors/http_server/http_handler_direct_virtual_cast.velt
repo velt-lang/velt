@@ -1,5 +1,5 @@
 // A virtual method called on a receiver computed from a parameter (#854): the override changes it.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class V {
   n: number = 0;
