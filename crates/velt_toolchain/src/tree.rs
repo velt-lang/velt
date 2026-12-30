@@ -18,7 +18,8 @@ impl Tree {
     /// Starts `command` as one that is to be ended with all it starts. It has a session of its own, without the
     /// terminal: while those below are stopped and killed, the system may send all of their process group a hangup
     /// (macOS does), and this process is not to be among them. So a terminal's Ctrl-C doesn't reach them: who
-    /// starts one ends it. And one that wants to ask something at the terminal fails, where it would be stopped.
+    /// starts one ends it. (Ctrl-\, which nobody catches, ends it no more: it goes on to its end by itself.) And
+    /// what asks something at the terminal, as ssh does for a passphrase or an unknown host, fails at once.
     pub(crate) fn start(command: &mut Command) -> std::io::Result<(Child, Tree)> {
         #[cfg(unix)]
         {
