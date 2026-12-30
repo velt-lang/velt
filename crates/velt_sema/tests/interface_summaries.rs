@@ -433,11 +433,11 @@ fn a_large_object_type_that_reaches_itself_gets_a_name() {
     assert!(found.contains(&changed_fn("wrap")), "{found:?}");
 }
 
-/// What is left of a closure that is gone has a name with its number in it, which depends on all definitions made
-/// before it: it is compared by the function it was in and by what it is.
+/// Nothing refers to what is left of a closure that is gone: neither its number, nor its type, nor the function
+/// it was in, nor whether there is one says anything of the program.
 #[test]
-fn a_leftover_of_a_closure_is_compared_without_its_number() {
-    let with = |left: &str, gives: &str| {
+fn a_leftover_of_a_closure_says_nothing() {
+    let with = |name: &str, gives: &str| {
         let src = format!("function f(n: i64): {gives} {{ throw new Error(`${{n}}`); }} function main() {{ f(1); }}");
         let mut p = ok_src(&src);
         let is_f = |d: &Def| matches!(d, Def::Fn(f) if f.name.ends_with("f") && f.name.len() < 8);
@@ -445,20 +445,23 @@ fn a_leftover_of_a_closure_is_compared_without_its_number() {
         let Some(Def::Fn(f)) = at.and_then(|i| p.defs.get_mut(i)) else {
             panic!("no f");
         };
-        f.name = left.to_string();
+        f.name = name.to_string();
         Summary::of(&p)
     };
     let was = with("g::{taken out#7}", "i64");
-    assert_eq!(was.changes(&with("g::{taken out#9}", "i64")), vec![]);
-    let changed = [changed_fn("g::{taken out}")];
-    assert_eq!(was.changes(&with("g::{taken out#7}", "string")), changed);
-    let other = was.changes(&with("h::{taken out#7}", "i64"));
+    for (name, gives) in [
+        ("g::{taken out#9}", "i64"),
+        ("g::{taken out#7}", "string"),
+        ("h::{taken out#7}", "i64"),
+    ] {
+        assert_eq!(was.changes(&with(name, gives)), vec![], "{name}: {gives}");
+    }
+    // A function with another name is compared by its type.
+    let was = with("g::left", "i64");
     assert_eq!(
-        other,
-        [changed_fn("g::{taken out}"), changed_fn("h::{taken out}")]
+        was.changes(&with("g::left", "string")),
+        [changed_fn("g::left")]
     );
-    // One of a function that was edited is that function's.
-    assert!(changed[0].is_in(&["g"]) && !changed[0].is_in(&["h"]));
 }
 
 /// The mark of such a leftover in a module's path is part of its functions' names.
