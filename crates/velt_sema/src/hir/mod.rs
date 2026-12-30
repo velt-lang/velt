@@ -62,7 +62,7 @@ pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use defs::Defs;
 pub(crate) use defs::ABSENT;
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
-pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
+pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit, ReadFirst};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
@@ -313,6 +313,8 @@ pub struct Program {
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    /// Those of `any_call_names` that a call may have to read before its arguments, and when. Sorted.
+    pub read_first: Vec<(String, ReadFirst)>,
     pub std_noted: Vec<String>, // Additive: the `stdUsed` names live code notes, sorted (velt_vir `starter.rs`).
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
