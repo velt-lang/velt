@@ -65,12 +65,20 @@ struct Running {
 
 impl Running {
     fn start(env: &[(&str, &str)]) -> Running {
+        Running::start_with(&[], env)
+    }
+
+    /// The program with each of `edits` made in it, which shows the same.
+    fn start_with(edits: &[(&str, &str)], env: &[(&str, &str)]) -> Running {
         let dir = TestDir::new();
-        std::fs::write(dir.path().join("main.velt"), PROGRAM).expect("written");
+        let text = (edits.iter()).fold(PROGRAM.to_string(), |text, (from, to)| {
+            assert!(text.contains(from), "{from}");
+            text.replacen(from, to, 1)
+        });
+        std::fs::write(dir.path().join("main.velt"), &text).expect("written");
         let dev = Dev::start_with_env(dir.path(), &["-v"], env);
         dev.wait_stdout(dev.mark(), "2s 1 2 5 6 a1b1 4 p0 kept")
             .expect("starts");
-        let text = PROGRAM.to_string();
         Running { dir, dev, text }
     }
 
@@ -176,6 +184,22 @@ fn a_value_is_made_again_by_what_it_is_made_of() {
         "GAP = 5",
         &format!("2s 1 2 5 100 a2c2 4 {shown} kept"),
     );
+}
+
+/// A parameter's default is in the code of whoever calls without it: an initializer, or a function it ran.
+#[test]
+fn a_value_made_with_a_default_is_made_again_with_it() {
+    let own = [
+        ("let made = { gap: scaled(2) };", "let made = { gap: viaDefault() };"),
+        (
+            "function shown(",
+            "function twice(n = GAP, by = 2): number {\n  return n * by;\n}\nfunction viaDefault(): number {\n  \
+             return twice();\n}\nfunction shown(",
+        ),
+    ];
+    let mut running = Running::start_with(&own, &[]);
+    running.save("GAP = 3", "GAP = 4", "2s 1 2 5 8 a1b1 4 p0 kept");
+    running.save("by = 2", "by = 3", "2s 1 2 5 12 a1b1 4 p0 kept");
 }
 
 /// A class whose field starts as something else: a value of it is made again, the others stay.

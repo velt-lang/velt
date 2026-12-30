@@ -211,7 +211,10 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      value or a constant is edited.
    - What changed is asked of the source, not of the compiled code alone (veltc
      `dev/edits/touched.rs`): the definitions whose text differs, those that name one of them, in
-     turn, and the functions that name one of all these. An initializer runs again when its code or
+     turn, and the functions that name one of all these. A parameter's default is compiled into
+     the callers that leave it out, so an edited one, or one that names an edited constant, counts for
+     them: `const D = rep()` is made again when `function rep(n = 3)` becomes `rep(n = 4)`, though not
+     when `rep`'s body changes. An initializer runs again when its code or
      that of a function it ran differs *and* is among them. Code differs for other reasons: a save
      that brings in more of std, or tells the compiler more of a function's callers, compiles the
      same source otherwise, std's own functions among them, and running the initializers again

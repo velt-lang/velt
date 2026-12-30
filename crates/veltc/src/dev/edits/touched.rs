@@ -98,9 +98,14 @@ fn differing(path: &Path, was: &File, now: &File, names: &mut HashSet<String>) -
     Some(())
 }
 
-/// Has `file` this definition, but for the bodies of functions?
+/// Has `file` this definition, but for the bodies of functions? Of a function: is it as it was but for its
+/// body, or not in both? A default (`gap = 18`) is in the code of whoever calls it without one.
 fn has(file: &File, def: &Def) -> bool {
-    def.import || def.is_function || file.defs.iter().any(|d| d.outline == def.outline)
+    if def.is_function {
+        let mut same = file.defs.iter().filter(|d| d.name == def.name);
+        return same.all(|d| d.shape == def.shape);
+    }
+    def.import || file.defs.iter().any(|d| d.outline == def.outline)
 }
 
 /// What an import or a list of exports says of each name (`GAP as Space` of `./sizes`), with the name
@@ -176,8 +181,8 @@ fn plain(name: &str) -> &str {
     name.strip_prefix("const ").unwrap_or(name)
 }
 
-/// `names` with those of the constants, types and classes of `new` that name one of them, in turn, and
-/// the functions that name one of all these.
+/// `names` with those of the constants, types and classes of `new` that name one of them, in turn, and of
+/// the functions whose parameters do, and the functions that name one of all these.
 fn with_users(new: &Snapshot, mut names: HashSet<String>) -> Vec<String> {
     let named = |text: &str, names: &HashSet<String>| words(text).any(|(_, w)| names.contains(w));
     loop {
@@ -189,13 +194,18 @@ fn with_users(new: &Snapshot, mut names: HashSet<String>) -> Vec<String> {
             for def in &file.defs {
                 if def.import {
                     more.extend(renamed(&def.outline, &names));
-                } else if !def.is_function {
-                    // A method that names one has only itself to do with it.
-                    let mut own = declared(def);
-                    own.retain(|n| !names.contains(n));
-                    if !own.is_empty() && named(&def.outline, &names) {
-                        more.extend(own);
-                    }
+                    continue;
+                }
+                // A body that names one has only itself to do with it; what a function's parameters name, as a
+                // default, is in the code of its callers too.
+                let text = match def.is_function {
+                    true => &def.shape,
+                    false => &def.outline,
+                };
+                let mut own = declared(def);
+                own.retain(|n| !names.contains(n));
+                if !own.is_empty() && named(text, &names) {
+                    more.extend(own);
                 }
             }
         }
@@ -311,6 +321,35 @@ function other(k: Kind): number { return 5; }
         assert!(has("x + 1", "x + 2", "list"));
         assert!(!has("x + 1", "x + 2", "Theme"));
         assert!(has("{ GAP as Space }", "{ LOW as Space }", "wide"));
+    }
+
+    /// `rep()` has the default of `n` in its own code, not in `rep`'s.
+    #[test]
+    fn a_default_is_of_whoever_calls() {
+        let main = "const GAP = 1;
+function rep(n = GAP): number[] { return [n]; }
+function via(): number[] { return rep(); }
+function own(a = 3): number { return a; }
+const first = rep();
+const second = via();
+const third = own();
+";
+        let found = |from: &str, to: &str| {
+            let now = main.replace(from, to);
+            of(&[("main.velt", main)], &[("main.velt", &now)]).unwrap()
+        };
+        let has =
+            |found: &[String], names: &[&str]| names.iter().all(|n| found.iter().any(|f| f == n));
+        let gap = found("GAP = 1", "GAP = 5");
+        assert!(
+            has(&gap, &["rep", "via", "first"]) && !has(&gap, &["third"]),
+            "{gap:?}"
+        );
+        let own = found("a = 3", "a = 4");
+        assert!(
+            has(&own, &["own", "third"]) && !has(&own, &["first"]),
+            "{own:?}"
+        );
     }
 
     #[test]
