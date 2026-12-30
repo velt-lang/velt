@@ -32,6 +32,11 @@ impl Copies {
         }
     }
 
+    /// Were the answers looked for ([`Self::find_rules`])?
+    pub(crate) fn has_rules(&self) -> bool {
+        self.rules.borrow().is_some()
+    }
+
     pub(crate) fn is_ready(&self) -> bool {
         self.ready.borrow().is_some()
     }
@@ -73,10 +78,32 @@ impl Copies {
     }
 }
 
+/// How many definitions a context has for its copy to have them written out: the memory a small program's
+/// take isn't worth the time. A debug compiler does it for every program, for the tests, and so does one
+/// with `VELT_KEPT_WRITTEN` set.
+const MANY: usize = 8000;
+
+/// The copy of `cx` a kept check is made of. A large program's definitions are written out in it: they take
+/// 50 MB, and a reload reads a few hundred of them.
+pub(crate) fn to_keep<'m>(cx: &mut Ctx<'m>) -> Ctx<'m> {
+    let always = cfg!(debug_assertions) || std::env::var_os("VELT_KEPT_WRITTEN").is_some();
+    if !always && cx.defs.iter_read().count() < MANY {
+        return cx.clone();
+    }
+    let defs = std::mem::take(&mut cx.defs);
+    let mut copy = cx.clone();
+    copy.defs = defs.written_out();
+    cx.defs = defs;
+    copy
+}
+
 /// Makes the copies of the kept context `cx` share what is large in it: each takes only the
 /// definitions written in it.
 pub(crate) fn share(cx: &mut Ctx) {
-    cx.defs.share();
+    // (Written out when the context was kept, [`to_keep`].)
+    if !cx.defs.is_shared() {
+        cx.defs.share();
+    }
     cx.info.share();
     cx.std_stubs.share();
     cx.std_walks.share();

@@ -218,7 +218,7 @@ fn a_frozen_length_read_twice_is_one_value() {
     let len = || {
         copy_place(Place {
             local: Local(0),
-            proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(arr)), Proj::Field(1)].into(),
         })
     };
     let (l1, t1, lm, t2, l2, at, t3) = (
@@ -271,7 +271,7 @@ fn a_frozen_length_read_twice_is_one_value() {
     assert_eq!(decided(&unwritten.funcs[0], b2), Some(true));
     let cap = Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(2)],
+        proj: [Proj::Deref(Ty::Agg(arr)), Proj::Field(2)].into(),
     };
     plain.funcs[0].blocks[b2.0 as usize]
         .stmts

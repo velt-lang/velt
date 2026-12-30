@@ -10,8 +10,8 @@ pub struct Ahead(Option<Changed>);
 /// The functions of a version that differ from the running one's.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Changed {
-    /// By index in the program; `None`: any of them may.
-    pub functions: Option<Vec<usize>>,
+    /// By index in the program, with what else of it is new; `None`: any of them may.
+    pub functions: Option<velt_vir::Changed>,
     /// Those whose own text the user edited, by name.
     pub edited: Vec<String>,
 }
@@ -27,12 +27,7 @@ impl Ahead {
         let Some(before) = self.0.take() else {
             return next;
         };
-        next.functions = (before.functions.zip(next.functions)).map(|(mut all, more)| {
-            all.extend(more);
-            all.sort_unstable();
-            all.dedup();
-            all
-        });
+        next.functions = (before.functions.zip(next.functions)).map(|(all, more)| more.and(all));
         let new = (before.edited.into_iter()).filter(|name| !next.edited.contains(name));
         let new: Vec<_> = new.collect();
         next.edited.extend(new);
@@ -51,7 +46,11 @@ mod tests {
 
     fn changed(functions: Option<&[usize]>, edited: &[&str]) -> Changed {
         Changed {
-            functions: functions.map(<[usize]>::to_vec),
+            functions: functions.map(|f| velt_vir::Changed {
+                functions: f.to_vec(),
+                statics: f.iter().map(|i| i * 10).collect(),
+                ..Default::default()
+            }),
             edited: edited.iter().map(|s| s.to_string()).collect(),
         }
     }

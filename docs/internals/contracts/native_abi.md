@@ -34,6 +34,7 @@ shared/velt_c_<p>__<lib>.dll       # Windows, with shared/velt_c_<p>__<lib>.dll.
   shared library records its name in the bundle (soname, install name) and, when it calls other
   libraries of the package, a run path to its own directory; on Windows its import
   library is written again from the DLL's exports for that name (`zig dlltool`).
+  A crate's DLL needs system DLLs and the Universal CRT only (linking.md "The C runtime").
 - `native.json`'s `c` maps each library name the package's declarations give to its files,
   under exactly the names above (`vpm::native::c_library_files`): on Windows the DLL is copied
   beside the executable, so a bundle can't name another package's. Every file it names must be in
