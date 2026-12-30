@@ -620,6 +620,49 @@ fn runs_of_different_tests_build_harnesses_of_their_own() {
     assert_eq!(harnesses.len(), 2, "{harnesses:?}");
 }
 
+/// A harness names files from the directory `velt test` is started in, so each has its own; the
+/// runner is one. Neither is linked again by a run from the other directory.
+#[test]
+fn runs_from_two_directories_leave_each_other_s_programs() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let manifest = "import type { Package } from \"velt/package\";\n\n\
+                    export const pkg: Package = { name: \"p\", version: \"0.0.0\" };\n";
+    write(dir, "package.velt", manifest);
+    std::fs::create_dir_all(dir.join("t")).unwrap();
+    for name in ["a", "b"] {
+        let test = format!("export function test_{name}() {{}}\n");
+        write(dir, &format!("t/{name}.test.velt"), &test);
+    }
+    // Runs from each; what is built then, with when.
+    let round = || {
+        for cwd in [dir.to_path_buf(), dir.join("t")] {
+            let o = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(["test", "--no-cache"])
+                .arg(dir.join("t"))
+                .current_dir(cwd)
+                .env("VELT_HOME", dir.join("home"))
+                .env("VELT_REGISTRY", dir.join("home").join("registry"))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "{stderr}");
+        }
+        let place = dir.join("target/velt/test");
+        let time = |name: &String| {
+            let program = place
+                .join(name)
+                .with_extension(std::env::consts::EXE_EXTENSION);
+            std::fs::metadata(program).unwrap().modified().unwrap()
+        };
+        let files = built_files(dir).into_iter();
+        files.map(|name| (time(&name), name)).collect::<Vec<_>>()
+    };
+    let first = round();
+    assert_eq!(built(dir), ["harness", "harness", "runner"]);
+    assert_eq!(round(), first);
+}
+
 /// Many runs of the same tests at once in one package (an editor and a terminal; std's tests run
 /// every folder of tests/std, debug and release, each from a directory of its own), while a test
 /// file changes: the runs build the runner and each harness under one name, and link it again
@@ -661,7 +704,8 @@ fn concurrent_runs_never_start_a_program_being_linked() {
             .map(|i| {
                 let tests = &tests;
                 s.spawn(move || {
-                    let cwd = dir.join(format!("cwd-{i}"));
+                    // Some from one directory, whose harness they share, others from another.
+                    let cwd = dir.join(format!("cwd-{}", i % 3));
                     std::fs::create_dir_all(&cwd).unwrap();
                     (0..4)
                         .map(|round| {
@@ -694,7 +738,10 @@ fn concurrent_runs_never_start_a_program_being_linked() {
         );
     }
     // No file was built alone because its shared harness failed to link.
-    assert_eq!(built(dir), ["c_test", "harness", "runner"]);
+    let mut names = built(dir);
+    assert_eq!(names.iter().filter(|n| *n == "runner").count(), 1);
+    names.dedup();
+    assert_eq!(names, ["c_test", "harness", "runner"]);
     // Every link renamed its temporary file into place.
     let left: Vec<_> = std::fs::read_dir(dir.join("target/velt/test"))
         .unwrap()
