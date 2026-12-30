@@ -421,7 +421,7 @@ fn check_callback(
         }
     }
     for m in found.made {
-        let span = made_span(&m);
+        let span = m.span();
         if !reported.insert(span) {
             continue;
         }
@@ -514,15 +514,6 @@ fn weak_across(
             };
             cx.error(Diagnostic::error(msg, at).with_note(held.lock_note()));
         }
-    }
-}
-
-fn made_span(m: &promises::Made) -> Span {
-    match m {
-        promises::Made::Here(span, _)
-        | promises::Made::ByCall(span, _)
-        | promises::Made::Resource(span, _)
-        | promises::Made::Kept(span) => *span,
     }
 }
 
