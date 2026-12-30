@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: f.record,
-                type_args: rec_args,
+                type_args: rec_args.into(),
                 args: vec![],
             },
             ty,
@@ -317,7 +317,7 @@ impl FnCx<'_, '_> {
                     };
                     stmts.push(hir::Stmt {
                         kind: S::If {
-                            cond,
+                            cond: Box::new(cond),
                             then,
                             els: None,
                         },

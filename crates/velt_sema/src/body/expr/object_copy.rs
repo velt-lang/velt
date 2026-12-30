@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
         }
         let lit = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: values,
             converted: hir::Conversion::Copy,
             spread: self.copied_order(&base, exp),
@@ -171,7 +171,7 @@ impl FnCx<'_, '_> {
             };
             lets.push(hir::Stmt {
                 kind: hir::StmtKind::If {
-                    cond,
+                    cond: Box::new(cond),
                     then,
                     els: None,
                 },

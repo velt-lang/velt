@@ -169,9 +169,10 @@ pub(super) fn let_init(b: &hir::Block, l: LocalId) -> Option<hir::Expr> {
             init: Some(init),
         } if *local == l => Some(init.clone()),
         S::If { then, els, .. } => {
-            let_init(then, l).or_else(|| els.as_ref().and_then(|e| let_init(e, l)))
+            let_init(then, l).or_else(|| els.as_deref().and_then(|e| let_init(e, l)))
         }
-        S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => let_init(body, l),
+        S::While { body, .. } | S::ForOf { body, .. } => let_init(body, l),
+        S::Block(body) => let_init(body, l),
         S::Try {
             body,
             catch,

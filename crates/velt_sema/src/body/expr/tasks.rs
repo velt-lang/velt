@@ -155,7 +155,9 @@ impl FnCx<'_, '_> {
         let which = self.adopt_which(span);
         let i32_ = self.cx.ty.i32;
         let site = self.mk(
-            H::Lit(hir::Lit::Int(self.f.adopted.len() as u128)),
+            H::Lit(hir::Lit::Int(velt_common::U128::new(
+                self.f.adopted.len() as u128
+            ))),
             i32_,
             span,
         );

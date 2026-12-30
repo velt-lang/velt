@@ -30,9 +30,25 @@ pub(crate) struct Specializations {
     made: Vec<(FuncId, usize, Known, FuncId)>,
     /// Clone → the (param, fields) substitutions it already has.
     applied: Vec<(FuncId, usize, Known)>,
+    /// How many were made, those forgotten too: each has a name of its own.
+    count: usize,
 }
 
 impl Specializations {
+    /// The clones there are, each with the function it was made of, in the order they were made.
+    pub(crate) fn clones(&self) -> impl Iterator<Item = (FuncId, FuncId)> + '_ {
+        self.made
+            .iter()
+            .map(|(original, .., clone)| (*original, *clone))
+    }
+
+    /// Forget the clones that aren't `live`: they have no body any more.
+    pub(crate) fn forget(&mut self, live: &[bool]) {
+        let is_live = |f: &FuncId| live[f.0 as usize];
+        self.made.retain(|(.., clone)| is_live(clone));
+        self.applied.retain(|(clone, ..)| is_live(clone));
+    }
+
     /// Redirect calls in `caller` that pass a pointer with known code to read-only params;
     /// returns whether any call changed.
     pub fn redirect_calls(
@@ -122,7 +138,7 @@ impl Specializations {
         if !original.has_body() {
             return None;
         }
-        if self.made.len() >= MAX_CLONES {
+        if self.count >= MAX_CLONES {
             return None;
         }
         let original = original.whole();
@@ -130,7 +146,7 @@ impl Specializations {
             return None;
         }
         let mut body = original.clone().into_owned();
-        body.symbol = format!("{}$spec{}", original.symbol, self.made.len());
+        body.symbol = format!("{}$spec{}", original.symbol, self.count);
         body.linkage = Linkage::Internal;
         let facts = Facts {
             pointers: [(Local(param as u32), known.clone())].into_iter().collect(),
@@ -150,6 +166,7 @@ impl Specializations {
         }
         self.applied.push((clone, param, known.clone()));
         self.made.push((func, param, known, clone));
+        self.count += 1;
         pending.push(clone);
         Some(clone)
     }

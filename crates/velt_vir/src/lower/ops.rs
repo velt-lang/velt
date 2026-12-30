@@ -254,7 +254,8 @@ impl FnLower<'_, '_> {
         else {
             return None;
         };
-        if !matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(0))) || args.len() != 2 {
+        let zero = matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(n)) if n.get() == 0);
+        if !zero || args.len() != 2 {
             return None;
         }
         let hir::Def::Interface(i) = self.cx.hir.def(*iface) else {

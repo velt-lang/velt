@@ -1,0 +1,24 @@
+// What reaches the task depends on the type the caller supplies (#7673).
+function send<T>(x: T): void {
+  const box: T[] = [x];
+  const v = box[0];
+  spawn(async () => { const kind = typeof v; });
+}
+
+class Box<T> {
+  constructor(public job: T) {}
+}
+
+function relay<T>(x: T): void {
+  send(new Box<T>(x));
+}
+
+async function main() {
+  let n = 0;
+  const jobs: (() => Promise<void>)[] = [async (): Promise<void> => {
+    n++;
+  }];
+  relay(jobs[0]);
+  await jobs[0]();
+  console.log(n);
+}
