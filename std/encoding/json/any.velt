@@ -63,6 +63,10 @@ export function writeJsonAny(w: StringBuilder, v: any, key: string): void {
     w.append("null");
     return;
   }
+  writePresent(w, v, key);
+}
+
+function writePresent(w: StringBuilder, v: any, key: string): void {
   if (stdUsed("anyBigint") && typeof v === "bigint") {
     // It has no JSON form (#1088): Node's `TypeError`.
     jsonFault(JSON_BIGINT);
@@ -271,6 +275,37 @@ export function writeJsonResult(w: StringBuilder, r: any, key: string): void {
   writeJsonAny(w, r, key);
 }
 
+/**
+ * Writes a present member that may have a `toJSON`. Only commit the comma and key once its
+ * result is known. An unwritten result in an array still takes its place as `null`.
+ * Returns whether a comma is needed before the next member.
+ */
+export function writeJsonMember(w: StringBuilder, v: any, key: string, sep: bool): bool {
+  if (typeof v === "object" && v !== null && !holdsJsonValue(v)) {
+    const t = typeOf(v);
+    if (mayToJSON(t)) {
+      const r = jsonCalledValue(v, t, key);
+      if (!jsonPresent(r)) {
+        return sep;
+      }
+      memberKey(w, key, sep);
+      writeJsonResult(w, r, key);
+      return true;
+    }
+  }
+  memberKey(w, key, sep);
+  writePresent(w, v, key);
+  return true;
+}
+
+function memberKey(w: StringBuilder, key: string, sep: bool): void {
+  if (sep) {
+    w.append(",");
+  }
+  appendJsonString(w, key);
+  w.append(":");
+}
+
 function writeElements(w: StringBuilder, v: any): void {
   const n = entryCount(v);
   if (n < 0) {
@@ -305,14 +340,7 @@ function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
     if (!jsonPresent(x)) {
       continue;
     }
-    if (!first) {
-      w.append(",");
-    }
-    first = false;
-    const name = entryName(v, i);
-    appendJsonString(w, name);
-    w.append(":");
-    writeJsonAny(w, x, name);
+    first = !writeJsonMember(w, x, entryName(v, i), !first);
   }
   w.append("}");
 }

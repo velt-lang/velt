@@ -1,0 +1,55 @@
+// A function in a field of an object that is put under a lock and sent as well, in both orders, taken
+// out of the lock, and in a list of each: it crosses with the send. (Each here has a type of its own.)
+import { channel } from "velt/sync";
+
+class First {
+  work: (() => void) | null = null;
+}
+
+class Second {
+  work: ((a: string) => void) | null = null;
+}
+
+class Third {
+  work: ((a: number) => void) | null = null;
+}
+
+class Fourth {
+  work: ((a: boolean) => void) | null = null;
+}
+
+function main() {
+  let n = 0;
+  const a = new First();
+  a.work = () => {
+    n += 1;
+  };
+  const lockedA = new Mutex<First>(a);
+  channel<First>(1).trySend(a);
+  lockedA.with((p) => p.work!());
+
+  const b = new Second();
+  b.work = (s: string) => {
+    n += s.length;
+  };
+  channel<Second>(1).trySend(b);
+  const lockedB = new Mutex<Second>(b);
+  lockedB.with((p) => p.work!("b"));
+
+  const c = new Third();
+  c.work = (k: number) => {
+    n += k;
+  };
+  const lockedC = new Mutex<Third>(c);
+  const out = lockedC.with((p) => p);
+  channel<Third>(1).trySend(out);
+
+  const d = new Fourth();
+  d.work = (more: boolean) => {
+    n += more ? 1 : 0;
+  };
+  const lockedD = new Mutex<Fourth[]>([d]);
+  channel<Fourth[]>(1).trySend([d]);
+  lockedD.with((ps) => ps[0]!.work!(true));
+  console.log(n);
+}

@@ -9,7 +9,7 @@
 // _package_store, _optional_iface_store).
 // `Reflect.set` is std's and is seen once std declares its effects
 // (std/http_server/handler_known_gap_store_by_key).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

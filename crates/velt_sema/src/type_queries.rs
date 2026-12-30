@@ -105,6 +105,7 @@ impl Ctx<'_> {
                         &path[1..],
                     ),
                 };
+                self.rec_item(path[path.len() - rest.len() - 1].span, item);
                 let named = path[..path.len() - rest.len()]
                     .iter()
                     .map(|i| i.name.as_str())

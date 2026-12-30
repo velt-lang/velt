@@ -1,7 +1,7 @@
 // A closure's stores through what it captured count where the closure is made (#854): one the
 // constructor calls right away, and one it keeps in a field for the handler to call. Each puts
 // the captured list in the new object's `out`, so `c.out.push` is an error.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

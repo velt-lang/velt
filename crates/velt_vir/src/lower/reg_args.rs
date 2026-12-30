@@ -78,12 +78,12 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(p), Rvalue::Use(a));
         let as_value = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(reg.value))],
+            proj: [Proj::Deref(Ty::Agg(reg.value))].into(),
         };
         self.assign(as_value, Rvalue::Use(v));
         let as_v128 = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::V128)],
+            proj: [Proj::Deref(Ty::V128)].into(),
         };
         vec![self.rvalue_temp(Ty::V128, Rvalue::Use(Operand::Copy(as_v128)))]
     }
@@ -99,13 +99,13 @@ impl FnLower<'_, '_> {
         let v = Operand::Copy(Place::local(d));
         let as_v128 = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::V128)],
+            proj: [Proj::Deref(Ty::V128)].into(),
         };
         self.assign(as_v128, Rvalue::Use(v));
         let t = self.temp(Ty::Agg(reg.value));
         let viewed = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(reg.value))],
+            proj: [Proj::Deref(Ty::Agg(reg.value))].into(),
         };
         self.assign(Place::local(t), Rvalue::Use(Operand::Copy(viewed)));
         t
@@ -130,14 +130,17 @@ impl FnLower<'_, '_> {
                 for ((path, _), v) in leaves.iter().zip(vs) {
                     let mut proj = vec![Proj::Deref(Ty::Agg(*value))];
                     proj.extend(path.iter().map(|&i| Proj::Field(i)));
-                    let field = Place { local: p, proj };
+                    let field = Place {
+                        local: p,
+                        proj: proj.into(),
+                    };
                     self.assign(field, Rvalue::Use(Operand::Copy(Place::local(*v))));
                 }
             }
             RegParam::Bytes(_) => {
                 let as_v128 = Place {
                     local: p,
-                    proj: vec![Proj::Deref(Ty::V128)],
+                    proj: [Proj::Deref(Ty::V128)].into(),
                 };
                 self.assign(as_v128, Rvalue::Use(Operand::Copy(Place::local(vs[0]))));
             }
