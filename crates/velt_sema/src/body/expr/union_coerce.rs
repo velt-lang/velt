@@ -119,7 +119,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let kind = H::Variant {
             def,
-            type_args: type_args.to_vec(),
+            type_args: type_args.to_vec().into(),
             variant,
             args: vec![h],
         };

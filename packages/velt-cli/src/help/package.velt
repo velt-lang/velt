@@ -122,7 +122,7 @@ export function updateHelp(): CommandHelp {
     summary: "Re-resolve dependencies ignoring velt.lock.json",
     usage: ["update"],
     about:
-      "A package of velt's own repository (`http-server`) that package.velt has at an older release's " +
+      "A package of velt's own repository (`velt/net/http/server`) that package.velt has at an older release's " +
       "tag is moved to the tag of this velt, and the `velt` field is raised to it where it asks for an older " +
       "one. A package pinned to an older velt runs that one's update: `velt +<version> update` moves it.",
     options: [],

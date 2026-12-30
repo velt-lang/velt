@@ -60,7 +60,7 @@ const MARGIN: Duration = Duration::from_millis(2000);
 /// Runs of a pair whose client missed `MARGIN` (the idle wait misses every one).
 const TRIES: usize = 3;
 
-const SERVER: &str = r#"import { HttpRequest, HttpResponse, serveHttp } from "http-server";
+const SERVER: &str = r#"import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
 import { TEST_CERT, TEST_KEY } from "./_tls";
 
 import { delay } from "velt/time";
@@ -129,7 +129,7 @@ fn start_server(dir: &Path, tls: &str) -> (Child, String, String) {
     std::fs::write(
         dir.join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"idle-server\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"idle-server\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();

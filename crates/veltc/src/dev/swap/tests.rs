@@ -267,6 +267,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         library: None,
         generators: vec![],
         c_libs: vec![],
+        open_libs: None,
         c_inputs: vec![],
         known: true,
         unlike: false,
