@@ -6,7 +6,7 @@
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId, TyKind};
 use crate::throws::common::thrown_inside;
 
 use super::super::call_sites::Indirect;
@@ -83,8 +83,26 @@ impl Walk<'_, '_> {
                 self.pass_to_params(Some(*g), args, e.span);
                 *self.g.held.direct.entry(*g).or_insert(true) &= direct;
                 if direct {
+                    // A generic function has one result node for all its calls. The
+                    // call that gives back a string cannot pass on the function
+                    // returned by another call of the same definition.
                     let n = self.ret_node(*g);
-                    self.connect(n, to);
+                    if !self.std
+                        && !targs.is_empty()
+                        && matches!(self.cx.ty.kind(self.g.tys[n]), TyKind::Param(_))
+                        && matches!(
+                            self.cx.ty.kind(e.ty),
+                            TyKind::Str
+                                | TyKind::Int(_)
+                                | TyKind::Float(_)
+                                | TyKind::Bool
+                                | TyKind::Literal(_)
+                        )
+                    {
+                        self.unknown(e, to);
+                    } else {
+                        self.connect(n, to);
+                    }
                     self.std_result(e, (*g, targs), args, to);
                 } else {
                     self.unknown(e, to);
@@ -150,6 +168,7 @@ impl Walk<'_, '_> {
                     Some(r),
                 ) = (callee, args.first())
                 {
+                    self.read_getter(r.ty, *slot, e.ty, to);
                     (self.g.dyn_calls).call(self.cx, self.d, r.ty, *slot, method_type_args);
                 }
                 if let Callee::ParamMethod {

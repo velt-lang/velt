@@ -231,7 +231,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: d,
-                type_args: vec![k, v],
+                type_args: vec![k, v].into(),
                 args: vec![],
             },
             ty,
@@ -440,7 +440,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: d,
-                type_args: vec![str_, any],
+                type_args: vec![str_, any].into(),
                 args: vec![],
             },
             inner_ty,

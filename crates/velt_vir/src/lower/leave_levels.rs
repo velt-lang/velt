@@ -552,7 +552,7 @@ impl Temp {
                     init.iter().for_each(|e| self.read(e));
                 }
                 S::LetPat { pat, init } => {
-                    self.pats.push(pat.clone());
+                    self.pats.push((**pat).clone());
                     self.read(init);
                 }
                 S::Expr(e) => self.read(e),
@@ -574,7 +574,7 @@ impl Temp {
                     body,
                     ..
                 } => {
-                    self.pats.push(binding.clone());
+                    self.pats.push((**binding).clone());
                     self.read(iter);
                     self.block(body);
                 }
@@ -603,7 +603,8 @@ impl Stores {
         use hir::StmtKind as S;
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| self.expr(e)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::LetPat { init, .. } => self.expr(init),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);

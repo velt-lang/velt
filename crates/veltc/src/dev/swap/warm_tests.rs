@@ -15,6 +15,7 @@ mod bodies;
 mod c_constants;
 mod checks;
 mod closures;
+mod comments;
 mod copied_constants;
 mod differential;
 mod errors_asked;
@@ -420,6 +421,7 @@ function twice(n: number): number { return n * 2; }
             library: None,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: true,
             unlike: false,

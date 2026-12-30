@@ -457,7 +457,7 @@ impl FnCx<'_, '_> {
         };
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant: v as u32,
             args: vec![inner],
         };

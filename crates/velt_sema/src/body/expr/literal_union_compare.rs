@@ -203,7 +203,11 @@ impl FnCx<'_, '_> {
         let miss = match self.cx.ty.kind(call.ty) {
             TyKind::Bool => self.mk(H::Lit(hir::Lit::Bool(false)), call.ty, span),
             TyKind::Int(_) | TyKind::Float(_) => {
-                let one = self.mk(H::Lit(hir::Lit::Int(1)), call.ty, span);
+                let one = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(1))),
+                    call.ty,
+                    span,
+                );
                 let kind = H::Unary {
                     op: hir::UnOp::Neg,
                     expr: Box::new(one),

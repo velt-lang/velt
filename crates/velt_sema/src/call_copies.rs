@@ -419,7 +419,7 @@ impl Facts {
                 self.expr(cond);
                 let taken = match self.holds(cond) {
                     Some(true) => Some(std::mem::replace(then, empty(s.span))),
-                    Some(false) => Some(els.take().unwrap_or_else(|| empty(s.span))),
+                    Some(false) => Some(els.take().map_or_else(|| empty(s.span), |b| *b)),
                     None => None,
                 };
                 match taken {

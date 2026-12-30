@@ -66,6 +66,24 @@ pub(super) fn function(
     }
 }
 
+/// A global may write into a field outside a function or make a container escape.
+pub(super) fn global(
+    cx: &Ctx,
+    g: &Graph,
+    c: &mut Containers,
+    conversions: &Conversions,
+    value: &Expr,
+) {
+    Flow {
+        cx,
+        g,
+        c,
+        conversions,
+        of: None,
+    }
+    .escapes(value);
+}
+
 /// The initializers of the fields of type `d`.
 pub(super) fn initializers(
     cx: &Ctx,
@@ -74,7 +92,7 @@ pub(super) fn initializers(
     conversions: &Conversions,
     d: DefId,
 ) {
-    let Some(Def::Adt(def)) = &cx.defs[d.0 as usize] else {
+    let DefInfo::Adt(def) = &cx.info[d.0 as usize] else {
         return;
     };
     if std_type(cx, d) {
@@ -87,12 +105,12 @@ pub(super) fn initializers(
         conversions,
         of: None,
     };
-    let inherited = (def.inherited_inits.iter()).map(|i| (i.field as usize, &i.init));
+    let inherited = (def.redefined.iter()).filter_map(|i| Some((i.field, i.init.as_ref()?)));
     let own = def.fields.iter().enumerate();
     let own = own.filter_map(|(i, f)| f.default.as_ref().map(|v| (i, v)));
     for (i, v) in own.chain(inherited) {
         match def.fields.get(i) {
-            Some(f) if followed(cx, f.ty) => {
+            Some(f) if w.follows(f.ty) => {
                 let k = w.c.place(Place::Field(f.name.clone()));
                 w.put(k, v);
             }
@@ -102,11 +120,17 @@ pub(super) fn initializers(
 }
 
 impl Flow<'_, '_> {
+    pub(super) fn follows(&self, t: TyId) -> bool {
+        followed(self.cx, t)
+            || (!self.g.fn_fields.containers.is_empty()
+                && super::super::elements::container(self.cx, t))
+    }
+
     /// The group of the containers in local `l`, if it may hold one.
     fn local(&mut self, l: LocalId) -> Option<usize> {
         let (d, f) = self.of?;
         let ty = f.body.locals[l.0 as usize].ty;
-        followed(self.cx, ty).then(|| self.c.place(Place::Local(d, l)))
+        self.follows(ty).then(|| self.c.place(Place::Local(d, l)))
     }
 
     /// A group of containers from somewhere unknown.
@@ -133,7 +157,7 @@ impl Flow<'_, '_> {
 
     fn returned(&mut self, v: &Expr) {
         match self.of {
-            Some((d, f)) if followed(self.cx, f.ret) => {
+            Some((d, f)) if self.follows(f.ret) => {
                 let k = self.c.place(Place::Ret(d));
                 self.put(k, v);
             }
@@ -213,7 +237,7 @@ impl Flow<'_, '_> {
         if let Some(k) = self.element(e) {
             return Some(k);
         }
-        if followed(self.cx, e.ty) {
+        if self.follows(e.ty) {
             return Some(self.group(e));
         }
         self.escapes(e);
@@ -287,7 +311,8 @@ impl Flow<'_, '_> {
             return None;
         };
         let f = a.fields.get(index as usize)?;
-        followed(self.cx, f.ty).then(|| self.c.place(Place::Field(f.name.clone())))
+        self.follows(f.ty)
+            .then(|| self.c.place(Place::Field(f.name.clone())))
     }
 
     /// The group of the container `e` is, evaluated.
@@ -339,6 +364,13 @@ impl Flow<'_, '_> {
             | E::Cast(x)
             | E::Upcast(x)
             | E::Downcast(x) => self.part(x),
+            // An assignment gives its destination's new value back. A write
+            // through that result is a write through the destination too.
+            E::Assign { place, value } if self.follows(place.ty) => {
+                let k = self.group(place);
+                self.put(k, value);
+                k
+            }
             E::Block(b) => match self.block(b) {
                 Some(v) => self.part(v),
                 None => self.c.fresh(),
@@ -376,7 +408,7 @@ impl Flow<'_, '_> {
     /// [`Self::group`] of a part of a container's expression; one that is no container gives
     /// something unknown.
     fn part(&mut self, e: &Expr) -> usize {
-        if followed(self.cx, e.ty) {
+        if self.follows(e.ty) {
             return self.group(e);
         }
         self.escapes(e);
@@ -414,11 +446,30 @@ impl Flow<'_, '_> {
 
     /// `v` is put in the containers of group `k`, or (a container) is one of them.
     pub fn put(&mut self, k: usize, v: &Expr) {
-        if followed(self.cx, v.ty) {
+        if self.follows(v.ty) {
             let x = self.group(v);
             return self.c.join(k, x);
         }
+        // The default argument of a map constructor is an empty array of pairs.
+        if matches!(&v.kind, E::ArrayLit(xs) if xs.is_empty()) {
+            return;
+        }
+        if !self.g.fn_fields.containers.is_empty() && types::fn_like(self.cx, v.ty) {
+            let node = match v.kind {
+                E::Closure(c) => self.g.ids.get(&Node::Lit(c)).copied(),
+                E::Local(l, _) => self
+                    .of
+                    .and_then(|(d, _)| self.g.ids.get(&Node::Local(d, l)).copied()),
+                E::FnRef(..) | E::Lit(_) => return,
+                _ => None,
+            };
+            self.escapes(v);
+            return self.put_node(k, node);
+        }
         if !types::is_dynamic(self.cx, v.ty) {
+            if !self.g.fn_fields.containers.is_empty() && types::carries_fn(self.cx, v.ty) {
+                self.c.escape(k);
+            }
             return self.escapes(v);
         }
         if let Some(x) = self.element(v) {
@@ -520,13 +571,13 @@ impl Flow<'_, '_> {
             return None;
         }
         match &e.kind {
-            E::Index { base, index, .. } if followed(self.cx, base.ty) => {
+            E::Index { base, index, .. } if self.follows(base.ty) => {
                 self.read(index);
                 Some(self.group(base))
             }
             E::Field { base, .. }
                 if matches!(self.cx.ty.kind(base.ty), TyKind::Tuple(_))
-                    && followed(self.cx, base.ty) =>
+                    && self.follows(base.ty) =>
             {
                 Some(self.group(base))
             }
@@ -550,7 +601,7 @@ impl Flow<'_, '_> {
 
     /// `e`'s value is only looked at, or dropped.
     pub fn read(&mut self, e: &Expr) {
-        match followed(self.cx, e.ty) {
+        match self.follows(e.ty) {
             true => {
                 self.group(e);
             }
@@ -560,7 +611,7 @@ impl Flow<'_, '_> {
 
     /// `e`'s value goes somewhere the walk doesn't follow.
     pub fn escapes(&mut self, e: &Expr) {
-        if followed(self.cx, e.ty) {
+        if self.follows(e.ty) {
             let k = self.group(e);
             return self.c.escape(k);
         }
@@ -602,7 +653,7 @@ impl Flow<'_, '_> {
                 };
                 for (i, x) in fields.iter().enumerate() {
                     match info.get(i) {
-                        Some(f) if followed(cx, f.ty) => {
+                        Some(f) if self.follows(f.ty) => {
                             let k = self.c.place(Place::Field(f.name.clone()));
                             self.put(k, x);
                         }
@@ -625,17 +676,17 @@ impl Flow<'_, '_> {
     }
 
     fn assign(&mut self, place: &Expr, value: &Expr) {
-        if followed(self.cx, place.ty) {
+        if self.follows(place.ty) {
             let k = self.group(place);
             return self.put(k, value);
         }
         match &place.kind {
-            E::Index { base, index, .. } if followed(self.cx, base.ty) => {
+            E::Index { base, index, .. } if self.follows(base.ty) => {
                 self.read(index);
                 let k = self.group(base);
                 self.put(k, value);
             }
-            E::Field { base, .. } if followed(self.cx, base.ty) => {
+            E::Field { base, .. } if self.follows(base.ty) => {
                 let k = self.group(base);
                 self.put(k, value);
             }
@@ -655,7 +706,7 @@ impl Flow<'_, '_> {
         for cap in &f.captures {
             let ty = f.body.locals[cap.inner.0 as usize].ty;
             let outer_ty = outer.body.locals[cap.outer.0 as usize].ty;
-            if followed(cx, ty) || followed(cx, outer_ty) {
+            if self.follows(ty) || self.follows(outer_ty) {
                 let i = self.c.place(Place::Local(c, cap.inner));
                 let o = self.c.place(Place::Local(d, cap.outer));
                 self.c.join(i, o);

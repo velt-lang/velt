@@ -304,7 +304,11 @@ impl FnCx<'_, '_> {
         out: &mut Vec<hir::Stmt>,
     ) -> hir::LocalId {
         let usize_ = self.cx.ty.usize;
-        let zero = self.mk(H::Lit(hir::Lit::Int(0)), usize_, syn.at);
+        let zero = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+            usize_,
+            syn.at,
+        );
         let init = self.intrinsic(Intrinsic::ArrayWithCapacity, vec![zero], arr_ty, syn.at);
         self.hidden_local(syn.ident(&syn.array), init, true, out)
     }
@@ -490,7 +494,11 @@ impl FnCx<'_, '_> {
         let syn = Synth::new(span, self.f.locals.len());
         let mut stmts = vec![];
         self.hidden_local(syn.ident(&syn.map), fh, false, &mut stmts);
-        let zero = self.mk(H::Lit(hir::Lit::Int(0)), i64_, syn.at);
+        let zero = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+            i64_,
+            syn.at,
+        );
         self.hidden_local(syn.ident(&syn.index), zero, true, &mut stmts);
         let out = self.hidden_array(&syn, arr_ty, &mut stmts);
         let mapped = syn.call(
