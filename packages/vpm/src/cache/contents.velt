@@ -22,7 +22,7 @@ import {
   readManifest,
   SRC_DIR,
 } from "registry-core";
-import { lstatSync, readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
+import { lstatSync, readDirSync, readFileBytesSync, readFileSync, Stats } from "velt/fs";
 import { join } from "velt/path";
 import { isDirectory, isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
@@ -65,6 +65,28 @@ function collect(dir: string, rel: string, native: bool, out: string[]): void {
   }
 }
 
+/** The names of the license files in the folder `dir`, in byte order: no links, which may lead out of the package. */
+export function licenseFilesIn(dir: string): string[] throws VpmError {
+  return namedLicense(dir, (s: Stats): bool => s.isFile());
+}
+
+/** The names of the links in the folder `dir` that are named as license files are, in byte order. */
+export function licenseLinksIn(dir: string): string[] throws VpmError {
+  return namedLicense(dir, (s: Stats): bool => s.isSymbolicLink());
+}
+
+function namedLicense(dir: string, of: (s: Stats) => bool): string[] throws VpmError {
+  try {
+    const names = readDirSync(dir).filter(
+      (name: string): bool => isLicenseFile(name) && of(lstatSync(join(dir, name))),
+    );
+    names.sort(compareUtf8);
+    return names;
+  } catch (e) {
+    throw new VpmError(`cannot read \`${dir}\`: ${(e as Error).message}`);
+  }
+}
+
 /** The files of the package at `root`, `/`-separated and relative to it, in byte order. */
 export function listFiles(root: string): string[] throws VpmError {
   if (!isFile(join(root, MANIFEST_FILE))) {
@@ -85,12 +107,7 @@ export function listFiles(root: string): string[] throws VpmError {
     if (isFile(join(root, C_HEADERS_FILE))) {
       files.push(C_HEADERS_FILE);
     }
-    for (const name of readDirSync(root)) {
-      // Not a link: what it leads to may be outside the package.
-      if (isLicenseFile(name) && lstatSync(join(root, name)).isFile()) {
-        files.push(name);
-      }
-    }
+    files.push(...licenseFilesIn(root));
     if (isDirectory(join(root, SRC_DIR))) {
       collect(join(root, SRC_DIR), SRC_DIR, false, files);
     }
@@ -111,9 +128,9 @@ export function listFiles(root: string): string[] throws VpmError {
 
 /**
  * What at `root` looks like a license file and isn't distributed, each with the reason: a name that
- * only begins like one (`license.key`), and a link.
+ * only begins like one (`license.key`), and a link, unless `links` is false: what they lead to goes out.
  */
-export function unpublishedLicenses(root: string): string[] throws VpmError {
+export function unpublishedLicenses(root: string, links: bool = true): string[] throws VpmError {
   const found: string[] = [];
   try {
     for (const name of readDirSync(root)) {
@@ -123,7 +140,7 @@ export function unpublishedLicenses(root: string): string[] throws VpmError {
       }
       if (!isLicenseFile(name)) {
         found.push(`\`${name}\`, not a license file's name`);
-      } else if (!lstatSync(path).isFile()) {
+      } else if (links && !lstatSync(path).isFile()) {
         found.push(`\`${name}\`, a link: put a copy of the file there`);
       }
     }
