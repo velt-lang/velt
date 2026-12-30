@@ -381,6 +381,17 @@ impl Ctx<'_> {
             (true, Some((&last, fixed))) => (fixed, Some(last)),
             _ => (pp, None),
         };
+        // A rest array permits extra arguments but does not make the fixed
+        // parameters before it optional.
+        if slots.types_only
+            && !p_rest
+            && s_fixed
+                .iter()
+                .skip(pp.len())
+                .any(|&t| !self.may_be_left_out(t))
+        {
+            return false;
+        }
         // Each pattern fixed parameter against the subject's at its position, or its element.
         for (i, &y) in p_fixed.iter().enumerate() {
             let x = s_fixed.get(i).copied().unwrap_or(s_elem);
@@ -457,9 +468,46 @@ impl Ctx<'_> {
         if pf.is_empty() {
             return true;
         }
-        let Some(sf) = self.relatable_fields(s) else {
+        let Some(mut sf) = self.relatable_fields(s) else {
             return false;
         };
+        // At a value conversion a method isn't a stored field. A conditional type
+        // only asks for its signature. Look up just the names in the pattern.
+        if slots.types_only {
+            if let Some((d, args)) = self.class_of(s) {
+                for f in &pf {
+                    if sf.iter().any(|g| g.name == f.name) {
+                        continue;
+                    }
+                    let ty = if !self.bodies_ok {
+                        // This answer must not be cached for a later use of the alias.
+                        self.type_level.expanded.unsettled += 1;
+                        if self.sigq.sig_fill {
+                            // Collect the free function again after all methods are known.
+                            self.sigq.sig_deferred = true;
+                            return false;
+                        }
+                        self.written_member(s, d, &args, f)
+                    } else {
+                        crate::collect::lookup_method(self, d, &args, &f.name)
+                            .and_then(|m| self.conditional_method(s, m))
+                    };
+                    if let Some(ty) = ty {
+                        sf.push(ShapeField::plain(&f.name, ty));
+                    }
+                }
+                if sf.is_empty()
+                    && pf.iter().all(|f| f.optional)
+                    && self
+                        .nearest_class(d, |_, a| {
+                            a.methods.iter().any(|m| !m.is_static).then_some(())
+                        })
+                        .is_some()
+                {
+                    return false;
+                }
+            }
+        }
         // A weak type (all fields optional) takes only a source with no properties or one that
         // shares a property with it (TypeScript's weak type detection).
         if pf.iter().all(|f| f.optional)
@@ -475,6 +523,127 @@ impl Ctx<'_> {
         let ok = self.relate_field_types(&pf, &sf, slots);
         slots.relating.pop();
         ok
+    }
+
+    /// Fields and method signatures are collected before the class's method
+    /// table exists. At these sites use the written types, as for `typeof f`.
+    fn written_member(
+        &mut self,
+        s: TyId,
+        d: crate::hir::DefId,
+        args: &[TyId],
+        field: &ShapeField,
+    ) -> Option<TyId> {
+        let name = &field.name;
+        for (owner, args) in crate::dispatch::class_chain(self, d, args.to_vec()) {
+            let a = self.adt(owner)?;
+            let Some(m) = a
+                .decl
+                .get()?
+                .methods
+                .iter()
+                .find(|m| !m.is_static && !m.is_setter && m.decl.sig.name.name == *name)
+            else {
+                continue;
+            };
+            let sig = &m.decl.sig;
+            if m.is_private
+                || m.is_protected
+                || !sig.generics.is_empty()
+                || self
+                    .sigq
+                    .filling_sigs
+                    .iter()
+                    .any(|(c, n)| *c == owner && n == name)
+            {
+                return None;
+            }
+            let mut env = crate::resolve::TyEnv::new(a.module, &a.generics.names);
+            env.this_ty = Some(s);
+            // No body can be checked here. A void pattern discards the result anyway.
+            let discard = !m.is_getter
+                && matches!(self.ty.kind(field.ty), TyKind::FnPtr { ret, .. } if *ret == self.ty.unit);
+            if sig.ret.is_none() && !discard {
+                return None;
+            }
+            self.sigq.filling_sigs.push((owner, name.to_owned()));
+            let ret = match &sig.ret {
+                Some(t) => self.resolve_type(t, &env),
+                None => self.ty.unit,
+            };
+            let ty = if m.is_getter {
+                ret
+            } else {
+                let params = sig
+                    .params
+                    .iter()
+                    .map(|p| {
+                        let t = self.resolve_type(&p.ty, &env);
+                        if p.default.is_some() && !p.rest {
+                            self.union_with(&[t], Some(Nothing::Undefined), p.span)
+                        } else {
+                            t
+                        }
+                    })
+                    .collect();
+                self.ty.intern(TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws: self.ty.never,
+                    rest: sig.params.last().is_some_and(|p| p.rest),
+                })
+            };
+            self.sigq.filling_sigs.pop();
+            return Some(self.subst(ty, &args));
+        }
+        None
+    }
+
+    /// The public member read on `s`, with the declaring class's arguments
+    /// (which can differ from `s`'s for an inherited method). A getter gives
+    /// the property its result type, not its own function type.
+    fn conditional_method(&mut self, s: TyId, m: crate::collect::Found) -> Option<TyId> {
+        let d = m.def();
+        let f = self.fn_info(d);
+        if m.is_static() || f.is_private || self.protected_fn(d).is_some() {
+            return None;
+        }
+        let (getter, rest, n, at) = (f.is_getter, f.rest, f.generics.len(), f.name_span);
+        let params: Vec<_> = f
+            .params
+            .iter()
+            .map(|p| (p.ty, self.sigq.defaulted_params.contains(&p.span)))
+            .collect();
+        let this = f.returns_this();
+        let ret = match f.ret_source {
+            crate::defs::RetSource::Known => f.ret,
+            _ => crate::body::returns::ret_of(self, d, at),
+        };
+        let mut args = m.owner_args();
+        if args.len() < n {
+            args.extend_from_slice(&self.erased_type_args(d)[args.len()..]);
+        }
+        let ret = if this { s } else { self.subst(ret, &args) };
+        if getter {
+            return Some(ret);
+        }
+        let params = params
+            .into_iter()
+            .map(|(t, default)| {
+                let t = self.subst(t, &args);
+                if default {
+                    self.union_with(&[t], Some(Nothing::Undefined), at)
+                } else {
+                    t
+                }
+            })
+            .collect();
+        Some(self.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws: self.ty.never,
+            rest,
+        }))
     }
 
     /// Each of `p`'s fields `pf` against the source's `sf` ([`Self::relate_fields`]).
