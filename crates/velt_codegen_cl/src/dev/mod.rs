@@ -119,6 +119,8 @@ pub struct DevSession {
     memory: Option<usize>,
     /// The functions whose own text the next version changes ([`Self::edited_are`]).
     edited: Vec<String>,
+    /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
+    pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
     /// `any` table, an interface's, a class's. Code tells the type of a value by comparing the
     /// address of its table, and a value made by one version's code reaches another's (a request
@@ -215,6 +217,7 @@ impl DevSession {
             replaced_from: None,
             memory: None,
             edited: vec![],
+            pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
         }
@@ -609,18 +612,19 @@ impl DevSession {
             }
         }
         // The program finds what to run again before it reaches the new descriptor.
-        match (state, before, self.module_desc) {
+        let told = match (state, before, self.module_desc) {
             (State::Over(again), Some(before), Some(desc)) => {
-                self.run_again(&again, before, desc)?;
+                Some(self.run_again(&again, before, desc)?)
             }
-            (State::New, ..) => {
+            (State::New, _, desc) => {
                 self.record = None;
                 if let Some(notes) = self.notes.as_mut().filter(|_| !first) {
                     notes.all_again();
                 }
+                desc.filter(|_| !first).and_then(|d| self.own_block(d))
             }
-            _ => {}
-        }
+            _ => None,
+        };
         // Slots last: from here on, calls reach the new code.
         // Widening with a new descriptor was refused before compilation.
         let priority = own_desc.map_or_else(
@@ -628,10 +632,9 @@ impl DevSession {
             |d| descriptor_functions(program, d),
         );
         let order = store_order(&version.trampolines, &priority);
-        for i in order {
-            let func = &program.funcs[i];
-            if let (Some(code), Some((slot, _))) = (version.code[i], self.slots.get(&func.symbol)) {
-                slot.set(code as *const u8);
+        self.put_in_place(program, &version.code, order, told, !first);
+        for (func, code) in program.funcs.iter().zip(&version.code) {
+            if code.is_some() && self.slots.contains_key(&func.symbol) {
                 self.widening.remove(&func.symbol);
             }
         }

@@ -24,7 +24,7 @@ import { unwritten, unwrittenTest } from "velt/encoding/json/generate/unwritten"
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
 import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
-import { writeRawBody } from "velt/encoding/json/generate/write";
+import { isError, writeRawBody } from "velt/encoding/json/generate/write";
 
 /** The parameters of a generated walk function: value, key, view, replacer, depth. */
 class Walk {
@@ -168,7 +168,8 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     // JSON data: its `toJSON()` is its text, as `writeJson` writes it; its members are replaced.
     return false;
   }
-  if (ownToJson(model, t)) {
+  // An Error's enumerable fields, including a name set later, are known at run time.
+  if (ownToJson(model, t) || isError(model, t)) {
     out.line(
       `return replaceJsonAny(jsonHeld(${v}), ${w.key}, ${w.raw}, ${w.f}, ${w.depth}, ${hook});`,
     );
