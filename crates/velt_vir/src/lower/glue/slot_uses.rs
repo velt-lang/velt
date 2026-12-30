@@ -27,7 +27,6 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::{SLOT_CLONE, SLOT_FORMAT, SLOT_TO_STRING, SLOT_TRANSFER};
 use crate::lower::record::{self, Say as _};
 use crate::lower::{Cx, FnLower};
-use crate::notes::FnNotes;
 use crate::vir::{Const, FuncId, Function, Linkage, Operand, StaticId};
 
 use super::vtable::HIDDEN;
@@ -131,7 +130,7 @@ impl Cx<'_> {
         let mut followed: FxHashSet<(u32, u32)> = FxHashSet::default();
         loop {
             while let Some(f) = walk.todo_funcs.pop() {
-                (FnNotes::of(funcs[f as usize]).constants()).for_each(|c| walk.reach(&c));
+                (self.noted(FuncId(f)).refers.constants()).for_each(|c| walk.reach(&c));
                 if let Some(uses) = self.glue_slots.uses.get(&FuncId(f)) {
                     needed.extend(uses.iter().copied());
                 }

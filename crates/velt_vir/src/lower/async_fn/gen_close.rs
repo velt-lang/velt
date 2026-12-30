@@ -220,7 +220,7 @@ impl FnLower<'_, '_> {
         let how = lw.new_local(Ty::Ptr, Some("cx".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(Ty::U32, Rvalue::Use(Operand::Copy(tag.clone())));
         let running = lw.rvalue_temp(

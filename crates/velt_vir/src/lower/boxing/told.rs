@@ -137,6 +137,11 @@ impl Cx<'_> {
         facts.gen_frames.retain(|(_, d, _)| here(*d));
     }
 
+    /// Was nothing at all told since `before`, which comes as for [`Self::told_since`]?
+    pub(in crate::lower) fn told_nothing(&self, (before, functions): &(Facts, usize)) -> bool {
+        self.funcs.len() == *functions && self.facts.other_in(before).is_none()
+    }
+
     /// What was told since `before` for which another function may be lowered otherwise, if something was. A closure
     /// more is no news where it changes neither answer about the values of its function type that is made of what they
     /// may own: whether giving one up can run the program's code (glue/drop_code.rs), and whether one refers to

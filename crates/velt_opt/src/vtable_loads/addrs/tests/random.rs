@@ -268,7 +268,10 @@ impl Gen<'_> {
             6 => vec![view(pair), Proj::Cast(triple), Proj::Field(2)],
             _ => vec![Proj::Deref(Ptr)],
         };
-        Place { local: p, proj }
+        Place {
+            local: p,
+            proj: proj.into(),
+        }
     }
 
     /// A local only loads write.

@@ -1,0 +1,51 @@
+// A plain error uses the enumerable keys of its actual class, even through Error.
+// Only a subclass with its own way to write JSON needs a different writer.
+class Complaint extends Error {
+  z: string = "first";
+  #hidden: number = 4;
+  a: number = 3;
+
+  get twice(): number {
+    console.log("getter ran");
+    return this.#hidden * 2;
+  }
+}
+
+class Pending extends Complaint {
+  later: boolean = true;
+}
+
+class Keyed extends Pending {
+  toJSON(key: string): string {
+    return "key=" + key;
+  }
+}
+
+class OtherKey extends Keyed {
+  override toJSON(key: string): string {
+    return "other=" + key;
+  }
+}
+
+class Broken extends Complaint {
+  toJSON(key: string): string {
+    throw new Error("failed at " + key);
+  }
+}
+
+function report(value: Error): void {
+  try {
+    console.log(JSON.stringify({ problem: value }));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+const plain = new Pending("not enumerable");
+report(plain);
+plain.name = "Pending";
+report(plain);
+report(new Keyed());
+report(new OtherKey());
+report(new Broken());
+report(plain);

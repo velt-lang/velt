@@ -8,7 +8,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// What the link step did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +95,9 @@ fn unique() -> String {
 
 /// Rename the linked `tmp` to `exe`. Where the executable of a running program cannot be
 /// replaced (Windows, on file systems without POSIX rename semantics), it can be renamed: it is
-/// moved aside to `<exe>.old-<pid>-<n>` (a program started from the path just then does not
-/// find it, but never starts a partial file), and removed once nothing runs it, here or by a
-/// later link of `exe`.
+/// moved aside to `<exe>.old-<pid>-<n>`, and removed once nothing runs it, here or by a
+/// later link of `exe`. A program started from the path just then does not find it, but never starts a
+/// partial file: whoever starts one looks again ([`start`], std/test/timed.velt).
 fn replace(tmp: &Path, exe: &Path) -> std::io::Result<()> {
     if !cfg!(windows) {
         return std::fs::rename(tmp, exe);
@@ -117,10 +117,48 @@ fn replace(tmp: &Path, exe: &Path) -> std::io::Result<()> {
     replaced
 }
 
+/// Starts the program `exe` with `run`, again where it isn't there because a link replaces it just now
+/// ([`replace`]): it is there again in a moment, unless that link was ended.
+pub fn start<T>(exe: &Path, mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let began = Instant::now();
+    let mut found = 0;
+    loop {
+        let ended = run();
+        let is_missing = |e: &std::io::Error| {
+            e.kind() == std::io::ErrorKind::NotFound && began.elapsed() < LIMIT
+        };
+        if !ended.as_ref().is_err_and(is_missing) {
+            return ended;
+        }
+        if exe.is_file() {
+            // There it is again, or what it needs to start isn't.
+            found += 1;
+            if found > 20 {
+                return ended;
+            }
+        } else if !old(exe).is_empty() {
+            // The old one is aside until the new one is there.
+            std::thread::sleep(Duration::from_millis(5));
+        } else if !exe.is_file() {
+            return ended;
+        }
+    }
+}
+
+/// So long a program that is being replaced is looked for.
+const LIMIT: Duration = Duration::from_secs(10);
+
 /// Remove what [`replace`] moved aside from `exe` (best effort: one still running stays).
 fn remove_old(exe: &Path) {
+    for aside in old(exe) {
+        let _ = std::fs::remove_file(aside);
+    }
+}
+
+/// What [`replace`] moved aside from `exe` and is there still.
+fn old(exe: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
-        return;
+        return vec![];
     };
     let prefix = format!("{}.old-", name.to_string_lossy());
     let dir = if dir.as_os_str().is_empty() {
@@ -128,11 +166,9 @@ fn remove_old(exe: &Path) {
     } else {
         dir
     };
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let is_old = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with(&prefix);
+    entries.filter(is_old).map(|e| e.path()).collect()
 }
 
 /// `<dir>/<name>.entry.<ext>` beside the program object `<dir>/<name>.<ext>`.
@@ -232,6 +268,36 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn a_program_moved_aside_is_looked_for_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("app.exe");
+        let (aside, new) = (tmp.path().join("app.exe.old-1-0"), tmp.path().join("new"));
+        let read = || std::fs::read(&exe);
+        // In no link's hands it is missing at once.
+        let began = Instant::now();
+        assert!(start(&exe, read).is_err());
+        assert!(began.elapsed() < LIMIT / 2);
+        std::fs::write(&aside, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        let mut asked = 0;
+        let found = start(&exe, || {
+            asked += 1;
+            if asked == 3 {
+                std::fs::rename(&new, &exe).unwrap();
+            }
+            read()
+        });
+        assert_eq!((found.unwrap(), asked), (b"new".to_vec(), 3));
+        // There, but something it needs isn't, whether the old one still runs or not.
+        let missing = || Err::<(), _>(std::io::ErrorKind::NotFound.into());
+        let began = Instant::now();
+        assert!(start(&exe, missing).is_err());
+        std::fs::remove_file(&aside).unwrap();
+        assert!(start(&exe, missing).is_err());
+        assert!(began.elapsed() < LIMIT / 2);
     }
 
     #[test]
