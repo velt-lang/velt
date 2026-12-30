@@ -314,7 +314,10 @@ impl Cx<'_> {
         for (i, p) in parts.into_iter().enumerate() {
             w.later = match fields.get(i) {
                 _ if older => false,
-                Some(&f) => self.field_rewritten(t, f),
+                Some(&f) => {
+                    self.note_read_by_all(crate::lower::kept::About::Written(t, f, true));
+                    self.field_rewritten(t, f)
+                }
                 None => true,
             };
             self.walk_refs(b, p, w);

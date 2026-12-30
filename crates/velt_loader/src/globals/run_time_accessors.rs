@@ -20,7 +20,7 @@ pub(super) struct Find<'a> {
 impl<'a> Visit<'a> for Find<'a> {
     fn function(&mut self, sig: &'a ast::FnSig, _body: &'a ast::Block) {
         for p in &sig.params {
-            names(&p.name, p.pattern.as_ref(), &mut self.params);
+            names(&p.name, p.pattern.as_deref(), &mut self.params);
         }
     }
 
@@ -32,7 +32,7 @@ impl<'a> Visit<'a> for Find<'a> {
         match &e.kind {
             ast::ExprKind::Arrow { params, .. } => {
                 for p in params {
-                    names(&p.name, p.pattern.as_ref(), &mut self.params);
+                    names(&p.name, p.pattern.as_deref(), &mut self.params);
                 }
             }
             ast::ExprKind::Object(props) => props.iter().for_each(|p| self.property(p)),

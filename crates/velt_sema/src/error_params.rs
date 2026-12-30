@@ -423,7 +423,7 @@ fn sig_types(s: &ast::FnSig) -> impl Iterator<Item = &TypeExpr> {
         .chain(s.params.iter().map(|p| &p.ty))
         .chain(&s.ret)
         .chain(s.this_param.as_deref())
-        .chain(&s.throws)
+        .chain(s.throws.as_deref())
 }
 
 /// Where the types of `s` say `name`.

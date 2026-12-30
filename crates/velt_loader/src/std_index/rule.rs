@@ -195,7 +195,7 @@ impl<'a> Visit<'a> for Rule<'a, '_> {
     fn function(&mut self, sig: &'a ast::FnSig, body: &'a ast::Block) {
         self.enter_block(body);
         for p in &sig.params {
-            self.opt_pattern(p.pattern.as_ref());
+            self.opt_pattern(p.pattern.as_deref());
         }
     }
 
@@ -224,7 +224,7 @@ impl<'a> Visit<'a> for Rule<'a, '_> {
                 self.enter_block(body);
                 if let Some((pattern, block)) = catch {
                     self.enter_block(block);
-                    self.opt_pattern(pattern.as_ref());
+                    self.opt_pattern(pattern.as_deref());
                 }
                 if let Some(block) = finally {
                     self.enter_block(block);
@@ -248,7 +248,7 @@ impl<'a> Visit<'a> for Rule<'a, '_> {
                 if let Some(default) = &p.default {
                     walk_expr(default, self);
                 }
-                self.opt_pattern(p.pattern.as_ref());
+                self.opt_pattern(p.pattern.as_deref());
             }
         }
     }

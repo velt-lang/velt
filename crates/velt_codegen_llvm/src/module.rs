@@ -193,14 +193,19 @@ pub(crate) fn emit_unit_capped(
     let mut bodies_of: Vec<(usize, Definition)> = own.chain(imported).collect();
     let symbol = |i: usize| program.funcs.get(i).map(|f| f.symbol.as_str());
     bodies_of.sort_by(|a, b| symbol(a.0).cmp(&symbol(b.0)));
+    let mut used = BTreeSet::new();
     for (i, how) in bodies_of {
-        if caps.left_out == Some(i) {
-            continue;
-        }
+        // One that was put away (`emit_objects_packing`) is taken out for as long as it is printed.
         let func = program
             .funcs
             .get(i)
-            .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?;
+            .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?
+            .whole();
+        let func = &*func;
+        used.extend(crate::units::Refs::of_function(func).externs);
+        if caps.left_out == Some(i) {
+            continue;
+        }
         bodies.push('\n');
         velt_vir::noting(
             &mut bodies,
@@ -225,7 +230,7 @@ pub(crate) fn emit_unit_capped(
     // (`memcmp`): one declaration of it.
     // The externs this module refers to: by its VIR, or by what the backend made of it (a math
     // operation's extern, called where the target has no instruction for it).
-    let used = unit_externs(program, unit, &[&out, &bodies]);
+    unit_externs(program, unit, &[&out, &bodies], &mut used);
     out.push_str(&extern_declarations(program, &used)?);
     let externs: FxHashSet<String> = (used.iter())
         .filter_map(|&i| program.externs.get(i))
@@ -437,17 +442,13 @@ fn with_target_features<'a>(decl: &'a str, features: Option<&str>) -> std::borro
 /// One `declare` per distinct extern symbol not defined in this module, except the atomic
 /// operations and WebAssembly's instructions, which are instructions (function/atomic.rs,
 /// function/wasm.rs) with no function behind them.
-/// The externs the code and data of `unit` refer to: its bodies (its own and the ones copied in)
-/// and its statics (its own and the ones copied in), and any extern the module's text `emitted`
+/// Adds to `used`, the externs the bodies of `unit` refer to (its own and the ones copied in), those
+/// of its statics (its own and the ones copied in), and any extern the module's text `emitted`
 /// names (code the backend emits for an operation may call an extern, vir.rs invariant 12).
-fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str]) -> BTreeSet<usize> {
-    let funcs = (unit.defines.iter().chain(&unit.imports)).filter_map(|&i| program.funcs.get(i));
+fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str], used: &mut BTreeSet<usize>) {
     let statics =
         (unit.statics.iter().chain(&unit.static_imports)).filter_map(|&i| program.statics.get(i));
-    let mut used: BTreeSet<usize> = (funcs.map(crate::units::Refs::of_function))
-        .chain(statics.map(crate::units::Refs::of_static))
-        .flat_map(|r| r.externs)
-        .collect();
+    used.extend(statics.flat_map(|s| crate::units::Refs::of_static(s).externs));
     let named: FxHashSet<&str> = emitted.iter().flat_map(|text| global_names(text)).collect();
     for (i, e) in program.externs.iter().enumerate() {
         let quoted = global_name(&e.symbol);
@@ -455,7 +456,6 @@ fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str]) -> BTreeS
             used.insert(i);
         }
     }
-    used
 }
 
 /// The global names LLVM text `text` mentions, after their `@`: a quoted one with its quotes

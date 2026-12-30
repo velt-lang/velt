@@ -287,9 +287,9 @@ fn a_static_field_of_a_pure_hook_is_no_module_state_with_the_library() {
     counts_on_through_the_reload_that_takes_the_library(STATIC_WATCHED, "std/lang/string/fill");
 }
 
-/// A count in module state, and a `main` that calls std's string hooks and can throw, for which the
-/// program unwinds: a call of a hook compiled in may too, and one through the library's entry can't,
-/// so `main` is other code with the library, as is std's report of what it throws.
+/// A count in module state, and a `main` that calls std's string hooks and can throw. What std reports
+/// of an error it throws is other code with the library, and is a function of its own
+/// (`Glue::ReportMain`), so `main` is the same with the library and without.
 const MAIN_WATCHED: &str = r#"let n: i64 = 0;
 
 async function main() {
@@ -304,20 +304,15 @@ async function main() {
 }
 "#;
 
-/// A reload that takes the library would restart this program (`main` changed), though the edit
-/// leaves `main` alone: it is built again with the modules compiled in, and the count goes on
-/// (`driver::decline_library`). Every save after it swaps too, and one that edits `main` restarts.
-#[test]
-fn a_reload_the_library_would_restart_goes_without_it() {
-    let tmp = test_dir::TestDir::new();
-    let dir = tmp.path();
+/// The program of `MAIN_WATCHED` in `dir`, started where the library is linked but not taken yet. Every
+/// save is checked cold, as one that adds a declaration is.
+fn main_watched(dir: &Path) -> reload_support::Dev {
     std::fs::write(dir.join("main.velt"), MAIN_WATCHED).unwrap();
     fill(
         dir,
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
     );
     let cache = dir.join("cache").display().to_string();
-    // Every save is checked cold, as one that adds a declaration is.
     let env = [
         ("VELT_BUILD_CACHE", cache.as_str()),
         ("VELT_DEV_WARM", "off"),
@@ -325,6 +320,22 @@ fn a_reload_the_library_would_restart_goes_without_it() {
     let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
     dev.wait_stderr(Default::default(), "hook library is linked and open")
         .unwrap();
+    dev
+}
+
+/// The lines that say a reload was built again without the library.
+fn went_without(said: &[String]) -> usize {
+    let without = |l: &&String| l.contains("hook library the program would restart: again");
+    said.iter().filter(without).count()
+}
+
+/// A reload that takes the library leaves this program's `main` as it is: both saves swap, the count goes
+/// on, and none is built again without the library. A save that edits `main` restarts.
+#[test]
+fn a_program_that_reports_what_main_throws_goes_on_with_the_library() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let dev = main_watched(dir);
     let count = |tag: &str| -> u64 { dev.stdout_after(tag).unwrap().trim().parse().unwrap() };
     let mut before = count("A ");
     for tag in ["B ", "C "] {
@@ -341,12 +352,32 @@ fn a_reload_the_library_would_restart_goes_without_it() {
         before = after;
     }
     let said = dev.stderr_since(Default::default());
-    let without = |l: &&String| l.contains("hook library the program would restart: again");
-    assert_eq!(said.iter().filter(without).count(), 1, "{said:?}");
+    assert_eq!(went_without(&said), 0, "{said:?}");
+    let taken = |l: &&String| l.contains("std's prebuilt hook library is open already");
+    assert_eq!(said.iter().filter(taken).count(), 2, "{said:?}");
     assert!(!said.iter().any(|l| l.contains("restarted")), "{said:?}");
     let mark = dev.mark();
     let edited = MAIN_WATCHED.replace("main ${", "now ${");
     std::fs::write(dir.join("main.velt"), edited).unwrap();
     dev.wait_stderr(mark, "velt dev: restarted (main changed")
         .unwrap();
+}
+
+/// A reload that takes the library and would restart the program is built again with the modules compiled in
+/// (`driver::decline_library`), as the library alone may be the reason. Here the save edits `main` as well,
+/// so it restarts all the same, for that.
+#[test]
+fn a_reload_that_would_restart_with_the_library_is_built_again_without_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let dev = main_watched(dir);
+    dev.stdout_after("A ").unwrap();
+    let mark = dev.mark();
+    let edited = MAIN_WATCHED.replace("main ${", "now ${");
+    std::fs::write(dir.join("main.velt"), edited).unwrap();
+    dev.wait_stderr(mark, "velt dev: restarted (main changed")
+        .unwrap();
+    dev.stdout_after("now ").unwrap();
+    let said = dev.stderr_since(mark);
+    assert_eq!(went_without(&said), 1, "{said:?}");
 }

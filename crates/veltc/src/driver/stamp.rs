@@ -84,7 +84,7 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         input,
         root_source,
         test_harness,
-        packages: _, // From the manifest and lockfile, recorded with their directory.
+        packages, // From the manifest and lockfile, recorded with their directory, but for:
         output,
         release,
         debug_info,
@@ -109,6 +109,13 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         opts.has_line_info()
     );
     h.part(settings.as_bytes());
+    // Whether local files count: the same files on disk make other packages without them.
+    h.part(
+        packages
+            .as_ref()
+            .map_or("", |p| p.local_choice())
+            .as_bytes(),
+    );
     h.part(format!("{:?}", velt_env()).as_bytes());
     if backend == Backend::Llvm {
         let clang = velt_codegen_llvm::find_clang();
@@ -168,6 +175,11 @@ pub(super) fn note_project(opts: &BuildOptions) {
         for file in files {
             let _ = probe::read_to_string(&root.join(file));
         }
+    }
+    // A local file beside the package or in a folder above, there or not: it changes the packages.
+    let package = opts.packages.as_ref().and_then(|g| g.packages().first());
+    for dir in package.iter().flat_map(|p| p.root.ancestors()) {
+        let _ = probe::read_to_string(&dir.join(vpm::manifest::LOCAL_FILE));
     }
     // The workspace around the input: whether there is one (a workspace file appearing above a
     // package changes its lock and its graph), its file, what its member globs list, its members'

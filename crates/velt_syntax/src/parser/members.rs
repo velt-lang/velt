@@ -475,7 +475,7 @@ impl<'a> Parser<'a> {
             generics: vec![],
             params,
             ret: None,
-            throws,
+            throws: throws.map(Box::new),
             is_async: false,
             is_unsafe: false,
             is_decorator: false,

@@ -35,8 +35,10 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
         let mut carried = super::Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: None,
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(driver::copy_files(&sess.sm)),

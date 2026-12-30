@@ -192,7 +192,7 @@ impl FnCx<'_, '_> {
         }
         let mut e = e.clone();
         if let ast::ExprKind::Arrow { params, .. } = &mut e.kind {
-            *params = typed;
+            *params = typed.into();
         }
         Some(e)
     }

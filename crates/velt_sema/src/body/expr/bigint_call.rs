@@ -169,12 +169,12 @@ fn int_lit(e: &ast::Expr) -> bool {
     const EXACT: u128 = 1 << 53;
     match &e.kind {
         ast::ExprKind::Paren(inner) => int_lit(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => *value <= EXACT,
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => value.get() <= EXACT,
         ast::ExprKind::Unary {
             op: ast::UnaryOp::Neg,
             expr,
         } => {
-            matches!(&expr.kind, ast::ExprKind::Lit(ast::Lit::Int { value, .. }) if *value <= EXACT)
+            matches!(&expr.kind, ast::ExprKind::Lit(ast::Lit::Int { value, .. }) if value.get() <= EXACT)
         }
         _ => false,
     }

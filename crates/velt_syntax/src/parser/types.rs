@@ -521,7 +521,7 @@ impl<'a> Parser<'a> {
                 rest: sig.params.last().is_some_and(|p| p.rest),
                 params: sig.params.into_iter().map(|p| p.ty).collect(),
                 ret: Box::new(ret),
-                throws: sig.throws.map(Box::new),
+                throws: sig.throws,
             },
             span,
         };

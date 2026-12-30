@@ -83,10 +83,12 @@ impl FnCx<'_, '_> {
             let tn = self.cx.display(obj.ty);
             // `null` for a `T | null`, `undefined` for a `T | undefined`.
             let what = self.cx.ty.nothing_of(obj.ty).map_or("null", |n| n.word());
-            self.cx.error(
-                Diagnostic::error(format!("value of type `{tn}` may be {what}"), obj.span)
-                    .with_note(format!("use `?.{}` or check `!= null` first", prop.name)),
-            );
+            let d = Diagnostic::error(format!("value of type `{tn}` may be {what}"), obj.span)
+                .with_note(format!("use `?.{}` or check `!= null` first", prop.name));
+            if self.of_written_type(&obj) {
+                self.cx.settle_written(&d, None);
+            }
+            self.cx.error(d);
             return None;
         }
         // `x.f = v` on an `any` (reads were handled by `member_value`).
@@ -761,7 +763,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let n = match &index.kind {
-            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(*value as usize),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.get() as usize),
             _ => None,
         };
         let Some((n, ety)) = n.and_then(|n| ts.get(n).map(|t| (n, *t))) else {

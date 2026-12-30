@@ -92,7 +92,7 @@ pub fn named_receiver_type<'a>(
     let global = index::resolve_global(analysis, analysis.root, name)?;
     match &global.item()?.kind {
         ast::ItemKind::Var(v) => {
-            let type_name = v.ty.as_ref().and_then(index::type_name)?;
+            let type_name = v.ty.as_deref().and_then(index::type_name)?;
             index::resolve_type(analysis, global.module, type_name)
         }
         _ => Some(global),

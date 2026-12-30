@@ -151,8 +151,8 @@ impl FnCx<'_, '_> {
         }
         let body = call_ident(&id.name, vec![ident_expr("#a0", id.span)], id.span);
         let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![arrow_param("#a0", false, id.span)],
+            type_params: vec![].into(),
+            params: vec![arrow_param("#a0", false, id.span)].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),
@@ -203,11 +203,11 @@ impl FnCx<'_, '_> {
         };
         let body = ast::ExprKind::Cast {
             expr: Box::new(synth(call, span)),
-            ty: ast::TypeExpr { kind: number, span },
+            ty: Box::new(ast::TypeExpr { kind: number, span }),
         };
         let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(synth(body, span))),

@@ -66,6 +66,9 @@ fn check(impl_src: &str, lazy: bool) -> (String, Vec<String>, usize) {
         .imports
         .push(("velt/zzlazy".into(), "std/zzlazy".into()));
     let (p, d) = velt_sema::check_with(&l.modules, l.root, Default::default());
+    // The checked bodies went with their checks: the program holds none of their trees.
+    let held: usize = l.modules.iter().map(|m| m.lazy_bodies.decoded()).sum();
+    assert_eq!(held, 0, "decoded bodies held after the check");
     let mut unchecked: Vec<String> = p
         .map(|p| {
             (p.unchecked.iter())
@@ -100,6 +103,21 @@ fn a_kept_body_reports_what_its_whole_parse_reports() {
     // error (line 9) is not reported either way.
     assert_eq!(lazy_unchecked, whole_unchecked);
     assert!(!whole.contains("impl.velt:9:"), "{whole}");
+}
+
+#[test]
+fn a_decoded_body_is_shared_while_it_is_held_and_gone_after() {
+    let file = velt_common::FileId(1);
+    let (mut module, _) = velt_syntax::parse_file(file, IMPL);
+    let lazy = keep_lazy(&mut module, file);
+    let at = IMPL.find("{\n  const s").expect("the body of `bad`") as u32;
+    let body = lazy.at(at).expect("kept");
+    let first = body.block(file);
+    assert_eq!((first.stmts.len(), lazy.decoded()), (2, 1));
+    assert!(std::sync::Arc::ptr_eq(&first, &body.block(file)));
+    drop(first);
+    assert_eq!(lazy.decoded(), 0);
+    assert_eq!(body.block(file).stmts.len(), 2, "decoded again");
 }
 
 /// The kept bodies of `src` (a std module), by function name.
