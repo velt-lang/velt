@@ -49,12 +49,16 @@ pub(crate) struct CastFrom {
     pub from: TyId,
 }
 
-/// A constant: a module's, or a local with the body it is in.
+/// A constant: a module's, or a local by where it is declared (its number is another in each closure that
+/// captures it).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Constant {
     Global(DefId),
-    Local(Option<DefId>, LocalId),
+    Local(Span),
 }
+
+/// Where the local that a value is made of ([`local_of`]) is declared.
+type Declared = Option<Span>;
 
 /// The casts `(o as unknown as any)` is made of, the innermost last.
 fn casts(e: &ast::Expr) -> Vec<Span> {
@@ -101,55 +105,69 @@ impl AddedKeys {
     }
 }
 
-/// The type of the object that `seen`, a dynamic value or a record of one's entries in the code of
-/// `body`, is made of on the spot, or in the declaration of a constant it names.
-fn converted(cx: &Ctx, mut seen: &Expr, body: Option<DefId>) -> Option<TyId> {
-    loop {
-        let record = cx.view_record(seen.ty).is_some();
-        if !record && cx.dynamic(seen.ty).is_none() {
-            return Some(seen.ty);
-        }
+/// What `seen`, a dynamic value or a record of one's entries, is made of on the spot: a value of another
+/// type, or the innermost such value, a constant maybe.
+fn source<'e>(cx: &Ctx, mut seen: &'e Expr) -> &'e Expr {
+    while sees_objects(cx, seen.ty) {
         seen = match &seen.kind {
             E::ToDyn { expr, .. } | E::Upcast(expr) | E::Cast(expr) => expr,
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::Share),
                 args,
-                ..
-            } => args.first()?,
-            E::Local(l, _) => {
-                let of = Constant::Local(body, *l);
-                return cx.added_keys.made_of.get(&of).copied();
-            }
-            E::Global(d) => return cx.added_keys.made_of.get(&Constant::Global(*d)).copied(),
-            _ => return None,
+            } if !args.is_empty() => &args[0],
+            _ => return seen,
         };
+    }
+    seen
+}
+
+/// Is `t` a dynamic type or that of a record, a value of which may be any object?
+fn sees_objects(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(t).is_some() || cx.view_record(t).is_some()
+}
+
+/// The `any` that `e` casts to an object type.
+fn cast_of<'e>(cx: &Ctx, e: &'e Expr) -> Option<&'e Expr> {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            args,
+        } if !sees_objects(cx, e.ty) => args.first(),
+        _ => None,
     }
 }
 
-/// What `init`, the value of the constant `made`, is a cast of, where that is a constant made of an object.
-fn cast_from(cx: &Ctx, made: Constant, init: &Expr, body: Option<DefId>) -> Option<CastFrom> {
-    let E::Call {
-        callee: Callee::Intrinsic(Intrinsic::AnyTo),
-        args,
-    } = &init.kind
-    else {
-        return None;
-    };
-    let mut any = args.first()?;
-    loop {
-        any = match &any.kind {
-            E::Call {
-                callee: Callee::Intrinsic(Intrinsic::Share),
-                args,
-            } => args.first()?,
-            _ => break,
-        };
+/// The local that `e`, or the `any` it casts, is made of: where it is declared goes with `e` to the
+/// functions below.
+pub(crate) fn local_of(cx: &Ctx, e: &Expr) -> Option<LocalId> {
+    let e = source(cx, cast_of(cx, e).unwrap_or(e));
+    match e.kind {
+        E::Local(l, _) if sees_objects(cx, e.ty) => Some(l),
+        _ => None,
     }
-    let of = match any.kind {
-        E::Local(l, _) => Constant::Local(body, l),
-        E::Global(d) => Constant::Global(d),
-        _ => return None,
-    };
+}
+
+/// The constant `e` names, a local declared `at`.
+fn constant(e: &Expr, at: Declared) -> Option<Constant> {
+    match e.kind {
+        E::Local(..) => at.map(Constant::Local),
+        E::Global(d) => Some(Constant::Global(d)),
+        _ => None,
+    }
+}
+
+/// The type of the object that `seen` is made of on the spot, or in the declaration of a constant it names.
+fn converted(cx: &Ctx, seen: &Expr, at: Declared) -> Option<TyId> {
+    let of = source(cx, seen);
+    if !sees_objects(cx, of.ty) {
+        return Some(of.ty);
+    }
+    cx.added_keys.made_of.get(&constant(of, at)?).copied()
+}
+
+/// What `init`, the value of the constant `made`, is a cast of, where that is a constant made of an object.
+fn cast_from(cx: &Ctx, made: Constant, init: &Expr, at: Declared) -> Option<CastFrom> {
+    let of = constant(source(cx, cast_of(cx, init)?), at)?;
     let from = *cx.added_keys.made_of.get(&of)?;
     Some(CastFrom {
         made,
@@ -160,14 +178,13 @@ fn cast_from(cx: &Ctx, made: Constant, init: &Expr, body: Option<DefId>) -> Opti
 }
 
 impl Ctx<'_> {
-    /// Notes what object the constant `of`, declared with the value `init` in the code of `body`, is made
-    /// of, where it sees it as `any` or as a record.
-    pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, body: Option<DefId>) {
+    /// Notes what object the constant `of`, declared with the value `init`, is made of, where it sees it as `any` or as a record.
+    pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, at: Declared) {
         let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
-        if let Some(t) = converted(self, init, body).filter(|&t| seen && t != init.ty) {
+        if let Some(t) = converted(self, init, at).filter(|&t| seen && t != init.ty) {
             self.added_keys.made_of.insert(of, t);
         }
-        if let Some(cast) = cast_from(self, of, init, body).filter(|_| !seen) {
+        if let Some(cast) = cast_from(self, of, init, at).filter(|_| !seen) {
             if !self.added_keys.cast_from.contains(&cast) {
                 self.added_keys.cast_from.push(cast);
             }
@@ -176,8 +193,13 @@ impl Ctx<'_> {
 
     /// Notes the write of `key` (empty: one known when the program runs) to the record `obj` in the code of
     /// `body`, where it is one of an object's entries.
-    pub(crate) fn note_record_write(&mut self, obj: &Expr, key: &str, body: Option<DefId>) {
-        if let Some(t) = converted(self, obj, body).filter(|&t| t != obj.ty) {
+    pub(crate) fn note_record_write(
+        &mut self,
+        obj: &Expr,
+        key: &str,
+        (body, at): (Option<DefId>, Declared),
+    ) {
+        if let Some(t) = converted(self, obj, at).filter(|&t| t != obj.ty) {
             self.note_key_given(t, key, body);
         }
     }
@@ -188,12 +210,12 @@ impl Ctx<'_> {
         obj: &Expr,
         object: &ast::Expr,
         key: &str,
-        body: Option<DefId>,
+        (body, at): (Option<DefId>, Declared),
     ) {
         let cast = casts(object)
             .last()
             .and_then(|at| *self.added_keys.casts.get(at)?);
-        if let Some(t) = converted(self, obj, body).or(cast) {
+        if let Some(t) = converted(self, obj, at).or(cast) {
             self.note_key_given(t, key, body);
         }
     }

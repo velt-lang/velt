@@ -13,7 +13,8 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::extra_keys::named::{CastFrom, Constant};
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, Stmt, StmtKind, TyKind,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalDef, Stmt, StmtKind,
+    TyKind,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -36,10 +37,9 @@ pub(crate) fn warn(cx: &mut Ctx) {
             continue;
         };
         if !crate::any_iface_sites::std_def(cx, d) {
-            let body = Some(d);
             let mut blocks = Blocks {
                 cx,
-                body,
+                locals: &f.body.locals,
                 copies: &copies,
                 lost: &mut lost,
             };
@@ -68,10 +68,10 @@ fn is_copy(cx: &mut Ctx, c: CastFrom) -> bool {
         && !cx.object_impls.views.accepted.contains(&(from, to))
 }
 
-/// The constant `e` names in the code of `body`.
-fn constant(e: &Expr, body: Option<DefId>) -> Option<Constant> {
+/// The constant `e` names in code with these locals.
+fn constant(e: &Expr, locals: &[LocalDef]) -> Option<Constant> {
     match e.kind {
-        E::Local(l, _) => Some(Constant::Local(body, l)),
+        E::Local(l, _) => Some(Constant::Local(locals.get(l.0 as usize)?.span)),
         E::Global(g) => Some(Constant::Global(g)),
         _ => None,
     }
@@ -80,7 +80,7 @@ fn constant(e: &Expr, body: Option<DefId>) -> Option<Constant> {
 /// Finds the lost writes among the statements of each block.
 struct Blocks<'a> {
     cx: &'a Ctx<'a>,
-    body: Option<DefId>,
+    locals: &'a [LocalDef],
     copies: &'a [CastFrom],
     lost: &'a mut Vec<(CastFrom, Span)>,
 }
@@ -93,7 +93,7 @@ impl Visit for Blocks<'_> {
             };
             let mut next = Uses {
                 of: cast.of,
-                body: self.body,
+                locals: self.locals,
                 field: &field,
                 read: std::ptr::null(),
                 found: None,
@@ -123,7 +123,7 @@ impl Blocks<'_> {
         let E::Field { base, index, .. } = &place.kind else {
             return None;
         };
-        let x = constant(base, self.body)?;
+        let x = constant(base, self.locals)?;
         let cast = *self.copies.iter().find(|c| c.made == x)?;
         let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
             return None;
@@ -145,7 +145,7 @@ enum Use {
 /// Looks for the first use of `of`, a read of another field of it aside.
 struct Uses<'a> {
     of: Constant,
-    body: Option<DefId>,
+    locals: &'a [LocalDef],
     field: &'a str,
     /// The object of the field read being visited, which stands for no use of its own.
     read: *const Expr,
@@ -164,7 +164,7 @@ impl Visit for Uses<'_> {
         {
             if let [of, key, ..] = &args[..] {
                 if let (true, E::Lit(Lit::Str(name))) =
-                    (constant(of, self.body) == Some(self.of), &key.kind)
+                    (constant(of, self.locals) == Some(self.of), &key.kind)
                 {
                     self.read = of;
                     self.found = (name == self.field).then_some(Use::Field);
@@ -172,7 +172,7 @@ impl Visit for Uses<'_> {
                 }
             }
         }
-        if constant(e, self.body) == Some(self.of) && !std::ptr::eq(e, self.read) {
+        if constant(e, self.locals) == Some(self.of) && !std::ptr::eq(e, self.read) {
             self.found = Some(Use::Other);
         }
     }

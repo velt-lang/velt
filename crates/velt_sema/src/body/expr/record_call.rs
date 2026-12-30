@@ -52,7 +52,8 @@ impl super::super::FnCx<'_, '_> {
             }) => s,
             _ => "",
         };
-        self.cx.note_record_write(obj, name, self.body_def);
+        let at = self.made_of_local(obj);
+        self.cx.note_record_write(obj, name, (self.body_def, at));
     }
 }
 
@@ -156,7 +157,10 @@ impl FnCx<'_, '_> {
     /// constant, maybe a `T | null` one narrowed to its record (`Write::holder`).
     fn record_holder(&self, obj: &hir::Expr) -> Option<Holder> {
         match &obj.kind {
-            H::Local(l, _) => self.body_def.map(|d| Holder::Local(d, *l)),
+            H::Local(l, _) => {
+                let (d, l) = (self.body_def?, self.outermost(*l)?);
+                Some(Holder::Local(d, l))
+            }
             H::Global(d) => Some(Holder::Global(*d)),
             H::UnwrapSome(x, _) => self.record_holder(x),
             _ => None,

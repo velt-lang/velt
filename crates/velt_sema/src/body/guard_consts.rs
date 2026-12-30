@@ -25,8 +25,10 @@ impl FnCx<'_, '_> {
         }
         self.note_guard_const(local, v);
         if !self.cx.scopes[self.module].is_std {
-            let of = Constant::Local(self.body_def, local);
-            self.cx.note_made_of(of, h, self.body_def);
+            if let Some(span) = super::locals::declared(&self.f, local) {
+                let at = self.made_of_local(h);
+                self.cx.note_made_of(Constant::Local(span), h, at);
+            }
         }
     }
 
