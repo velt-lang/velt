@@ -4,6 +4,8 @@
 //! its own apply slot, which answers `ST_NOT_FN` for `null`, `undefined` and what else is no
 //! function.
 
+mod first;
+
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::any_awaited::Awaits;
