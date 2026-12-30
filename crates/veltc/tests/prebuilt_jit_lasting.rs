@@ -88,12 +88,17 @@ impl Place {
     }
 
     fn start(&self) -> Dev {
+        self.start_with(&[])
+    }
+
+    fn start_with(&self, more: &[(&str, &str)]) -> Dev {
         let cache = self.app.join("cache").to_string_lossy().into_owned();
-        let env = [
+        let own = [
             ("VELT_STD", self.std.to_str().unwrap()),
             ("VELT_BUILD_CACHE", cache.as_str()),
             ("VELT_STD_OBJECT_STATS", "1"),
         ];
+        let env: Vec<_> = own.iter().chain(more).copied().collect();
         Dev::start_with_env(&self.app, &["-v"], &env)
     }
 
@@ -207,6 +212,44 @@ fn a_process_that_began_without_it_goes_without() {
     let dev = place.start();
     ticks(&dev, "TAG3");
     assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+}
+
+/// A version that goes without the library, as it wasn't there when its process began, is not the next start's, nor is
+/// one that process hands over. One that has it is kept, and the start that runs it has it too: its tasks go on
+/// through a save.
+#[test]
+fn the_version_that_is_kept_has_the_library() {
+    let place = Place::new(TASKS);
+    let soon = [("VELT_DEV_KEEP", "100")];
+    let dev = place.start_with(&soon);
+    says(
+        &dev,
+        Mark::default(),
+        "velt dev: this version is not kept: ",
+    );
+    says(&dev, Mark::default(), LINKED);
+    // (`main` runs already.)
+    let mark = dev.mark();
+    let main = TASKS.replace("sleep(20)", "sleep(10)");
+    place.save(&main);
+    says(&dev, mark, "velt dev: restarted (");
+    let why = "this version is not kept: the next start has std's lasting modules";
+    says(&dev, mark, why);
+    assert_eq!(count(&dev, TAKEN), 0, "{}", dev.transcript());
+    drop(dev);
+    let dev = place.start_with(&soon);
+    says(&dev, Mark::default(), "velt dev: kept this version");
+    assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+    drop(dev);
+    let dev = place.start_with(&soon);
+    says(&dev, Mark::default(), "velt dev: runs the version kept");
+    let last = ticks(&dev, "TAG1");
+    says(&dev, Mark::default(), CHECKED);
+    place.save(&main.replace("TAG1", "TAG2"));
+    assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+    for no in ["restarted", UNLIKE] {
+        assert_eq!(count(&dev, no), 0, "{}", dev.transcript());
+    }
 }
 
 /// An edit of a lasting module of std is another library, which the running program's state isn't in: it restarts,
