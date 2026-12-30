@@ -122,11 +122,12 @@ function make(): number {
   a.run = () => b.n;
   return (a.run?.() ?? 0) + a.n + b.n + c.n;
 }
-// (Nodes have two owners before.)
+// (Nodes have two owners before, and a closure of another type captures one.)
 function both(): number {
   const n = new Node();
   const m = [n, n];
-  return m[0].n + m[1].n;
+  const add = (k: number) => n.n + k;
+  return add(m[0].n) + m[1].n;
 }
 function main() {
   const r = new Ring();
