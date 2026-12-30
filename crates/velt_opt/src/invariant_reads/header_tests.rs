@@ -35,7 +35,7 @@ fn program(test: Test) -> (Program, AggId, AggId) {
     let obj = pb.agg("Item object", 16, 8, &[(u, 0), (u, 8)]);
     let at = |local, agg, f| Place {
         local,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(f)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(f)].into(),
     };
     let mut fb = FuncBuilder::export("main", &[u], u);
     let some = fb.param(0);
