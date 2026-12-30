@@ -58,7 +58,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let src = match vt {
             Ty::Agg(_) => Operand::Copy(Place {
                 local: l,
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             }),
             _ => Operand::Copy(Place::local(l)),
         };
@@ -77,7 +77,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             s => {
                 let v = Operand::Copy(Place {
                     local: first,
-                    proj: vec![Proj::Deref(s)],
+                    proj: [Proj::Deref(s)].into(),
                 });
                 self.share_value(v, this)
             }
@@ -112,7 +112,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     let agg = lw.cx.closure_agg();
                     args.push(Operand::Copy(Place {
                         local: first,
-                        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(1)],
+                        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(1)].into(),
                     }));
                 }
                 f.captures.len()
@@ -140,7 +140,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     let reg = reg.unwrap_or_else(|| crate::lower::ice("reg"));
                     let v = Operand::Copy(Place {
                         local: first,
-                        proj: vec![Proj::Deref(lw.cx.ty(tt))],
+                        proj: [Proj::Deref(lw.cx.ty(tt))].into(),
                     });
                     let ops = lw.reg_arg(v, &reg);
                     args.extend(ops);
@@ -148,7 +148,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) | Ty::Ptr => args.push(Operand::Copy(Place::local(first))),
                 s => args.push(Operand::Copy(Place {
                     local: first,
-                    proj: vec![Proj::Deref(s)],
+                    proj: [Proj::Deref(s)].into(),
                 })),
             }
         }
@@ -236,7 +236,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Incoming::Reg(reg) => {
                     let v = Operand::Copy(Place {
                         local: l,
-                        proj: vec![Proj::Deref(vt)],
+                        proj: [Proj::Deref(vt)].into(),
                     });
                     let ops = lw.reg_arg(v, &reg);
                     args.extend(ops);

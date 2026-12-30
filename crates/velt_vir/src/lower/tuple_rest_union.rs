@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         });
         Place {
             local: at.local,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         }
     }
 

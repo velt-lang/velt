@@ -574,7 +574,7 @@ fn read_covers(
     ));
     let count = Place {
         local: word,
-        proj: vec![Proj::Deref(Ty::U64)],
+        proj: [Proj::Deref(Ty::U64)].into(),
     };
     let covers = new_local(func, Ty::Bool, "ms.covers");
     out.push(Stmt::Assign(

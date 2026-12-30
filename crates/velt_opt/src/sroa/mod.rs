@@ -288,7 +288,7 @@ impl Split {
         match (self.fields.get(&p.local), p.proj.first()) {
             (Some(locals), Some(Proj::Field(f))) => Place {
                 local: locals[*f as usize],
-                proj: p.proj[1..].to_vec(),
+                proj: p.proj.part(1..),
             },
             _ => p.clone(),
         }
