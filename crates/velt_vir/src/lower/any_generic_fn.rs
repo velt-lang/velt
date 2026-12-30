@@ -20,26 +20,33 @@ impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
     /// up for each conversion lowering makes: by type, not through the list of them.
     pub(in crate::lower) fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
-        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view(ty, o))
+        crate::lower::record::answer("fn_view", ty, |o| self.find_fn_view((ty, false), o))
     }
 
-    fn find_fn_view(&mut self, ty: TyId, o: Overview<'_>) -> Option<DefId> {
+    /// The one that makes a method of an object literal, of type `ty` (velt_sema
+    /// `dynamic_fn_views/method.rs`).
+    pub(in crate::lower) fn method_view(&mut self, ty: TyId) -> Option<DefId> {
+        crate::lower::record::answer("method_view", ty, |o| self.find_fn_view((ty, true), o))
+    }
+
+    fn find_fn_view(&mut self, (ty, method): (TyId, bool), o: Overview<'_>) -> Option<DefId> {
         if self.fn_views.is_none() {
             let hir = self.hir;
-            let ret = |d: DefId| match hir.def(d) {
-                hir::Def::Fn(f) => f.ret,
+            let of = |d: DefId| match hir.def(d) {
+                hir::Def::Fn(f) => (f.ret, f.name.starts_with(hir::METHOD_VIEW)),
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
             let all = hir.any_fn_views().all(o);
             let views = (all.iter().rev())
-                .map(|&d| (self.canon(ret(d)), d))
+                .map(|&d| (of(d), d))
+                .map(|((ret, method), d)| ((self.canon(ret), method), d))
                 .collect();
             self.fn_views = Some(views);
         }
         let ty = self.canon(ty);
         let views = self.fn_views.as_ref()?;
-        views.get(&ty).copied()
+        views.get(&(ty, method)).copied()
     }
 }
 

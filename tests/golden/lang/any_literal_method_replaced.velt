@@ -1,14 +1,47 @@
-// A method of an object literal that uses `this`, replaced through an `any`: JavaScript calls the new
-// function. Here the property holds functions that take the object first, and no other becomes one yet:
-// it stops with a `TypeError`. (A method that doesn't use `this` is replaced.)
+// A method of an object literal that uses `this`, replaced through an `any` (#7925): JavaScript calls
+// the new function, with the object as its `this` where it takes one, from everywhere the old one was
+// called. (The literal's property holds a function that takes the object first.)
 type P = { n: number };
 function pass(x: P): any {
   return x;
 }
+// One that doesn't use `this`.
 const plain = pass({ n: 1, add(k: number): number { return k; } } as any);
 plain.add = (k: number) => k + 100;
-console.log(plain.add(1));
+console.log("plain", plain.add(1));
+
 const own = pass({ n: 1, add(k: number): number { return this.n + k; } } as any);
-console.log(own.add(1));
+console.log("own", own.add(1));
 own.add = (k: number) => k + 100;
-console.log("not reached");
+console.log("replaced", own.add(1), own.n);
+
+// Called by the literal's own type, by another method, and with another object of that type.
+const make = (n: number) => ({
+  n,
+  add(k: number): number { return this.n + k; },
+  twice(k: number): number { return this.add(this.add(k)); },
+});
+const a = make(1), b = make(2);
+const held: any = a;
+let calls = 0;
+held.add = (k: number) => { calls += 1; return k * 10; };
+console.log("typed", a.add(3), a.twice(3), b.add(3), b.twice(3), calls);
+
+// Fewer and more parameters, a rest parameter, and what it gives converted.
+const forms: any = {
+  n: 5,
+  few(k: number, l: number): number { return this.n + k + l; },
+  rest(...ks: number[]): number { return this.n + ks.length; },
+  text(s: string): string { return s + this.n; },
+};
+console.log("before", forms.rest(1, 2, 3), forms.rest(), forms.few(1, 2), forms.text("t"));
+forms.few = () => 7;
+forms.rest = (...ks: number[]) => ks.reduce((x, y) => x + y, 0);
+forms.text = (s: string) => `<${s}>`;
+console.log("forms", forms.few(1, 2), forms.rest(1, 2, 3), forms.text("t"));
+
+// By a key known at run time, twice.
+const key = ["add", "n"][calls > 0 ? 0 : 1];
+held[key] = (k: number) => k + 1;
+held[key] = (k: number) => k + 2;
+console.log("key", held.add(1), a.add(1), a.twice(1));
