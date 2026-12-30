@@ -12,7 +12,8 @@ const OURS: &str = "https://github.com/velt-lang/velt";
 
 const GOOD: &str = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";
 const OLD: &str = "export function route(path: string): string {\n  return path.length;\n}\n";
-const PROGRAM: &str = "import { route } from \"http-server\";\nconsole.log(route(\"/a\"));\n";
+const PROGRAM: &str =
+    "import { route } from \"velt/net/http/server\";\nconsole.log(route(\"/a\"));\n";
 
 fn put(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -61,7 +62,7 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     let dir = dir.path();
     let (ours, home) = (dir.join("ours"), dir.join("home"));
     // v0.1.0's code has an error for this velt, as has v0.2.0's own; v0.1.1's has none.
-    manifest(&ours, "http-server", "");
+    manifest(&ours, "velt/net/http/server", "");
     put(&ours.join("src/lib.velt"), OLD);
     git(&ours, &["init", "-q", "-b", "main"]);
     git(&ours, &["add", "-A"]);
@@ -75,15 +76,15 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     let slash = if path.starts_with('/') { "" } else { "/" };
     let config = format!("[url \"file://{slash}{path}\"]\n\tinsteadOf = {OURS}\n");
     put(&home.join("gitconfig"), &config);
-    // Also as the packages that this velt's release has elsewhere, or nowhere.
-    for name in ["redis", "registry-cloudflare"] {
+    // Also as the packages that this velt's release has elsewhere, under another name, or nowhere.
+    for name in ["redis", "registry-cloudflare", "http-server"] {
         manifest(&ours.join("packages").join(name), name, "");
         put(&ours.join("packages").join(name).join("src/lib.velt"), OLD);
     }
     git(&ours, &["add", "-A"]);
     git(&ours, &["commit", "-q", "-m", "others"]);
     git(&ours, &["tag", "v0.1.2"]);
-    let at = |tag: &str| format!("\"http-server\": {{ git: \"{OURS}\", tag: \"{tag}\" }}");
+    let at = |tag: &str| format!("\"velt/net/http/server\": {{ git: \"{OURS}\", tag: \"{tag}\" }}");
     let app = dir.join("app");
     let write = |tag: &str, code: &str| {
         manifest(&app, "app", &at(tag));
@@ -91,7 +92,8 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     };
 
     write("v0.1.0", PROGRAM);
-    let last = "\n\nnote: `http-server` is the package of velt v0.1.0, and this is velt v0.2.0: \
+    let last =
+        "\n\nnote: `velt/net/http/server` is the package of velt v0.1.0, and this is velt v0.2.0: \
                  write `tag: \"v0.2.0\"` for it in package.velt, or run `velt +0.2.0 update`\n";
     for args in [
         &["check"][..],
@@ -129,13 +131,18 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     assert!(code == Some(1) && said.contains("main.velt:3:"), "{said}");
     assert!(!said.contains(HINT), "{said}");
 
-    // No tag of ours has these now: none is named.
+    // No tag of ours has these now, by that name: none is named.
     for (name, says) in [
         (
             "redis",
             "note: `redis` of velt v0.1.2 has moved to https://github.com/velt-lang/db and is now \
              `velt/db/redis`: take this entry out of package.velt, run `velt +0.2.0 update`, \
              then `velt add velt/db/redis`, and import from \"velt/db/redis\"\n",
+        ),
+        (
+            "http-server",
+            "note: `http-server` of velt v0.1.2 is now `velt/net/http/server`: write that name for it in \
+             package.velt and in the imports, then run `velt +0.2.0 update`\n",
         ),
         (
             "registry-cloudflare",
@@ -145,7 +152,7 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     ] {
         let place = format!("git: \"{OURS}\", tag: \"v0.1.2\", path: \"packages/{name}\"");
         manifest(&app, "app", &format!("\"{name}\": {{ {place} }}"));
-        let code = PROGRAM.replace("http-server", name);
+        let code = PROGRAM.replace("velt/net/http/server", name);
         put(&app.join("src/main.velt"), &code);
         let (code, said) = velt(&app, &home, "v0.2.0", &["check"]);
         assert_eq!(code, Some(1), "{said}");
@@ -157,7 +164,7 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     manifest(&inner, "inner", &at("v0.1.0"));
     put(
         &inner.join("src/lib.velt"),
-        "import { route } from \"http-server\";\nexport function way(): string {\n  return route(\"/b\");\n}\n",
+        "import { route } from \"velt/net/http/server\";\nexport function way(): string {\n  return route(\"/b\");\n}\n",
     );
     manifest(&between, "between", "inner: { path: \"../inner\" }");
     put(
@@ -171,7 +178,8 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
     );
     let (code, said) = velt(&app, &home, "v0.2.0", &["check"]);
     assert_eq!(code, Some(1), "{said}");
-    let through = "note: `http-server`, which `between` needs, is the package of velt v0.1.0, and \
+    let through =
+        "note: `velt/net/http/server`, which `between` needs, is the package of velt v0.1.0, and \
                    this is velt v0.2.0: name a `between` made for velt v0.2.0 in package.velt\n";
     assert!(said.contains(through), "{said}");
 
@@ -184,7 +192,11 @@ fn errors_in_a_package_of_another_release_end_with_what_to_change() {
             at("v0.1.0")
         ),
     );
-    manifest(&ws.join("app"), "app", "\"http-server\": \"workspace\"");
+    manifest(
+        &ws.join("app"),
+        "app",
+        "\"velt/net/http/server\": \"workspace\"",
+    );
     put(&ws.join("app/src/main.velt"), PROGRAM);
     let (code, said) = velt(&ws.join("app"), &home, "v0.2.0", &["check"]);
     assert_eq!(code, Some(1), "{said}");
