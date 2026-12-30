@@ -40,8 +40,8 @@ use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
-    signature, Code,
+    code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_signature,
+    same_source, signature, Code,
 };
 use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
@@ -709,17 +709,6 @@ impl KeptCheck {
         versions.next_numbers = numbers;
         Ok(done)
     }
-}
-
-/// The function named `name` among `cx`'s definitions.
-fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| crate::hir::DefId(i as u32))
-        .find(|&d| {
-            matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
-                && cx.fn_info(d).name == name
-        })
-        .ok_or_else(|| format!("no function `{name}`"))
 }
 
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
