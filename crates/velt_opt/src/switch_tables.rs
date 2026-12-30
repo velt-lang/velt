@@ -218,7 +218,7 @@ fn rewrite(func: &mut Function, b: usize, table: StaticId, load: Load) {
     let size = load.ty.scalar_size().unwrap_or(8) as i128;
     let entry = Place {
         local: at,
-        proj: vec![Proj::Deref(load.ty)],
+        proj: [Proj::Deref(load.ty)].into(),
     };
     let stmts = vec![
         set(offset, Rvalue::Binary(BinOp::Mul, copy(index), int(size))),

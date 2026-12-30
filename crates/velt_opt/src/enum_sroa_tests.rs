@@ -23,7 +23,7 @@ fn mentions(f: &Function, l: Local) -> bool {
 fn view(e: Local, v: AggId, n: u32) -> Place {
     Place {
         local: e,
-        proj: vec![Proj::Cast(v), Proj::Field(n)],
+        proj: [Proj::Cast(v), Proj::Field(n)].into(),
     }
 }
 
