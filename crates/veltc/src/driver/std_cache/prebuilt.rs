@@ -240,7 +240,7 @@ impl Finder {
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
-        let not_in_library = [prebuilt::EXECUTOR, prebuilt::TLS, prebuilt::REGEX].contains(&object);
+        let not_in_library = jit::IN_NONE.contains(&object);
         if self.jit.is_some() && not_in_library || !prebuilt::linked_in(object, wasm, self.release)
         {
             return false;
@@ -793,7 +793,7 @@ mod manifest;
 use manifest::Manifest;
 
 #[path = "prebuilt_jit.rs"]
-mod jit;
+pub(super) mod jit;
 
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]

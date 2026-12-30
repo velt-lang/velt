@@ -48,6 +48,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             dev_program: None,
             ahead: Default::default(),
             library: None,
+            lasting: driver::lasting::library(),
             generators: vec![],
             c_libs: vec![],
             c_inputs: vec![],

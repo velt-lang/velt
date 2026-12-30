@@ -676,11 +676,12 @@ impl DevSession {
             .map(|func| {
                 let key = &func.symbol;
                 let defined = define.contains(key.as_str());
-                if roles::is_pinned(key) {
+                let library = crate::hook_libraries::defines(func).is_some();
+                if library || roles::is_pinned(key) {
                     return DevFunction {
                         reference: key.clone(),
                         trampoline: None,
-                        code: defined.then(|| key.clone()),
+                        code: (defined && !library).then(|| key.clone()),
                     };
                 }
                 let trampoline = (!self.slots.contains_key(key)).then(|| {
@@ -712,7 +713,9 @@ impl DevSession {
             if local {
                 continue;
             }
-            let address = if roles::is_pinned(&func.symbol) {
+            let address = if let Some(at) = crate::hook_libraries::defines(func) {
+                Some(at)
+            } else if roles::is_pinned(&func.symbol) {
                 self.pinned.get(&func.symbol).copied()
             } else {
                 self.slots.get(&func.symbol).map(|(_, t)| *t)

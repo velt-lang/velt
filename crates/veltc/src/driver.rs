@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{std_hooks, Diagnostics, SourceMap};
 use velt_sema::hir;
 use velt_vir::vir;
 
@@ -66,10 +66,10 @@ pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, library_checked, library_file_changed, library_is_linked, library_runs,
-    library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
+    decline_library, lasting, library_checked, library_file_changed, library_is_linked,
+    library_runs, library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
     prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, HookLibrary,
-    NOT_STORED, PREBUILT_SAY,
+    HOOK_LIBRARY, LASTING_LIBRARY, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
@@ -511,11 +511,14 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
-        executor_object: dest != VirFor::Jit
-            && velt_common::std_hooks::prebuilt::executor_object(
+        // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
+        executor_object: match dest {
+            VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
+            _ => std_hooks::prebuilt::executor_object(
                 velt_codegen_llvm::is_wasm(&target),
                 opts.release,
             ),
+        },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
         packs_after: None,
