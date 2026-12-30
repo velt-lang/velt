@@ -26,8 +26,10 @@ fn said(cmd: &mut Command) -> (Said, bool) {
     let out = cmd.output().expect("velt check");
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let all = text(&out.stderr);
-    let lines = all.lines().filter(|l| !l.starts_with("velt-units: "));
-    let err = lines.map(|l| format!("{l}\n")).collect();
+    // Why none was kept, for a test that fails.
+    let (said, lines): (Vec<_>, Vec<_>) = all.lines().partition(|l| l.starts_with("velt-units: "));
+    println!("{}", said.join("\n"));
+    let err = lines.iter().map(|l| format!("{l}\n")).collect();
     let said = (out.status.code(), text(&out.stdout), err);
     (said, all.contains(USED))
 }
@@ -58,7 +60,8 @@ impl Repository {
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.tmp.path().join(rel)
+        // With one kind of slash, as a shell gives it.
+        self.tmp.path().join(rel.split('/').collect::<PathBuf>())
     }
 
     /// Writes a file an hour ago: an answer that goes by one written this moment isn't kept.
@@ -467,4 +470,38 @@ fn a_path_that_is_written_in_more_than_one_way_is_a_place_too() {
             "{second}"
         );
     }
+}
+
+/// A checkout given by another way than its own path, a link here, a short name on Windows: what was read is
+/// known by either.
+#[cfg(unix)]
+#[test]
+fn a_checkout_given_by_a_link_has_the_answer_too() {
+    let r = Repository::new(&["real/first", "real/second", "real/third"]);
+    std::os::unix::fs::symlink(r.path("real"), r.path("link")).unwrap();
+    let ask = |way: &str, name: &str| {
+        let file = r.path(&format!("{way}/{name}/app/src/main.velt"));
+        let args = [file.to_str().unwrap()];
+        // Asked from the package, so the question is the same.
+        r.is_kept_for(&format!("real/{name}/app"), &args)
+    };
+    assert!(!ask("link", "first"));
+    assert!(ask("link", "second"));
+    r.write("real/third/app/src/twice.velt", ERROR);
+    assert!(!ask("link", "third"));
+}
+
+/// A directory with both kinds of slashes in its name, as programs on Windows give one.
+#[test]
+fn a_checkout_named_with_both_slashes_has_the_answer_too() {
+    let r = Repository::new(&["first", "deeper/second"]);
+    let ask = |name: &str, cache: &str| {
+        let velt = env!("CARGO_BIN_EXE_velt").as_ref();
+        let mut cmd = r.command(velt, name, &[], cache, "always");
+        said(cmd.current_dir(r.tmp.path().join(format!("{name}/app"))))
+    };
+    assert!(!ask("first", "cache").1);
+    let (given, kept) = ask("deeper/second", "cache");
+    assert!(kept);
+    assert_eq!(given, ask("deeper/second", "empty").0);
 }

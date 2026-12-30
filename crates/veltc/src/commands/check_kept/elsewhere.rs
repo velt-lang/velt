@@ -49,6 +49,8 @@ const GIT: &str = "git";
 pub(super) struct Elsewhere {
     key: Key,
     checkout: PathBuf,
+    /// Its path without links and short names, by which some of what was read is known.
+    real: PathBuf,
 }
 
 /// The directory that another checkout has its own of: the repository's around `dir`.
@@ -73,10 +75,18 @@ impl Elsewhere {
             None => repository(input.parent()?)?,
         };
         let at = checkout.to_str()?;
-        if let Some(dir) = shared().iter().find(|dir| checkout.starts_with(dir)) {
+        let real = vpm::relpath::plain(&std::fs::canonicalize(&checkout).ok()?);
+        if let Some(dir) = shared()
+            .iter()
+            .find(|dir| checkout.starts_with(dir) || real.starts_with(dir))
+        {
             return refused(|| format!("the checkout is in {}", dir.display()));
         }
-        let said = |text: String| Places::spellings(at).fold(text, |t, at| t.replace(&at, HERE));
+        let real_at = real.to_str()?;
+        let said = |text: String| {
+            let spelled = Places::spellings(real_at).chain(Places::spellings(at));
+            spelled.fold(text, |t, at| t.replace(&at, HERE))
+        };
         let mut h = KeyHasher::new();
         h.part(HEADER.as_bytes());
         // Which spellings of its path are one: in an answer from a place where they are, nothing tells which
@@ -90,12 +100,19 @@ impl Elsewhere {
             .as_bytes(),
         );
         h.part(package.map_or("", |p| p.name.as_str()).as_bytes());
-        h.part(format!("{:?}", input.strip_prefix(&checkout).ok()?).as_bytes());
+        let Ok(place) = input.strip_prefix(&checkout) else {
+            return refused(|| format!("{} is not in {at}", input.display()));
+        };
+        h.part(format!("{place:?}").as_bytes());
         // The packages as they were resolved here.
         h.part(said(format!("{packages:?}")).as_bytes());
         question.add_to(&mut h, &said);
         let key = h.finish();
-        Some(Elsewhere { key, checkout })
+        Some(Elsewhere {
+            key,
+            checkout,
+            real,
+        })
     }
 
     /// The answer of one of the program's checks elsewhere that read what is here now. `own`, the key of the
@@ -171,6 +188,14 @@ impl Elsewhere {
         })
     }
 
+    /// The way from the checkout to `path`, if it is in it.
+    fn below(&self, path: &Path) -> Option<PathBuf> {
+        let plain = vpm::relpath::plain(path);
+        let below = path.strip_prefix(&self.checkout).ok();
+        let below = below.or_else(|| plain.strip_prefix(&self.real).ok());
+        below.map(Path::to_path_buf)
+    }
+
     /// [`Elsewhere::for_others`] of the entries that are not in a shared directory.
     fn own_for_others(
         &self,
@@ -199,7 +224,7 @@ impl Elsewhere {
             let (path, is_shared) = (Path::new(path), is_shared(path));
             let mut words = head.split(' ');
             let (kind, word) = (words.next()?, words.next()?);
-            if let Ok(below) = path.strip_prefix(&self.checkout) {
+            if let Some(below) = self.below(path) {
                 if kind == "probe" && head != missing && is_output(path) {
                     continue;
                 }
@@ -231,7 +256,9 @@ impl Elsewhere {
                 }
                 // From the closest directory that both are in.
                 let mut dirs = self.checkout.ancestors().skip(1);
-                let name = dirs.find_map(|dir| path.strip_prefix(dir).ok())?;
+                let Some(name) = dirs.find_map(|dir| path.strip_prefix(dir).ok()) else {
+                    return refused(|| format!("looked for in another place: {entry}"));
+                };
                 above.insert(name.to_str()?.to_string());
             }
         }
