@@ -22,7 +22,7 @@ use velt_sema::hir::{self, AdtKind, PassMode, TyId, TyKind};
 
 use super::{Boxing, ShareKind};
 use crate::lower::{Cx, FnLower};
-use crate::vir::{Callee, ExternFn, FuncId, Terminator, Ty};
+use crate::vir::{ExternFn, FuncId, Ty};
 
 /// Externs that never call back into the program: the allocator and the math operations.
 const LEAF_RT: &[&str] = &["velt_heap_alloc", "velt_heap_realloc", "velt_heap_free"];
@@ -145,28 +145,21 @@ impl Cx<'_> {
         let mut seen = FxHashSet::default();
         let mut work = vec![fid];
         let callees = |f: FuncId, work: &mut Vec<FuncId>| -> bool {
-            let Some(func) = &self.funcs[f.0 as usize] else {
+            if self.funcs[f.0 as usize].is_none() {
                 return false;
-            };
+            }
+            let noted = self.noted(f);
             // A shared instance (shape/) calls, through its dictionaries, the functions they
             // hold: those of every instance it stands for.
             let shared = self.shape_callees(f);
             let dict_calls = shared.is_some();
             work.extend(shared.into_iter().flatten());
-            for b in &func.blocks {
-                if let Terminator::Call { callee, .. } = &b.term {
-                    match callee {
-                        // A panic's end (std/lang/hooks/panic.velt) never returns and writes no
-                        // tuple of the program's.
-                        Callee::Func(g) if panic_exits.contains(g) => {}
-                        Callee::Func(g) => work.push(*g),
-                        Callee::Ptr(_) if dict_calls => {}
-                        Callee::Extern(e) if !calls_back(&self.externs[e.0 as usize]) => {}
-                        _ => return false,
-                    }
-                }
-            }
-            true
+            // A panic's end (std/lang/hooks/panic.velt) never returns and writes no tuple of the
+            // program's.
+            let calls = noted.refers.calls.iter().copied();
+            work.extend(calls.filter(|g| !panic_exits.contains(g)));
+            let back = |e: &crate::vir::ExternId| calls_back(&self.externs[e.0 as usize]);
+            !(noted.through_pointer && !dict_calls || noted.refers.extern_calls.iter().any(back))
         };
         while let Some(g) = work.pop() {
             if !seen.insert(g) {

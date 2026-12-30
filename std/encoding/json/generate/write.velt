@@ -55,9 +55,24 @@ function writeSubclasses(
     const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
     out.line(`if (${generic}) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
   }
+  const error = !raw && isError(model, t) && toJsonMethod(t) < 0;
   for (let i = (t.subclasses.length as i64) - 1; i >= 0; i--) {
     const s = model.type(t.subclasses[i]);
     if (!writable(model, s.id, [], raw)) {
+      continue;
+    }
+    // A plain error's writer only calls writeJsonAny (writeGuarded below).
+    // Keep the test so the conversion to any knows the subclass. Boxing the
+    // base instead would ask for the actual class again at each field.
+    if (
+      error &&
+      !s.mayBeProxy &&
+      !s.keepsKeys &&
+      s.genericSubclasses.length == 0 &&
+      toJsonMethod(s) < 0 &&
+      isError(model, s)
+    ) {
+      out.line(`if (${v} instanceof ${className(s)}) { writeJsonAny(w, ${v}, ""); return; }`);
       continue;
     }
     const [name, sk] = writerOf(out, model, s.id, raw);

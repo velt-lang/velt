@@ -150,7 +150,7 @@ mod tests {
         fb.assign(entry, h, Rvalue::AddrOf(Place::local(hv)));
         let field = |n: u32| Place {
             local: h,
-            proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(n)],
+            proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(n)].into(),
         };
         let off = || int(8, Ty::U64);
         fb.assign(

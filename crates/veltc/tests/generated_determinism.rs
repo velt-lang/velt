@@ -18,12 +18,12 @@ fn program() -> PathBuf {
 }
 
 /// The generated modules (path and text, sorted) and the VIR of one build in a fresh home.
-fn build_once() -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+fn build_once(source: &Path) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
     let tmp = test_dir::TestDir::new();
     let generated = tmp.path().join("generated");
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .arg("build")
-        .arg(program())
+        .arg(source)
         .args(["--emit", "vir"])
         .env("VELT_HOME", tmp.path().join("home"))
         .env("VELT_REGISTRY", tmp.path().join("home").join("registry"))
@@ -60,10 +60,31 @@ fn build_once() -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
 /// the time, so six builds were all alike about once in thirty.
 #[test]
 fn generated_code_and_vir_are_the_same_in_every_build() {
-    let (generated, vir) = build_once();
+    let (generated, vir) = build_once(&program());
     for n in 1..6 {
-        let (g, v) = build_once();
+        let (g, v) = build_once(&program());
         assert!(g == generated, "build {n}: the generated modules differ");
         assert!(v == vir, "build {n}: the VIR differs");
+    }
+}
+
+/// A subclass with a hook still needs its writer even when its parent shares Error's.
+#[test]
+fn plain_errors_share_their_json_writer() {
+    let source = program().with_file_name("json_error_subclasses.velt");
+    let (files, _) = build_once(&source);
+    let has_writer = |name: &str| {
+        files.iter().any(|(_, bytes)| {
+            let text = std::str::from_utf8(bytes).unwrap();
+            ["writeJson", "writeJsonKeyed"]
+                .iter()
+                .any(|f| text.contains(&format!("for {f}<{name}>")))
+        })
+    };
+    for name in ["Error", "Keyed", "OtherKey", "Broken"] {
+        assert!(has_writer(name), "no writer for {name}");
+    }
+    for name in ["Complaint", "Pending"] {
+        assert!(!has_writer(name), "an extra writer for {name}");
     }
 }

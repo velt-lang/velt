@@ -166,6 +166,10 @@ fn build_with_input(
     })?;
     opts.debug_vars = debug_vars;
     if runs_here {
+        opts.names_for = names_here(args).map_err(|msg| {
+            crate::style::error(&msg);
+            ExitCode::from(1)
+        })?;
         opts.cpu = super::cpu::for_running_here(opts.cpu.take(), &opts.target(), opts.release);
     }
     let mut sess = Session::new();
@@ -426,6 +430,14 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         &opts.target(),
     )?;
     Ok(opts)
+}
+
+/// Who reads the file names in a program built by `args` to run here right away.
+pub(crate) fn names_here(args: &BuildArgs) -> Result<driver::NamesFor, String> {
+    let dir =
+        std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    let given = args.input.is_some();
+    Ok(driver::NamesFor::run_in(&dir, args.release, given))
 }
 
 /// Default output of a package build: `<target dir>/<name>` (`.exe` added on Windows by the
