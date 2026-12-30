@@ -96,6 +96,22 @@ none!(
     [u8; 16],
 );
 
+/// Gives the types among the numbers of `order`, which are at `types`, theirs.
+fn plan(order: &mut [u32], types: Vec<usize>, to: &NewNumbers) {
+    for i in types {
+        let mut d = DefId(order[i]);
+        d.number(to);
+        order[i] = d.0;
+    }
+}
+
+impl Numbers for spread_lit::Plan {
+    fn number(&mut self, to: &NewNumbers) {
+        let types = crate::key_order::plan_types(self);
+        plan(&mut self.0, types, to);
+    }
+}
+
 impl Numbers for Expr {
     fn number(&mut self, to: &NewNumbers) {
         let Expr { kind, ty, span: _ } = self;
@@ -287,7 +303,7 @@ impl Program {
             c_exports,
             c_callbacks: _,
             key_orders,
-            literal_orders: _,
+            literal_orders,
             arrow_defaults,
         } = self;
         types.number(to, len, &before.types);
@@ -373,6 +389,11 @@ impl Program {
         generated.number(to);
         decorators.number(to);
         c_exports.number(to);
+        let orders = key_orders.iter_mut().map(|(_, o)| o);
+        for o in orders.chain(literal_orders.iter_mut().map(|(_, o)| o)) {
+            let types = crate::key_order::order_types(o);
+            plan(o, types, to);
+        }
         list(key_orders, to);
         arrow_defaults.number(to);
     }
@@ -412,5 +433,40 @@ mod tests {
         let mut args = Few::from(vec![TyId(1), TyId(0), TyId(7)]);
         args.number(&to);
         assert_eq!(args[..], [TyId(4), TyId(0), TyId(7)]);
+    }
+
+    /// The types in a spread's plan are numbers among others, which stay.
+    #[test]
+    fn a_plan_has_the_new_numbers_of_its_types() {
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
+        let to = NewNumbers {
+            defs: [0, 5, 4].map(DefId).to_vec(),
+            types: vec![],
+        };
+        let (was, now) = (
+            vec![1, PLAN_SOURCE, 1, 1, 1, 2, 1, 1, 1, 1],
+            vec![1, PLAN_SOURCE, 5, 1, 1, 4, 1, 1, 1, 1],
+        );
+        let mut plan = spread_lit::Plan(was.clone());
+        plan.number(&to);
+        assert_eq!(plan.0, now);
+        let marked = |p: &[u32]| [&[SPREAD_PLAN], p].concat();
+        let of = |n: usize| {
+            let mut p = Program::default();
+            (0..n).for_each(|_| p.defs.push(Def::Absent));
+            p
+        };
+        let mut p = of(3);
+        p.key_orders = vec![(DefId(2), marked(&was)), (DefId(2), was.clone())];
+        p.literal_orders = vec![(Span::DUMMY, marked(&was)), (Span::DUMMY, was.clone())];
+        p.number(&to, (6, 0), &of(6));
+        assert_eq!(
+            p.key_orders,
+            [(DefId(4), marked(&now)), (DefId(4), was.clone())]
+        );
+        assert_eq!(
+            p.literal_orders,
+            [(Span::DUMMY, marked(&now)), (Span::DUMMY, was)]
+        );
     }
 }
