@@ -30,6 +30,10 @@ impl super::Cx<'_> {
 
 impl FnLower<'_, '_> {
     /// The type of `ThisFn`, when the program has it.
+    pub(super) fn has_this_fns(&mut self) -> bool {
+        self.this_fn_ty().is_some()
+    }
+
     fn this_fn_ty(&mut self) -> Option<TyId> {
         let d = self.cx.class_loaded(STD_THIS_FN)?;
         Some(self.cx.intern(TyKind::Adt(d, vec![])))

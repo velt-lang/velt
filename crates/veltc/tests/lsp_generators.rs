@@ -361,8 +361,11 @@ fn the_generators_are_asked_once_for_what_is_right() {
     asked_then_known(&mut server, &mut letter, &item);
     let doc = json!({ "textDocument": { "uri": url(&file("a.velt")) } });
     server.notify("textDocument/didClose", doc);
-    // Also for std's generators, which don't read it themselves.
-    let parsed = "export function age(text: string): number | undefined { return JSON.parse<{ age?: number }>(text).age; }\n";
+    // Std's generators read nothing of the package: their answer holds after a change of its manifest, but
+    // not after one of what a type is made of, in whichever file.
+    let parsed = "import { Inner } from \"./inner\";
+export function age(text: string): number | undefined { return JSON.parse<{ age?: number; inner?: Inner }>(text).age; }
+";
     std::fs::write(file("json.velt"), parsed).expect("json.velt");
     open(&mut server, "json.velt", parsed);
     assert_eq!(server.next_ask(), "json.velt: asked");
@@ -370,15 +373,19 @@ fn the_generators_are_asked_once_for_what_is_right() {
     letter(&mut server, "json.velt", parsed);
     assert_eq!(server.next_ask(), "json.velt: known");
     // Plain data, for which the check runs no generator.
-    let plain = parsed.replace("age?", "age");
-    std::fs::write(file("plain.velt"), &plain).expect("plain.velt");
-    open(&mut server, "plain.velt", &plain);
+    let plain = "export function age(text: string): number { return JSON.parse<{ age: number }>(text).age; }\n";
+    std::fs::write(file("plain.velt"), plain).expect("plain.velt");
+    open(&mut server, "plain.velt", plain);
     assert_eq!(server.next_ask(), "plain.velt: asked");
     assert_eq!(server.next_ask(), "plain.velt: right");
     let doc = json!({ "textDocument": { "uri": url(&file("plain.velt")) } });
     server.notify("textDocument/didClose", doc);
     changed(&mut server, &dir.join("package.velt"), HELLO_MANIFEST);
+    assert_eq!(server.next_ask(), "json.velt: known");
+    let inner = "export interface Inner { deep: string; deeper: number; }\n";
+    changed(&mut server, &file("inner.velt"), inner);
     assert_eq!(server.next_ask(), "json.velt: asked");
+    assert_eq!(server.next_ask(), "json.velt: right");
     server.request(3, "shutdown", Value::Null);
     server.notify("exit", Value::Null);
 }

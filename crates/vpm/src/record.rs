@@ -57,6 +57,7 @@ struct Record {
     /// The ones that changed something, and what every command says of them.
     local_files: Vec<String>,
     local_line: Option<String>,
+    local_short: Option<String>,
     /// The root's `package.velt` with their fields.
     local_manifest: Option<String>,
     warnings: Vec<String>,
@@ -116,6 +117,8 @@ pub struct Local {
     pub files: Vec<PathBuf>,
     /// What every command says of them, or that `--locked` left one out.
     pub line: Option<String>,
+    /// The line with the changes counted where there are many, for a command that isn't told `-v`.
+    pub short: Option<String>,
     /// The package's manifest with their fields.
     pub manifest: Option<Manifest>,
 }
@@ -210,6 +213,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
         local: Local {
             files: record.local_files.iter().map(|f| path(f)).collect(),
             line: record.local_line,
+            short: record.local_short,
             manifest: merged,
         },
     })
@@ -381,6 +385,7 @@ impl Package {
 /// `jsx`, `define`, `nativeThreads` and `native.c`.
 pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.dev_dependencies = manifest.dev_dependencies.keys().cloned().collect();
+    package.version = manifest.package.version.clone();
     package.entry = manifest.package.entry.clone();
     package.paths = manifest.paths.clone();
     package.imports = manifest.imports.clone();

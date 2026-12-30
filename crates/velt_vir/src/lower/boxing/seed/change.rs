@@ -148,16 +148,20 @@ impl CountedSeed {
         }
     }
 
-    /// Are the values of a program lowered as `self` those of one lowered as `other`, a build of the same
-    /// sources? All that [`CountedSeed::representation_change`] looks at is the same, by name.
-    pub fn counts_as(&self, other: &CountedSeed) -> bool {
+    /// Are the values of a program lowered as `self` those of the running one, lowered as `running` from the
+    /// same sources? All that [`CountedSeed::representation_change`] looks at is the same, by name. But
+    /// `running` may say of more functions how they take their arguments: a save made from the version before
+    /// adds what it lowers ([`CountedSeed::refresh_passing`]) and keeps the rest, also of a function nothing
+    /// has any more. Nothing in the running program calls that.
+    pub fn counts_as(&self, running: &CountedSeed) -> bool {
         let of = |s: &CountedSeed| {
             let sets = [&s.types, &s.defs, &s.unseeded_types, &s.unseeded_defs].map(Clone::clone);
             let keys = [&s.any_call_keys, &s.any_write_keys, &s.keeping].map(Clone::clone);
             let flags = [&s.flags, &s.unseeded_flags].map(Clone::clone);
-            (sets, keys, flags, s.any_walked, s.shapes.clone())
+            (sets, keys, flags, s.any_walked, s.shapes.0.clone())
         };
-        of(self) == of(other)
+        let mut passing = self.shapes.1.iter();
+        of(self) == of(running) && passing.all(|(f, how)| running.shapes.1.get(f) == Some(how))
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -274,5 +278,36 @@ fn each_retired_name_is_charged_once() {
         before = retired.retired_bytes();
         assert_eq!(running.retired_change(&next, &mut retired), None);
         assert_eq!(retired.retired_bytes(), before);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a function more in the running version is no difference: one that takes its arguments in another
+    /// way, one that isn't known there, a type and a shape are.
+    #[test]
+    fn a_gone_function_alone_is_no_difference() {
+        let seed = |passing: &[(&str, &str)]| {
+            let mut seed = CountedSeed::default();
+            let passing = passing.iter().map(|(f, how)| ((*f).into(), (*how).into()));
+            seed.shapes.1 = passing.collect();
+            seed
+        };
+        let sources = seed(&[("f", "ob")]);
+        assert!(sources.counts_as(&seed(&[("f", "ob")])));
+        assert!(sources.counts_as(&seed(&[("f", "ob"), ("gone", "o")])));
+        assert!(!sources.counts_as(&seed(&[("f", "bb"), ("gone", "o")])));
+        assert!(!sources.counts_as(&seed(&[("gone", "o")])));
+        let mut other = sources.clone();
+        other.shapes.0.insert("captures g".into(), vec![vec![]]);
+        assert!(!sources.counts_as(&other) && !other.counts_as(&sources));
+        let mut other = sources.clone();
+        other.any_walked = true;
+        assert!(!sources.counts_as(&other));
+        let mut other = sources.clone();
+        other.types = vec![["T".to_string()].into()];
+        assert!(!sources.counts_as(&other) && !other.counts_as(&sources));
     }
 }
