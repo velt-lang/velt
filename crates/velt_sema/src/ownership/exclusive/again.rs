@@ -36,12 +36,14 @@ impl Kept {
         let before: Vec<u64> = (fns.iter())
             .map(|d| content_of(&cx.defs[d.0 as usize]))
             .collect();
+        velt_common::give_up::point();
         let tables = Tables::of(cx, &fns);
         let two = captures_two(cx, &fns);
         let around = check_fns(cx, &fns, &tables, two);
         if cx.diags.len() != reported {
             return None;
         }
+        velt_common::give_up::point();
         let changed = (fns.iter().zip(before))
             .filter(|(d, was)| content_of(&cx.defs[d.0 as usize]) != *was)
             .filter_map(|(d, was)| Some((*d, (was, cx.defs[d.0 as usize].clone()?))))

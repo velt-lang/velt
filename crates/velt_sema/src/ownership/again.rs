@@ -330,6 +330,7 @@ impl<'m> Kept<'m> {
         if waits() || [defs, types_now] != before[..2] || cx.diags.len() != reported {
             return None;
         }
+        velt_common::give_up::point();
         let consts = cx.kept_consts.get(before[2]..consts)?.to_vec();
         let dispatch = Dispatch::new(cx);
         let mut kept = Kept {

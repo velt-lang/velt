@@ -1,12 +1,15 @@
 //! The copies of a kept check's context that reloads check their edits in (`crate::kept`): made
-//! before anybody waits for one, and dropped after. And the copies of the modules it was given.
+//! before anybody waits for one, and dropped after, with what is found of the kept check between two saves
+//! ([`KeptCheck::prepare`](crate::KeptCheck::prepare)). And the copies of the modules it was given.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ctx::Ctx;
+use crate::kept_literals::GpuCode;
 use crate::kept_rules::{Rules, Waiting};
 use crate::SourceModule;
+use velt_common::give_up::{until, Token};
 
 type Slot = RefCell<Option<Box<Ctx<'static>>>>;
 
@@ -53,9 +56,9 @@ impl Copies {
     }
 
     /// Looks for the answers of the passes over `kept`, unless that is done: as long as a reload
-    /// without them takes, so when nobody waits: they are left for the next time once somebody does. On
-    /// sema's thread, for which this one does.
-    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting) {
+    /// without them takes, so when nobody waits: they are left for the next time once somebody does
+    /// (`waiting`), or once `token` says so. On sema's thread, for which this one does.
+    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting, token: &Token) {
         struct Shared<'a>(&'a Copies, &'a Ctx<'static>, &'a Waiting);
         // SAFETY: both are used on sema's thread alone while this thread waits for it, so the `Rc`s
         // in them are never touched from two threads at once.
@@ -68,7 +71,10 @@ impl Copies {
         }
         if self.rules.borrow().is_none() {
             let shared = Shared(self, kept, waiting);
-            crate::generating::on_sema_thread(|_| shared.find());
+            // `None`: it left at a pass, and what it worked on was a copy.
+            let _ = until(token, || {
+                crate::generating::on_sema_thread(|_| shared.find())
+            });
         }
     }
 
@@ -127,5 +133,42 @@ impl Drop for Shallow {
         }
         // SAFETY: every element is either dropped above or a copy that must not be.
         unsafe { self.modules.set_len(0) }
+    }
+}
+
+impl crate::KeptCheck {
+    /// Makes the copy of the kept context that the next reload checks its edit in, unless there
+    /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
+    /// has answered a reload, when nobody waits for it.
+    /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
+    /// comes meanwhile and sets `waiting`: it is asked before every pass, as a save waits for this.
+    /// Then the definitions these read back go again (`DefTable::put_away`).
+    pub fn prepare(&self, waiting: &crate::Waiting) {
+        self.prepare_until(waiting, &Token::watching(waiting.clone()));
+    }
+
+    /// [`Self::prepare`], left where `token` says so.
+    pub fn prepare_until(&self, waiting: &crate::Waiting, token: &Token) {
+        if let Some(before) = self.owned.before() {
+            self.copies.prepare(before);
+            self.copies.find_rules(before, waiting, token);
+            self.gpu.get_or_init(|| GpuCode::of(before));
+            if self.copies.has_rules() {
+                // SAFETY: the copies are of this kept check, which one thread uses at a time, and
+                // nothing runs in one between two reloads; what is kept of the passes above, which read
+                // every definition back, holds no reference to one.
+                unsafe { before.defs.put_away() };
+            }
+        }
+    }
+
+    /// Were the answers of the passes found ([`Self::prepare`]), for the next reload to go by?
+    pub fn has_answers(&self) -> bool {
+        self.copies.has_rules()
+    }
+
+    /// Is the next reload's copy made ([`Self::prepare`])?
+    pub fn is_prepared(&self) -> bool {
+        self.copies.is_ready()
     }
 }
