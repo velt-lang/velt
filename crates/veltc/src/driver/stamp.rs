@@ -574,6 +574,51 @@ pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// The program of the stamp at `path`, unchanged itself, was linked again to `exe`, as a C library of a
+/// package was made anew: the stamp's entry of the executable is of the new one from here on. Its time
+/// stays, which says how far the times of the files in it can be trusted ([`file_unchanged`]). Best
+/// effort: without it the next build compiles the program again.
+pub(super) fn linked_again(path: &Path, exe: &Path) {
+    let renew = || {
+        let text = std::fs::read_to_string(path).ok()?;
+        let written = std::fs::metadata(path).ok()?.modified().ok()?;
+        let new = with_link(&text, exe, probe::stat(exe)?)?;
+        let mut tmp = path.as_os_str().to_os_string();
+        tmp.push(format!(".{}.tmp", std::process::id()));
+        let tmp = PathBuf::from(tmp);
+        let made = std::fs::write(&tmp, new).and_then(|()| {
+            let file = std::fs::File::options().write(true).open(&tmp)?;
+            file.set_modified(written)?;
+            std::fs::rename(&tmp, path)
+        });
+        if made.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        Some(())
+    };
+    let _ = renew();
+}
+
+/// Stamp `text` with `size` and `time` in its `link` entry of `exe`; `None` when it has none.
+fn with_link(text: &str, exe: &Path, (size, time): (u64, u128)) -> Option<String> {
+    let exe = vpm::relpath::absolute(exe);
+    let mut lines = text.lines();
+    let _header: Vec<&str> = lines.by_ref().take(5).collect();
+    let (dirs, _) = dir_table(&mut lines);
+    let is = |line: &str| {
+        let (head, path) = line.split_once('\t')?;
+        let path = expand(path, &dirs)?;
+        (head.starts_with("link ") && Path::new(path.as_ref()) == exe).then_some(())
+    };
+    let old = text.lines().find(|line| is(line).is_some())?;
+    let (_, path) = old.split_once('\t')?;
+    Some(text.replacen(
+        &format!("\n{old}\n"),
+        &format!("\nlink {size} {time}\t{path}\n"),
+        1,
+    ))
+}
+
 /// The files the stamp at `path` records with a size and time older than the stamp itself (so
 /// trusted by [`check`]), with their hashes: what [`probe::record_reusing`] may reuse for a file
 /// that still has that size and time, instead of hashing it again.
@@ -623,13 +668,14 @@ pub(super) fn known(path: &Path) -> std::collections::BTreeMap<OsString, probe::
 pub(super) fn read(path: &Path, key: &Key) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
     let text = std::fs::read_to_string(path).ok()?;
     let written = probe::stat(path).map(|(_, t)| t);
-    check_all(&text, key, written)
+    let output = path.with_extension("");
+    check_all(&text, key, written, Some(&probe::Output::of(&output)))
 }
 
 /// Whether the stamp `text`, written at `written` (nanoseconds since 1970), still describes the
 /// build configured by `key`: `Some(objects)` when everything it records is unchanged.
 pub(crate) fn check(text: &str, key: &Key, written: Option<u128>) -> Option<usize> {
-    check_all(text, key, written).map(|(objects, _, _)| objects)
+    check_all(text, key, written, None).map(|(objects, _, _)| objects)
 }
 
 /// [`check`], with what [`read`] needs too, in one pass over the text: the std cache's objects
@@ -638,6 +684,7 @@ fn check_all(
     text: &str,
     key: &Key,
     written: Option<u128>,
+    output: Option<&probe::Output>,
 ) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
     let mut lines = text.lines();
     (lines.next()? == HEADER).then_some(())?;
@@ -687,7 +734,7 @@ fn check_all(
                 file_unchanged(path, hash, recorded, written)
             }
             "c-file" => crate::native::c_stamp_entry_holds(path, fields.next()?),
-            "dir" => probe::listing_hash(path).as_deref() == Some(fields.next()?),
+            "dir" => probe::listing_holds(path, fields.next()?, output),
             "probe" => {
                 let mut letter = fields.next()?.chars();
                 Some(Kind::of(path)) == letter.next().and_then(Kind::from_letter)
