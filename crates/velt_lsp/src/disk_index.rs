@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use lsp_types::WorkspaceSymbol;
+use velt_syntax::ast;
 
 use crate::imports::exports::{self, Export};
 use crate::manifest::is_manifest;
@@ -28,6 +29,8 @@ struct Indexed {
     package: Option<PathBuf>,
     /// The specifiers it reads a default export through ("Convert to a named export").
     default_specifiers: Vec<String>,
+    /// What it imports (for a rename of what others import).
+    imports: Vec<ast::Import>,
 }
 
 /// The index of the workspace folders' files.
@@ -86,6 +89,14 @@ impl DiskIndex {
                 && (file.default_specifiers.iter())
                     .any(|spec| crate::code_actions::exports::names_module(path, spec, target))
         })
+    }
+
+    /// What each indexed file imports.
+    pub fn imports(&mut self, roots: &[PathBuf]) -> impl Iterator<Item = (&Path, &[ast::Import])> {
+        if !self.scanned || !self.watched {
+            self.rescan(roots);
+        }
+        (self.files.iter()).map(|(path, file)| (path.as_path(), file.imports.as_slice()))
     }
 
     /// List the folders: forget files that are gone, (re)parse new and modified ones.
@@ -169,9 +180,11 @@ fn index_file(path: &Path, modified: Option<SystemTime>) -> Indexed {
             exports: vec![],
             package,
             default_specifiers: vec![],
+            imports: vec![],
         };
     };
     let default_specifiers = crate::code_actions::exports::default_specifiers(&ast);
+    let imports = crate::code_actions::exports::imports_of(&ast);
     let symbols = file_symbols(&SourceFile {
         path,
         text: sm.get(file).text(),
@@ -183,5 +196,6 @@ fn index_file(path: &Path, modified: Option<SystemTime>) -> Indexed {
         exports: exports::of_parsed(sm, file, ast).own,
         package,
         default_specifiers,
+        imports,
     }
 }

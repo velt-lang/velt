@@ -24,6 +24,7 @@ use velt_common::ice::caught;
 use velt_common::Span;
 
 use super::Server;
+use crate::code_actions::exports::imports_of;
 use crate::index::scope;
 use crate::line_index::LineIndex;
 use crate::{
@@ -315,6 +316,10 @@ impl Server<'_> {
         };
         rename::is_right(analysis, &edits, &p.new_name, check)
             .map_err(RequestError::InvalidParams)?;
+        let lost = rename::exports_lost(analysis, &edits);
+        let inside = (analysis.modules.iter())
+            .map(|m| (analysis.sm.get(m.file).path.clone(), imports_of(&m.ast)))
+            .collect();
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
         for (at, text) in edits {
             let loc = self.location(analysis, at).ok_or_else(|| {
@@ -323,6 +328,8 @@ impl Server<'_> {
             let edit = TextEdit::new(loc.range, text);
             changes.entry(loc.uri).or_default().push(edit);
         }
+        self.no_importer_is_left(lost, inside)
+            .map_err(RequestError::InvalidParams)?;
         Ok(Some(WorkspaceEdit::new(changes)))
     }
 
