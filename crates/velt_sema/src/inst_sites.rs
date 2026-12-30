@@ -119,6 +119,7 @@ fn collect_with(
     let tys = &cx.ty;
     // Asked before the definition is read: reading one of a unit's decodes it.
     for i in (from..cx.defs.len()).filter(|&i| wanted(DefId(i as u32))) {
+        velt_common::give_up::point();
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
