@@ -74,17 +74,25 @@ impl Cx<'_> {
     ) -> CellHeld {
         let mut out = CellHeld::default();
         let mut others = FxHashSet::default();
+        let envs = self.envs_in_order();
+        let mut made_at: FxHashMap<&Option<CycleKey>, Vec<usize>> = FxHashMap::default();
+        for (i, (key, ..)) in envs.iter().enumerate() {
+            made_at.entry(key).or_default().push(i);
+        }
         for comp in comps {
             // What its closures capture, by class.
             let (mut cells, mut values) = (FxHashSet::default(), FxHashSet::default());
-            for (key, def, targs) in self.envs_in_order() {
-                if !comp
-                    .iter()
-                    .any(|&i| g.nodes[i] == Node::Closures(key.clone()))
-                {
-                    continue;
-                }
-                for (t, cell) in self.env_owned(def, &targs) {
+            let keys = comp.iter().filter_map(|&i| match &g.nodes[i] {
+                Node::Closures(key) => made_at.get(key),
+                _ => None,
+            });
+            let mut own: Vec<usize> = keys.flatten().copied().collect();
+            own.sort_unstable();
+            #[cfg(test)]
+            assert_eq!(own, asked_of_each(g, comp, &envs));
+            for i in own {
+                let (_, def, targs) = &envs[i];
+                for (t, cell) in self.env_owned(*def, targs) {
                     let t = match self.kind(t) {
                         TyKind::Option(e, _) => e,
                         _ => t,
@@ -204,4 +212,14 @@ fn reached(from: &[usize], edges: &[Vec<usize>]) -> Vec<bool> {
         }
     }
     seen
+}
+
+/// The closures of `envs` made at the key of a node of the cycle `comp`, asked of each closure and each node: what
+/// [`Cx::held_in_cells`] finds by the keys, in every program the tests lower.
+#[cfg(test)]
+fn asked_of_each(g: &Graph, comp: &[usize], envs: &[Env]) -> Vec<usize> {
+    let within = |key: &Option<CycleKey>| {
+        (comp.iter()).any(|&i| matches!(&g.nodes[i], Node::Closures(k) if k == key))
+    };
+    (0..envs.len()).filter(|&i| within(&envs[i].0)).collect()
 }
