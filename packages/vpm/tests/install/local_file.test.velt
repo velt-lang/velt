@@ -11,7 +11,7 @@ import { describe, expect, it } from "velt/test";
 import { install } from "../../src/install/install";
 import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
 import { LINUX } from "../native/_bundles";
-import { NO_LOCAL } from "../../src/local/local_layer";
+import { localChoiceText, NO_LOCAL, parseLocalChoice } from "../../src/local/local_layer";
 import { fails, makePackage, manifest, put } from "../registry/_packages";
 import { Upstream } from "../git/_upstream";
 import { LOCKED, packageOf, PLAIN, World } from "./_world";
@@ -152,6 +152,31 @@ describe("a package.local.velt beside package.velt", () => {
     const installed = await d.install();
     expect(rootOf(installed, "ui")).not.toBe(join(d.lib, "ui"));
     expect(installed.lockChanged).toBe(true);
+  });
+});
+
+describe("the local file a command is told", () => {
+  it("is absolute with /, however the path is written", () => {
+    const file = (text: string, from: string, windows: bool): string => {
+      const choice = parseLocalChoice(text, from, windows);
+      return choice.kind == "file" ? choice.file : choice.kind;
+    };
+    for (const [text, is] of [
+      ["C:\\desk\\mine.velt", "C:/desk/mine.velt"],
+      ["C:\\desk/sub\\..\\mine.velt", "C:/desk/mine.velt"],
+      ["D:/desk/mine.velt", "D:/desk/mine.velt"],
+      ["\\\\?\\C:\\desk\\mine.velt", "C:/desk/mine.velt"],
+      ["..\\mine.velt", "C:/work/mine.velt"],
+      ["mine.velt", "C:/work/app/mine.velt"],
+      ["held:C:/work/package.local.velt", "held"],
+      ["none", "none"],
+    ]) {
+      expect(file(text, "C:/work/app", true)).toBe(is);
+    }
+    expect(file("../mine.velt", "/work/app", false)).toBe("/work/mine.velt");
+    // What it gives is taken as the same again.
+    const again = localChoiceText(parseLocalChoice("..\\mine.velt", "C:/work/app", true));
+    expect(file(again, "C:/elsewhere", true)).toBe("C:/work/mine.velt");
   });
 });
 
