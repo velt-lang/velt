@@ -352,7 +352,7 @@ impl Ctx<'_> {
 
     /// The type arguments that erase generic function `d`'s type parameters: a constraint that
     /// is a type (and names no other parameter), else `unknown`.
-    fn erased_type_args(&mut self, d: DefId) -> Vec<TyId> {
+    pub(crate) fn erased_type_args(&mut self, d: DefId) -> Vec<TyId> {
         let f = self.fn_info(d);
         let n = f.generics.len();
         let constraints = f.generics.constraints.clone();

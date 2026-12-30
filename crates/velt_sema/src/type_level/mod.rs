@@ -161,8 +161,8 @@ pub(crate) struct Expanded {
     pub(crate) modules: usize,
     /// How many recursive union aliases are being resolved: their unions have no members yet.
     pub(crate) recursions: u32,
-    /// How often an alias was met in its own expansion.
-    pub(crate) self_uses: u32,
+    /// How often expansion met the alias itself or a method signature still being collected.
+    pub(crate) unsettled: u32,
 }
 
 /// The deferred types lowering may meet, with what they reduce to (`hir::Program::type_ops`):
