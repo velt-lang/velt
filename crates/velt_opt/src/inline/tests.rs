@@ -178,6 +178,7 @@ fn budget_caps_growth() {
     pb.add(caller(&[small], 200));
     let mut p = pb.finish();
     let mut budget = Budget {
+        dropped: Default::default(),
         program: 0,
         remaining: 100,
         own: FxHashMap::default(),

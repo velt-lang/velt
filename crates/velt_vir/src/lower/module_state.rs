@@ -564,20 +564,9 @@ fn ready_count(n: usize, len: usize) -> i128 {
     }
 }
 
-/// Call `f` with every expression of every function body and global initializer that may
-/// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
-/// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(
-    hir: Whole<'_>,
-    o: Overview<'_>,
-    f: &mut dyn FnMut(hir::DefId, &hir::Expr),
-) {
-    for d in (0..hir.all_defs(o).len() as u32).map(hir::DefId) {
-        walk_writes_of((hir, o), d, &mut |e| f(d, e));
-    }
-}
-
-/// [`walk_writes`] of the code of definition `d` alone.
+/// Call `f` with every expression of the code of definition `d` (a function's body, a global's initializer)
+/// that may write a place (an assignment, a compound assignment, a call, an `await`); each closure's body is a
+/// function of its own.
 pub(super) fn walk_writes_of(
     (hir, o): (Whole<'_>, Overview<'_>),
     d: hir::DefId,
@@ -649,7 +638,7 @@ fn stmts_of(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     b.value.iter().for_each(|e| f(e));
 }
 
-/// [`walk_writes`] over one expression.
+/// [`walk_writes_of`] over one expression.
 pub(super) fn walk_expr_writes(e: &hir::Expr, f: &mut dyn FnMut(&hir::Expr)) {
     expr(e, f);
 }

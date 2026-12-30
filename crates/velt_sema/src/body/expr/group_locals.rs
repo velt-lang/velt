@@ -24,6 +24,9 @@
 //! a program that needs a text there has an error then, and is checked again with the `string`
 //! (`kept_literals`), so it compiles as before.
 //!
+//! An array literal that a pattern takes apart at once (`const [a] = [m[1]]`) is no array but a hidden
+//! variable for each element (`literal_patterns.rs`), which keeps one too.
+//!
 //! None of this is made for a group that can't be missing (`group_misses.rs`).
 
 use std::rc::Rc;
@@ -31,6 +34,7 @@ use std::rc::Rc;
 use velt_common::Span;
 use velt_syntax::ast;
 
+use crate::body::literal_patterns::{is_pattern_temp, ASSIGNED_LATER};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, LocalId, TyId, UseMode};
@@ -249,13 +253,15 @@ impl FnCx<'_, '_> {
         let (ast::PatternKind::Ident(name), None) = (&v.pattern.kind, &v.ty) else {
             return init;
         };
+        let hidden = name.name.starts_with(['#', '<']);
         let plain = matches!(v.kind, ast::VarKind::Const | ast::VarKind::Let)
             && self.f.locals[local.0 as usize].ty == self.cx.ty.str_
             && !self.cx.modules[self.module].is_std
-            && !name.name.starts_with('#');
+            && (!hidden || is_pattern_temp(&name.name));
         // One that is assigned later may be missing then (`let x = m[1]; x = m[3];`).
         let later = self.assigned_later(&name.name);
-        let holds = self.holds_group(&init) || later && self.is_any_group_read(&init);
+        let may_be = later || name.name.starts_with(ASSIGNED_LATER);
+        let holds = self.holds_group(&init) || may_be && self.is_any_group_read(&init);
         if !plain || !holds || self.f.closure_assigned.contains_key(&name.name) {
             return init;
         }

@@ -56,6 +56,14 @@ pub(super) fn unlike(why: &str) -> String {
     )
 }
 
+/// Likewise of one that has only more than its sources give, which goes on.
+pub(super) fn goes_on(why: &str) -> String {
+    format!(
+        "{}; it goes on, and the next save is built from nothing",
+        unlike(why)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

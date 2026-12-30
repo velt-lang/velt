@@ -72,6 +72,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let props = &*self.literal_key_names(props);
         if self.spreads_deferred(props) {
             return self.deferred_spread(props, exp, span);
         }

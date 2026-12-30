@@ -263,6 +263,15 @@ impl Contents {
         })
     }
 
+    /// What an expression says wherever it stands: without its places.
+    pub(crate) fn of_expr_anywhere(&mut self, e: &Expr) -> (&[u8], &[Aside]) {
+        self.0.placeless = true;
+        self.write(None, |w| {
+            e.enc(w);
+            w.placeless = false;
+        })
+    }
+
     fn write(&mut self, near: Option<Near>, f: impl FnOnce(&mut Writer)) -> (&[u8], &[Aside]) {
         let w = &mut self.0;
         w.out.clear();
