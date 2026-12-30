@@ -3,7 +3,10 @@
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
 mod dev;
+mod place;
 mod stored;
+
+pub use place::Placed;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -14,6 +17,8 @@ use std::path::{Path, PathBuf};
 pub struct GraphPackage {
     /// Package name.
     pub name: String,
+    /// Its version (`""`: a package added without a manifest).
+    pub version: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
     /// Dependency name → that dependency's package root. Of the root package also its
@@ -174,6 +179,7 @@ impl PackageGraph {
         let key = canonical(root);
         self.packages.push(GraphPackage {
             name: name.to_string(),
+            version: String::new(),
             root: root.to_path_buf(),
             dependencies,
             dev_dependencies: Default::default(),
