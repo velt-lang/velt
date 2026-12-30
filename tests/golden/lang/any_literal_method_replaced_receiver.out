@@ -1,0 +1,8 @@
+first 0 0
+receiver 7 true true
+arguments 3 0 true
+copy 2 true
+caught no 3
+then 2
+own 1 held 42
+read before 2 gone

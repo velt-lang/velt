@@ -1,0 +1,16 @@
+{"mode":M,"uid":N,"gid":N,"size":3,"mtimeMs":T}
+{
+  "file": "velt_fs_stat_shown_tmp",
+  "stats": [
+    {
+      "mode": M,
+      "uid": N,
+      "gid": N,
+      "size": 3,
+      "mtimeMs": T
+    }
+  ]
+}
+true 3 true
+true 3
+Stats { mode: 33188, uid: 501, gid: 20, size: 3, mtimeMs: 1.5 }

@@ -191,7 +191,7 @@ impl Codec for std::rc::Rc<str> {
 
 impl Codec for Span {
     fn enc(&self, w: &mut Writer) {
-        if *self == Span::DUMMY {
+        if *self == Span::DUMMY || w.placeless {
             w.byte(0);
             return;
         }

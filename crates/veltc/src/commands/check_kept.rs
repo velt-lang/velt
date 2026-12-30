@@ -62,7 +62,8 @@ fn keeps_all() -> bool {
     std::env::var(KEEP_ENV).is_ok_and(|v| v == "always")
 }
 
-/// The `VELT_*` variables a check whose answer is kept may run with; the key has their values.
+/// The `VELT_*` variables a check whose answer is kept may run with, besides those that say which velt
+/// runs ([`stamp::CHOOSES_VELT`]); the key has their values.
 /// Others ask for something to be printed or tried, which a kept answer would leave out.
 const QUIET_ENV: &[&str] = &[
     "VELT_BUILD_CACHE",
@@ -124,7 +125,8 @@ pub(super) fn applies(args: &CheckArgs) -> bool {
 fn quiet_env() -> bool {
     std::env::vars_os().all(|(name, _)| {
         let name = name.to_string_lossy();
-        !name.starts_with("VELT_") || QUIET_ENV.contains(&name.as_ref())
+        let quiet = |names: &[&str]| names.contains(&name.as_ref());
+        !name.starts_with("VELT_") || quiet(QUIET_ENV) || quiet(stamp::CHOOSES_VELT)
     })
 }
 
