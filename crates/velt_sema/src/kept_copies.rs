@@ -32,6 +32,11 @@ impl Copies {
         }
     }
 
+    /// Were the answers looked for ([`Self::find_rules`])?
+    pub(crate) fn has_rules(&self) -> bool {
+        self.rules.borrow().is_some()
+    }
+
     pub(crate) fn is_ready(&self) -> bool {
         self.ready.borrow().is_some()
     }
@@ -73,10 +78,23 @@ impl Copies {
     }
 }
 
+/// The copy of `cx` a kept check is made of. Its definitions are written out: a large program's take
+/// 50 MB, and a reload reads a few hundred of them.
+pub(crate) fn to_keep<'m>(cx: &mut Ctx<'m>) -> Ctx<'m> {
+    let defs = std::mem::take(&mut cx.defs);
+    let mut copy = cx.clone();
+    copy.defs = defs.written_out();
+    cx.defs = defs;
+    copy
+}
+
 /// Makes the copies of the kept context `cx` share what is large in it: each takes only the
 /// definitions written in it.
 pub(crate) fn share(cx: &mut Ctx) {
-    cx.defs.share();
+    // (Written out when the context was kept, [`to_keep`].)
+    if !cx.defs.is_shared() {
+        cx.defs.share();
+    }
     cx.info.share();
     cx.std_stubs.share();
     cx.std_walks.share();

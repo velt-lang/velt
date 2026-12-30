@@ -70,8 +70,9 @@ thread_local! {
 
 /// Keep a clone of `cx`, whose bodies are checked and whose later passes are yet to run, for a
 /// reload to check edited bodies again from (the latest round's replaces an earlier one's).
-pub(crate) fn stash(cx: &Ctx<'_>) {
-    STASH.with(|s| *s.borrow_mut() = Some(detach(cx.clone())));
+pub(crate) fn stash(cx: &mut Ctx<'_>) {
+    let copy = crate::kept_copies::to_keep(cx);
+    STASH.with(|s| *s.borrow_mut() = Some(detach(copy)));
 }
 
 /// Ask the check about to run on this thread to keep itself, if it checks `modules`. The
@@ -313,12 +314,21 @@ impl KeptCheck {
     /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
     /// has answered a reload, when nobody waits for it.
     /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
-    /// comes meanwhile and sets `waiting`.
+    /// comes meanwhile and sets `waiting`. Then the definitions these read back go again
+    /// (`DefTable::put_away`).
     pub fn prepare(&self, waiting: &crate::Waiting) {
         if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
             self.copies.find_rules(before, waiting);
             self.gpu.get_or_init(|| GpuCode::of(before));
+            // The passes above read every body back.
+            if self.copies.has_rules() {
+                let waits = || waiting.load(std::sync::atomic::Ordering::Relaxed);
+                // SAFETY: the copies are of this kept check, which one thread uses at a time, and
+                // nothing runs in one between two reloads; what is kept of the passes holds no
+                // reference to a definition.
+                unsafe { before.defs.put_away(&waits) };
+            }
         }
     }
 
