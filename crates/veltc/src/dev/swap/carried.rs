@@ -54,6 +54,11 @@ pub struct Carried {
     pub ahead: Ahead,
     /// std's hook library as the last cold check took it, which a warm version keeps.
     pub library: Option<driver::HookLibrary>,
+    /// Likewise the library of std's lasting modules.
+    pub lasting: Option<driver::HookLibrary>,
+    /// `kept` is of a build that had to compile in what this process has in that library
+    /// (`driver::lasting::refused`): a version that goes on from it restarts.
+    pub refused: bool,
     /// What the generators read at the last cold check, whose code a warm version keeps.
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
@@ -115,6 +120,8 @@ impl Carried {
             c: false,
             ahead: Default::default(),
             library: handed.and_then(|h| h.library.clone()),
+            lasting: handed.and_then(|h| h.lasting.clone()),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             open_libs: None,
@@ -147,9 +154,11 @@ impl Carried {
 
     /// Writes the version that runs for the next start, once that is due ([`Keeper::due`]).
     pub(super) fn keep(&mut self, flags: Report) {
-        // One with std's hooks compiled in is not for the next start, which can take the library that is
-        // being linked. Where it never comes, this version is kept as it is.
-        if self.library.is_none() && driver::library_is_linked() && self.keeper.waits() {
+        // One with std's hooks compiled in is not for the next start, which can take the libraries that are
+        // being linked. Where one never comes, this version is kept as it is.
+        let lasting = driver::lasting::next_has().filter(|_| self.lasting.is_none());
+        let linked = self.library.is_none() && driver::library_is_linked();
+        if (linked || lasting == Some(false)) && self.keeper.waits() {
             return;
         }
         let mut keeper = std::mem::take(&mut self.keeper);
@@ -161,6 +170,9 @@ impl Carried {
             }
             if self.library.is_none() && driver::library_waits() {
                 return Err("std's prebuilt hook library is there now, for the next".into());
+            }
+            if lasting == Some(true) {
+                return Err("the next start has std's lasting modules in their library".into());
             }
             let running = (self.dev_program.as_ref()).filter(|_| self.ahead.is_none());
             let (Some((program, _)), Some(seed)) = (running, &self.seed) else {
@@ -181,13 +193,13 @@ impl Carried {
         files: &[ReadFile],
     ) -> Option<Vec<u8>> {
         let own = self.own.as_ref()?.own().cloned().collect();
-        let library = self.library.as_ref();
+        let libraries = [&self.library, &self.lasting].map(Option::as_ref);
         let read = [&self.generators, &self.c_libs, &self.c_inputs];
         Some(handed::written(
             program,
             with,
             &self.closures,
-            library,
+            libraries,
             files,
             own,
             read.map(Vec::as_slice),
@@ -199,6 +211,8 @@ impl Carried {
         self.known = true;
         self.c = sess.has_c;
         self.library = driver::library_checked();
+        self.lasting = driver::lasting::library();
+        self.refused = driver::lasting::refused();
         self.generators = sess.generator_inputs.clone();
         self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
