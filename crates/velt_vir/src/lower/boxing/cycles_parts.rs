@@ -73,6 +73,9 @@ impl Cx<'_> {
         edges: &[Vec<usize>],
     ) -> CellHeld {
         let mut out = CellHeld::default();
+        if comps.is_empty() {
+            return out;
+        }
         let mut others = FxHashSet::default();
         let envs = self.envs_in_order();
         let mut made_at: FxHashMap<&Option<CycleKey>, Vec<usize>> = FxHashMap::default();
