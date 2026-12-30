@@ -175,6 +175,12 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
+            Ended::More(why) => {
+                // Nothing is known of it but its code, as before the check: the next save is built cold, and
+                // compared with what runs by the types that counts.
+                crate::style::error(&format!("velt dev: {}", crate::dev::told::goes_on(&why)));
+                crate::style::flush();
+            }
             Ended::Another(why) => {
                 self.unlike = true;
                 // The supervisor stops this process, builds it again and says so. If it doesn't hear of it, the

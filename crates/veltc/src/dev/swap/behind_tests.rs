@@ -131,6 +131,74 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
     assert!(carried.kept.is_none() && carried.own.is_none());
 }
 
+/// A function of std's that the program calls, by its symbol.
+fn of_std(p: &mut Program) -> &mut velt_vir::vir::Function {
+    let mut funcs = p.funcs.iter_mut();
+    let has_code = |f: &&mut velt_vir::vir::Function| {
+        f.symbol.starts_with("_V3std") && f.blocks.iter().any(|b| b.stmts.len() > 1)
+    };
+    funcs.find(has_code).expect("a function of std's")
+}
+
+/// The version that runs may have more than its sources give, and runs on; it may not have less, nor the same
+/// otherwise, nor another function of the program's own.
+#[test]
+fn a_version_that_has_only_more_goes_on() {
+    // Its first statement twice. (Its lines, where the program has some, are as many.)
+    let twice = |f: &mut velt_vir::vir::Function| {
+        let i = f.blocks.iter().position(|b| b.stmts.len() > 1);
+        let i = i.expect("statements");
+        let stmt = f.blocks[i].stmts[0].clone();
+        f.blocks[i].stmts.insert(0, stmt);
+        if let Some(at) = f.locs.get_mut(i).filter(|at| !at.is_empty()) {
+            at.insert(0, at[0]);
+        }
+    };
+    let (ended, carried) = checked(|p| twice(of_std(p)), |_| ());
+    assert!(matches!(ended, Ended::More(_)), "{ended:?}");
+    // The next save is built from nothing, and handed on as any other.
+    assert!(carried.kept.is_none() && !carried.known && !carried.unlike);
+
+    // As much code, and another number in it.
+    let otherwise = |p: &mut Program| {
+        let of_std = |f: &&mut velt_vir::vir::Function| f.symbol.starts_with("_V3std");
+        let stmts = p
+            .funcs
+            .iter_mut()
+            .filter(of_std)
+            .flat_map(|f| &mut f.blocks);
+        let mut numbers = stmts.flat_map(|b| &mut b.stmts).filter_map(|s| match s {
+            Stmt::Assign(_, Rvalue::Binary(_, _, Operand::Const(c @ Const::Int(_), _))) => Some(c),
+            _ => None,
+        });
+        *numbers.next().expect("a number") = Const::int(4713);
+    };
+    let (ended, _) = checked(otherwise, |_| ());
+    assert!(matches!(ended, Ended::Another(_)), "{ended:?}");
+    let own = |p: &mut Program| {
+        let mut funcs = p.funcs.iter_mut();
+        let told = funcs.find(|f| f.symbol.contains("told"));
+        twice(told.expect("told"))
+    };
+    let (ended, _) = checked(own, |_| ());
+    assert!(matches!(ended, Ended::Another(_)), "{ended:?}");
+
+    // Less than its sources give.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
+    let (_, plain) = handed(dir.path(), |_| ());
+    let (_, more) = handed(dir.path(), |p| twice(of_std(p)));
+    let (plain, more) = (Whole::of(&plain.program), Whole::of(&more.program));
+    assert!(more.has_only_more_than(&plain) && !plain.has_only_more_than(&more));
+
+    // It counts none of the types its sources count.
+    let (ended, _) = checked_with(|_| (), |told| told.seed = Default::default(), |_| ());
+    match &ended {
+        Ended::Another(why) => assert!(why.contains("other types are counted"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Versions one after another, each handed over to a process of its own: what goes along of their closures is
 /// this version's alone, however many functions with closures came and went.
 #[test]

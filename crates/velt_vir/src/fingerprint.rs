@@ -186,6 +186,15 @@ impl<'p> Canon<'p> {
         fingerprint(&self.text(func))
     }
 
+    /// How `func` is called: what it takes and gives.
+    pub fn signature(&self, func: &Function) -> Fingerprint {
+        let mut out = String::new();
+        func.params.iter().for_each(|t| self.ty(&mut out, *t));
+        out.push(')');
+        self.ty(&mut out, func.ret);
+        fingerprint(&out)
+    }
+
     /// [`Self::function`] with each reference to a prebuilt hook's function spelled as one to its
     /// entry point in the hook's object (`velt_hook_<name>`, an extern): the same for code that
     /// calls a module compiled into the program and code that calls it in `velt dev`'s hook
