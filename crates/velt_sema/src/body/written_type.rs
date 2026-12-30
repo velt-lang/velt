@@ -28,13 +28,14 @@ impl FnCx<'_, '_> {
         let mut heads = vec![];
         velt_syntax::visit::type_queries(t, &mut |path| {
             if let Some(h) = path.first() {
-                heads.push(h.name.clone());
+                heads.push(h);
             }
         });
         let base = self.cx.query_locals.len();
         for h in heads {
-            if let Some(ty) = self.queried_local_ty(&h) {
-                self.cx.query_locals.push((h, ty));
+            if let Some(ty) = self.queried_local_ty(&h.name) {
+                self.rec_queried_local(h);
+                self.cx.query_locals.push((h.name.clone(), ty));
             }
         }
         let ty = match var {
