@@ -117,7 +117,7 @@ fn nested_aggregates_split_level_by_level() {
     fb.assign(blk, o, Rvalue::Aggregate(outer, ops));
     let deep = |n| Place {
         local: o,
-        proj: vec![Proj::Field(1), Proj::Field(n)],
+        proj: [Proj::Field(1), Proj::Field(n)].into(),
     };
     fb.assign(
         blk,
@@ -194,7 +194,7 @@ fn enum_values_keep_their_payload() {
     let blk = fb.block();
     let as_view = |l| Place {
         local: l,
-        proj: vec![Proj::Cast(view)],
+        proj: [Proj::Cast(view)].into(),
     };
     let ops = vec![int(1, Ty::I64), copy_local(x)];
     fb.push(blk, Stmt::Assign(as_view(m), Rvalue::Aggregate(view, ops)));
@@ -202,7 +202,7 @@ fn enum_values_keep_their_payload() {
     fb.assign(blk, t, Rvalue::Use(copy_local(s)));
     let payload = Place {
         local: t,
-        proj: vec![Proj::Cast(view), Proj::Field(1)],
+        proj: [Proj::Cast(view), Proj::Field(1)].into(),
     };
     fb.assign(blk, r, Rvalue::Use(copy_place(payload)));
     fb.ret(blk, copy_local(r));

@@ -1,0 +1,11 @@
+// A list of `any` taken as a tuple holds the list's functions, which cross to another task with it.
+import { channel } from "velt/sync";
+
+function main() {
+  let n = 0;
+  const xs: any[] = [() => { n += 1; }, 1];
+  const t = xs as unknown as [() => void, number];
+  channel<[() => void, number]>(1).trySend(t);
+  console.log(n);
+}
+main();

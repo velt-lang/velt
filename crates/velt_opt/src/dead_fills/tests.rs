@@ -71,7 +71,7 @@ fn env() -> Env {
 fn field(w: Local, obj: AggId, k: u32) -> Place {
     Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(k)].into(),
     }
 }
 

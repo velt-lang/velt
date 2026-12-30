@@ -28,7 +28,7 @@ import { fromHost } from "../files/paths";
 import { manifestAt } from "../manifest/manifest_at";
 import { VpmError } from "../vpm_error";
 import {
-  findPackageRoot,
+  packageAround,
   findWorkspaceRoot,
   workspaceFileAt,
   workspaceListing,
@@ -173,7 +173,7 @@ export class Locations {
    * registry.
    */
   forDir(dir: string): Locations throws VpmError {
-    const root = findPackageRoot(dir);
+    const root = packageAround(dir);
     if (root != null) {
       return this.forPackage(root, manifestAt(root));
     }

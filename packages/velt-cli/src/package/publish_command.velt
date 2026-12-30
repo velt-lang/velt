@@ -13,16 +13,16 @@ import { join } from "velt/path";
 import {
   addNative,
   below,
-  changedBy,
   Bundles,
+  changedBy,
   checkPublic,
-  findPackageRoot,
   findWorkspaceRoot,
   isFile,
   licensesFor,
   Locations,
-  ownManifestAt,
   META_FILE,
+  ownManifestAt,
+  packageAround,
   promisedTargets,
   publish,
   unpublishedLicenses,
@@ -116,7 +116,7 @@ export async function publishCommand(
 /** The current package; at the root of a workspace, outside its members, the error says how to go on. */
 function publishedPackage(): string throws UsageError | VpmError {
   const dir = currentDirectory();
-  const root = findPackageRoot(dir);
+  const root = packageAround(dir);
   const workspace = findWorkspaceRoot(dir);
   if (workspace != null && (root == null || workspace.startsWith(`${root}/`))) {
     throw new UsageError(

@@ -34,8 +34,8 @@ mod tests;
 use rustc_hash::FxHashSet;
 
 use velt_vir::vir::{
-    AggLayout, BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, Rvalue, Stmt,
-    Terminator, Ty,
+    AggLayout, BinOp, BlockId, Const, Function, Local, Operand, Place, Proj, ProjPath, Rvalue,
+    Stmt, Terminator, Ty,
 };
 
 use crate::inline::is_result;
@@ -98,7 +98,7 @@ pub(super) fn hand_on(
     places_mut(func, &mut |p| {
         if p.local == tmp {
             p.local = ret;
-            p.proj.insert(0, slot.clone());
+            p.proj.edit(|steps| steps.insert(0, slot.clone()));
         }
     });
     true
@@ -239,7 +239,7 @@ impl Given<'_> {
     }
 
     /// The part of `tmp` that `op` is, read directly or through locals that only hold it.
-    fn part(&self, op: &Operand, steps: usize) -> Option<Vec<Proj>> {
+    fn part(&self, op: &Operand, steps: usize) -> Option<ProjPath> {
         let Operand::Copy(p) = op else {
             return None;
         };

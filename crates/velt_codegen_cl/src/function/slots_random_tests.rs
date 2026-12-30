@@ -39,7 +39,7 @@ fn random(r: &mut Random, locals: usize, blocks: usize) -> vir::Function {
             } else {
                 let part = Place {
                     local: s,
-                    proj: vec![Proj::Field(0)],
+                    proj: [Proj::Field(0)].into(),
                 };
                 fb.assign(b, word, Rvalue::Use(Operand::Copy(part)));
             }
