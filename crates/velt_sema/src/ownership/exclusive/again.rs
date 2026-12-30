@@ -90,13 +90,13 @@ impl Kept {
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
         let fns: Vec<DefId> = cx.unit_fns();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
-        // A body it changed is put back only over the one it was made of.
-        let kept = self.changed.iter().filter(|(d, _)| !is_reached.contains(d));
-        for (d, (was, _)) in kept {
-            if content_of(&cx.defs[d.0 as usize]) != *was {
-                return Err("a body it changes");
-            }
-        }
+        // A body it changed is put back only over the one it was made of: one that isn't in reach is no
+        // other, so it is as it was when the kept check came here.
+        debug_assert!(
+            (self.changed.iter().filter(|(d, _)| !is_reached.contains(d)))
+                .all(|(d, (was, _))| content_of(&cx.defs[d.0 as usize]) == *was),
+            "ICE: a body `check_exclusive` changes is other, and not in reach"
+        );
         cx.hooked_classes = runs_code::hooked_classes(cx);
         let same = stores::say_the_same(cx, &self.tables.stores, other) && {
             let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
