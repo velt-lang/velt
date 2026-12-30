@@ -47,6 +47,11 @@ pub fn c_library_name(package: &str, lib: &str) -> String {
     format!("velt_c_{package}__{lib}")
 }
 
+/// Is `name` the DLL of a C library that velt built ([`c_library_name`])?
+pub(crate) fn is_c_library_dll(name: &str) -> bool {
+    name.starts_with("velt_c_") && name.contains("__") && name.ends_with(".dll")
+}
+
 /// The files of a C library built from `sources`: its shared library, on Windows its import
 /// library, and elsewhere its static library for release builds.
 pub fn c_library_files(package: &str, lib: &str, target: &str) -> CLibraryFiles {

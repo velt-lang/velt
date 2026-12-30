@@ -48,6 +48,10 @@ impl Output {
     }
 
     fn has(&self, name: &str) -> bool {
+        // On Windows the DLLs of the packages' C libraries are copied beside the executable.
+        if crate::native::is_c_library_dll(name) {
+            return true;
+        }
         let Some(rest) = name.strip_prefix(&self.stem) else {
             return false;
         };
@@ -187,12 +191,16 @@ mod tests {
             };
             let ((), seen) = list();
             let first = seen.listed.values().next().unwrap().clone();
+            let dll =
+                crate::native::c_library_files("acme/tiny", "z", "x86_64-pc-windows-msvc").shared;
+            let dll = dll.strip_prefix("shared/").unwrap();
             let own = [
                 "app.build-stamp",
                 "app.exe.link-stamp",
                 "app.o",
                 "app.cgu12.obj",
                 "app.std",
+                dll,
             ];
             let made = [&[exe][..], &own].concat();
             for name in &made {
@@ -201,7 +209,14 @@ mod tests {
             assert!(listing_holds(dir, &first, Some(&output())));
             assert!(!listing_holds(dir, &first, None), "another build's stamp");
             assert_eq!(list().1.listed.values().next().unwrap(), &first);
-            for other in ["app.ts", "app.cgu.o", "application", "app.d.ts", "b.o"] {
+            for other in [
+                "app.ts",
+                "app.cgu.o",
+                "application",
+                "app.d.ts",
+                "b.o",
+                "b.dll",
+            ] {
                 std::fs::write(dir.join(other), "").unwrap();
                 assert!(!listing_holds(dir, &first, Some(&output())), "{other}");
                 std::fs::remove_file(dir.join(other)).unwrap();
