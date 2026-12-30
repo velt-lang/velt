@@ -59,21 +59,28 @@ pub(super) fn build_on_current_thread(
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let _ = std::fs::remove_file(stamp::path(&paths.executable));
     }
-    if let Some((_, paths, _, Some(objects))) = &stamped {
+    if let Some((_, paths, stamp_path, Some(objects))) = &stamped {
         // Before anything asks for units: said only to who asks for it.
         if std::env::var_os("VELT_UNITS_SAY").is_some() {
             eprintln!("velt-units: the program is as it was built last: used again");
         }
+        let before = vpm::probe::stat(&paths.executable);
         link_stage(sess, opts, &target, objects, paths)?;
+        if vpm::probe::stat(&paths.executable) != before {
+            stamp::linked_again(stamp_path, &paths.executable);
+        }
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
     sess.one_go = one_go::applies(sess, opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
-        Some(_) => vpm::probe::record_reusing(known, || {
-            stamp::note_project(opts);
-            compile_to_vir_linking(sess, opts, VirFor::Link)
-        }),
+        Some((_, paths, ..)) => {
+            let output = vpm::probe::Output::of(&paths.executable);
+            vpm::probe::record_build(output, known, || {
+                stamp::note_project(opts);
+                compile_to_vir_linking(sess, opts, VirFor::Link)
+            })
+        }
         None => (
             compile_to_vir_linking(sess, opts, VirFor::Link),
             vpm::probe::Seen::default(),
