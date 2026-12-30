@@ -37,7 +37,7 @@ use places::Places;
 
 #[path = "delta.rs"]
 mod delta;
-pub use delta::Delta;
+pub use delta::{Changed, Delta};
 
 #[path = "grown.rs"]
 pub(super) mod grown;
@@ -70,6 +70,14 @@ impl Drop for KeptLowering {
 // holds what they share (the `Rc`s of the context are its own; the programs `finish_kept`
 // makes share nothing with it): a kept lowering is used on one thread at a time.
 unsafe impl Send for KeptLowering {}
+
+/// Whether what a save need not ask is asked all the same, and must be what there is: in a debug compiler, and
+/// with `VELT_DEV_VERIFY=1`, which compares each version with a cold build.
+fn verifies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        || *ON.get_or_init(|| std::env::var("VELT_DEV_VERIFY").is_ok_and(|v| v == "1"))
+}
 
 /// A refused splice: why, and the program handed to it.
 pub type Refused = (String, Box<hir::Program>);
@@ -511,6 +519,9 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
+        // The counted types are made of the facts, of declarations and types, and of what the bodies
+        // capture and hold in variables: where only values changed, the same facts give the same ones.
+        let as_counted = literals && self.told_nothing(&facts);
         if let Some(what) = self.told_since(facts) {
             return Err(format!(
                 "the edit tells lowering something new of the program ({what})"
@@ -518,16 +529,30 @@ impl Cx<'_> {
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        let mut next = self.close_boxing();
-        if next.looks_into_others(&counted) {
-            self.trace_again(&next)?;
-            next = self.close_boxing();
-        }
-        if next != self.boxing {
-            return Err(format!(
-                "the edit counts other types: {}",
-                counted.changes(&next)
-            ));
+        if !as_counted || verifies() {
+            // What finding them writes here is what the last time left, too.
+            let left = as_counted.then(|| {
+                let shares = (self.share_from.clone(), self.shared_locks.clone());
+                (shares, (self.facts.clone(), self.funcs.len()))
+            });
+            let mut next = self.close_boxing();
+            if let Some((shares, facts)) = left {
+                let same = shares.0 == self.share_from && shares.1 == self.shared_locks;
+                if !same || !self.told_nothing(&facts) {
+                    super::ice("the same facts leave something else when types are counted");
+                }
+            }
+            if next.looks_into_others(&counted) {
+                self.trace_again(&next)?;
+                next = self.close_boxing();
+            }
+            if next != self.boxing {
+                let changes = counted.changes(&next);
+                if as_counted {
+                    super::ice(format_args!("the same facts count other types: {changes}"));
+                }
+                return Err(format!("the edit counts other types: {changes}"));
+            }
         }
         self.unfreeze_module_reach();
         self.version_deferred();
