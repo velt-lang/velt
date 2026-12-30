@@ -147,3 +147,43 @@ const gone = (): number => a();
         }
     }
 }
+
+/// What `part` declares in a program that makes a proxy of a `Seen`, which its main module uses.
+const SEEN: &str = "function heavy(n: number): number { console.log(\"heavy\"); return n; }
+class Theme { size: number = 1; }
+export class Seen { size: number = 1; }
+class Under extends Seen { more: number = 2; }
+interface Sized { size: number }
+function run(size: number): () => number { return () => heavy(size); }
+function ofTheme(t: Theme): () => number { return run(t.size); }
+function ofSeen(s: Seen): () => number { return run(s.size); }
+function ofUnder(s: Under): () => number { return run(s.more); }
+function ofAny<T extends Sized>(t: T): () => number { return run(t.size); }
+export const theme = new Theme();
+export const seen: Seen = new Proxy(new Seen() as any, {
+  get(t: any, k: any): any { console.log(\"asked\"); return t[k]; },
+}) as Seen;
+const under = new Under();
+export function used(): number { return seen.size; }
+";
+
+/// A field read asks a handler where its type may be a proxy's, and only there.
+#[test]
+fn beside_a_proxy_a_constant_that_reads_a_field_of_another_type_is_left_out() {
+    for units in [false, true] {
+        let v = vir(
+            &format!("{SEEN}export const unread = ofTheme(theme);\n"),
+            MAIN,
+            units,
+        );
+        assert!(!has(&v, "heavy"), "units: {units}");
+        for constant in ["ofSeen(seen)", "ofUnder(under)", "ofAny(seen)"] {
+            let v = vir(
+                &format!("{SEEN}export const unread = {constant};\n"),
+                MAIN,
+                units,
+            );
+            assert!(has(&v, "heavy"), "{constant} (units: {units})");
+        }
+    }
+}

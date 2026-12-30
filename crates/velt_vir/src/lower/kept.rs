@@ -261,6 +261,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();

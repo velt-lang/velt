@@ -91,8 +91,9 @@ impl Propagation {
         }
         self.settlers = settlers;
         for &n in &grew {
-            // The calls left out so far (`settles_here`) are looked at again.
-            self.params_seen = None;
+            // Both typed calls and calls through an `any` left out by `settles_here`
+            // are looked at again.
+            self.crossing += 1;
             let Node::Lit(c) = g.nodes[n] else { continue };
             if let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] {
                 let params = f.params.iter().skip(f.captures.len());
