@@ -1,7 +1,7 @@
 // An edit after which a class behind an interface has a method that isn't async and throws before it
 // has a promise (#7066): the call is in the file that isn't edited, compiled for a slot that throws
 // nothing.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { make } from "./make";
 
 export interface Load {

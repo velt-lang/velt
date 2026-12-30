@@ -565,7 +565,10 @@ fn a_damaged_answer_is_none() {
             let path = e.path();
             if path.is_dir() {
                 work.push(path);
-            } else if path.components().any(|c| c.as_os_str() == "check") {
+            } else if path
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with("check"))
+            {
                 packs.push(path);
             }
         }

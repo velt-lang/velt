@@ -393,8 +393,10 @@ fn checks() -> bool {
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
-/// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 27] = [
+/// what is in the definitions by then (`union_views`), or what other tables say by then
+/// (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that make
+/// copies of objects (`whole`).
+const UNREAD: [&str; 29] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -418,10 +420,12 @@ const UNREAD: [&str; 27] = [
     "object_copies",
     "object_impls",
     "objects",
+    "refusal_and_catch",
     "tested_reads",
     "throwing_ops",
     "union_views",
     "union_written",
+    "whole",
 ];
 
 /// Every table beside the definitions, by name, as a number for what it holds; none where nothing is
@@ -458,12 +462,17 @@ impl<'m> Rules<'m> {
 
 /// What definition `i` is called.
 pub(crate) fn name(cx: &Ctx, i: usize) -> String {
-    match &cx.info[i] {
-        crate::defs::DefInfo::Fn(f) => f.name.clone(),
-        crate::defs::DefInfo::Global(g) => g.name.clone(),
-        crate::defs::DefInfo::Adt(a) => a.name.clone(),
-        crate::defs::DefInfo::Enum(e) => e.name.clone(),
-        crate::defs::DefInfo::Iface(f) => f.name.clone(),
+    named(&cx.info[i]).to_string()
+}
+
+/// [`name`], of the record itself.
+pub(crate) fn named<'i>(info: &'i crate::defs::DefInfo) -> &'i str {
+    match info {
+        crate::defs::DefInfo::Fn(f) => &f.name,
+        crate::defs::DefInfo::Global(g) => &g.name,
+        crate::defs::DefInfo::Adt(a) => &a.name,
+        crate::defs::DefInfo::Enum(e) => &e.name,
+        crate::defs::DefInfo::Iface(f) => &f.name,
     }
 }
 
