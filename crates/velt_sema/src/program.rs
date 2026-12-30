@@ -294,16 +294,22 @@ fn build(
     mut generated: Bound,
     ends: bool,
 ) -> (hir::Program, Diagnostics) {
+    let mut laps = crate::timings::laps();
     body::lazy_std::walk_throws(&mut cx);
+    laps.at("pb: walk throws");
     let (mut unchecked, heads) = finalize::build_defs(&mut cx);
+    laps.at("pb: build defs");
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     unchecked.retain(|d| !cx.entries.contains_key(d));
     unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
+    laps.at("pb: unchecked");
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     let union_templates = cx.union_templates();
     finalize::build_late_adts(&mut cx, built);
+    laps.at("pb: late adts");
     layout_merge::merge(&mut cx);
+    laps.at("pb: layout merge");
     // Nothing lowers a check's program: the std definitions it never read stay unread.
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
@@ -320,11 +326,14 @@ fn build(
     crate::timings::pass("key_order_seen", || {
         crate::key_order_seen::forget_unseen(&mut cx, &instances)
     });
+    laps.at("pb: key orders seen");
     let type_names = readonly::erase(&mut cx, &mut generated);
+    laps.at("pb: erase");
     let erased = cx.info.len();
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
+    laps.at("pb: shape orders");
     let module_state = match declared_only {
         true => None,
         false => {
@@ -333,23 +342,30 @@ fn build(
             state
         }
     };
+    laps.at("pb: module state");
     let type_ops = type_level::lowered_ops(&mut cx);
+    laps.at("pb: type ops");
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
+    laps.at("pb: dyn members, proxies");
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
     let gives_cause = crate::names_cause::gives_cause(&cx);
+    laps.at("pb: delegates, causes");
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
+    laps.at("pb: upcasts, bounds");
     let live = match declared_only {
         true => None,
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
+    laps.at("pb: live");
     let read_first = crate::read_first::names(
         &mut cx,
         &any_call_names,
         dyn_members.as_ref().map(|m| m.iter()),
     );
+    laps.at("pb: read first");
     let mut any_call_names = any_call_names;
     let std_noted = body::lazy_std::all_noted(&cx);
     any_call_names.extend(body::lazy_std::program_notes(&cx));
@@ -360,6 +376,7 @@ fn build(
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
+    laps.at("pb: notes, any calls");
     let any_held = match cx.ty.table.one_error {
         Some(_) => crate::any_held::held(&mut cx, dyn_members.as_ref()),
         None => None,
@@ -372,10 +389,13 @@ fn build(
     });
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
+    laps.at("pb: any held, callbacks");
     let code_written = crate::ownership::code_written(&cx);
+    laps.at("pb: code written");
     let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
+    laps.at("pb: extra keys");
     let whole_copies = std::mem::take(&mut cx.whole.methods);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
@@ -385,6 +405,7 @@ fn build(
         true => cx.symbol_members().to_vec(),
         false => vec![],
     };
+    laps.at("pb: members");
     let named_errors = cx.hook_errors();
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
@@ -400,10 +421,13 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    laps.at("pb: late adts again, shapes");
     let kept_closures = crate::ownership::kept_closures(&cx);
+    laps.at("pb: kept closures");
     let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     // By units std's unit has recorded the closures of all of std: those the program doesn't have
     // would make it report where it has nothing to report.
+    laps.at("pb: ends uncaught");
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
     closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
     let said = cfg!(debug_assertions).then(|| crate::static_tables::said(&cx));
@@ -554,12 +578,14 @@ fn build(
             l
         },
     };
+    laps.at("pb: the program itself");
     if let Some(said) = said {
         said.check(&program);
     }
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
     crate::call_copies::run(&mut program);
     sort_c_exports(&mut program);
+    laps.at("pb: gpu, call copies");
     (program, diags)
 }
 

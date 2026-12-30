@@ -90,6 +90,7 @@ impl Kept {
     }
 
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
+        let mut laps = crate::timings::laps();
         let fns: Vec<DefId> = cx.unit_fns();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         // A body it changed is put back only over the one it was made of: one that isn't in reach is no
@@ -100,6 +101,7 @@ impl Kept {
             "ICE: a body `check_exclusive` changes is other, and not in reach"
         );
         cx.hooked_classes = runs_code::hooked_classes(cx);
+        laps.at("ex: hooked classes");
         let same = stores::say_the_same(cx, &self.tables.stores, other) && {
             let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
                 .filter_map(|d| match &cx.defs[d.0 as usize] {
@@ -122,18 +124,23 @@ impl Kept {
                 &made
             }
         };
+        laps.at("ex: stores");
         let again = reentrant::captures(cx, &tables.stores, &fns);
         if !again.same_but_for(&self.tables.again, &is_reached) {
             return Err("other captures a closure changes while it runs");
         }
         again.of_only(&is_reached).put(cx);
-        if overlap::Replaced::of(cx, &tables.stores) != self.tables.replaced
-            || runs_code::borrowed_code_written(cx) != self.tables.written
-        {
+        laps.at("ex: captures again");
+        let replaced = overlap::Replaced::of(cx, &tables.stores) != self.tables.replaced;
+        laps.at("ex: replaced");
+        let written = runs_code::borrowed_code_written(cx) != self.tables.written;
+        laps.at("ex: borrowed written");
+        if replaced || written {
             return Err("other places that code not known where it runs may write");
         }
         let two = self.two || captures_two(cx, reach);
         check_fns(cx, reach, tables, two);
+        laps.at("ex: the functions");
         Ok(())
     }
 }
