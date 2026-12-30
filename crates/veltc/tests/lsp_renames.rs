@@ -282,3 +282,24 @@ console.log(f("ok"));"#;
         assert_eq!(run(tmp.path()), before);
     }
 }
+
+#[test]
+fn the_constant_a_generator_calls_by_its_own_name() {
+    let src = "function run() {
+  const named = function* named(n: number): Generator<number> {
+    if (n > 0) { yield* named(n - 1); }
+    yield n;
+  };
+  console.log([...named(2)]);
+}
+run();";
+    let after = src.replace("named", "walk");
+    is_right(&after);
+    for needle in ["named =", "named(n:", "named(n -", "named(2)"] {
+        assert_eq!(
+            renamed(src, needle, "walk").as_deref(),
+            Ok(after.as_str()),
+            "from {needle}"
+        );
+    }
+}
