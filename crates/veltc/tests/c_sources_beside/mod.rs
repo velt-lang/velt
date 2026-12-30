@@ -84,3 +84,70 @@ fn a_package_without_permission_starts_no_c_build() {
     assert!(text(&o).contains("allowNative"), "{}", text(&o));
     assert!(!dir.path().join("tiny/target/velt-native").exists());
 }
+
+/// The first build makes the library in the package's `target`, a new entry of a directory it had listed:
+/// the second one has nothing to do all the same, and so where `target` was there already, cargo's say.
+#[test]
+fn the_library_a_build_makes_is_no_change_for_the_next() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let target = dir.path().join("tiny/target");
+    let build = || text(&ok(velt(&app, &home, &[], &["build", "-v"])));
+    let unchanged = "unchanged: nothing to compile";
+    for of_another in [false, true] {
+        if of_another {
+            std::fs::remove_dir_all(&target).unwrap();
+            std::fs::remove_dir_all(app.join("target")).unwrap();
+            std::fs::create_dir_all(target.join("debug")).unwrap();
+        }
+        let first = build();
+        assert!(!first.contains(unchanged), "{first}");
+        assert!(target.join("velt-native").is_dir());
+        let second = build();
+        assert!(second.contains(unchanged), "built again: {second}");
+    }
+    // That it isn't an entry of the listing doesn't mean nobody looks for the library.
+    std::fs::remove_dir_all(target.join("velt-native")).unwrap();
+    build();
+    assert!(target.join("velt-native").is_dir());
+    assert_eq!(run_host(&app, &home, &[], false), "42\n4\n9\n");
+}
+
+/// A changed C source has the library made and the program linked again, not compiled; and the build after
+/// that has nothing to do.
+#[test]
+fn after_a_changed_c_source_the_program_is_linked_again_once() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let build = || text(&ok(velt(&app, &home, &[], &["build", "-v", "-o", "made"])));
+    let unchanged = "unchanged: nothing to compile";
+    let made = || {
+        std::fs::metadata(app.join(format!("made{}", std::env::consts::EXE_SUFFIX)))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    build();
+    for (offset, answer) in [(100, "142"), (200, "242")] {
+        std::fs::write(dir.path().join("tiny/native/tiny.c"), source(offset)).unwrap();
+        let changed = build();
+        assert!(changed.contains(unchanged), "{changed}");
+        let linked = made();
+        let after = build();
+        assert!(after.contains(unchanged), "compiled again: {after}");
+        assert_eq!(made(), linked, "linked again: {after}");
+        assert_eq!(
+            run_host(&app, &home, &[], false),
+            format!("{answer}\n4\n9\n")
+        );
+    }
+    // What the stamp says of the program's own files counts as before.
+    let main = app.join("src/main.velt");
+    std::fs::write(&main, MAIN.replace("81", "64")).unwrap();
+    assert!(!build().contains(unchanged));
+    assert_eq!(run_host(&app, &home, &[], false), "242\n4\n8\n");
+}
