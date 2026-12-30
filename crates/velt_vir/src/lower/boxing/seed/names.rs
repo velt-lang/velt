@@ -33,6 +33,9 @@ impl Cx<'_> {
         let mut named: FxHashMap<&str, (DefId, u32)> = FxHashMap::default();
         let mut shapes: FxHashMap<&str, u32> = FxHashMap::default();
         for (i, d) in self.hir.all_defs(record::between()).iter().enumerate() {
+            if self.types.left.has_def(DefId(i as u32)) {
+                continue;
+            }
             let name = match d {
                 // Written as their members.
                 Def::Adt(AdtDef {
