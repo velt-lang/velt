@@ -600,14 +600,14 @@ fn a_plain_serve_builds_no_tls_server() {
     std::fs::write(
         dir.path().join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"plain-serve\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"plain-serve\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(
         dir.path().join("src/main.velt"),
-        r#"import { serve } from "http-server";
+        r#"import { serve } from "velt/net/http/server";
 
 async function main() {
   const server = await serve({ port: 0 }, (req: Request) => new Response("hi"));
@@ -640,19 +640,19 @@ async function main() {
 /// first half mean anything. A client that starts with HTTP/2 is refused, and the server says so once.
 #[test]
 fn a_serve_without_http2_builds_no_http2_server() {
-    const H2_SERVER: &str = "http_2dserverP2h2P10connection";
+    const H2_SERVER: &str = "V4veltP3netP4httpP6serverP2h2P10connection";
     let dir = test_dir::TestDir::new();
     let server = manifest().join("../../packages/http-server");
     let at = server.to_string_lossy().replace('\\', "/");
     std::fs::write(
         dir.path().join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"no-http2\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"no-http2\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
-    let src = r#"import { HttpRequest, HttpResponse, serve, serveHttp } from "http-server";
+    let src = r#"import { HttpRequest, HttpResponse, serve, serveHttp } from "velt/net/http/server";
 import { connect } from "velt/net";
 
 async function main() {

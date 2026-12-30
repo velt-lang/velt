@@ -255,7 +255,7 @@ mod tests {
 
     fn lit(n: i64) -> Expr {
         Expr {
-            kind: E::Lit(Lit::Int(n as u128)),
+            kind: E::Lit(Lit::Int(velt_common::U128::new(n as u128))),
             ty: TyId(0),
             span: Span::DUMMY,
         }

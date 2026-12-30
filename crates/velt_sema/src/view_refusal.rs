@@ -210,8 +210,11 @@ impl Ctx<'_> {
     /// round without them.
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
-    pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+    pub(crate) fn fills_stopped(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let stopped = self.object_impls.views.stopped;
+        if let Some(made) = self.fills_made_late(assumed) {
+            return made;
+        }
         if self.fills_early.taken() {
             // They stop in this round already. An answer that didn't hold is asked for at the end
             // from the next round on.

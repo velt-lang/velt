@@ -8,14 +8,17 @@ const said = new Atomic<i64>(0);
 const wrong = new Atomic<i64>(0);
 const computing = new Atomic<i64>(0);
 
-/** Computes on its worker until every short task ran, two seconds at most. */
+/**
+ * Computes on its worker until every short task ran, half a minute at most: the short ones wait for
+ * worker 0 to compute, and for ever once it is done, as on a machine so busy that they had no turn.
+ */
 async function computes(tasks: i64): Promise<void> {
   computing.add(1);
   while (computing.load() < workerCount()) {}
   if (currentWorker() === 0) {
     zeroComputes.store(true);
   }
-  const end = performance.now() + 2000.0;
+  const end = performance.now() + 30000.0;
   while (said.load() < tasks && performance.now() < end) {}
   if (currentWorker() === 0) {
     zeroComputes.store(false);

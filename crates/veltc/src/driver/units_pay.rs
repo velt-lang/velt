@@ -235,7 +235,7 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
 /// Does the source of the package `name` count for the size of a program? Not of those the measurements
 /// above had: the server's and the databases' drivers, whose checks take few rounds.
 pub(super) fn counts(name: &str) -> bool {
-    name != "http-server" && !name.starts_with("velt/db/")
+    name != "velt/net/http/server" && !name.starts_with("velt/db/")
 }
 
 /// The bytes of the program's source files and its packages' ([`counts`]), as they were written: without

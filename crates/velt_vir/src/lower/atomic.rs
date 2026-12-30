@@ -470,7 +470,7 @@ fn from_word(l: &mut FnLower<'_, '_>, w: Operand, vt: Ty, bits: u32) -> Operand 
 /// The value of an integer literal argument (sema wrote it).
 fn lit(e: &hir::Expr) -> u128 {
     match &e.kind {
-        K::Lit(Lit::Int(n)) => *n,
+        K::Lit(Lit::Int(n)) => n.get(),
         k => ice(format_args!(
             "Atomic intrinsic argument {k:?} is not a literal"
         )),
