@@ -58,6 +58,21 @@ pub fn not_to_follow(_: &Path, _: &Path) -> bool {
     false
 }
 
+/// Whether `file`, which a search from the folder `start` upward found, is of another user than the one
+/// who runs this, the administrator and the owner of `start`. Who may write to what isn't looked at.
+#[cfg(unix)]
+pub fn is_of_another(start: &Path, file: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let owner = |path: &Path| std::fs::metadata(path).ok().map(|m| m.uid());
+    owner(file).is_some_and(|of| of != 0 && Some(of) != owner(start) && Some(of) != user_number())
+}
+
+/// On Windows owners aren't looked at.
+#[cfg(not(unix))]
+pub fn is_of_another(_: &Path, _: &Path) -> bool {
+    false
+}
+
 /// The number of the user who runs this. On Linux it is told without `id`, which an image may lack: this
 /// process's own folder is its user's.
 #[cfg(unix)]
