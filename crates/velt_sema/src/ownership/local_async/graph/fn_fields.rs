@@ -232,18 +232,10 @@ impl Walk<'_, '_> {
     /// The node of field `index` of class or object type `def`, if it has one ([`fn_field_key`]).
     pub(super) fn fn_field(&mut self, def: DefId, index: u32) -> Option<usize> {
         let key = fn_field_key(self.cx, def, index)?;
-        if let Some(&n) = self.g.fn_fields.nodes.get(&key) {
-            return Some(n);
-        }
         let DefInfo::Adt(a) = &self.cx.info[def.0 as usize] else {
             return None;
         };
-        let ty = a.fields[index as usize].ty;
-        let k = self.g.fn_fields.nodes.len() as u32;
-        let n = self.g.node(Node::FnField(k), ty);
-        self.g.seeds.push((n, STORED, None));
-        self.g.fn_fields.nodes.insert(key, n);
-        Some(n)
+        Some(self.g.function_field(key, a.fields[index as usize].ty))
     }
 
     /// The class or object type, and the index, of the field `place` is.
@@ -265,7 +257,21 @@ impl Walk<'_, '_> {
     /// function type.
     pub(super) fn fn_store(&mut self, place: &Expr, value: &Expr) -> Option<usize> {
         match self.field_of(place) {
-            Some((d, i)) => self.fn_field(d, i),
+            Some((d, i)) => self.fn_field(d, i).or_else(|| {
+                // In `put<T>(o: { v: T }, x: T)`, a concrete object with a
+                // function field may be passed as o. Its name is the same
+                // one the caller reads, even though T isn't a function yet.
+                let a = self.cx.adt(d)?;
+                if self.std || a.kind == AdtKind::Class || self.cx.scopes[a.module].is_std {
+                    return None;
+                }
+                let t = self.cx.ty.opt_payload(place.ty).unwrap_or(place.ty);
+                if !matches!(self.cx.ty.kind(t), TyKind::Param(_)) {
+                    return None;
+                }
+                let key = field_key(self.cx, d, i)?;
+                Some(self.g.function_field(key, place.ty))
+            }),
             None => {
                 let element = |t| matches!(self.cx.ty.kind(t), TyKind::Tuple(_));
                 if let E::Field { base, .. } = &place.kind {
@@ -383,9 +389,9 @@ pub(in crate::ownership::local_async) fn finish(
     below: &FxHashMap<DefId, Vec<DefId>>,
 ) {
     if g.fn_fields.all_open {
+        g.fn_fields.containers.clear();
         return;
     }
-    outside_bodies(cx, g);
     views(cx, g, below);
     made_from_dynamic(cx, g, below);
     if g.fn_fields.all_open {
@@ -535,7 +541,7 @@ fn made_from_dynamic(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<D
 /// The initializers of module constants and of class fields, which the graph does not walk: a
 /// field that one stores a function of unknown origin in is open, and so is a parameter one
 /// passes such a function to. A closure written there is no closure of a function body.
-fn outside_bodies(cx: &Ctx, g: &mut Graph) {
+pub(super) fn outside_bodies(cx: &Ctx, g: &mut Graph) {
     let mut out = Outside { cx, g };
     for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
         match &cx.info[i] {
@@ -573,10 +579,33 @@ struct Outside<'a, 'm> {
 impl Outside<'_, '_> {
     /// `e` is stored in field `index` of a `def`.
     fn stored(&mut self, def: DefId, index: u32, e: &Expr) {
-        if !known(e) {
-            if let Some(key) = fn_field_key(self.cx, def, index) {
-                self.g.fn_fields.open_keys.insert(key);
+        if known(e) {
+            return;
+        }
+        let Some(key) = fn_field_key(self.cx, def, index) else {
+            return;
+        };
+        // A field initializer using this is a call of a hidden method.
+        // Its result goes into the field just as in an assignment in
+        // the constructor.
+        if let Some(r) = self.initializer(e) {
+            let n = self.g.function_field(key, e.ty);
+            self.g.srcs[n].push((r, None));
+        } else {
+            self.g.fn_fields.open_keys.insert(key);
+        }
+    }
+
+    fn initializer(&self, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } if crate::is_init_method(&self.cx.try_fn(*d)?.name) => {
+                self.g.ids.get(&Node::Ret(*d)).copied()
             }
+            E::WrapSome(x) | E::Cast(x) => self.initializer(x),
+            _ => None,
         }
     }
 
@@ -637,6 +666,69 @@ impl Visit for Outside<'_, '_> {
             },
             E::FnRef(d, _) => _ = self.g.fn_fields.outside.insert(*d),
             _ => {}
+        }
+    }
+}
+
+impl Graph {
+    fn function_field(&mut self, key: FieldKey, ty: TyId) -> usize {
+        if let Some(&n) = self.fn_fields.nodes.get(&key) {
+            return n;
+        }
+        let k = self.fn_fields.nodes.len() as u32;
+        let n = self.node(Node::FnField(k), ty);
+        self.seeds.push((n, STORED, None));
+        self.fn_fields.nodes.insert(key, n);
+        n
+    }
+}
+
+/// A literal with getters has its own interface. A read calls the
+/// closure in the getter's slot. Join its return to the read once all
+/// bodies have been walked, whichever of them comes first.
+#[derive(Default)]
+pub(super) struct Getters {
+    pub(super) results: FxHashMap<(DefId, u32), usize>,
+    pub(super) reads: Vec<((DefId, u32), super::To)>,
+}
+
+impl Walk<'_, '_> {
+    pub(super) fn literal_getters(&mut self, ty: TyId, value: &Expr) {
+        let E::AdtLit { def, fields, .. } = &value.kind else {
+            return;
+        };
+        let TyKind::Dyn(id, _) = *self.cx.ty.kind(ty) else {
+            return;
+        };
+        if !self.cx.literal_ifaces.contains(&id) {
+            return;
+        }
+        let DefInfo::Iface(iface) = &self.cx.info[id.0 as usize] else {
+            return;
+        };
+        let Some(a) = self.cx.adt(*def) else { return };
+        let getters = iface
+            .methods
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.is_getter && types::fn_like(self.cx, m.ret));
+        let slots: FxHashMap<_, _> = getters.map(|(i, m)| (m.name.as_str(), i as u32)).collect();
+        if slots.is_empty() {
+            return;
+        }
+        for (f, e) in a.fields.iter().zip(fields) {
+            if let (E::Closure(c), Some(&slot)) = (&e.kind, slots.get(f.name.as_str())) {
+                let r = self.ret_node(*c);
+                self.g.getters.results.insert((id, slot), r);
+            }
+        }
+    }
+
+    pub(super) fn read_getter(&mut self, recv: TyId, slot: u32, ty: TyId, to: super::To) {
+        if let TyKind::Dyn(id, _) = *self.cx.ty.kind(recv) {
+            if types::fn_like(self.cx, ty) && self.cx.literal_ifaces.contains(&id) {
+                self.g.getters.reads.push(((id, slot), to));
+            }
         }
     }
 }
