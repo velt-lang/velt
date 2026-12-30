@@ -182,10 +182,12 @@ fn a_use_of_std_that_was_taken_out_is_no_other_program() {
     let any = "const a: any = { n: out[0] }; out.push(String(a.n));";
     let map =
         "const m = new Map<string, number>([[\"m\", 1]]); m.forEach((v, k) => { out.push(k); });";
+    let number = "out.push(String(out.length * 1.5));";
     for (use_it, prints) in [
         (sort, "own1 a part1"),
         (any, "own1 part1 part1"),
         (map, "own1 part1 m"),
+        (number, "own1 part1 1.5"),
     ] {
         let case = Case::start(&program("", "one", ""), &[]);
         let mark = case.save("part.velt", &part(use_it));
