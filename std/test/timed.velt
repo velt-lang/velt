@@ -4,9 +4,6 @@
 import { ExecResult } from "velt/process/child/exec_result";
 import { ChildProcess, spawn } from "velt/process/child/child_process";
 import { SpawnError } from "velt/process/child/spawn_error";
-import { readDirSync } from "velt/fs/dirs";
-import { existsSync } from "velt/fs/entries";
-import { basename, dirname } from "velt/path";
 
 /** How long a test process counting blocks may keep running after its tests (ms). */
 const LEAK_WAIT = 120000;
@@ -76,45 +73,22 @@ export async function runTimed(
 }
 
 /**
- * Starts `exe`, again where it isn't there because a link replaces it just now: Windows can't replace a
- * running program, so the old one is moved aside to `<exe>.old-…` first (veltc `link.rs`, whose `start`
- * does the same).
+ * Starts `exe`, again for 3 s where it isn't there: `velt test` has just built it, so another run's link
+ * is replacing it. Windows can't replace a running program, so the old one is moved away first (veltc
+ * `link.rs`).
  */
 async function started(exe: string, env: Map<string, string>): Promise<ChildProcess> {
-  const until = Date.now() + 10000;
-  let found = 0;
-  while (true) {
+  for (let left = 600;; left--) {
     try {
       return spawn(exe, [], { env: env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     } catch (e) {
-      if (!(e instanceof SpawnError) || e.code != "ENOENT" || Date.now() > until) {
-        throw e;
-      }
-      if (existsSync(exe)) {
-        // There it is again, or what it needs to start isn't.
-        found++;
-        if (found > 20) {
-          throw e;
-        }
-      } else if (isAside(exe)) {
-        await new Promise<void>((done) => {
-          setTimeout(done, 5);
-        });
-      } else if (!existsSync(exe)) {
+      if (!(e instanceof SpawnError) || e.code != "ENOENT" || left == 0) {
         throw e;
       }
     }
-  }
-}
-
-/** Is there what a link moved aside from `exe`? */
-function isAside(exe: string): bool {
-  const old = `${basename(exe)}.old-`;
-  try {
-    return readDirSync(dirname(exe)).some((name) => name.startsWith(old));
-  } catch {
-    // The directory is gone too.
-    return false;
+    await new Promise<void>((done) => {
+      setTimeout(done, 5);
+    });
   }
 }
 
