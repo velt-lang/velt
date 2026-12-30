@@ -306,10 +306,10 @@ fn rewrite(f: &mut Function, agg: AggId, fields: &FxHashMap<Local, u32>) {
         match fields.get(&p.local) {
             Some(&fi) => {
                 let mut proj = vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(fi)];
-                proj.append(&mut p.proj);
+                proj.extend(std::mem::take(&mut p.proj).into_vec());
                 *p = Place {
                     local: Local(0),
-                    proj,
+                    proj: proj.into(),
                 };
             }
             None => p.local = remap[p.local.0 as usize],

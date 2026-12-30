@@ -186,6 +186,8 @@ streams.
   *host's* promise belongs to worker 0.
 - **A panic**, `process.exit` or an uncaught error on any thread prints its message, then the
   glue tells the page, which stops every worker and settles `runVelt` with the exit code.
+  In node it settles once every worker has stopped: a `process.exit` before that ended a run in some
+  thousands with a fault of node's own instead of the program's code.
 - **A trap** (a stack overflow, an `unreachable`) or a worker that fails to load ends the program
   in the same way, so no page waits for ever. Before reporting a trap, the glue resets that
   thread's stack pointer and asks std to write the shared buffer and the thread's own output,

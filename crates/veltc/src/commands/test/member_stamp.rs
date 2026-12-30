@@ -68,7 +68,7 @@ pub(super) fn write(
     // `target/`) makes the stamp untrustworthy: none, and the next run writes one.
     let unchanged = listed
         .iter()
-        .all(|(dir, hash)| vpm::probe::listing_hash(dir).as_deref() == Some(hash.as_str()));
+        .all(|(dir, hash)| vpm::probe::listing_holds(dir, hash, None));
     if !unchanged {
         remove(root);
         return;

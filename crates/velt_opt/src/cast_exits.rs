@@ -5,6 +5,8 @@
 //! Only take the complete exit: make the error, record the place, write the
 //! result, conditionally release the interface and return. Move those blocks
 //! together, including the indirect call, so a user drop runs where it did.
+//! A borrowed read returns straight after writing the result. Share such exits
+//! separately so the helper never takes ownership of a borrowed value.
 
 use crate::visit::{self, PlaceUse};
 use crate::{dce, simplify_cfg, thrown_exits};
@@ -35,8 +37,8 @@ pub(crate) fn run(p: &mut Program) -> bool {
     if p.funcs.iter().any(|f| f.symbol == NAME) {
         return false;
     }
-    let id = FuncId(p.funcs.len() as u32);
-    let mut helper: Option<Function> = None;
+    let first = p.funcs.len();
+    let mut helpers: Vec<Function> = vec![];
     for f in &mut p.funcs {
         if f.ret != Ty::Unit
             || f.baseline
@@ -56,31 +58,44 @@ pub(crate) fn run(p: &mut Program) -> bool {
             {
                 continue;
             }
-            let Some(ids) = exit(f, at, fill) else {
+            let Some(path) = exit(f, at, fill) else {
                 continue;
             };
             let taken = addresses.get_or_insert_with(|| address_counts(f));
-            let Some((g, args)) = extract(f, &ids, taken) else {
+            let Some((mut g, args)) = extract(f, &path, taken) else {
                 continue;
             };
-            if let Some(first) = &helper {
-                // One copy. A different layout or any other difference stays in place.
-                if !same(first, &g) {
+            // One helper per ownership mode. Keep differences such as another
+            // result layout in place, even when the argument types coincide.
+            let index = if let Some(i) = helpers.iter().position(|h| h.params == g.params) {
+                if !same(&helpers[i], &g) {
                     continue;
                 }
+                i
             } else {
-                helper = Some(g);
-            }
-            // The original empty return is still here. The call carries the
-            // source location; the location passed to fillThrownAt is an argument.
+                if !helpers.is_empty() {
+                    g.symbol.push_str(match path {
+                        Exit::Owned(_) => "_owned",
+                        Exit::Borrowed(_) => "_borrowed",
+                    });
+                }
+                helpers.push(g);
+                helpers.len() - 1
+            };
+            let next = match path {
+                Exit::Owned(ids) => ids[6],
+                // The old return also writes the result. Only the helper
+                // may do that now. Other edges can still use the old block.
+                Exit::Borrowed(_) => empty_return(f),
+            };
             let loc = f.term_loc(at);
             f.blocks[at] = BasicBlock {
                 stmts: vec![],
                 term: Terminator::Call {
-                    callee: Callee::Func(id),
+                    callee: Callee::Func(FuncId((first + index) as u32)),
                     args,
                     dest: None,
-                    next: ids[6],
+                    next,
                     unwind: None,
                 },
             };
@@ -94,12 +109,20 @@ pub(crate) fn run(p: &mut Program) -> bool {
             dce::run(&p.aggs, f);
         }
     }
-    if let Some(g) = helper {
-        p.funcs.push(g);
-        true
-    } else {
-        false
+    p.funcs.extend(helpers);
+    p.funcs.len() != first
+}
+
+fn empty_return(f: &mut Function) -> BlockId {
+    let id = BlockId(f.blocks.len() as u32);
+    f.blocks.push(BasicBlock {
+        stmts: vec![],
+        term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+    });
+    if !f.locs.is_empty() {
+        f.locs.push(vec![None]);
     }
+    id
 }
 
 fn same(a: &Function, b: &Function) -> bool {
@@ -115,7 +138,19 @@ fn same(a: &Function, b: &Function) -> bool {
             .all(|(a, b)| a.stmts == b.stmts && a.term == b.term)
 }
 
-type Exit = [BlockId; 7];
+enum Exit {
+    Borrowed([BlockId; 5]),
+    Owned([BlockId; 7]),
+}
+
+impl Exit {
+    fn blocks(&self) -> &[BlockId] {
+        match self {
+            Self::Borrowed(ids) => ids,
+            Self::Owned(ids) => ids,
+        }
+    }
+}
 
 /// All edges stay inside the exit. In particular there is no unwind to cleanup
 /// code in the original function, and neither branch has work after the drop.
@@ -148,41 +183,47 @@ fn exit(f: &Function, at: usize, fill: FuncId) -> Option<Exit> {
     else {
         return None;
     };
-    let Branch {
-        then: release,
-        els: ret,
-        ..
-    } = block(store).term
-    else {
-        return None;
-    };
-    let Call {
-        callee: Callee::Ptr(_),
-        next: done,
-        dest: None,
-        unwind: None,
-        ..
-    } = block(release).term
-    else {
-        return None;
-    };
-    if loc != fill
-        || done != ret
-        || !block(ret).stmts.is_empty()
-        || !block(stop).stmts.is_empty()
-        || !matches!(
-            block(ret).term,
-            Return(Operand::Const(Const::Unit, Ty::Unit))
-        )
-        || !matches!(block(stop).term, Unreachable)
-    {
+    if loc != fill || !block(stop).stmts.is_empty() || !matches!(block(stop).term, Unreachable) {
         return None;
     }
-    let ids = [BlockId(at as u32), tag, place, stop, store, release, ret];
+    let at = BlockId(at as u32);
+    let path = match block(store).term {
+        Return(Operand::Const(Const::Unit, Ty::Unit)) => {
+            Exit::Borrowed([at, tag, place, stop, store])
+        }
+        Branch {
+            then: release,
+            els: ret,
+            ..
+        } => {
+            let Call {
+                callee: Callee::Ptr(_),
+                next: done,
+                dest: None,
+                unwind: None,
+                ..
+            } = block(release).term
+            else {
+                return None;
+            };
+            if done != ret
+                || !block(ret).stmts.is_empty()
+                || !matches!(
+                    block(ret).term,
+                    Return(Operand::Const(Const::Unit, Ty::Unit))
+                )
+            {
+                return None;
+            }
+            Exit::Owned([at, tag, place, stop, store, release, ret])
+        }
+        _ => return None,
+    };
+    let ids = path.blocks();
     ids.iter()
         .enumerate()
         .all(|(i, k)| !ids[..i].contains(k))
-        .then_some(ids)
+        .then_some(path)
 }
 
 /// One scan per function, including where there are many exits.
@@ -202,7 +243,8 @@ fn read(l: Local) -> Operand {
     Operand::Copy(Place::local(l))
 }
 
-fn extract(f: &Function, ids: &Exit, taken: &[usize]) -> Option<(Function, Vec<Operand>)> {
+fn extract(f: &Function, path: &Exit, taken: &[usize]) -> Option<(Function, Vec<Operand>)> {
+    let ids = path.blocks();
     let start = &f.blocks[ids[0].0 as usize];
     let [Stmt::Assign(_, Rvalue::Cast(Operand::Const(Const::Static(_), Ty::Ptr), _)), Stmt::Assign(msg, Rvalue::Aggregate(_, fields)), Stmt::Assign(text_ptr, Rvalue::AddrOf(text)), tail @ ..] =
         &start.stmts[..]
@@ -269,19 +311,20 @@ fn extract(f: &Function, ids: &Exit, taken: &[usize]) -> Option<(Function, Vec<O
         }
         visit::term_places(&b.term, &mut record);
     }
-    if inputs.len() != 3
+    let n = match path {
+        Exit::Borrowed(_) => 1,
+        Exit::Owned(_) => 3,
+    };
+    if inputs.len() != n
         || inputs.iter().any(|l| f.locals[l.0 as usize].ty != Ty::Ptr)
         || slots.iter().any(|l| !temps.contains(l))
     {
         return None;
     }
     let mut args: Vec<_> = inputs.iter().copied().map(read).collect();
-    let mut g = Function::new(
-        NAME.into(),
-        vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr],
-        Ty::Unit,
-        Linkage::Internal,
-    );
+    let mut params = vec![Ty::Ptr; n];
+    params.extend([Ty::Ptr, Ty::U64, Ty::Ptr]);
+    let mut g = Function::new(NAME.into(), params, Ty::Unit, Linkage::Internal);
     g.rare = true;
     g.inline = Inline::Never;
     for l in &temps {
@@ -314,15 +357,15 @@ fn extract(f: &Function, ids: &Exit, taken: &[usize]) -> Option<(Function, Vec<O
     else {
         return None;
     };
-    args.push(std::mem::replace(bytes, read(Local(3))));
-    args.push(std::mem::replace(&mut words[1], read(Local(4))));
+    args.push(std::mem::replace(bytes, read(Local(n as u32))));
+    args.push(std::mem::replace(&mut words[1], read(Local(n as u32 + 1))));
     let Terminator::Call { args: loc, .. } = &mut g.blocks[2].term else {
         return None;
     };
     if !matches!(&loc[..], [Operand::Const(Const::Static(_), Ty::Ptr)]) {
         return None;
     }
-    args.push(std::mem::replace(&mut loc[0], read(Local(5))));
+    args.push(std::mem::replace(&mut loc[0], read(Local(n as u32 + 2))));
     Some((g, args))
 }
 #[cfg(test)]
@@ -364,6 +407,17 @@ mod tests {
             });
         }
         f
+    }
+
+    #[test]
+    fn a_borrow_ends_at_the_result_store() {
+        let mut f = example();
+        f.blocks[4].term = f.blocks[6].term.clone();
+        let fill = FuncId(1);
+        assert!(matches!(exit(&f, 0, fill), Some(Exit::Borrowed(_))));
+        // A caller with work left to do cannot return from the helper.
+        f.blocks[4].term = Terminator::Goto(BlockId(6));
+        assert!(exit(&f, 0, fill).is_none());
     }
 
     #[test]

@@ -21,6 +21,7 @@
 
 pub mod bundle;
 pub mod c_build;
+mod c_runtime;
 mod crate_build;
 pub mod crate_header;
 mod crate_tools;
@@ -45,6 +46,11 @@ pub const LEGACY_META_FILE: &str = "native.toml";
 pub fn c_library_name(package: &str, lib: &str) -> String {
     let package = crate::manifest::file_name(package).replace('-', "_");
     format!("velt_c_{package}__{lib}")
+}
+
+/// Is `name` the DLL of a C library that velt built ([`c_library_name`])?
+pub(crate) fn is_c_library_dll(name: &str) -> bool {
+    name.starts_with("velt_c_") && name.contains("__") && name.ends_with(".dll")
 }
 
 /// The files of a C library built from `sources`: its shared library, on Windows its import

@@ -86,7 +86,7 @@ pub(super) fn walk_generics<'a>(generics: &'a [ast::GenericParam], v: &mut dyn V
 }
 
 /// The types of a signature: type parameter bounds, parameters, return and `throws` types.
-pub(super) fn walk_sig_types<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
+pub fn walk_sig_types<'a>(sig: &'a ast::FnSig, v: &mut dyn Visit<'a>) {
     walk_generics(&sig.generics, v);
     sig.params.iter().for_each(|p| walk_type(&p.ty, v));
     opt_type(sig.ret.as_ref(), v);

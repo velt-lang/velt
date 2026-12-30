@@ -216,6 +216,7 @@ impl FnCx<'_, '_> {
                 h
             }
         };
+        self.f.param_names.push(span);
         let shadow = self.declare_local_mut(&p.name, own, LocalKind::Let, true);
         self.note_readonly_array(shadow, p.ty.as_deref());
         let stmt = hir::Stmt {

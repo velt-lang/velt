@@ -20,7 +20,8 @@ use rustc_hash::{FxHashMap, FxHasher};
 use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir::{Function, Program};
 
-use super::facts::{unused, Facts};
+use super::facts::unused;
+use super::running::Running;
 use super::DevSession;
 
 /// A program by content: its functions that something reaches.
@@ -42,18 +43,19 @@ impl Whole {
     pub fn of(program: &Program) -> Whole {
         let canon = Canon::new(program, Mode::Link);
         let unused = unused(program);
-        let used = program.funcs.iter().filter(|f| !unused.contains(&f.symbol));
-        Whole(
-            used.map(|f| {
-                let one = One {
-                    code: whole(program, &canon, f),
-                    signature: canon.signature(f),
-                    size: f.blocks.iter().map(|b| b.stmts.len() + 1).sum(),
-                };
-                (f.symbol.clone(), one)
-            })
-            .collect(),
-        )
+        let of = crate::bodies::each(&program.funcs, |f| {
+            if unused.contains(&f.symbol) {
+                return None;
+            }
+            let f = f.whole();
+            let one = One {
+                code: whole(program, &canon, &f),
+                signature: canon.signature(&f),
+                size: f.blocks.iter().map(|b| b.stmts.len() + 1).sum(),
+            };
+            Some((f.symbol.clone(), one))
+        });
+        Whole(of.into_iter().flatten().collect())
     }
 
     /// Has this program, where it isn't `sources`, only more than that one: functions `sources` lacks, and
@@ -113,7 +115,7 @@ impl DevSession {
         }
         let unlike = was.unlike(&Whole::of(program));
         if unlike.is_empty() {
-            (self.running, self.kept) = (Some(Facts::of(program)), None);
+            (self.running, self.kept) = (Some(Running::of(program)), None);
             return Ok(());
         }
         Err(unlike)

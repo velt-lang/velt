@@ -665,6 +665,9 @@ impl Walk<'_, '_> {
                 for (i, x) in xs.iter().enumerate() {
                     let i = i as u32;
                     let n = self.dyn_field(*def, i).or_else(|| self.fn_field(*def, i));
+                    if n.is_none() && !self.std {
+                        self.untraced_literal_field(*def, i);
+                    }
                     self.store_in(n, x);
                 }
                 self.unknown(e, to);

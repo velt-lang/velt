@@ -1,0 +1,57 @@
+// How function types relate in a conditional type (#8035), as `tsc --strict` has it: a result of any type
+// extends `void`, and a function with fewer parameters, or more that a call may leave out, extends one
+// with these.
+type First<F> = F extends ((a: infer A) => void) ? [A] : never;
+type Yes<F> = F extends (() => void) ? "yes" : "no";
+type Takes<F> = F extends ((a: number, b: string) => void) ? "yes" : "no";
+type OneArg<F> = F extends ((a: number) => void) ? "yes" : "no";
+type Rest<F> = F extends ((...args: number[]) => void) ? "yes" : "no";
+type AnyRest<F> = F extends ((...args: any[]) => void) ? "yes" : "no";
+type Args<F> = F extends ((...args: infer A) => void) ? A : never;
+type Nested<F> = F extends ((cb: () => void) => void) ? "yes" : "no";
+type Makes<F> = F extends (() => () => void) ? "yes" : "no";
+type Later<F> = F extends (() => Promise<void>) ? "yes" : "no";
+type Num<F> = F extends (() => number) ? "yes" : "no";
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+type OnlyFns<U> = U extends (() => void) ? "fn" : "other";
+
+const c01: First<(x: number) => number>[0] = 1;
+const c02: Yes<() => number> = "yes";
+const c03: Yes<() => string | undefined> = "yes";
+const c04: Yes<(a: number) => void> = "no";
+const c05: Takes<() => void> = "yes";
+const c06: Takes<(a: number) => boolean> = "yes";
+const c07: Takes<(a: string) => void> = "no";
+const c08: OneArg<(a: number, b?: string) => number> = "yes";
+const c09: OneArg<(a: number, b: string) => number> = "no";
+const c10: OneArg<(...xs: number[]) => number> = "yes";
+const c11: OneArg<(...xs: string[]) => number> = "no";
+const c12: Rest<(a: number) => string> = "yes";
+const c13: Rest<(a: string) => string> = "no";
+const c14: AnyRest<(a: string, b: boolean) => string> = "yes";
+const c15: Args<(a: string, b: boolean) => string> = ["a", true];
+const c16: Nested<(cb: () => number) => void> = "no";
+const c17: Nested<(cb: () => void) => number> = "yes";
+const c18: Makes<() => () => number> = "yes";
+const c19: Later<() => Promise<number>> = "no";
+const c20: Num<() => void> = "no";
+const c21: HasRun<{ run(): number }> = "yes";
+const c22: HasRun<{ run: () => string }> = "yes";
+const c23: HasRun<{ walk(): void }> = "no";
+const c24: OnlyFns<(() => number) | (() => void)> = "fn";
+const c25: "fn" | "other" = "other" as OnlyFns<(() => number) | string>;
+const c27: Yes<() => never> = "yes";
+const c28: Yes<() => Promise<number>> = "yes";
+const c29: OneArg<(a?: number) => number> = "yes";
+const c30: OneArg<(a: number | string) => number> = "yes";
+const c31: Num<() => any> = "yes";
+console.log(c01, c02, c03, c04, c05, c06, c07, c08, c09, c10, c11, c12, c13, c14, c15.join(), c16, c17, c18, c19, c20);
+console.log(c21, c22, c23, c24, c25, c27, c28, c29, c30, c31);
+
+// Open in a generic function: where the type argument doesn't match, `never[0]` is `never`.
+function head<F>(f: F, x?: First<F>[0]): string {
+  return typeof f + " " + typeof x;
+}
+console.log(head((n: number) => n + 1, 2), head((n: string) => {}, "a"), head("text"), head(() => 1));
+const nothing: never[0][] = [];
+console.log(nothing.length);
