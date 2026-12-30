@@ -244,7 +244,7 @@ impl FnLower<'_, '_> {
                 cond,
                 then,
                 els: None,
-            } if then.value.is_none() && then.stmts.len() == 1 => (Some(cond), &then.stmts[0]),
+            } if then.value.is_none() && then.stmts.len() == 1 => (Some(&**cond), &then.stmts[0]),
             _ => (None, s),
         };
         let S::Expr(e) = &s.kind else {

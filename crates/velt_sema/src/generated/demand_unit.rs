@@ -184,7 +184,7 @@ fn method_args_in(cx: &Ctx, d: DefId) -> Vec<MethodArgs> {
             return;
         }
         let of_iface = cx.iface(iface).and_then(|i| i.methods.get(slot as usize));
-        out.extend(of_iface.map(|m| (m.name.clone(), targs.clone())));
+        out.extend(of_iface.map(|m| (m.name.clone(), targs.to_vec())));
     });
     out
 }

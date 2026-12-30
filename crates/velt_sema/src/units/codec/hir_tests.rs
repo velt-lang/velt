@@ -171,7 +171,7 @@ fn nested_casts(levels: u32) -> (Vec<u8>, Vec<velt_common::FileId>) {
             ty: TyId(0),
             span: velt_common::Span::DUMMY,
         };
-        let mut e = expr(ExprKind::Lit(Lit::Int(1)));
+        let mut e = expr(ExprKind::Lit(Lit::Int(velt_common::U128::new(1))));
         for _ in 0..levels {
             e = expr(ExprKind::Cast(Box::new(e)));
         }

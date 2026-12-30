@@ -138,7 +138,7 @@ fn numbered(kind: &ExprKind, w: &mut Writer) -> bool {
             else {
                 return false;
             };
-            let Ok(n) = u32::try_from(*n) else {
+            let Ok(n) = u32::try_from(n.get()) else {
                 return false;
             };
             w.puts_aside(Aside::Export(n));
