@@ -26,11 +26,12 @@ pub(crate) const CLONE_CHECK_ENV: &str = "VELT_SEMA_CLONE_CHECK";
 /// The program of a check that reported no error: its definitions built and finished. `ends`: what it
 /// doesn't have of the context isn't freed ([`crate::CheckOptions::ends`]).
 pub(crate) fn build_checked(
-    cx: Ctx,
+    mut cx: Ctx,
     entry: Option<hir::DefId>,
     generated: Bound,
     ends: bool,
 ) -> (hir::Program, Diagnostics) {
+    crate::object_copies::lost_writes::warn(&mut cx);
     if gives_none(&cx) {
         return (hir::Program::default(), reported(cx, entry, generated));
     }
