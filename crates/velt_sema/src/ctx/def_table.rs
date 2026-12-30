@@ -287,36 +287,6 @@ impl<T> DefTable<T> {
         self.items.get_mut(i).expect("ICE: decoded entry")
     }
 
-    /// Gives what the table holds to all copies made of it from now on, with what it shared already: a copy takes no entry with it,
-    /// and has one of its own from its first write.
-    pub(crate) fn share(&mut self)
-    where
-        T: Clone,
-    {
-        let n = self.items.len();
-        let slots = std::mem::replace(&mut self.items, Slots::empty(n)).seal();
-        let below = self.under.take();
-        self.under = Some(Rc::new(Layer { slots, below }));
-        self.clone_entry = Some(clone_to::<T>);
-        self.items.note_writes();
-    }
-
-    /// Entry `i` as it was when the table was shared.
-    pub(crate) fn shared(&self, i: usize) -> Option<&T> {
-        self.under(i)
-    }
-
-    /// How many entries were there when the table was shared: the later ones are its own.
-    pub(crate) fn shared_len(&self) -> usize {
-        self.under.as_ref().map_or(0, |u| u.slots.len())
-    }
-
-    /// The entries written since [`DefTable::share`], each once: what a copy has that the others
-    /// don't, but for those pushed. An entry only read is not among them, decoded or not.
-    pub(crate) fn wrote(&self) -> (&[u32], usize) {
-        (self.items.wrote(), self.items.len())
-    }
-
     /// What was kept of entry `i` is no longer so.
     #[inline]
     fn written(&mut self, i: usize) {
@@ -714,6 +684,9 @@ pub(crate) fn report() {
         eprintln!("velt-units: {n:>6}  {at}");
     }
 }
+
+#[path = "def_table_shared.rs"]
+mod shared;
 
 #[cfg(test)]
 mod tests {
