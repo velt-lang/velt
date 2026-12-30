@@ -147,10 +147,27 @@ pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     if PASSES.with(|p| p.borrow().is_none()) {
         return f();
     }
-    let t = Instant::now();
+    let t = now();
     let r = f();
     record(name, t.elapsed());
     r
+}
+
+/// When something began: by the clock, or by the instructions run so far (`velt_common::count`).
+pub(crate) struct Began(Instant, Option<u64>);
+
+pub(crate) fn now() -> Began {
+    Began(Instant::now(), velt_common::count::now())
+}
+
+impl Began {
+    /// The time since. Where instructions are counted, a million of them is a millisecond.
+    pub(crate) fn elapsed(&self) -> Duration {
+        match (self.1, velt_common::count::now()) {
+            (Some(was), Some(is)) => Duration::from_nanos(is - was),
+            _ => self.0.elapsed(),
+        }
+    }
 }
 
 thread_local! {
@@ -164,7 +181,7 @@ pub(crate) fn own<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
         return f();
     }
     let outer = INSIDE.replace(Duration::ZERO);
-    let t = Instant::now();
+    let t = now();
     let r = f();
     let all = t.elapsed();
     record(name, all.saturating_sub(INSIDE.get()));
