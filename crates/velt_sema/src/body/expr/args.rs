@@ -150,7 +150,13 @@ impl FnCx<'_, '_> {
                 if self.cx.exact_fn_bound(*b) {
                     *slot = Some(*b);
                 } else if let Some(hint) = self.void_bound_result(*b, true) {
-                    context[k].get_or_insert(hint);
+                    // A neighbouring callback may have supplied the result
+                    // context, as in `[keep(a), keep(b)]`. Infer each result.
+                    if context[k].is_none_or(|t| {
+                        matches!(self.cx.ty.kind(t), TyKind::FnPtr { ret, .. } if *ret != self.cx.ty.unit)
+                    }) {
+                        context[k] = Some(hint);
+                    }
                 }
             }
         }
