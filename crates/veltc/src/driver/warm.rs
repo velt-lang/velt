@@ -271,7 +271,9 @@ fn align_numbers(
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
         let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(checked).into());
+        let same = (sess.kept_lowering.as_ref()).and_then(|k| k.same_interfaces(checked));
+        let of = || velt_sema::interface::Summary::of(checked).into();
+        sess.interfaces = Some(same.unwrap_or_else(of));
         sess.record("interfaces", t);
     }
 }
@@ -428,7 +430,9 @@ pub fn between_saves(
             kept.pack(program, waiting);
         }
         // What the reload and the making of these freed: the process keeps running.
-        super::memory::give_back();
+        if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            super::memory::give_back();
+        }
     };
     // Without a thread the next reload does it.
     let _ = std::thread::scope(|s| {

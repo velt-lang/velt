@@ -57,6 +57,11 @@ impl Change {
             .collect()
     }
 
+    /// The functions changed and new, by index.
+    pub fn at(&self) -> Vec<usize> {
+        self.funcs.iter().map(|(i, ..)| *i).collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
