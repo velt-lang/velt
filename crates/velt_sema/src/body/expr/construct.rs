@@ -361,8 +361,13 @@ impl FnCx<'_, '_> {
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let item =
-            (self.lookup_type_path(path)).or_else(|| self.cx.global_this_type(self.module, path));
+        let item = self.lookup_type_path(path).or_else(|| {
+            // A local class can hide the bare name. In that case the lookup
+            // above did not record the class at the end of globalThis.C.
+            let global = self.cx.global_this_type(self.module, path)?;
+            self.cx.rec_item(path.last()?.span, Some(global));
+            Some(global)
+        });
         let Some(Item::Def(d)) = item else {
             let msg = format!("cannot find class `{name}` in this scope");
             match item {
