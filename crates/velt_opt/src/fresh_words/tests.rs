@@ -59,7 +59,7 @@ impl Env {
     fn name(&self, p: Local) -> Place {
         Place {
             local: p,
-            proj: vec![Proj::Deref(Agg(self.object)), Proj::Field(1)],
+            proj: [Proj::Deref(Agg(self.object)), Proj::Field(1)].into(),
         }
     }
 
@@ -89,7 +89,7 @@ impl Env {
         between(fb, b, q);
         let word = Place {
             local: old,
-            proj: vec![Proj::Field(2)],
+            proj: [Proj::Field(2)].into(),
         };
         fb.assign(b, tag, Rvalue::Cast(copy_place(word), I64));
         fb.assign(b, owns, bin(BinOp::Gt, copy_local(tag), int(0, I64)));
@@ -224,7 +224,7 @@ fn a_copy_changed_through_a_pointer_a_local_struct_holds_is_unknown() {
             fb.assign(b, h, Rvalue::Aggregate(env.holder, vec![copy_local(q)]));
             let at = Place {
                 local: h,
-                proj: vec![Proj::Field(0), Proj::Deref(Agg(env.text))],
+                proj: [Proj::Field(0), Proj::Deref(Agg(env.text))].into(),
             };
             let words = vec![int(7, U64), int(7, U64), n];
             fb.push(b, Stmt::Assign(at, Rvalue::Aggregate(env.text, words)));
@@ -240,7 +240,7 @@ fn a_copy_changed_through_a_pointer_the_object_holds_is_unknown() {
         env.replace_name(fb, b, p, |fb, b, q| {
             let mut at = Place {
                 local: p,
-                proj: vec![Proj::Deref(Agg(env.object)), Proj::Field(0)],
+                proj: [Proj::Deref(Agg(env.object)), Proj::Field(0)].into(),
             };
             fb.push(b, Stmt::Assign(at.clone(), Rvalue::Use(copy_local(q))));
             at.proj.push(Proj::Deref(Agg(env.text)));

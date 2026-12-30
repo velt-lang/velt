@@ -308,7 +308,7 @@ impl Cx<'_> {
         let kept = |place: Place| self.target(&around, b, at, &Operand::Copy(place)).is_some();
         let through = Place {
             local: a.local,
-            proj: vec![Proj::Deref(Ty::Agg(array)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(array)), Proj::Field(1)].into(),
         };
         kept(through)
     }

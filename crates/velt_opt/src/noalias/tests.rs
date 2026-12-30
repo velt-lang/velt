@@ -18,7 +18,7 @@ const NOALIAS: ParamAttrs = ParamAttrs {
 fn through(p: Local, arr: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(arr)), Proj::Field(n)].into(),
     }
 }
 

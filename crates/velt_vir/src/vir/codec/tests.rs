@@ -15,7 +15,10 @@ fn at(line: u32) -> SrcLoc {
 
 fn copy(local: u32, proj: Vec<Proj>) -> Operand {
     let local = Local(local);
-    Operand::Copy(Place { local, proj })
+    Operand::Copy(Place {
+        local,
+        proj: proj.into(),
+    })
 }
 
 fn int(n: i128) -> Operand {
@@ -75,11 +78,12 @@ fn statements() -> Vec<Stmt> {
     use BinOp::*;
     let place = || Place {
         local: Local(2),
-        proj: vec![
+        proj: [
             Proj::Field(1),
             Proj::Deref(Ty::Agg(AggId(4))),
             Proj::Cast(AggId(5)),
-        ],
+        ]
+        .into(),
     };
     let binary = [
         Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, UShr, Eq, Ne, Lt, Le, Gt, Ge,
@@ -514,5 +518,40 @@ fn nothing_is_read_of_a_list_that_cannot_be() {
         READ.set(0);
         Vec::<Element>::dec(&mut r);
         assert_eq!((READ.get(), r.failed), (read, read == 0));
+    }
+}
+
+/// A path is written as the list of its steps, and one that is cut short is not read.
+#[test]
+fn a_path_is_written_as_the_list_of_its_steps() {
+    fn bytes(v: &impl Codec) -> Vec<u8> {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        v.enc(&mut w);
+        w.out
+    }
+    for n in [0, 1, 2, 3, 200] {
+        let steps: Vec<Proj> = (0..n)
+            .map(|i| match i % 3 {
+                0 => Proj::Field(i),
+                1 => Proj::Deref(Ty::Agg(AggId(i))),
+                _ => Proj::Cast(AggId(i)),
+            })
+            .collect();
+        let path = ProjPath::from(&steps[..]);
+        let written = bytes(&path);
+        assert_eq!(written, bytes(&steps));
+        for cut in 0..=written.len() {
+            let mut r = Reader {
+                bytes: &written[..cut],
+                last: None,
+                failed: false,
+            };
+            let read = ProjPath::dec(&mut r);
+            assert_eq!(!r.failed, cut == written.len());
+            assert!(r.failed || read == path);
+        }
     }
 }

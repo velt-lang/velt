@@ -52,7 +52,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
 fn local(l: usize) -> Place {
     Place {
         local: Local(l as u32),
-        proj: vec![],
+        proj: [].into(),
     }
 }
 
@@ -67,7 +67,7 @@ fn copy(l: usize) -> Operand {
 fn tag() -> Place {
     Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)].into(),
     }
 }
 
@@ -140,11 +140,11 @@ fn random_fn(seed: u64, nb: usize, n: usize) -> Function {
                     let dst = match rnd(4) {
                         0 => Place {
                             local: Local(d as u32),
-                            proj: vec![Proj::Field(0)],
+                            proj: [Proj::Field(0)].into(),
                         },
                         1 => Place {
                             local: Local(d as u32),
-                            proj: vec![Proj::Deref(Ty::I64)],
+                            proj: [Proj::Deref(Ty::I64)].into(),
                         },
                         _ => local(d),
                     };
@@ -332,7 +332,7 @@ fn long_poll(n: usize) -> Function {
     assert_eq!(blocks.len(), resume);
     let deref_p = Place {
         local: Local(p as u32),
-        proj: vec![Proj::Deref(Ty::I64)],
+        proj: [Proj::Deref(Ty::I64)].into(),
     };
     blocks.push(block(
         vec![
@@ -616,7 +616,7 @@ fn a_local_the_dispatch_block_sets_gets_no_field() {
 fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
     let deref3 = Place {
         local: Local(3),
-        proj: vec![Proj::Deref(Ty::I64)],
+        proj: [Proj::Deref(Ty::I64)].into(),
     };
     let blocks = vec![
         block(
@@ -678,7 +678,7 @@ fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
 fn the_states_of_two_awaits_in_a_loop_share_bytes() {
     let field = |l: usize, i: u32| Place {
         local: Local(l as u32),
-        proj: vec![Proj::Field(i)],
+        proj: [Proj::Field(i)].into(),
     };
     let start = |l: usize| Stmt::Assign(field(l, 0), Rvalue::Use(int(0, Ty::U32)));
     let read =
