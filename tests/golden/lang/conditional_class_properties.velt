@@ -1,0 +1,22 @@
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+type MayRun<T> = T extends { run?: () => void } ? "yes" : "no";
+type Read<T> = T extends { run(): number } ? "yes" : "no";
+class Empty {}
+class Unrelated { walk(): void {} }
+class Task { run() { return 4; } }
+class Inferred { run() { return "n"; } }
+class Mixed { id = 1; run(): void {} }
+class Fn { get run(): () => number { return () => 1; } }
+class Optional { run(n = 0): number { return n; } }
+class Self { run(): this { return this; } }
+const a: MayRun<Empty> = "yes";
+const b: MayRun<Unrelated> = "no";
+const c: MayRun<Mixed> = "yes";
+const d: Read<Task> = "yes";
+const e: Read<Inferred> = "no";
+const f: Read<Fn> = "yes";
+const g: Read<Optional> = "yes";
+const h: HasRun<Self> = "yes";
+function earlier(x: HasRun<After>): string { return x; }
+class After { run(): void {} }
+console.log(a, b, c, d, e, f, g, h, earlier("yes"));
