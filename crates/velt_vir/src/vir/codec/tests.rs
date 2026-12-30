@@ -36,8 +36,8 @@ fn constants() -> Vec<Const> {
         i128::from(u64::MAX),
         i128::from(u64::MAX) / 2,
         -i128::from(u64::MAX) / 2 - 1,
-        i128::MIN,
-        i128::MAX,
+        -(1 << 95),
+        (1 << 95) - 1,
     ];
     let floats = [0.0, -0.0, 1.5, f64::INFINITY, f64::MIN_POSITIVE];
     let mut all: Vec<_> = ints.into_iter().map(Const::int).collect();
@@ -490,6 +490,21 @@ fn cut_bytes_are_no_program() {
     }
     let more = [&bytes[..], &[0]].concat();
     assert!(decode(&more).is_none());
+}
+
+#[test]
+fn a_number_no_constant_can_have_is_not_read() {
+    for (n, read) in [(i128::from(u64::MAX), true), (1 << 95, false)] {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        n.enc(&mut w);
+        let mut r = Reader::new(&w.out);
+        let int = Int::dec(&mut r);
+        assert_eq!(!r.failed, read);
+        assert_eq!(int.get() == n, read);
+    }
 }
 
 /// Any bit another way: another program or none, and no panic nor the memory a count that isn't true says.
