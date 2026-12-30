@@ -286,7 +286,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let wild = p.wild.iter().filter(|w| heap_reaches(cx, w, c)).copied();
             let why = (found.into_iter().map(|(_, w)| w))
                 .chain(wild)
-                .min_by_key(|w| w.rank(cx));
+                .min_by(|a, b| a.order(b, cx));
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
                 p.by_type = true;

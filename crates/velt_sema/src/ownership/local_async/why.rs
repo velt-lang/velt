@@ -8,7 +8,7 @@ use crate::hir::{DefId, LocalId, TyId};
 use super::graph::Site;
 
 /// Where a value leaves the task that made it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Boundary {
     /// Spawned: a closure literal, the callee or an argument of a spawned call.
     Spawn,
@@ -133,46 +133,46 @@ impl Why {
         }
     }
 
-    /// The order in which reasons are preferred: one in user code, one that hands the value over
-    /// ([`Self::hands_over`]), the earliest, and between two at one place one that doesn't go
-    /// through a dynamic value (the more direct), nor through one std gave, then the holder whose name sorts first, so that
-    /// the choice never depends on how types happen to be numbered.
-    pub(super) fn rank(
-        &self,
-        cx: &crate::ctx::Ctx,
-    ) -> (bool, bool, bool, u32, u32, u8, bool, bool, String) {
-        let via = self.via.map(|t| cx.display(t)).unwrap_or_default();
+    /// The order in which reasons are preferred, but for the types in them ([`Self::before`]): one in user
+    /// code, one that hands the value over ([`Self::hands_over`]), the earliest, and between two at one place
+    /// one that doesn't go through a dynamic value (the more direct), nor through one std gave.
+    fn rank(&self) -> impl Ord {
         (
-            self.library,
-            self.std,
-            !self.hands_over(),
-            self.span.file.0,
-            self.span.lo,
-            self.depth,
-            self.made_dyn.is_some(),
-            self.given.is_some(),
-            via,
+            (self.library, self.std, !self.hands_over()),
+            (self.span.file.0, self.span.lo, self.depth),
+            (self.made_dyn.is_some(), self.given.is_some()),
         )
     }
 
-    /// `self.rank(cx) < other.rank(cx)`, naming the holders only when the rest is equal.
+    /// What else tells two of one rank and holder apart, so that the one chosen never depends on which was
+    /// found first.
+    fn rest(&self) -> impl Ord {
+        let place = |s: Span| (s.file.0, s.lo, s.hi);
+        (
+            (self.boundary, self.error, self.in_value),
+            (self.span.hi, self.in_library),
+            self.made_dyn.map(|(at, _)| place(at)),
+        )
+    }
+
+    /// Is `self` preferred to `other`: by [`Self::rank`], and between two of one rank the one whose holder's
+    /// name sorts first, so that the choice never depends on how types happen to be numbered (the holders are
+    /// named only then), and then by [`Self::rest`]?
     pub(super) fn before(&self, other: &Why, cx: &crate::ctx::Ctx) -> bool {
-        let key = |w: &Why| {
-            (
-                w.library,
-                w.std,
-                !w.hands_over(),
-                w.span.file.0,
-                w.span.lo,
-                w.depth,
-                w.made_dyn.is_some(),
-                w.given.is_some(),
-            )
+        self.order(other, cx).is_lt()
+    }
+
+    pub(super) fn order(&self, other: &Why, cx: &crate::ctx::Ctx) -> std::cmp::Ordering {
+        let name = |t: Option<TyId>| t.map(|t| cx.display(t)).unwrap_or_default();
+        let by_name = |a: Option<TyId>, b: Option<TyId>| match a == b {
+            true => std::cmp::Ordering::Equal,
+            false => name(a).cmp(&name(b)),
         };
-        match key(self).cmp(&key(other)) {
-            std::cmp::Ordering::Equal if self.via != other.via => self.rank(cx) < other.rank(cx),
-            o => o.is_lt(),
-        }
+        let made = |w: &Why| w.made_dyn.and_then(|(_, t)| t);
+        (self.rank().cmp(&other.rank()))
+            .then_with(|| by_name(self.via, other.via))
+            .then_with(|| self.rest().cmp(&other.rest()))
+            .then_with(|| by_name(made(self), made(other)))
     }
 
     /// `self`, followed from a node to a value flowing into it: `into_ret` when that value is
