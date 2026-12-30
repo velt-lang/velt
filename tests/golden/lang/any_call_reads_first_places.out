@@ -1,0 +1,15 @@
+yield a5
+await a1 b2
+awaited a1
+spread r2 s1
+mixed r4
+nested aa1
+optional a1 undefined
+chain a1
+loop a0
+loop a1
+loop b2
+arg throws arg
+caught t1
+then 1
+66664 9

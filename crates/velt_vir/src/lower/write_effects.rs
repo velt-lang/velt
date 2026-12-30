@@ -373,6 +373,7 @@ impl FnWrites {
     ) -> Option<Vec<(hir::DefId, bool)>> {
         let whole = self.places.hooks == was.places.hooks
             && self.variables.hooks == was.variables.hooks
+            && self.places.own_hooks == was.places.own_hooks
             && self.fixed.assigned == was.fixed.assigned
             && (was.fixed.given.get()).is_none_or(|g| g == self.fixed.given(hir));
         if !whole {
@@ -397,6 +398,8 @@ impl FnWrites {
 struct Summary {
     fns: FxHashMap<hir::DefId, Writes>,
     hooks: Writes,
+    /// The part of `hooks` that the program's own types have.
+    own_hooks: Writes,
 }
 
 /// What the walk of the program finds of one function.
@@ -519,7 +522,7 @@ fn summary(
         writes[i] = w;
     }
     let fns: FxHashMap<hir::DefId, Writes> = ids.into_iter().zip(writes).collect();
-    let mut hooks = Writes::default();
+    let (mut hooks, mut own_hooks) = (Writes::default(), Writes::default());
     for d in hir.all_defs(o) {
         if let hir::Def::Adt(a) = d {
             let std = a
@@ -536,11 +539,35 @@ fn summary(
                 }
                 if let Some(w) = fns.get(&h) {
                     hooks.add(w);
+                    if !std {
+                        own_hooks.add(w);
+                    }
                 }
             }
         }
     }
-    Summary { fns, hooks }
+    Summary {
+        fns,
+        hooks,
+        own_hooks,
+    }
+}
+
+/// The constructor `new` of class `d` runs, if it has one; `None` where the values of its fields, or a
+/// class it extends, may run other code.
+fn made_by(hir: Whole<'_>, d: hir::DefId) -> Option<Option<hir::DefId>> {
+    let hir::Def::Adt(a) = hir.def(d) else {
+        return None;
+    };
+    let mut values = (a.fields.iter().filter_map(|f| f.default.as_ref()))
+        .chain(a.inherited_inits.iter().map(|i| &i.init));
+    if values.any(velt_sema::effects::may_change_memory) {
+        return None;
+    }
+    match a.ctor {
+        None if a.base.is_some() => None,
+        ctor => Some(ctor),
+    }
 }
 
 impl FnLower<'_, '_> {
@@ -557,6 +584,54 @@ impl FnLower<'_, '_> {
     /// [`writes_of`]: Self::writes_of
     pub(super) fn variable_writes(&mut self, e: &hir::Expr) -> Writes {
         self.writes_with(e, true)
+    }
+
+    /// May evaluating `e` write a member `name` of an object: does it, or a function it calls by name,
+    /// store in one or run code not known here? `new C()` runs its constructor. What a hook of std's
+    /// own types stores (std's inspect methods) is no member of the program's.
+    pub(super) fn may_write_member(&mut self, e: &hir::Expr, name: &str) -> bool {
+        if self.reads_may_run_code() {
+            return true;
+        }
+        let hir = self.cx.hir;
+        let (mut w, mut calls) = (Writes::default(), vec![]);
+        let mut called = vec![];
+        walk_expr_writes(e, &mut |x| match &x.kind {
+            hir::ExprKind::New { def, .. } => match made_by(hir, *def) {
+                Some(ctor) => calls.extend(ctor),
+                None => w.all = true,
+            },
+            _ => {
+                if let Apart::Calls(f) = w.direct(hir, x, &[], &mut calls) {
+                    called.push(match f.kind {
+                        hir::ExprKind::Local(l, _) => self.const_closures.get(&l).copied(),
+                        _ => None,
+                    });
+                }
+            }
+        });
+        for c in called {
+            match c {
+                Some(c) => calls.push(c),
+                None => return true,
+            }
+        }
+        for c in calls {
+            if let Some(cw) = self.cx.fn_writes_of(c, false) {
+                w.add(&cw);
+            }
+        }
+        w.add(&self.cx.own_hook_writes());
+        let named = |&(d, i): &(hir::DefId, u32)| {
+            let fields = &self.cx.adt_def(d).fields;
+            fields.get(i as usize).is_none_or(|f| f.name == name)
+        };
+        // A static field of a class is a variable of the module (`C.m`).
+        let is_static = |d: &hir::DefId| match hir.def(*d) {
+            hir::Def::Global(g) => g.name.rsplit_once('.').is_some_and(|(_, f)| f == name),
+            _ => true,
+        };
+        w.all || w.any_field || w.fields.iter().any(named) || w.globals.iter().any(is_static)
     }
 
     /// `const f = () => …`: calls of `f` run that closure (`variable_writes`).
@@ -630,6 +705,13 @@ impl super::Cx<'_> {
             true => "variable_hook_writes",
         };
         super::record::answer(what, (), |_| self.writes_table(variables).hooks.clone())
+    }
+
+    /// [`Self::hook_writes`] of the program's own types.
+    pub(super) fn own_hook_writes(&mut self) -> Writes {
+        super::record::answer("own_hook_writes", (), |_| {
+            self.writes_table(false).own_hooks.clone()
+        })
     }
 
     fn writes_table(&mut self, variables: bool) -> &Summary {

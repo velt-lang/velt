@@ -1,0 +1,7 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: a class's field in the pattern of an assignment.
+class C { m: (k: any) => any = (k: any): any => "a" + k; }
+const c = new C();
+const o: any = c;
+const g = (k: any): any => "b" + k;
+function swap(): number { [c.m] = [g]; return 1; }
+console.log(o.m(swap()), o.m(0));
