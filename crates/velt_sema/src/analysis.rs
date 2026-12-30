@@ -175,21 +175,27 @@ pub(crate) fn demanded(cx: &mut ctx::Ctx) -> Vec<(hir::DefId, Vec<hir::TyId>)> {
 
 /// [`analyze_after_bodies`] after the generated phase.
 pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
+    crate::who_writes::after(cx, "the start");
     // Set once the object copies' check below has run (`Ctx::copies_checked`); a context copied
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    crate::who_writes::after(cx, "global_this::check_sites");
     // Before the passes that read conversions, and after every body is made.
     timings::pass("fits_made::strip_unmade", || {
         crate::fits_made::strip_unmade(cx)
     });
+    crate::who_writes::after(cx, "fits_made::strip_unmade");
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
+    crate::who_writes::after(cx, "module_scripts::declare");
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)
     });
+    crate::who_writes::after(cx, "any_defaults::arrows");
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
+    crate::who_writes::after(cx, "make_dynamic_impls");
     cx.make_implied();
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
@@ -200,25 +206,35 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("iface_method_values::check", || {
         crate::iface_method_values::check(cx)
     });
+    crate::who_writes::after(cx, "iface_method_values::check");
     timings::pass("any_nested_unions::check", || {
         crate::body::expr::any_nested_unions::check(cx)
     });
+    crate::who_writes::after(cx, "any_nested_unions::check");
     timings::pass("check_adapter_writes", || cx.check_adapter_writes());
+    crate::who_writes::after(cx, "check_adapter_writes");
     timings::pass("check_adapted_array_reads", || {
         cx.check_adapted_array_reads()
     });
+    crate::who_writes::after(cx, "check_adapted_array_reads");
     timings::pass("absent_fields::check", || absent_fields::check(cx));
+    crate::who_writes::after(cx, "absent_fields::check");
     timings::pass("ctor_reads::check", || crate::ctor_reads::check(cx));
+    crate::who_writes::after(cx, "ctor_reads::check");
     timings::pass("undefined_tests::strip_unless_needed", || {
         crate::undefined_tests::strip_unless_needed(cx)
     });
+    crate::who_writes::after(cx, "undefined_tests::strip_unless_needed");
     timings::pass("fresh_returns::check", || fresh_returns::check(cx));
+    crate::who_writes::after(cx, "fresh_returns::check");
     timings::pass("generic_override_sites::check", || {
         generic_override_sites::check(cx)
     });
+    crate::who_writes::after(cx, "generic_override_sites::check");
     timings::pass("generic_fns::mark_shared_values", || {
         generic_fns::mark_shared_values(cx)
     });
+    crate::who_writes::after(cx, "generic_fns::mark_shared_values");
     // Growing generic recursion, and generic types that refer to themselves at a growing type
     // argument, have infinitely many instantiations: the passes below would never finish.
     if timings::pass("instantiation_cycles::check", || {
@@ -228,12 +244,16 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     }
     // After the cycles: it carries calls and conversions through instantiations.
     timings::pass("any_iface_sites::check", || any_iface_sites::check(cx));
+    crate::who_writes::after(cx, "any_iface_sites::check");
     timings::pass("added_define_fns::check", || added_define_fns::check(cx));
+    crate::who_writes::after(cx, "added_define_fns::check");
     // Before the passes that read instantiated types: deferred types reduced per instance.
     timings::pass("type_level::instances::reach", || {
         type_level::instances::reach(cx)
     });
+    crate::who_writes::after(cx, "type_level::instances::reach");
     timings::pass("hooks::check_shapes", || hooks::check_shapes(cx));
+    crate::who_writes::after(cx, "hooks::check_shapes");
     body::lazy_std::finish_live(cx);
     let before = error_count(cx);
     generated::bind::fix_modes(cx);
@@ -248,6 +268,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
         names_cause::gives_cause(cx);
     }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
+    crate::who_writes::after(cx, "ownership_passes");
     if cx.fn_sites.again() || cx.rules.over() {
         return;
     }
@@ -260,19 +281,24 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.objects.layouts.sealed = true;
     layout_merge::check_looks(cx);
     timings::pass("object_copies::check", || object_copies::check(cx));
+    crate::who_writes::after(cx, "object_copies::check");
     cx.copies_checked = true;
     timings::pass("fn_hiding::check", || {
         let sites = sites.map(|(uses, defs)| fn_hiding::Sites::found(cx, uses, defs));
         fn_hiding::check(cx, sites.unwrap_or_default())
     });
+    crate::who_writes::after(cx, "fn_hiding::check");
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
+    crate::who_writes::after(cx, "replaced_holders::check");
     timings::pass("gpu::check", || crate::gpu::check(cx));
+    crate::who_writes::after(cx, "gpu::check");
     kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
         kept_rules::check_locked_access(cx)
     });
+    crate::who_writes::after(cx, "module_state::check_locked_access");
 }
 
 /// The passes that look at one body at a time, each at what the one before left (`crate::kept_block`).
@@ -305,18 +331,22 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
     });
+    crate::who_writes::after(cx, "ownership::demote_local_closures");
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
+    crate::who_writes::after(cx, "ownership::infer_local_async");
     if cx.rules.over() {
         return None;
     }
     timings::pass("ownership::infer_modes", || kept_rules::infer_modes(cx));
+    crate::who_writes::after(cx, "ownership::infer_modes");
     if cx.rules.over() {
         return None;
     }
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
+    crate::who_writes::after(cx, "throws::infer_all");
     // What throws doesn't depend on what a closure borrows: another check that shares reports
     // the same.
     cx.throws_errors = error_count(cx) - before;
@@ -330,17 +360,21 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_crossing_changes");
     let crossing = cx.diags.split_off(known);
     cx.diags.splice(at..at, crossing);
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
+    crate::who_writes::after(cx, "hooks::check_throws");
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
     let mut calls = kept_calls::Way::of(cx);
     let uses = timings::pass("record_keys::check_instantiations", || {
         calls.first(cx, record_keys::check_instantiations)
     });
+    crate::who_writes::after(cx, "record_keys::check_instantiations");
     let defs = cx.defs.len();
     timings::pass("json::check_json_types", || json::check_json_types(cx));
+    crate::who_writes::after(cx, "json::check_json_types");
     calls.second(cx, uses.as_deref(), |cx, uses| {
         timings::pass("struct_tuples::check_instantiations", || {
             struct_tuples::check_instantiations(cx);
@@ -357,27 +391,35 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::check_exclusive", || {
         kept_rules::check_exclusive(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_exclusive");
     if cx.rules.over() {
         return None;
     }
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_boundaries");
     timings::pass("ownership::check_spawned_changes", || {
         ownership::check_spawned_changes(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_spawned_changes");
     timings::pass("ownership::check_changes_after_handover", || {
         ownership::check_changes_after_handover(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_changes_after_handover");
     let weak = timings::pass("ownership::check_locked", || kept_rules::check_locked(cx));
+    crate::who_writes::after(cx, "ownership::check_locked");
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
     });
+    crate::who_writes::after(cx, "ownership::record_changed_captures");
     timings::pass("ownership::check_many_threads", || {
         ownership::check_many_threads(cx)
     });
+    crate::who_writes::after(cx, "ownership::check_many_threads");
     timings::pass("weak_threads::check", || {
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
+    crate::who_writes::after(cx, "weak_threads::check");
     Some((uses?, defs))
 }
