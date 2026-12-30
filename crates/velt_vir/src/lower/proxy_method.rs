@@ -154,6 +154,11 @@ impl FnLower<'_, '_> {
         let t = self.sub(a.ty);
         let v = self.expr(a);
         let (data, desc) = self.any_parts(v, t);
+        self.is_unbound(data, desc)
+    }
+
+    /// Is the `any` of the parts `data`, `desc` a method read as a value (module docs)?
+    pub(super) fn is_unbound(&mut self, data: Operand, desc: Operand) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
         self.assign(
             out.clone(),
