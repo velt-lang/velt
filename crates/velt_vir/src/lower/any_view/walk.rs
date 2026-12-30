@@ -146,7 +146,7 @@ impl FnLower<'_, '_> {
 
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
     /// then goes on with the others.
-    pub(super) fn for_view_sources(
+    pub(in crate::lower) fn for_view_sources(
         &mut self,
         p: &Place,
         sources: &[TyId],
@@ -322,7 +322,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let sources = self.view_sources(core);
-        if self.checks_literals(&sources, core, &mut vec![]) {
+        if self.checks_members(&sources, core, false) {
             return;
         }
         let walked = self.cx.walked_sources(core);
