@@ -104,7 +104,7 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
     };
     // The build is done, and the program may run for long.
     crate::driver::units_background::start_wanted();
-    match command.status() {
+    match crate::link::start(&exe, || command.status()) {
         // `process::exit` keeps the full code (Windows codes like 0xC0000005 exceed u8).
         Ok(st) => std::process::exit(exit_code(st)),
         Err(e) => {
