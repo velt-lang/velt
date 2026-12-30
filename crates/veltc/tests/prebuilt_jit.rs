@@ -13,8 +13,11 @@ mod rc_stats;
 #[allow(dead_code)]
 mod reload_support;
 mod test_dir;
+mod untangle;
 #[allow(dead_code)]
 mod wasm_tools;
+
+use untangle::untangle;
 
 /// Strings made by the trim, case, replace and fill modules' objects and dropped by the program
 /// (and the other way round: the program's strings are what the objects read and copy), and
@@ -79,45 +82,6 @@ impl Drop for Stopped {
     fn drop(&mut self) {
         reload_support::stop(&mut self.0);
     }
-}
-
-/// The lines of `velt dev`'s supervisor (`velt dev: …`) and of a hook library's link
-/// (`velt: std's prebuilt hook library…`) cut out of `raw`, what three processes wrote to one
-/// standard error: the rest, the host's lines and the runtime's counters, and those lines. Each
-/// of those lines is one write (`style::line`), which no other process cuts, but it may cut the
-/// runtime's counters line, which is written in pieces (`rc stats: retain=velt dev: started in
-/// 5 ms` and `204 release=…` on the next line). A line not yet complete stays where it is.
-fn untangle(raw: &str) -> (String, Vec<String>) {
-    const OTHERS: [&str; 2] = ["velt dev: ", "velt: std's prebuilt hook library"];
-    let (mut rest, mut others) = (String::new(), vec![]);
-    let mut text = raw;
-    loop {
-        let next = (OTHERS.iter())
-            .filter_map(|m| text.find(m))
-            .min()
-            .and_then(|at| Some((at, at + text[at..].find('\n')?)));
-        let Some((at, end)) = next else {
-            rest.push_str(text);
-            return (rest, others);
-        };
-        rest.push_str(&text[..at]);
-        others.push(text[at..=end].to_string());
-        text = &text[end + 1..];
-    }
-}
-
-/// The counters line cut by the supervisor's line, and a link's line not yet complete.
-#[test]
-fn untangle_cuts_the_other_lines_out_of_the_counters() {
-    let raw = "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=velt dev: \
-               program exited (0)\n204 release=204\nvelt: std's prebuilt hook lib";
-    let (host, others) = untangle(raw);
-    assert_eq!(
-        host,
-        "prebuilt hooks: std/lang/string/trim: no object\nrc stats: retain=204 release=204\n\
-         velt: std's prebuilt hook lib"
-    );
-    assert_eq!(others, ["velt dev: program exited (0)\n"]);
 }
 
 /// What `velt dev -v a.velt` in `dir` prints until the program exits, under the debug allocator
@@ -226,6 +190,8 @@ fn counter<'a>(line: &'a str, name: &str) -> &'a str {
 
 /// What the link of the library says under `-v` when it is done (`prebuilt_jit.rs`).
 const LINKED: &str = "std's prebuilt hook library";
+/// And the link of the library of std's lasting modules, a process of its own, where it fails.
+const LASTING_FAILED: &str = "the library of std's lasting modules: its link failed";
 
 /// A linker in `dir` (`cc`, the system's driver) that starts linking only once a gate file is
 /// there, and counts its runs in a file: the linker's path, the gate's, and the count's. A
@@ -341,7 +307,7 @@ fn velt_dev_calls_the_objects_in_a_library_on_the_runtime_of_velt() {
     assert_eq!(out, OUTPUT, "{compiled}");
     let linked = Some(LINKED);
     let unlinkable = [("VELT_LINKER", "velt-no-such-linker")];
-    let (out, unlinked) = dev(dir, &unlinkable, linked, None);
+    let (out, unlinked) = dev(dir, &unlinkable, Some(LASTING_FAILED), None);
     assert_eq!(out, OUTPUT, "{unlinked}");
     assert!(
         unlinked.contains("std's prebuilt hook modules are compiled in"),

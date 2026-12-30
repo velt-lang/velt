@@ -1,6 +1,7 @@
 //! What the link of a hook library says of its end.
 
-/// The argument of `velt cache hook-library` that makes it say how the link ended ([`say_link`]).
+/// The argument of `velt cache hook-library` that makes it say how the link ended ([`say_link`]), before
+/// the library's name.
 pub(crate) const SAY: &str = "--say";
 
 /// How `velt cache hook-library --say` ended (`linked`), as its exit code, said on its standard
