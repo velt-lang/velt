@@ -546,9 +546,18 @@ struct Marks<'a> {
 
 impl crate::visit::VisitMut for Marks<'_> {
     fn expr(&mut self, e: &mut Expr) {
-        let is = |c: &Changed| c.was.span == e.span && c.was.ty == e.ty && untouched(&c.was, e);
+        let there = |c: &Changed| c.was.span == e.span && c.was.ty == e.ty;
+        let is = |c: &Changed| there(c) && untouched(&c.was, e);
         let mut found = self.changed.iter().enumerate().filter(|(_, c)| is(c));
-        let Some((i, c)) = found.next() else { return };
+        let Some((i, c)) = found.next() else {
+            // One of these that a pass wrote into would stay as it is. (A comparison of values that may be none
+            // is a match with others at its place.)
+            let kind = std::mem::discriminant(&e.kind);
+            let literal = matches!(e.kind, E::Lit(_));
+            let written = |c: &Changed| there(c) && std::mem::discriminant(&c.was.kind) == kind;
+            self.other |= !literal && self.changed.iter().any(written);
+            return;
+        };
         self.other |= found.any(|(_, o)| !untouched(&o.now, &c.now));
         match finished(&c.now, e) {
             Some(now) => self.now[i] = Some(now),
@@ -633,5 +642,84 @@ impl crate::visit::VisitMut for Give<'_> {
             });
             field.kind = E::Lit(Lit::Int(MARK - (self.now.len() as u128 - 1)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hir::{Block, Body, Stmt, StmtKind};
+
+    fn at(lo: u32) -> Span {
+        Span {
+            file: velt_common::FileId(0),
+            lo,
+            hi: lo + 5,
+        }
+    }
+
+    /// `n op by` at `lo`, where `n` is the function's first variable.
+    fn of_n(op: BinOp, by: u128, lo: u32) -> Expr {
+        let e = |kind, lo| Expr {
+            kind,
+            ty: TyId(1),
+            span: at(lo),
+        };
+        let n = e(E::Local(LocalId(0), UseMode::Copy), lo + 10);
+        let by = e(E::Lit(Lit::Int(by)), lo + 20);
+        e(
+            E::Binary {
+                op,
+                lhs: Box::new(n),
+                rhs: Box::new(by),
+            },
+            lo,
+        )
+    }
+
+    fn function(all: &[Expr]) -> FnDef {
+        let stmts = (all.iter())
+            .map(|e| Stmt {
+                kind: StmtKind::Expr(e.clone()),
+                span: e.span,
+            })
+            .collect();
+        FnDef {
+            name: "f".into(),
+            generics: 0,
+            params: vec![],
+            ret: TyId(0),
+            is_async: false,
+            is_generator: false,
+            self_ty: None,
+            captures: vec![],
+            shares_captures: false,
+            let_go: vec![],
+            body: Body {
+                locals: vec![],
+                block: Block {
+                    stmts,
+                    value: None,
+                    span: at(0),
+                },
+            },
+            throws: None,
+            span: at(0),
+        }
+    }
+
+    /// A pass that copied an expression and wrote into one of the two: the new one doesn't take the place of one alone.
+    #[test]
+    fn an_expression_written_into_at_the_same_place_is_not_passed_over() {
+        let changed = [Changed {
+            was: of_n(BinOp::Mul, 2, 100),
+            now: of_n(BinOp::Add, 2, 100),
+            throws: vec![],
+        }];
+        let marked = |all: &[Expr]| mark(&mut function(all), &[], &changed, false, &mut vec![]);
+        let was = of_n(BinOp::Mul, 2, 100);
+        assert_eq!(marked(&[was.clone(), was.clone()]), Ok(()));
+        assert_eq!(marked(&[was.clone(), of_n(BinOp::Mul, 3, 200)]), Ok(()));
+        assert!(marked(&[was, of_n(BinOp::Mul, 3, 100)]).is_err());
     }
 }
