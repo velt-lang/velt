@@ -276,6 +276,7 @@ fn compile_and_load(
     read();
     let start = Instant::now();
     let mut steps = vec![];
+    session.knows(std::mem::take(&mut sess.dev_read));
     // The hook library's calls out reach this version (`calls_out.rs`).
     let loaded = super::calls_out::load(session, &program, &mut steps)
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));
