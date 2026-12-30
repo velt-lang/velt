@@ -40,6 +40,7 @@ pub(super) mod stage;
 mod statics;
 mod turn;
 
+pub(crate) use prebuilt::jit::{lasting, LASTING as LASTING_LIBRARY, REPLACED as HOOK_LIBRARY};
 pub(crate) use prebuilt::{
     decline_library, library_checked, library_entries as prebuilt_library_entries,
     library_file_changed, library_files as prebuilt_library_files, library_is_linked, library_runs,
