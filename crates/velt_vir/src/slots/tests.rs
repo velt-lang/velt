@@ -36,7 +36,7 @@ fn one() -> Operand {
 fn at(local: u32, proj: Vec<Proj>) -> Place {
     Place {
         local: Local(local),
-        proj,
+        proj: proj.into(),
     }
 }
 
