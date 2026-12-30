@@ -9,6 +9,9 @@
 //!   so new calls reach the newest code.
 //! - Repeated symbols get a `$dup<n>` suffix in lowering; such keys are **ambiguous**.
 
+use rustc_hash::FxHashSet;
+use velt_vir::vir;
+
 /// Suffixes of pinned state-machine functions.
 const PINNED_SUFFIXES: [&str; 10] = [
     "$poll",
@@ -102,6 +105,35 @@ pub(crate) fn display_type(ty: &str) -> String {
 /// A readable name for messages.
 pub(crate) fn display(symbol: &str) -> String {
     velt_vir::mangle::demangle(symbol)
+}
+
+/// Does static `i` of `program` point, itself or through the statics it points at, at a pinned
+/// function in `define`? An earlier version's copy points at that one's code.
+pub(super) fn reaches_new_pinned(
+    program: &vir::Program,
+    i: usize,
+    define: &FxHashSet<&str>,
+) -> bool {
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![i];
+    while let Some(i) = todo.pop() {
+        if !seen.insert(i) {
+            continue;
+        }
+        for (_, target) in program.statics.get(i).map_or(&[][..], |s| &s.relocs[..]) {
+            match target {
+                vir::Const::Static(s) => todo.push(s.0 as usize),
+                vir::Const::Func(f) => {
+                    let symbol = program.funcs.get(f.0 as usize).map(|f| f.symbol.as_str());
+                    if symbol.is_some_and(|s| is_pinned(s) && define.contains(s)) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
