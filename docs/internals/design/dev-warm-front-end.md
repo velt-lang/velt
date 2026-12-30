@@ -468,7 +468,10 @@ diagnostics (`crates/veltc/src/dev/swap/compare.rs`). Where they differ `velt de
 on with the cold one. The reload goldens run in this mode and fail on such a line. One difference is
 no fault: what a check found the whole program to need only grows in a kept check (std's `Construct`s,
 such as a `%o`; the types frozen or read through views), so after an edit takes the last use away the
-code still allows for it, as in a program that has the use elsewhere.
+code still allows for it, as in a program that has the use elsewhere. The counted types are the same: the
+code may take a string for one that is shared, which it no longer is. The check behind a version that was
+handed over (`dev/swap/behind.rs`) therefore leaves out what the running version says of types and functions
+its sources don't have (`CountedSeed::unlike`); it names anything else.
 
 The random edits also run without the interface guard (`VELT_WARM_GUARD=off`), which is stricter than
 `velt dev`. One edit is known to need the guard: a body with an object literal that has methods makes
