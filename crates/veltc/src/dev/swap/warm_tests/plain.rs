@@ -93,7 +93,13 @@ function less(a: i32, b: i32): boolean { return a < b; }
 function main() { console.log(part(6, 3), less(1, 2)); }
 ";
     assert_eq!(taken(src, &[("a + b", "a / b")]), [false]);
-    assert_eq!(taken(src, &[("a < b", "a >= b")]), [true]);
+    assert_eq!(taken(src, &[("a + b", "a % 0")]), [false]);
+    let edits = [
+        ("a < b", "a >= b"),
+        ("a + b", "a * b - 7"),
+        ("a * b - 7", "(a + 2147483647) % 10 + b / 2"),
+    ];
+    assert_eq!(taken(src, &edits), [true; 3]);
 }
 
 /// What a task changes and another reads is said of the variables read, where they are read.
@@ -241,4 +247,31 @@ function main() {
         [false]
     );
     assert_eq!(taken(src, &[("s.length + opened", "s.length")]), [false]);
+}
+
+/// A comparison of what may be none, which the check makes a match, and an argument of a spawned call: one that is
+/// worked out holds nothing of the object it came from, one that is read there may.
+#[test]
+fn a_comparison_of_what_may_be_none_is_a_plain_edit() {
+    let src = "type Told = { at: number; name: string | null };
+function same(a: Told, b: string | null, n: number | null): string {
+  if (a.name === b) return \"same\";
+  const k = [1, 2].filter((x) => x === n);
+  return `${k.length}`;
+}
+async function later(n: number): Promise<number> { await null; return n * 2; }
+async function main() {
+  const t: Told = { at: 4, name: \"x\" };
+  console.log(same(t, \"x\", 1), same(t, null, null), same({ at: 1, name: null }, null, 2));
+  console.log(await spawn(later(t.at + 1)));
+}
+";
+    let edits = [
+        ("a.name === b", "a.name !== b"),
+        ("x === n", "x !== n"),
+        ("t.at + 1", "t.at * 3 - 1"),
+        ("a.name !== b", "a.name === b"),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+    assert_eq!(taken(src, &[("t.at + 1", "t.at")]), [false]);
 }

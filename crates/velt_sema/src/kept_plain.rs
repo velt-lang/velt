@@ -6,7 +6,7 @@
 //!
 //! **What is plain** ([`Plain::is`]) is a closed list; all else goes the way of every other edit.
 //! - Its type, and that of each part, is a number's, `boolean` or `string`, and each operator is one that can't
-//!   fail: no division of integers (a `bigint` has none of them), no conversion.
+//!   fail: whole numbers are divided by a literal alone (a `bigint` is none of them), and nothing is converted.
 //! - What it reads (a length counts as a field of its array or text) ([`each_read`]) is a variable of such a type, declared so, or a field of an object that a variable or a
 //!   module's one holds, read as a field: a getter is a call.
 //!
@@ -123,7 +123,10 @@ impl Plain<'_, '_> {
                 (!whole || *op != UnOp::Neg || matches!(expr.kind, E::Lit(_))) && self.part(expr)
             }
             E::Binary { op, lhs, rhs } => {
-                self.never_fails(*op, lhs.ty) && self.part(lhs) && self.part(rhs)
+                // By a whole number that stands there and isn't 0: the one way to divide by none is out.
+                let by = matches!(rhs.kind, E::Lit(Lit::Int(n)) if n != 0)
+                    && matches!(op, BinOp::Div | BinOp::Rem);
+                (by || self.never_fails(*op, lhs.ty)) && self.part(lhs) && self.part(rhs)
             }
             E::Logical { lhs, rhs, .. } => {
                 matches!(self.cx.ty.kind(e.ty), TyKind::Bool) && self.part(lhs) && self.part(rhs)
@@ -139,6 +142,15 @@ impl Plain<'_, '_> {
         use BinOp as B;
         match self.cx.ty.kind(of) {
             TyKind::Float(_) => !matches!(op, B::Pow | B::Shl | B::Shr | B::UShr),
+            // (A sum too large for its type wraps.)
+            TyKind::Int(_)
+                if matches!(
+                    op,
+                    B::Add | B::Sub | B::Mul | B::BitAnd | B::BitOr | B::BitXor
+                ) =>
+            {
+                true
+            }
             TyKind::Int(_) | TyKind::Str | TyKind::Bool => {
                 matches!(op, B::Eq | B::NotEq | B::Lt | B::LtEq | B::Gt | B::GtEq)
             }
@@ -293,7 +305,11 @@ impl Captured {
             });
             out
         };
-        said(was) == said(now)
+        // (An argument of a spawned call that is worked out names no variable: `moves/going.rs`.)
+        let worked_out =
+            |e: Option<&Expr>| e.is_some_and(|e| matches!(e.kind, E::Lit(_) | E::Binary { .. }));
+        let (was_said, now_said) = (said(was), said(now));
+        was_said == now_said && (was_said.is_empty() || worked_out(was) == worked_out(now))
     }
 }
 

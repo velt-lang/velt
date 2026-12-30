@@ -6,6 +6,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Conversion, DefId, Expr, ExprKind as E, Intrinsic, Lit, Stmt, StmtKind as S,
+    TyKind,
 };
 use crate::kept_literals::{hidden_place, Body};
 use crate::kept_plain::{Given, Plain};
@@ -269,6 +270,14 @@ impl VisitMut for Free<'_, '_> {
         self.takes_given(e);
         match &mut e.kind {
             E::If { cond, .. } => self.condition(cond),
+            // `a === b` of values that may be none: which member each is, then the comparison.
+            E::Match { arms, .. } if self.plain.is_some() => {
+                for a in arms {
+                    if matches!(self.cx.ty.kind(a.body.ty), TyKind::Bool) {
+                        self.takes_plain(&mut a.body);
+                    }
+                }
+            }
             E::Logical { lhs, rhs, .. } => {
                 self.condition(lhs);
                 self.condition(rhs);
