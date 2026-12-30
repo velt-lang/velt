@@ -79,6 +79,7 @@ pub fn native_build(target: Option<String>) -> Result<(), String> {
             crate::native::needs_redistributable(&manifest.package.name, library, dlls);
         },
         stop: &Default::default(),
+        kept: None,
     })?;
     let meta = NativeMeta::read(&out)?;
     let count = meta.c.len();
