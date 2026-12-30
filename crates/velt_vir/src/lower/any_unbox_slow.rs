@@ -348,6 +348,47 @@ impl FnLower<'_, '_> {
         self.switch_to(end);
     }
 
+    /// `convert`, a conversion to `ty` that is made only for what it refuses, and its value dropped. The memo
+    /// forgets what it built: another part of the value may hold the same object, and finds none of them.
+    pub(super) fn converted_and_dropped(
+        &mut self,
+        ty: TyId,
+        convert: impl FnOnce(&mut Self) -> Operand,
+    ) {
+        let memo = self.any_memo.filter(|_| self.builds_objects(ty));
+        let memo = memo.map(|m| self.as_usize(Operand::Copy(Place::local(m))));
+        let built = memo.clone().map(|m| {
+            hooks::any_memo_built(self, Construct::Dynamic, ty::USize::arg(m))
+                .emit(self)
+                .op()
+        });
+        let v = convert(self);
+        if self.dead() {
+            return;
+        }
+        if !self.cx.is_unit(ty) {
+            let vt = self.cx.ty(ty);
+            let v = Place::local(self.copy_to_temp(v, vt));
+            self.drop_glue(v, ty);
+        }
+        if let (Some(m), Some(built)) = (memo, built) {
+            let (m, built) = (ty::USize::arg(m), ty::USize::arg(built));
+            hooks::any_memo_forget(self, Construct::Dynamic, m, built).emit(self);
+        }
+    }
+
+    /// May a conversion to `ty` build an object: is it no type of plain values?
+    fn builds_objects(&mut self, ty: TyId) -> bool {
+        let mut core = ty;
+        while let TyKind::Option(inner, _) = self.cx.kind(core) {
+            core = inner;
+        }
+        !matches!(
+            self.cx.kind(core),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Literal(_)
+        )
+    }
+
     /// Stop the program where the conversion to `ty` nears the end of the stack. A conversion
     /// that builds an object from another's members converts each member the same way, a call
     /// per level, so a value nested deep enough (a list of a million objects held as `any`)

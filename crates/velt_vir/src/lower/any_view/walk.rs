@@ -462,16 +462,11 @@ impl FnLower<'_, '_> {
             self.switch_to(look);
         }
         self.unless_viewed(&tmp, fty, next);
-        let v = match self.keeps_members {
-            true => self.any_unbox_view_kept(&tmp, fty),
-            false => self.any_unbox_view(&tmp, any, fty),
-        };
+        self.converted_and_dropped(fty, |lw| match lw.keeps_members {
+            true => lw.any_unbox_view_kept(&tmp, fty),
+            false => lw.any_unbox_view(&tmp, any, fty),
+        });
         if !self.dead() {
-            if !self.cx.is_unit(fty) {
-                let vt = self.cx.ty(fty);
-                let v = Place::local(self.copy_to_temp(v, vt));
-                self.drop_glue(v, fty);
-            }
             self.goto(next);
         }
         self.switch_to(next);
