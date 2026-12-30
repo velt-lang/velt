@@ -275,3 +275,110 @@ main();"#
         assert_eq!(velt("build", dir.path()), check, "{put}");
     }
 }
+
+/// The function is sent by itself. The property it came from can be a
+/// getter or a trap, or have been set by a constructor or by a generic call.
+#[test]
+fn sent_function_values_are_checked_at_the_send() {
+    fn check(defs: &str, body: &str, ty: &str, sent: &str, name: &str) {
+        let dir = test_dir::TestDir::new();
+        let program = format!(
+            r#"import {{ channel }} from "velt/sync";
+type Job = () => void;
+{defs}
+function main() {{
+  let n = 0;
+  {body}
+  const c = channel<{ty}>(1);
+  c.trySend({sent});
+  console.log(n);
+}}
+main();
+"#
+        );
+        std::fs::write(dir.path().join("main.velt"), &program).unwrap();
+        let checked = velt("check", dir.path());
+        let built = velt("build", dir.path());
+        assert_eq!(checked, built, "{program}");
+        let (ok, said) = checked;
+        assert!(
+            !ok && said.contains(name) && said.contains("sent on a channel here"),
+            "{program}\n{said}"
+        );
+    }
+
+    // A store in a different field gives the graph a function node.
+    // It still has none for the value `box` puts in `v`.
+    check(
+        "function box<T>(x: T): { v: T } { return { v: x }; }",
+        "const k = { h: (): void => {} }; k.h(); const o = box<Job>(() => { n++; });",
+        "Job",
+        "o.v",
+        "`n`",
+    );
+    let keep = "function keep<T>(o: { v: T | null }, v: T): void { o.v = v; }";
+    let store = "const o: { v: Job | null } = { v: null }; keep<Job>(o, () => { n++; });";
+    check(keep, store, "{ v: Job | null }", "o", "`n`");
+    check(keep, store, "Job", "o.v!", "`n`");
+    check(
+        "",
+        "const o = { get f() { return () => { n++; }; } };",
+        "Job",
+        "o.f",
+        "`n`",
+    );
+    check(
+        "",
+        "const o = { get f(): Job { return () => { n++; }; } }; const g = o.f;",
+        "Job",
+        "g",
+        "`n`",
+    );
+    check(
+        "class Box { hits = 0; f: Job; constructor() { this.f = () => { this.hits++; }; } }",
+        "const o = new Box();",
+        "Job",
+        "o.f",
+        "`this`",
+    );
+    let same = "function same<T>(x: T): T { return x; }";
+    check(
+        same,
+        "console.log(same(\"a\"));",
+        "Job",
+        "same(() => { n++; })",
+        "`n`",
+    );
+
+    check(
+        "",
+        "const hit = (): void => { n++; }; const o = new Proxy({ f: (): void => {} }, { get() { return hit; } });",
+        "Job",
+        "o.f",
+        "`n`",
+    );
+    for handler in [
+        "get() { return () => { n++; }; }",
+        "get: () => () => { n++; }",
+        "get(): Job { return () => { n++; }; }",
+        "get(_a, _b) { return () => { n++; }; }",
+        "get: (_a, _b): Job => () => { n++; }",
+    ] {
+        let body = format!("const o = new Proxy({{ f: (): void => {{}} }}, {{ {handler} }});");
+        check("", &body, "Job", "o.f", "`n`");
+    }
+    check(
+        "",
+        "const o: any = new Proxy({ f: (): void => {} }, { get() { return () => { n++; }; } });",
+        "any",
+        "o.f",
+        "`n`",
+    );
+    check(
+        "",
+        "const o: any = new Proxy({}, { get: () => () => { n++; } });",
+        "Job",
+        "o.f",
+        "`n`",
+    );
+}
