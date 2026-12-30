@@ -307,6 +307,15 @@ main();
         );
     }
 
+    // A store in a different field gives the graph a function node.
+    // It still has none for the value `box` puts in `v`.
+    check(
+        "function box<T>(x: T): { v: T } { return { v: x }; }",
+        "const k = { h: (): void => {} }; k.h(); const o = box<Job>(() => { n++; });",
+        "Job",
+        "o.v",
+        "`n`",
+    );
     let keep = "function keep<T>(o: { v: T | null }, v: T): void { o.v = v; }";
     let store = "const o: { v: Job | null } = { v: null }; keep<Job>(o, () => { n++; });";
     check(keep, store, "{ v: Job | null }", "o", "`n`");

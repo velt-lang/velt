@@ -45,6 +45,9 @@ pub(in crate::ownership::local_async) struct FnFields {
     /// Literal stores with a generic field type. These have no function node
     /// in the body that makes the object, even for a function at the call.
     generic_literals: FxHashSet<FieldKey>,
+    /// The caller-side nodes made by `field_argument`. A generic literal
+    /// that supplies one of these fields may be visited after its caller.
+    arguments: Vec<usize>,
     /// The program stores functions where the graph can't tell the field (`o[k] = f` in a generic
     /// function): every field is open.
     all_open: bool,
@@ -325,6 +328,7 @@ impl Walk<'_, '_> {
             return to;
         }
         let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), e.ty);
+        self.g.fn_fields.arguments.push(n);
         self.connect(n, to);
         super::To::Node(n, None)
     }
@@ -481,6 +485,18 @@ fn open_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
         }
         for n in f.nodes_of(k) {
             next[n].extend(&into);
+        }
+    }
+    // A direct field argument used to go by type at the std parameter.
+    // Keep that answer if a store in a generic literal has no field node.
+    if !f.generic_literals.is_empty() {
+        for &n in &f.arguments {
+            if f.read_into(n)
+                .iter()
+                .any(|k| f.generic_literals.contains(k))
+            {
+                work.push(n);
+            }
         }
     }
     for (i, node) in g.nodes.iter().enumerate() {
