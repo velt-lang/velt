@@ -18,6 +18,8 @@ pub(crate) struct DynFnState {
     pub widened: std::rc::Rc<crate::fn_hiding::Widened>,
     /// The last closure made has one.
     pub entered: bool,
+    /// The next `forwarding` passes its first argument as `this` (`dynamic_fn_views/method.rs`).
+    pub method: bool,
 }
 
 impl FnCx<'_, '_> {
