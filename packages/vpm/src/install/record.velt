@@ -136,6 +136,7 @@ export function writeRecord(
       jsonField("localFound", `${installed.localFound}`),
       jsonField("localFiles", jsonArray((installed.local?.files ?? []).map(jsonString), 1)),
       jsonField("localLine", nullable(installed.localLine)),
+      jsonField("localShort", nullable(installed.localShort)),
       jsonField("localManifest", nullable(installed.local?.manifest ?? null)),
       jsonField("warnings", jsonArray(installed.warnings.map(jsonString), 1)),
       jsonField("packages", jsonArray(installed.packages.map(packageJson), 1)),

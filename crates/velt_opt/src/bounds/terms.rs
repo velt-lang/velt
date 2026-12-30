@@ -2,7 +2,7 @@
 //! function reads, and the locals a header read through a pointer may be in.
 
 use velt_vir::vir::{
-    AggId, AggLayout, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, AggLayout, Function, Operand, Place, Proj, ProjPath, Rvalue, Stmt, Terminator, Ty,
 };
 
 use super::domain::unsigned;
@@ -22,8 +22,8 @@ pub(super) fn pointer_reads(
     func: &Function,
     array: Option<AggId>,
     elem: &[bool],
-    frozen: &[(u32, Vec<Proj>)],
-) -> Vec<(u32, Vec<Proj>)> {
+    frozen: &[(u32, ProjPath)],
+) -> Vec<(u32, ProjPath)> {
     let Some(array) = array else {
         return vec![];
     };
@@ -65,7 +65,7 @@ pub(super) fn pointer_reads(
         }
         crate::visit::term_operands(&b.term, &mut header_read);
     }
-    let mut out: Vec<(u32, Vec<Proj>)> = vec![];
+    let mut out: Vec<(u32, ProjPath)> = vec![];
     for pl in reads {
         let l = pl.local.0 as usize;
         if let [Proj::Field(f)] = pl.proj.as_slice() {
@@ -141,8 +141,8 @@ fn field_ty(aggs: &[AggLayout], proj: &[Proj]) -> Option<Ty> {
 
 /// The frozen params' scalar unsigned fields that `func` reads, for [`super::Cx`]. A param the
 /// function assigns or takes the address of is left out.
-pub(super) fn frozen_fields(aggs: &[AggLayout], func: &Function) -> Vec<(u32, Vec<Proj>)> {
-    let mut out: Vec<(u32, Vec<Proj>)> = vec![];
+pub(super) fn frozen_fields(aggs: &[AggLayout], func: &Function) -> Vec<(u32, ProjPath)> {
+    let mut out: Vec<(u32, ProjPath)> = vec![];
     let frozen: Vec<bool> = (0..func.params.len())
         .map(|i| func.params[i] == Ty::Ptr && func.param_attr(i).frozen)
         .collect();
