@@ -48,7 +48,8 @@ fn tables(old: &hir::Program, new: &hir::Program) -> bool {
         symbol_members module_state impls;
         // Compared per definition.
         types defs fn_shapes arrow_defaults
-        // Left out of the summary (`tables.rs`).
+        // Left out of the summary (`tables.rs`). `literal_orders` is a function's own affair: the key orders, which
+        // are in it, are made of `key_orders`, the types and the definitions (`key_order::of_program`).
         weak_crossed glue_bodies throwing_ops tested_reads super_calls std_noted type_names gpu_code
         named_errors entries entry_facts live literal_orders any_held
         // Below.
