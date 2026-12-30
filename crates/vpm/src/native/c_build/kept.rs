@@ -36,6 +36,11 @@ pub(super) fn take(req: &CBuildRequest, key: &str, tmp: &Path) -> bool {
     is_whole
 }
 
+/// What the key file beside a bundle that was taken has.
+pub(super) fn taken(key: &str) -> String {
+    format!("{key} taken")
+}
+
 /// Keeps the bundle in `dir`, built just now, under `key`: where no source changed since the key was made. The
 /// library may be of the new text then, which this checkout's next build finds out by its new key; another
 /// checkout, whose sources have the old one, never would.

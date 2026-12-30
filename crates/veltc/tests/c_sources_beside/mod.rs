@@ -178,6 +178,19 @@ fn another_checkout_builds_no_library_again() {
     let (first, second) = (checkout("first"), checkout("second"));
     let says = "7042\n4\n9\n";
     assert_eq!(run_host(&first.join("app"), &home, &steered, false), says);
+    for _ in 0..2 {
+        assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
+    }
+    // What its author publishes is built, not taken; and what was built is there for a program too.
+    let build = |env| velt(&second.join("tiny"), &home, env, &["native", "build"]);
+    let o = build(&no_zig[..]);
+    assert!(
+        !o.status.success() && text(&o).contains("no-such-zig"),
+        "{}",
+        text(&o)
+    );
+    ok(build(&own[..]));
+    ok(build(&no_zig[..]));
     assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
     std::fs::write(second.join("tiny/native/tiny.c"), source(8000)).unwrap();
     let app = second.join("app");

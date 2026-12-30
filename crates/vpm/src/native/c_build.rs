@@ -79,7 +79,7 @@ pub struct CBuildRequest<'a> {
     /// Ends the build where somebody else may: it fails then.
     pub stop: &'a Stop,
     /// The bundles built in other directories, to take this one from ([`kept`]); `None` for one that is to
-    /// be built, to publish it say.
+    /// be built here, to publish it say, also where one that was taken lies already.
     pub kept: Option<&'a dyn Kept>,
 }
 
@@ -90,8 +90,9 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
     let key = current_key(&req, &|path| std::fs::read(path))?;
-    let recorded = std::fs::read_to_string(&key_file).ok();
-    if recorded.as_deref() == Some(key.as_str()) {
+    let recorded = std::fs::read_to_string(&key_file).unwrap_or_default();
+    // One taken from the cache is none that this request built here from these sources, where it is to be.
+    if recorded == key || req.kept.is_some() && recorded == kept::taken(&key) {
         if let Ok(lib) = NativeLib::open(req.out, req.origin.clone()) {
             return Ok(lib);
         }
@@ -99,16 +100,16 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     // Its own name: a compiler of a process that was ended may still write to that one's.
     let tmp = (req.out).with_extension(format!("tmp-{}", std::process::id()));
     clean_left(req.out)?;
-    let place = |req: CBuildRequest| {
+    let place = |req: CBuildRequest, key: &str| {
         clean(req.out)?;
         std::fs::rename(&tmp, req.out)
             .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
         // Best effort: without it the next build runs zig again.
-        let _ = std::fs::write(&key_file, &key);
+        let _ = std::fs::write(&key_file, key);
         NativeLib::open(req.out, req.origin)
     };
     if kept::take(&req, &key, &tmp) {
-        return place(req);
+        return place(req, &kept::taken(&key));
     }
     (req.compiling)();
     let home = crate::locations::velt_home()?;
@@ -155,7 +156,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
         let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
     }
     kept::keep(&req, &key, &tmp);
-    place(req)
+    place(req, &key)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
