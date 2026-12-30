@@ -179,11 +179,13 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         let names = h.names_in(&[*a]);
         tables.add(&names, (h.ty(*a), h.ty(*b)));
     }
-    // The orders the literals write keys in, by type name: how lowering lists the keys.
+    // The orders keys are listed in, by type name: those the literals write them in say no more.
+    let agreed = crate::key_order::of_program(h.p, key_orders);
     let mut orders = Parts::new(super::KEY_ORDERS);
-    for (d, order) in key_orders {
-        orders.add(&[h.name(*d)], order);
+    for (d, order) in agreed.orders() {
+        orders.add(&[h.name(d)], order);
     }
+    orders.all("each its own", h.names(agreed.each_its_own()));
     // The object types whose objects keep the keys their type lacks: one more field each.
     tables.all("extra", h.names(extra_keys.iter().copied()));
     tables.all("whole", h.names(whole_copies.keys().copied()));

@@ -648,14 +648,14 @@ impl KeptCheck {
                 } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
-                        Versions::edit(kept, &cx, &last.bodies, next, gpu)
+                        Versions::edit(kept, &cx, last, next, gpu)
                     });
                     match edit {
                         Ok(edit) => {
                             crate::timings::finish();
+                            let next = Version::of(&cx, next.clone(), loads, said);
                             cx.loads = None;
                             copies.drop_later(cx);
-                            let next = Version::of(next.clone(), loads, said);
                             return Ok((
                                 Reloaded::Literals(edit, said.clone()),
                                 Some(next),
@@ -670,8 +670,9 @@ impl KeptCheck {
             if let Some(rules) = copies.rules() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
+            let next = next.map(|bodies| Version::of(&cx, bodies, loads, &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
-            let next = next.map(|bodies| Version::of(bodies, loads, &diags));
+            let next = next.map(|v| v.with_said(&diags));
             Ok((
                 Reloaded::Program(program, diags),
                 next,

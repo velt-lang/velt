@@ -257,6 +257,7 @@ impl<'p> Hashing<'p> {
             hir::FnWrapped::Local(l) => (0u8, l.0 as u64, None, vec![]),
             hir::FnWrapped::Fn(f, args) => (1, 0, Some(self.name(*f)), self.tys(args)),
             hir::FnWrapped::Rest(l) => (2, l.0 as u64, None, vec![]),
+            hir::FnWrapped::Method(l) => (7, l.0 as u64, None, vec![]),
             hir::FnWrapped::Hidden(e) => (3, 0, Some(self.name(*e)), vec![]),
             hir::FnWrapped::Entry(h) => (4, 0, Some(self.name(*h)), vec![]),
             hir::FnWrapped::HiddenLocal(l, e) => (5, l.0 as u64, Some(self.name(*e)), vec![]),

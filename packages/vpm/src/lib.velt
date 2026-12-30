@@ -146,6 +146,7 @@ export {
 } from "./registry/published_manifest";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles, unpublishedLicenses } from "./cache/contents";
+export { licensesFor } from "./registry/licenses";
 export { placeFiles } from "./files/place";
 export { metaOf, openBundleArchive, packBundle, readBundle } from "./native/bundle";
 export { searchEntries } from "./registry/client";

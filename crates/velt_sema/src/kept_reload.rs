@@ -94,6 +94,9 @@ pub(crate) struct ForReload {
     /// another way than their type.
     pub any_called_methods: Vec<(DefId, DefId)>,
     pub dynamic_orders: Vec<DefId>,
+    /// The key orders the generators were told of the types they were asked about: the field indices, or that each
+    /// object has its own (`crate::generated`).
+    pub model_orders: std::cell::RefCell<rustc_hash::FxHashMap<DefId, (Vec<u32>, bool)>>,
     /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
     /// misses errors), which no single round gives.
     pub rounds_warned: bool,

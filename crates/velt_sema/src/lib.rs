@@ -173,6 +173,7 @@ mod kept_facts;
 mod kept_imports;
 mod kept_literals;
 mod kept_numbers;
+mod kept_orders;
 mod kept_owned;
 mod kept_probe;
 mod kept_reload;

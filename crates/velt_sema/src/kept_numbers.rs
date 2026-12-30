@@ -207,13 +207,18 @@ fn compare(
     first: usize,
     files: &[velt_common::FileId],
 ) -> Option<String> {
+    // What is left of a closure nothing refers to; its name has its number in the check.
+    let is_left = |name: &str| crate::interface::unnumbered(name).len() < name.len();
     let fields = |a: &crate::hir::AdtDef| -> Vec<(String, TyId)> {
         a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect()
     };
     let same = |i: usize, was: &Def, now: &Def| match (was, now) {
         (Def::Absent, _) | (_, Def::Absent) => true,
-        (Def::Fn(_), Def::Fn(f)) => {
-            i < first || files.contains(&f.span.file) || content_of(was) == content_of(now)
+        (Def::Fn(gone), Def::Fn(f)) => {
+            i < first
+                || files.contains(&f.span.file)
+                || (is_left(&gone.name) && is_left(&f.name))
+                || content_of(was) == content_of(now)
         }
         (Def::Adt(was), Def::Adt(now)) => was.base == now.base && fields(was) == fields(now),
         (Def::Enum(was), Def::Enum(now)) => {
@@ -237,8 +242,14 @@ fn compare(
         old.unchecked.contains(&d) || new.unchecked.contains(&d)
     };
     let mut both = old.defs.iter().zip(&new.defs).enumerate();
-    if let Some((_, (_, now))) = both.find(|(i, (was, now))| !same(*i, was, now) && !left_out(*i)) {
-        return Some(format!("`{}` is made of other parts", name(now)));
+    if let Some((_, (was, now))) = both.find(|(i, (was, now))| !same(*i, was, now) && !left_out(*i))
+    {
+        let (was, is) = (format!("{was:?}"), format!("{now:?}"));
+        let (was, is) = crate::program::around_difference(&was, &is);
+        return Some(format!(
+            "`{}` is made of other parts: …{is}…, not …{was}…",
+            name(now)
+        ));
     }
     let as_before = new.impls.len() == old.impls.len()
         && (new.impls.iter().zip(&old.impls)).all(|(a, b)| content_of(a) == content_of(b));
