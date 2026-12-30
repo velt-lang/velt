@@ -178,7 +178,7 @@ impl Solver<'_, '_> {
     /// read.)
     pub(super) fn array_view_throws(&self, t: TyId) -> bool {
         let runs = ArrayTraps::new(self.traps, self.shapes, self.makes);
-        runs.of(self.types, t)
+        self.trial() || runs.of(self.types, t)
     }
 
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs

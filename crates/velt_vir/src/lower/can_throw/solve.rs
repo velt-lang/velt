@@ -193,9 +193,18 @@ impl<'p, 't> Solver<'p, 't> {
         self.read_tables();
     }
 
+    /// Trial for #8084: a read of what may be a view may throw the error of its conversion.
+    pub(super) fn trial(&self) -> bool {
+        let views = !self.p.object_views.pairs.is_empty()
+            || !self.viewed.is_empty()
+            || !self.records.is_empty();
+        views && std::env::var_os("VELT_TRIAL_VIEWS").is_some()
+    }
+
     pub(super) fn trap_flags(&mut self) {
         let p = self.p;
         self.traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        self.traps |= self.trial();
         self.out.runs_traps = self.traps || !self.views.is_empty();
     }
 
@@ -605,6 +614,9 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        if self.trial() {
+            self.yes(Node::Getter);
+        }
         self.run_by_std();
         self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
@@ -732,6 +744,13 @@ impl<'p, 't> Solver<'p, 't> {
         self.finish_traps();
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
+        if self.trial() {
+            self.out.traps = true;
+            self.out.arrays = ArrayTraps {
+                any: true,
+                of_objects: true,
+            };
         }
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
