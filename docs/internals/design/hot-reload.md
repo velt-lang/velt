@@ -133,6 +133,12 @@ A new method, class or function and
 another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
 
+A method has a slot in its class's table only where a loaded class overrides it. Std's classes would so have
+another table with each std module that extends them (`TextEncoder` brings in the views of bytes, which extend
+`ViewBytes`), though the program says nothing of them. Under `velt dev` they have the slots for all of std's
+overrides from the start (velt_sema `collect/std_slots.rs`, a list its test compares with std). A built program
+has the slots it needs alone.
+
 **One table per type.** What an `any` or an interface value holds is told by the address of its
 type's table, and a value one version's code made reaches another's: a request that waited during
 the edit calls new code, and new code's result goes back to it. So a version doesn't define a table
