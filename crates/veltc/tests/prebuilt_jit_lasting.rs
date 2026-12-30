@@ -232,6 +232,41 @@ fn an_edit_of_a_lasting_module_restarts() {
     assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
+/// So does a save that overtakes the build of that edit, though it is checked warm from what the build kept. A
+/// build that failed leaves nothing of the kind.
+#[test]
+fn a_save_that_overtakes_such_an_edit_restarts_for_it() {
+    let place = Place::linked(TASKS);
+    let dev = place.start();
+    let last = ticks(&dev, "TAG1");
+    assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+    let writer = place.std.join("lang/hooks/out_native.velt");
+    let text = std::fs::read_to_string(&writer).unwrap();
+    let mark = dev.mark();
+    std::fs::write(&writer, format!("{text}function (\n")).unwrap();
+    says(&dev, mark, "error: ");
+    std::fs::write(&writer, &text).unwrap();
+    place.save(&TASKS.replace("TAG1", "TAG2"));
+    assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+    assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+    let mark = dev.mark();
+    std::fs::write(&writer, format!("{text}// edited\n")).unwrap();
+    // timing: the second save comes while the first is built, which takes a second.
+    std::thread::sleep(Duration::from_millis(50));
+    place.save(&TASKS.replace("TAG1", "TAG3"));
+    dev.wait_stdout(mark, "TAG3 1 6")
+        .unwrap_or_else(|e| panic!("{e}"));
+    says(&dev, mark, "velt dev: restarted (");
+    let said = dev.stderr_since(mark);
+    let restarts: Vec<_> = said.iter().filter(|l| l.contains("restarted")).collect();
+    let why = "restarted (a file of std's lasting modules changed)";
+    assert!(
+        restarts.len() == 1 && restarts[0].contains(why),
+        "{restarts:?}: {}",
+        dev.transcript()
+    );
+}
+
 /// The writer is in the library: what was printed last is written out, by an `exit` in a task, by a panic (which
 /// says where) and at the end of `main`.
 #[test]

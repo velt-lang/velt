@@ -474,7 +474,12 @@ fn attempt(
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
     // What holds the program's state is in the library this process has, and not in a version that had to compile it in.
-    let refused = || (!warm && driver::lasting::refused()).then(|| LASTING_CHANGED.to_string());
+    // (A warm version goes on from a cold one, which another save may have overtaken.)
+    let refused = match warm {
+        true => carried.refused,
+        false => driver::lasting::refused(),
+    };
+    let refused = || refused.then(|| LASTING_CHANGED.to_string());
     let changed = changed.or_else(refused);
     let mut edited = vec![];
     if program.is_ok() {
