@@ -25,13 +25,14 @@ import { Locations } from "../registry/locations";
 import { publishedRequirements } from "../registry/publish";
 import { Unreachable } from "../registry/unreachable";
 import { VpmError } from "../vpm_error";
+import { LocalOverrides } from "../local/local_overrides";
 import { MemberManifests } from "../workspace/member_manifests";
 import { Checkouts } from "./checkouts";
 import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
 import { StdModules } from "./std_modules";
-import { Asked, GitWant, Named, parseRequirement } from "./want";
+import { Asked, GitWant, Named, parseRequirement, Want, wantOf } from "./want";
 
 /** An index's entry with its version read. */
 type Published = { version: Version; entry: IndexEntry };
@@ -45,6 +46,20 @@ function versionIn(text: string): Version | null {
   }
 }
 
+/** `want` with the requirement `req` where it has none. */
+function withRequirement(want: Want, req: Requirement | null): Want {
+  switch (want.kind) {
+    case "registry":
+      return want;
+    case "path":
+      return { ...want, req: want.req ?? req };
+    case "git":
+      return { ...want, req: want.req ?? req };
+    case "url":
+      return { ...want, req: want.req ?? req };
+  }
+}
+
 /** The versions candidates are made of, for one resolution. */
 export class Provider {
   /** What the user should know about the candidates. */
@@ -53,6 +68,8 @@ export class Provider {
   readonly members: MemberManifests = new MemberManifests();
   /** The git checkouts used. */
   readonly checkouts: Checkouts;
+  /** Where local files take packages from. */
+  readonly local: LocalOverrides;
   /** Whether a locked version was offered from the cache, without asking the registry. */
   usedCache: bool = false;
   #loc: Locations;
@@ -78,7 +95,9 @@ export class Provider {
     manifests: Map<string, Manifest>,
     target: string | null,
     std: StdModules,
+    local: LocalOverrides,
   ) {
+    this.local = local;
     this.std = std;
     this.#loc = loc;
     this.checkouts = new Checkouts(loc);
@@ -91,6 +110,17 @@ export class Provider {
   /** From now on the index is asked for every registry requirement. */
   askRegistry(): void {
     this.#useCache = false;
+  }
+
+  /** `asked`, from where a local file takes the package, if one does. */
+  led(asked: Asked): Asked throws VpmError {
+    const over = this.local.byName.get(asked.name);
+    if (over == null) {
+      return asked;
+    }
+    this.local.used.add(asked.name);
+    const want = wantOf(over.file, asked.name, over.dep, this.#rootDir, true);
+    return { ...asked, want: withRequirement(want, asked.want.req), root: true };
   }
 
   /** The candidates for `asked`, the preferred one first. */
@@ -131,6 +161,13 @@ export class Provider {
 
   /** The error for `asked`, which has no candidates. */
   async noMatch(asked: Asked): Promise<VpmError> throws VpmError {
+    const over = this.local.byName.get(asked.name);
+    if (over != null && asked.want.kind == "path") {
+      const { version } = manifestAt(asked.want.dir);
+      return new VpmError(
+        `\`${asked.name}\` in \`${asked.want.dir}\`, where ${over.file} takes it from, is ${version}, and ${asked.by} asks for ${asked.want.req?.toString() ?? ""}`,
+      );
+    }
     let available: string | null = null;
     const index = asked.want.kind == "registry" ? await this.#index(asked.name) : null;
     if (index != null) {

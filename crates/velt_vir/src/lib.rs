@@ -255,6 +255,7 @@ pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
+pub mod scc;
 pub mod simd;
 pub mod slots;
 pub mod start_up;
@@ -436,8 +437,8 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, packages_of, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
-    RECORDS_ASKED, REFRESH, SLOT_INIT,
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

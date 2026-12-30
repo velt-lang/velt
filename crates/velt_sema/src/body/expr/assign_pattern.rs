@@ -378,7 +378,7 @@ fn assign_stmt(place: &ast::Expr, value: ast::Expr) -> ast::Stmt {
 /// `const pattern = value`.
 fn const_decl(pattern: ast::Pattern, value: ast::Expr, span: Span) -> ast::Stmt {
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern,
             ty: None,
@@ -386,7 +386,7 @@ fn const_decl(pattern: ast::Pattern, value: ast::Expr, span: Span) -> ast::Stmt 
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }
@@ -440,7 +440,7 @@ fn in_turn(pattern: ast::Pattern, indexed: bool) -> Vec<(ast::Pattern, Option<us
 fn element_of(source: ast::Expr, i: usize) -> ast::Expr {
     let span = source.span;
     let index = ast::Lit::Int {
-        value: i as _,
+        value: velt_common::U128::new(i as u128),
         suffix: None,
     };
     let kind = ast::ExprKind::Index {

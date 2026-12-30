@@ -288,7 +288,7 @@ fn stmt_ends(s: &ast::Stmt) -> bool {
             catch,
             finally,
         } => {
-            finally.as_ref().is_some_and(ends)
+            finally.as_deref().is_some_and(ends)
                 || (ends(body) && catch.as_ref().is_none_or(|(_, b)| ends(b)))
         }
         _ => false,
@@ -311,7 +311,7 @@ fn only_true(s: &ast::Stmt) -> bool {
             finally,
         } => {
             let catch = catch.as_ref().is_none_or(|(_, b)| all_true(b));
-            all_true(body) && catch && finally.as_ref().is_none_or(all_true)
+            all_true(body) && catch && finally.as_deref().is_none_or(all_true)
         }
         S::Var(_) | S::Expr(_) | S::Throw(_) => true,
         S::Break(_) | S::Continue(_) | S::Item(_) | S::Empty => true,

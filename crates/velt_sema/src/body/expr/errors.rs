@@ -58,7 +58,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn try_stmt(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
     fn try_parts(
         &mut self,
         body: &ast::Block,
-        catch: Option<&(Option<ast::Pattern>, ast::Block)>,
+        catch: Option<&(Option<Box<ast::Pattern>>, ast::Block)>,
         finally: Option<&ast::Block>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
@@ -160,7 +160,7 @@ impl FnCx<'_, '_> {
                     typed,
                     ranged,
                 };
-                Some(self.catch_clause(srcs, pat.as_ref(), blk, calls, span))
+                Some(self.catch_clause(srcs, pat.as_deref(), blk, calls, span))
             }
             None => {
                 self.pass_on(srcs);
@@ -399,11 +399,11 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     let wrapped = ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(blk.clone()),
+            body: ast::ArrowBody::Block(Box::new(blk.clone())),
             is_async: false,
         },
         span: blk.span,
@@ -473,7 +473,7 @@ fn value_bound(
     };
     let mut bound = destructured(p, name.clone());
     if let ast::StmtKind::Var(v) = &mut bound.kind {
-        v.ty = Some(ty);
+        v.ty = Some(Box::new(ty));
         v.kind = ast::VarKind::Let;
     }
     let mut stmts = vec![bound];
@@ -490,7 +490,7 @@ fn value_bound(
 fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
     let span = pattern.span;
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Const,
             pattern: pattern.clone(),
             ty: None,
@@ -498,7 +498,7 @@ fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
             span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span,
     }
 }

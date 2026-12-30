@@ -149,6 +149,22 @@ const QUESTIONS: Question[] = [
     at: null,
   },
   {
+    what: "a member whose version is its workspace's",
+    answer: "ui on low",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui", "low"], version: "0.7.0"`);
+      s.edit("lib/low/package.velt", "0.1.0", "workspace");
+      app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../lib/low" }`);
+    },
+    at: null,
+  },
+  {
+    what: "a member whose workspace has no version for it",
+    answer: REFUSED,
+    change: (s) => s.edit("lib/low/package.velt", "0.1.0", "workspace"),
+    at: null,
+  },
+  {
     what: "a dependency with dev dependencies that aren't there",
     answer: "ui on low",
     change: (s) => library(
@@ -231,5 +247,13 @@ describe("a build that was up to date", () => {
     workspace(s, "lib", `members: ["ui"], dependencies: { low: { path: "../far/low" } }`);
     expect(await s.fails("app", ["build", "--locked"])).toContain("velt.lock.json");
     expect(await withVelt(s, "app")).toBe("ui on far");
+  });
+
+  it("sees a workspace's file that appears nearer to the package", async () => {
+    const s = await world();
+    expect(await withVelt(s, "app")).toBe("ui on low");
+    library(s, "lib/ui/low", "low", "", `"near"`);
+    workspace(s, "lib/ui", `members: [".", "low"]`);
+    expect(await withVelt(s, "app")).toBe("ui on near");
   });
 });

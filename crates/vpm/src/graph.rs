@@ -94,6 +94,8 @@ pub struct PackageGraph {
     allow_native: Option<(PathBuf, Vec<String>)>,
     /// The fetched trees (git, url) of the graph's packages, for [`PackageGraph::verify_fetched`].
     fetched: Vec<crate::tree_stamp::Fetched>,
+    /// Which `package.local.velt` files were asked for, where there are any ("" else).
+    local_choice: String,
 }
 
 /// Canonical form of `p`; for a path that does not exist (yet), its deepest existing ancestor is
@@ -140,6 +142,16 @@ impl PackageGraph {
     /// Record the graph's fetched trees (`crate::record`).
     pub(crate) fn set_fetched(&mut self, fetched: Vec<crate::tree_stamp::Fetched>) {
         self.fetched = fetched;
+    }
+
+    pub(crate) fn set_local_choice(&mut self, choice: &str) {
+        self.local_choice = choice.to_string();
+    }
+
+    /// Which `package.local.velt` files the graph was made with, where there are any: the same files on
+    /// disk make another graph with another choice.
+    pub fn local_choice(&self) -> &str {
+        &self.local_choice
     }
 
     /// `Err` unless every fetched tree of the graph still has its locked checksum, each file's

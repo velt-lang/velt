@@ -35,6 +35,7 @@
 
 mod arrays;
 mod counter;
+pub(crate) mod dev;
 mod fact;
 mod flow;
 mod int32;

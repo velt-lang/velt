@@ -9,8 +9,8 @@
 //! load i8, ((__stack_pointer - velt_stack_low) & 0x8000_0000)
 //! ```
 //!
-//! `velt_stack_low` is a WebAssembly global of the thread's instance that the glue sets (0 for the
-//! first thread). While the pointer is above it this reads address 0; below it the address is
+//! `velt_stack_low` is a WebAssembly global of the thread's instance that the glue sets above the
+//! bottom of each stack. While the pointer is above it this reads address 0; below it the address is
 //! 2 GiB, which no such memory reaches (velt_link `wasm.rs`, `--max-memory`), and the thread traps
 //! before the function wrote anything. It has no branch and no size below which a frame goes
 //! unchecked: engines stop a recursion of small frames only after many times the stack's size.

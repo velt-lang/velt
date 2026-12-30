@@ -452,7 +452,7 @@ pub(crate) fn signature_fn(
                 rhs: Box::new(expr(ast::ExprKind::Lit(ast::Lit::Null))),
             });
             stmts.push(stmt(ast::StmtKind::If {
-                cond: is_null,
+                cond: Box::new(is_null),
                 then: ast::Block {
                     stmts: finish(i),
                     span,

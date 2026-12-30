@@ -69,15 +69,15 @@ impl FnCx<'_, '_> {
         let mut stmts = vec![];
         let keys_name = format!("<forink#{n}>");
         let decl = |name: &str, ty: Option<ast::TypeExpr>, init: ast::Expr| {
-            syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+            syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind: ast::VarKind::Const,
                 pattern: syn.ident_pat(name),
-                ty,
+                ty: ty.map(Box::new),
                 init: Some(init),
                 span: syn.at,
                 c_const: false,
                 c_global: None,
-            }))
+            })))
         };
         let operand = if any {
             // The `any` itself, held for the loop.
@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
             self.hidden_local(syn.ident(&object), init, false, &mut stmts);
             let e = syn.expr(E::InstanceOf {
                 expr: Box::new(syn.name(&object)),
-                ty: syn.named_type("Proxy"),
+                ty: Box::new(syn.named_type("Proxy")),
             });
             let test = self.expr(&e, None, Want::Move);
             self.hidden_local(syn.ident(&is_proxy), test, false, &mut stmts);
@@ -159,7 +159,7 @@ impl FnCx<'_, '_> {
             }),
         );
         let test = syn.stmt(ast::StmtKind::If {
-            cond: skip,
+            cond: Box::new(skip),
             then: syn.block(vec![syn.stmt(ast::StmtKind::Continue(None))]),
             els: None,
         });
@@ -169,8 +169,8 @@ impl FnCx<'_, '_> {
         let lp = ast::Stmt {
             kind: ast::StmtKind::ForOf {
                 kind,
-                pattern: pattern.clone(),
-                iter: keys,
+                pattern: Box::new(pattern.clone()),
+                iter: Box::new(keys),
                 body: ast::Block {
                     stmts: inner,
                     span: body.span,

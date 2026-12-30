@@ -236,6 +236,32 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
     }
 }
 
+/// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by
+/// them.
+fn align_numbers(
+    sess: &mut Session,
+    kept: &velt_sema::KeptCheck,
+    checked: &mut hir::Program,
+    files: &[velt_common::FileId],
+) {
+    let Some(before) = &sess.kept_lowering else {
+        return;
+    };
+    let t = Instant::now();
+    let done = kept.align(before.hir(), checked, files);
+    // Without them its numbers say nothing of the version before.
+    if let Ok(velt_sema::Aligned {
+        apart: Some(why), ..
+    })
+    | Err(why) = &done
+    {
+        sess.splice_refused = Some(why.clone());
+        sess.kept_lowering = None;
+    }
+    sess.aligned = Some(done);
+    sess.record("numbers", t);
+}
+
 /// The interface summary of `checked`, where the session asks for one and has none yet.
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
@@ -289,7 +315,12 @@ fn lower_warm(
             };
             sess.closures = Some(names.into());
         }
-        _ => number_closures(sess, &mut checked),
+        _ => {
+            number_closures(sess, &mut checked);
+            if edited.is_some() {
+                align_numbers(sess, kept, &mut checked, &files);
+            }
+        }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
@@ -346,6 +377,19 @@ pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
         copy.add_file(f);
     }
     copy
+}
+
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
 }
 
 /// What a lowering for `velt dev` ([`lower_kept`]) leaves to the optimizer.
@@ -446,7 +490,13 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
     let changed = delta.apply(&mut program);
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_debug_delta(&mut program, &mut kept, &changed, &mut passes)?;
+    velt_opt::optimize_debug_delta(
+        &mut program,
+        &mut kept,
+        &changed,
+        &mut passes,
+        &mut sess.dev_params,
+    )?;
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
     sess.debug_kept = Some(kept);
@@ -461,7 +511,11 @@ pub(super) fn optimize_kept(
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    sess.debug_kept = Some(velt_opt::optimize_debug_kept(program, &mut passes));
+    sess.debug_kept = Some(velt_opt::optimize_debug_kept(
+        program,
+        &mut passes,
+        &mut sess.dev_params,
+    ));
     let verify_start = Instant::now();
     let verified = velt_vir::verify(program);
     let mut steps = passes.entries().to_vec();
