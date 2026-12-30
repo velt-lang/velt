@@ -762,14 +762,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let view = self.cx.view(r, 0);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)],
+                    proj: [Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)].into(),
                 }
             }
             None => {
                 let rv = self.cx.ty(ret);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv)],
+                    proj: [Proj::Deref(rv)].into(),
                 }
             }
         }

@@ -133,7 +133,7 @@ impl FnLower<'_, '_> {
                         cparams.push(CParam::Value);
                         vargs.push(Operand::Copy(Place {
                             local: slot,
-                            proj: vec![Proj::Field(i as u32)],
+                            proj: [Proj::Field(i as u32)].into(),
                         }));
                     }
                 }
@@ -230,7 +230,7 @@ impl FnLower<'_, '_> {
             (Ret::Sret { .. }, Some(slot), _) => Place::local(slot),
             (Ret::Words(_), _, Some(d)) => Place {
                 local: d,
-                proj: vec![Proj::Cast(sagg)],
+                proj: [Proj::Cast(sagg)].into(),
             },
             _ => ice("a C struct result without a place"),
         };
@@ -337,7 +337,7 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(slot), Rvalue::Aggregate(wagg, zeros));
         let view = Place {
             local: slot,
-            proj: vec![Proj::Cast(sagg)],
+            proj: [Proj::Cast(sagg)].into(),
         };
         self.assign(view, Rvalue::Use(arg));
         slot

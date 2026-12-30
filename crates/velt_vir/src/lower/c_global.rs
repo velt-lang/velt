@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
         if pointer {
             let imp = Place {
                 local: p,
-                proj: vec![Proj::Deref(Ty::Ptr)],
+                proj: [Proj::Deref(Ty::Ptr)].into(),
             };
             let q = self.temp(Ty::Ptr);
             self.assign(Place::local(q), Rvalue::Use(Operand::Copy(imp)));
@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
         }
         Some(Place {
             local: p,
-            proj: vec![Proj::Deref(ct)],
+            proj: [Proj::Deref(ct)].into(),
         })
     }
 }

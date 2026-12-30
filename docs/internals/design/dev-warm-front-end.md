@@ -162,6 +162,12 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
   counted than the last build from nothing counted. That second rule only stops growth: what the
   last build from nothing counted itself stays until the 50th.
 
+The first build of a program in another place, a second checkout of its repository say, starts from what its
+last build anywhere counted: the package's name and the file in it say which program it is
+(`last_counted.rs` `Named`). That may be another version, or another program with the same name, so it
+counts as a build from nothing: only what the program itself asks for is left for the next one, and a start
+that names a part of std the program doesn't use is none.
+
 A start numbers definitions that share a name, such as the object literals of one interface
 (`Ctx literal#0`) and the interfaces made for literals of one shape (`boxing/seed/names.rs`), and lists the
 types lowering made in the order it made them. So a debug build that follows a first build of the same
@@ -470,6 +476,15 @@ the moment the original and the clone are both alive during the finishing steps;
 original and making the finishing steps leave it intact would save both. A clone of that context
 takes 11–15 ms in a debug compiler. `velt dev -v` reports the kept check's size and the process's
 memory.
+
+A program's lowered functions are held as written bytes, not as lists: in a program of more than
+256 functions each body is encoded in one block as soon as it is lowered (`LowerOptions::packs_after`,
+`vir::Packed`), which takes far less room. What reads a body takes it out for that moment: `Function::whole`
+for a look at one, `Program::whole` for a program that is compared or printed, `with_body` for a
+pass that changes it. The parameters' locals stay beside the block, since a caller's code is made
+from them. A pass that walks `Function::blocks` of a function that `is_packed` sees none, so a new
+pass over a kept program asks for the whole one. The names of the program's types and functions,
+which are only compared between two versions, are kept as hashes (`lower/boxing/seed/known.rs`).
 
 ## Limitations
 

@@ -260,3 +260,57 @@ fn the_new_descriptors_functions_are_switched_before_the_code_reaching_the_block
     );
     assert_eq!(crate::dev::store_order(&trampolines, &[]), [1, 4, 0, 2, 3]);
 }
+
+/// A running version whose bodies are put away (`vir::Packed`) swaps and moves its block as a whole
+/// one does, whether what a session keeps of it was made before a reload or not.
+#[test]
+fn a_version_put_away_swaps_as_a_whole_one() {
+    let edits = [
+        Edit { read: 2, ..V1 },
+        Edit { run: 3, ..V1 },
+        Edit { init: 6, ..V1 },
+        Edit {
+            read: 4,
+            init: 7,
+            run: 1,
+        },
+    ];
+    for (hooked, keeps) in [(false, false), (false, true), (true, false), (true, true)] {
+        let first = program_in(V1, hooked);
+        let mut away = first.clone();
+        away.funcs.iter_mut().for_each(Function::pack);
+        assert!(away.funcs.iter().any(|f| f.is_packed()));
+        assert_eq!(crate::dev::Whole::of(&away), crate::dev::Whole::of(&first));
+        for edit in edits {
+            let next = program_in(edit, hooked);
+            let text = |f: &Function| format!("{f:?}");
+            let changed: Vec<usize> = (0..next.funcs.len())
+                .filter(|&i| text(&next.funcs[i]) != text(&first.funcs[i]))
+                .collect();
+            let mut spliced = away.clone();
+            for &i in &changed {
+                spliced.funcs[i] = next.funcs[i].clone();
+            }
+            let (mut whole, mut small) = (session(), session());
+            let mains = [&mut whole, &mut small].map(|s| s.load(&first).expect("load").main());
+            let before = mains.map(|m| run(m).1);
+            if keeps {
+                small.keep_running(&away);
+            }
+            let outcome = small.reload_changed(
+                &spliced,
+                &velt_vir::Changed::functions_of(&spliced, changed.clone()),
+                &mut vec![],
+            );
+            assert_eq!(outcome, whole.reload(&next), "{hooked} {keeps} {changed:?}");
+            let after = mains.map(run);
+            assert_eq!(after[0].0, after[1].0);
+            let stays = |i: usize| before[i] == after[i].1;
+            assert_eq!(
+                stays(0),
+                stays(1),
+                "{hooked} {keeps} {changed:?}: the block"
+            );
+        }
+    }
+}

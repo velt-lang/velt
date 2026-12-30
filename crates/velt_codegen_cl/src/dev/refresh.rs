@@ -172,7 +172,7 @@ pub(super) fn left_out(program: &Program) -> FxHashSet<u32> {
         .iter()
         .filter_map(|f| Some((slot_of(&f.symbol)?, f)));
     slots
-        .filter(|(_, f)| nothing(f))
+        .filter(|(_, f)| nothing(&f.whole()))
         .map(|(slot, _)| slot)
         .collect()
 }
@@ -183,7 +183,8 @@ fn may_throw(program: &Program, slot: &u32) -> bool {
     let word = Some(velt_vir::tls::stable_id(velt_vir::REFRESH));
     let init = (program.funcs.iter()).find(|f| slot_of(&f.symbol) == Some(*slot));
     init.is_some_and(|f| {
-        let statics = velt_vir::fingerprint::operands(f).into_iter();
+        let f = f.whole();
+        let statics = velt_vir::fingerprint::operands(&f).into_iter();
         let mut statics = statics.filter_map(|o| match o {
             Operand::Const(Const::Static(s), _) => program.statics.get(s.0 as usize),
             _ => None,
@@ -269,7 +270,7 @@ impl Record {
 /// which may have done anything when they ran, is in angle brackets.
 pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
     let hooks = StateHooks::new();
-    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, f));
+    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, &f.whole()));
     // The descriptor's names, NUL-terminated, in slot order.
     let names = desc
         .and_then(|d| program.statics.get(d.0 as usize))
@@ -286,4 +287,42 @@ pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
             .map(|n| String::from_utf8_lossy(n).into_owned())
     };
     slots.iter().filter_map(name).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::FuncBuilder;
+    use velt_vir::vir::{Function, Rvalue, StaticData, Ty};
+
+    /// What an initializer does is read of its body, put away or not.
+    #[test]
+    fn a_slot_whose_initializer_is_put_away_is_known() {
+        let init = |slot: u32, reads: bool| {
+            let mut fb =
+                FuncBuilder::internal(&format!("{}{slot}", velt_vir::SLOT_INIT), &[], Ty::Unit);
+            let b = fb.block();
+            if reads {
+                let word = fb.local(Ty::Ptr);
+                let asked = Operand::Const(Const::Static(velt_vir::vir::StaticId(0)), Ty::Ptr);
+                fb.assign(b, word, Rvalue::Use(asked));
+            }
+            fb.term(b, Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)));
+            fb.finish()
+        };
+        let mut program = Program {
+            funcs: vec![init(3, false), init(7, true)],
+            statics: vec![StaticData {
+                mutable: Some(velt_vir::tls::stable_id(velt_vir::REFRESH)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for packed in [false, true] {
+            assert_eq!(program.funcs.iter().all(Function::is_packed), packed);
+            assert_eq!(left_out(&program), FxHashSet::from_iter([3]));
+            assert_eq!([3, 7].map(|s| may_throw(&program, &s)), [false, true]);
+            program.funcs.iter_mut().for_each(Function::pack);
+        }
+    }
 }
