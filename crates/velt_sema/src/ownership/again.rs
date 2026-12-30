@@ -312,9 +312,9 @@ fn lower(cx: &mut Ctx, lowered: &[(DefId, Vec<usize>)], leave: &FxHashSet<DefId>
 
 impl<'m> Kept<'m> {
     /// Runs the inference in `cx`, whose bodies are as checked, over the whole program, and keeps its
-    /// answers. `None` where a reload could not go by them, or somebody `waits`. `types`: how many there
-    /// were in the kept context.
-    pub(crate) fn of(cx: &mut Ctx<'m>, types: usize, waits: &dyn Fn() -> bool) -> Option<Kept<'m>> {
+    /// answers. `None` where a reload could not go by them. `types`: how many there were in the kept
+    /// context.
+    pub(crate) fn of(cx: &mut Ctx<'m>, types: usize) -> Option<Kept<'m>> {
         if cx.units_stage != crate::units::Stage::Both {
             return None;
         }
@@ -327,7 +327,7 @@ impl<'m> Kept<'m> {
         let mut noted = Noted::default();
         super::infer::infer_noting(cx, Some(&mut noted));
         let [defs, types_now, consts] = sizes(cx);
-        if waits() || [defs, types_now] != before[..2] || cx.diags.len() != reported {
+        if [defs, types_now] != before[..2] || cx.diags.len() != reported {
             return None;
         }
         velt_common::give_up::point();
@@ -362,9 +362,7 @@ impl<'m> Kept<'m> {
             if cx.kept_fns.parents.contains_key(&d) {
                 continue;
             }
-            if waits() {
-                return None;
-            }
+            velt_common::give_up::point();
             let of = family(cx, d);
             kept.note_reads(cx, d, &of);
             let after = swap(cx, &early, &of);
@@ -377,10 +375,9 @@ impl<'m> Kept<'m> {
         }
         // Over what the kept context shares: what the passes left as it was is there once.
         let after = &mut kept.after;
-        let shared = (after.defs)
-            .share_changed(waits, |now, was| content_of(now) == content_of(was))
-            && (after.info).share_changed(waits, |now, was| content_of(now) == content_of(was));
-        shared.then_some(kept)
+        (after.defs).share_changed(|now, was| content_of(now) == content_of(was));
+        (after.info).share_changed(|now, was| content_of(now) == content_of(was));
+        Some(kept)
     }
 
     /// Makes `cx` what the inference over the whole program made of it.

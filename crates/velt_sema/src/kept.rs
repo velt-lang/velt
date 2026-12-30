@@ -641,7 +641,7 @@ impl KeptCheck {
                     }
                 }
             }
-            if let Some(rules) = copies.rules() {
+            if let Some(rules) = copies.answers.found() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
             let next = next.map(|bodies| Version::of(&cx, bodies, &[]));

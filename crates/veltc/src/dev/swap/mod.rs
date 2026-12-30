@@ -87,7 +87,7 @@ pub fn serve_reloads(
                 }
             };
             keep(&mut session, &carried);
-            carried.prepare(&requests.waiting);
+            carried.prepare(&requests.waiting, flags.verbose);
             while let Some(changed) = requests.wait(flags.verbose) {
                 step(Step::Started);
                 match crash.as_deref() {
@@ -146,7 +146,7 @@ pub fn serve_reloads(
                 // user edits.
                 keep(&mut session, &carried);
                 requests.next();
-                carried.prepare(&requests.waiting);
+                carried.prepare(&requests.waiting, flags.verbose);
             }
         });
     if let Err(e) = spawned {
