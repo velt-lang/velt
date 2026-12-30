@@ -3,6 +3,7 @@
 //! an empty build cache says there.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 mod no_window;
@@ -19,6 +20,17 @@ const WARNED: &str = "const doc = JSON.parseValue('{\"n\":null}');\n\
 
 /// What `velt check` gave: exit code, stdout, and stderr without what `VELT_UNITS_SAY` adds.
 type Said = (Option<i32>, String, String);
+
+/// What `velt check` says, and whether it was a kept answer.
+fn said(cmd: &mut Command) -> (Said, bool) {
+    let out = cmd.output().expect("velt check");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let all = text(&out.stderr);
+    let lines = all.lines().filter(|l| !l.starts_with("velt-units: "));
+    let err = lines.map(|l| format!("{l}\n")).collect();
+    let said = (out.status.code(), text(&out.stdout), err);
+    (said, all.contains(USED))
+}
 
 struct Repository {
     tmp: test_dir::TestDir,
@@ -60,30 +72,30 @@ impl Repository {
     }
 
     fn check(&self, dir: &str, args: &[&str], cache: &str, keep: &str) -> (Said, bool) {
-        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        said(&mut self.command(env!("CARGO_BIN_EXE_velt").as_ref(), dir, args, cache, keep))
+    }
+
+    fn command(&self, velt: &Path, dir: &str, args: &[&str], cache: &str, keep: &str) -> Command {
+        let mut cmd = no_window::command(velt);
         for (name, _) in std::env::vars_os() {
             let text = name.to_string_lossy();
             if text.starts_with("VELT_") && text != "VELT_ZIG" {
                 cmd.env_remove(&name);
             }
         }
-        let out = cmd
-            .arg("check")
+        cmd.arg("check")
             .args(args)
             .current_dir(self.path(dir))
             .env("VELT_HOME", self.path("home"))
             .env("VELT_REGISTRY", self.path("home/registry"))
             .env("VELT_BUILD_CACHE", self.path(cache))
+            .env(
+                "VELT_STD",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+            )
             .env("VELT_UNITS_SAY", "1")
-            .env("VELT_CHECK_KEEP", keep)
-            .output()
-            .expect("velt check");
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        let all = text(&out.stderr);
-        let lines = all.lines().filter(|l| !l.starts_with("velt-units: "));
-        let err = lines.map(|l| format!("{l}\n")).collect();
-        let said = (out.status.code(), text(&out.stdout), err);
-        (said, all.contains(USED))
+            .env("VELT_CHECK_KEEP", keep);
+        cmd
     }
 
     /// Checks the package in checkout `name`: whether a kept answer was given. What it says is what a check
@@ -347,4 +359,112 @@ fn a_file_outside_the_checkout_is_of_that_checkout() {
     r.write("deeper/second/main.velt", main);
     assert!(!r.is_kept_for("first", &["main.velt"]));
     assert!(!r.is_kept_for("deeper/second", &["main.velt"]));
+}
+
+/// Velt's own directories say nothing of what lies beside them: with `velt` in a `bin`, or `VELT_HOME`, beside
+/// the checkouts, what a program finds outside its checkout is no more another one's than elsewhere.
+#[test]
+fn a_file_beside_velt_itself_is_of_the_checkout_that_finds_it() {
+    let beside = "import { twice } from \"../../../lib/l\";\nconsole.log(twice(4));\n";
+    let npm = "import { v } from \"left\";\nconsole.log(v + 1);\n";
+    let left: [(&str, &str); 3] = [
+        ("x/node_modules/left/package.json", "{\"name\":\"left\",\"version\":\"1.0.0\",\"main\":\"index.js\",\"types\":\"index.d.ts\"}"),
+        ("x/node_modules/left/index.js", "exports.v = 1;\n"),
+        ("x/node_modules/left/index.d.ts", "export declare const v: number;\n"),
+    ];
+    // Where the second checkout looks is another file, one where the first one had none, or none.
+    let cases: [(&str, &[(&str, &str)]); 4] = [
+        (beside, &[("lib/l.velt", TWICE), ("x/lib/l.velt", ERROR)]),
+        (beside, &[("x/lib/l.velt", TWICE)]),
+        (beside, &[("lib/l.velt", TWICE)]),
+        (npm, &left),
+    ];
+    for (main, files) in cases {
+        for home in [false, true] {
+            let r = Repository::new(&["a", "x/b"]);
+            files.iter().for_each(|(file, text)| r.write(file, text));
+            for name in ["a", "x/b"] {
+                r.write(&format!("{name}/app/src/main.velt"), main);
+            }
+            let own = Path::new(env!("CARGO_BIN_EXE_velt"));
+            let velt = r.path("bin").join(own.file_name().unwrap());
+            std::fs::create_dir(r.path("bin")).unwrap();
+            let copied = |_| std::fs::copy(own, &velt).map(drop);
+            std::fs::hard_link(own, &velt).or_else(copied).unwrap();
+            let ask = |name: &str, cache: &str| {
+                let velt = if home { own } else { &velt };
+                let mut cmd = r.command(velt, &format!("{name}/app"), &[], cache, "always");
+                if home {
+                    cmd.env("VELT_HOME", r.path("."));
+                }
+                said(&mut cmd)
+            };
+            ask("a", "cache");
+            let (given, kept) = ask("x/b", "cache");
+            assert_eq!(
+                given,
+                ask("x/b", "empty").0,
+                "{files:?} {home}, kept: {kept}"
+            );
+            assert!(!kept, "{files:?} {home}");
+        }
+    }
+}
+
+/// A program may name a file in velt's cache by the way there, which another checkout has another place at.
+#[test]
+fn a_way_out_of_the_checkout_is_of_that_checkout() {
+    let r = Repository::new(&["first", "deeper/second"]);
+    r.write("home/cache/l.velt", TWICE);
+    let main = "import { twice } from \"../../../home/cache/l\";\nconsole.log(twice(4));\n";
+    for name in ["first", "deeper/second"] {
+        r.write(&format!("{name}/app/src/main.velt"), main);
+    }
+    assert!(!r.is_kept("first"));
+    assert!(!r.is_kept("deeper/second"));
+    // None at the first one's.
+    let r = Repository::new(&["first", "deeper/second"]);
+    r.write("home/cache/other.velt", TWICE);
+    r.write("deeper/home/cache/l.velt", TWICE);
+    for name in ["first", "deeper/second"] {
+        r.write(&format!("{name}/app/src/main.velt"), main);
+    }
+    assert!(!r.is_kept("first"));
+    assert!(!r.is_kept("deeper/second"));
+    // Up and down in the checkout is no way out.
+    let r = Repository::new(&["first", "deeper/second"]);
+    for name in ["first", "deeper/second"] {
+        let main =
+            "import { twice } from \"../../app/src/../src/twice\";\nconsole.log(twice(4));\n";
+        r.write(&format!("{name}/app/src/main.velt"), main);
+    }
+    assert!(!r.is_kept("first"));
+    assert!(r.is_kept("deeper/second"));
+}
+
+/// A path with a character that JSON and the texts of the compiler's own keys escape, as every one of Windows has.
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_written_in_more_than_one_way_is_a_place_too() {
+    let r = Repository::new(&["fir\"st", "sec\\ond", "third"]);
+    for name in ["fir\"st", "sec\\ond", "third"] {
+        r.write(&format!("{name}/app/src/twice.velt"), ERROR);
+    }
+    assert!(!r.is_kept("fir\"st"));
+    // Which spelling a text from there means can't be told where they are other ones.
+    assert!(!r.is_kept("sec\\ond"));
+    assert!(!r.is_kept("third"));
+    for (first, second) in [("fir\"st", "a\"b"), ("sec\\ond", "c\\d")] {
+        let r = Repository::new(&[first, second]);
+        for name in [first, second] {
+            r.write(&format!("{name}/app/src/twice.velt"), ERROR);
+        }
+        assert!(!r.is_kept(first));
+        assert!(r.is_kept(second), "{second}");
+        assert!(!r.is_kept_for(&format!("{first}/app"), &["--json"]));
+        assert!(
+            r.is_kept_for(&format!("{second}/app"), &["--json"]),
+            "{second}"
+        );
+    }
 }

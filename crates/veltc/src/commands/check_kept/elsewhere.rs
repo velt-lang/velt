@@ -10,11 +10,15 @@
 //! no `target` there yet is no difference.
 //!
 //! An answer is as good there as here where the program names all of its own from itself. So none is kept
-//! - that read or listed something outside the checkout, but for the toolchain and velt's own directory, which
-//!   are the same from everywhere: a manifest may name it by its whole path;
-//! - that read a file with the checkout's own path in it (in what it printed that is the place of a file,
+//! - that read or listed something outside the checkout, but for std and the cache of fetched packages, which
+//!   are the same from everywhere ([`shared`]), and none of a checkout that lies in one of these. An import by
+//!   the way from a file (`../../lib/l`) lists each directory from the one that both places are in, so it
+//!   is refused wherever it leads;
+//! - that read a file with the checkout's own path in it, by links too (in what it printed that is the place of a file,
 //!   and is the other checkout's there: [`Places`]);
 //! - that followed a symbolic link, of which a stamp has only where it led.
+
+mod names;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -23,6 +27,7 @@ use velt_build_cache::{Cache, Key, KeyHasher};
 use vpm::probe::{self, content_hash, Kind};
 use vpm::relpath::absolute;
 
+use self::names::Names;
 use super::{parse, render, Answer, Question, HEADER};
 use crate::driver::stamp;
 
@@ -68,13 +73,27 @@ impl Elsewhere {
             None => repository(input.parent()?)?,
         };
         let at = checkout.to_str()?;
+        if let Some(dir) = shared().iter().find(|dir| checkout.starts_with(dir)) {
+            return refused(|| format!("the checkout is in {}", dir.display()));
+        }
+        let said = |text: String| Places::spellings(at).fold(text, |t, at| t.replace(&at, HERE));
         let mut h = KeyHasher::new();
         h.part(HEADER.as_bytes());
+        // Which spellings of its path are one: in an answer from a place where they are, nothing tells which
+        // one is meant where they aren't.
+        let mut spelled = Places::spellings(at);
+        h.part(
+            format!(
+                "{:?}",
+                [(); 3].map(|()| spelled.next().is_some_and(|s| s == at))
+            )
+            .as_bytes(),
+        );
         h.part(package.map_or("", |p| p.name.as_str()).as_bytes());
         h.part(format!("{:?}", input.strip_prefix(&checkout).ok()?).as_bytes());
         // The packages as they were resolved here.
-        h.part(format!("{packages:?}").replace(at, HERE).as_bytes());
-        question.add_to(&mut h, &|text| text.replace(at, HERE));
+        h.part(said(format!("{packages:?}")).as_bytes());
+        question.add_to(&mut h, &said);
         let key = h.finish();
         Some(Elsewhere { key, checkout })
     }
@@ -86,7 +105,14 @@ impl Elsewhere {
         let (at, entries, answer) = list.iter().enumerate().find_map(|(at, key)| {
             let entry = cache.get_key(KIND, key)?;
             let (text, answer) = parse(&entry)?;
-            let entries = self.here(text).filter(|e| stamp::holds(e))?;
+            let entries = self.here(text)?;
+            if !stamp::holds(&entries) {
+                let one = |e: &&String| !stamp::holds(std::slice::from_ref(e));
+                return refused(|| match entries.iter().find(one) {
+                    Some(entry) => format!("another here: {entry}"),
+                    None => "a time that is none".into(),
+                });
+            }
             Some((at, entries, Places::of(&self.checkout)?.put_in(answer)))
         })?;
         let entries: Vec<String> = entries.into_iter().map(with_time).collect();
@@ -101,8 +127,9 @@ impl Elsewhere {
     /// Keeps `answer`, whose stamp is `text`, for other places.
     pub fn keep(&self, cache: &Cache, text: &str, answer: &Answer) {
         let text = self.for_others(text);
-        let answer = Places::of(&self.checkout).and_then(|p| p.taken_out(answer));
-        let (Some(text), Some(answer)) = (text, answer) else {
+        let marked = Places::of(&self.checkout).and_then(|p| p.taken_out(answer));
+        let marked = marked.or_else(|| refused(|| format!("a place in its text: {answer:?}")));
+        let (Some(text), Some(answer)) = (text, marked) else {
             return;
         };
         let entry = render(&text, &answer);
@@ -150,7 +177,12 @@ impl Elsewhere {
         entries: Vec<String>,
         is_shared: &dyn Fn(&str) -> bool,
     ) -> Option<Vec<String>> {
-        let name = self.checkout.to_str()?;
+        let places = Places::of(&self.checkout)?;
+        let mut names: Vec<&String> = places.spelled.iter().map(|(name, _)| name).collect();
+        names.extend(&places.real);
+        names.sort();
+        names.dedup();
+        let mut names = Names::new(names, std::fs::canonicalize(&self.checkout).ok()?);
         let missing = format!("probe {}", Kind::Missing.letter());
         // Whether velt has written beside a source is no part of a listing: nor of what was asked for each of
         // its names. What was asked for in there stays.
@@ -175,8 +207,14 @@ impl Elsewhere {
                     "file" => {
                         // As it was read, and without the time it has here.
                         let bytes = std::fs::read(path).ok()?;
-                        let is = content_hash(&bytes) == word && !has(&bytes, name.as_bytes());
-                        is.then(|| format!("file {word}"))?
+                        let why = match content_hash(&bytes) == word {
+                            true => names.why_of_here(&bytes),
+                            false => Some("changed meanwhile"),
+                        };
+                        if let Some(why) = why {
+                            return refused(|| format!("{} {why}", path.display()));
+                        }
+                        format!("file {word}")
                     }
                     "dir" => format!("dir {}", probe::listing_before_velt(path, word)?),
                     // A file in a worktree of git's, a directory in its repository.
@@ -188,7 +226,9 @@ impl Elsewhere {
             } else if is_shared {
                 out.push(entry);
             } else {
-                (head == missing).then_some(())?;
+                if head != missing {
+                    return refused(|| format!("read outside the checkout: {entry}"));
+                }
                 // From the closest directory that both are in.
                 let mut dirs = self.checkout.ancestors().skip(1);
                 let name = dirs.find_map(|dir| path.strip_prefix(dir).ok())?;
@@ -206,7 +246,9 @@ impl Elsewhere {
             let (head, path) = entry.split_once('\t')?;
             if head == ABOVE {
                 let there = |dir: &Path| dir.join(path).exists() || dir.join(path).is_symlink();
-                (!self.checkout.ancestors().skip(1).any(there)).then_some(())?;
+                if let Some(dir) = self.checkout.ancestors().skip(1).find(|dir| there(dir)) {
+                    return refused(|| format!("{path} is in {}", dir.display()));
+                }
             } else if let Some(below) = path.strip_prefix(HERE) {
                 let below = below.strip_prefix('/')?;
                 let at = match below.is_empty() {
@@ -231,36 +273,55 @@ impl Elsewhere {
     }
 }
 
-/// The checkout's path in what a check printed: the place of a file, as a text and as JSON writes it.
+/// Why an answer is not for other places or not for this one, said to who asks what is checked.
+fn refused<T>(why: impl FnOnce() -> String) -> Option<T> {
+    if std::env::var_os("VELT_UNITS_SAY").is_some() {
+        eprintln!("velt-units: no answer for another checkout: {}", why());
+    }
+    None
+}
+
+/// The checkout's path in what a check printed: the place of a file.
 struct Places {
     /// Each spelling, and what stands for it in an answer that is kept.
     spelled: Vec<(String, &'static str)>,
-    /// Spellings that nobody writes and nothing stands for.
-    others: Vec<String>,
+    /// The path without links, where it is another: another checkout's may have none.
+    real: Vec<String>,
 }
 
 /// In no text a check prints: control characters are escaped there.
-const MARKS: [&str; 2] = ["\u{1}checkout\u{1}", "\u{1}checkout in JSON\u{1}"];
+const MARKS: [&str; 3] = [
+    "\u{1}checkout in JSON\u{1}",
+    "\u{1}checkout\u{1}",
+    "\u{1}checkout with slashes\u{1}",
+];
 
 impl Places {
     fn of(checkout: &Path) -> Option<Places> {
-        let name = checkout.to_str()?.to_string();
-        let json = serde_json::to_string(&name).ok()?;
-        let json = json.trim_matches('"').to_string();
-        let slashes = name.replace('\\', "/");
-        let mut spelled = vec![(name.clone(), MARKS[0])];
-        spelled.extend((json != name).then_some((json, MARKS[1])));
+        let name = checkout.to_str()?;
+        let real = std::fs::canonicalize(checkout).ok()?;
+        let real = vpm::relpath::plain(&real).to_str()?.to_string();
         Some(Places {
-            others: (slashes != name).then_some(slashes).into_iter().collect(),
-            spelled,
+            spelled: Self::spellings(name).zip(MARKS).collect(),
+            real: match real == name {
+                true => vec![],
+                false => Self::spellings(&real).collect(),
+            },
         })
+    }
+
+    /// `path` as JSON and Rust's `Debug` write it, as it is, and with `/` for each `\`. Where two are the same
+    /// the first one stands for both.
+    fn spellings(path: &str) -> impl Iterator<Item = String> {
+        let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+        [escaped, path.to_string(), path.replace('\\', "/")].into_iter()
     }
 
     /// `answer` with the marks in place of the path; `None` where it can't be told what is one.
     fn taken_out(&self, answer: &Answer) -> Option<Answer> {
         let of = |text: &str| {
             let unclear = |t: &String| text.contains(t.as_str());
-            if text.contains('\u{1}') || self.others.iter().any(unclear) {
+            if text.contains('\u{1}') || self.real.iter().any(unclear) {
                 return None;
             }
             let mut text = text.to_string();
@@ -282,24 +343,21 @@ impl Places {
     }
 
     fn put_in(&self, mut answer: Answer) -> Answer {
-        let json = self.spelled.get(1).unwrap_or(&self.spelled[0]);
         for text in [&mut answer.out, &mut answer.err] {
-            *text = text.replace(MARKS[0], &self.spelled[0].0);
-            *text = text.replace(MARKS[1], &json.0);
+            for (name, mark) in &self.spelled {
+                *text = text.replace(mark, name);
+            }
         }
         answer
     }
 }
 
-/// The directories that a program anywhere finds the same: the toolchain's, std's and velt's own.
+/// The directories a program anywhere is given the same files of by velt itself, by whole paths: std's, and the
+/// cache of fetched packages. Not all of velt's home or of the directory its `bin` is in: checkouts may lie
+/// there, and `~/bin/velt` is in the home directory.
 fn shared() -> Vec<PathBuf> {
-    let toolchain = || {
-        let exe = std::env::current_exe().ok()?;
-        Some(exe.parent()?.parent()?.to_path_buf())
-    };
-    let std = velt_loader::std_root();
-    let home = vpm::locations::velt_home().ok();
-    let all = [toolchain(), std, home].into_iter().flatten();
+    let cache = vpm::locations::Locations::from_env().ok().map(|l| l.cache);
+    let all = [velt_loader::std_root(), cache].into_iter().flatten();
     all.map(|dir| absolute(&dir)).collect()
 }
 
@@ -315,16 +373,4 @@ fn with_time(entry: String) -> String {
         Some((size, time)) => format!("{head} {size} {time}\t{path}"),
         None => entry,
     }
-}
-
-fn has(text: &[u8], name: &[u8]) -> bool {
-    let first = name.first().copied().unwrap_or_default();
-    let mut from = 0;
-    while let Some(at) = text[from..].iter().position(|b| *b == first) {
-        if text[from + at..].starts_with(name) {
-            return true;
-        }
-        from += at + 1;
-    }
-    false
 }
