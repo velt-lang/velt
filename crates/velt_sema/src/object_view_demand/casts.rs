@@ -99,6 +99,8 @@ impl FnCx<'_, '_> {
                 let members = self.cx.union_members(row).unwrap_or_else(|| vec![row]);
                 for m in members {
                     self.cx.note_element_target(m);
+                    // `v as T[]`: rows of what the calls say (`Ctx::instantiated_view_targets`).
+                    self.cx.object_impls.views.generic |= self.cx.has_type_params(m);
                 }
             }
             return;

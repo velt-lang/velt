@@ -36,7 +36,11 @@ impl Ctx<'_> {
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
             let t = cx.present(t);
-            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
+            let list = matches!(
+                cx.ty.kind(t),
+                TyKind::Param(_) | TyKind::Array(_) | TyKind::Tuple(_)
+            );
+            list || cx.is_object_type(t) || cx.record_type_args(t).is_some()
         };
         crate::check_work::add_generic_cast_walk();
         let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
@@ -44,23 +48,46 @@ impl Ctx<'_> {
         let mut objects = vec![];
         for of in out {
             let t = self.present(of);
-            // (`cast<Row[]>`: the objects converted are its elements, as in `u as Row[]`.)
-            let mut rows = vec![];
-            self.element_types(t, &mut rows);
-            for row in rows {
-                for m in self.union_members(row).unwrap_or_else(|| vec![row]) {
-                    self.note_element_target(m);
-                }
-            }
             for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
                 let m = self.present(m);
                 if self.view_object(m) && !objects.contains(&m) {
                     self.note_new_target(of, m);
                     objects.push(m);
                 }
+                // (`cast<Row[]>`: the objects converted are its elements, as in `u as Row[]`.)
+                for row in self.row_types(m) {
+                    self.note_element_target(row);
+                }
             }
         }
         objects
+    }
+
+    /// The types of the elements of `t` ([`Self::element_types`]), or of the unions they are.
+    fn row_types(&mut self, t: TyId) -> Vec<TyId> {
+        let mut rows = vec![];
+        self.element_types(t, &mut rows);
+        let members = |cx: &mut Self, r: TyId| cx.union_members(r).unwrap_or_else(|| vec![r]);
+        rows.into_iter().flat_map(|r| members(self, r)).collect()
+    }
+
+    /// The types of the objects in the lists that generic code makes dynamic (`v as any` of a `v: S`
+    /// that is a `Row[]`), where the program casts dynamic lists to others: its own code says only `S`.
+    pub(crate) fn rows_held(&mut self) -> Vec<TyId> {
+        let views = &self.object_impls.views;
+        if !views.generic || views.elements.is_empty() {
+            return vec![];
+        }
+        let mut out = vec![];
+        for t in crate::any_iface_sites::held_types(self) {
+            for row in self.row_types(t) {
+                let row = self.present(row);
+                if self.is_object_type(row) || self.class_of(row).is_some() {
+                    out.push(row);
+                }
+            }
+        }
+        out
     }
 
     /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
