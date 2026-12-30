@@ -46,7 +46,7 @@ fn program(after: After, address_taken: bool) -> (Program, usize) {
             Stmt::Assign(
                 Place {
                     local: r,
-                    proj: vec![Proj::Cast(err_view), Proj::Field(1)],
+                    proj: [Proj::Cast(err_view), Proj::Field(1)].into(),
                 },
                 Rvalue::Use(int(7, Ty::I64)),
             ),

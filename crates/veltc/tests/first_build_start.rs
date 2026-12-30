@@ -1,6 +1,9 @@
 //! The first debug build of a program that uses a package starts lowering from what the programs the
 //! compiler made up of the package count (`velt cache warm-packages`, crates/veltc/src/driver/last_counted.rs):
 //! the program is then lowered once. One that doesn't use the package is built as before.
+//!
+//! The first build of a program that was built in another place, as another checkout of its repository was,
+//! starts from what that build counted.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -83,6 +86,8 @@ struct Machine {
     dir: test_dir::TestDir,
     /// `VELT_COUNTED_START`: `off`, every build is from nothing.
     start: Option<&'static str>,
+    /// The directory of the app that is built.
+    app: &'static str,
 }
 
 impl Machine {
@@ -94,7 +99,19 @@ impl Machine {
         write(&root.join("shelf/src/lib.velt"), SHELF);
         let on = " shelf: { path: \"../shelf\" } ";
         write(&root.join("app/package.velt"), &package("app", on));
-        Machine { dir, start: None }
+        Machine {
+            dir,
+            start: None,
+            app: "app",
+        }
+    }
+
+    /// Goes on in `other`, a package of the same name: another checkout.
+    fn go_to(&mut self, other: &'static str) {
+        let root = self.dir.path();
+        let manifest = std::fs::read_to_string(root.join("app/package.velt")).unwrap();
+        write(&root.join(other).join("package.velt"), &manifest);
+        self.app = other;
     }
 
     /// Has the package compiled ahead.
@@ -136,7 +153,7 @@ impl Machine {
     }
 
     fn app(&self, name: &str) -> PathBuf {
-        self.dir.path().join("app/src").join(name)
+        self.dir.path().join(self.app).join("src").join(name)
     }
 
     /// A debug build (`release`: a `--release` one) of `src` as the app's program `name`.
@@ -345,4 +362,105 @@ fn a_release_build_has_no_start() {
     machine.warm();
     assert_eq!(machine.build("main.velt", FIRST, true).passes, passes);
     assert!(passes >= 2);
+}
+
+#[test]
+fn a_first_build_starts_from_the_same_program_s_last_one_elsewhere() {
+    let mut machine = Machine::new();
+    let (cold, passes) = machine.run("main.velt", FIRST);
+    assert_eq!(cold, "2 2\n");
+    assert!(passes >= 2, "{passes}");
+    machine.go_to("second");
+    assert_eq!(machine.run("main.velt", FIRST), (cold.clone(), 1));
+    // Another program of the package has nothing to start from.
+    assert_eq!(machine.run("other.velt", FIRST), (cold.clone(), passes));
+    // The last build is meant, wherever it was, and its program may be another version.
+    let edited = FIRST.replace("a.n += 1;", "a.n += 2;");
+    assert_eq!(machine.run("main.velt", &edited), ("3 3\n".into(), 1));
+    machine.go_to("third");
+    assert_eq!(machine.run("main.velt", FIRST), (cold, 1));
+}
+
+/// The program there shares a class that the one here has and doesn't share. That is in the first build here
+/// alone: after an edit the program is the one a build from nothing gives.
+#[test]
+fn what_the_program_elsewhere_counts_too_much_ends_with_the_first_build() {
+    let spare = "class Spare { n: number = 0; }\n";
+    let here = FIRST.replace("function main() {", &format!("{spare}function main() {{"));
+    let here = here.replace("b.n);", "b.n, new Spare().n);");
+    let sharing = "  const s = new Spare();\n  const bump = () => { s.n += 1; };\n  bump();\n";
+    let there = here.replace("  a.n += 1;\n", &format!("  a.n += 1;\n{sharing}"));
+    let there = there.replace("new Spare().n);", "[s, s].length);");
+    assert!(there.contains("bump();") && there.contains("[s, s]"));
+    let edited = here.replace("a.n += 1;", "a.n += 2;");
+
+    let mut machine = Machine::new();
+    machine.build("main.velt", &there, false);
+    machine.go_to("second");
+    let first = machine.build("main.velt", &here, false);
+    let after = machine.build("main.velt", &edited, false);
+    assert_eq!((first.passes, after.passes), (1, 1));
+    machine.start = Some("off");
+    let cold = machine.build("main.velt", &here, false);
+    assert_ne!(
+        first.counted, cold.counted,
+        "the start counts a class the program doesn't share"
+    );
+    let cold = machine.build("main.velt", &edited, false);
+    assert_eq!(after.counted, cold.counted);
+    // As above: other systems give each link an id of its own.
+    if cfg!(target_os = "linux") {
+        assert!(after.exe == cold.exe, "the same program after an edit");
+    }
+}
+
+/// The program elsewhere uses a part of std that this one doesn't.
+#[test]
+fn a_program_elsewhere_that_names_more_of_std_is_no_start() {
+    let dated = FIRST.replace(
+        "b.n);",
+        "b.n, `${([new Date(0)] as any[])[0]}`.length > 9);",
+    );
+    let mut machine = Machine::new();
+    assert_eq!(machine.run("main.velt", &dated).0, "2 2 true\n");
+    machine.go_to("second");
+    let (printed, passes) = machine.run("main.velt", FIRST);
+    machine.start = Some("off");
+    assert_eq!(machine.run("main.velt", FIRST), (printed, passes));
+    assert!(passes >= 2, "{passes}");
+}
+
+/// A checkout whose program counts much more than its last build from nothing did is built from nothing, and
+/// not from what another checkout counts.
+#[test]
+fn a_program_that_grew_is_built_from_nothing_whatever_is_elsewhere() {
+    let shared = |i: usize| {
+        let class = format!("class C{i} {{ n: number = 0; }}\n");
+        let lines = [
+            format!("  const c{i} = new C{i}();\n"),
+            format!("  const f{i} = () => {{ c{i}.n += 1; }};\n  f{i}();\n"),
+            format!("  console.log([c{i}, c{i}].length, c{i}.n);\n"),
+        ];
+        (class, lines.concat())
+    };
+    let (classes, lines): (Vec<_>, Vec<_>) = (0..30).map(shared).unzip();
+    let grown = FIRST.replace(
+        "function main() {\n",
+        &format!("{}function main() {{\n{}", classes.concat(), lines.concat()),
+    );
+    let mut machine = Machine::new();
+    machine.run("main.velt", FIRST);
+    let printed = machine.run("main.velt", &grown).0;
+    machine.go_to("second");
+    let (same, passes) = machine.run("main.velt", &grown);
+    assert_eq!(same, printed);
+    assert!(
+        passes >= 2,
+        "no start from one that grew too much: {passes}"
+    );
+    assert_eq!(machine.run("main.velt", &grown).1, 1);
+    machine.go_to("app");
+    let (same, passes) = machine.run("main.velt", &grown);
+    assert_eq!(same, printed);
+    assert!(passes >= 2, "it starts from the other checkout's: {passes}");
 }

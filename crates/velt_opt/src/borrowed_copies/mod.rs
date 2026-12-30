@@ -324,7 +324,7 @@ fn apply(func: &mut Function, e: Edit) {
         Edit::Copy { block, m, src } => {
             let from = Place {
                 local: src,
-                proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+                proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
             };
             let s = Stmt::Assign(Place::local(m), Rvalue::Use(Operand::Copy(from)));
             (block, vec![s])
@@ -333,7 +333,7 @@ fn apply(func: &mut Function, e: Edit) {
             let zero = |k| {
                 let field = Place {
                     local: m,
-                    proj: vec![Proj::Field(k)],
+                    proj: [Proj::Field(k)].into(),
                 };
                 Stmt::Assign(
                     field,
