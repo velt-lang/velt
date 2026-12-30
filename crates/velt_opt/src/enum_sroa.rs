@@ -109,7 +109,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         let n = consumed(p);
         *p = Place {
             local: map[&(p.local, s)],
-            proj: p.proj[n..].to_vec(),
+            proj: p.proj.part(n..),
         };
     });
     prepend_stmts(func, 0, inits);

@@ -134,6 +134,7 @@ pub(super) fn run_keeping(
             cache: None,
             kept,
             ready: None,
+            used: None,
             jobs: 1,
         },
     )?;

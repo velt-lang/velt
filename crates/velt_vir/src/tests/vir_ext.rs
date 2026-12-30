@@ -19,7 +19,7 @@ fn assign(l: u32, rv: Rvalue) -> Stmt {
 fn load(l: u32, ty: Ty) -> Rvalue {
     Rvalue::Use(Operand::Copy(Place {
         local: Local(l),
-        proj: vec![Proj::Deref(ty)],
+        proj: [Proj::Deref(ty)].into(),
     }))
 }
 
@@ -65,7 +65,7 @@ pub(super) fn vtable_program() -> Program {
     let field = |n| {
         Operand::Copy(Place {
             local: Local(4),
-            proj: vec![Proj::Field(n)],
+            proj: [Proj::Field(n)].into(),
         })
     };
     let check = |cond: Rvalue, next: u32, fail: u32| {

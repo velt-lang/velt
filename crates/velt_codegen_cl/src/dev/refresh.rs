@@ -20,6 +20,7 @@
 //! slot without a value: the program restarts.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rustc_hash::FxHashSet;
 use velt_vir::vir::{Const, Function, Operand, Program, Terminator};
@@ -48,6 +49,12 @@ impl DevSession {
     /// any other way, by a constant it uses, runs again.
     pub fn edited_are(&mut self, functions: Vec<String>) {
         self.edited = functions;
+    }
+
+    /// For tests: a reload waits this long after each function it puts in place, so that running
+    /// code comes between them.
+    pub fn pause_between(&mut self, pause: Duration) {
+        self.pause = Some(pause);
     }
 
     /// What the version `program`, which compiles `keys`, has the running one's block and other
@@ -124,7 +131,7 @@ impl DevSession {
         again: &[u32],
         before: usize,
         desc: usize,
-    ) -> Result<(), String> {
+    ) -> Result<Told, String> {
         let mut runs = vec![];
         for &slot in again {
             let key = format!("{}{slot}", velt_vir::SLOT_INIT);
@@ -137,19 +144,96 @@ impl DevSession {
         if let Some(notes) = &mut self.notes {
             again.iter().for_each(|&slot| notes.again(slot));
         }
-        let word = (self
-            .static_atomics
-            .get(&velt_vir::tls::stable_id(velt_vir::REFRESH)))
-        .ok_or("ICE: a descriptor without the word of the initializers to run")?;
+        let word = (self.refresh_word())
+            .ok_or("ICE: a descriptor without the word of the initializers to run")?;
         let last = self.record.as_ref();
         let from = last.map_or(before, Record::from);
         let record = Record::new(last, desc, from, &runs);
-        word.store(
-            record.address() as u64,
-            std::sync::atomic::Ordering::Release,
-        );
+        let words = record.words;
         self.record = Some(record);
-        Ok(())
+        Ok(Told { word, words })
+    }
+
+    /// The version with the descriptor at `desc` makes a block of its own. The records end there:
+    /// code of an earlier version that never reached module state gets a block of its own version, whose
+    /// layout is its own, and not the one of the version before it.
+    pub(super) fn own_block(&mut self, desc: usize) -> Option<Told> {
+        let words = Record::new(None, desc, 0, &[]).words;
+        Some(Told {
+            word: self.refresh_word()?,
+            words,
+        })
+    }
+
+    /// Points the slots of `program`'s functions, in this `order`, at their new `code`; `reload`: a program
+    /// may run meanwhile.
+    pub(super) fn put_in_place(
+        &self,
+        program: &Program,
+        code: &[Option<usize>],
+        order: Vec<usize>,
+        told: Option<Told>,
+        reload: bool,
+    ) {
+        let store = |i: usize| {
+            let (slot, _) = self.slots.get(&program.funcs[i].symbol)?;
+            Some((slot, code[i]?))
+        };
+        let stores: Vec<_> = order.into_iter().filter_map(store).collect();
+        let pause = self.pause.filter(|_| reload);
+        Told::around(told, || {
+            for &(slot, code) in &stores {
+                slot.set(code as *const u8);
+                if let Some(pause) = pause {
+                    std::thread::sleep(pause);
+                }
+            }
+        });
+    }
+
+    fn refresh_word(&self) -> Option<&'static AtomicU64> {
+        let id = velt_vir::tls::stable_id(velt_vir::REFRESH);
+        self.static_atomics.get(&id).copied()
+    }
+}
+
+/// What the program finds of a version that reaches module state through a descriptor of its own.
+pub(super) struct Told {
+    word: &'static AtomicU64,
+    words: &'static [AtomicU64],
+}
+
+impl Told {
+    /// `put` puts the version's functions in place, one after the other. Whoever reaches its
+    /// descriptor meanwhile waits for the last of them ([`until_in_place`]): an initializer that ran
+    /// before would call an old one, and what it made of it would stay. So `put` does nothing that
+    /// waits for the program, and the wait ends with it however it ends.
+    pub fn around(told: Option<Told>, put: impl FnOnce()) {
+        struct InPlace(Option<Told>);
+        impl Drop for InPlace {
+            fn drop(&mut self) {
+                if let Some(told) = &self.0 {
+                    told.words[IN_PLACE].store(1, Ordering::Release);
+                }
+            }
+        }
+        if let Some(told) = &told {
+            let address = told.words.as_ptr() as u64;
+            told.word.store(address, Ordering::Release);
+        }
+        let _in_place = InPlace(told);
+        put();
+    }
+}
+
+/// What the program calls with the last version's record before it makes or takes over a block
+/// (module_blocks.velt `newBlock`): comes back when that version's functions are in place, and gives
+/// the processor away meanwhile.
+extern "C" fn until_in_place(record: *const [AtomicU64; HEAD]) {
+    // SAFETY: the program passes the record it found in the word ([`Told`]), which is never freed.
+    let words = unsafe { &*record };
+    while words[IN_PLACE].load(Ordering::Acquire) == 0 {
+        std::thread::yield_now();
     }
 }
 
@@ -172,7 +256,7 @@ pub(super) fn left_out(program: &Program) -> FxHashSet<u32> {
         .iter()
         .filter_map(|f| Some((slot_of(&f.symbol)?, f)));
     slots
-        .filter(|(_, f)| nothing(f))
+        .filter(|(_, f)| nothing(&f.whole()))
         .map(|(slot, _)| slot)
         .collect()
 }
@@ -183,7 +267,8 @@ fn may_throw(program: &Program, slot: &u32) -> bool {
     let word = Some(velt_vir::tls::stable_id(velt_vir::REFRESH));
     let init = (program.funcs.iter()).find(|f| slot_of(&f.symbol) == Some(*slot));
     init.is_some_and(|f| {
-        let statics = velt_vir::fingerprint::operands(f).into_iter();
+        let f = f.whole();
+        let statics = velt_vir::fingerprint::operands(&f).into_iter();
         let mut statics = statics.filter_map(|o| match o {
             Operand::Const(Const::Static(s), _) => program.statics.get(s.0 as usize),
             _ => None,
@@ -199,9 +284,10 @@ pub(crate) fn slot_of(key: &str) -> Option<u32> {
 
 /// What the program reads of a record, in words: the record before it, the descriptor, the one
 /// whose block it takes over, whether the initializers run now, whether the one that ran threw, how
-/// many there are, and for each its slot, its function and what became of it (module_blocks.velt
-/// `R_PREV` …).
-const HEAD: usize = 6;
+/// many there are, the address of [`until_in_place`], whether every function of the version is in place,
+/// and for each initializer its slot, its function and what became of it (module_blocks.velt `R_PREV` …).
+const HEAD: usize = 8;
+const IN_PLACE: usize = 7;
 const RUN: usize = 3;
 const NOT_RUN: u64 = 0;
 const THREW: u64 = 2;
@@ -223,6 +309,8 @@ impl Record {
             0,
             0,
             runs.len() as u64,
+            until_in_place as extern "C" fn(*const [AtomicU64; HEAD]) as usize as u64,
+            0,
         ];
         for &(slot, code) in runs {
             words.extend([u64::from(slot), code as u64, NOT_RUN]);
@@ -269,7 +357,7 @@ impl Record {
 /// which may have done anything when they ran, is in angle brackets.
 pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
     let hooks = StateHooks::new();
-    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, f));
+    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, &f.whole()));
     // The descriptor's names, NUL-terminated, in slot order.
     let names = desc
         .and_then(|d| program.statics.get(d.0 as usize))
@@ -286,4 +374,42 @@ pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
             .map(|n| String::from_utf8_lossy(n).into_owned())
     };
     slots.iter().filter_map(name).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::FuncBuilder;
+    use velt_vir::vir::{Function, Rvalue, StaticData, Ty};
+
+    /// What an initializer does is read of its body, put away or not.
+    #[test]
+    fn a_slot_whose_initializer_is_put_away_is_known() {
+        let init = |slot: u32, reads: bool| {
+            let mut fb =
+                FuncBuilder::internal(&format!("{}{slot}", velt_vir::SLOT_INIT), &[], Ty::Unit);
+            let b = fb.block();
+            if reads {
+                let word = fb.local(Ty::Ptr);
+                let asked = Operand::Const(Const::Static(velt_vir::vir::StaticId(0)), Ty::Ptr);
+                fb.assign(b, word, Rvalue::Use(asked));
+            }
+            fb.term(b, Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)));
+            fb.finish()
+        };
+        let mut program = Program {
+            funcs: vec![init(3, false), init(7, true)],
+            statics: vec![StaticData {
+                mutable: Some(velt_vir::tls::stable_id(velt_vir::REFRESH)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for packed in [false, true] {
+            assert_eq!(program.funcs.iter().all(Function::is_packed), packed);
+            assert_eq!(left_out(&program), FxHashSet::from_iter([3]));
+            assert_eq!([3, 7].map(|s| may_throw(&program, &s)), [false, true]);
+            program.funcs.iter_mut().for_each(Function::pack);
+        }
+    }
 }
