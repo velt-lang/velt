@@ -571,7 +571,11 @@ fn attempt(
         return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
-        let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
+        let said = lowered(
+            &program,
+            sess.dev_changed.as_ref().map(|c| &c.functions[..]),
+            &whole,
+        );
         crate::style::line(format_args!("velt dev: {said}"));
     }
     if changed.is_some() && !last && driver::decline_library() {
