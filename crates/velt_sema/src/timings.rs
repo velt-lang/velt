@@ -133,6 +133,20 @@ pub(crate) fn note_executor_reached(yes: bool) {
     EXECUTOR_REACHED.store(yes, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The steps of a pass one after another (for measuring).
+pub(crate) struct Laps(Began);
+
+pub(crate) fn laps() -> Laps {
+    Laps(now())
+}
+
+impl Laps {
+    pub(crate) fn at(&mut self, name: &'static str) {
+        record(name, self.0.elapsed());
+        self.0 = now();
+    }
+}
+
 /// Start timing the passes of a check on this thread, when `VELT_SEMA_TIMINGS` is set.
 pub(crate) fn start() {
     let on = std::env::var_os("VELT_SEMA_TIMINGS").is_some();
