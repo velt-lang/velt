@@ -97,6 +97,26 @@ pub struct DynMember {
     pub rest: bool,
 }
 
+/// When a call through `any` reads its member before the arguments ([`Program::read_first`]).
+///
+/// [`Program::read_first`]: super::Program::read_first
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReadFirst {
+    /// Where an argument waits (`await`, `yield`): only a module's own code replaces the member, outside
+    /// every function and every argument.
+    Waits,
+    /// Where an argument may run code: code of the program may replace the member.
+    Runs,
+    /// Where an argument may run code: a getter or a proxy's trap may give the member, which runs before
+    /// the arguments.
+    Given,
+}
+
+impl ReadFirst {
+    /// Each at its number.
+    pub const ALL: [ReadFirst; 3] = [ReadFirst::Waits, ReadFirst::Runs, ReadFirst::Given];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DynMemberKind {
     Method,

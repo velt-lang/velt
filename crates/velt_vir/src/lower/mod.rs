@@ -8,11 +8,10 @@
 //!   place.rs, call.rs, … lower the body; glue/ builds compiler-generated functions with the same CFG primitives
 //!   (cfg.rs). A stack of [`Scope`]s owns drop obligations, loop targets, `try` handlers and `finally` blocks, so
 //!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
-//! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets
-//!   a Bool drop flag (flags.rs); all others are tracked statically during lowering.
+//! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's
-//!   location, and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's location,
+//!   and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
 
 mod abi;
 mod adapters;
@@ -118,7 +117,7 @@ mod kept_params;
 pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
-pub use kept::{other_types, Delta, KeptLowering, Refused};
+pub use kept::{other_types, Changed, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
@@ -279,6 +278,7 @@ mod module_slot;
 mod module_state;
 mod names;
 mod narrowed_paths;
+mod noted;
 mod numbering;
 mod operand;
 mod ops;

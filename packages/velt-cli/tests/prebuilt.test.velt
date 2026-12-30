@@ -161,6 +161,8 @@ describe("a package whose release has its libraries", () => {
     }
     const w = await World.make();
     const { s } = w;
+    // The machine's build cache may have the library of another test, or of the last run of this one.
+    s.env["VELT_BUILD_CACHE"] = s.path("build-cache");
     w.write("1.0.0", 41, [elsewhere()]);
     await w.release("1.0.0", [elsewhere()]);
     await s.ok("fast", ["publish"]);
@@ -178,6 +180,17 @@ describe("a package whose release has its libraries", () => {
     const second = await s.ok("second", ["run"]);
     expect(second).not.toContain(`Building native library of \`acme/fast\` 1.0.0 for ${host()}`);
     expect(second).toContain("answer 41");
+    // Where the package is fetched anew the build cache has its library, for who may build it.
+    const fresh: Env = { VELT_HOME: s.path("other-home") };
+    w.program("third", "");
+    expect(await s.fails("third", ["run"], fresh)).toContain("allowNative");
+    w.program("third");
+    expect(await s.fails("third", ["run"], { ...fresh, ...never })).toContain(
+      "says that none is built here",
+    );
+    const third = await s.ok("third", ["run"], fresh);
+    expect(third).not.toContain("Building native library");
+    expect(third).toContain("answer 41");
     w.server.close();
   });
 });
