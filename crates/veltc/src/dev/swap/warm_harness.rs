@@ -12,11 +12,16 @@ pub(super) fn lines(p: &velt_vir::vir::Program) -> std::collections::BTreeMap<St
     velt_opt::remove_unused_functions(&mut p);
     (p.funcs.iter())
         .map(|f| {
-            let places = f.locs.iter().flatten().map(|l| l.as_ref().map(place));
-            (
-                f.symbol.clone(),
-                format!("{:?}", places.collect::<Vec<_>>()),
-            )
+            let places: Vec<_> = (f.locs.iter().flatten())
+                .map(|l| l.as_ref().map(place))
+                .collect();
+            // A function the compiler makes may have no place at all, and more statements in a kept
+            // program: its tables of functions still know those an edit took away.
+            let said = match places.iter().any(Option::is_some) {
+                true => format!("{places:?}"),
+                false => String::new(),
+            };
+            (f.symbol.clone(), said)
         })
         .collect()
 }

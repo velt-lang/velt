@@ -134,7 +134,11 @@ impl FnCx<'_, '_> {
             _ => 3,
         };
         let i64_ = self.cx.ty.i64;
-        let code = self.mk(H::Lit(hir::Lit::Int(code)), i64_, span);
+        let code = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(code))),
+            i64_,
+            span,
+        );
         let site = self.text_site(span);
         let (x, y) = (ty::Any::of(x), ty::Any::of(y));
         let call = hooks::any_relational(x, y, ty::I64::of(code), ty::Str::of(site));

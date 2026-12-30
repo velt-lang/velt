@@ -20,7 +20,7 @@ fn local() -> Expr {
 fn element() -> Expr {
     mk(H::Index {
         base: Box::new(local()),
-        index: Box::new(mk(H::Lit(Lit::Int(0)))),
+        index: Box::new(mk(H::Lit(Lit::Int(velt_common::U128::new(0))))),
         mode: UseMode::Borrow,
     })
 }
@@ -55,7 +55,7 @@ fn a_new_writes_what_its_closures_may() {
     // local only if it assigns one it captures.
     let new = mk(H::New {
         def: DefId(0),
-        type_args: vec![],
+        type_args: vec![].into(),
         args: vec![mk(H::Closure(DefId(1)))],
     });
     assert!(!writes_local(&new, &|_| Written::Nothing));

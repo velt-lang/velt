@@ -44,6 +44,6 @@ pub enum PatKind {
 #[derive(Clone, Debug)]
 pub struct Arm {
     pub pat: Pat,
-    pub guard: Option<Expr>,
+    pub guard: Option<Box<Expr>>,
     pub body: Expr,
 }

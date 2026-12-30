@@ -77,8 +77,8 @@ pub(crate) struct StateFacts {
 pub(super) type With = (hir::Expr, velt_common::Span, Method);
 
 /// The method that takes a lock.
-#[derive(Clone, Copy)]
-pub(super) enum Method {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Method {
     With,
     Read,
     Write,
