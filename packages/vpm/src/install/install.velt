@@ -205,6 +205,11 @@ async function finish(
       trees.push({ kind: "native", dir, checksum, fetchedAt: dir });
     }
   }
+  const said = (changed: string | null): string | null => localLine([
+    changed ?? (options.locked || options.update ? leftOut(at, options.locked) : null),
+    ...job.files.untrusted.map(notUsed),
+    workspaceNotUsed(at),
+  ]);
   return {
     lockRoot,
     lockfile,
@@ -222,11 +227,8 @@ async function finish(
       ...job.local.workspaces.map((w: Workspace): string => join(w.root, WORKSPACE_FILE)),
     ],
     local,
-    localLine: localLine([
-      local?.says ?? (options.locked || options.update ? leftOut(at, options.locked) : null),
-      ...job.files.untrusted.map(notUsed),
-      workspaceNotUsed(at),
-    ]),
+    localLine: said(local?.says ?? null),
+    localShort: said(local?.shortly ?? null),
     localPlaces: job.files.places,
     localFound: job.files.places.some(isFile),
   };
