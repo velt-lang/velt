@@ -72,7 +72,11 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        Some(super::method_value::strip_parens(body).span)
+        let body = super::method_value::strip_parens(body);
+        match &body.kind {
+            ast::ExprKind::Await(inner) => Some(super::method_value::strip_parens(inner).span),
+            _ => Some(body.span),
+        }
     }
 
     /// What a call of `f` calls: for a type parameter's value what its bound says it is, `f`

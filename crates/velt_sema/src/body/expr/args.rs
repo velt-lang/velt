@@ -150,6 +150,17 @@ impl FnCx<'_, '_> {
                 if self.cx.exact_fn_bound(*b) {
                     *slot = Some(*b);
                 } else if let Some(hint) = self.void_bound_result(*b, true) {
+                    // A callback stored in an options object has to be checked
+                    // with its field's type. Only open a slot an argument
+                    // can supply directly, by itself or in an array.
+                    if !c.params.iter().any(|p| {
+                        let t = self.cx.ty.opt_payload(p.ty).unwrap_or(p.ty);
+                        let t = self.cx.ty.array_elem(t).unwrap_or(t);
+                        matches!(self.cx.ty.kind(t), TyKind::Param(n) if *n as usize == k)
+                    }) {
+                        *slot = Some(*b);
+                        continue;
+                    }
                     // A neighbouring callback may have supplied the result
                     // context, as in `[keep(a), keep(b)]`. Infer each result.
                     if context[k].is_none_or(|t| {

@@ -255,6 +255,30 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Is this the callback a call like `keep(cb)` gave back? Only
+    /// these results have a common void bound. An unrelated array
+    /// of functions must not start discarding results.
+    fn returns_bound_callback(&self, h: &hir::Expr) -> bool {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Def(d, _),
+            ..
+        } = &h.kind
+        else {
+            return false;
+        };
+        let crate::defs::DefInfo::Fn(f) = &self.cx.info[d.0 as usize] else {
+            return false;
+        };
+        let TyKind::Param(k) = *self.cx.ty.kind(f.ret) else {
+            return false;
+        };
+        let Some(Some(bound)) = f.generics.constraints.get(k as usize) else {
+            return false;
+        };
+        matches!(self.cx.ty.kind(*bound), TyKind::FnPtr { ret, rest: false, .. }
+            if *ret == self.cx.ty.unit)
+    }
+
     /// [`Self::common_fn_rejection`] of functions not returning a promise: the first one's
     /// type throwing the union of what the elements throw.
     fn common_fn_throws(
@@ -299,6 +323,9 @@ impl FnCx<'_, '_> {
                 }
                 _ => return first,
             }
+        }
+        if result != ret && !out.iter().flatten().all(|h| self.returns_bound_callback(h)) {
+            return first;
         }
         if result == ret && errors.iter().all(|x| *x == first_throws) {
             return first;
