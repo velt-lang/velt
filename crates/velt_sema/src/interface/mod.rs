@@ -99,7 +99,7 @@ fn outer(name: &str) -> &str {
     left_of(name).or_else(closure).unwrap_or(name)
 }
 
-/// The function whose closure `name` is left of, with its number or without ([`compared`]). Its end alone says so:
+/// The function whose closure `name` is left of, with its number or without ([`unnumbered`]). Its end alone says so:
 /// a module's path may have any text.
 fn left_of(name: &str) -> Option<&str> {
     let (function, number) = name.strip_suffix('}')?.rsplit_once(TAKEN_OUT)?;
@@ -107,16 +107,7 @@ fn left_of(name: &str) -> Option<&str> {
     (number.is_empty() || number.strip_prefix('#').is_some_and(is_number)).then_some(function)
 }
 
-/// `name` as two checks have it. Nothing refers to what is left of a closure, so it says nothing of the program
-/// which one of a function's it is; and its number depends on all definitions made before it.
-fn compared(name: &str) -> String {
-    match left_of(name) {
-        Some(function) => format!("{function}{TAKEN_OUT}}}"),
-        None => name.to_string(),
-    }
-}
-
-/// `name` where a type or a table of the program has it: without the number, as [`compared`].
+/// `name` where a type or a table of the program has it: without the number, which depends on all definitions made before it.
 pub(crate) fn unnumbered(name: &str) -> &str {
     left_of(name).map_or(name, |function| &name[..function.len() + TAKEN_OUT.len()])
 }
@@ -165,12 +156,16 @@ impl Summary {
         let mut unchecked = FxHashSet::default();
         for (i, d) in p.defs.iter().enumerate() {
             let Def::Fn(f) = d else { continue };
+            // What is left of a closure nothing refers to, and how many a check leaves says nothing.
+            if left_of(&f.name).is_some() {
+                continue;
+            }
             let id = DefId(i as u32);
             if p.unchecked.contains(&id) {
                 unchecked.insert(f.name.clone());
             } else {
                 let hash = h.function(id, f);
-                fns.entry(compared(&f.name)).or_default().push(hash);
+                fns.entry(f.name.clone()).or_default().push(hash);
             }
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
