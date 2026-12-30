@@ -3,7 +3,7 @@
 // over name it), and the code of a `Box` held as `any`, which those proxies call, is still there:
 // `velt dev` swaps, and the proxies made before go on working (read through their trap, written,
 // listed) beside a `Box` that is none.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Box {
   v: number = 1;

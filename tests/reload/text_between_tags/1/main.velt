@@ -2,7 +2,7 @@
 
 // An edited text between tags is another literal, like one in quotes: one alone in its element,
 // one beside values, and one of several lines with an entity.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { Element } from "./jsx-runtime";
 
 function Row(props: { label: string; n: number }): Element {

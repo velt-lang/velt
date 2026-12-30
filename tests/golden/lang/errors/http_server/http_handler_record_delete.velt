@@ -1,7 +1,7 @@
 // `delete` of a key of a record reached from a captured object changes it (#854): the record's
 // `[recordDelete]`, a method named by a symbol of the compiler's, is a writer, not a step of a
 // loop that only reads.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   cache: Record<string, number> = { a: 1 };

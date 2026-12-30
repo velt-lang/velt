@@ -1,7 +1,7 @@
 // A new object's own `Map` is the request's even when the captured class has a field of the
 // same `Map` type (#854): `ctx.seen` is only ever filled with `new Map()`, so `ctx.seen.set(…)`
 // changes nothing captured. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";
