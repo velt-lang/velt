@@ -13,6 +13,8 @@ declare c("c") function memset$check(dst: Ptr<u8> | null, c: i32, n: usize): Ptr
 /** The header's magic of a live block, and of a freed one (in quarantine). */
 export const LIVE: u64 = 0x564149534c495645;
 export const FREED: u64 = 0x5641495346524545;
+/** As `FREED`, of a block that started with a count. */
+export const COUNTED: u64 = 0x636f756e74656421;
 /** A fresh block's bytes, and the canaries'. */
 export const ALLOC_FILL: u8 = 0xcd;
 export const CANARY: u8 = 0xfd;
@@ -76,13 +78,24 @@ export function allAre(p: usize, byte: u8, n: usize): bool {
   return true;
 }
 
-/** Fills the `n` bytes at `p` with the poison `word`, repeated (a shorter tail its first bytes). */
+/**
+ * Fills the `n` bytes at `p`, a block given back, with the poison `word`, repeated (a shorter tail its
+ * first bytes). A block that starts with a count (one of the last reference, 1, or of none, 0) gets 0 for
+ * it, and `COUNTED` for its header: a reference taken to it and given up again would leave a poisoned
+ * count as it was, and from 0 it gives the block back a second time, which is reported.
+ */
 export function poisonFill(p: usize, word: u64, n: usize): void {
   const words = n / 8;
+  // SAFETY: the first word of a block that has one, still the caller's.
+  const counted = words > 0 && unsafe { addressLoad<u64>(p) } <= 1;
+  // SAFETY: the header in front of it.
+  unsafe {
+    addressStore<u64>(p - HEADER, counted ? COUNTED : FREED);
+  }
   for (let k: usize = 0; k < words; k++) {
     // SAFETY: as `fill`; a block's bytes are 8-aligned from its start.
     unsafe {
-      addressStore<u64>(p + 8 * k, word);
+      addressStore<u64>(p + 8 * k, k == 0 && counted ? 0 : word);
     }
   }
   for (let i: usize = 8 * words; i < n; i++) {
@@ -96,9 +109,11 @@ export function poisonFill(p: usize, word: u64, n: usize): void {
 /** Do the `n` bytes at `p` still hold the poison `word`, as `poisonFill` wrote it? */
 export function isPoisoned(p: usize, word: u64, n: usize): bool {
   const words = n / 8;
+  // SAFETY: a quarantined block's header and bytes, which stay allocated until it leaves the quarantine.
+  const counted = unsafe { addressLoad<u64>(p - HEADER) } == COUNTED;
   for (let k: usize = 0; k < words; k++) {
-    // SAFETY: a quarantined block's bytes, which stay allocated until it leaves the quarantine.
-    if (unsafe { addressLoad<u64>(p + 8 * k) } != word) {
+    // SAFETY: as above.
+    if (unsafe { addressLoad<u64>(p + 8 * k) } != (k == 0 && counted ? 0 : word)) {
       return false;
     }
   }
