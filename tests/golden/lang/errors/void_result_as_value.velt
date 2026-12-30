@@ -1,0 +1,16 @@
+// A function that returns a value extends one that returns `void` in a conditional type
+// (lang/conditional_function_types), where types alone are related. A function given as a value keeps the
+// way it is called: one that returns a string isn't one that returns nothing, so a bound that asks for
+// one doesn't take it.
+function call<T extends () => void>(f: T): void {
+  f();
+}
+function callAll<T extends { run: () => void }>(o: T): void {
+  o.run();
+}
+const text = (): string => "text".repeat(20);
+call<() => string>(text);
+callAll({ run: text });
+const texts: { [k: string]: () => string } = { a: text };
+const runs: { [k: string]: () => void } = texts;
+runs["a"]!();

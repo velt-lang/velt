@@ -31,6 +31,9 @@ use crate::driver::{self, BuildOptions, Session};
 /// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
+/// For tests: the milliseconds a reload waits after each function it puts in place.
+const PAUSE_ENV: &str = "VELT_DEV_SWAP_PAUSE";
+
 /// Answer reload requests on `channel` on a background thread for the life of the program;
 /// `args` says what to report (`-v`, `--timings`).
 pub fn serve_reloads(
@@ -49,6 +52,10 @@ pub fn serve_reloads(
     let natives = Fingerprint::of(opts.packages.as_ref());
     let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
+    let pause = std::env::var(PAUSE_ENV).ok();
+    if let Some(ms) = pause.and_then(|ms| ms.parse().ok()) {
+        session.pause_between(std::time::Duration::from_millis(ms));
+    }
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
@@ -72,6 +79,14 @@ pub fn serve_reloads(
                 );
                 ran = start(&carried);
             }
+            // Before the bodies are put away, which it reads.
+            let keep = |session: &mut DevSession, carried: &Carried| {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+                    session.keep_running(running);
+                }
+            };
+            keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
@@ -129,10 +144,7 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
+                keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting);
             }
@@ -400,7 +412,9 @@ fn attempt(
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
-            crate::style::line(format_args!("velt dev: only literals changed"));
+            crate::style::line(format_args!(
+                "velt dev: only literals and plain expressions changed"
+            ));
         } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
             .and_then(velt_sema::KeptCheck::more_than_literals)
         {
@@ -557,7 +571,11 @@ fn attempt(
         return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
-        let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
+        let said = lowered(
+            &program,
+            sess.dev_changed.as_ref().map(|c| &c.functions[..]),
+            &whole,
+        );
         crate::style::line(format_args!("velt dev: {said}"));
     }
     if changed.is_some() && !last && driver::decline_library() {
@@ -590,6 +608,7 @@ fn attempt(
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     session.widening(carried.params.widened(&sess.dev_params));
+    session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),

@@ -17,7 +17,8 @@ pub use expr::walk_expr;
 pub use types::walk_type;
 
 use expr::opt_expr;
-use types::{opt_type, walk_generics, walk_sig_types};
+pub use types::walk_sig_types;
+use types::{opt_type, walk_generics};
 
 /// Callbacks of [`walk_module`]; each defaults to doing nothing. Every callback runs before the
 /// node's children are visited.

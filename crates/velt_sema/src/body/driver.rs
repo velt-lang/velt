@@ -774,6 +774,9 @@ impl FnCx<'_, '_> {
                 mode: p.mode,
             });
         }
+        if let Some(crate::defs::FnSource::Decl(d)) = f.source.get() {
+            self.rec_predicate(d.sig.ret.as_ref());
+        }
         params
     }
 

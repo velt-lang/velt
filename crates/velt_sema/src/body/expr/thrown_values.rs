@@ -619,7 +619,12 @@ impl FnCx<'_, '_> {
                 "any"
             }
         };
-        Some(named(name, pat.span))
+        // Its name stands nowhere: at the variable's place an editor would take it for that one.
+        let mut ty = named(name, pat.span);
+        if let ast::TypeExprKind::Named { path, .. } = &mut ty.kind {
+            path[0].span = Span::DUMMY;
+        }
+        Some(ty)
     }
 
     /// `h`, an `Error` that is expected as the `any` or `unknown` type `exp`: the value it stands
