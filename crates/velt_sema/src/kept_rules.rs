@@ -462,12 +462,17 @@ impl<'m> Rules<'m> {
 
 /// What definition `i` is called.
 pub(crate) fn name(cx: &Ctx, i: usize) -> String {
-    match &cx.info[i] {
-        crate::defs::DefInfo::Fn(f) => f.name.clone(),
-        crate::defs::DefInfo::Global(g) => g.name.clone(),
-        crate::defs::DefInfo::Adt(a) => a.name.clone(),
-        crate::defs::DefInfo::Enum(e) => e.name.clone(),
-        crate::defs::DefInfo::Iface(f) => f.name.clone(),
+    named(&cx.info[i]).to_string()
+}
+
+/// [`name`], of the record itself.
+pub(crate) fn named<'i>(info: &'i crate::defs::DefInfo) -> &'i str {
+    match info {
+        crate::defs::DefInfo::Fn(f) => &f.name,
+        crate::defs::DefInfo::Global(g) => &g.name,
+        crate::defs::DefInfo::Adt(a) => &a.name,
+        crate::defs::DefInfo::Enum(e) => &e.name,
+        crate::defs::DefInfo::Iface(f) => &f.name,
     }
 }
 

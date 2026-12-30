@@ -683,4 +683,16 @@ function main() { far(\"b a\"); seen({ q: 1 }); }
         (copy, "try { n += 1; } catch { n = 2; }"),
     ];
     series(src, &edits);
+    // The first read, write and call of a member of an `any`: warm, or cold for what it needs of std.
+    for to in [
+        "const a: any = { q: n }; n += a.q as number;",
+        "const a: any = { q: n }; a.q = 2; n += a.q as number;",
+        "const a: any = { q: () => 1 }; n += a.q() as number;",
+        "const a: any = n, b: any = s; n += a == b ? 1 : 2;",
+    ] {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        if let Reload::Refused(why) = d.reload(&[("main.velt", &src.replacen(copy, to, 1))]) {
+            assert!(!why.contains("ICE"), "{to}: {why}");
+        }
+    }
 }
