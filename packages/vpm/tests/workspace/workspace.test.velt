@@ -86,7 +86,7 @@ describe("a workspace", () => {
       expect(findWorkspaceRoot(a)).toBe(null);
       expect(workspaceListing(a)).toBe(null);
       expect(workspaceNotUsed(a)).toBe(
-        `${file} is not used: ${open} is a folder that other users of this machine may write to`,
+        `${file} is not used: ${open} is a folder that other users of this machine may write to (\`chmod o-w\` it, or put the project into a folder of its own below it)`,
       );
       // It holds for who starts in it.
       expect(findWorkspaceRoot(root)).toBe(root);
@@ -107,6 +107,43 @@ describe("a workspace", () => {
       `${file} is not used: other users of this machine may write to it`,
     );
   });
+
+  it(
+    "is found where the folders on the way are another user's, as one may replace all below them",
+    () => {
+      if (platform() == "win32") {
+        return;
+      }
+      const root = workspace(`{ members: ["in/a"] }`);
+      const a = member(root, "in/a", "a", `b: "workspace"`);
+      const file = join(root, WORKSPACE_FILE);
+      const chown = (user: string, ...paths: string[]): bool =>
+        execSync("chown", [user, ...paths]).ok;
+      // Only an administrator can give files away: without that there is nothing to ask here.
+      if (!chown("12345", root)) {
+        return;
+      }
+      // A container works as the administrator on a folder that the machine's user made for it.
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // Or makes a member in a repository that is that user's.
+      chown("12345", root, file, join(root, "in"));
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // Two users on the way, and a file of the upper one.
+      chown("12346", join(root, "in"));
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // The file's own owner gives no trust, nor the owner of a folder that is open to all.
+      chown("12347", file);
+      const another = `${file} is not used: it is a file of another user`;
+      expect(workspaceNotUsed(a)).toBe(another);
+      chown("12345", file);
+      execSync("chmod", ["777", root]);
+      expect(workspaceNotUsed(a) ?? "").toContain(`${root} is a folder that other users`);
+      execSync("chmod", ["755", root]);
+      // Nor one below, for a file that is his: only who has a folder on the way counts.
+      chown("0", root, join(root, "in"));
+      expect(workspaceNotUsed(a)).toBe(another);
+    },
+  );
 
   it("is its owner's where everything is open to all", () => {
     if (platform() == "win32") {

@@ -6,9 +6,10 @@ use std::path::Path;
 /// Whether `file`, which is in the folder `root` or in one above it, isn't to be followed: another user of
 /// this machine owns it or may write to it, or to a folder on the way, or to the one its link leads to.
 ///
-/// The owner of `root`, the user who runs this and the administrator are trusted. In a `root` that is open
-/// to all, as everything is on some mounted disks, the mode says nothing: the file must then belong to
-/// one of the first two.
+/// The owner of `root`, the user who runs this and the administrator are trusted, and so is the owner of a
+/// folder on the way: who has the folder that a package is in can put another package there. In a `root`
+/// that is open to all, as everything is on some mounted disks, the mode says nothing: the file and the
+/// folders must then belong to one of the first three, and the file not to the administrator alone.
 #[cfg(unix)]
 pub fn not_to_follow(root: &Path, file: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -18,23 +19,35 @@ pub fn not_to_follow(root: &Path, file: &Path) -> bool {
     };
     let own = rights(root);
     let mode_counts = !own.is_some_and(|(_, open)| open);
-    let mut user = None;
-    let mut is_own = |owner: u32| {
-        own.is_some_and(|(own, _)| own == owner)
-            || *user.get_or_insert_with(user_number) == Some(owner)
+    let mut trusted: Vec<u32> = own.map(|(owner, _)| owner).into_iter().collect();
+    let is_trusted = |trusted: &mut Vec<u32>, owner: u32| {
+        if !trusted.contains(&owner) {
+            trusted.extend(user_number());
+        }
+        trusted.contains(&owner)
     };
     let dir = file.parent().unwrap_or(root);
-    let above = (root.ancestors().skip(1)).take_while(|d| d.starts_with(dir));
-    let real = file.canonicalize().ok();
-    let led = real.as_deref().and_then(Path::parent).filter(|d| *d != dir);
-    for folder in above.chain(led) {
+    for folder in (root.ancestors().skip(1)).take_while(|d| d.starts_with(dir)) {
         match rights(folder) {
-            Some((owner, open)) if !(open && mode_counts) && (owner == 0 || is_own(owner)) => {}
+            Some((_, true)) | None if mode_counts => return true,
+            Some((owner, _)) if mode_counts => trusted.push(owner),
+            Some((owner, _)) if owner == 0 || is_trusted(&mut trusted, owner) => {}
+            _ => return true,
+        }
+    }
+    let real = file.canonicalize().ok();
+    if let Some(led) = real.as_deref().and_then(Path::parent).filter(|d| *d != dir) {
+        match rights(led) {
+            Some((owner, open))
+                if !(open && mode_counts) && (owner == 0 || is_trusted(&mut trusted, owner)) => {}
             _ => return true,
         }
     }
     match rights(file) {
-        Some((owner, open)) => open && mode_counts || !(is_own(owner) || mode_counts && owner == 0),
+        Some((owner, open)) => {
+            let owners = is_trusted(&mut trusted, owner) || mode_counts && owner == 0;
+            !owners || open && mode_counts
+        }
         None => true,
     }
 }
@@ -45,9 +58,14 @@ pub fn not_to_follow(_: &Path, _: &Path) -> bool {
     false
 }
 
-/// The number of the user who runs this.
+/// The number of the user who runs this. On Linux it is told without `id`, which an image may lack: this
+/// process's own folder is its user's.
 #[cfg(unix)]
 fn user_number() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(own) = std::fs::metadata("/proc/self") {
+        return Some(own.uid());
+    }
     let said = std::process::Command::new("id").arg("-u").output().ok()?;
     String::from_utf8(said.stdout).ok()?.trim().parse().ok()
 }
@@ -92,6 +110,22 @@ mod tests {
         assert!(!not_to_follow(&root, &file));
         mode(&shared, 0o777);
         assert!(not_to_follow(&root, &file));
+
+        // A folder on the way that is another user's gives trust to that one, the file's owner doesn't.
+        mode(&shared, 0o755);
+        let own = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&root).unwrap());
+        let (real, inner) = (shared.join("file"), top.join("in"));
+        if chown(&real, Some(12345), None).is_ok() {
+            assert!(not_to_follow(&root, &file));
+            chown(&inner, Some(12345), None).unwrap();
+            assert!(!not_to_follow(&root, &file));
+            mode(&inner, 0o777);
+            assert!(not_to_follow(&root, &file));
+            mode(&inner, 0o755);
+            for path in [&inner, &real] {
+                chown(path, Some(own), None).unwrap();
+            }
+        }
 
         // Everything open to all: the owners decide. Only an administrator can give a file away.
         for path in [&root, &top.join("in"), &top, &file] {
