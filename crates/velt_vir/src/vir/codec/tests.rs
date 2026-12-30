@@ -500,11 +500,7 @@ fn a_number_no_constant_can_have_is_not_read() {
             last: None,
         };
         n.enc(&mut w);
-        let mut r = Reader {
-            bytes: &w.out,
-            last: None,
-            failed: false,
-        };
+        let mut r = Reader::new(&w.out);
         let int = Int::dec(&mut r);
         assert_eq!(!r.failed, read);
         assert_eq!(int.get() == n, read);
