@@ -258,3 +258,30 @@ fn a_name_is_split_at_its_last_closure() {
     );
     assert_eq!(split("f"), None);
 }
+
+/// A build of the sources of a version that saves made has none of the functions of std that nothing calls any
+/// more: that is no other version, but one with other numbers, or with a function more, is.
+#[test]
+fn a_fresh_build_may_lack_functions_the_running_version_kept() {
+    let names = |of: &[(&str, &str, u32)]| {
+        let families = of.iter().map(|&(name, closures, first)| {
+            let closures = row(closures, first);
+            let family = Family {
+                closures,
+                next: 9,
+                left: vec![],
+                here: true,
+            };
+            (name.to_string(), family)
+        });
+        ClosureNames(families.collect())
+    };
+    let running = names(&[("use", "a1 b1", 0), ("std/each", "c1", 0)]);
+    let mut fresh = names(&[("use", "a1 b1", 0), ("std/each", "", 0)]);
+    fresh.0.get_mut("std/each").unwrap().here = false;
+    assert!(fresh.are_of(&running) && !fresh.has_those_of(&running));
+    assert!(names(&[("use", "a1 b1", 0)]).are_of(&running));
+    assert!(!names(&[("use", "a1 b1", 1)]).are_of(&running));
+    assert!(!names(&[("use", "a1", 0)]).are_of(&running));
+    assert!(!names(&[("use", "a1 b1", 0), ("more", "a1", 0)]).are_of(&running));
+}

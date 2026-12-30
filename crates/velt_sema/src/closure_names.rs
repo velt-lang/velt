@@ -321,6 +321,15 @@ impl ClosureNames {
         numbers(self) == numbers(other)
     }
 
+    /// Has each function of this version, which a build of the sources of `running` gave, its closures by the numbers
+    /// they have there? One that this lacks says nothing: a version made of others by saves goes on having functions
+    /// of std that nothing calls any more. (Whether the code is the same is asked of the functions.)
+    pub fn are_of(&self, running: &ClosureNames) -> bool {
+        let numbers = |f: &Family| f.closures.iter().map(|c| c.number).collect::<Vec<_>>();
+        (self.0.iter().filter(|(_, family)| family.here))
+            .all(|(name, family)| running.0.get(name).map(numbers) == Some(numbers(family)))
+    }
+
     /// Those of `p`, the version after this one, whose edit changed literals of `files` alone and
     /// left every closure the name of the one in its place. `None`: a closure is another one's by
     /// its text (two that differ in a literal changed places), so its name isn't its own.

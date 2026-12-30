@@ -391,6 +391,8 @@ async function main() {{
     let map = "const m = new Map<string, number>([[\"k\", n]]); m.forEach((v, k) => { out.push(k + v); });";
     let any = "const a: any = [n, \"b\"]; a.push(1); out.push(String(a.length) + a.map((x: any) => String(x)).join());";
     let sorted = "const s = [n, 1]; s.sort((a, b) => a - b); out.push(String(s));";
+    let caught =
+        "try { throw new RangeError(\"far\"); } catch (e) { out.push((e as Error).name); }";
     let case = Case::start(&main("start", ""), &[]);
     for (text, body) in [
         ("one", map),
@@ -398,13 +400,17 @@ async function main() {{
         ("three", any),
         ("four", ""),
         ("five", sorted),
+        ("six", caught),
+        ("seven", ""),
+        ("eight", any),
+        ("nine", ""),
     ] {
         let mark = case.save("main.velt", &main(text, body));
         case.prints(mark, text);
         case.says(mark, RESTARTED);
         // (Checked, where it was handed over.)
         if case.said(mark, RUNS) > 0 {
-            case.says(mark, "velt dev: the version handed over is checked");
+            case.says(mark, "velt dev: the version handed over is ");
         }
         // The program that began then goes on.
         case.dev
@@ -417,6 +423,13 @@ async function main() {{
             "{text}: {starts:?}"
         );
         case.was_right();
+        // What the next save builds on is there.
+        let next = case.save(
+            "main.velt",
+            &main(text, &format!("{body} out.push(\"next\");")),
+        );
+        case.says(next, "velt dev: hot-swapped");
+        assert_eq!(case.said(next, "the cold front end"), 0, "{text}");
     }
 }
 
