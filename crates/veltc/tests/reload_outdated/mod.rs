@@ -55,6 +55,14 @@ fn helper(body: &str) -> String {
     )
 }
 
+/// [`helper`] as an arrow.
+fn arrow_helper(body: &str) -> String {
+    format!(
+        "export const useCount = (n: number, m: number): () => number => {{\n  let count = n;\n  \
+         return () => {body};\n}};\n"
+    )
+}
+
 const RENDER: &str = "return () => `one ${n}`;";
 const RENDER_MORE: &str = "return () => `two ${n} ${m}`;";
 const RENDER_OTHER_BODY: &str = "return () => `other ${n}`;";
@@ -271,6 +279,12 @@ fn a_helpers_function_is_found_by_itself() {
 /// The same where the helper is of a package that is edited where it lies.
 #[test]
 fn a_packages_function_is_found_as_the_programs() {
+    for helper in [helper, arrow_helper] {
+        in_a_package(helper);
+    }
+}
+
+fn in_a_package(helper: fn(&str) -> String) {
     let main = main_of("kit", RENDER, "a");
     let kit = "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = {\n  name: \"kit\",\n  version: \"0.0.0\",\n};\n";
     let app = "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = {\n  name: \"app\",\n  version: \"0.0.0\",\n  dependencies: { kit: { path: \"./kit\" } },\n};\n";
@@ -298,4 +312,81 @@ fn after_a_restart_nothing_is_outdated() {
     let mark = case.save("main.velt", &main(RENDER));
     case.says(mark, RESTARTED);
     case.answers(mark, "a swaps 0", ALL_NEW);
+}
+
+/// The next start of an unchanged program runs the version kept on disk (`reload_kept`), and no build of it: what
+/// stands in it for a function as another type is known once that version is checked. The first save takes out the
+/// place that made such a value, which the program still has.
+#[test]
+fn a_start_from_the_kept_version_says_the_same() {
+    let main = |held: &str, render: &str| {
+        format!(
+            "import {{ outdated, swaps }} from \"velt/dev\";
+type Wide = (n: number, m: number, more: number) => () => string;
+const held: Wide[] = [];
+function page(n: number, m: number): () => string {{
+  {render}
+}}
+function hold(): void {{ {held} }}
+function other(n: number, m: number): () => string {{ return () => `other ${{n}} ${{m}}`; }}
+function say(): void {{
+  const is = held.length === 0 ? \"none\" : `${{outdated(held[0])}}`;
+  console.log(`swaps ${{swaps()}} held ${{is}} its ${{outdated(page)}}`);
+}}
+const says = [say];
+const holds = [hold];
+const made: (() => string)[] = [];
+async function main() {{
+  made.push(page(1, 2));
+  holds[0]();
+  while (true) {{
+    says[0]();
+    await sleep(10);
+  }}
+}}
+"
+        )
+    };
+    let (dir, cache) = (TestDir::new(), TestDir::new());
+    save(
+        &dir.path().join("main.velt"),
+        &main("held.push(page);", RENDER),
+    );
+    let at = cache.path().to_string_lossy().into_owned();
+    let env = [
+        STAYS,
+        ("VELT_BUILD_CACHE", at.as_str()),
+        ("VELT_PREBUILT_HOOKS", "0"),
+        ("VELT_DEV_KEEP", "100"),
+    ];
+    let start = || Dev::start_with_env(dir.path(), &["-v"], &env);
+    let says = |dev: &Dev, mark: Mark, line: &str| {
+        (dev.wait_stderr(mark, line)).unwrap_or_else(|e| panic!("{e}"));
+    };
+    let edited = |dev: &Dev| {
+        (dev.wait_stdout(Mark::default(), "swaps 0 held false its false"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mark = dev.mark();
+        save(
+            &dir.path().join("main.velt"),
+            &main("held.push(other);", RENDER_MORE),
+        );
+        says(dev, mark, SWAPPED);
+        (dev.wait_stdout(mark, "swaps 1 held true its true")).unwrap_or_else(|e| panic!("{e}"));
+    };
+    let first = start();
+    says(
+        &first,
+        Mark::default(),
+        "velt dev: kept this version for the next start",
+    );
+    drop(first);
+    let second = start();
+    for line in [
+        "velt dev: runs the version kept from the last start",
+        "velt dev: the version handed over is checked",
+    ] {
+        says(&second, Mark::default(), line);
+    }
+    edited(&second);
 }
