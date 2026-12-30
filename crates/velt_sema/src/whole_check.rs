@@ -103,7 +103,7 @@ fn check_renaming(
         },
         false => None,
     };
-    let rewrite_start = std::time::Instant::now();
+    let rewrite_start = timings::now();
     let rewritten = source_rewrites::of(modules, root, std_facts.as_ref());
     // What `call_sigs` reads std's function names from (`units::std_facts::of`).
     let call_sigs_input = rewritten.call_sigs_input(input);
