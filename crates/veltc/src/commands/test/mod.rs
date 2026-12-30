@@ -410,7 +410,7 @@ impl Run<'_> {
         for var in harness::CHILD_VARS {
             command.env_remove(var);
         }
-        let status = command.status();
+        let status = crate::link::start(&runner, || command.status());
         let _ = std::fs::remove_file(&plan_file);
         if let Some(results) = &results {
             keep_passed(results, &built, &mut harnesses);
