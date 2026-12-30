@@ -14,7 +14,9 @@
 //! write-rename-touch sequence triggers one rebuild; for a reload into a running program after
 //! [`FIRST`], as its host makes sure of what it read before it acts on it (`swap::settled`).
 //! A file that holds what the last build read of it is no change, whatever its time says
-//! (`contents`).
+//! (`contents`). A directory replaced by another under its name (a tool that swaps `src` for a new
+//! copy, a branch switch and back) is watched again (`replaced`): the notifications are of the
+//! directory, not of its name.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -22,10 +24,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
 use notify::event::{ModifyKind, RenameMode};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{Event, EventKind, RecommendedWatcher};
 
 mod contents;
 mod links;
+mod replaced;
 mod snapshot;
 pub use contents::contents_hash;
 pub use snapshot::Snapshot;
@@ -81,7 +84,13 @@ struct Notifier {
     events: Receiver<notify::Result<Event>>,
     /// Taken from `events` by [`Watcher::wait`].
     waiting: Vec<notify::Result<Event>>,
-    watched: BTreeSet<PathBuf>,
+    /// The directories to watch, each with the one that is watched under its name (`None`: there
+    /// is none now).
+    watched: BTreeMap<PathBuf, Option<replaced::Which>>,
+    /// Those of them a notification said were deleted or renamed.
+    lost: BTreeSet<PathBuf>,
+    /// When they were last looked for under their names.
+    looked: Instant,
 }
 
 /// What a notification says happened to a path.
@@ -106,6 +115,14 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 fn is_source(path: &Path) -> bool {
     vpm::sources::is_source_file(path)
+}
+
+/// The directory `file` is in.
+fn directory(file: &Path) -> PathBuf {
+    match file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
 }
 
 /// The source files in `dir`.
@@ -239,18 +256,7 @@ impl Watcher {
     /// that may have been saved during the build.
     fn watch_dirs(&mut self, snap: &Snapshot) -> bool {
         let mut newer = false;
-        let wanted: BTreeSet<PathBuf> = self
-            .files
-            .keys()
-            .filter_map(|f| f.parent())
-            .map(|d| {
-                if d.as_os_str().is_empty() {
-                    PathBuf::from(".")
-                } else {
-                    d.to_path_buf()
-                }
-            })
-            .collect();
+        let wanted: BTreeSet<PathBuf> = self.files.keys().map(|f| directory(f)).collect();
         for dir in &wanted {
             if !self.dirs.contains_key(dir) {
                 let exempt = self.is_written_once(dir);
@@ -267,6 +273,13 @@ impl Watcher {
             }
         }
         self.dirs.retain(|d, _| wanted.contains(d));
+        self.watch_where_they_are();
+        newer
+    }
+
+    /// Asks for notifications of the watched files' directories, and of those that links among the
+    /// files lead to, where each is now.
+    fn watch_where_they_are(&mut self) {
         self.aliases = self
             .files
             .keys()
@@ -276,13 +289,13 @@ impl Watcher {
             .collect();
         if let Some(notifier) = &mut self.notifier {
             self.links = links::Links::of(self.files.keys());
+            let wanted: BTreeSet<PathBuf> = self.dirs.keys().cloned().collect();
             let linked = self.links.dirs(&wanted);
             let all = wanted.into_iter().chain(linked).collect();
             if notifier.watch(&all).is_err() {
                 self.notifier = None;
             }
         }
-        newer
     }
 
     /// Check once; `Some(first change time)` when changes have settled.
@@ -295,7 +308,7 @@ impl Watcher {
                 self.check_all()
             }
             None => self.check_all(),
-        };
+        } | self.check_replaced();
         let now = Instant::now();
         if changed {
             self.dirty_since.get_or_insert(now);
@@ -433,30 +446,17 @@ impl Notifier {
             watcher,
             events,
             waiting: vec![],
-            watched: BTreeSet::new(),
+            watched: BTreeMap::new(),
+            lost: BTreeSet::new(),
+            looked: Instant::now(),
         })
-    }
-
-    /// Watch exactly `dirs`.
-    fn watch(&mut self, dirs: &BTreeSet<PathBuf>) -> notify::Result<()> {
-        for gone in self.watched.difference(dirs) {
-            let _ = self.watcher.unwatch(gone);
-        }
-        self.watched.retain(|d| dirs.contains(d));
-        for dir in dirs {
-            if !self.watched.contains(dir) && dir.is_dir() {
-                self.watcher.watch(dir, RecursiveMode::NonRecursive)?;
-                self.watched.insert(dir.clone());
-            }
-        }
-        Ok(())
     }
 
     /// The paths reported since the last call, in order, with what happened to them (reads
     /// are not changes); `Err` when the notifier reported an error and can no longer be
     /// trusted.
     fn changed_paths(&mut self) -> Result<Vec<(Seen, PathBuf)>, ()> {
-        let mut paths = vec![];
+        let mut paths: Vec<(Seen, PathBuf)> = vec![];
         for event in self.waiting.drain(..).chain(self.events.try_iter()) {
             let event = event.map_err(|_| ())?;
             let seen = match event.kind {
@@ -478,9 +478,13 @@ impl Notifier {
             };
             paths.extend(event.paths.into_iter().map(|p| (seen, p)));
         }
+        let gone = paths.iter().filter(|(seen, _)| *seen == Seen::Gone);
+        self.lost(gone.map(|(_, path)| path));
         Ok(paths)
     }
 }
 
+#[cfg(test)]
+mod replaced_tests;
 #[cfg(test)]
 mod tests;
