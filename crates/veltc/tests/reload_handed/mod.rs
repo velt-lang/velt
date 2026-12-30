@@ -147,6 +147,58 @@ fn edits_are_handed_over(case: &Case) {
     case.was_right();
 }
 
+/// A handler goes in, is swapped in, and is taken out, which restarts the program, as a value may still call it.
+/// The version that is handed over then is the one its sources give: how the gone function took its arguments is
+/// no part of it.
+#[test]
+fn a_handler_that_was_taken_out_is_no_other_program() {
+    let part = |more: &str| {
+        format!("const all: (() => string)[] = [];\nfunction add(f: () => string): void {{ all.push(f); }}\nexport function part(): string {{\n  if (all.length < 1) {{ add(() => \"part1\"); }}\n{more}  return all.map((f) => f()).join(\" \");\n}}\n")
+    };
+    let case = Case::start(&program("", "one", ""), &[]);
+    let mark = case.save("part.velt", &part(""));
+    case.says(mark, CHECKED);
+    let taken_out = "was removed, but live values may still call it";
+    for _ in 0..2 {
+        let more = "  if (all.length < 2) { add(() => \"more\"); }\n";
+        let mark = case.save("part.velt", &part(more));
+        case.says(mark, "velt dev: hot-swapped");
+        case.prints(mark, "own1 part1 more");
+        let mark = case.save("part.velt", &part(""));
+        case.says(mark, taken_out);
+        case.says(mark, CHECKED);
+    }
+    case.was_right();
+}
+
+/// What a use of std counted stays counted in the running program when the use is taken out. The version that is
+/// handed over then is still the one its sources give, which have no type of that name.
+#[test]
+fn a_use_of_std_that_was_taken_out_is_no_other_program() {
+    let part = |more: &str| {
+        format!("export function part(): string {{\n  const out = [\"part1\"];\n  {more}\n  return out.join(\" \");\n}}\n")
+    };
+    let sort = "out.push(\"a\"); out.sort((a, b) => a < b ? -1 : 1);";
+    let any = "const a: any = { n: out[0] }; out.push(String(a.n));";
+    let map =
+        "const m = new Map<string, number>([[\"m\", 1]]); m.forEach((v, k) => { out.push(k); });";
+    for (use_it, prints) in [
+        (sort, "own1 a part1"),
+        (any, "own1 part1 part1"),
+        (map, "own1 part1 m"),
+    ] {
+        let case = Case::start(&program("", "one", ""), &[]);
+        let mark = case.save("part.velt", &part(use_it));
+        case.prints(mark, prints);
+        let mark = case.save("part.velt", &part(""));
+        case.prints(mark, "own1 part1");
+        let mark = case.save("main.velt", &program("", "two", ""));
+        case.prints(mark, "two");
+        case.says(mark, CHECKED);
+        case.was_right();
+    }
+}
+
 /// Closures the cycle collector looks into are in its list of types in the same order, whether the version was
 /// made from the one before or anew: one that comes between others, goes and comes again.
 #[test]

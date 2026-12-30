@@ -243,18 +243,21 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    version that created it.
 5. **Handler state survives**: closure environments (such as `shared` counters) carry over a hot
    swap when the environment layout is unchanged, the common case.
-6. **Old code never runs on without a word.** A closure that captures something else than before, or that is
-   gone, is swapped too: values made before keep their environment and their code, new ones get the new. The
-   program counts the values of each of its closures (velt_vir `lower/closure/living.rs`: one word per
-   closure, more where an environment is made or copied, less where its memory is given back; only in code
-   for `velt dev`). When no old one is left a second after the swap (a page drawn again makes its handlers
-   anew), nothing is said. While some are, `velt dev` says which closure it is and makes the restart ready
-   beside the running program (veltc `dev/swap/stale.rs`, `dev/restart_behind.rs`), as if the save had
-   restarted it; if the last old one ends first, that is given up. A save in between gives it up too, and
-   the old ones of all versions count from then on, each with its second from the swap that left it. The
-   count never says too few: what is not given back in the way of all others counts for good. A closure that
-   captures nothing has no environment, so one that was made may live anywhere: then the save restarts at
-   once. So it does under `velt dev --control`, where the editor says when to restart.
+6. **Old code never runs on without a word.** A closure that captures something else than before, or that
+   is gone, is swapped too: values made before keep their environment and their code, new ones get the
+   new. The program counts the values of each of its closures (velt_vir `lower/closure/living.rs`: one
+   word per closure, more where an environment is made or copied, less where its memory is given back;
+   only in code for `velt dev`). The body of an async or generator closure goes on without the value it
+   was called by, so each of its states counts too, until it is finished. When no old one is left a
+   second after the swap (a page drawn again makes its handlers anew), nothing is said. While some are,
+   `velt dev` says which closure it is and makes the restart ready beside the running program (veltc
+   `dev/swap/stale.rs`, `dev/restart_behind.rs`), as if the save had restarted it; if the last old one
+   ends first, that is given up. A save in between gives it up too, and the old ones of all versions
+   count from then on, each with its second from the swap that left it. The count never says too few:
+   what is not given back in the way of all others counts for good. A closure that is taken out and put
+   back is another one, with a number that no version has used. A closure that captures nothing has no
+   environment, so one that was made may live anywhere: then the save restarts at once. So it does under
+   `velt dev --control`, where the editor says when to restart.
 
 ## Compilation
 

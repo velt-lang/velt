@@ -3,6 +3,9 @@
 //! the program restarts when they stay (veltc `dev/swap/stale.rs`). Each closure of the program has
 //! a word, by its name in the source, which one session's versions share as they do a static atomic's.
 //!
+//! The body of an async or generator closure goes on when the value it was called by is gone: each of its states
+//! counts too, from where it is made until it is finished.
+//!
 //! An environment counts from where it is made, or copied, until its memory is given back; one in a
 //! frame until the scope it is made in ends. A value without an environment is copied without a word
 //! of it, so that one was made is all there is to say ([`LIVING_UNCOUNTED`]). What isn't given back in the way of
@@ -46,6 +49,15 @@ impl Cx<'_> {
     }
 }
 
+impl Cx<'_> {
+    /// [`Self::living_word`] of `def` for its states, if it is a closure whose calls make some.
+    pub(in crate::lower) fn living_state(&mut self, def: DefId) -> Option<StaticId> {
+        let f = self.fn_def(def);
+        let has = (f.is_async || f.is_generator) && self.is_closure_literal(def);
+        has.then(|| self.living_word(def)).flatten()
+    }
+}
+
 impl FnLower<'_, '_> {
     fn count_living(&mut self, word: StaticId, op: Rmw) {
         let word = Operand::Const(Const::Static(word), Ty::Ptr);
@@ -71,6 +83,21 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A state of the async or generator closure `def` is made: its body runs, or can, also after the value it was
+    /// called by is gone.
+    pub(in crate::lower) fn note_state_made(&mut self, def: DefId) {
+        if let Some(word) = self.cx.living_state(def) {
+            self.count_living(word, Rmw::Add);
+        }
+    }
+
+    /// The state this poll function runs is finished: it returned, threw, was cancelled or closed.
+    pub(in crate::lower) fn note_state_ended(&mut self) {
+        if let Some(word) = self.asyncx.as_ref().and_then(|a| a.living()) {
+            self.count_living(word, Rmw::Sub);
+        }
+    }
+
     /// A value of closure `def` that nothing outside this frame keeps: it lives until the innermost
     /// scope ends.
     pub(in crate::lower) fn note_living_here(&mut self, def: DefId) {
@@ -87,13 +114,14 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn note_made_uncounted(&mut self, def: DefId) {
         if let Some(word) = self.cx.living_word(def) {
             let word = Operand::Const(Const::Static(word), Ty::Ptr);
+            // (Twice, so that a state that ends after this leaves enough.)
             let store = AtomicCall::Store {
                 bits: 64,
                 order: Order::Relaxed,
             };
             self.atomic_call(
                 store,
-                vec![word, cint(i128::from(LIVING_UNCOUNTED), Ty::U64)],
+                vec![word, cint(i128::from(LIVING_UNCOUNTED) * 2, Ty::U64)],
             );
         }
     }

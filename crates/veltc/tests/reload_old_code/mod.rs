@@ -6,6 +6,7 @@ use super::*;
 const SWAPPED: &str = "velt dev: hot-swapped";
 const IN_USE: &str = "is still in use: the program restarts with the new version";
 const RESTARTED: &str = "velt dev: restarted (";
+const CHECKED: &str = "velt dev: the version handed over is checked";
 const NONE_LEFT: &str = "velt dev: no function made before is in use any more: no restart";
 
 /// How long old code may stay in these tests.
@@ -47,6 +48,14 @@ impl Case {
         (self.dev.wait_stderr(mark, line)).unwrap_or_else(|e| panic!("{e}"));
     }
 
+    /// The program restarts with the version it is handed, and that is the one its sources give: known some
+    /// seconds after.
+    fn restarts_right(&self, mark: Mark) {
+        self.says(mark, RESTARTED);
+        self.says(mark, CHECKED);
+        assert_eq!(self.said(mark, "a fault in velt"), 0);
+    }
+
     fn prints(&self, mark: Mark, line: &str) {
         (self.dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{e}"));
     }
@@ -61,13 +70,17 @@ impl Case {
 /// one that is built.
 #[test]
 fn a_function_that_stays_restarts_the_program_behind() {
-    for hands in ["on", "off"] {
+    // The save after comes when the version handed over is checked, or before.
+    for (hands, waits) in [("on", true), ("on", false), ("off", false)] {
         let case = Case::start(&program("`one ${n}`", "", ""), &[("VELT_DEV_HANDS", hands)]);
         case.prints(Mark::default(), "one 1");
         let mark = case.save(&program("`two ${n} ${m}`", "", ""));
         case.says(mark, SWAPPED);
         case.says(mark, IN_USE);
-        case.says(mark, RESTARTED);
+        match waits {
+            true => case.restarts_right(mark),
+            false => case.says(mark, RESTARTED),
+        }
         case.prints(mark, "two 1 2");
         assert_eq!(case.said(mark, IN_USE), 1, "{hands}");
         // The new program is the version saved last, and takes the next save.
@@ -196,6 +209,16 @@ async function round(plus: number, more: number): Promise<string> {
   const keeps: ((f: () => number) => void)[] = [(f) => { stored.push(f); }];
   keeps[0](() => plus + MORE);
   const stays = stored[0]();
+  const steps = async function* () { yield plus + MORE; await sleep(1); yield plus; };
+  let stepped = 0;
+  for await (const v of steps()) { stepped += v; }
+  for await (const v of steps()) { stepped += v; if (v > 0) break; }
+  const unstarted = gen();
+  const refuses = async () => { await sleep(1); if (plus + MORE > 0) throw new Error(\"no\"); return 1; };
+  try { await refuses(); } catch (e) { stepped += 1; }
+  const first = await Promise.race([running(), (async () => { await sleep(2); return plus + MORE; })()]);
+  const task2 = spawn(running());
+  if (stepped < 0 || first < 0 || (await task2) < 0) console.log(unstarted);
   return `${lent} ${nested} ${given} ${called} ${copies.length} ${caught} ${waited} ${both.length} ${made} ${early} ${sum} ${here} ${stays}`;
 }
 // (Not awaited by its name: `main` would hold its state, and restart.)
@@ -260,7 +283,72 @@ fn a_function_given_away_is_found_whoever_holds_it() {
         let mark = case.save(&source(give, "`two ${n} ${m}`"));
         case.says(mark, SWAPPED);
         case.says(mark, IN_USE);
-        case.says(mark, RESTARTED);
+        case.restarts_right(mark);
         assert_eq!(case.said(mark, IN_USE), 1, "{give}");
+    }
+}
+
+/// The body of an async or generator closure goes on after the value it was called by is gone: a loop without
+/// end, a promise that comes after the save, a generator left in the middle or before it started.
+#[test]
+fn a_body_that_still_runs_is_old_code_in_use() {
+    let source = |give: &str, now: &str| {
+        format!(
+            "const steps: Iterator<string>[] = [];\nconst later: AsyncGenerator<string>[] = [];\nfunction \
+             setup(n: number, m: number): void {{\n  {}\n}}\nconst setups = [setup];\nasync function main() \
+             {{\n  setups[0](1, 2);\n  while (true) {{\n    console.log(\"runs\");\n    await sleep(10);\n  \
+             }}\n}}\n",
+            give.replace("NOW", now)
+        )
+    };
+    for give in [
+        "const f = async () => { while (true) { console.log(NOW); await sleep(20); } }; spawn(f());",
+        "spawn(async () => { while (true) { console.log(NOW); await sleep(20); } });",
+        "const f = async () => { await sleep(1000000000); console.log(NOW); }; f().then(() => {});",
+        "const f = function* () { yield NOW; yield NOW; }; const g = f(); g.next(); steps.push(g);",
+        "const f = function* () { yield NOW; }; steps.push(f());",
+        "const f = async function* () { yield NOW; }; later.push(f());",
+    ] {
+        let case = Case::start(&source(give, "`one ${n}`"), &[]);
+        case.prints(Mark::default(), "runs");
+        let mark = case.save(&source(give, "`two ${n} ${m}`"));
+        case.says(mark, SWAPPED);
+        case.says(mark, IN_USE);
+        case.restarts_right(mark);
+        assert_eq!(case.said(mark, IN_USE), 1, "{give}");
+    }
+}
+
+/// The only closure of a function is taken out and put back, twice, with a value of the first version kept and
+/// without: each time it is another one, and the kept one goes on as it is.
+#[test]
+fn a_function_taken_out_and_put_back_is_another_one() {
+    let source = |made: &str, keep: bool| {
+        format!(
+            "const kept: (() => string)[] = [];\nfunction plain(): string {{ return \"plain\"; }}\nfunction \
+             make(n: number): () => string {{ {made} }}\nconst makes = [make];\nconst plains = [plain];\nasync function main() {{\n  \
+             while (true) {{\n    const f = plains[0]() === \"\" ? plains[0] : makes[0](1);\n    if ({keep} && kept.length === 0) kept.push(f);\n    \
+             console.log(f() + \" kept \" + (kept.length > 0 ? kept[0]() : \"none\"));\n    await sleep(10);\n  \
+             }}\n}}\n"
+        )
+    };
+    let long = ("VELT_DEV_OLD_CODE_MS", "600000");
+    for (keep, kept) in [(true, "in 1"), (false, "none")] {
+        let (inside, out) = (
+            source("return () => `in ${n}`;", keep),
+            source("return plain;", keep),
+        );
+        let case = Case::start(&inside, &[long]);
+        case.prints(Mark::default(), &format!("in 1 kept {kept}"));
+        for _ in 0..2 {
+            for (text, says) in [(&out, "plain"), (&inside, "in 1")] {
+                let mark = case.save(text);
+                case.says(mark, SWAPPED);
+                case.prints(mark, &format!("{says} kept {kept}"));
+            }
+        }
+        let said = case.dev.stderr_since(Mark::default());
+        let other = |l: &&String| l.contains("restarted") || l.contains("error");
+        assert_eq!(said.iter().find(other), None, "{said:?}");
     }
 }

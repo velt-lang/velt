@@ -240,8 +240,9 @@ fn same(
     let counted = carried.seed.clone().unwrap_or_default();
     let next = sess.counted_seed.take();
     let closures = sess.closures.take();
-    if !next.as_ref().is_some_and(|next| next.counts_as(&counted)) {
-        return Err("other types are counted".into());
+    let next = next.ok_or("its types were not counted")?;
+    if let Some(what) = next.unlike(&counted) {
+        return Err(format!("other types are counted: {what}"));
     }
     // By number: how many each function has had before matters to the closures of a process, which this one
     // started without.
@@ -266,7 +267,7 @@ fn same(
     carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
-    carried.seed = next;
+    carried.seed = Some(next);
     carried.closures = closures;
     if carried.kept_lowering.is_some() {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));

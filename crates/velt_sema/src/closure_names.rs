@@ -405,11 +405,14 @@ impl ClosureNames {
         // Those of a function that makes none any more.
         for (name, family) in now.0.iter_mut() {
             if !family.here && self.0.get(name).is_some_and(|f| f.here) {
-                let gone = family.closures.iter().map(|c| LeftClosure {
-                    was: format!("{name}{MARK}{}}}", c.number),
-                    declared: None,
-                    span: None,
-                });
+                // None of them has its number again: values made before may keep it for good.
+                let gone = std::mem::take(&mut family.closures)
+                    .into_iter()
+                    .map(|c| LeftClosure {
+                        was: format!("{name}{MARK}{}}}", c.number),
+                        declared: None,
+                        span: None,
+                    });
                 family.left = gone.collect();
             }
         }

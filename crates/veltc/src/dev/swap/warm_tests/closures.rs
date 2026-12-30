@@ -180,6 +180,32 @@ export function last(xs: number[]): number {
     }
 }
 
+/// All literals of a function taken out and put back, twice: each time they are others than those before, as values
+/// of those may be kept, in the warm program as in the cold one.
+#[test]
+fn literals_put_back_have_numbers_no_version_had() {
+    let within = MAIN.replace(
+        "function main",
+        "function plain(): string { return \"p\"; }\nfunction main",
+    );
+    let within = within.replace("make(1))", "[...make(1), plain])");
+    let out = within
+        .replace("() => `a ${n}`", "plain")
+        .replace("() => `b ${n + 1}`", "plain");
+    let mut d = Differential::start(&[("main.velt", &within)]).expect("the program builds");
+    assert_eq!(numbered(&d, "\"a \""), ["make::{closure#0}"]);
+    for a in [2, 4] {
+        for text in [&out, &within] {
+            let took = d.reload(&[("main.velt", text)]);
+            assert!(matches!(took, Reload::Warm), "{took:?}");
+        }
+        // (The code of those before may be there yet, for their values.)
+        let all = numbered(&d, "\"a \"");
+        let new = format!("make::{{closure#{a}}}");
+        assert!(all.contains(&new), "{all:?}: {new}");
+    }
+}
+
 /// A function literal that takes one more capture or parameter, given to a function of another file whose
 /// caller keeps a part of what the literal gets: a reload goes warm with the cold program or refuses.
 #[test]
