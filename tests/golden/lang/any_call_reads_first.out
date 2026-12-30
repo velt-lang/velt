@@ -1,0 +1,11 @@
+field 3 103
+method 4 204
+class 4 -4 9
+getter 8 get,arg
+proxy 15 trap m,arg
+3 bc 7 3
+true
+key 3 103
+no m 0
+true arg
+kept x new y

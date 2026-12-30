@@ -29,7 +29,7 @@ pub(crate) fn of(program: &Program, defined: &[usize]) -> Part {
     });
     let mut funcs: Vec<Function> = (defined.iter())
         .map(|&i| {
-            let mut f = program.funcs[i].clone();
+            let mut f = program.funcs[i].whole().into_owned();
             for_each_id(&mut f, &mut |id| part.renumber(id));
             f
         })

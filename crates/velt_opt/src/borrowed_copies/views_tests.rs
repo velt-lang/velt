@@ -99,7 +99,7 @@ fn kit() -> Kit {
     let b0 = wb.block();
     let first = Place {
         local: sp,
-        proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)].into(),
     };
     wb.assign(b0, w, Rvalue::Use(copy_place(first)));
     wb.ret(b0, copy_local(w));
@@ -122,7 +122,7 @@ fn kit() -> Kit {
 fn field_of(p: Local, obj: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(n)].into(),
     }
 }
 
