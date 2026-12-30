@@ -170,6 +170,90 @@ fn a_body_edit_swaps_for_calls_and_function_values() {
     assert_eq!(reload(edit), (swapped(1), "2\n2\n7\n".into()));
 }
 
+/// The first version is made of bodies put away as of others, and its functions are checked as they
+/// are read: every one with a fault is named, and nothing is made.
+#[test]
+fn a_start_from_bodies_put_away_runs_and_checks_them() {
+    let load = |edit: &dyn Fn(&mut Program), packed: bool| {
+        let mut p = program(&V1);
+        edit(&mut p);
+        if packed {
+            p.funcs.iter_mut().for_each(Function::pack);
+        }
+        let mut session = DevSession::new(&stub_symbols());
+        let loaded = session.load(&p)?;
+        Ok(call_capturing(loaded.main()))
+    };
+    let faults = |p: &mut Program| {
+        for f in
+            (p.funcs.iter_mut()).filter(|f| f.symbol.starts_with("task$") || f.symbol == "answer")
+        {
+            f.blocks[0].term = Terminator::Return(Operand::Const(Const::Unit, Unit));
+        }
+    };
+    for packed in [false, true] {
+        assert_eq!(load(&|_| (), packed), Ok((0, "1\n1\n7\n".to_string())));
+        let said: String = load(&faults, packed).expect_err("two faults");
+        assert!(said.starts_with("invalid VIR:"), "{said}");
+        assert!(
+            said.contains("answer") && said.contains("task$poll"),
+            "{said}"
+        );
+    }
+}
+
+/// Reads the functions of `p` as the passes do that have them out ([`crate::reader`]).
+fn read_ahead(p: &Program) -> Vec<Option<crate::FunctionRead>> {
+    let read = crate::reader(p);
+    let funcs = p.funcs.iter().enumerate();
+    funcs.map(|(i, f)| Some(read(i, &f.whole()))).collect()
+}
+
+/// A start whose functions were read ahead, all of them or some, and the save after it.
+#[test]
+fn functions_read_ahead_start_and_swap_as_others() {
+    for all in [true, false] {
+        let mut p = program(&V1);
+        p.funcs.iter_mut().for_each(Function::pack);
+        let mut read = read_ahead(&p);
+        if !all {
+            read.iter_mut().step_by(2).for_each(|r| *r = None);
+        }
+        let mut session = DevSession::new(&stub_symbols());
+        session.knows(read);
+        let loaded = session.load(&p).expect("load");
+        assert_eq!(call_capturing(loaded.main()), (0, "1\n1\n7\n".to_string()));
+        let next = program(&Edit { value: 2, ..V1 });
+        assert_eq!(session.reload(&next), Ok(swapped(1)));
+        assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".to_string()));
+    }
+}
+
+/// What was wrong with a function read ahead is the start's answer.
+#[test]
+fn a_fault_read_ahead_is_named() {
+    let mut p = program(&V1);
+    let answer = p.funcs.iter_mut().find(|f| f.symbol == "answer").unwrap();
+    answer.blocks[0].term = Terminator::Return(Operand::Const(Const::Unit, Unit));
+    let mut session = DevSession::new(&stub_symbols());
+    session.knows(read_ahead(&p));
+    let Err(said) = session.load(&p) else {
+        panic!("a fault")
+    };
+    assert!(said.contains("answer"), "{said}");
+}
+
+/// A function changed after it was read is a fault of the compiler's, which one with debug assertions sees.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "`answer` was changed after it was read")]
+fn a_function_changed_after_it_was_read_is_noticed() {
+    let read = read_ahead(&program(&V1));
+    let mut session = DevSession::new(&stub_symbols());
+    session.knows(read);
+    let _ = session.load(&program(&Edit { value: 2, ..V1 }));
+}
+
 #[test]
 fn a_new_function_swaps_in_even_when_every_id_shifts() {
     let edit = Edit { helper: true, ..V1 };
