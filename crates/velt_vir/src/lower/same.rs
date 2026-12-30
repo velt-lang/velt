@@ -394,7 +394,7 @@ impl FnLower<'_, '_> {
         let dp = self.operand_place(data, Ty::Ptr);
         Operand::Copy(Place {
             local: dp.local,
-            proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(1)].into(),
         })
     }
 
@@ -433,7 +433,7 @@ impl FnLower<'_, '_> {
         let word = |p| {
             let at = Place {
                 local: p,
-                proj: vec![Proj::Deref(Ty::Ptr)],
+                proj: [Proj::Deref(Ty::Ptr)].into(),
             };
             Operand::Copy(at)
         };

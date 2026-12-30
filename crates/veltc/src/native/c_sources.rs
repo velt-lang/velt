@@ -36,6 +36,15 @@ pub fn first_for_target(target: &str) {
     );
 }
 
+/// Says that a program with the C library `library` of `package` runs only where Visual C++'s
+/// redistributable is, as its DLL needs `dlls` of that.
+pub fn needs_redistributable(package: &str, library: &str, dlls: &[String]) {
+    crate::style::warning(&format!(
+        "the DLL of `{package}`'s C library `{library}` needs {}: programs with it start only where the Visual C++ redistributable is installed (its crate asks for that runtime, or links a library that does)",
+        dlls.join(" and ")
+    ));
+}
+
 /// Is a library of `c_libs` built from `sources`?
 pub fn are_built(c_libs: &[String]) -> bool {
     c_libs.iter().any(|l| l.starts_with(BUNDLED))
@@ -104,9 +113,36 @@ fn build(
             }
         },
         first_for_target: &|| first_for_target(target),
+        needs_redistributable: &|library, dlls| {
+            needs_redistributable(&manifest.package.name, library, dlls);
+        },
         stop,
+        kept: Some(&InCache),
     })
 }
+
+/// The bundles of C libraries in the build cache, for every checkout that has the same sources.
+struct InCache;
+
+impl c_build::Kept for InCache {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        crate::build_cache::cache()?.get_key(KIND, &of_this_velt(key))
+    }
+
+    fn put(&self, key: &str, packed: &[u8]) {
+        if let Some(cache) = crate::build_cache::cache() {
+            cache.put_key(KIND, &of_this_velt(key), packed);
+        }
+    }
+}
+
+fn of_this_velt(key: &str) -> velt_build_cache::Key {
+    let velt = crate::build_cache::compiler_identity();
+    velt_build_cache::Key::of(&[&velt.0, key.as_bytes()])
+}
+
+/// The build cache's kind of entry.
+const KIND: &str = "c-bundle";
 
 /// A program's C libraries as its link or its host takes them.
 pub struct Linked {

@@ -96,6 +96,7 @@ mod host;
 mod int;
 mod intrinsic;
 mod packed;
+mod path;
 mod place;
 mod print;
 mod trim;
@@ -104,7 +105,8 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
-pub use packed::Packed;
+pub use packed::{CallNotes, ConstArgs, Packed, Packer};
+pub use path::ProjPath;
 pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -184,7 +186,7 @@ impl Ty {
 
 /// Memory layout of an aggregate. For enums, lowering emits one "view" aggregate per variant
 /// (tag + payload fields at their offsets) and uses `Proj::Cast` to reinterpret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AggLayout {
     /// Debug name, e.g. `string`, `Point`, `Shape::Circle`.
     pub name: String,
@@ -330,8 +332,8 @@ pub struct Function {
     /// `Agg` of its words (`CRet::Words`). `None` for every other function.
     pub c_abi: Option<CAbi>,
     /// The body put away small (`packed.rs`): `blocks` and `locs` are empty then, and `locals` are the
-    /// parameters'. Only a program that nobody changes any more has such functions, while its code is
-    /// generated; empty for every other.
+    /// parameters'. Only what `velt dev` keeps of a program has such functions, and a program whose code
+    /// is being generated and that nobody changes any more; empty for every other.
     pub packed: Packed,
 }
 
@@ -462,7 +464,7 @@ impl LocalDecl {
 }
 
 /// Read-only data (string literal bytes, vtables, …), or a word the program writes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StaticData {
     pub bytes: Vec<u8>,
     pub align: u32,
@@ -543,14 +545,14 @@ pub enum Proj {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub local: Local,
-    pub proj: Vec<Proj>,
+    pub proj: ProjPath,
 }
 
 impl Place {
     pub fn local(l: Local) -> Self {
         Place {
             local: l,
-            proj: vec![],
+            proj: [].into(),
         }
     }
 }

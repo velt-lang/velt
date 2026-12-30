@@ -76,6 +76,8 @@
 //!   <file>` writes the keys of the runs of every golden that passed. CI keeps the keys of the
 //!   run that tested `main`'s newest commit (maintaining.md "Merging").
 //!
+//! `VELT_GOLDEN_CHECK=1` also compares the errors of `velt check` with those of the build for
+//! every .err in lang/errors. Two programs with callbacks always run both ways.
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
 //! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
 //! CI can spread the goldens over several machines. The goldens `VELT_CHANGED_TESTS` lists are checked
@@ -451,6 +453,7 @@ fn check_runs(
             ));
             return failures;
         }
+        failures.extend(golden_checks::compare_check(velt, f, rel, work, &stderr));
         // An expected path is written with `/`, and Windows prints `\` in a diagnostic.
         let same_slashes = |s: &str| {
             if cfg!(windows) {

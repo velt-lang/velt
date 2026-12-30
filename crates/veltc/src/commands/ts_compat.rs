@@ -125,7 +125,7 @@ fn package_folders() -> Result<Vec<PathBuf>, String> {
                               src/models`";
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
-    let Some(root) = vpm::manifest::find_package_root(&cwd) else {
+    let Some(root) = vpm::manifest::package_around(&cwd)? else {
         return Err(format!(
             "`velt check --ts-compat` without paths lints the folders a package's `tsCompat` \
              lists, but there is no `package.velt` in `{}` or any parent directory. {NAME_PATHS}",
