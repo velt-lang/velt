@@ -25,7 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_vir::vir::{self, FuncId, Linkage};
 
-use super::entry_stubs::Words;
+use super::entry_stubs::{no_body, Words};
 use super::facts;
 use super::running::Running;
 use super::{invalid, part, refresh, roles, version, DevSession, JitProgram, Statics};
@@ -120,6 +120,26 @@ fn reaches_state(symbol: &str) -> bool {
     of.contains(&symbol)
 }
 
+/// The functions C calls (`stops_unwind`), and what they call. No start may have called them, and none may
+/// wait: a signal's handler runs in the middle of anything, also of [`wait`] and on the thread that makes the
+/// code, and the exit's flush of standard output on a thread that may be the last one.
+fn called_by_c(program: &vir::Program) -> FxHashSet<usize> {
+    let mut all: Vec<usize> = (program.funcs.iter().enumerate())
+        .filter(|(_, f)| f.stops_unwind && f.has_body())
+        .map(|(i, _)| i)
+        .collect();
+    let mut seen: FxHashSet<usize> = all.iter().copied().collect();
+    while let Some(i) = all.pop() {
+        for (f, address) in facts::references(&program.funcs[i].whole()) {
+            let f = f as usize;
+            if !address && program.funcs[f].has_body() && seen.insert(f) {
+                all.push(f);
+            }
+        }
+    }
+    seen
+}
+
 /// See [`DevSession::called`].
 #[derive(Clone)]
 pub struct Called(Arc<[(u64, &'static Words)]>);
@@ -169,8 +189,9 @@ impl DevSession {
         velt_vir::verify_tables(program).map_err(invalid)?;
         let goes_first =
             |s: &str| s == "velt_main" || roles::is_pinned(s) || reaches_state(s) || called(s);
+        let from_c = called_by_c(program);
         let first: Vec<usize> = (program.funcs.iter().enumerate())
-            .filter(|(_, f)| f.has_body() && goes_first(&f.symbol))
+            .filter(|(i, f)| f.has_body() && (goes_first(&f.symbol) || from_c.contains(i)))
             .map(|(i, _)| i)
             .collect();
         let main = *(first.iter())
@@ -193,6 +214,11 @@ impl DevSession {
             FxHashMap::default(),
             timings,
         )?;
+        for f in program.funcs.iter().filter(|f| !f.has_body()) {
+            if let Some((slot, _)) = self.slots.get(&f.symbol) {
+                slot.starts_with(no_body as *const u8);
+            }
+        }
         self.rest = Some(Left {
             left,
             statics: made.statics,

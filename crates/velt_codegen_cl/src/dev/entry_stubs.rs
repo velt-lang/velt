@@ -7,6 +7,14 @@
 //!
 //! Both are jumped to in the middle of a call, with the slot's address in the register its trampoline leaves it
 //! in (x86_64 `r11`, aarch64 `x17`). They keep every register an argument may be in, and the stack as they found it.
+//!
+//! **What orders a call's two reads.** [`Words::starts_with`] writes the code and then, with a release store, the
+//! entry. A call reads the entry (its trampoline, a plain load) and then the code (`first_call`), and must find the
+//! code the first store wrote. x86_64 keeps loads in order. aarch64 doesn't: the second address doesn't come from the
+//! first load, and the branch between them orders no load. So `first_call` begins with `dmb ishld`, which puts every load
+//! before it before every one after it: with the release store that makes the pair whole. The barrier is here
+//! and not in the trampoline, so only a first call pays. `no_code_yet` needs none: `late::wait` reads the code
+//! with an acquire load until it isn't 0, and a later load of the same word on the same thread finds that or newer.
 
 use std::arch::naked_asm;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,6 +50,12 @@ impl Words {
         self.entry
             .store(first_call as *const () as usize, Ordering::Release);
     }
+}
+
+/// The code of a function without a body, which no piece will ever have: a call of one is a fault of the
+/// compiler's, and ends the process instead of waiting for ever.
+pub(super) extern "C" fn no_body() {
+    panic!("ICE: a function without a body was called");
 }
 
 /// Waits until the function of `slot` has code.
@@ -156,6 +170,7 @@ unsafe extern "C" fn first_call() {
     naked_asm!(
         "2:",
         "adr x9, 2b",
+        "dmb ishld",
         "mov x10, #1",
         "str x10, [x17, #16]",
         "ldr x16, [x17, #8]",

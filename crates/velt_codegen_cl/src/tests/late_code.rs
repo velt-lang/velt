@@ -73,6 +73,10 @@ fn a_start_says_what_it_called() {
     let called = session.called();
     assert!(called.now().is_empty());
     call_capturing(main);
+    // Its slot points at the code itself after the first call: no later one takes the way through the note.
+    let slot = session.words("answer");
+    let load = std::sync::atomic::Ordering::Acquire;
+    assert_eq!(slot.entry.load(load), slot.code.load(load));
     let mut now = called.now();
     now.sort_unstable();
     let mut all = ["main", "answer", "task"].map(called_as);
@@ -221,15 +225,39 @@ fn calls_in_a_row_wait_for_nothing_else() {
     assert!(slowly > 20, "{slowly} of 41");
 }
 
+/// What C calls may be a signal's handler, or run at the exit: it never waits, nor does what it calls.
+#[test]
+fn what_c_calls_has_code_first() {
+    let _alone = alone();
+    let mut p = sums(3, 0);
+    let main = |f: &&mut Function| f.symbol == "run";
+    p.funcs.iter_mut().find(main).expect("run").stops_unwind = true;
+    let mut session = DevSession::new(&stub_symbols());
+    let main = (session.load_called(&p, |_| false, &mut vec![])).expect("load");
+    assert_eq!(main.main()(), 3);
+    assert_eq!(session.make_rest(&p).expect("the rest").functions, 0);
+}
+
 /// Many functions called for the first time by several threads at once, while their code is made and while a
 /// save is swapped in: each call runs what its function had before the save or after it.
 #[test]
 fn first_calls_from_several_threads_and_a_save() {
+    first_calls(12);
+}
+
+/// The same for minutes, for a machine that orders loads as aarch64 does (`cargo test … -- --ignored`).
+#[test]
+#[ignore = "takes minutes"]
+fn first_calls_thousands_of_times() {
+    first_calls(3000);
+}
+
+fn first_calls(rounds: usize) {
     let _alone = alone();
     const N: i64 = 300;
     let sum = N * (N - 1) / 2;
     let (was, edited) = (sums(N, 0), sums(N, 5));
-    for round in 0..12 {
+    for round in 0..rounds {
         let mut session = DevSession::new(&stub_symbols());
         // Half of them have code, whose first calls are noted; the others' callers wait.
         let first = |s: &str| s.ends_with(['0', '2', '4', '6', '8']);
