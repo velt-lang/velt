@@ -1,0 +1,11 @@
+// A parsed object that is handed on after it was cast, or beside it: a write to it is seen through the cast (#8084).
+type I = { n: number };
+function put(o: any): void { o.n = 9;
+}
+function main(): void {
+const data: any = JSON.parse("[{\"n\":4},{\"n\":5}]");
+const c = data[0] as I;
+for (const d of data) d.n = 9;
+console.log(c.n);
+}
+main();

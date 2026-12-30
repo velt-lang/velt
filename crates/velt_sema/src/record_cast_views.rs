@@ -13,6 +13,7 @@
 //! its result, which the record would not see, stops with a `TypeError`
 //! ([`Ctx::lost_record_writes`]), unless nothing looks at the record again (unseen.rs).
 
+mod apart;
 mod held;
 mod index;
 mod looks;

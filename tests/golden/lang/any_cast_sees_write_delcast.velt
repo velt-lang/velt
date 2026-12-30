@@ -1,0 +1,6 @@
+// A write to a parsed object after it was cast is seen through the cast, whichever way it goes (#8084).
+type I = { n?: number };
+const g: any = JSON.parse("{\"n\":4,\"m\":1}");
+const c = g as I;
+delete c.n;
+console.log(g.n);
