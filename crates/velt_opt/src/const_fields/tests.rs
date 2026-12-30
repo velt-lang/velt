@@ -173,6 +173,31 @@ fn specializes_recursive_callee_for_known_closure() {
     }
 }
 
+/// A clone that lost its body with its last caller is not called again: the next one that needs it gets a
+/// new one, with a name of its own.
+#[test]
+fn a_clone_nothing_calls_is_made_again() {
+    let original = closure_program(false);
+    let mut p = original.clone();
+    let mut specs = Specializations::default();
+    run(&mut p, &mut specs);
+    // `main` as it was: it calls `apply`, and nothing the clone.
+    let main = (p.funcs.iter()).position(|f| f.symbol == "main").unwrap();
+    p.funcs[main] = original.funcs[main].clone();
+    let live = crate::dead_funcs::live_functions(&p);
+    assert!(!live[3]);
+    specs.forget(&live);
+    crate::dead_funcs::drop_bodies(&mut p, &live);
+    assert!(run(&mut p, &mut specs));
+    assert_eq!(p.funcs.len(), 5);
+    assert!(p.funcs[4].has_body() && p.funcs[4].symbol != p.funcs[3].symbol);
+    crate::dead_funcs::run(&mut p);
+    assert_valid(&p);
+    for n in [0, 1, 5] {
+        assert_eq!(run_main(&original, n), run_main(&p, n));
+    }
+}
+
 #[test]
 fn full_pipeline_removes_indirect_calls() {
     let original = closure_program(false);

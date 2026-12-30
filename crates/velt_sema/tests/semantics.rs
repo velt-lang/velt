@@ -387,7 +387,7 @@ fn do_while_with_continue_uses_step() {
     ]));
     let main = fn_named(&p, "main");
     let w = main.body.block.stmts.iter().find_map(|s| match &s.kind {
-        S::While { step, .. } => Some(step),
+        S::While { step, .. } => Some(step.as_deref()),
         _ => None,
     });
     assert!(matches!(

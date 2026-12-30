@@ -1,7 +1,7 @@
 // A timer that a module-level value's initializer starts reads another value once the initializer is
 // done: the edit of that one makes the value again too. What requests count, and a value that started
 // nothing, stay. (`--exe` mode restarts: everything starts over.)
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { greeting, hits, plain, ran } from "./later";
 
 async function handle(path: string): Promise<string> {
