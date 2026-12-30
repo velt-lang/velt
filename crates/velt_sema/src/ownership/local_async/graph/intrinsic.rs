@@ -69,6 +69,9 @@ impl Walk<'_, '_> {
                 let why = self.why(e.span, Boundary::Spawn);
                 // The promise; `spawn(p, { worker })`'s worker index is a plain value.
                 if let Some((p, rest)) = args.split_first() {
+                    if !self.std && matches!(p.kind, E::Closure(_)) {
+                        self.g.spawn_parents.push(self.d);
+                    }
                     self.spawned(p, why);
                     rest.iter().for_each(|a| self.value(a, To::Drop));
                 }

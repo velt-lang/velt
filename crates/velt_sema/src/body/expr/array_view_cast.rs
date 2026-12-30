@@ -84,7 +84,12 @@ impl FnCx<'_, '_> {
     /// A conversion of an `any` to `t` here: when `t` holds an array, the view it may make reads
     /// that array's members through `any`, so the `any` tables need the member slots.
     pub(super) fn note_array_view_target(&mut self, t: TyId) {
-        if self.array_member(t).is_some() {
+        // (Also one in a record: `Record<string, f32[]>` of an object of `number[]`s.)
+        let mut held = t;
+        while let Some(v) = self.cx.view_record(held) {
+            held = v;
+        }
+        if self.array_member(held).is_some() {
             self.note_dyn_members();
         }
     }

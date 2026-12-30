@@ -169,9 +169,9 @@ impl FnCx<'_, '_> {
         };
         let fin = finally.map(|f| self.finally_block(f));
         let kind = S::Try {
-            body: b,
+            body: Box::new(b),
             catch: c,
-            finally: fin,
+            finally: fin.map(Box::new),
         };
         Self::push(out, kind, span);
     }

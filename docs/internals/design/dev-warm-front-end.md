@@ -20,7 +20,7 @@ The goal is that a save that edits the program's own code reaches the running pr
 
 The cold front end is a pure function of the sources, run from scratch per save. Nearly all of
 its work is std and the packages, which do not change during a session: on
-`examples/http_hello.velt` (about 20 lines of program code over std and the `http-server`
+`examples/http_hello.velt` (about 20 lines of program code over std and the `velt/net/http/server`
 package), sema's whole-program passes, `check_bodies` and lowering together take several hundred
 milliseconds per save, while the program's own code is a few functions. `VELT_SEMA_TIMINGS`
 prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload, and which
@@ -221,8 +221,9 @@ all bodies that name it or a constant computed of it, as if edited too (`edits/u
 wrote the value into them or decided by it (`case GAP:`), and lowering stored it with them. They are
 found by name in the text, so one with a variable of its own of that name is checked for nothing and
 none is missed; named outside a body, the constant's edit takes the cold front end. Comparing source text is
-conservative: a comment inside a body counts as a body edit, and one between definitions as
-another change. A reload checks again the bodies changed since the kept check and those changed
+conservative: a comment inside a body counts as a body edit, and one inside a type or a parameter list
+as another change. A comment or a blank line between two definitions changes no code: the file's functions
+get their new lines (below), and no body is checked again. A reload checks again the bodies changed since the kept check and those changed
 since the running version (`located_since`): a body edited and then undone is the kept check's
 text again, but the running version has the edit. `velt dev -v` reports what a save changed.
 
@@ -230,16 +231,16 @@ text again, but the running version has the edit. `velt dev -v` reports what a s
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like). The source map holds the text with the
+is a literal or the like), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
-blanks shrink or grow by the edit's change in length, so what follows keeps its offset, and no kept
+blanks shrink or grow by the edit's change in length, those before a definition by that of the comments above it, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
 `LocMap`): there is no line break in them, and they count for nothing on their line, so panics, line
 tables and diagnostics show the text as written. Lines are resolved from the new text when the
 edited file's functions are lowered again, so those after the edit get the lines they have now, and
 so are the functions of other files whose code has places of the edited one (a constant evaluated
 where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
-left out when definitions are compared. A body that outgrows its room takes the cold front end,
+left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other
@@ -330,13 +331,34 @@ before them.
     are noted, and asked again every time.
   - `check_locked` and `module_state::check_locked_access` look downwards, at what runs below the
     callback of a lock. They are left out where none of that is other and the program as a whole says
-    of locks what it said (`says_of_locks`: where locks are taken, which functions are given to
+    of locks what it said (`facts::Said`: where locks are taken, which functions are given to
     others, what is converted to an `any` or from it). What runs under a lock now and didn't before is
     named by a function below a lock, which would be other, or given to one that takes a function
     there.
+  - What each function says is a record of its own (`crates/velt_sema/src/facts/`): a list of facts,
+    each a kind and a hash of what it is about, made of names and structure and of no number or place.
+    It is made when nobody waits, from the kept check's bodies as the modes leave them. A save reads it
+    and never writes it, so it holds after a save that is refused, called off or taken back; a restart
+    makes it anew. Things that share a name are told apart by their numbers, so the facts are good within
+    one kept check and are not written to disk. Each save asks four functions the edit left alone, others
+    each time, whether they still say what the record has: if not, the kept check is another program's, and
+    the program is checked cold. A debug compiler, or `VELT_RELOAD_CHECK=1`, asks all of them, and compares the facts with the same made of the
+    program's own numbers.
   - The whole program is asked where a class, a variable, a type or an implementation is other, where
     reach holds a function that runs without being named (a hook, a generator), and where anything is
     reported.
+
+- *C6, the calls of generic code* (`crates/velt_sema/src/kept_calls.rs`). `record_keys`, `struct_tuples` and
+  `undefined_args` carry what a generic definition needs to all that instantiate it, and report where a type
+  doesn't do. They go by the calls and types the bodies have (`inst_sites::Uses`). A reload leaves them out
+  where the program says the same calls and types (`facts/calls.rs`): what is about concrete types may be said
+  by any function, what is about a function's own type parameters is its own. Of the kept check there is a
+  count for each fact and a number for all that one function says; what an edited one said is asked again of
+  its kept body. The functions asked are those the modes were asked of again (C4), as all others are as they
+  were. The types these checks made in the kept check are made again, so that later ones get the same
+  numbers. The whole program is asked where a type, an implementation, a function value or what a function
+  throws is another. The JSON types' check, which runs between them, isn't left out: it notes places that the
+  check of object copies reads.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again

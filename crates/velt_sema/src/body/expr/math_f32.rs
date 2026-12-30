@@ -241,7 +241,9 @@ impl FnCx<'_, '_> {
     fn rounded(&mut self, h: hir::Expr) -> hir::Expr {
         let (f32_, span) = (self.f32_ty(), h.span);
         match h.kind {
-            H::Lit(hir::Lit::Int(n)) => self.mk(H::Lit(hir::Lit::Float(n as f64)), f32_, span),
+            H::Lit(hir::Lit::Int(n)) => {
+                self.mk(H::Lit(hir::Lit::Float(n.get() as f64)), f32_, span)
+            }
             H::Lit(lit) => self.mk(H::Lit(lit), f32_, span),
             H::Unary {
                 op: UnOp::Neg,

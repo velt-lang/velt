@@ -14,6 +14,7 @@ import {
 } from "registry-core";
 import { VpmError } from "../vpm_error";
 import { apply, Change, stringLiteral } from "./edit";
+import { directoryOf, renamedPackage } from "./official";
 
 /** Where velt's packages are released. */
 const REPOSITORY = "https://github.com/velt-lang/velt";
@@ -49,6 +50,8 @@ export type OlderPackage = {
   tag: string;
   /** What it is called where it has moved to, or null when it has the new tag now. */
   moved: string | null;
+  /** What it is called in this release, or null when that is `name`: its tag is left for the user. */
+  renamed: string | null;
 };
 
 /** A manifest with the tags of velt's own packages moved, and what there was to say of them. */
@@ -103,14 +106,19 @@ export function withReleaseTags(
       if (older == null || older.compare(release) >= 0) {
         continue;
       }
-      const directory = (dep.get("path")?.str ?? name).replace(/^packages\//, "");
+      const directory = (dep.get("path")?.str ?? directoryOf(name)).replace(/^packages\//, "");
       const moved = MOVED.get(directory) ?? null;
-      if (RELEASED.includes(directory)) {
+      const now = renamedPackage(name);
+      // The new tag's package has its new name, which the imports have to say too: nothing is done by halves.
+      const renamed = now != null && directoryOf(now) == directory ? now : null;
+      if (renamed != null) {
+        // Said, not changed.
+      } else if (RELEASED.includes(directory)) {
         changes.push({ lo: tag.span.lo, hi: tag.span.hi, text: stringLiteral(releaseTag) });
       } else if (moved == null) {
         continue;
       }
-      packages.push({ name, tag: tag.str, moved });
+      packages.push({ name, tag: tag.str, moved, renamed });
     }
   } catch (e) {
     throw new VpmError(`${file}: ${(e as Error).message}`);

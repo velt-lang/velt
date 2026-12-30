@@ -283,7 +283,7 @@ pub fn report(sess: &Session, verbose: bool) {
 }
 
 /// The text of `sess`'s diagnostics and reports, as [`report`] prints it.
-pub(super) fn reported(sess: &Session) -> String {
+pub(crate) fn reported(sess: &Session) -> String {
     let mut text = sess.render_diagnostics();
     if !text.is_empty() {
         text.push('\n');

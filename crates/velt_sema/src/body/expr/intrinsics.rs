@@ -162,7 +162,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let lit = self.mk(
-            hir::ExprKind::Lit(hir::Lit::Int(index as u128)),
+            hir::ExprKind::Lit(hir::Lit::Int(velt_common::U128::new(index as u128))),
             usize_ty,
             at,
         );

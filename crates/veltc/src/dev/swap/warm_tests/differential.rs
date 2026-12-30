@@ -36,9 +36,8 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
-    /// The counted types of the running version (`Carried::seed`), which `velt dev` gives to every
-    /// build of the next. `None`: none is given, so that a version counts what its own text asks for.
-    pub(super) counted: Option<velt_vir::CountedSeed>,
+    /// What the running version counts.
+    seed: velt_vir::CountedSeed,
     /// The closures of the last version (`Session::closures`).
     pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
 }
@@ -90,6 +89,15 @@ impl Differential {
 
     /// [`Self::start`] of a program whose root is `root` among `files`.
     pub(super) fn start_at(files: &[(&str, &str)], root: &str) -> Option<Differential> {
+        Differential::start_from(files, root, Default::default())
+    }
+
+    /// [`Self::start_at`] of a version that follows one whose counted types are `seed`: they stay counted.
+    fn start_from(
+        files: &[(&str, &str)],
+        root: &str,
+        seed: velt_vir::CountedSeed,
+    ) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
         // With a manifest, the program is a package, its dependencies directories beside it.
@@ -110,7 +118,7 @@ impl Differential {
             sess.keep_lowering = true;
             sess.packs_after = Some(0);
             sess.interfaces = Some(Default::default());
-            sess.counted_seed = Some(velt_vir::CountedSeed::default());
+            sess.counted_seed = Some(seed.clone());
             sess.closures_before = Some(Default::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
             if built.is_none() {
@@ -147,8 +155,8 @@ impl Differential {
             interfaces: sess.interfaces.take(),
             last_own: None,
             closures: sess.closures.take().unwrap_or_default(),
+            seed: sess.counted_seed.take().expect("counted types"),
             roomless: false,
-            counted: None,
         })
     }
 
@@ -166,7 +174,7 @@ impl Differential {
         }
         warm.interfaces = Some(Default::default());
         warm.running = self.interfaces.clone();
-        warm.counted_seed = Some(self.counted.clone().unwrap_or_default());
+        warm.counted_seed = Some(self.seed.clone());
         warm.closures_before = Some(self.closures.clone());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
@@ -194,13 +202,9 @@ impl Differential {
             let now: Vec<(&str, &str)> = (now.iter())
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
-            if let Some(next) = Differential::start(&now) {
-                let (roomless, counted) = (self.roomless, self.counted.take());
-                *self = Differential {
-                    roomless,
-                    counted,
-                    ..next
-                };
+            if let Some(next) = Differential::start_from(&now, "main.velt", self.seed.clone()) {
+                let roomless = self.roomless;
+                *self = Differential { roomless, ..next };
             }
             return Reload::Refused(why);
         };
@@ -236,13 +240,14 @@ impl Differential {
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
         cold.packs_after = Some(0);
-        cold.counted_seed = Some(self.counted.clone().unwrap_or_default());
+        // From what the running version counts, as the check behind one that was handed over is.
+        self.seed = warm.counted_seed.take().expect("counted types");
+        cold.counted_seed = Some(self.seed.clone());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
+        // What the running version's functions may assume of their arguments holds for the next one.
+        cold.dev_params = warm.dev_params.clone();
         self.closures = warm.closures.take().unwrap_or_default();
-        if self.counted.is_some() {
-            self.counted = warm.counted_seed.take();
-        }
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
         }

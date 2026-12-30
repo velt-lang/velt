@@ -92,7 +92,7 @@ impl FnCx<'_, '_> {
 /// optional parameter.
 pub(super) fn literal(e: &hir::Expr) -> Option<u128> {
     match &e.kind {
-        H::Lit(hir::Lit::Int(v)) => Some(*v),
+        H::Lit(hir::Lit::Int(v)) => Some(v.get()),
         H::Lit(hir::Lit::Float(v)) => {
             (*v >= 0.0 && v.fract() == 0.0 && *v < 1e9).then_some(*v as u128)
         }

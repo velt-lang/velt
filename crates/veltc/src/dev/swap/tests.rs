@@ -266,13 +266,17 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         dev_program: None,
         ahead: Default::default(),
         library: None,
+        lasting: driver::lasting::library(),
+        refused: false,
         generators: vec![],
         c_libs: vec![],
+        open_libs: None,
         c_inputs: vec![],
         known: true,
         unlike: false,
         handed: None,
         stale: Default::default(),
+        keeper: Default::default(),
         closures: sess.closures.take().unwrap_or_default(),
     };
     (session, carried)

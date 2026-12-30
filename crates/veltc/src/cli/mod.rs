@@ -214,14 +214,15 @@ pub enum Command {
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
     /// `--say`: say how the link ended on the standard error (the host's `-v`). An input that is
-    /// a `velt_tls_*` symbol names a thread-local value the library defines; the others are
-    /// objects.
+    /// a `velt_tls_*` symbol names a thread-local value the library defines, one that is a symbol, `=` and
+    /// bytes a word of state it does; the others are objects.
     CacheHookLibrary {
         target: String,
         key: String,
         say: bool,
         objects: Vec<PathBuf>,
         thread_locals: Vec<String>,
+        words: Vec<String>,
     },
     /// `velt native build [--target <triple>]`: build the package's native library bundle.
     NativeBuild { target: Option<String> },
@@ -389,16 +390,18 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                     .is_some_and(|a| a == crate::driver::PREBUILT_SAY);
                 let inputs = &rest[usize::from(say)..];
                 let tls = |a: &&String| velt_vir::tls::TlsCall::of_symbol(a).is_some();
+                let word = |a: &&String| a.starts_with("velt_") && a.contains('=');
                 Ok(Command::CacheHookLibrary {
                     target: target.clone(),
                     key: key.clone(),
                     say,
                     objects: inputs
                         .iter()
-                        .filter(|a| !tls(a))
+                        .filter(|a| !tls(a) && !word(a))
                         .map(PathBuf::from)
                         .collect(),
                     thread_locals: inputs.iter().filter(tls).cloned().collect(),
+                    words: inputs.iter().filter(word).cloned().collect(),
                 })
             }
             _ => Err(
@@ -597,6 +600,7 @@ mod tests {
                 say: false,
                 objects: vec![PathBuf::from("a.o"), PathBuf::from("b.o")],
                 thread_locals: vec![],
+                words: vec![],
             }
         );
         assert_eq!(
@@ -618,6 +622,7 @@ mod tests {
                 say: true,
                 objects: vec![PathBuf::from("a.o")],
                 thread_locals: vec!["velt_tls_get_7_64_0".into()],
+                words: vec![],
             }
         );
         assert!(p(&["frobnicate"])
