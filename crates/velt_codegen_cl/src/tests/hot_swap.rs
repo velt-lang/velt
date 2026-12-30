@@ -641,3 +641,38 @@ fn nothing_is_kept_of_another_program() {
     let out = call_capturing(main).1;
     assert!(out.contains("103") && out.contains('8'), "{out}");
 }
+
+/// A save that is built and not taken in (its C library can't be loaded, say) may be put away before the next
+/// one (`vir::Packed`), whose changes have those of both. What its functions refer to is known by their code
+/// all the same: `task`, an async function that such a save lowered, awaits one of another file. A later save
+/// changes that one alone, and the program prints what the new one gives, as `task` is compiled with it.
+#[test]
+fn what_a_version_not_taken_in_changed_is_known_by_its_code() {
+    let first = program(&V1);
+    let at = |symbol: &str| (first.funcs.iter()).position(|f| f.symbol == symbol);
+    let [task, answer, poll] = ["task", "answer", "task$poll"].map(|s| at(s).unwrap());
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&first).expect("load").main();
+    session.keep_running(&first);
+    let mut save = |edit: &Edit, away: &[usize], changed: Vec<usize>| {
+        let mut next = program(edit);
+        away.iter().for_each(|&i| next.funcs[i].pack());
+        let outcome = session.reload_changed(
+            &next,
+            &velt_vir::Changed::functions_of(&next, changed),
+            &mut vec![],
+        );
+        (outcome, call_capturing(main).1)
+    };
+    // `task` is of the version not taken in: lowered again, to what it was.
+    let both = save(&Edit { value: 2, ..V1 }, &[task], vec![task, answer]);
+    let polls = Edit {
+        value: 2,
+        poll: 8,
+        ..V1
+    };
+    let polled = save(&polls, &[], vec![poll]);
+    // What the program prints, and then that no more than needed was compiled.
+    assert_eq!([both.1, polled.1], ["2\n2\n7\n", "2\n2\n8\n"]);
+    assert_eq!([both.0, polled.0], [Ok(swapped(1)), Ok(swapped(2))]);
+}

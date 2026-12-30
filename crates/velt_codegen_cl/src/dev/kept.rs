@@ -136,9 +136,10 @@ impl Kept {
             })
         };
         let canon = Canon::resume(program, Mode::HotReload, std::mem::take(&mut self.names));
-        let mut funcs = vec![];
+        let (mut funcs, mut now) = (vec![], vec![]);
         for &i in &at {
-            let func = &program.funcs[i];
+            // (Put away where an earlier save changed it, whose version was not taken in.)
+            let func = &*program.funcs[i].whole();
             let (f, _) =
                 facts::function_facts(program, &canon, &facts::PinnedStatics::of_some(), i, func);
             let kept =
@@ -152,9 +153,9 @@ impl Kept {
                 return None;
             }
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
+            now.push(refs(func));
         }
         // Another reference, a new function or a new table: what is reached may be another.
-        let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
