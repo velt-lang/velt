@@ -10,6 +10,7 @@ import { checkRegistryName } from "../registry/registry_name";
 import { isPlainHttp } from "../url/download";
 import { UrlSpec } from "../url/url_spec";
 import { VpmError } from "../vpm_error";
+import { workspaceNotUsed } from "../workspace/find";
 import { ResolvedPackage, Source } from "./resolution";
 
 /**
@@ -112,8 +113,9 @@ function wants(
   const out: Named[] = [];
   for (const [name, dep] of dependencies) {
     if (isWorkspace(dep)) {
+      const why = workspaceNotUsed(dir) ?? "no velt.workspace.velt above it lists it";
       throw new VpmError(
-        `dependency \`${name}\` of \`${manifest.name}\` is \`"workspace"\`, but \`${manifest.name}\` is not a member of a workspace (no velt.workspace.velt above it lists it)`,
+        `dependency \`${name}\` of \`${manifest.name}\` is \`"workspace"\`, but \`${manifest.name}\` is not a member of a workspace (${why})`,
       );
     }
     out.push({ name, want: wantOf(manifest.name, name, dep, dir, root) });

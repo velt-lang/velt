@@ -32,15 +32,16 @@ pub(super) fn build_on_current_thread(
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let stamp_path = stamp::path(&paths.executable);
         let objects = stamp::read(&stamp_path, &key)
-            .map(|(n, std, c_libs)| {
+            .map(|held| {
                 // Not checked again, and the check is what finds them.
-                sess.c_libs = c_libs;
-                (0..n)
+                sess.c_libs = held.c_libs.clone();
+                let objects = (0..held.objects)
                     .map(|i| paths.unit_object(i))
-                    .chain(std)
-                    .collect::<Vec<_>>()
+                    .chain(held.std.iter().cloned())
+                    .collect::<Vec<_>>();
+                (held, objects)
             })
-            .filter(|objects| objects.iter().all(|o| o.is_file()));
+            .filter(|(_, objects)| objects.iter().all(|o| o.is_file()));
         if objects.is_none() {
             known = stamp::known(&stamp_path);
             // A build that fails half-way must not leave a stamp of the old one.
@@ -59,21 +60,28 @@ pub(super) fn build_on_current_thread(
         let paths = OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target);
         let _ = std::fs::remove_file(stamp::path(&paths.executable));
     }
-    if let Some((_, paths, _, Some(objects))) = &stamped {
+    if let Some((_, paths, stamp_path, Some((held, objects)))) = &stamped {
         // Before anything asks for units: said only to who asks for it.
         if std::env::var_os("VELT_UNITS_SAY").is_some() {
             eprintln!("velt-units: the program is as it was built last: used again");
         }
+        let before = vpm::probe::stat(&paths.executable);
         link_stage(sess, opts, &target, objects, paths)?;
+        if vpm::probe::stat(&paths.executable) != before {
+            stamp::linked_again(stamp_path, held, &paths.executable);
+        }
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
     sess.one_go = one_go::applies(sess, opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
-        Some(_) => vpm::probe::record_reusing(known, || {
-            stamp::note_project(opts);
-            compile_to_vir_linking(sess, opts, VirFor::Link)
-        }),
+        Some((_, paths, ..)) => {
+            let output = vpm::probe::Output::of(&paths.executable);
+            vpm::probe::record_build(output, known, || {
+                stamp::note_project(opts);
+                compile_to_vir_linking(sess, opts, VirFor::Link)
+            })
+        }
         None => (
             compile_to_vir_linking(sess, opts, VirFor::Link),
             vpm::probe::Seen::default(),

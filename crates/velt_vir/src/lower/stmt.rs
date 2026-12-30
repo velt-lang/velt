@@ -408,7 +408,7 @@ impl FnLower<'_, '_> {
                 .unwrap_or_else(|| ice("register result without its slot"));
             let p = Place {
                 local: out,
-                proj: vec![Proj::Deref(crate::vir::Ty::V128)],
+                proj: [Proj::Deref(crate::vir::Ty::V128)].into(),
             };
             let v = self.rvalue_temp(crate::vir::Ty::V128, Rvalue::Use(Operand::Copy(p)));
             self.terminate(Terminator::Return(v));

@@ -67,7 +67,7 @@ impl Remap {
 }
 
 /// cargo's home, with the sources of the crates it downloads.
-fn cargo_home(root: &Path) -> Option<PathBuf> {
+pub(super) fn cargo_home(root: &Path) -> Option<PathBuf> {
     match std::env::var_os("CARGO_HOME").filter(|v| !v.is_empty()) {
         Some(home) => Some(root.join(home)),
         None => std::env::home_dir().map(|h| h.join(".cargo")),
@@ -120,7 +120,7 @@ impl Rust {
 }
 
 /// Give `cargo` (a build for `target` of the crate at `root`) its tools and flags. `scripts` is a
-/// directory for the scripts.
+/// directory for the scripts; `more` are flags of rustc's beside those of the paths.
 pub(super) fn configure(
     cargo: &mut Command,
     target: &str,
@@ -128,9 +128,11 @@ pub(super) fn configure(
     remap: &Remap,
     zig: &Tool,
     scripts: &Path,
+    more: &[&str],
 ) -> Result<(), String> {
     let name = target.replace('-', "_");
-    let ours: Vec<String> = remap.rustc().collect();
+    let more = more.iter().map(|f| f.to_string());
+    let ours: Vec<String> = remap.rustc().chain(more).collect();
     let configs = cargo_configs(root, cargo_home(root));
     match rustflags(&configs, target, ours, &|v| std::env::var(v).ok()) {
         Flags::Env(flags) => {
@@ -229,7 +231,7 @@ fn rustflags(
 }
 
 /// The configuration files cargo reads for the crate at `root`, the nearest first.
-fn cargo_configs(root: &Path, home: Option<PathBuf>) -> Vec<toml::Table> {
+pub(super) fn cargo_configs(root: &Path, home: Option<PathBuf>) -> Vec<toml::Table> {
     let mut dirs: Vec<PathBuf> = root.ancestors().map(|d| d.join(".cargo")).collect();
     if let Some(home) = home.filter(|h| !dirs.contains(h)) {
         dirs.push(home);

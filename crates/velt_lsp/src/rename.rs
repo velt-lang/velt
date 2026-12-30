@@ -37,6 +37,12 @@ pub fn rename(
     new_name: &str,
 ) -> Result<Vec<(Span, String)>, String> {
     let named = named_at(analysis, offset);
+    if let Some(key) = index_key(analysis, offset).filter(|_| named.is_none()) {
+        return match is_name(new_name) {
+            true => Ok(vec![(key.span, new_name.to_string())]),
+            false => Err(format!("`{new_name}` cannot be a name")),
+        };
+    }
     // A shorthand `{ x }` names a property too.
     let (def, alias) = match named.filter(|(d, _)| can_be_renamed(d)) {
         Some(named) => named,
@@ -85,6 +91,25 @@ pub fn rename(
     }
     what.is_the_same(&edits, new_name)?;
     Ok(edits)
+}
+
+/// The key's name of an index signature at `offset` (`text` of `[text: string]: number`). Nothing can use it,
+/// so a rename changes it alone.
+fn index_key(analysis: &Analysis, offset: u32) -> Option<&ast::Ident> {
+    struct Keys<'a>(u32, Option<&'a ast::Ident>);
+    impl<'a> Visit<'a> for Keys<'a> {
+        fn ty(&mut self, t: &'a ast::TypeExpr) {
+            if let ast::TypeExprKind::IndexSig { key, .. } = &t.kind {
+                let at = key.name.span;
+                if at.lo <= self.0 && self.0 <= at.hi {
+                    self.1 = Some(&key.name);
+                }
+            }
+        }
+    }
+    let mut keys = Keys(offset, None);
+    visit::walk_module(&analysis.module().ast, &mut keys);
+    keys.1
 }
 
 /// What else is named at `offset`, by the same letters, that can be renamed.

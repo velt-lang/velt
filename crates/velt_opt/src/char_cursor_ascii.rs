@@ -436,7 +436,7 @@ fn word(func: &Function, holder: Holder, p: &Place) -> Option<Place> {
             matches!(super::holder_of(func, p.local, 4), Holder::Local(m) if m == l).then(|| {
                 Place {
                     local: l,
-                    proj: vec![Proj::Field(*k)],
+                    proj: [Proj::Field(*k)].into(),
                 }
             })
         }
