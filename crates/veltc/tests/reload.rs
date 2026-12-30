@@ -24,11 +24,13 @@ mod reload_ahead;
 mod reload_bench;
 mod reload_elsewhere;
 mod reload_handed;
+mod reload_kept;
 mod reload_old_code;
 mod reload_outdated;
 mod reload_report;
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -139,7 +141,7 @@ fn manifest(dir: &Path) {
     std::fs::write(
         manifest,
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{path}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"reload-case\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{path}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
@@ -624,7 +626,7 @@ fn a_servers_log_is_out_before_an_interrupt() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_spawned_child_does_not_keep_the_port() {
-    const PROGRAM: &str = r#"import { serve } from "http-server";
+    const PROGRAM: &str = r#"import { serve } from "velt/net/http/server";
 import { spawn } from "velt/process/child";
 
 async function main() {

@@ -215,6 +215,77 @@ impl CountedSeed {
             .map(|(f, _)| format!("{f} takes its arguments otherwise"))
     }
 
+    /// What a running program, lowered as `self`, counts beyond a build of its sources, lowered as `sources`, if
+    /// it does. A type taken out of the sources stays counted while the program runs, and all of the running code
+    /// counts it. `Err`: where the two differ otherwise. The sources count something the running program
+    /// doesn't, whose memory may then be freed too early or never; or both know a type, a function or a choice
+    /// of the whole program, and lay it out, call it or make it in two ways.
+    pub fn beyond(&self, sources: &CountedSeed) -> Result<Option<String>, String> {
+        let mut more = None;
+        let more_of = |name: &String, what: &str| format!("{} is {what}", shown_name(name));
+        let counted = (self.types.iter().zip(&sources.types))
+            .zip(TYPE_SETS.into_iter().chain(std::iter::repeat(None)))
+            .chain((self.defs.iter().zip(&sources.defs)).zip(DEF_SETS.map(Some)))
+            .chain([(
+                (&self.keeping, &sources.keeping),
+                Some("given properties it doesn't declare"),
+            )]);
+        for ((runs, sources), what) in counted {
+            let what = what.unwrap_or("made or read in a way of its own");
+            if let Some(name) = sources.difference(runs).next() {
+                return Err(format!("{} in its sources alone", more_of(name, what)));
+            }
+            let first = runs.difference(sources).next();
+            more = more.or_else(|| first.map(|name| more_of(name, what)));
+        }
+        // No version takes these over from the one before: of what both know they are the same.
+        let sets = (self.unseeded_types.iter().zip(&sources.unseeded_types))
+            .zip(UNSEEDED_SETS)
+            .chain((self.unseeded_defs.iter().zip(&sources.unseeded_defs)).zip(UNSEEDED_SETS));
+        for ((runs, of_sources), what) in sets {
+            let both = |name: &&String| self.known.contains(name) && sources.known.contains(name);
+            if let Some(name) = runs.symmetric_difference(of_sources).find(both) {
+                return Err(format!("{} in one alone", more_of(name, what)));
+            }
+            if let Some(name) = of_sources.difference(runs).next() {
+                return Err(format!("{} in its sources alone", more_of(name, what)));
+            }
+            let first = runs.difference(of_sources).next();
+            more = more.or_else(|| first.map(|name| more_of(name, what)));
+        }
+        if self.any_call_keys != sources.any_call_keys
+            || self.any_write_keys != sources.any_write_keys
+        {
+            return Err("other members are called or written through an `any`".into());
+        }
+        if let Some(what) = self.choice_change(sources) {
+            return Err(what);
+        }
+        for (name, shape) in &sources.shapes.0 {
+            match self.shapes.0.get(name) {
+                Some(runs) if runs == shape => {}
+                Some(runs) if is_stub_of(shape, runs) => {
+                    more = more.or_else(|| Some(more_of(name, "used")));
+                }
+                _ => return Err(format!("{} is made otherwise", shown_name(name))),
+            }
+        }
+        for (function, passing) in &sources.shapes.1 {
+            let runs = self.shapes.1.get(function);
+            if runs != Some(passing) {
+                let how = runs.map_or("is in its sources alone", |_| {
+                    "takes its arguments otherwise"
+                });
+                return Err(format!("{} {how}", crate::mangle::demangle(function)));
+            }
+        }
+        let first = (self.shapes.0.keys()).find(|name| !sources.shapes.0.contains_key(*name));
+        more = more.or_else(|| first.map(|name| format!("{} is there", shown_name(name))));
+        let first = (self.shapes.1.keys()).find(|name| !sources.shapes.1.contains_key(*name));
+        let there = |name: &str| format!("{} is there", crate::mangle::demangle(name));
+        Ok(more.or_else(|| first.map(|name| there(name))))
+    }
+
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
     /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
     /// versions have that one counts and the other does not (the old code frees or reads an
@@ -303,6 +374,19 @@ impl CountedSeed {
     }
 }
 
+/// Is `shape` that of a class of std's no code of its program uses, whose fields alone are known, and `runs` the
+/// same class in a program that does?
+fn is_stub_of(shape: &[super::super::shapes::Shape], runs: &[super::super::shapes::Shape]) -> bool {
+    let of_table = |(name, is): &(String, String)| name == "extends" || is.is_empty();
+    let stub = |(fields, all): (&super::super::shapes::Shape, &super::super::shapes::Shape)| {
+        let rest = all.strip_prefix(fields.as_slice());
+        rest.is_some_and(|rest| {
+            rest.first().is_some_and(|f| f.0 == "extends") && rest.iter().all(of_table)
+        })
+    };
+    shape.len() == runs.len() && shape.iter().zip(runs).all(stub)
+}
+
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.
 fn shown_name(name: &str) -> String {
     match name.split_once(' ') {
@@ -310,6 +394,51 @@ fn shown_name(name: &str) -> String {
         Some(("iface", n)) => format!("interface {n}"),
         _ => name.to_string(),
     }
+}
+
+/// What a running program may say more than its sources, and what it may not.
+#[test]
+fn a_running_program_may_count_more_and_nothing_less_or_otherwise() {
+    let of = |change: &dyn Fn(&mut super::Counted)| {
+        let mut seed = CountedSeed::default();
+        change(&mut seed);
+        seed
+    };
+    let counts = |name: &'static str| {
+        of(&move |s| {
+            s.types.resize_with(TYPE_SETS.len(), Default::default);
+            s.types[0].insert(name.into());
+            s.known = super::known::Known::of(std::iter::once(name.to_string()));
+        })
+    };
+    let made = |field: &'static str, passing: &'static str| {
+        of(&move |s| {
+            let shape = vec![vec![(field.to_string(), "number".to_string())]];
+            s.shapes.0.insert("adt C".into(), shape);
+            s.shapes.1.insert("f".into(), passing.into());
+        })
+    };
+    let none = counts("x[]");
+    assert_eq!(none.beyond(&none), Ok(None));
+    let mut two = none.clone();
+    two.types[0].insert("y[]".into());
+    let more = two.beyond(&none).expect("more of it").expect("named");
+    assert!(more.contains("y[]"), "{more}");
+    let less = none.beyond(&two).unwrap_err();
+    assert!(less.contains("y[]"), "{less}");
+    assert_eq!(made("a", "own").beyond(&made("a", "own")), Ok(None));
+    assert!(made("a", "own").beyond(&made("b", "own")).is_err());
+    assert!(made("a", "own").beyond(&made("a", "borrow")).is_err());
+    // A class that no code of the sources uses is known by its fields alone.
+    let mut used = made("a", "own");
+    let parts = &mut used.shapes.0.get_mut("adt C").expect("the class")[0];
+    parts.push(("extends".into(), "B".into()));
+    parts.push(("C.text".into(), String::new()));
+    assert!(matches!(used.beyond(&made("a", "own")), Ok(Some(_))));
+    assert!(made("a", "own").beyond(&used).is_err() && used.beyond(&made("b", "own")).is_err());
+    let nothing = CountedSeed::default();
+    assert!(matches!(made("a", "own").beyond(&nothing), Ok(Some(_))));
+    assert!(nothing.beyond(&made("a", "own")).is_err());
 }
 
 #[test]

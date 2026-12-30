@@ -412,7 +412,11 @@ impl FnCx<'_, '_> {
                 (false, 1) => pats.pop().expect("ICE: one pattern"),
                 (false, _) => self.pat(P::Or(pats), sty, span),
             };
-            let arm = hir::Arm { pat, guard, body };
+            let arm = hir::Arm {
+                pat,
+                guard: guard.map(Box::new),
+                body,
+            };
             if is_default {
                 default_arm = Some(arm);
             } else {
@@ -454,7 +458,13 @@ impl FnCx<'_, '_> {
     ) -> Vec<hir::Stmt> {
         let (i64_, sty) = (self.cx.ty.i64, s.expr.ty);
         let n = cases.len();
-        let int = |cx: &Self, i: usize| cx.mk(H::Lit(hir::Lit::Int(i as u128)), i64_, span);
+        let int = |cx: &Self, i: usize| {
+            cx.mk(
+                H::Lit(hir::Lit::Int(velt_common::U128::new(i as u128))),
+                i64_,
+                span,
+            )
+        };
         let default = cases.iter().position(|c| c.sel.is_none()).unwrap_or(n);
         let mut arms = vec![];
         let mut bodies = vec![];
@@ -462,7 +472,7 @@ impl FnCx<'_, '_> {
             if let Some(sel) = c.sel {
                 arms.push(hir::Arm {
                     pat: sel.pat,
-                    guard: sel.guard,
+                    guard: sel.guard.map(Box::new),
                     body: int(self, i),
                 });
             }
@@ -505,7 +515,7 @@ impl FnCx<'_, '_> {
                     span,
                 );
                 S::If {
-                    cond,
+                    cond: Box::new(cond),
                     then: body,
                     els: None,
                 }
@@ -530,8 +540,8 @@ impl FnCx<'_, '_> {
         hir::Stmt {
             kind: S::While {
                 label: Some(label),
-                cond,
-                body,
+                cond: Box::new(cond),
+                body: Box::new(body),
                 step: None,
             },
             span,
@@ -600,7 +610,7 @@ fn breaks_out(b: &hir::Block) -> bool {
         // A labelled `break` may leave the `switch` too (conservatively: it completes the arm).
         S::Break(_) => true,
         S::Block(inner) => breaks_out(inner),
-        S::If { then, els, .. } => breaks_out(then) || els.as_ref().is_some_and(breaks_out),
+        S::If { then, els, .. } => breaks_out(then) || els.as_deref().is_some_and(breaks_out),
         S::Try {
             body,
             catch,
@@ -608,7 +618,7 @@ fn breaks_out(b: &hir::Block) -> bool {
         } => {
             breaks_out(body)
                 || catch.as_ref().is_some_and(|(_, c)| breaks_out(c))
-                || finally.as_ref().is_some_and(breaks_out)
+                || finally.as_deref().is_some_and(breaks_out)
         }
         _ => false,
     })

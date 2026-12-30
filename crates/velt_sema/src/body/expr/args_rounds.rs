@@ -121,7 +121,7 @@ impl FnCx<'_, '_> {
                 }
                 None => self.constraint_expected(c, &args[i], p.ty, expected, (&known, slots)),
             };
-            let expected = self
+            let mut expected = self
                 .literal_key_array(c, p.ty, &args[i], slots, expected)
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
@@ -147,6 +147,21 @@ impl FnCx<'_, '_> {
                 }
                 _ => None,
             };
+            let bound_arg = self.callback_bound(c, p.ty, &given);
+            let mut site_arg = None;
+            if let Some((_, bound, hint)) = bound_arg {
+                if let Some(a) = arrow {
+                    expected = hint;
+                    site_arg = Self::forwarding_body(a).map(|at| (at, bound));
+                }
+            } else if let Some(elem) = self.cx.ty.array_elem(p.ty) {
+                let a = super::method_value::strip_parens(&args[i]);
+                if matches!(a.kind, ast::ExprKind::Array(_)) {
+                    if let Some((_, bound, _)) = self.callback_bound(c, elem, &given) {
+                        site_arg = Some((a.span, bound));
+                    }
+                }
+            }
             let adapted = self.callback_adapter(&args[i], expected, mode);
             // `xs.forEach(o.log)`: checked as the arrow it stands for.
             let bound = match adapted {
@@ -167,6 +182,7 @@ impl FnCx<'_, '_> {
             // This call's again, after an earlier argument's calls (read by `system_args.rs`).
             self.c_args = c_fn;
             let view = system.then(|| self.system_view_arg(&args[i], p.ty, want));
+            let outer_bound = std::mem::replace(&mut self.void_bound_arg, site_arg);
             let h = match (view.flatten(), adapted, bound, arrow) {
                 (Some(h), ..) => h,
                 (None, Some(h), _, _) => h,
@@ -187,6 +203,12 @@ impl FnCx<'_, '_> {
                     }
                 },
             };
+            self.void_bound_arg = outer_bound;
+            if let Some((k, bound, _)) = bound_arg {
+                if slots[k].is_some_and(|t| self.callback_results_differ(t, h.ty)) {
+                    slots[k] = Some(bound);
+                }
+            }
             self.c_handle_arg = outer_handle;
             self.cx.type_level.open_rest = shut;
             self.set_target(outer_target);

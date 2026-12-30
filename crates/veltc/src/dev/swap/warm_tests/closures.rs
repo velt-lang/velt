@@ -350,8 +350,6 @@ function main() {
         ("console.log(\"end\");", "timer = 3;"),
     ];
     let mut d = Differential::start(&[("main.velt", main)]).expect("builds");
-    // What an edit counts stays counted when it is taken back.
-    d.counted = Some(Default::default());
     for (from, to) in edits {
         assert_eq!(main.matches(from).count(), 1, "{from}");
         let edited = main.replacen(from, to, 1);
@@ -403,7 +401,6 @@ function main() {
         ("save(); page.presses += 1;", "page.presses += 1;"),
     ];
     let mut d = Differential::start(&[("main.velt", main)]).expect("builds");
-    d.counted = Some(Default::default());
     for (from, to) in edits {
         assert_eq!(main.matches(from).count(), 1, "{from}");
         let edited = main.replacen(from, to, 1);

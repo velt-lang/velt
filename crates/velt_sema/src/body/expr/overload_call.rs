@@ -627,7 +627,9 @@ impl FnCx<'_, '_> {
             let lit = match v {
                 hir::LitValue::Str(s) => hir::Lit::Str(s),
                 hir::LitValue::Bool(x) => hir::Lit::Bool(x),
-                hir::LitValue::Int(_, n) if n >= 0 => hir::Lit::Int(n as u128),
+                hir::LitValue::Int(_, n) if n >= 0 => {
+                    hir::Lit::Int(velt_common::U128::new(n as u128))
+                }
                 _ => continue,
             };
             let value = self.lit_const(t, span);

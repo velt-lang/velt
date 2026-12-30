@@ -1,0 +1,4 @@
+// The same of a record of arrays (`cast_sized_number_alone`).
+const parsed: any = { a: [1.5] };
+const held = parsed as Record<string, f32[]>;
+console.log(held["a"]!.length);

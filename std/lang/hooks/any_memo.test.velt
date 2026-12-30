@@ -1,0 +1,72 @@
+// velt/lang/hooks (tests): white-box tests, run by `velt test std/`.
+//
+// What a conversion from `any` notes of the objects it built (any_memo.velt), beside a plain list that is
+// looked through from the end: random notes, of few sources so that they come again, and what is forgotten
+// where a part of the value was converted only to be looked at: never what was built before that was asked
+// for the first time. Sources and objects are numbers here: the
+// memo reads neither. A source noted as its own object is one that was looked through, never forgotten.
+import { describe, expect, it } from "velt/test";
+import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { anyMemoBuilt, anyMemoForget, anyMemoFree, anyMemoTake } from "velt/lang/hooks/any_memo";
+
+struct Note {
+  src: usize;
+  ty: u64;
+  made: usize;
+  /** Was `anyMemoBuilt` asked before? */
+  late: bool;
+}
+
+describe("the memo of a conversion", () => {
+  for (const sources of [3, 40, 5000]) {
+    it(`answers as a list does, of ${sources} sources`, () => {
+      const memo = rawAlloc(8);
+      // SAFETY: the word just allocated.
+      unsafe {
+        addressStore<usize>(memo, 0);
+      }
+      let list: Note[] = [];
+      let marks: usize[] = [];
+      let asked = false;
+      let seed: u64 = 7;
+      const random = (n: number): number => {
+        seed = seed ^ (seed << 13);
+        seed = seed ^ (seed >> 7);
+        seed = seed ^ (seed << 17);
+        return Number((seed >> 1) % (n as u64));
+      };
+      for (let step = 1; step <= 6000; step++) {
+        const what = random(20);
+        if (what === 0) {
+          asked = true;
+          marks.push(anyMemoBuilt(memo));
+          expect(marks.at(-1)).toBe(list.filter((n) => n.late && n.made !== n.src).length as usize);
+        } else if (what === 1 && marks.length > 0) {
+          const mark = marks.pop()!;
+          anyMemoForget(memo, mark);
+          let built: usize = 0;
+          list = list.filter((n) => n.made === n.src || !n.late || built++ < mark);
+          expect(anyMemoBuilt(memo)).toBe(mark);
+        } else {
+          const src = ((random(sources) + 1) * 8) as usize;
+          const ty = random(2) as u64;
+          const made = random(8) === 0 ? src : ((100000 + step) * 8) as usize;
+          const old = list.find((n) => n.src === src && n.ty === ty);
+          expect(anyMemoTake(memo, src, ty, made)).toBe(old === undefined ? 0 : old.made);
+          if (old === undefined) {
+            list.push({ src, ty, made, late: asked });
+          }
+        }
+      }
+      for (const n of list) {
+        expect(anyMemoTake(memo, n.src, n.ty, 8)).toBe(n.made);
+      }
+      anyMemoFree(memo);
+      // SAFETY: the word allocated above, given back once.
+      unsafe {
+        expect(addressLoad<usize>(memo)).toBe(0);
+        rawFree(memo, 8);
+      }
+    });
+  }
+});

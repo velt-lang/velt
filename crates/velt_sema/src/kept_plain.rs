@@ -21,7 +21,7 @@
 
 use rustc_hash::FxHashSet;
 
-use velt_common::Span;
+use velt_common::{Span, U128};
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -124,7 +124,7 @@ impl Plain<'_, '_> {
             }
             E::Binary { op, lhs, rhs } => {
                 // By a whole number that stands there and isn't 0: the one way to divide by none is out.
-                let by = matches!(rhs.kind, E::Lit(Lit::Int(n)) if n != 0)
+                let by = matches!(rhs.kind, E::Lit(Lit::Int(n)) if n.get() != 0)
                     && matches!(op, BinOp::Div | BinOp::Rem);
                 (by || self.never_fails(*op, lhs.ty)) && self.part(lhs) && self.part(rhs)
             }
@@ -563,7 +563,7 @@ impl crate::visit::VisitMut for Marks<'_> {
             Some(now) => self.now[i] = Some(now),
             None => self.other = true,
         }
-        e.kind = E::Lit(Lit::Int(MARK - (self.first + i) as u128));
+        e.kind = E::Lit(Lit::Int(U128::new(MARK - (self.first + i) as u128)));
     }
 }
 
@@ -576,7 +576,10 @@ pub(crate) struct Unmark<'a>(pub &'a [Expr]);
 impl crate::visit::VisitMut for Unmark<'_> {
     fn expr(&mut self, e: &mut Expr) {
         if let E::Lit(Lit::Int(n)) = e.kind {
-            if let Some(now) = self.0.get((MARK - n).min(usize::MAX as u128) as usize) {
+            if let Some(now) = self
+                .0
+                .get((MARK - n.get()).min(usize::MAX as u128) as usize)
+            {
                 *e = now.clone();
             }
         }
@@ -640,7 +643,7 @@ impl crate::visit::VisitMut for Give<'_> {
                 ty: field.ty,
                 ..now.value.clone()
             });
-            field.kind = E::Lit(Lit::Int(MARK - (self.now.len() as u128 - 1)));
+            field.kind = E::Lit(Lit::Int(U128::new(MARK - (self.now.len() as u128 - 1))));
         }
     }
 }
@@ -666,7 +669,7 @@ mod tests {
             span: at(lo),
         };
         let n = e(E::Local(LocalId(0), UseMode::Copy), lo + 10);
-        let by = e(E::Lit(Lit::Int(by)), lo + 20);
+        let by = e(E::Lit(Lit::Int(U128::new(by))), lo + 20);
         e(
             E::Binary {
                 op,

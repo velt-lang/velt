@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustc_hash::FxHashSet;
-use velt_vir::vir::{Const, Function, Operand, Program, Terminator};
+use velt_vir::vir::{Const, Function, Operand, Program, StaticId, Terminator};
 
-use super::facts::StateHooks;
+use super::facts::ModuleState;
 use super::{DevSession, State};
 
 /// How much the process may grow while initializers run again, whose old values are kept (std's
@@ -67,18 +67,17 @@ impl DevSession {
     }
 
     /// What the version `program`, which compiles `keys`, has the running one's block and other
-    /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get what the block is reached through when
-    /// an initializer runs again.
+    /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get
+    /// what the block is reached through when an initializer runs again.
     pub(super) fn state_over(
         &mut self,
-        program: &Program,
+        (program, inits): (&Program, Inits),
         changed: &[String],
-        users: &[String],
+        block: Option<&ModuleState>,
         keys: &mut Vec<String>,
     ) -> Result<State, String> {
-        let out = left_out(program);
-        let was_out = std::mem::replace(&mut self.left_out, out);
-        let is_out = |k: &&String| slot_of(k).is_some_and(|s| self.left_out.contains(&s));
+        let was_out = std::mem::replace(&mut self.inits, inits).nothing;
+        let is_out = |k: &&String| slot_of(k).is_some_and(|s| self.inits.nothing.contains(&s));
         let changed: Vec<String> = changed.iter().filter(|k| !is_out(k)).cloned().collect();
         let edited = std::mem::take(&mut self.edited);
         let used = |k: &&String| slot_of(k).is_none() && !is_of(k, &edited);
@@ -90,16 +89,12 @@ impl DevSession {
             return Ok(State::Kept);
         }
         let from = [changed, open].concat();
-        let mut slots: Vec<u32> = (program.funcs.iter())
-            .filter_map(|f| slot_of(&f.symbol))
-            .collect();
-        slots.sort_unstable();
         let notes = self.notes.as_ref().ok_or("ICE: a version without notes")?;
-        let again = notes.made_of(&slots, &from, &ran);
+        let again = notes.made_of(&self.inits.slots, &from, &ran);
         if again.is_empty() {
             return Ok(State::Kept);
         }
-        let names = names(program, &again);
+        let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
         }
@@ -118,13 +113,9 @@ impl DevSession {
                 return Err("reclaiming the memory of replaced module-level values".into());
             }
         }
-        keys.extend(
-            users
-                .iter()
-                .filter(|u| !keys.contains(u))
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
+        let mut users = block.map_or(vec![], |b| b.users.clone());
+        users.retain(|u| !keys.contains(u));
+        keys.extend(users);
         keys.sort();
         // For the user, one that was never made isn't made again.
         let made = |slot: &u32| !was_out.contains(slot);
@@ -192,7 +183,10 @@ impl DevSession {
         let pause = self.pause.filter(|_| reload);
         Told::around(told, || {
             for &(slot, code) in &stores {
-                slot.set(code as *const u8);
+                match reload {
+                    true => slot.set(code as *const u8),
+                    false => slot.starts_with(code as *const u8),
+                }
                 if let Some(pause) = pause {
                     std::thread::sleep(pause);
                 }
@@ -254,20 +248,46 @@ pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
     functions.iter().any(|f| f == name)
 }
 
-/// The slots of `program` whose initializers do nothing.
-pub(super) fn left_out(program: &Program) -> FxHashSet<u32> {
-    let nothing = |f: &Function| match &f.blocks[..] {
+/// The initializers of a version.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Inits {
+    /// Their slots, in order.
+    slots: Vec<u32>,
+    /// Those of them that do nothing.
+    nothing: FxHashSet<u32>,
+}
+
+impl Inits {
+    pub fn of(program: &Program) -> Inits {
+        let all: Vec<usize> = (0..program.funcs.len()).collect();
+        Inits::default().but_for(program, &all)
+    }
+
+    /// Those of `program`, which has these but for its functions `at`.
+    pub fn but_for(&self, program: &Program, at: &[usize]) -> Inits {
+        let mut now = self.clone();
+        for f in at.iter().map(|&i| &program.funcs[i]) {
+            let Some(slot) = slot_of(&f.symbol) else {
+                continue;
+            };
+            if let Err(before) = now.slots.binary_search(&slot) {
+                now.slots.insert(before, slot);
+            }
+            match nothing(&f.whole()) {
+                true => now.nothing.insert(slot),
+                false => now.nothing.remove(&slot),
+            };
+        }
+        now
+    }
+}
+
+/// Does `f` do nothing?
+fn nothing(f: &Function) -> bool {
+    match &f.blocks[..] {
         [b] => b.stmts.is_empty() && matches!(b.term, Terminator::Return(_)),
         _ => false,
-    };
-    let slots = program
-        .funcs
-        .iter()
-        .filter_map(|f| Some((slot_of(&f.symbol)?, f)));
-    slots
-        .filter(|(_, f)| nothing(&f.whole()))
-        .map(|(slot, _)| slot)
-        .collect()
+    }
 }
 
 /// May the initializer of `slot` throw? Such a one asks whether a reload runs it (velt_vir
@@ -362,11 +382,9 @@ impl Record {
     }
 }
 
-/// The names of `slots`. One that holds no value but stands for a module's top-level statements,
-/// which may have done anything when they ran, is in angle brackets.
-pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
-    let hooks = StateHooks::new();
-    let desc = (program.funcs.iter()).find_map(|f| hooks.passed(program, &f.whole()));
+/// The names of `slots` of the block whose descriptor is `desc`. One that holds no value but stands for a
+/// module's top-level statements, which may have done anything when they ran, is in angle brackets.
+fn names(program: &Program, desc: Option<StaticId>, slots: &[u32]) -> Vec<String> {
     // The descriptor's names, NUL-terminated, in slot order.
     let names = desc
         .and_then(|d| program.statics.get(d.0 as usize))
@@ -416,9 +434,40 @@ mod tests {
         };
         for packed in [false, true] {
             assert_eq!(program.funcs.iter().all(Function::is_packed), packed);
-            assert_eq!(left_out(&program), FxHashSet::from_iter([3]));
+            let inits = Inits::of(&program);
+            assert_eq!(inits.slots, [3, 7]);
+            assert_eq!(inits.nothing, FxHashSet::from_iter([3]));
             assert_eq!([3, 7].map(|s| may_throw(&program, &s)), [false, true]);
             program.funcs.iter_mut().for_each(Function::pack);
         }
+    }
+
+    /// A version that is another but for some functions is asked for those alone.
+    #[test]
+    fn the_initializers_of_a_version_follow_what_it_changed() {
+        let init = |slot: u32, nothing: bool| {
+            let mut fb =
+                FuncBuilder::internal(&format!("{}{slot}", velt_vir::SLOT_INIT), &[], Ty::Unit);
+            let b = fb.block();
+            if !nothing {
+                let l = fb.local(Ty::I64);
+                fb.assign(b, l, Rvalue::Use(Operand::Const(Const::int(1), Ty::I64)));
+            }
+            fb.term(b, Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)));
+            fb.finish()
+        };
+        let first = Program {
+            funcs: vec![init(9, true), init(4, false)],
+            ..Default::default()
+        };
+        let mut next = Program {
+            funcs: vec![init(9, false), init(4, false), init(6, true)],
+            ..Default::default()
+        };
+        let before = Inits::of(&first);
+        assert_eq!(before.but_for(&next, &[0, 2]), Inits::of(&next));
+        next.funcs[1] = init(4, true);
+        assert_ne!(before.but_for(&next, &[0, 2]), Inits::of(&next));
+        assert_eq!(before.but_for(&next, &[0, 1, 2]), Inits::of(&next));
     }
 }
