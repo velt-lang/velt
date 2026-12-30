@@ -272,6 +272,8 @@ pub(super) struct Graph {
     pub callers: FxHashMap<DefId, Vec<DefId>>,
     /// The functions a `spawn` calls by name: each runs on the new task.
     pub spawned_calls: Vec<DefId>,
+    /// User functions that spawn a literal directly.
+    pub spawn_parents: Vec<DefId>,
 }
 
 impl Graph {
@@ -531,6 +533,7 @@ impl Walk<'_, '_> {
             S::LetPat { pat, init } => {
                 self.value(init, To::Drop);
                 self.bind(pat);
+                self.bound_getter(pat, init);
             }
             S::Expr(e) => self.value(e, To::Drop),
             S::Return(e) => {
