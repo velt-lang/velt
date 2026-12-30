@@ -88,6 +88,18 @@ impl Place {
         found.remove(0)
     }
 
+    /// The list of the functions `dev` called, once it is written (2 s after its start).
+    fn list_of_calls(&self, dev: &Dev) -> PathBuf {
+        let calls = self.file().with_extension("calls");
+        // timing: a limit on a list that isn't written.
+        let limit = std::time::Instant::now() + Duration::from_secs(30);
+        while !calls.exists() {
+            assert!(std::time::Instant::now() < limit, "{}", dev.transcript());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        calls
+    }
+
     /// The next start builds the program, for a reason with `why` in it, and it says `text`.
     fn is_built(&self, env: &[(&str, &str)], why: &str, text: &str) {
         let dev = self.start(env);
@@ -329,14 +341,7 @@ fn code_that_was_not_called_is_made_behind_the_program() {
     place.save("part.velt", LATER);
     let dev = place.start(&[]);
     says(&dev, Mark::default(), KEPT);
-    // (Its list is written 2 s after the start.)
-    let calls = place.file().with_extension("calls");
-    // timing: a limit on a list that isn't written.
-    let limit = std::time::Instant::now() + Duration::from_secs(30);
-    while !calls.exists() {
-        assert!(std::time::Instant::now() < limit, "{}", dev.transcript());
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let calls = place.list_of_calls(&dev);
     drop(dev);
     for env in [&[][..], &[("VELT_DEV_LATE", "off")]] {
         let dev = place.start(env);
@@ -392,5 +397,62 @@ fn starts_at_once_and_in_a_row() {
         let dev = place.start(&[]);
         prints(&dev, Mark::default(), "part2");
         assert_eq!(count(&dev, RUNS), 1, "start {n}: {}", dev.transcript());
+    }
+}
+
+/// Code that can't be made behind the program ends it, with the error, also where the program's own exit has
+/// something to do, and also where the thread that makes it panics.
+#[test]
+fn a_program_whose_code_cannot_be_made_ends() {
+    let place = Place::started();
+    let dev = place.start(&[]);
+    place.list_of_calls(&dev);
+    drop(dev);
+    for (how, why) in [
+        (
+            "fails",
+            "code generation failed: asked for by VELT_DEV_LATE",
+        ),
+        (
+            "panics",
+            "code generation failed: the compiler had an internal error",
+        ),
+    ] {
+        let dev = place.start(&[("VELT_DEV_LATE", how)]);
+        says(&dev, Mark::default(), why);
+        says(&dev, Mark::default(), "program exited with code 101");
+    }
+}
+
+/// The stop request comes right after a start whose code is still being made: its handler, which no start calls,
+/// is there, and the server ends as it does on one.
+#[cfg(unix)]
+#[test]
+fn a_stop_right_after_the_start_is_heard() {
+    let place = Place::new();
+    apply(
+        &root().join("tests/reload/hello_server/1"),
+        place.dir.path(),
+    );
+    // Its lockfile is written by a start, and is then as old as a file nobody works on.
+    drop(place.start(&[]));
+    let before = std::time::SystemTime::now() - Duration::from_secs(60);
+    for file in std::fs::read_dir(place.dir.path()).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_file() {
+            let file = std::fs::File::options().write(true).open(&file).unwrap();
+            file.set_modified(before).unwrap();
+        }
+    }
+    let dev = place.start(&[]);
+    says(&dev, Mark::default(), KEPT);
+    place.list_of_calls(&dev);
+    drop(dev);
+    for _ in 0..5 {
+        let mut dev = place.start(&[]);
+        assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+        dev.signal(libc::SIGTERM);
+        let ended = dev.wait_exit(Duration::from_secs(30));
+        assert_eq!(ended, Some(128 + libc::SIGTERM), "{}", dev.transcript());
     }
 }

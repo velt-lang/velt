@@ -42,7 +42,7 @@ const KIND: &str = "dev-start";
 const HEADER: &str = "velt-dev-start 1";
 
 /// `off`: a start makes the code of every function before the program runs, also of those the last start did not
-/// call.
+/// call. For tests: with `fails` and `panics` making the others does so.
 pub const LATE_ENV: &str = "VELT_DEV_LATE";
 
 /// When the functions a start called are written for the next: once soon, for a program that is ended soon.
