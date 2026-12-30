@@ -425,6 +425,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        velt_common::give_up::point();
         // Of a literal nothing but fields may be read.
         if c.literal && read.contains(&c.span) {
             continue;

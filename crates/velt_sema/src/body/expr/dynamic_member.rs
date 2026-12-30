@@ -765,7 +765,7 @@ impl FnCx<'_, '_> {
         }
         let span = h.span;
         if let H::Lit(Lit::Int(n)) = h.kind {
-            return self.mk(H::Lit(Lit::Float(n as f64)), f64_, span);
+            return self.mk(H::Lit(Lit::Float(n.get() as f64)), f64_, span);
         }
         let base = self.cx.widened(h.ty);
         let h = self.coerce(h, base);

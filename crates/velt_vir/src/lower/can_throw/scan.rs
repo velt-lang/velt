@@ -367,11 +367,11 @@ impl<'p> Scan<'p, '_> {
                         // An inherited one has the base's arguments: asked for any.
                         let own = matches!(self.p.def(c), Def::Fn(f) if f.self_ty.is_some_and(
                             |t| matches!(self.p.types.kind(t), TyKind::Adt(o, _) if o == def)));
-                        let args = if own { type_args.clone() } else { vec![] };
+                        let args = if own { type_args.to_vec() } else { vec![] };
                         self.source(Source::Fn(c, args));
                     }
                 }
-                self.source(Source::Inits(*def, Some(type_args.clone())));
+                self.source(Source::Inits(*def, Some(type_args.to_vec())));
             }
             E::Call { callee, args } => self.call(callee, args, e.ty),
             E::Match { scrutinee, arms } => {
@@ -735,9 +735,10 @@ fn walk(p: &Program, w: &mut Walked, e: &Expr) {
         E::New { def, type_args, .. } => {
             if let Def::Adt(a) = p.def(*def) {
                 w.calls
-                    .extend(a.ctor.map(|c| Source::Fn(c, type_args.clone())));
+                    .extend(a.ctor.map(|c| Source::Fn(c, type_args.to_vec())));
             }
-            w.calls.insert(Source::Inits(*def, Some(type_args.clone())));
+            w.calls
+                .insert(Source::Inits(*def, Some(type_args.to_vec())));
         }
         E::Call { callee, args } => match callee {
             Callee::Def(d, targs) => match p.def(*d) {

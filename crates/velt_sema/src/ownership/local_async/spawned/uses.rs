@@ -325,7 +325,8 @@ impl Visit for Walk<'_, '_> {
                 });
                 return;
             }
-            S::LetPat { init: e, .. } | S::ForOf { iter: e, .. } => locals_of(self.cx, e),
+            S::LetPat { init, .. } => locals_of(self.cx, init),
+            S::ForOf { iter, .. } => locals_of(self.cx, iter),
             _ => vec![],
         };
         let mut own = vec![];
