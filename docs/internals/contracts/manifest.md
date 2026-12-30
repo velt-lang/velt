@@ -333,8 +333,9 @@ export const local: LocalPackage = {
   about what is committed. `velt publish` refuses where one changes the package or anything the lock has
   it built from, for several members before the first goes out. A file that git tracks is refused.
 - **What is said.** Each command that builds says in one line on stderr which file changes what
-  (`package.local.velt: dependencies.ui, build.cpu`; one above by its full path). A `--release` build
-  warns.
+  (`package.local.velt: dependencies.ui, build.cpu`; one above by its full path). Of more than four changes of one file it names the
+  first and counts the others; `-v` and `velt install` name all. A `--release` build warns. An error for a
+  package that a registry doesn't have says that one on this machine can be named in the file.
 - **`--local <file>`** uses that file alone, `--local none` none (`$VELT_LOCAL` for the compiler).
 - **`velt dev`** holds the files it started with. A change of one is taken in as one of `package.velt`; one
   that appears later is said, and looked at from the next start. The language server takes in every
