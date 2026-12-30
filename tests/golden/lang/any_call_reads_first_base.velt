@@ -1,0 +1,7 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: a base class's field, written through an object of the class that extends it.
+class C { a = 1; m: (k: any) => any = (k: any): any => "a" + k; }
+class D extends C { z = 2; }
+const c = new D();
+const o: any = c;
+function swap(): number { c.m = (k: any): any => "b" + k; return 1; }
+console.log(o.m(swap()), o.m(0));
