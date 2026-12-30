@@ -148,7 +148,7 @@ impl FnLower<'_, '_> {
     ) {
         let p = Place {
             local: self.copy_to_temp(buf.clone(), Ty::Ptr),
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
         };
         let w0 = Operand::Copy(proj(&p, Proj::Field(0)));
         let w1 = self.copy_to_temp(Operand::Copy(proj(&p, Proj::Field(1))), Ty::U64);
@@ -272,7 +272,7 @@ impl FnLower<'_, '_> {
         let n = Operand::Copy(Place::local(n));
         let p = Place {
             local: self.copy_to_temp(buf.clone(), Ty::Ptr),
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
         };
         let w0 = Operand::Copy(proj(&p, Proj::Field(0)));
         let w1 = self.copy_to_temp(Operand::Copy(proj(&p, Proj::Field(1))), Ty::U64);
@@ -350,7 +350,7 @@ impl FnLower<'_, '_> {
         let base = self.copy_to_temp(buf.clone(), Ty::Ptr);
         let p = Place {
             local: base,
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
         };
         let field = |i: u32| Operand::Copy(proj(&p, Proj::Field(i)));
         let w2 = self.copy_to_temp(field(2), Ty::U64);
@@ -542,7 +542,7 @@ impl FnLower<'_, '_> {
                 |lw, dst| {
                     let at = Place {
                         local: lw.copy_to_temp(dst, Ty::Ptr),
-                        proj: vec![Proj::Deref(Ty::U8)],
+                        proj: [Proj::Deref(Ty::U8)].into(),
                     };
                     lw.assign(at, Rvalue::Use(byte));
                 },
@@ -670,7 +670,7 @@ impl FnLower<'_, '_> {
             |lw, dst| {
                 let at = Place {
                     local: lw.copy_to_temp(dst, Ty::Ptr),
-                    proj: vec![Proj::Deref(Ty::U8)],
+                    proj: [Proj::Deref(Ty::U8)].into(),
                 };
                 lw.assign(at, Rvalue::Use(byte2));
             },

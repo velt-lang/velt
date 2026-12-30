@@ -69,7 +69,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
             && (ops.iter().enumerate()).all(|(k, v)| read(v) == Some((local, id, k as u32)));
         all.then(|| Place {
             local,
-            proj: vec![Proj::Deref(Ty::Agg(id))],
+            proj: [Proj::Deref(Ty::Agg(id))].into(),
         })
     };
     let mut found = vec![];

@@ -183,7 +183,7 @@ fn load(func: &mut Function, dict: crate::vir::Local, i: u32, pre: &mut Vec<Stmt
     ));
     let slot = Place {
         local: addr,
-        proj: vec![Proj::Deref(Ty::Ptr)],
+        proj: [Proj::Deref(Ty::Ptr)].into(),
     };
     pre.push(Stmt::Assign(
         Place::local(val),

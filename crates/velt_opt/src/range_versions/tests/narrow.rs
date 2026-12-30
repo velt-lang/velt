@@ -103,7 +103,7 @@ fn lookup_loop(index: Index, twist: Twist) -> Program {
             fb.assign(body, p, Rvalue::AddrOf(Place::local(slot)));
             let read = Place {
                 local: p,
-                proj: vec![Proj::Deref(Ty::U8)],
+                proj: [Proj::Deref(Ty::U8)].into(),
             };
             fb.assign(body, x, Rvalue::Cast(Operand::Copy(read), Ty::U64));
         }
