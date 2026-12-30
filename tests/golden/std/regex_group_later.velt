@@ -346,3 +346,113 @@ function wh(): string {
 }
 
 console.log("while", wh());
+
+function longChain(): string {
+  let v0 = "";
+  let v1 = "";
+  let v2 = "";
+  let v3 = "";
+  let v4 = "";
+  let v5 = "";
+  let v6 = "";
+  let v7 = "";
+  let v8 = "";
+  let v9 = "";
+  let v10 = "";
+  let v11 = "";
+  v0 = mm[1];
+  v1 = v0;
+  v2 = v1;
+  v3 = v2;
+  v4 = v3;
+  v5 = v4;
+  v6 = v5;
+  v7 = v6;
+  v8 = v7;
+  v9 = v8;
+  v10 = v9;
+  v11 = v10;
+  return [show(v0), show(v1), show(v2), show(v3), show(v4), show(v10), show(v11)].join();
+}
+
+console.log("long chain", longChain());
+
+function backwards(): string {
+  let v0 = "";
+  let v1 = "";
+  let v2 = "";
+  let v3 = "";
+  let v4 = "";
+  let v5 = "";
+  let v6 = "";
+  let v7 = "";
+  let v8 = "";
+  let v9 = "";
+  let v10 = "";
+  let v11 = "";
+  let out = "";
+  for (let i = 0; i < 13; i++) {
+    out += v11 === undefined ? "u" : "d";
+    v11 = v10;
+    v10 = v9;
+    v9 = v8;
+    v8 = v7;
+    v7 = v6;
+    v6 = v5;
+    v5 = v4;
+    v4 = v3;
+    v3 = v2;
+    v2 = v1;
+    v1 = v0;
+    v0 = i === 1 ? "x" : mm[1];
+  }
+  return out + show(v0) + show(v10) + show(v11);
+}
+
+console.log("backwards", backwards());
+
+function throughClosure(): string {
+  let a = "a";
+  let b = "b";
+  let c = "c";
+  let d = "d";
+  let e = "e";
+  const move = () => {
+    e = d;
+    d = c;
+    const held = b;
+    c = held;
+    b = a;
+  };
+  a = mm[1];
+  let out = "";
+  for (let i = 0; i < 4; i++) {
+    move();
+    out += show(b) + show(c) + show(d) + show(e) + ";";
+  }
+  return out;
+}
+
+console.log("through a closure", throughClosure());
+
+function chosen(): string {
+  let a = "a";
+  let b = "b";
+  let c = "c";
+  let d = "d";
+  let e = "e";
+  let f = "f";
+  const out = [1];
+  a = mm[1];
+  b = out.length > 0 ? a : "x";
+  const k = b;
+  let l = k;
+  c = l;
+  l = "l";
+  d = c ?? "none";
+  e = c ?? a;
+  f = d;
+  return show(b) + show(k) + show(l) + show(c) + show(d) + show(e) + show(f);
+}
+
+console.log("chosen", chosen());

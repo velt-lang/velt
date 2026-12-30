@@ -44,8 +44,9 @@ use crate::hir::{self, BinOp, DefId, ExprKind as H, LocalId, TyId, UnOp};
 pub(crate) struct LiteralLocals {
     /// What an earlier check of this body decided.
     pub decided: Decided,
-    /// The variables that hold a group of a match later (`expr/group_locals.rs`).
-    pub late_groups: LateGroups,
+    /// The variables that hold a group of a match later (`expr/group_locals.rs`), once there may be one:
+    /// every body has this record, and few have such a variable.
+    pub late_groups: Option<Box<LateGroups>>,
     /// The candidates of this check, by declaration span: an index into `parent` / `uses`.
     index: FxHashMap<Span, usize>,
     /// Union-find: candidates that are used together get one type.
@@ -63,7 +64,19 @@ pub(crate) struct Decided {
     /// The integer types of locals declared from literals.
     types: FxHashMap<Span, TyId>,
     /// The variables that hold a group of a match later ([`LateGroups`]).
-    pub late_groups: FxHashSet<Span>,
+    late_groups: Option<Box<FxHashSet<Span>>>,
+}
+
+impl Decided {
+    /// Does the variable declared at `decl` hold a group of a match later?
+    pub fn is_late_group(&self, decl: Span) -> bool {
+        self.late_groups.as_ref().is_some_and(|g| g.contains(&decl))
+    }
+
+    /// Is there a variable that does?
+    pub fn has_late_groups(&self) -> bool {
+        self.late_groups.is_some()
+    }
 }
 
 /// The `string` variables declared with something else that are assigned a group of a match later, which may be
@@ -74,6 +87,28 @@ pub(crate) struct LateGroups {
     pub candidates: FxHashSet<Span>,
     /// Those that this check found.
     pub found: FxHashSet<Span>,
+    /// The variables a value read, with the variable it went to. Noted once a check has found one: what holds
+    /// a group is passed on from there, however many variables further (`b = a; c = b`).
+    pub passed: Vec<(Span, Span)>,
+}
+
+impl LateGroups {
+    /// The candidates that hold a group as `known` do, or are given the value of one that does.
+    fn reached(self, known: &FxHashSet<Span>) -> FxHashSet<Span> {
+        let mut to: FxHashMap<Span, Vec<Span>> = FxHashMap::default();
+        for (from, target) in self.passed {
+            to.entry(from).or_default().push(target);
+        }
+        let mut all = self.found;
+        let mut next: Vec<Span> = known.iter().chain(&all).copied().collect();
+        while let Some(from) = next.pop() {
+            // Taken out: each is gone through once.
+            let targets = to.remove(&from).unwrap_or_default();
+            all.extend(targets.iter().filter(|t| self.candidates.contains(t)));
+            next.extend(targets);
+        }
+        all
+    }
 }
 
 /// The uses of one candidate (merged into its class's root).
@@ -203,9 +238,15 @@ pub(crate) fn decide(cx: &mut Ctx, def: DefId) -> bool {
             new |= decided.types.insert(decl, t).is_none();
         }
     }
-    let before = decided.late_groups.len();
-    decided.late_groups.extend(found.late_groups.found.drain());
-    new |= decided.late_groups.len() > before;
+    if let Some(late) = found.late_groups.take() {
+        if decided.has_late_groups() || !late.found.is_empty() {
+            let known = decided.late_groups.get_or_insert_default();
+            let before = known.len();
+            let reached = late.reached(known);
+            known.extend(reached);
+            new |= known.len() > before;
+        }
+    }
     cx.literal_found.insert(def, found);
     new
 }

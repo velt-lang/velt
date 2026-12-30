@@ -260,23 +260,28 @@ impl FnCx<'_, '_> {
             && self.f.locals[local.0 as usize].ty == self.cx.ty.str_
             && !self.cx.modules[self.module].is_std
             && (!hidden || is_pattern_temp(&name.name));
+        if !plain {
+            return init;
+        }
         // One that is assigned later may be missing then (`let x = m[1]; x = m[3];`).
-        let later = self.assigned_later(&name.name);
+        let is_let = v.kind == ast::VarKind::Let;
+        let later = is_let && self.assigned_later(&name.name);
         let may_be = later || name.name.starts_with(ASSIGNED_LATER);
         let holds = self.holds_group(&init) || may_be && self.is_any_group_read(&init);
-        let by_closure = self.f.closure_assigned.contains_key(&name.name);
+        let by_closure = is_let && self.f.closure_assigned.contains_key(&name.name);
         // Declared with something else, and assigned a group further down or by a closure.
         let decl = self.f.locals[local.0 as usize].span;
-        let decided = self.literal.decided.late_groups.contains(&decl);
-        if plain && !decided && !hidden && (later || by_closure) {
-            let late = &mut self.literal.late_groups;
+        let decided = self.literal.decided.is_late_group(decl);
+        self.group_passed(decl, &init);
+        if !decided && !hidden && (later || by_closure) {
+            let late = self.literal.late_groups.get_or_insert_default();
             match holds {
                 // It has one below, unless a closure assigns it.
                 true => by_closure && late.found.insert(decl),
                 false => late.candidates.insert(decl),
             };
         }
-        if !plain || !decided && (!holds || by_closure) {
+        if !decided && (!holds || by_closure) {
             return init;
         }
         let kind = match later || by_closure {
@@ -367,12 +372,16 @@ impl FnCx<'_, '_> {
         if v.ty != self.cx.ty.str_ {
             return v;
         }
+        if self.literal.decided.has_late_groups() {
+            self.group_passed(self.decl_span(local), &v);
+        }
         if !self.f.group_flags.contains_key(&local) {
             if self.holds_group(&v) {
                 let decl = self.decl_span(local);
-                let late = &mut self.literal.late_groups;
-                if late.candidates.contains(&decl) {
-                    late.found.insert(decl);
+                if let Some(late) = &mut self.literal.late_groups {
+                    if late.candidates.contains(&decl) {
+                        late.found.insert(decl);
+                    }
                 }
             }
             return v;
@@ -389,6 +398,31 @@ impl FnCx<'_, '_> {
         let set = self.group_flag_set(local, test, span);
         stmts.extend(set);
         self.read_temp(held, str_, span)
+    }
+
+    /// `v` goes to the variable declared at `to`: notes the variables whose text it may be, in a body where
+    /// some are known to hold a group later (`literal_locals::LateGroups`).
+    fn group_passed(&mut self, to: Span, v: &hir::Expr) {
+        if !self.literal.decided.has_late_groups() {
+            return;
+        }
+        match &v.kind {
+            H::Local(l, _) => {
+                let from = self.decl_span(*l);
+                let late = self.literal.late_groups.get_or_insert_default();
+                late.passed.push((from, to));
+            }
+            H::If { then, els, .. } => {
+                self.group_passed(to, then);
+                self.group_passed(to, els);
+            }
+            H::Block(b) => {
+                if let Some(v) = &b.value {
+                    self.group_passed(to, v);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `#missing = value;` for the variable `local`, if it has a flag.
