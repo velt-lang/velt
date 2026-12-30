@@ -582,6 +582,17 @@ impl FnLower<'_, '_> {
                 self.switch_to(next);
                 continue;
             }
+            if m.kind == DynMemberKind::Method && this_methods.contains(&m.name) {
+                // What the program wrote there, called as an `any` field's function is.
+                let i = fields.iter().position(|f| *f == m.name).unwrap_or(0) as u32;
+                self.when_replaced((&vp, ty), i, |lw, written| {
+                    let any = lw.cx.any_ty();
+                    let v = lw.share_value(Operand::Copy(written), any);
+                    let vt = lw.cx.ty(any);
+                    let held = Place::local(lw.copy_to_temp(v, vt));
+                    lw.call_held((held, any), (data, argv, argc, out), ty);
+                });
+            }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
             match (m.kind, self.ready_with(ty, &m, true)) {
