@@ -290,6 +290,7 @@ pub fn emit_ready(
         cache: None,
         kept: None,
         ready: Some(ready),
+        used: None,
         jobs: 1,
     };
     crate::emit_object_from(Program::Freeing(program), opts, how, timings)
