@@ -282,12 +282,16 @@ impl LastCounted {
                 (Entry::default(), starter)
             }
             Err(_) => {
-                let last = entry(cache, &key).unwrap_or_default();
+                let own = entry(cache, &key);
+                // Not where it has one that isn't fit: that asks for a build from nothing, and two checkouts
+                // would hand each other what they count too much.
+                let is_new = own.is_none() && !version;
+                let last = own.unwrap_or_default();
                 let first = !last.is_fit() && !version;
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
                 let package = || starter_for(cache, &target, program);
-                let elsewhere = || named.as_ref().filter(|_| first)?.start(cache, program);
+                let elsewhere = || named.as_ref().filter(|_| is_new)?.start(cache, program);
                 let starter = build
                     .or_else(elsewhere)
                     .or_else(|| first.then(package).flatten());

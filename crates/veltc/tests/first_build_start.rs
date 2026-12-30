@@ -386,3 +386,38 @@ fn a_program_elsewhere_that_names_more_of_std_is_no_start() {
     assert_eq!(machine.run("main.velt", FIRST), (printed, passes));
     assert!(passes >= 2, "{passes}");
 }
+
+/// A checkout whose program counts much more than its last build from nothing did is built from nothing, and
+/// not from what another checkout counts.
+#[test]
+fn a_program_that_grew_is_built_from_nothing_whatever_is_elsewhere() {
+    let shared = |i: usize| {
+        let class = format!("class C{i} {{ n: number = 0; }}\n");
+        let lines = [
+            format!("  const c{i} = new C{i}();\n"),
+            format!("  const f{i} = () => {{ c{i}.n += 1; }};\n  f{i}();\n"),
+            format!("  console.log([c{i}, c{i}].length, c{i}.n);\n"),
+        ];
+        (class, lines.concat())
+    };
+    let (classes, lines): (Vec<_>, Vec<_>) = (0..30).map(shared).unzip();
+    let grown = FIRST.replace(
+        "function main() {\n",
+        &format!("{}function main() {{\n{}", classes.concat(), lines.concat()),
+    );
+    let mut machine = Machine::new();
+    machine.run("main.velt", FIRST);
+    let printed = machine.run("main.velt", &grown).0;
+    machine.go_to("second");
+    let (same, passes) = machine.run("main.velt", &grown);
+    assert_eq!(same, printed);
+    assert!(
+        passes >= 2,
+        "no start from one that grew too much: {passes}"
+    );
+    assert_eq!(machine.run("main.velt", &grown).1, 1);
+    machine.go_to("app");
+    let (same, passes) = machine.run("main.velt", &grown);
+    assert_eq!(same, printed);
+    assert!(passes >= 2, "it starts from the other checkout's: {passes}");
+}
