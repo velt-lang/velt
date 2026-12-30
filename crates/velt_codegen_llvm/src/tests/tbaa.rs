@@ -25,11 +25,11 @@ fn program() -> Program {
     let (arr, other, i) = (fb.param(0), fb.param(1), fb.param(2));
     let data = Place {
         local: arr,
-        proj: vec![Proj::Deref(Agg(array)), Proj::Field(0)],
+        proj: [Proj::Deref(Agg(array)), Proj::Field(0)].into(),
     };
     let len = Place {
         local: arr,
-        proj: vec![Proj::Deref(Agg(array)), Proj::Field(1)],
+        proj: [Proj::Deref(Agg(array)), Proj::Field(1)].into(),
     };
     let b = fb.block();
     let (elem, copied, stepped, exposed, slot, called, n) = (
@@ -149,7 +149,7 @@ fn class_object_fields_are_tagged_and_other_aggregates_are_not() {
     let (x, y) = (fb.local(U64), fb.local(U64));
     let field = |l, agg, n| Place {
         local: l,
-        proj: vec![Proj::Deref(Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Agg(agg)), Proj::Field(n)].into(),
     };
     fb.assign(b, x, Rvalue::Use(copy_place(field(o, object, 1))));
     fb.assign(b, y, Rvalue::Use(copy_place(field(p, plain, 1))));
@@ -194,12 +194,12 @@ fn string_text_reads_are_element_reads_and_string_words_stay_untagged() {
     let (w0, data, at, byte) = (fb.local(U64), fb.local(Ptr), fb.local(Ptr), fb.local(U8));
     let word = |n| Place {
         local: o,
-        proj: vec![Proj::Deref(Agg(object)), Proj::Field(0), Proj::Field(n)],
+        proj: [Proj::Deref(Agg(object)), Proj::Field(0), Proj::Field(n)].into(),
     };
     fb.push(b, Stmt::Assign(word(2), Rvalue::Use(int(11, U64))));
     let pos = Place {
         local: o,
-        proj: vec![Proj::Deref(Agg(object)), Proj::Field(1)],
+        proj: [Proj::Deref(Agg(object)), Proj::Field(1)].into(),
     };
     fb.push(b, Stmt::Assign(pos, Rvalue::Use(int(7, U64))));
     fb.assign(b, w0, Rvalue::Use(copy_place(word(0))));
@@ -207,7 +207,7 @@ fn string_text_reads_are_element_reads_and_string_words_stay_untagged() {
     fb.assign(b, at, bin(BinOp::PtrAdd, copy_local(data), copy_local(i)));
     let text_byte = Place {
         local: at,
-        proj: vec![Proj::Deref(Agg(text)), Proj::Field(0)],
+        proj: [Proj::Deref(Agg(text)), Proj::Field(0)].into(),
     };
     fb.assign(b, byte, Rvalue::Use(copy_place(text_byte)));
     fb.ret(b, copy_local(byte));
