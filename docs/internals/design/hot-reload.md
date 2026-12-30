@@ -465,7 +465,7 @@ two words of the function value. The host keeps a sorted table of addresses (`de
 in a static atomic of std/dev/outdated.velt:
 
 - the function that gives back the environments of a closure that was left: an environment names it in its first word;
-- every function around such a closure, with the swap that left it and the word that counts its living values;
+- every function and closure it was written in (`LeftClosure::within`, as its name has the function alone), with the swap that left it and the word that counts its living values;
 - the closures lowering makes to give a function another type. One that holds the function says where, and is asked
   as that function is; one that calls it by name (`mount(App)`, where `App` takes fewer parameters) has the entries of the
   function (`Session::stand_for`).

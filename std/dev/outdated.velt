@@ -47,7 +47,8 @@ const ENTRY: usize = 32;
  *   `swaps()` gave when the functions were last made anew; left out: the last swap alone).
  *
  * It is false where only the body changed, as every function runs the new body already, after a restart, and always
- * without `velt dev`. A function that only calls `f` is another one: ask `f` itself.
+ * without `velt dev`. A function that only calls `f` is another one, as is a method bound to its object
+ * (`o.make.bind(o)`): ask `f` itself. `since` is of what `f` made alone; when `f` itself was made doesn't matter.
  *
  * Ask all first, then make anew those that said yes: `f` is told by its code, so while functions
  * that another use of `f` made live, it says yes for every use.

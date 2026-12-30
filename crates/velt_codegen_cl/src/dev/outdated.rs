@@ -31,6 +31,8 @@ const ENV_DROP: &str = "_Genv_drop";
 pub(super) struct Outdated {
     /// The closures the version being taken in may leave.
     leaving: Vec<String>,
+    /// The closures that the code of each left one's makers is: those it was written in.
+    makers: FxHashMap<String, Vec<String>>,
     /// Those that were left, each with the number of its swap.
     left: Vec<(String, u32)>,
     /// The functions seen so far, by the name of the source's function each is of: whether it gives back its
@@ -44,13 +46,10 @@ pub(super) struct Outdated {
     named_wrappers: FxHashMap<String, FxHashSet<String>>,
 }
 
-/// The functions around the closure `name`, from the inside out.
-fn around(name: &str) -> impl Iterator<Item = &str> {
-    let mut rest = name;
-    std::iter::from_fn(move || {
-        rest = &rest[..rest.rfind("::{closure#")?];
-        Some(rest)
-    })
+/// The function that the closure `name` is in: all closures of one are numbered in a row, those within others
+/// too, so the name doesn't say which it is in ([`DevSession::made_by`] does).
+fn around(name: &str) -> Option<&str> {
+    Some(&name[..name.find("::{closure#")?])
 }
 
 /// Where the environment that `symbol` gives back holds the function it wraps, if it is a wrapper's.
@@ -66,6 +65,13 @@ impl DevSession {
         let known = |c: &&String| self.outdated.left.iter().any(|(left, _)| left == *c);
         let new = closures.iter().filter(|c| !known(c)).cloned();
         self.outdated.leaving = new.collect();
+    }
+
+    /// The closures the next version may lack, each with those it was written in, whose code made it.
+    pub fn made_by(&mut self, makers: Vec<(String, Vec<String>)>) {
+        for (of, makers) in makers {
+            self.outdated.makers.entry(of).or_insert(makers);
+        }
     }
 
     /// The closures of a version that stand for a function of the source as another type, each with the name of
@@ -112,7 +118,8 @@ impl DevSession {
             let living = self.static_atomics.get(&velt_vir::tls::living_word(name));
             let Some(living) = living else { continue };
             let living = std::ptr::from_ref::<std::sync::atomic::AtomicU64>(living) as u64;
-            for made in around(name) {
+            let within = known.makers.get(name).into_iter().flatten();
+            for made in around(name).into_iter().chain(within.map(String::as_str)) {
                 let wrappers = known.named_wrappers.get(made).into_iter().flatten();
                 for asked in std::iter::once(made).chain(wrappers.map(String::as_str)) {
                     entries.extend(of(asked, false).map(|at| [at, MADE, u64::from(*swap), living]));
@@ -133,10 +140,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_closure_is_made_by_every_function_around_it() {
-        let all: Vec<&str> = around("page::Page::{closure#3}::{closure#1}").collect();
-        assert_eq!(all, ["page::Page::{closure#3}", "page::Page"]);
-        assert_eq!(around("main").count(), 0);
+    fn a_closure_is_of_the_function_its_name_begins_with() {
+        assert_eq!(around("page::Page::{closure#3}"), Some("page::Page"));
+        assert_eq!(around("main"), None);
     }
 
     #[test]

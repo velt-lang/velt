@@ -55,6 +55,16 @@ fn a_closure_that_captures_something_else_is_new_and_says_which_it_was() {
     assert_eq!((numbers, next, left), (vec![0, 2], 3, vec![(1, None)]));
 }
 
+/// All of a function's closures are numbered in one row, whichever is in which.
+#[test]
+fn a_closure_says_which_it_is_written_in() {
+    let all = row("a1 [ b1 [ c1 ] d1 ] e1", 0);
+    let within = |i| super::within(&all, i, "f");
+    assert_eq!(within(2), ["f::{closure#0}", "f::{closure#1}"]);
+    assert_eq!(within(3), ["f::{closure#0}"]);
+    assert!(within(0).is_empty() && within(4).is_empty());
+}
+
 #[test]
 fn closures_left_alone_keep_their_numbers() {
     assert_eq!(numbered("a1 b2 c1", "a1 b2 c1"), [0, 1, 2]);

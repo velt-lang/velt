@@ -123,6 +123,64 @@ fn what_captures_something_else_is_outdated_and_so_is_what_made_it() {
     case.answers(mark, "b swaps 2", [false, true, true, false, false, false]);
 }
 
+/// Setups written in every way there is, most of them arrows, each making a function whose captures the save
+/// changes: each is outdated since the start and since the last swap. A function that only calls one of them, or
+/// is a method bound to its object, is another function, and says no.
+#[test]
+fn a_maker_is_found_however_it_is_written() {
+    const OF: &[(&str, &str)] = &[
+        ("function", "function a0(a: string, b: string): () => string { return () => @; }\nconst c0 = component(a0);"),
+        ("const", "const a1 = (a: string, b: string): (() => string) => () => @;\nconst c1 = component(a1);"),
+        ("typed", "const a2: Setup = (a, b) => () => @;\nconst c2 = component(a2);"),
+        ("given", "function m3(): C { return component((a, b) => () => @); }\nconst c3 = m3();"),
+        ("module", "const c4 = component((a, b) => () => @);"),
+        ("block", "const c5 = component((a, b) => { const n = a.length; return () => `${n}` + @; });"),
+        ("captures", "function m6(): C { const pre = \"p\".repeat(2); return component((a, b) => () => pre + @); }\nconst c6 = m6();"),
+        ("local", "function m7(): C { const s: Setup = (a, b) => () => @; return component(s); }\nconst c7 = m7();"),
+        ("field", "class K8 { on: Setup = (a, b) => () => @; }\nconst c8 = component(new K8().on);"),
+        ("static", "class K9 { static on: Setup = (a, b) => () => @; }\nconst c9 = component(K9.on);"),
+        ("object", "const t10: { s: Setup } = { s: (a, b) => () => @ };\nconst c10 = component(t10.s);"),
+        ("deep", "const c11 = component((a, b) => { const g = () => () => @; return g(); });"),
+        ("bound", "class K12 { t = \"t\"; mk(a: string, b: string): () => string { return () => this.t + @; } }\nconst k12 = new K12();\nconst c12 = component(k12.mk.bind(k12));"),
+        ("caller", "const c13 = component((a, b) => k12.mk(a, b));"),
+    ];
+    let source = |body: &str| {
+        let of: Vec<&str> = OF.iter().map(|(_, of)| *of).collect();
+        let all: Vec<String> = (0..OF.len()).map(|i| format!("c{i}")).collect();
+        format!(
+            "import {{ outdated, swaps }} from \"velt/dev\";
+type Setup = (a: string, b: string) => () => string;
+interface C {{ setup: Setup; render: () => string }}
+function component(s: Setup): C {{ return {{ setup: s, render: s(\"x\", \"y\") }}; }}
+{}
+async function main() {{
+  const all = [{}];
+  while (true) {{
+    const says = all.map((c) => `${{outdated(c.setup)}}/${{outdated(c.setup, 0)}}/${{outdated(c.render)}}`);
+    console.log(`swaps ${{swaps()}} ${{says.join(\" \")}} end`);
+    await sleep(10);
+  }}
+}}
+",
+            of.join("\n").replace('@', body),
+            all.join(", ")
+        )
+    };
+    let case = Case::start(&[("main.velt", &source("a"))]);
+    let says = |mark: Mark, swaps: u32, of: &dyn Fn(&str) -> &'static str| {
+        let each: Vec<&str> = OF.iter().map(|(name, _)| of(name)).collect();
+        let line = format!("swaps {swaps} {} end", each.join(" "));
+        (case.dev.wait_stdout(mark, &line)).unwrap_or_else(|e| panic!("{e}"));
+    };
+    says(Mark::default(), 0, &|_| "false/false/false");
+    let mark = case.save("main.velt", &source("a + b"));
+    case.says(mark, SWAPPED);
+    says(mark, 1, &|name| match name {
+        "bound" | "caller" => "false/false/true",
+        _ => "true/true/true",
+    });
+}
+
 /// Two swaps leave functions of two components before the program asks once: with the number of the last swap it had
 /// seen it finds both setups, without only the one of the last.
 #[test]

@@ -47,6 +47,8 @@ const LOOKS: [Duration; 3] = [
 struct Old {
     /// The name it had, by which it is counted.
     name: String,
+    /// The closures whose code made its values (`LeftClosure::within`).
+    makers: Vec<String>,
     /// What became of it, as people know it.
     shown: String,
     /// Since when values of it live though it is old, at every look: a save begins nothing anew, so that
@@ -66,6 +68,7 @@ impl Left {
                 let around = around.rsplit("::").next().unwrap_or(around);
                 return Old {
                     name: l.was.clone(),
+                    makers: l.within.clone(),
                     shown: format!("a function in `{around}` is gone"),
                     over: None,
                 };
@@ -78,6 +81,7 @@ impl Left {
             };
             Old {
                 name: l.was.clone(),
+                makers: l.within.clone(),
                 shown: format!("{what} captures something else now"),
                 over: None,
             }
@@ -95,6 +99,13 @@ impl Left {
     /// Their names before the save.
     pub fn names(&self) -> Vec<String> {
         self.0.iter().map(|old| old.name.clone()).collect()
+    }
+
+    /// Each with the closures whose code made its values.
+    pub fn makers(&self) -> Vec<(String, Vec<String>)> {
+        let of = self.0.iter();
+        of.map(|old| (old.name.clone(), old.makers.clone()))
+            .collect()
     }
 }
 
@@ -191,6 +202,7 @@ mod tests {
     fn one(name: &str) -> Old {
         Old {
             name: name.into(),
+            makers: vec![],
             shown: format!("`{name}` captures something else now"),
             over: None,
         }
