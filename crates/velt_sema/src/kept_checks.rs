@@ -28,6 +28,10 @@ use crate::units::codec::{content_of, shape_of};
 pub(crate) struct Kept {
     /// What the passes before had written of the definitions, over what a reload shares with it.
     before: (Written, Written),
+    /// How many definitions there were. A pass may add one that a reload doesn't, for a part of std the
+    /// program used and no longer does. (Where a reload has as many, a number may mean another one: each
+    /// is compared by what it holds, [`differing`], and all that reach one that differs are asked again.)
+    definitions: usize,
     surroundings: [u64; 3],
     /// How many types there were at first.
     types: usize,
@@ -70,6 +74,7 @@ impl Kept {
     /// go by them.
     pub(crate) fn of(cx: &mut Ctx, types: usize) -> Option<Kept> {
         let before = before(cx);
+        let definitions = cx.defs.len();
         let surroundings = surroundings(cx, types);
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
@@ -81,6 +86,7 @@ impl Kept {
         let exclusive = exclusive::Kept::of(cx)?;
         Some(Kept {
             before,
+            definitions,
             surroundings,
             types,
             reach,
@@ -93,6 +99,9 @@ impl Kept {
     /// The functions of a reload's `cx`, before the checks, that are other than in the kept check.
     /// `Err`: more than functions is.
     pub(crate) fn other(&self, cx: &Ctx) -> Result<Vec<DefId>, String> {
+        if cx.defs.len() < self.definitions {
+            return Err("fewer definitions".into());
+        }
         let now = before(cx);
         let mut other = differing(&cx.defs, (&self.before.0, &now.0));
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
@@ -177,6 +186,8 @@ fn unnamed(cx: &Ctx) -> FxHashSet<DefId> {
 ///
 /// A body one of them changed is put back only over the body it was made of.
 pub(crate) struct Locks {
+    /// How many definitions there were ([`Kept`]).
+    definitions: usize,
     callbacks: Callbacks,
     below: FxHashSet<DefId>,
     /// The program converts an `any` to a type parameter somewhere.
@@ -224,6 +235,7 @@ impl Callbacks {
 
 /// [`Locks`] between the two checks.
 pub(crate) struct LockDraft {
+    definitions: usize,
     said: FxHashMap<DefId, Box<[u64]>>,
     weak: WeakCrossings,
     changed: Vec<(DefId, u64, Def)>,
@@ -247,6 +259,7 @@ impl LockDraft {
             .filter_map(|((d, was), _)| Some((*d, was, cx.defs[d.0 as usize].clone()?)))
             .collect();
         let draft = LockDraft {
+            definitions: cx.defs.len(),
             said,
             weak: weak.clone(),
             changed,
@@ -269,6 +282,7 @@ impl LockDraft {
             *by.entry(*s).or_default() += 1;
         }
         self.clean.then(|| Locks {
+            definitions: self.definitions,
             callbacks,
             below,
             generic,
@@ -292,6 +306,9 @@ impl Locks {
         kept: &Kept,
         other: &[DefId],
     ) -> Option<&'static str> {
+        if cx.defs.len() < self.definitions {
+            return Some("fewer definitions");
+        }
         let locks = &self.callbacks;
         if locks.unknown && !other.is_empty() {
             return Some("a callback of a lock that isn't known");

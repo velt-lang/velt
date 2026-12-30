@@ -627,3 +627,44 @@ function main() { console.log(page(\"p\"), presses); }
         assert_eq!(kept.over_the_whole_program(), None, "{to}");
     }
 }
+
+/// The kept check loaded a definition of std's on its way, for a use the edit takes out: the reload has
+/// fewer, and none of the answers are asked about one it doesn't have (#8131).
+#[test]
+fn a_use_of_std_that_is_taken_out_leaves_fewer_definitions() {
+    let state = "export interface Shape { area(): number }
+export class Sq implements Shape { constructor(public side: number) {} area(): number { return this.side; } }
+export class State { a: any = { n: 6, s: \"st\" }; i: Shape = new Sq(3); e: Error = new RangeError(\"far\"); }
+";
+    let uses = [
+        "out.push(String(BigInt(n)));",
+        "out.push(btoa(\"a\"));",
+        "performance.mark(\"from\"); out.push(performance.measure(\"m\", \"from\").name);",
+        "out.push(new URL(\"http://h/p?x=1\").searchParams.get(\"x\") ?? \"none\");",
+    ];
+    // Out, or another in its place, whose definitions get the same numbers.
+    let edits = uses.iter().enumerate().flat_map(|(i, line)| {
+        let next = uses[(i + 1) % uses.len()];
+        [(*line, ""), (*line, next)]
+    });
+    for (line, now) in edits {
+        let src = |line: &str| {
+            format!(
+                "import {{ State }} from \"./state\";
+function use(n: number, z: State): string {{
+  const out: string[] = [];
+  {line}
+  return out.join();
+}}
+async function main() {{ await sleep(1); console.log(\"v\", use(3, new State()), \".\"); }}
+"
+            )
+        };
+        let files = [("main.velt", &*src(line)), ("state.velt", state)];
+        let mut d = Differential::start(&files).expect("the program builds");
+        // Warm, or cold for what the edit changes: an internal error stops `reload`.
+        if let Reload::Refused(why) = d.reload(&[("main.velt", &src(now))]) {
+            assert!(!why.contains("ICE"), "{line}, now {now}: {why}");
+        }
+    }
+}
