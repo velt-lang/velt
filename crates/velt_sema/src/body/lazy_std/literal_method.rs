@@ -6,7 +6,8 @@
 //! element, a field or a type argument), and reads through `any` by a computed key, by a literal
 //! key naming one of those methods (`o.m`, `Reflect.get(o, "m")`), or has `Proxy`, whose `get`
 //! trap reads a method its call runs. A program that only calls such methods through `any`
-//! (`o.m(x)`, the slot passes the object) doesn't load it.
+//! (`o.m(x)`, the slot passes the object) doesn't load it, unless such a call reads the method first
+//! (`crate::read_first`).
 
 use crate::units::asked::Question;
 use rustc_hash::FxHashSet;
@@ -127,11 +128,18 @@ pub(super) fn demand(cx: &mut Ctx) -> bool {
 }
 
 /// Can the program read a method using `this` of a literal it puts into an `any` as a value?
-fn wanted(cx: &Ctx) -> bool {
+fn wanted(cx: &mut Ctx) -> bool {
     let names = &cx.lazy.literal_this_names;
     let facts = &cx.method_facts;
-    !names.is_empty()
-        && (cx.prelude_adt("Proxy").is_some()
-            || facts.computed_calls()
-            || names.iter().any(|n| facts.read_names.contains(n)))
+    if names.is_empty() {
+        return false;
+    }
+    if cx.prelude_adt("Proxy").is_some()
+        || facts.computed_calls()
+        || names.iter().any(|n| facts.read_names.contains(n))
+    {
+        return true;
+    }
+    let names = names.clone();
+    crate::read_first::reads_one(cx, &names)
 }

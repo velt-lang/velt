@@ -1,0 +1,50 @@
+// A call through an `any` reads the method before it evaluates the arguments (#7959): an argument that
+// replaces it changes the next call. A getter and a proxy's trap run before the arguments too.
+const log: string[] = [];
+const b: any = { m: (k: number): number => k };
+function change(): number { b.m = (k: number) => 100 + k; return 3; }
+console.log("field", b.m(change()), b.m(3));
+
+const l: any = { n: 1, m(k: number): number { return this.n + k; } };
+function changeThis(): number { l.m = function (this: any, k: number): number { return this.n + 200 + k; }; return 3; }
+console.log("method", l.m(changeThis()), l.m(3));
+
+class Counter { n = 5; f: (k: number) => number = (k) => k; add(k: number): number { return this.n + k; } }
+const c = new Counter(), ca: any = c;
+function changeField(): number { c.f = (k) => -k; return 4; }
+console.log("class", ca.f(changeField()), ca.f(4), ca.add(changeField()));
+
+const g: any = { get m(): (k: number) => number { log.push("get"); return (k) => k * 2; } };
+function arg(k: number): number { log.push("arg"); return k; }
+console.log("getter", g.m(arg(4)), log.join());
+
+log.length = 0;
+const p: any = new Proxy({ m: (k: number) => k * 3 }, {
+  get(t: any, k: any, r: any) { log.push("trap " + String(k)); return Reflect.get(t, k, r); },
+});
+console.log("proxy", p.m(arg(5)), log.join());
+
+// What isn't a property is called as before: methods of arrays, strings, maps and numbers.
+log.length = 0;
+const list: any = [3, 1], text: any = "abc", map: any = new Map<string, number>([["k", 7]]), num: any = 2.5;
+const named: any = { push: (k: any) => k, slice: (k: any) => k, get: (k: any) => k, toFixed: (k: any) => k };
+function changeAll(k: any): any { named.push = named.slice = named.get = named.toFixed = (k: any) => 0; return k; }
+console.log(list.push(changeAll(4)), text.slice(changeAll(1)), map.get(changeAll("k")), num.toFixed(changeAll(0)));
+const plain: any = { a: 1 };
+console.log(plain.hasOwnProperty(changeAll("a")));
+const mk: string = "m"; b.m = (k: number): number => k; console.log("key", b[mk](change()), b[mk](3));
+
+// The error of a getter comes before the arguments.
+log.length = 0;
+const bad: any = { get m(): any { throw new Error("no m"); } };
+try { bad.m(arg(1)); } catch (e) { console.log((e as Error).message, log.length); }
+
+// `null` for a method: the arguments first, then the error.
+const none: any = { m: null };
+function changeNone(): number { log.push("arg"); none.m = () => 1; return 1; }
+try { none.m(changeNone()); } catch (e) { console.log(e instanceof TypeError, log.join()); }
+
+// The method read is kept while the arguments run.
+const own: any = { m: (k: any) => "kept " + k };
+function drop(): string { own.m = (k: any) => "new " + k; return "x"; }
+console.log(own.m(drop()), own.m("y"));
