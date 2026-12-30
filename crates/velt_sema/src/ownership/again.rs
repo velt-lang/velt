@@ -375,9 +375,11 @@ impl<'m> Kept<'m> {
             cx.kept_fns.forced = kept.kept_fns.forced.clone();
         }
         // Over what the kept context shares: what the passes left as it was is there once.
-        kept.after.defs.share();
-        kept.after.info.share();
-        Some(kept)
+        let after = &mut kept.after;
+        let shared = (after.defs)
+            .share_changed(waits, |now, was| content_of(now) == content_of(was))
+            && (after.info).share_changed(waits, |now, was| content_of(now) == content_of(was));
+        shared.then_some(kept)
     }
 
     /// Makes `cx` what the inference over the whole program made of it.
