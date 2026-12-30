@@ -1,0 +1,1 @@
+conditional_class_inferred.velt:3:18: error: cannot infer the result of `run` here; write its return type explicitly

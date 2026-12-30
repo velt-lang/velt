@@ -1,0 +1,5 @@
+type Num<T> = T extends { run(): number } ? "yes" : "no";
+class Infer { run() { return 4; } }
+class Early { x: Num<Infer> = "yes"; }
+const same: Num<Infer> = new Early().x;
+console.log(same);
