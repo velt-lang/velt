@@ -761,3 +761,45 @@ fn a_part_that_is_not_copied_is_no_reason_for_a_second_glue_beside_proxies() {
     let proxied = format!("{UNKEPT}console.log(new Proxy({{ a: 1 }}, {{}}).a);\n");
     assert_eq!(glues(&proxied), [0, 1]);
 }
+
+/// Object types that all name each other, as those of a database's tables do: what a write looks at in
+/// an object of one is a function per type. Laid out in place it was code for each way through the types,
+/// 1.3 million lines for six of them, and no end of it for seven.
+#[test]
+fn what_a_write_looks_at_grows_with_the_types_not_with_the_ways_through_them() {
+    let program = |n: usize| {
+        let mut src = String::new();
+        for i in 0..n {
+            src += &format!("type E{i} = {{ id: i32; name: string");
+            let others = (0..n).filter(|&j| j != i);
+            others.for_each(|j| src += &format!("; e{j}: E{j} | null"));
+            src += " };\n";
+        }
+        src += "class H { row: E0 | null = null }\nconst h = new H();\nconst w: any = h;\n";
+        for i in 0..n {
+            src += &format!("const o{i}: any = {{ id: {i}, name: \"n\"");
+            for j in (0..n).filter(|&j| j != i) {
+                let held = if j < i {
+                    format!("o{j}")
+                } else {
+                    "null".to_string()
+                };
+                src += &format!(", e{j}: {held}");
+            }
+            src += " };\n";
+        }
+        src += "w.row = o0;\nconst c = o0 as E0;\nc.id = 5;\nconsole.log(h.row!.id, c.name);\n";
+        src
+    };
+    let mut lines = vec![];
+    for n in [4, 6, 8] {
+        let vir = vir_with("ring", &program(n), &[]);
+        let looks = |l: &&str| l.starts_with("fn#") && l.contains("_Ganywritten_");
+        assert_eq!(vir.lines().filter(looks).count(), n, "of {n} types");
+        lines.push(vir.lines().count());
+        // (Before a program of more types, which has no end where this one is too long.)
+        assert!(lines[lines.len() - 1] < 2 * lines[0], "{lines:?}");
+    }
+    let (first, second) = (lines[1] - lines[0], lines[2] - lines[1]);
+    assert!(second < 2 * first, "two types more: {lines:?}");
+}

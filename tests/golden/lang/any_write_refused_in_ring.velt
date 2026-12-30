@@ -1,0 +1,51 @@
+// check: no leaks
+// `any_write_refused_number_viewed` with types that name each other, and objects that do: a write looks at
+// each object within the one it passes, one that holds itself once, and ends in a long list too.
+type Shop = { id: i32; kind: "shop" | "stall"; owner: Person | null; stock: Item | null };
+type Person = { id: i32; shop: Shop | null; likes: Item | null; friend: Person | null };
+type Item = { id: i32; maker: Person | null; shop: Shop | null };
+type List = { v: i32; next: List | null };
+class H { shop: Shop | null = null; person: Person | null = null; item: Item | null = null; list: List | null = null; }
+const h = new H();
+const w: any = h;
+function tryIt(what: string, f: () => void): void {
+  try { f(); console.log(what, "ok"); } catch (e) { console.log(what, (e as Error).message); }
+}
+function shopOf(id: number, kind: string): any { return { id, kind, owner: null, stock: null }; }
+function personOf(id: number): any { return { id, shop: null, likes: null, friend: null }; }
+function itemOf(id: number): any { return { id, maker: null, shop: null }; }
+function listOf(n: number, last: number): any {
+  let l: any = { v: last, next: null };
+  for (let i = 1; i < n; i++) { l = { v: i, next: l }; }
+  return l;
+}
+function ring(n: number, kind: string): any {
+  const shop = shopOf(1, kind), person = personOf(2), item = itemOf(n);
+  shop.owner = person;
+  person.shop = shop;
+  person.friend = person;
+  person.likes = item;
+  item.maker = person;
+  item.shop = shop;
+  return { shop, person, item, end: () => { person.shop = null; person.friend = null; person.likes = null; } };
+}
+const good = ring(3, "shop"), bad = ring(3.5, "shop"), kind = ring(3, "tent");
+tryIt("ring", () => { w.shop = good.shop; w.person = good.person; w.item = good.item; });
+console.log(h.shop!.owner!.likes!.id, h.person!.friend!.friend!.shop!.kind, h.item!.shop!.owner!.id);
+tryIt("bad shop", () => { w.shop = bad.shop; });
+tryIt("bad person", () => { w.person = bad.person; });
+tryIt("bad item", () => { w.item = bad.item; });
+tryIt("kind of the shop", () => { w.shop = kind.shop; });
+tryIt("kind within", () => { w.item = kind.item; });
+tryIt("list", () => { w.list = listOf(5, 5); });
+tryIt("bad list", () => { w.list = listOf(5, 5.5); });
+tryIt("long list", () => { w.list = listOf(3000, 5); });
+tryIt("null", () => { w.shop = null; });
+// The same objects, not copies.
+const seen = good.person as Person;
+good.item.id = 9;
+console.log(seen.likes!.id, h.item!.id, h.item!.maker === seen, h.list!.next!.v);
+const other = good.shop as Shop, thing = good.item as Item, list = listOf(2, 2) as List;
+list.next!.v = 7;
+console.log(other.kind, thing.shop === other, list.next!.v);
+good.end(); bad.end(); kind.end();

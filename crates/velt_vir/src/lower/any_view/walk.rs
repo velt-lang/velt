@@ -322,7 +322,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let sources = self.view_sources(core);
-        if self.checks_literals(&sources, core, &mut vec![]) {
+        if self.checks_members(&sources, core, false) {
             return;
         }
         let walked = self.cx.walked_sources(core);
