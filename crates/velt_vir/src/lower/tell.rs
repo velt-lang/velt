@@ -106,6 +106,11 @@ impl Note {
         self.by_own |= OWN_CODE.get();
     }
 
+    /// Both parts as a number (boxing/told.rs).
+    pub(super) fn told_as(self) -> usize {
+        usize::from(self.told) + usize::from(self.by_own)
+    }
+
     /// Did a function the program wrote do it? What std's code and glue do may be there for a seed
     /// alone (boxing/seed.rs); this is not.
     pub(super) fn by_own_code(self) -> bool {

@@ -411,6 +411,7 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it).
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        velt_common::give_up::point();
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

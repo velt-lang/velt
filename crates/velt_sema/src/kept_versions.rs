@@ -17,6 +17,8 @@ pub(crate) struct Versions {
     /// Why the last reload's passes that keep answers went over the whole program
     /// ([`crate::kept_rules`]); `None`: they didn't.
     pub over_all: Option<String>,
+    /// The same of the checks that go down the calls of generic code (`crate::kept_calls`).
+    pub calls_over_all: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -28,6 +30,7 @@ impl Default for Versions {
             next_numbers: Default::default(),
             more_than_literals: None,
             over_all: None,
+            calls_over_all: None,
         }
     }
 }
@@ -46,6 +49,12 @@ impl crate::KeptCheck {
     pub fn over_the_whole_program(&self) -> Option<String> {
         let over_all = self.versions.borrow().over_all.clone();
         over_all.filter(|why| !why.starts_with(CHECKS))
+    }
+
+    /// Why the checks that go down the calls of generic code went over the whole program in that reload;
+    /// `None`: they were left out.
+    pub fn calls_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().calls_over_all
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes

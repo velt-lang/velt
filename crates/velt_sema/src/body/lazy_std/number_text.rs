@@ -11,11 +11,14 @@ use crate::ctx::Ctx;
 use crate::hir::{self, DefId, TyId, TyKind};
 use rustc_hash::FxHashSet;
 
-/// Adds the on-demand hooks that `texts` now need to `found`.
+/// Adds the on-demand hooks that `texts` now need to `found`. None in `velt dev`: with them every float in the
+/// program is printed by other functions, in the code around the edit too, and a kept check goes on having
+/// them when the last conversion is taken out, which a check of those sources wouldn't.
 pub(super) fn reach_hooks(cx: &mut Ctx, texts: Vec<TyId>, found: &mut Vec<DefId>) {
     // Too late to add a module (`Ctx::demand_std`), and lowering has `numberText` / `numberPush`
     // to fall back on, as in std's own code.
-    if cx.lazy.float_text
+    if cx.lazy.jit
+        || cx.lazy.float_text
         || cx.lazy.live.finishing
         || !(texts.iter()).any(|&t| may_hold_float(cx, t, &mut FxHashSet::default(), 0))
     {

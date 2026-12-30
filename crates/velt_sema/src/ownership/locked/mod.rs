@@ -100,6 +100,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     let mut reported = FxHashSet::default();
     let mut weak = vec![];
     for (c, direct) in callbacks {
+        velt_common::give_up::point();
         if !done.insert(c) {
             continue;
         }
@@ -420,7 +421,7 @@ fn check_callback(
         }
     }
     for m in found.made {
-        let span = made_span(&m);
+        let span = m.span();
         if !reported.insert(span) {
             continue;
         }
@@ -513,15 +514,6 @@ fn weak_across(
             };
             cx.error(Diagnostic::error(msg, at).with_note(held.lock_note()));
         }
-    }
-}
-
-fn made_span(m: &promises::Made) -> Span {
-    match m {
-        promises::Made::Here(span, _)
-        | promises::Made::ByCall(span, _)
-        | promises::Made::Resource(span, _)
-        | promises::Made::Kept(span) => *span,
     }
 }
 
