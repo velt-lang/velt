@@ -72,13 +72,17 @@ impl<T> New<T> {
         table.len() >= self.from
     }
 
-    /// Puts it into `table`, which is as it was handed over the last time, but for entries of others after it.
-    pub(in crate::lower) fn put(self, table: &mut Vec<T>) {
+    /// Puts it into `table`, which is as it was handed over the last time, but for entries of others after it:
+    /// the numbers of what is new.
+    pub(in crate::lower) fn put(self, table: &mut Vec<T>) -> Vec<usize> {
         table.truncate(self.from);
+        let mut new: Vec<usize> = self.changed.iter().map(|(i, _)| *i as usize).collect();
         for (i, entry) in self.changed {
             table[i as usize] = entry;
         }
         table.extend(self.added);
+        new.extend(self.from..table.len());
+        new
     }
 }
 
@@ -127,7 +131,7 @@ mod tests {
         assert!(new.fits(&given) && !new.fits(&given[..4]));
         // (An entry somebody else put after them goes.)
         given.push(99);
-        new.put(&mut given);
+        assert_eq!(new.put(&mut given), [1, 5]);
         assert_eq!(given, [0, 10, 2, 3, 4, 50]);
         // Read alone, nothing is new.
         assert_eq!(t[2] + t.iter().sum::<i32>(), 71);

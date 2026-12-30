@@ -265,7 +265,7 @@ impl DevSession {
     ) -> Result<JitProgram, String> {
         let known = std::mem::take(&mut self.known);
         // Its functions are checked with their facts: a body is out once for both.
-        velt_vir::verify_changed(program, &[]).map_err(invalid)?;
+        velt_vir::verify_tables(program).map_err(invalid)?;
         let main_index = program
             .funcs
             .iter()
@@ -419,7 +419,7 @@ impl DevSession {
     ) -> Result<Reload, String> {
         let known = std::mem::take(&mut self.known);
         if changed.is_none() {
-            velt_vir::verify_changed(program, &[]).map_err(invalid)?;
+            velt_vir::verify_tables(program).map_err(invalid)?;
         }
         let Some(running) = &self.running else {
             return Err("ICE: reload before load".into());
