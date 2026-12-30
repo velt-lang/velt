@@ -10,7 +10,7 @@ use vpm::graph::{PackageGraph, Placed};
 use super::BuildOptions;
 
 /// Who reads the names of a program's files.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NamesFor {
     /// Whoever has the program (`velt build`): no folder of this machine.
     #[default]
@@ -20,6 +20,20 @@ pub enum NamesFor {
     /// the user's cache, the same for each checkout; the others are named from the directory, but
     /// the program's own as they were `given`.
     Here { dir: PathBuf, given: bool },
+}
+
+impl NamesFor {
+    /// Those of a program built to run in `dir` right away: a debug one's, who runs it; a release one
+    /// says what `velt build --release` would make it say.
+    pub fn run_in(dir: &Path, release: bool, given: bool) -> NamesFor {
+        match release {
+            true => NamesFor::Anyone,
+            false => NamesFor::Here {
+                dir: dir.to_path_buf(),
+                given,
+            },
+        }
+    }
 }
 
 /// The names of the files of one build.

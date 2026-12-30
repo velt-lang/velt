@@ -432,17 +432,12 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
     Ok(opts)
 }
 
-/// Who reads the file names in a program built by `args` to run here right away: a debug one's, who
-/// runs it; a release one says what `velt build --release` would make it say.
+/// Who reads the file names in a program built by `args` to run here right away.
 pub(crate) fn names_here(args: &BuildArgs) -> Result<driver::NamesFor, String> {
-    if args.release {
-        return Ok(driver::NamesFor::Anyone);
-    }
-    Ok(driver::NamesFor::Here {
-        dir: std::env::current_dir()
-            .map_err(|e| format!("cannot read the current directory: {e}"))?,
-        given: args.input.is_some(),
-    })
+    let dir =
+        std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    let given = args.input.is_some();
+    Ok(driver::NamesFor::run_in(&dir, args.release, given))
 }
 
 /// Default output of a package build: `<target dir>/<name>` (`.exe` added on Windows by the
