@@ -279,7 +279,10 @@ impl Walk<'_, '_> {
                     }
                     locals.escape();
                 }
-                S::ForOf { body, .. } | S::Block(body) if at.is_none() => {
+                S::ForOf { body, .. } if at.is_none() => {
+                    self.arm(body, locals, depth);
+                }
+                S::Block(body) if at.is_none() => {
                     self.arm(body, locals, depth);
                 }
                 S::Try {
@@ -399,7 +402,7 @@ impl Walk<'_, '_> {
             }
             E::Index { base, index, .. } => {
                 let i = match index.kind {
-                    E::Lit(Lit::Int(i)) => usize::try_from(i).ok(),
+                    E::Lit(Lit::Int(i)) => usize::try_from(i.get()).ok(),
                     E::Lit(Lit::Float(i)) if i >= 0.0 && i.fract() == 0.0 => Some(i as usize),
                     _ => None,
                 };

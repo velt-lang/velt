@@ -151,7 +151,7 @@ impl Free<'_, '_> {
             E::Lit(Lit::Str(s)) if s == crate::names_cause::CAUSE => {}
             E::Lit(l @ (Lit::Int(_) | Lit::Float(_) | Lit::Str(_))) => {
                 let blank = match l {
-                    Lit::Int(_) => Lit::Int(0),
+                    Lit::Int(_) => Lit::Int(velt_common::U128::new(0)),
                     Lit::Float(_) => Lit::Float(0.0),
                     _ => Lit::Str(String::new()),
                 };

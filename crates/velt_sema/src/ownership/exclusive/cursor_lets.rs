@@ -172,7 +172,8 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                     }
                     self.scan(body);
                 }
-                S::While { body, .. } | S::Block(body) => self.scan(body),
+                S::While { body, .. } => self.scan(body),
+                S::Block(body) => self.scan(body),
                 S::Try {
                     body,
                     catch,

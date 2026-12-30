@@ -162,9 +162,9 @@ impl FnLower<'_, '_> {
         }
         let at = self.vty(e.ty);
         let v = match &e.kind {
-            hir::ExprKind::Lit(hir::Lit::Int(n)) if at.is_float() => Const::Float(*n as f64),
+            hir::ExprKind::Lit(hir::Lit::Int(n)) if at.is_float() => Const::Float(n.get() as f64),
             hir::ExprKind::Lit(hir::Lit::Int(n)) if at.is_int() => {
-                Const::int(super::operand::wrap_int(*n as i128, at))
+                Const::int(super::operand::wrap_int(n.get() as i128, at))
             }
             hir::ExprKind::Lit(hir::Lit::Float(f)) if at.is_float() => Const::Float(*f),
             hir::ExprKind::Lit(hir::Lit::Bool(b)) => Const::Bool(*b),
