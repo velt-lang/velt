@@ -155,11 +155,17 @@ fn output(dir: &Path, text: &str) -> Result<String, String> {
     }
 }
 
-/// `text` with both names as one: a class prints its name, and an error too.
+/// The words of `text` with both names as one: a class prints its name, and an error too. How long a name is
+/// decides where a printed object is broken into lines.
 fn unnamed(text: &str, names: [&str; 2]) -> String {
-    names
-        .iter()
-        .fold(text.to_string(), |t, n| t.replace(n, "•"))
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    for part in text.split_inclusive(|c| !is_word(c)) {
+        let word = part.trim_end_matches(|c| !is_word(c));
+        out.push_str(if names.contains(&word) { "•" } else { word });
+        out.extend(part[word.len()..].chars().filter(|c| !c.is_whitespace()));
+    }
+    out
 }
 
 #[derive(Default)]
