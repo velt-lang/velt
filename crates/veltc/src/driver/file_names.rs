@@ -139,3 +139,7 @@ fn slashed(path: &Path) -> String {
         false => text,
     }
 }
+
+#[cfg(test)]
+#[path = "file_names_tests.rs"]
+mod tests;
