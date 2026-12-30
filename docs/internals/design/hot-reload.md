@@ -404,7 +404,8 @@ over, or kept on disk) makes the code of those before the program starts, and th
   which notes the call and puts the function's code there, so only the first call goes through it. The list is
   written beside the version kept on disk, 2 s and 6 s after a start. It only gives an order: it needn't be of the
   same program, and without one all code is made first. The functions no slot stands for (above, "pinned") and
-  those that reach the module state always go first.
+  those that reach the module state always go first. So do those C calls by their address, with what they call: a
+  signal's handler or the exit's flush may run anywhere, and must never wait.
 - **A call of a function without code** waits: its slot points at a stub that keeps the arguments, asks for the
   function and blocks its thread until it is there. It goes before the others, with up to 256 it names, called or
   as closures. What is new to a program (a click on a page nobody opened) calls hundreds of such functions one
@@ -413,7 +414,8 @@ over, or kept on disk) makes the code of those before the program starts, and th
   statics, and the others name them by address, so a type has one table, as when all code is made at once.
 - **Beside the check of the version**, on one core less than there are. A save needs both; what a reload compares
   with is gathered once all code is there.
-- **It can't fail quietly**: where code can't be made the process ends with the error.
+- **It can't fail quietly**: where code can't be made the process ends at once with the error (exit code 101),
+  without what an exit runs.
 - `VELT_DEV_LATE=off` makes all code first.
 
 Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in

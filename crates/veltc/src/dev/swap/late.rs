@@ -6,6 +6,8 @@ use std::thread::JoinHandle;
 use velt_codegen_cl::{DevSession, Whole};
 use velt_vir::vir::Program;
 
+use crate::dev::kept_start::LATE_ENV;
+
 /// The session, once whatever is made of the running version is made.
 pub(super) trait Ready {
     fn ready(&mut self) -> &mut DevSession;
@@ -75,7 +77,13 @@ impl Ready for Late {
 /// Makes what is left of the code of `program`, and compares nothing: the running program waits for it.
 pub(in crate::dev) fn made(mut session: DevSession, program: &Program, verbose: bool) -> Made {
     let start = std::time::Instant::now();
-    match session.make_rest(program) {
+    // Nobody hears a panic of this thread as long as nothing is saved, and callers wait for what it makes.
+    let made = velt_common::ice::caught(|| match std::env::var(LATE_ENV).as_deref() {
+        Ok("fails") => Err(format!("asked for by {LATE_ENV}")),
+        Ok("panics") => panic!("ICE: asked for by {LATE_ENV}"),
+        _ => session.make_rest(program),
+    });
+    match made.unwrap_or_else(|_| Err("the compiler had an internal error".into())) {
         Ok(rest) if verbose => crate::style::line(format_args!(
             "velt dev: made the code of {} functions behind the program in {} ms; {} calls waited for theirs, {} ms at most",
             rest.functions,
@@ -89,9 +97,21 @@ pub(in crate::dev) fn made(mut session: DevSession, program: &Program, verbose: 
     (session, Whole::of(program))
 }
 
-/// A function the program calls has no code and gets none: it can't go on.
+/// A function the program calls has no code and gets none: it can't go on. The process ends at once, without the
+/// functions an exit runs: one may be the program's and wait for its code, which nobody makes.
 fn ends(why: &str) -> ! {
     crate::style::error(&format!("code generation failed: {why}"));
     crate::style::flush();
-    std::process::exit(101)
+    #[cfg(unix)]
+    // SAFETY: a plain system call; nothing of the process runs after it.
+    unsafe {
+        libc::_exit(101)
+    }
+    #[cfg(windows)]
+    // SAFETY: plain system calls on this process, which end it.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        TerminateProcess(GetCurrentProcess(), 101);
+        unreachable!("ICE: the process was ended")
+    }
 }
