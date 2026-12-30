@@ -42,6 +42,26 @@ impl FnCx<'_, '_> {
         Some(self.cx.ty.intern(ty))
     }
 
+    /// A callback and the elements of a plain array can each supply a
+    /// result. A stored field, tuple or packed rest argument needs the
+    /// declared signature, even if another parameter is the callback itself.
+    pub(super) fn infer_callback_result(&self, c: &Callable, k: usize) -> bool {
+        let ty = &self.cx.ty;
+        let is_slot = |t: &TyKind| matches!(t, TyKind::Param(n) if *n as usize == k);
+        let mut found = false;
+        for (i, p) in c.params.iter().enumerate() {
+            let t = ty.opt_payload(p.ty).unwrap_or(p.ty);
+            if !(c.rest && i + 1 == c.params.len())
+                && is_slot(ty.kind(ty.array_elem(t).unwrap_or(t)))
+            {
+                found = true;
+            } else if ty.any_in(t, &mut |_, kind| is_slot(kind)) {
+                return false;
+            }
+        }
+        found
+    }
+
     /// For an inferred `F extends (...) => void` use the same parameter
     /// hint for each callback, even after the first has supplied a result.
     pub(super) fn callback_bound(
