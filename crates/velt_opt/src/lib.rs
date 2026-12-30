@@ -191,7 +191,7 @@ mod whole_copies;
 
 pub use callgraph::used_externs;
 pub use debug_kept::{
-    debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
+    debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept, Reader,
 };
 pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's

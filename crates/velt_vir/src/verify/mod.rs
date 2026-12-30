@@ -248,7 +248,7 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
         |first, funcs| {
             let mut errs = vec![];
             for (i, f) in (first..).zip(funcs) {
-                check_function(p, i, f, &mut errs);
+                check_function(p, i, &f.whole(), &mut errs);
             }
             errs
         },
@@ -284,7 +284,7 @@ pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<S
         debug::check_debug(p, errs);
         for &i in changed {
             if let Some(f) = p.funcs.get(i) {
-                check_function(p, i, f, errs);
+                check_function(p, i, &f.whole(), errs);
             }
         }
     };
