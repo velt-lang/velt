@@ -1,0 +1,15 @@
+nested_takes_hidden.velt:17:13: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:19:14: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:21:29: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:25:27: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:30:12: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:40:14: error: `w` cannot be captured by a nested function
+nested_takes_hidden.velt:47:7: error: `Kind` cannot be captured by a nested function
+nested_takes_hidden.velt:48:16: error: `join` cannot be captured by a nested function
+nested_takes_hidden.velt:53:11: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:59:11: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:67:11: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:77:7: error: `console` cannot be captured by a nested function
+nested_takes_hidden.velt:78:14: error: `Math` cannot be captured by a nested function
+nested_takes_hidden.velt:87:14: error: `w` cannot be captured by a nested function
+nested_takes_hidden.velt:87:16: error: `n` cannot be captured by a nested function

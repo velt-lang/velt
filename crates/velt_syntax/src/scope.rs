@@ -69,6 +69,36 @@ pub fn free_in_expr(e: &Expr) -> Vec<&Ident> {
     w.out
 }
 
+/// A variable of a function that a declaration nested in it (a function, a class) uses.
+pub struct Taken<'a> {
+    pub used: &'a Ident,
+    /// The names of the nested declarations between the variable and its use, outermost first.
+    pub by: Vec<&'a Ident>,
+}
+
+/// The variables (parameters, `const`s, loops' and `catch`es') that declarations nested in a function
+/// use from around them, in source order. A nearer declaration of the name is what is used.
+pub fn taken_from_around(module: &Module) -> Vec<Taken<'_>> {
+    crate::on_parser_thread(|| {
+        let mut w = Walker::new(&|_| true);
+        w.around = Some(Around::default());
+        w.module(module);
+        let mut taken = w.around.map(|a| a.taken).unwrap_or_default();
+        taken.sort_by_key(|t| t.used.span.lo);
+        taken
+    })
+}
+
+/// What [`taken_from_around`] keeps of where the walk is.
+#[derive(Default)]
+struct Around<'a> {
+    /// The nested declarations the walk is in, each with how many scopes are around it.
+    nested: Vec<(usize, &'a Ident)>,
+    /// The names nested declarations have given, which are no variables.
+    declared: std::cell::RefCell<std::collections::HashSet<*const Ident>>,
+    taken: Vec<Taken<'a>>,
+}
+
 struct Walker<'a, 'w> {
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
     /// The wanted names each enclosing scope declares, innermost last.
@@ -80,6 +110,8 @@ struct Walker<'a, 'w> {
     uses: Option<Vec<Use<'a>>>,
     /// The names declared again in one scope, for [`uses`].
     twice: Vec<&'a Ident>,
+    /// For [`taken_from_around`].
+    around: Option<Around<'a>>,
 }
 
 impl<'a, 'w> Walker<'a, 'w> {
@@ -91,6 +123,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             declared: std::cell::Cell::new(false),
             uses: None,
             twice: vec![],
+            around: None,
         }
     }
 
@@ -130,7 +163,7 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     /// The class at the head of type `t`, a value too.
     fn class(&mut self, t: &'a TypeExpr) {
-        if self.uses.is_some() {
+        if self.uses.is_some() || self.around.is_some() {
             if let TypeExprKind::Named { path, .. } = &t.kind {
                 path.first().into_iter().for_each(|id| self.reference(id));
             }
@@ -148,11 +181,35 @@ impl<'a, 'w> Walker<'a, 'w> {
             return;
         }
         let bound = self.bound(&id.name);
+        if self.around.as_ref().is_some_and(|a| !a.nested.is_empty()) {
+            self.note_taken(id);
+        }
         if let Some(uses) = &mut self.uses {
             uses.push((id, bound));
         }
         if bound.is_none() {
             self.out.push(id);
+        }
+    }
+
+    /// Notes a use of `id` in a nested declaration, if it is of a variable around that.
+    fn note_taken(&mut self, id: &'a Ident) {
+        let has = |s: &Vec<&'a Ident>| s.iter().any(|b| b.name == id.name);
+        // (The first scope is the module's.)
+        let Some(depth) = self.scopes.iter().rposition(has).filter(|d| *d > 0) else {
+            return;
+        };
+        let bound = self.bound(&id.name).map(std::ptr::from_ref);
+        let Some(around) = &mut self.around else {
+            return;
+        };
+        if bound.is_some_and(|b| around.declared.get_mut().contains(&b)) {
+            return;
+        }
+        let inside = around.nested.iter().filter(|(outside, _)| depth < *outside);
+        let by: Vec<_> = inside.map(|(_, name)| *name).collect();
+        if !by.is_empty() {
+            around.taken.push(Taken { used: id, by });
         }
     }
 
@@ -297,6 +354,8 @@ impl<'a, 'w> Walker<'a, 'w> {
         use TypeExprKind as T;
         match &t.kind {
             T::Query(path) => match path.as_slice() {
+                // (A type is no use of the variable.)
+                [_] if self.around.is_some() => {}
                 [id] => self.reference(id),
                 [id, ..] if self.uses.is_some() => self.reference(id),
                 _ => {}
@@ -421,7 +480,14 @@ impl<'a, 'w> Walker<'a, 'w> {
         for s in stmts {
             match &s.kind {
                 StmtKind::Var(v) => self.pattern_names(&v.pattern, names),
-                StmtKind::Item(item) => self.item_names(item, names),
+                StmtKind::Item(item) => {
+                    let from = names.len();
+                    self.item_names(item, names);
+                    if let Some(around) = &self.around {
+                        let new = names[from..].iter().map(|id| std::ptr::from_ref(*id));
+                        around.declared.borrow_mut().extend(new);
+                    }
+                }
                 _ => {}
             }
         }
@@ -528,7 +594,26 @@ impl<'a, 'w> Walker<'a, 'w> {
                     self.block(&b.stmts);
                 }
             }
-            StmtKind::Item(item) => self.item(item),
+            StmtKind::Item(item) => self.nested_item(item),
+        }
+    }
+
+    /// A declaration in a block.
+    fn nested_item(&mut self, item: &'a Item) {
+        let name = match &item.kind {
+            ItemKind::Function(f) => Some(&f.sig.name),
+            ItemKind::Struct(t) | ItemKind::Class(t) => Some(&t.name),
+            ItemKind::Enum(e) => Some(&e.name),
+            ItemKind::Interface(i) => Some(&i.name),
+            _ => None,
+        };
+        let outside = self.scopes.len();
+        if let (Some(around), Some(name)) = (&mut self.around, name) {
+            around.nested.push((outside, name));
+            self.item(item);
+            self.around.as_mut().and_then(|a| a.nested.pop());
+        } else {
+            self.item(item);
         }
     }
 
@@ -682,112 +767,5 @@ impl<'a, 'w> Walker<'a, 'w> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{free_in_expr, free_values};
-    use crate::parse_ts_file;
-    use velt_common::FileId;
-
-    /// The byte offsets of the free references to `__DEV__` in `src`.
-    fn free(src: &str) -> Vec<u32> {
-        let (module, diags) = parse_ts_file(FileId(0), src);
-        assert!(diags.is_empty(), "{diags:?}");
-        free_values(&module, &|n| n == "__DEV__")
-            .iter()
-            .map(|id| id.span.lo)
-            .collect()
-    }
-
-    fn at(src: &str, needle: &str) -> u32 {
-        src.find(needle).expect("needle") as u32
-    }
-
-    #[test]
-    fn declarations_in_scope_hide_the_name() {
-        let src = "function f(__DEV__: boolean): boolean { return __DEV__; }\n\
-                   function g(): boolean { const __DEV__ = true; return __DEV__; }\n\
-                   function h(): void { for (const __DEV__ of [1, 2]) { console.log(__DEV__); } }\n\
-                   function k(): void { try { } catch (__DEV__) { console.log(__DEV__); } }\n\
-                   function l(): void { for (let __DEV__ = 0; __DEV__ < 1; __DEV__++) {} }\n\
-                   const m = (__DEV__: number): number => __DEV__;\n\
-                   const n = ({ __DEV__ }: { __DEV__: number }): number => __DEV__;\n\
-                   function o(): void { { function __DEV__(): void {} } }\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-    }
-
-    #[test]
-    fn free_uses_are_found_in_every_position() {
-        let src = "const a = __DEV__;\nconst o = { __DEV__ };\n\
-                   function f(x: boolean = __DEV__): boolean { if (x) { return !__DEV__; } return x; }\n\
-                   class C { v: boolean = __DEV__; }\n";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(3), lo(4)]);
-    }
-
-    #[test]
-    fn type_queries_refer_as_expressions_do() {
-        // #1091 re-check: `typeof __DEV__` in a type names the constant.
-        let src = "const v: typeof __DEV__ = true;\n\
-                   function f(x: typeof __DEV__): typeof __DEV__ { return x; }\n\
-                   function g(__DEV__: string): void { const s: typeof __DEV__ = __DEV__; }\n\
-                   type T = { a: typeof __DEV__ };\n";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(6)]);
-    }
-
-    #[test]
-    fn type_queries_in_type_level_forms_are_found() {
-        // Conditional, mapped and template literal types (#934): `infer X` and a mapped type's
-        // key bind type names, not values.
-        let src = "type A<T> = T extends typeof __DEV__ ? T : never;
-                   type B<T> = T extends { v: infer X } ? [X, typeof __DEV__] : typeof __DEV__;
-                   type C = { [K in \"a\" as `p${K}`]: typeof __DEV__ };
-                   type D = `x${typeof __DEV__}`;
-";
-        let lo = |n: usize| {
-            src.match_indices("__DEV__")
-                .nth(n)
-                .map(|(i, _)| i as u32)
-                .unwrap()
-        };
-        assert_eq!(free(src), [lo(0), lo(1), lo(2), lo(3), lo(4)]);
-    }
-
-    #[test]
-    fn imports_and_top_level_declarations_bind_the_whole_module() {
-        let src =
-            "import { __DEV__ } from \"./e\";\nexport function f(): boolean { return __DEV__; }\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-        let src = "export function f(): boolean { return __DEV__; }\nexport function __DEV__(): void {}\n";
-        assert_eq!(free(src), Vec::<u32>::new());
-        // A sibling scope's declaration does not hide it.
-        let src = "function f(): void { const __DEV__ = 1; }\nfunction g(): boolean { return __DEV__; }\n";
-        assert_eq!(free(src), [at(src, "__DEV__; }")]);
-    }
-
-    /// An arrow's free names: what it uses from around it, not its parameters or the locals
-    /// it or an arrow nested in it declares, wherever they are used before their declaration
-    /// in a sibling block.
-    #[test]
-    fn free_names_of_an_arrow() {
-        let src = "const f = (x) => { const u = a; { const b = 1; } \
-                   const g = (y) => { const v = b + y + u; return { c, d: v }; }; return x; };\n";
-        let (module, diags) = parse_ts_file(FileId(0), src);
-        assert!(diags.is_empty(), "{diags:?}");
-        let crate::ast::ItemKind::Var(v) = &module.items[0].kind else {
-            panic!("not a const: {:?}", module.items[0]);
-        };
-        let arrow = v.init.as_ref().expect("an initializer");
-        let names: Vec<&str> = free_in_expr(arrow).iter().map(|id| &id.name[..]).collect();
-        assert_eq!(names, ["a", "b", "c"]);
-    }
-}
+#[path = "scope_tests.rs"]
+mod tests;
