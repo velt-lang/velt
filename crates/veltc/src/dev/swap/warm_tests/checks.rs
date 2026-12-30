@@ -628,6 +628,75 @@ function main() { console.log(page(\"p\"), presses); }
     }
 }
 
+/// The kept check loaded a definition of std's on its way, for a use the edit takes out: the reload has
+/// fewer, and none of the answers are asked about one it doesn't have (#8131).
+#[test]
+fn a_use_of_std_that_is_taken_out_leaves_fewer_definitions() {
+    let state = "export interface Shape { area(): number }
+export class Sq implements Shape { constructor(public side: number) {} area(): number { return this.side; } }
+export class State { a: any = { n: 6, s: \"st\" }; i: Shape = new Sq(3); e: Error = new RangeError(\"far\"); }
+";
+    let uses = [
+        "out.push(String(BigInt(n)));",
+        "out.push(btoa(\"a\"));",
+        "out.push(new URL(\"http://h/p?x=1\").searchParams.get(\"x\") ?? \"none\");",
+    ];
+    // Out, or another in its place, whose definitions get the same numbers.
+    let edits = uses.iter().enumerate().flat_map(|(i, line)| {
+        let next = uses[(i + 1) % uses.len()];
+        [(*line, ""), (*line, next)]
+    });
+    for (line, now) in edits {
+        let src = |line: &str| {
+            format!(
+                "import {{ State }} from \"./state\";
+function use(n: number, z: State): string {{
+  const out: string[] = [];
+  {line}
+  return out.join();
+}}
+async function main() {{ await sleep(1); console.log(\"v\", use(3, new State()), \".\"); }}
+"
+            )
+        };
+        let files = [("main.velt", &*src(line)), ("state.velt", state)];
+        let mut d = Differential::start(&files).expect("the program builds");
+        // Warm, or cold for what the edit changes: an internal error stops `reload`.
+        if let Reload::Refused(why) = d.reload(&[("main.velt", &src(now))]) {
+            assert!(!why.contains("ICE"), "{line}, now {now}: {why}");
+        }
+    }
+}
+
+/// Tables the mode inference never reads may be others after an edit: a debug compiler, which compares them
+/// all, goes on (velt_sema `kept_rules::UNREAD`).
+#[test]
+fn tables_the_modes_do_not_read_are_let_be() {
+    let src = "function seen(a: any): void { console.log(typeof a); }
+function far(s: string): void { let n = s.length; const o = { ...{ n, s }, z: 1 }; n += o.z; console.log(n); }
+function main() { far(\"b a\"); seen({ q: 1 }); }
+";
+    let copy = "const o = { ...{ n, s }, z: 1 }; n += o.z;";
+    let edits = [
+        // No copy that hides no key (`Ctx::whole`), and the program's first `catch`.
+        (copy, "n += 1;"),
+        (copy, "try { n += 1; } catch { n = 2; }"),
+    ];
+    series(src, &edits);
+    // The first read, write and call of a member of an `any`: warm, or cold for what it needs of std.
+    for to in [
+        "const a: any = { q: n }; n += a.q as number;",
+        "const a: any = { q: n }; a.q = 2; n += a.q as number;",
+        "const a: any = { q: () => 1 }; n += a.q() as number;",
+        "const a: any = n, b: any = s; n += a == b ? 1 : 2;",
+    ] {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        if let Reload::Refused(why) = d.reload(&[("main.velt", &src.replacen(copy, to, 1))]) {
+            assert!(!why.contains("ICE"), "{to}: {why}");
+        }
+    }
+}
+
 /// The body edited is a method. The closure whose captures change task is in its caller.
 #[test]
 fn the_first_push_into_a_sent_list_rechecks_the_caller() {
