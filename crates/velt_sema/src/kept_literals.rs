@@ -563,6 +563,23 @@ impl LiteralEdit {
         Some(format!("{head}{now}{tail}"))
     }
 
+    /// The copies `p` has of the edited functions for calls that say which member of a union they pass
+    /// (`crate::call_copies`), each with the function it is of. `done`: these as finished.
+    fn copies(&self, p: &Program, done: &[(DefId, Body)]) -> Vec<(DefId, DefId)> {
+        let mut out = vec![];
+        for (d, def) in p.defs.present() {
+            let Def::Fn(copy) = def else { continue };
+            let Some(at) = copy.name.find(crate::call_copies::COPY) else {
+                continue;
+            };
+            let of = done.iter().find(|(_, b)| {
+                matches!(b, Body::Fn(f) if f.span == copy.span && f.name == copy.name[..at])
+            });
+            out.extend(of.map(|(of, _)| (d, *of)));
+        }
+        out
+    }
+
     /// Gives the finished program `p` the new values and positions. `Err`, and `p` as it was: it
     /// does not have the literals where the bodies had them (a pass copied or folded one).
     pub fn apply(&self, p: &mut Program) -> Result<(), String> {
@@ -575,6 +592,17 @@ impl LiteralEdit {
             };
             done.push((d, body));
         }
+        let copies = self.copies(p, &done);
+        for &(copy, _) in &copies {
+            if let Some(Def::Fn(f)) = p.defs.get(copy.0 as usize) {
+                done.push((copy, Body::Fn(f.clone())));
+            }
+        }
+        // An edited function, and its copies.
+        let each = |d: DefId| {
+            let copies = copies.iter().filter(move |(_, of)| *of == d);
+            std::iter::once(d).chain(copies.map(|(copy, _)| *copy))
+        };
         let mut put = Put {
             edit: self,
             found: vec![0; self.lits.len()],
@@ -582,18 +610,18 @@ impl LiteralEdit {
         let mut new_plain = vec![];
         // Where the plain expressions could throw, and can.
         let (mut threw, mut throws): (Vec<Span>, Vec<Span>) = (vec![], vec![]);
-        for (d, given) in &self.given {
-            let body = done.iter_mut().find(|(of, _)| of == d);
-            let Some((_, Body::Fn(f))) = body else {
-                return Err("an edited function is gone from the program".into());
-            };
-            plain::give(f, given, &mut new_plain)?;
+        for (of, given) in &self.given {
+            let of = *of;
+            for d in each(of) {
+                let body = done.iter_mut().find(|(x, _)| *x == d);
+                let Some((_, Body::Fn(f))) = body else {
+                    return Err("an edited function is gone from the program".into());
+                };
+                plain::give(f, given, d != of, &mut new_plain)?;
+            }
         }
-        for (d, names, changed) in &self.plain {
-            let body = done.iter_mut().find(|(of, _)| of == d);
-            let Some((_, Body::Fn(f))) = body else {
-                return Err("an edited function is gone from the program".into());
-            };
+        for (of, names, changed) in &self.plain {
+            let of = *of;
             let noted = |s: &Span| p.super_calls.contains(s) || p.tested_reads.contains(s);
             if (changed.iter()).any(|c| plain::spans_of(&c.was).iter().any(noted)) {
                 return Err("an expression was tested as it runs".into());
@@ -609,7 +637,18 @@ impl LiteralEdit {
                 threw.extend(old.into_iter().filter(|s| p.throwing_ops.contains(s)));
                 throws.extend(&c.throws);
             }
-            plain::mark(f, names, changed, &mut new_plain)?;
+            // (By a truth value that stands there a copy may be cut.)
+            let truth = |c: &Changed| plain::says_truth(&c.was) || plain::says_truth(&c.now);
+            if each(of).count() > 1 && changed.iter().any(truth) {
+                return Err("a copy of the function may be cut by the expression".into());
+            }
+            for d in each(of) {
+                let body = done.iter_mut().find(|(x, _)| *x == d);
+                let Some((_, Body::Fn(f))) = body else {
+                    return Err("an edited function is gone from the program".into());
+                };
+                plain::mark(f, names, changed, d != of, &mut new_plain)?;
+            }
         }
         for (_, f) in &mut done {
             if let Body::Fn(f) = f {
@@ -639,10 +678,10 @@ impl LiteralEdit {
         }
         // A function made for all uses of one kind (`any as () => string`) has the place of its first
         // one, which may be in an edited body.
+        let edited: rustc_hash::FxHashSet<DefId> = done.iter().map(|(d, _)| *d).collect();
         for (d, def) in p.defs.present_mut() {
             let Def::Fn(f) = def else { continue };
-            let edited = self.fns.binary_search(&d).is_ok();
-            if self.spans.contains_key(&f.span) && !edited {
+            if self.spans.contains_key(&f.span) && !edited.contains(&d) {
                 put.span(&mut f.span);
                 f.body.locals.iter_mut().for_each(|l| put.span(&mut l.span));
                 crate::visit::block(&mut f.body.block, &mut put);

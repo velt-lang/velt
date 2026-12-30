@@ -372,6 +372,9 @@ variables a place reads (when a variable is let go, what another thread sees), s
 same before and after in each expression, and so must the reads that can throw (a proxy's field). A
 condition that is always true or false is none: it says what runs. The finished program must hold the
 old expression as the check left it, or the edit takes the way above, and `velt dev -v` says why.
+The copies a function has for calls that say which member of a union they pass (`call_copies.rs`) get
+the new expressions with it. One that isn't in a copy was cut there with the code around it; an edit in
+which `true` or `false` is written, by which a copy may be cut, takes the way above.
 
 An optional field of an object literal that is given such a value, or is left out, goes the same way (a
 property more in a page's `style`), but for a type whose layout is shared with one that adds fields

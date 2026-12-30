@@ -275,3 +275,48 @@ async function main() {
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
     assert_eq!(taken(src, &[("t.at + 1", "t.at")]), [false]);
 }
+
+/// A function that tells a union's members apart by assertions has a copy for the calls that say which member they
+/// pass (velt_sema `call_copies.rs`): it changes with the function. What a copy was cut by is in none of it.
+#[test]
+fn a_copy_for_some_calls_changes_with_its_function() {
+    let src = "let turns = 1;
+class Odd { get value(): number { if (turns > 2) { throw new Error(\"no\"); } return 1; } }
+function read(x: any): number { return x.value; }
+type Told = { a: number; b?: number };
+class At { x: number; constructor(x: number) { this.x = x; } }
+function add(v: number | At, n: number, y?: number): string {
+  if (y !== undefined) {
+    const at = v as At;
+    const t: Told = { a: n };
+    return `${at.x + 200} ${JSON.stringify(t)}`;
+  }
+  const m = v as number;
+  const ok = (typeof v === \"number\" ? true : false) || n > 7;
+  return `${m + 200} ${n * 2 > 5} ${ok}`;
+}
+function sum(n: number): string { return add(n, 2) + add(new At(n), 3, 4); }
+try { console.log(read(new Odd()), sum(1), add(2, 3)); } catch (e) { console.log(\"caught\"); }
+";
+    let built = super::differential::Differential::start(&[("main.velt", src)]).expect("builds");
+    let (program, _) = built.last.as_ref().expect("a program");
+    let copies = (program.funcs.iter()).filter(|f| f.symbol.contains("add_23_21"));
+    assert_eq!(copies.count(), 2, "one for each kind of call");
+    let edits = [
+        ("m + 200", "m * 200"),
+        ("n * 2 > 5", "n * 3 <= 6"),
+        ("at.x + 200", "at.x * 200 - n"),
+        ("{ a: n }", "{ a: n, b: 4 }"),
+        ("* 200} ${n", "* 300} ${n + 1 - 1"),
+        ("n > 7", "n > 1"),
+        ("{ a: n, b: 4 }", "{ a: n }"),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+    // What runs in the copy may have been decided by it.
+    assert_eq!(taken(src, &[("true : false", "false : false")]), [false]);
+    let said = src.replace(
+        "return `${m + 200}",
+        "const all = [n > 1, true];\n  return `${all.join()}",
+    );
+    assert_eq!(taken(&said, &[("n > 1, true", "n > 1, n < 4")]), [false]);
+}
