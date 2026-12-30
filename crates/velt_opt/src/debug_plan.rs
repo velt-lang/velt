@@ -34,7 +34,12 @@ impl DebugPlan {
             .unwrap_or_else(|_| unreachable!("ICE: nothing was checked"))
             .calls;
         let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
-        let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
+        let env = numrep::Env::with_params(
+            &program.externs,
+            &program.funcs,
+            &program.aggs,
+            params.into(),
+        );
         let env = env.owned();
         let before = program.funcs.len();
         let heap = heap_calls::Plan::new(program);

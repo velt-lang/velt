@@ -14,6 +14,7 @@ import {
   absolute,
   below,
   findPackageRoot,
+  packageAround,
   isDirectory,
   pinFor,
   VpmError,
@@ -139,7 +140,7 @@ export function initPackage(args: InitArgs, cwd: string): void throws VpmError {
 
 /** Adds the editor's files in `dir`, else in the current package, else in `cwd`. */
 function addEditor(dir: string | null, cwd: string): void throws VpmError {
-  let root = findPackageRoot(cwd) ?? cwd;
+  let root = packageAround(cwd) ?? cwd;
   if (dir != null) {
     root = absolute(below(cwd, dir));
     if (!isDirectory(root)) {

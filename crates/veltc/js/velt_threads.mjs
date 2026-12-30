@@ -82,14 +82,17 @@ export async function runVelt(source, options = {}) {
         return;
       }
       over = true;
-      for (const w of all) w.terminate();
+      const stopped = all.map((w) => w.terminate());
       try {
         consoleOut?.finish();
       } catch (e) {
         error ??= e;
       }
-      if (error === undefined) resolve(code);
-      else reject(error);
+      const settle = () => (error === undefined ? resolve(code) : reject(error));
+      // A `process.exit` right after this one, while node still stops the workers, ended a run in some
+      // thousands with a fault of node's own in place of the program's code (22.24 on Windows).
+      if (threads) Promise.all(stopped).then(settle, settle);
+      else settle();
     };
     const orFails = (f) => (value) => {
       if (over) return;

@@ -1,0 +1,23 @@
+// A module's own code replaces a method: no argument sees it there but one that waits or does it itself;
+// and a constructor writes the method of the object it makes, no other's.
+const o: any = { m: (k: any) => "a" + k, q: (k: any) => "q" + k, n: 0 };
+let calls = 0;
+function arg(k: number): number { calls++; return k; }
+if (calls === 0) { o.m = (k: any) => "b" + k; }
+console.log(o.m(arg(1)), calls);
+o.m = (k: any) => "c" + k;
+console.log(o.m(arg(2)), calls);
+console.log(o.q((o.q = (k: any) => "r" + k, arg(3))), o.q(arg(4)));
+async function waits(): Promise<void> { console.log("waited", o.m(await sleep(5).then(() => 5)), o.m(arg(6))); }
+const done = waits();
+o.m = (k: any) => "e" + k;
+await done;
+function* gives(): Generator<number, void, number> { console.log("given", o.m(yield 0), o.m(arg(8))); }
+const g = gives();
+g.next();
+o.m = (k: any) => "f" + k;
+g.next(7);
+
+class Made { m: (k: any) => string; constructor(by: string) { this.m = (k: any) => by + k; } }
+const first: any = new Made("x");
+console.log(first.m(new Made("y").m(1)));

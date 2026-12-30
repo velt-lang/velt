@@ -42,6 +42,18 @@ impl Style {
     }
 }
 
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The command was told `-v`: what is said shortly otherwise is said in full.
+pub fn set_verbose(verbose: bool) {
+    VERBOSE.store(verbose, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the command was told `-v` ([`set_verbose`]).
+pub fn verbose() -> bool {
+    VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether output to `stream` is colored.
 pub fn enabled(stream: Stream) -> bool {
     static STDOUT: OnceLock<bool> = OnceLock::new();

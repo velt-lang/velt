@@ -20,7 +20,7 @@ use crate::math::MathOp;
 use crate::simd::{Ext, ExtSet};
 
 /// About what a function takes, in bytes, with its part of the program's tables.
-const FUNCTION: usize = 640;
+pub(super) const FUNCTION: usize = 640;
 
 /// The most memory a list takes before its elements are read, in bytes: it grows as they come.
 const RESERVE: usize = 1 << 20;
@@ -42,16 +42,16 @@ pub fn decode(bytes: &[u8]) -> Option<Program> {
     (!r.failed && r.bytes.is_empty()).then_some(program)
 }
 
-/// `f`'s locals, blocks and places ([`Function::pack`]).
-pub(super) fn encode_body(f: &Function) -> Packed {
+/// Adds `f`'s locals, blocks and places to `to` ([`Packer`]).
+pub(super) fn encode_body(f: &Function, to: &mut Vec<u8>) {
     let mut w = Writer {
-        out: Vec::with_capacity(FUNCTION),
+        out: std::mem::take(to),
         last: None,
     };
     f.locals.enc(&mut w);
     f.blocks.enc(&mut w);
     enc_locs(&f.locs, &mut w);
-    Packed::of(&w.out, f.blocks.len())
+    *to = w.out;
 }
 
 /// What [`encode_body`] wrote.

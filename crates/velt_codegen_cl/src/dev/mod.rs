@@ -45,7 +45,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
 
 use velt_vir::fingerprint::Fingerprint;
-use velt_vir::vir;
+use velt_vir::{vir, Changed};
 
 use crate::module::DevFunction;
 use classify::Decision;
@@ -119,6 +119,8 @@ pub struct DevSession {
     memory: Option<usize>,
     /// The functions whose own text the next version changes ([`Self::edited_are`]).
     edited: Vec<String>,
+    /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
+    pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
     /// `any` table, an interface's, a class's. Code tells the type of a value by comparing the
     /// address of its table, and a value made by one version's code reaches another's (a request
@@ -215,6 +217,7 @@ impl DevSession {
             replaced_from: None,
             memory: None,
             edited: vec![],
+            pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
         }
@@ -262,7 +265,7 @@ impl DevSession {
     ) -> Result<JitProgram, String> {
         let known = std::mem::take(&mut self.known);
         // Its functions are checked with their facts: a body is out once for both.
-        velt_vir::verify_changed(program, &[]).map_err(invalid)?;
+        velt_vir::verify_tables(program).map_err(invalid)?;
         let main_index = program
             .funcs
             .iter()
@@ -301,7 +304,7 @@ impl DevSession {
     pub fn reload_changed(
         &mut self,
         program: &vir::Program,
-        changed: &[usize],
+        changed: &Changed,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         self.reload_with(program, Some(changed), timings)
@@ -321,7 +324,7 @@ impl DevSession {
     fn reload_kept(
         &mut self,
         program: &vir::Program,
-        changed: &[usize],
+        changed: &Changed,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Option<Result<Reload, String>> {
         let mut kept = self.kept.take()?;
@@ -330,7 +333,7 @@ impl DevSession {
         let start = std::time::Instant::now();
         let mut change = kept.change(running, program, changed)?;
         if let Some(old) = &whole {
-            let new = Facts::update(old, program, changed);
+            let new = Facts::update(old, program, &changed.functions);
             let decision = classify::classify(old, &new);
             assert_eq!(
                 change.decision, decision,
@@ -374,7 +377,7 @@ impl DevSession {
         }
         kept.apply(running, program, change);
         if let Some(old) = &whole {
-            let same = Facts::update(old, program, changed) == *running;
+            let same = Facts::update(old, program, &changed.functions) == *running;
             assert!(same, "ICE: a kept comparison learns otherwise");
         }
         timings.push(("facts", start.elapsed()));
@@ -400,7 +403,7 @@ impl DevSession {
             }
         }
         let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-        self.move_positions(program, Some(changed), &compiled);
+        self.move_positions(program, Some(&changed.functions), &compiled);
         self.tell(keys.len());
         self.kept = Some(kept);
         Some(Ok(Reload::Swapped {
@@ -411,12 +414,12 @@ impl DevSession {
     fn reload_with(
         &mut self,
         program: &vir::Program,
-        changed: Option<&[usize]>,
+        changed: Option<&Changed>,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         let known = std::mem::take(&mut self.known);
         if changed.is_none() {
-            velt_vir::verify_changed(program, &[]).map_err(invalid)?;
+            velt_vir::verify_tables(program).map_err(invalid)?;
         }
         let Some(running) = &self.running else {
             return Err("ICE: reload before load".into());
@@ -442,7 +445,7 @@ impl DevSession {
         };
         let start = std::time::Instant::now();
         let next = match changed {
-            Some(changed) => Running::update(running, program, changed),
+            Some(changed) => Running::update(running, program, &changed.functions),
             None => {
                 Running::read(program, known, check(program))
                     .map_err(invalid)?
@@ -492,7 +495,7 @@ impl DevSession {
                     self.install(&part.program, coming, &statics, state, timings)?;
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-                self.move_positions(program, changed, &compiled);
+                self.move_positions(program, changed.map(|c| &c.functions[..]), &compiled);
                 self.running = Some(next);
                 self.tell(keys.len());
                 Ok(Reload::Swapped {
@@ -609,18 +612,19 @@ impl DevSession {
             }
         }
         // The program finds what to run again before it reaches the new descriptor.
-        match (state, before, self.module_desc) {
+        let told = match (state, before, self.module_desc) {
             (State::Over(again), Some(before), Some(desc)) => {
-                self.run_again(&again, before, desc)?;
+                Some(self.run_again(&again, before, desc)?)
             }
-            (State::New, ..) => {
+            (State::New, _, desc) => {
                 self.record = None;
                 if let Some(notes) = self.notes.as_mut().filter(|_| !first) {
                     notes.all_again();
                 }
+                desc.filter(|_| !first).and_then(|d| self.own_block(d))
             }
-            _ => {}
-        }
+            _ => None,
+        };
         // Slots last: from here on, calls reach the new code.
         // Widening with a new descriptor was refused before compilation.
         let priority = own_desc.map_or_else(
@@ -628,10 +632,9 @@ impl DevSession {
             |d| descriptor_functions(program, d),
         );
         let order = store_order(&version.trampolines, &priority);
-        for i in order {
-            let func = &program.funcs[i];
-            if let (Some(code), Some((slot, _))) = (version.code[i], self.slots.get(&func.symbol)) {
-                slot.set(code as *const u8);
+        self.put_in_place(program, &version.code, order, told, !first);
+        for (func, code) in program.funcs.iter().zip(&version.code) {
+            if code.is_some() && self.slots.contains_key(&func.symbol) {
                 self.widening.remove(&func.symbol);
             }
         }
