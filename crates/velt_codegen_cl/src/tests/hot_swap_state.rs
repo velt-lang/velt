@@ -262,7 +262,8 @@ fn the_new_descriptors_functions_are_switched_before_the_code_reaching_the_block
 }
 
 /// A running version whose bodies are put away (`vir::Packed`) swaps and moves its block as a whole
-/// one does, whether what a session keeps of it was made before a reload or not.
+/// one does, whether what a session keeps of it was made before a reload or not, and with the changed
+/// functions' put away too: those of a version that was built and not taken in are, by the next save.
 #[test]
 fn a_version_put_away_swaps_as_a_whole_one() {
     let edits = [
@@ -275,7 +276,9 @@ fn a_version_put_away_swaps_as_a_whole_one() {
             run: 1,
         },
     ];
-    for (hooked, keeps) in [(false, false), (false, true), (true, false), (true, true)] {
+    let ways = [(false, false), (false, true), (true, false), (true, true)];
+    let ways = ways.map(|(hooked, keeps)| [false, true].map(|all| (hooked, keeps, all)));
+    for (hooked, keeps, all) in ways.into_iter().flatten() {
         let first = program_in(V1, hooked);
         let mut away = first.clone();
         away.funcs.iter_mut().for_each(Function::pack);
@@ -290,6 +293,9 @@ fn a_version_put_away_swaps_as_a_whole_one() {
             let mut spliced = away.clone();
             for &i in &changed {
                 spliced.funcs[i] = next.funcs[i].clone();
+                if all {
+                    spliced.funcs[i].pack();
+                }
             }
             let (mut whole, mut small) = (session(), session());
             let mains = [&mut whole, &mut small].map(|s| s.load(&first).expect("load").main());
