@@ -1,0 +1,117 @@
+// A generic function that casts parsed data to its type parameter, called for lists of objects.
+import { loadHere } from "./_generic_cast_lists_lib";
+
+type R = { id: number; tag?: string };
+type P = { name: string };
+type Q = { q: boolean };
+type S = { size: number };
+
+function load<T>(s: string): T {
+  const v: any = JSON.parse(s);
+  return v as T;
+}
+
+function loadUnknown<T>(s: string): T {
+  const v: unknown = JSON.parse(s);
+  return v as T;
+}
+
+function loadOrNull<T>(s: string): T | null {
+  const v: any = JSON.parse(s);
+  return v as T | null;
+}
+
+async function loadLater<T>(s: string): Promise<T> {
+  await Promise.resolve();
+  const v: any = JSON.parse(s);
+  return v as T;
+}
+
+// Only through another generic function.
+function outer<T>(s: string): T[] {
+  return inner<T[]>(s);
+}
+function inner<T>(s: string): T {
+  const v: any = JSON.parse(s);
+  return v as T;
+}
+
+class Store<T> {
+  text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+  all(): T {
+    const v: any = JSON.parse(this.text);
+    return v as T;
+  }
+  as<U>(): U {
+    const v: any = JSON.parse(this.text);
+    return v as U;
+  }
+}
+class Sizes extends Store<S[]> {}
+
+const rows = load<R[]>('[{"id":4},{"id":5,"tag":"t"}]');
+console.log(rows[0]!.id, rows[1]!.tag, rows.length);
+console.log(load<R[][]>('[[{"id":1}],[{"id":2},{"id":3}]]')[1]![1]!.id);
+console.log(load<Record<string, R>>('{"a":{"id":6}}')["a"]!.id);
+console.log(load<{ rows: R[] }>('{"rows":[{"id":7}]}').rows[0]!.id);
+const pair = load<[R, P]>('[{"id":8},{"name":"p"}]');
+console.log(pair[0].id, pair[1].name);
+const some = load<(R | null)[]>('[{"id":9},null]');
+console.log(some[0]!.id, some[1]);
+console.log(loadUnknown<P[]>('[{"name":"u"}]')[0]!.name);
+console.log(loadOrNull<P[]>('[{"name":"n"}]')![0]!.name, loadOrNull<P[]>("null"));
+console.log(outer<Q>('[{"q":true}]')[0]!.q);
+console.log(new Store<P[]>('[{"name":"s"}]').all()[0]!.name);
+console.log(new Store<number>('[{"name":"m"}]').as<P[]>()[0]!.name);
+console.log(new Sizes('[{"size":3}]').all()[0]!.size);
+
+// Told by where the result is given.
+const given: Q[] = load('[{"q":false}]');
+console.log(given[0]!.q);
+
+// In a map.
+const kept = new Map<string, R[]>();
+kept.set("k", load<R[]>('[{"id":10}]'));
+console.log(kept.get("k")![0]!.id);
+
+// Read, changed and written out as any other list.
+let sum = 0;
+for (const r of rows) {
+  sum += r.id;
+}
+rows.push({ id: 11 });
+rows[0]!.id = 12;
+console.log(sum, JSON.stringify(rows), rows.map((r) => r.id).join());
+
+const later = await loadLater<R[]>('[{"id":13}]');
+console.log(later[0]!.id);
+
+// From another module.
+console.log(loadHere<R[]>('[{"id":14}]')[0]!.id);
+
+// A record of lists, written out too.
+const by = load<Record<string, R[]>>('{"a":[{"id":15}],"b":[]}');
+for (const [k, list] of Object.entries(by)) {
+  console.log(k, list.length);
+}
+console.log(by["a"]![0]!.id);
+const raw: any = JSON.parse('{"x":[1,2],"in":{"y":[3]}}');
+const nums = raw as { x: number[]; in: Record<string, number[]> };
+console.log(nums.x[1], nums.in["y"]![0]);
+const lists = JSON.parse('{"x":[1,2]}') as unknown as Record<string, number[]>;
+lists["x"]!.push(3);
+console.log(JSON.stringify(lists));
+
+// Objects the program made: the rows are those objects.
+type W = { id: number; note: string };
+function cast<T>(v: any): T {
+  return v as T;
+}
+const own: W[] = [{ id: 1, note: "a" }];
+const seen = cast<{ id: number }[]>(own);
+const first = seen[0]!;
+first.id = 16;
+console.log(own[0]!.id, own[0]!.note);

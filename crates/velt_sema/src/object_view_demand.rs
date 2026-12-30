@@ -464,7 +464,7 @@ impl Ctx<'_> {
     }
 
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
-    fn note_element_target(&mut self, t: TyId) {
+    pub(crate) fn note_element_target(&mut self, t: TyId) {
         let core = self.present(t);
         if self.view_object(core) {
             self.note_new_target(t, core);
@@ -584,38 +584,6 @@ impl Ctx<'_> {
             TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _)
         )
     }
-
-    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
-    /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
-    /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
-    pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        if !self.object_impls.views.generic
-            || self.object_impls.sources.is_empty()
-                && !self.holds_lists_as_any()
-                && self.held_records().is_empty()
-        {
-            return vec![];
-        }
-        let mut keep = |cx: &mut Ctx, t: TyId| {
-            let t = cx.present(t);
-            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
-        };
-        crate::check_work::add_generic_cast_walk();
-        let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
-        // (`cast<A | B>`: the object converted is one of a member.)
-        let mut objects = vec![];
-        for of in out {
-            let t = self.present(of);
-            for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
-                let m = self.present(m);
-                if self.view_object(m) && !objects.contains(&m) {
-                    self.note_new_target(of, m);
-                    objects.push(m);
-                }
-            }
-        }
-        objects
-    }
 }
 
 impl Views {
@@ -699,7 +667,7 @@ impl FnCx<'_, '_> {
         // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
         // one converted by itself.
         let mut rows = vec![];
-        self.element_types(h.ty, &mut rows);
+        self.cx.element_types(h.ty, &mut rows);
         if !rows.is_empty() {
             for row in rows {
                 // A union's object members, which the glue tells apart by their literal fields
@@ -772,29 +740,5 @@ impl FnCx<'_, '_> {
         let views = &mut self.cx.object_impls.views;
         views.casts.push(value.span);
         views.element_casts.push(value.span);
-    }
-
-    /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
-    /// of those of its elements that are one themselves; none for another type.
-    fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
-        let core = |t: TyId| self.cx.present(t);
-        let mut work = vec![core(t)];
-        // A type may hold itself (`interface Tree { [k: string]: Tree }`).
-        let mut seen: Vec<TyId> = vec![];
-        while let Some(t) = work.pop() {
-            if seen.contains(&t) {
-                continue;
-            }
-            seen.push(t);
-            match self.cx.ty.kind(t) {
-                TyKind::Array(e) => work.push(core(*e)),
-                TyKind::Tuple(es) => work.extend(es.iter().map(|&e| core(e))),
-                _ => match self.record_args(t) {
-                    Some((_, v)) => work.push(core(v)),
-                    None if seen.len() > 1 => out.push(t),
-                    None => {}
-                },
-            }
-        }
     }
 }
