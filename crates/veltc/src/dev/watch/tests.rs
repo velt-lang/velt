@@ -6,7 +6,7 @@ use super::*;
 const LOST: Duration = Duration::from_secs(120);
 
 /// Poll until a change is reported (or `limit` passes).
-fn wait(w: &mut Watcher, limit: Duration) -> bool {
+pub(super) fn wait(w: &mut Watcher, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if w.poll().is_some() {
@@ -18,7 +18,7 @@ fn wait(w: &mut Watcher, limit: Duration) -> bool {
 }
 
 /// Poll until the change the test just made is reported; false if the watcher lost it.
-fn reported(w: &mut Watcher) -> bool {
+pub(super) fn reported(w: &mut Watcher) -> bool {
     wait(w, LOST)
 }
 
@@ -117,7 +117,7 @@ fn reports_changes_from_notifications() {
 }
 
 /// Set `path`'s modification time.
-fn touch(path: &Path, time: SystemTime) {
+pub(super) fn touch(path: &Path, time: SystemTime) {
     let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_modified(time).unwrap();
 }
@@ -200,7 +200,7 @@ fn first_build_from_notifications() {
 }
 
 /// What a build read of `path`, holding `text`.
-fn read_as(path: &Path, text: &str) -> ReadFile {
+pub(super) fn read_as(path: &Path, text: &str) -> ReadFile {
     ReadFile {
         path: path.to_path_buf(),
         contents: Some(contents_hash(text.as_bytes())),
