@@ -351,4 +351,9 @@ fn rest_wrapper_tags() {
             FnWrapped::HiddenFn(crate::hir::DefId(1), vec![], crate::hir::DefId(4)),
         ],
     );
+    let method = FnWrapped::Method(LocalId(3));
+    let mut w = Writer::new();
+    method.enc(&mut w);
+    assert_eq!(w.out.first(), Some(&7));
+    round_trip("methods of literals", &[method]);
 }

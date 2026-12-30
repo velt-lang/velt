@@ -14,6 +14,7 @@ import {
 } from "registry-core";
 import { utf8Decode } from "velt/encoding";
 import { readFileBytesSync } from "velt/fs";
+import { platform } from "velt/os";
 import { dirname, join } from "velt/path";
 import { isFile } from "../files/kind";
 import { below, parentOf } from "../files/paths";
@@ -50,8 +51,15 @@ export function localChoiceText(choice: LocalChoice): string {
   }
 }
 
-/** The choice that `localChoiceText` gives `text` for. */
-export function parseLocalChoice(text: string): LocalChoice {
+/**
+ * The choice that `localChoiceText` gives `text` for. The path of one file may be as the user wrote it: it
+ * is relative to the folder `from`, and may have `\` on Windows. `windows` is this machine's, or a test's.
+ */
+export function parseLocalChoice(
+  text: string,
+  from: string,
+  windows: bool = platform() == "win32",
+): LocalChoice {
   if (text == "" || text == "auto") {
     return AUTO_LOCAL;
   }
@@ -66,7 +74,7 @@ export function parseLocalChoice(text: string): LocalChoice {
         .split("\n")
         .filter((f: string): bool => f != ""),
     }
-    : { kind: "file", file: text };
+    : { kind: "file", file: below(from, text, windows) };
 }
 
 /** One local file, read. The paths of its `dependencies` are absolute. */
