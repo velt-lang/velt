@@ -5,7 +5,7 @@
 //!
 //! Checked files: every Markdown file under [`DOCS`] (a file, or a directory searched
 //! recursively). A snippet may import the repository's packages without native code
-//! (`http-server`). The fence's info string says what is expected:
+//! (`velt/net/http/server`). The fence's info string says what is expected:
 //! - `ts` — must compile.
 //! - `ts error` — must be rejected with a diagnostic (not an internal compiler error).
 //! - `ts planned` — decided design that is not implemented yet: not compiled. The surrounding
@@ -218,8 +218,8 @@ fn complete(source: &str) -> String {
 }
 
 /// What a snippet may import besides std: the repository's packages without native code
-/// (`import { serve } from "http-server"`), each a path dependency of a package made for them,
-/// which snippets are compiled in (its directory, and its graph). Packages with native code, or
+/// (`import { serve } from "velt/net/http/server"`), each a path dependency of a package made
+/// for them, which snippets are compiled in (its directory, and its graph). Packages with native code, or
 /// dependencies that have it, are left out: their libraries would have to be built.
 fn packages(root: &Path) -> (PathBuf, vpm::PackageGraph) {
     static GRAPH: std::sync::OnceLock<(PathBuf, vpm::PackageGraph)> = std::sync::OnceLock::new();

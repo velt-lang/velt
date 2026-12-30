@@ -764,7 +764,7 @@ impl FnCx<'_, '_> {
             Err(f) => f,
         };
         let Some(g) = self.cx.generic_sig(f.ty) else {
-            return self.call_value(f, args, span);
+            return self.call_value_as(f, args, exp, span);
         };
         let s = super::iface_call::IfaceSlot {
             on_param: false,

@@ -1,5 +1,5 @@
 // A direct call changing a field of a union's member (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Lists {
   items: string[] = [];

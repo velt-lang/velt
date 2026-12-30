@@ -44,7 +44,10 @@ impl FnLower<'_, '_> {
         let span = base.span;
         let at = |kind, ty| hir::Expr { kind, ty, span };
         let usize_ = self.cx.intern(TyKind::Int(hir::IntTy::USize));
-        let lit = at(hir::ExprKind::Lit(hir::Lit::Int(index.into())), usize_);
+        let lit = at(
+            hir::ExprKind::Lit(hir::Lit::Int(velt_common::U128::new(index.into()))),
+            usize_,
+        );
         let read = hir::ExprKind::Index {
             base: Box::new(base.clone()),
             index: Box::new(lit),

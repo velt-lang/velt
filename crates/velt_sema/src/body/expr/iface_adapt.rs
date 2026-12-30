@@ -490,7 +490,7 @@ impl FnCx<'_, '_> {
         let lit = self.mk(
             H::AdtLit {
                 def: a.def,
-                type_args,
+                type_args: type_args.into(),
                 fields: vec![h],
                 converted: hir::Conversion::No,
                 spread: None,

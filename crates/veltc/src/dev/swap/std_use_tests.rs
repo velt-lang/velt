@@ -52,6 +52,7 @@ fn reload_both(before: &str, after: &str) -> Vec<Reloaded> {
             refused: false,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: true,
             unlike: false,

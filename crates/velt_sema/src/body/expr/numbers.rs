@@ -269,7 +269,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn int_to_float(&mut self, h: hir::Expr, t: TyId) -> hir::Expr {
         let span = h.span;
         match h.kind {
-            H::Lit(hir::Lit::Int(n)) => self.mk(H::Lit(hir::Lit::Float(n as f64)), t, span),
+            H::Lit(hir::Lit::Int(n)) => self.mk(H::Lit(hir::Lit::Float(n.get() as f64)), t, span),
             H::Unary {
                 op: hir::UnOp::Neg,
                 expr,

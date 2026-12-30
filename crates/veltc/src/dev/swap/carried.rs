@@ -63,6 +63,9 @@ pub struct Carried {
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
     pub c_libs: Vec<String>,
+    /// The C libraries the last version called, which are built and open. Their sources are what they were
+    /// at the start, or a save restarts the program before it is built (`serve_reloads`).
+    pub open_libs: Option<Vec<String>>,
     /// The C headers its constants came from, likewise.
     pub c_inputs: Vec<String>,
     /// Is anything known of the running program but its code? Not of one this process was handed, until
@@ -121,6 +124,7 @@ impl Carried {
             refused: false,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: handed.is_none(),
             unlike: false,
@@ -130,6 +134,8 @@ impl Carried {
         let Some((sess, own)) = built else {
             return carried;
         };
+        // (`own`: it was loaded.)
+        carried.open_libs = own.is_some().then(|| sess.c_libs.clone());
         carried.seed = sess.counted_seed.take();
         carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
@@ -245,6 +251,12 @@ impl Carried {
                 if !waiting {
                     tell(&Told::Changed);
                 }
+            }
+            Ended::More(why) => {
+                // Nothing is known of it but its code, as before the check: the next save is built cold, and
+                // compared with what runs by the types that counts.
+                crate::style::error(&format!("velt dev: {}", crate::dev::told::goes_on(&why)));
+                crate::style::flush();
             }
             Ended::Another(why) => {
                 self.unlike = true;

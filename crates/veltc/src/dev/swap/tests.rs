@@ -269,6 +269,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         refused: false,
         generators: vec![],
         c_libs: vec![],
+        open_libs: None,
         c_inputs: vec![],
         known: true,
         unlike: false,

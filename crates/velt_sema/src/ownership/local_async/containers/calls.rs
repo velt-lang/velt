@@ -38,7 +38,7 @@ impl Flow<'_, '_> {
             });
         for (i, a) in args.iter().enumerate() {
             match (callee, params.as_ref().map(|p| p[i])) {
-                (Some(g), Some((l, ty))) if followed(cx, ty) => {
+                (Some(g), Some((l, ty))) if self.follows(ty) => {
                     let k = self.c.place(Place::Local(g, l));
                     self.put(k, a);
                 }
@@ -56,14 +56,14 @@ impl Flow<'_, '_> {
                 }
                 // A record literal with a static shape holds the values of its slot array.
                 if let ([_, slots], true) = (args, shaped_literal(self.cx, *g)) {
-                    if followed(self.cx, slots.ty) {
+                    if self.follows(slots.ty) {
                         return self.group(slots);
                     }
                 }
                 match &self.cx.defs[g.0 as usize] {
                     Some(Def::Fn(f)) if !is_std(self.cx, *g) => {
                         self.pass(Some(*g), args);
-                        if followed(self.cx, f.ret) && !f.is_async {
+                        if self.follows(f.ret) && !f.is_async {
                             return self.c.place(Place::Ret(*g));
                         }
                     }
@@ -116,12 +116,12 @@ impl Flow<'_, '_> {
     fn intrinsic(&mut self, e: &Expr, i: Intrinsic, args: &[Expr]) -> usize {
         use Intrinsic as I;
         match (i, args) {
-            (I::ArrayPush, [xs, v]) if followed(self.cx, xs.ty) => {
+            (I::ArrayPush, [xs, v]) if self.follows(xs.ty) => {
                 let k = self.group(xs);
                 self.put(k, v);
                 return k;
             }
-            (I::Share | I::Clone, [x, rest @ ..]) if followed(self.cx, x.ty) => {
+            (I::Share | I::Clone, [x, rest @ ..]) if self.follows(x.ty) => {
                 rest.iter().for_each(|a| self.read(a));
                 return self.group(x);
             }
@@ -131,7 +131,7 @@ impl Flow<'_, '_> {
             }
             // The keys of object `x` that its type lacks go into the record (`{...x}` in JSX), with any
             // value.
-            (I::SpreadExtra, [r, x]) if followed(self.cx, r.ty) => {
+            (I::SpreadExtra, [r, x]) if self.follows(r.ty) => {
                 self.escapes(x);
                 let k = self.group(r);
                 if self.c.keeps_keys(self.cx, x.ty) && !self.plain_object(x) {
@@ -142,7 +142,7 @@ impl Flow<'_, '_> {
             _ if on_container(i) == OnContainer::Reads => {
                 let mut first = None;
                 for a in args {
-                    if followed(self.cx, a.ty) {
+                    if self.follows(a.ty) {
                         let k = self.group(a);
                         first.get_or_insert(k);
                     } else {
@@ -219,10 +219,17 @@ impl Flow<'_, '_> {
     fn std_call(&mut self, f: DefId, args: &[Expr]) -> Option<usize> {
         let does = std_does(self.cx, f)?;
         let (xs, rest) = args.split_first()?;
-        if !followed(self.cx, xs.ty) {
+        if !self.follows(xs.ty) {
             return None;
         }
         let k = self.group(xs);
+        // A function given to set or splice is an element, not a callback.
+        if does == Does::Puts && super::super::elements::container(self.cx, xs.ty) {
+            for a in rest {
+                self.put(k, a);
+            }
+            return Some(k);
+        }
         // A callback gets the elements, which are containers of their own in a container of
         // containers, and may get the container. One that is a part of this one is in its group.
         for a in rest {
@@ -230,9 +237,8 @@ impl Flow<'_, '_> {
                 let params = closure_params(self.cx, a);
                 let part = |c: DefId, l| is_part(self.g, c, l);
                 if params.is_none_or(|p| {
-                    p.iter().any(|&(l, t)| {
-                        followed(self.cx, t) && !closure(a).is_some_and(|c| part(c, l))
-                    })
+                    p.iter()
+                        .any(|&(l, t)| self.follows(t) && !closure(a).is_some_and(|c| part(c, l)))
                 }) {
                     self.c.escape(k);
                 }

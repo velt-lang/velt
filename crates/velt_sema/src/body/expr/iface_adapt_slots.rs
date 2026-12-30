@@ -367,7 +367,7 @@ pub(super) fn adapter_method(
         H::Call {
             callee: Callee::Dyn {
                 slot,
-                method_type_args,
+                method_type_args: method_type_args.into(),
             },
             args,
         },
