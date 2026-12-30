@@ -10,19 +10,19 @@ import {
   addUrl,
   Dependency,
   DependencyField,
-  findPackageRoot,
   findWorkspaceRoot,
   install,
   Installed,
   InstallOptions,
   installWorkspace,
   latestVersion,
-  removeDependency,
   LocalChoice,
   Locations,
-  NO_LOCAL,
-  stillLed,
   NO_FIELDS,
+  NO_LOCAL,
+  packageAround,
+  removeDependency,
+  stillLed,
   VpmError,
   Workspace,
   writeRecord,
@@ -189,7 +189,7 @@ function workspaceWithoutPackage(): Workspace | null throws VpmError {
   if (root == null) {
     return null;
   }
-  const pkg = findPackageRoot(dir);
+  const pkg = packageAround(dir);
   if (pkg != null && (pkg == root || pkg.startsWith(`${root}/`))) {
     return null;
   }
