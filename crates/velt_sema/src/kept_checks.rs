@@ -16,7 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::facts::Record;
+use crate::facts::{Known, Record};
 use crate::hir::{Def, DefId, TyId};
 use crate::kept_rules::{differing, written, Written};
 use crate::module_state::called_by_c;
@@ -53,7 +53,7 @@ fn shape(cx: &Ctx, d: DefId) -> (u64, u64) {
 
 /// What the checks read of the program beside its definitions: its types from `types` on, the
 /// implementations, the functions used as values.
-fn surroundings(cx: &Ctx, types: usize) -> [u64; 3] {
+pub(crate) fn surroundings(cx: &Ctx, types: usize) -> [u64; 3] {
     let table = &cx.ty.table;
     let types: Vec<u64> = (types..table.len())
         .map(|t| content_of(table.kind(TyId(t as u32))))
@@ -251,9 +251,11 @@ pub(crate) struct LockDraft {
 
 impl LockDraft {
     /// Runs `check_locked` over the whole program.
-    pub(crate) fn of(cx: &mut Ctx) -> (WeakCrossings, LockDraft) {
+    /// `known`: the names the kept check has numbers for already.
+    pub(crate) fn of(cx: &mut Ctx, known: Known) -> (WeakCrossings, LockDraft) {
         let fns = cx.unit_fns();
-        let record = crate::timings::pass("kept: what functions say", || Record::of(cx, &fns));
+        let record =
+            crate::timings::pass("kept: what functions say", || Record::of(cx, &fns, known));
         let hashed = |cx: &Ctx| -> Vec<u64> {
             let of = |d: &DefId| content_of(&cx.defs[d.0 as usize]);
             fns.iter().map(of).collect()

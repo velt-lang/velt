@@ -341,12 +341,24 @@ before them.
     and never writes it, so it holds after a save that is refused, called off or taken back; a restart
     makes it anew. Things that share a name are told apart by their numbers, so the facts are good within
     one kept check and are not written to disk. Each save asks four functions the edit left alone, others
-    each time, whether they still say what the record has: if not, the whole program is asked. A debug
-    compiler, or `VELT_RELOAD_CHECK=1`, asks all of them, and compares the facts with the same made of the
+    each time, whether they still say what the record has: if not, the kept check is another program's, and
+    the program is checked cold. A debug compiler, or `VELT_RELOAD_CHECK=1`, asks all of them, and compares the facts with the same made of the
     program's own numbers.
   - The whole program is asked where a class, a variable, a type or an implementation is other, where
     reach holds a function that runs without being named (a hook, a generator), and where anything is
     reported.
+
+- *C6, the calls of generic code* (`crates/velt_sema/src/kept_calls.rs`). `record_keys`, `struct_tuples` and
+  `undefined_args` carry what a generic definition needs to all that instantiate it, and report where a type
+  doesn't do. They go by the calls and types the bodies have (`inst_sites::Uses`). A reload leaves them out
+  where the program says the same calls and types (`facts/calls.rs`): what is about concrete types may be said
+  by any function, what is about a function's own type parameters is its own. Of the kept check there is a
+  count for each fact and a number for all that one function says; what an edited one said is asked again of
+  its kept body. The functions asked are those the modes were asked of again (C4), as all others are as they
+  were. The types these checks made in the kept check are made again, so that later ones get the same
+  numbers. The whole program is asked where a type, an implementation, a function value or what a function
+  throws is another. The JSON types' check, which runs between them, isn't left out: it notes places that the
+  check of object copies reads.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again

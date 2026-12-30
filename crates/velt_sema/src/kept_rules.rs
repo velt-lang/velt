@@ -37,6 +37,17 @@ pub(crate) fn left() -> Option<String> {
         .map(Cow::into_owned)
 }
 
+thread_local! {
+    /// This thread's check found its kept check to be of another program.
+    static MISTRUSTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Why nothing of this thread's last reload is to be gone by, once, if so: its kept check is of another program.
+/// All its answers are in doubt, those of the modes too, so the program is checked cold.
+pub(crate) fn mistrusted() -> Option<&'static str> {
+    MISTRUSTED.take().then_some(crate::facts::MIXED_UP)
+}
+
 /// Before the reason where the modes went by their answers and a check after them didn't.
 pub(crate) const CHECKS: &str = "checks: ";
 
@@ -64,8 +75,9 @@ pub(crate) enum Asked<'m> {
     /// The functions were edited since: go by the answers where they hold.
     By(Rc<Rules<'m>>, Vec<DefId>),
     /// They held for the modes: go by those of the checks. The functions that are other than in the
-    /// kept check where these begin, once that is known (`crate::kept_checks`).
-    ByToo(Rc<Rules<'m>>, Option<Vec<DefId>>),
+    /// kept check where these begin, once that is known (`crate::kept_checks`). Those the modes were asked
+    /// of again: all others are as in the kept check after them.
+    ByToo(Rc<Rules<'m>>, Option<Vec<DefId>>, Rc<[DefId]>),
 }
 
 /// Set when somebody waits for the thread that makes the answers: a save came.
@@ -120,6 +132,9 @@ pub(crate) struct Rules<'m> {
     locks: OnceCell<Locks>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
     below_locks: RefCell<FxHashSet<DefId>>,
+    /// Of the checks that go down the calls (`crate::kept_calls`), and how many types the kept context has.
+    calls: OnceCell<crate::kept_calls::Kept>,
+    types: usize,
     /// It may convert an `any` to a type parameter: so until a check looked.
     generic_conversions: Cell<bool>,
     callbacks: RefCell<Callbacks>,
@@ -205,6 +220,8 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
+                        calls: OnceCell::new(),
+                        types,
                         generic_conversions: Cell::new(true),
                         callbacks: RefCell::default(),
                         draft: RefCell::default(),
@@ -227,10 +244,13 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
             });
             let left = done.as_ref().err().cloned();
             LEFT.set(left.map(Cow::from));
-            if let Err(why) = done {
-                crate::timings::whole_again(&why);
-                return crate::ownership::infer_modes(cx);
-            }
+            let asked = match done {
+                Ok(asked) => asked,
+                Err(why) => {
+                    crate::timings::whole_again(&why);
+                    return crate::ownership::infer_modes(cx);
+                }
+            };
             for (_, now) in rules.tables.iter().zip(&found).filter(|(a, b)| a != b) {
                 crate::timings::say(|| format!("kept: another table before: {}", now.0));
                 assert!(
@@ -248,7 +268,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                     );
                 }
             }
-            cx.rules = Asked::ByToo(rules, None);
+            cx.rules = Asked::ByToo(rules, None, asked.into());
         }
         _ => crate::ownership::infer_modes(cx),
     }
@@ -267,7 +287,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
                 None => Asked::Kept(Some(rules)),
             };
         }
-        Asked::ByToo(rules, _) => {
+        Asked::ByToo(rules, _, asked) => {
             let twin = checks().then(|| cx.clone());
             let other = match rules.checks.get() {
                 Some(checks) => checks.other(cx),
@@ -278,7 +298,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
                 (Err(why), _) => Err(why.clone()),
                 _ => Err("none kept".into()),
             };
-            cx.rules = Asked::ByToo(rules, other.ok());
+            cx.rules = Asked::ByToo(rules, other.ok(), asked);
             if let Err(why) = done {
                 crate::timings::say(|| format!("check_exclusive over the whole program: {why}"));
                 checks_left(&why);
@@ -300,11 +320,12 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     let rules = match &cx.rules {
         Asked::On(rules, ..) => {
             let rules = rules.clone();
-            let (weak, draft) = LockDraft::of(cx);
+            let known = rules.calls.get().map(|c| c.known()).unwrap_or_default();
+            let (weak, draft) = LockDraft::of(cx, known);
             rules.draft.replace(Some(draft));
             return weak;
         }
-        Asked::ByToo(rules, Some(other)) => Some((rules.clone(), other.clone())),
+        Asked::ByToo(rules, Some(other), _) => Some((rules.clone(), other.clone())),
         _ => None,
     };
     let kept = match rules {
@@ -322,6 +343,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
         Err(why) => {
             // Neither check goes by them.
             if let Asked::ByToo(..) = cx.rules {
+                MISTRUSTED.set(why == crate::facts::MIXED_UP);
                 crate::timings::say(|| format!("the lock checks over the whole program: {why}"));
                 checks_left(why);
                 cx.rules = Asked::Nothing;
@@ -368,7 +390,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
             }
             cx.rules = Asked::Kept(Some(rules));
         }
-        Asked::ByToo(rules, Some(_)) => {
+        Asked::ByToo(rules, Some(_), _) => {
             let rules = rules.clone();
             let twin = checks().then(|| cx.clone());
             let locks = rules.locks.get().expect("ICE: kept lock checks");
@@ -393,11 +415,13 @@ pub(crate) fn checks() -> bool {
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
-/// what is in the definitions by then (`union_views`), or what other tables say by then
-/// (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that make
-/// copies of objects (`whole`).
-const UNREAD: [&str; 30] = [
+/// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
+/// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
+/// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
+/// make copies of objects (`whole`).
+const UNREAD: [&str; 31] = [
     "adapter_uses",
+    "any",
     "any_thread_callbacks",
     "c_thunks",
     "closure_changes",
@@ -439,6 +463,24 @@ fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
 }
 
 impl<'m> Rules<'m> {
+    pub(crate) fn keep_calls(&self, kept: crate::kept_calls::Kept) {
+        _ = self.calls.set(kept);
+    }
+
+    pub(crate) fn calls_kept(&self) -> Option<&crate::kept_calls::Kept> {
+        self.calls.get()
+    }
+
+    /// How many types the kept context has.
+    pub(crate) fn types(&self) -> usize {
+        self.types
+    }
+
+    /// Function `d` as the kept check's modes left it.
+    pub(crate) fn body(&self, d: DefId) -> &Option<crate::hir::Def> {
+        self.modes.body(d)
+    }
+
     /// Did the passes before leave every function but the `edited` ones as they left it for the kept
     /// check?
     fn others_as_before(&self, cx: &Ctx<'m>, edited: &[DefId]) -> Result<(), String> {
@@ -478,7 +520,7 @@ pub(crate) fn named<'i>(info: &'i crate::defs::DefInfo) -> &'i str {
 }
 
 /// What differs between two contexts after the same passes: the first definition or table.
-fn differs(a: &Ctx, b: &Ctx) -> Option<String> {
+pub(crate) fn differs(a: &Ctx, b: &Ctx) -> Option<String> {
     if a.defs.len() != b.defs.len() {
         return Some("how many definitions there are".into());
     }
