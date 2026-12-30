@@ -10,20 +10,48 @@ use super::{analysis_is_library, Renamed};
 use crate::names::{self, Role, What};
 use crate::text_scan;
 
+pub(super) type Resolved = HashMap<usize, names::Names>;
+
+pub(super) fn resolved(
+    analysis: &crate::analysis::Analysis,
+    parsed: &HashMap<usize, ast::Module>,
+) -> Resolved {
+    let modules = &analysis.modules;
+    let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
+        .map(|(i, m)| (m.path.as_str(), i))
+        .collect();
+    let imports = |m: usize| {
+        let to = modules[m].imports.iter();
+        to.filter_map(|(spec, path)| Some((spec.as_str(), *by_path.get(path.as_str())?)))
+            .collect::<HashMap<_, _>>()
+    };
+    let own: Vec<usize> = (0..modules.len())
+        .filter(|m| !analysis_is_library(analysis, *m))
+        .collect();
+    let ast = |m: usize| match parsed.get(&m) {
+        Some(parsed) => parsed,
+        None => &*modules[m].ast,
+    };
+    let modules: Vec<names::Module> = (0..modules.len())
+        .map(|m| names::Module {
+            ast: ast(m),
+            imports: imports(m),
+        })
+        .collect();
+    names::resolve(&modules, &own)
+}
+
 impl Renamed<'_> {
     /// Refuses `edits` unless the program is what it was after them, but for the name: read again, each
     /// name in it denotes what it did ([`names`]), none is given twice that wasn't, and every word that
     /// is spelled as the old name or the new one is understood.
-    pub(super) fn is_the_same(&self, edits: &[(Span, String)], new: &str) -> Result<(), String> {
+    pub(super) fn is_the_same(
+        &self,
+        before: &Resolved,
+        edits: &[(Span, String)],
+        new: &str,
+    ) -> Result<(), String> {
         let modules = &self.analysis.modules;
-        let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
-            .map(|(i, m)| (m.path.as_str(), i))
-            .collect();
-        let imports = |m: usize| {
-            let to = modules[m].imports.iter();
-            to.filter_map(|(spec, path)| Some((spec.as_str(), *by_path.get(path.as_str())?)))
-                .collect::<HashMap<_, _>>()
-        };
         let moves: Vec<Moves> = (0..modules.len())
             .map(|m| Moves::of(edits, modules[m].file, new))
             .collect();
@@ -37,25 +65,9 @@ impl Renamed<'_> {
             }
             parsed.insert(m, after);
         }
-        let own: Vec<usize> = (0..modules.len())
-            .filter(|m| !analysis_is_library(self.analysis, *m))
-            .collect();
-        let resolved = |after: bool| {
-            let ast = |m: usize| match parsed.get(&m).filter(|_| after) {
-                Some(parsed) => parsed,
-                None => &*modules[m].ast,
-            };
-            let modules: Vec<names::Module> = (0..modules.len())
-                .map(|m| names::Module {
-                    ast: ast(m),
-                    imports: imports(m),
-                })
-                .collect();
-            names::resolve(&modules, &own)
-        };
-        let (before, after) = (resolved(false), resolved(true));
-        for &m in &own {
-            let (before, after) = (&before[&m], &after[&m]);
+        let after = resolved(self.analysis, &parsed);
+        for (&m, before) in before {
+            let after = &after[&m];
             let moved = |what: &What| match what {
                 What::Declared(at) => {
                     let to = at.iter().map(|(m, lo)| (*m, moves[*m].to(*lo, Role::Own)));
