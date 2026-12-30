@@ -11,6 +11,9 @@ export type Workspace = {
   /// `["packages/*", "apps/*"]`. `*` matches one directory name, `**` any number of them, a `!`
   /// in front excludes, and `"."` is the root's own package. Each glob must match a package.
   members: string[];
+  /// The version of every member whose `package.velt` says `version: "workspace"`. A member with a
+  /// version of its own keeps it.
+  version?: string;
   /// The velt versions that build every member, as a package's `velt` field. Members leave it out.
   velt?: string;
   /// The registry of every member, as a package's `registry` field. Members leave it out.

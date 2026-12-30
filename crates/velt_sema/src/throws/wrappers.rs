@@ -259,12 +259,12 @@ impl<'a> Found<'a> {
         };
         let typed = params
             .iter()
-            .filter_map(|p| Some((p.name.span, p.ty.as_ref()?)));
+            .filter_map(|p| Some((p.name.span, p.ty.as_deref()?)));
         let written = Written {
             name,
             type_params,
             params: typed.collect(),
-            ret: ret.as_ref(),
+            ret: ret.as_deref(),
         };
         self.others.extend(written.params.iter().map(|p| p.0));
         self.generics.extend(written.generics(&|v| match body {

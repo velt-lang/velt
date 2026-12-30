@@ -173,7 +173,7 @@ fn rest_ident(span: Span) -> ast::Expr {
 
 fn int(k: usize, span: Span) -> ast::Expr {
     let lit = ast::Lit::Int {
-        value: k as u128,
+        value: velt_common::U128::new(k as u128),
         suffix: None,
     };
     synth(ast::ExprKind::Lit(lit), span)
@@ -213,7 +213,7 @@ fn arg_expr(a: &Arg, span: Span) -> ast::Expr {
             };
             let cast = ast::ExprKind::Cast {
                 expr: Box::new(arg_expr(x, span)),
-                ty: any,
+                ty: Box::new(any),
             };
             synth(ast::ExprKind::Paren(Box::new(synth(cast, span))), span)
         }
@@ -281,9 +281,9 @@ pub(crate) fn wrapper(
             }),
             span,
         };
-        ast::ArrowBody::Block(ast::Block {
+        ast::ArrowBody::Block(Box::new(ast::Block {
             stmts: vec![ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Const,
                     pattern,
                     ty: None,
@@ -291,11 +291,11 @@ pub(crate) fn wrapper(
                     span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span,
             }],
             span,
-        })
+        }))
     } else {
         ast::ArrowBody::Expr(Box::new(call))
     };
@@ -315,8 +315,8 @@ pub(crate) fn wrapper(
     }
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params,
+            type_params: vec![].into(),
+            params: params.into(),
             ret: None,
             throws: None,
             body,

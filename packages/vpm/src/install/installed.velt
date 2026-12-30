@@ -1,6 +1,8 @@
 // vpm: what an install is asked for, and what it gives: the packages of a build and their directories.
 
 import { Manifest } from "registry-core";
+import { LocalInForce } from "../local/in_force";
+import { LocalChoice } from "../local/local_layer";
 import { Lockfile } from "../lock/lockfile";
 
 /** How an install treats the lockfile, and what it is for. */
@@ -18,6 +20,11 @@ export type InstallOptions = {
    * when it is left out.
    */
   std?: string;
+  /**
+   * Which `package.local.velt` files count, those that are found when it is left out; with `locked` and
+   * `update`, which are about what is committed, none.
+   */
+  local?: LocalChoice;
 };
 
 /** The package others are dependencies of; its `dependencies` are also those of its tests and tools. */
@@ -76,4 +83,14 @@ export type Installed = {
    * absolute paths.
    */
   manifests: string[];
+  /** What local files changed, or null. */
+  local: LocalInForce | null;
+  /** The line that says so, or that `--locked` left one out. */
+  localLine: string | null;
+  /** The line with the changes counted where there are many, for a command that isn't told `-v`. */
+  localShort: string | null;
+  /** Where a local file is looked for: one that appears makes the result out of date. */
+  localPlaces: string[];
+  /** Whether there is a local file, used or not: without one every choice of them gives this result. */
+  localFound: bool;
 };

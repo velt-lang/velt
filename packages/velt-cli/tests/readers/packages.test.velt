@@ -4,7 +4,7 @@
 
 import { symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
-import { exec } from "velt/process/child";
+import { exec, execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { testCompiler } from "../../../vpm/tests/support/build_program";
 import { Sandbox } from "../support/sandbox";
@@ -149,6 +149,22 @@ const QUESTIONS: Question[] = [
     at: null,
   },
   {
+    what: "a member whose version is its workspace's",
+    answer: "ui on low",
+    change: (s) => {
+      workspace(s, "lib", `members: ["ui", "low"], version: "0.7.0"`);
+      s.edit("lib/low/package.velt", "0.1.0", "workspace");
+      app(s, "app", `ui: { path: "../lib/ui" }, low: { path: "../lib/low" }`);
+    },
+    at: null,
+  },
+  {
+    what: "a member whose workspace has no version for it",
+    answer: REFUSED,
+    change: (s) => s.edit("lib/low/package.velt", "0.1.0", "workspace"),
+    at: null,
+  },
+  {
     what: "a dependency with dev dependencies that aren't there",
     answer: "ui on low",
     change: (s) => library(
@@ -220,6 +236,21 @@ describe("the package manager and the compiler alone find the same packages", ()
     expect(await compilerAlone(s, "app")).toBe("ui on low");
     expect(await withVelt(s, "app")).toBe("ui on low");
   });
+
+  it("a workspace in a folder that others may write to", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await world();
+    execSync("chmod", ["777", s.path("lib")]);
+    expect(await compilerAlone(s, "app")).toBe(REFUSED);
+    const said = await s.fails("app", ["run"]);
+    expect(said).toContain("`ui` is not a member of a workspace");
+    expect(said).toContain("lib/velt.workspace.velt is not used");
+    execSync("chmod", ["755", s.path("lib")]);
+    expect(await compilerAlone(s, "app")).toBe("ui on low");
+    expect(await withVelt(s, "app")).toBe("ui on low");
+  });
 });
 
 describe("a build that was up to date", () => {
@@ -231,5 +262,13 @@ describe("a build that was up to date", () => {
     workspace(s, "lib", `members: ["ui"], dependencies: { low: { path: "../far/low" } }`);
     expect(await s.fails("app", ["build", "--locked"])).toContain("velt.lock.json");
     expect(await withVelt(s, "app")).toBe("ui on far");
+  });
+
+  it("sees a workspace's file that appears nearer to the package", async () => {
+    const s = await world();
+    expect(await withVelt(s, "app")).toBe("ui on low");
+    library(s, "lib/ui/low", "low", "", `"near"`);
+    workspace(s, "lib/ui", `members: [".", "low"]`);
+    expect(await withVelt(s, "app")).toBe("ui on near");
   });
 });

@@ -188,7 +188,7 @@ impl FnCx<'_, '_> {
             false => synth(
                 ast::ExprKind::Cast {
                     expr: Box::new(s.clone()),
-                    ty: ty.clone(),
+                    ty: Box::new(ty.clone()),
                 },
                 span,
             ),
@@ -271,7 +271,7 @@ impl FnCx<'_, '_> {
                     false => synth(
                         ast::ExprKind::Cast {
                             expr: Box::new(t),
-                            ty: ty.clone(),
+                            ty: Box::new(ty.clone()),
                         },
                         e.span,
                     ),
@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
         let cast = synth(
             ast::ExprKind::Cast {
                 expr: Box::new(s.clone()),
-                ty: ty.clone(),
+                ty: Box::new(ty.clone()),
             },
             span,
         );

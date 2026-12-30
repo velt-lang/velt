@@ -84,7 +84,7 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         input,
         root_source,
         test_harness,
-        packages: _, // From the manifest and lockfile, recorded with their directory.
+        packages, // From the manifest and lockfile, recorded with their directory, but for:
         output,
         release,
         debug_info,
@@ -109,6 +109,13 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         opts.has_line_info()
     );
     h.part(settings.as_bytes());
+    // Whether local files count: the same files on disk make other packages without them.
+    h.part(
+        packages
+            .as_ref()
+            .map_or("", |p| p.local_choice())
+            .as_bytes(),
+    );
     h.part(format!("{:?}", velt_env()).as_bytes());
     if backend == Backend::Llvm {
         let clang = velt_codegen_llvm::find_clang();
@@ -123,10 +130,27 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
 pub(crate) fn velt_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| k.starts_with("VELT_") && !IGNORED_ENV.contains(&k.as_str()))
+        .filter(|(k, _)| !CHOOSES_VELT.contains(&k.as_str()))
         .collect();
     env.sort();
     env
 }
+
+/// The `VELT_*` variables that say which velt runs, how it was chosen and from where one is installed:
+/// the launcher's own and those it sets for the velt it runs (packages/velt-launcher
+/// `run_toolchain.velt`). The compiler that runs is in every key, and what it says and makes is the
+/// same however it was started. (`package.velt` asking for another velt is a warning only without a
+/// launcher; every command gives it anew, before it looks at anything kept.)
+pub(crate) const CHOOSES_VELT: &[&str] = &[
+    "VELT_COMPILER",
+    "VELT_INSTALL_BASE_URL",
+    "VELT_INSTALL_PUBLIC_KEY",
+    "VELT_LAUNCHER",
+    "VELT_LAUNCHER_HOPS",
+    "VELT_TOOLCHAIN",
+    "VELT_TOOLCHAIN_AUTO_INSTALL",
+    "VELT_TOOLCHAIN_SELECTED",
+];
 
 /// `VELT_*` variables that do not change what a build produces.
 const IGNORED_ENV: &[&str] = &[
@@ -168,6 +192,17 @@ pub(super) fn note_project(opts: &BuildOptions) {
         for file in files {
             let _ = probe::read_to_string(&root.join(file));
         }
+    }
+    // A local file beside the package or in a folder above, there or not: it changes the packages.
+    let package = opts.packages.as_ref().and_then(|g| g.packages().first());
+    for dir in package.iter().flat_map(|p| p.root.ancestors()) {
+        let _ = probe::read_to_string(&dir.join(vpm::manifest::LOCAL_FILE));
+    }
+    // One that was asked for by its path is in none of these places.
+    if let Some(file) =
+        (opts.packages.as_ref()).and_then(|g| vpm::record::named_file(g.local_choice()))
+    {
+        let _ = probe::read_to_string(file);
     }
     // The workspace around the input: whether there is one (a workspace file appearing above a
     // package changes its lock and its graph), its file, what its member globs list, its members'

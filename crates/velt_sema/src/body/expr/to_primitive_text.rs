@@ -175,7 +175,7 @@ impl FnCx<'_, '_> {
                 let mut exprs = vec![];
                 for (i, e) in es.iter().enumerate() {
                     let index = ast::Lit::Int {
-                        value: i as u128,
+                        value: velt_common::U128::new(i as u128),
                         suffix: None,
                     };
                     let index = ast::ExprKind::Index {
@@ -237,7 +237,7 @@ impl FnCx<'_, '_> {
         let (sep_, n, i, text, x) = ("<sep>", "<n>", "<i>", "<text>", "<element>");
         let string = |s: &str| syn.expr(E::Lit(ast::Lit::Str(s.to_string())));
         let var = |kind, name: &str, init| {
-            syn.stmt(S::Var(ast::VarDecl {
+            syn.stmt(S::Var(Box::new(ast::VarDecl {
                 kind,
                 pattern: syn.ident_pat(name),
                 ty: None,
@@ -245,7 +245,7 @@ impl FnCx<'_, '_> {
                 span,
                 c_const: false,
                 c_global: None,
-            }))
+            })))
         };
         let assign = |op, name: &str, value| {
             syn.expr_stmt(syn.expr(E::Assign {
@@ -274,10 +274,10 @@ impl FnCx<'_, '_> {
         ];
         let body = vec![
             when(
-                syn.binary(B::Gt, syn.name(i), syn.int(0)),
+                Box::new(syn.binary(B::Gt, syn.name(i), syn.int(0))),
                 vec![assign(Some(B::Add), text, syn.name(sep_))],
             ),
-            when(syn.binary(B::Lt, syn.name(i), length()), written),
+            when(Box::new(syn.binary(B::Lt, syn.name(i), length())), written),
             assign(None, i, syn.binary(B::Add, syn.name(i), syn.int(1))),
         ];
         let first = [
@@ -292,7 +292,7 @@ impl FnCx<'_, '_> {
             var(VarKind::Let, i, syn.int(0)),
             var(VarKind::Let, text, string("")),
             syn.stmt(S::While {
-                cond: syn.binary(B::Lt, syn.name(i), syn.name(n)),
+                cond: Box::new(syn.binary(B::Lt, syn.name(i), syn.name(n))),
                 body: syn.block(body),
             }),
         ];
@@ -360,7 +360,7 @@ impl FnCx<'_, '_> {
         }
         let syn = Synth::new(span, span.lo as usize);
         let (at, calls_one) = ("<at>", "<calls>");
-        let start = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+        let start = syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: ast::VarKind::Let,
             pattern: syn.ident_pat(at),
             ty: None,
@@ -368,7 +368,7 @@ impl FnCx<'_, '_> {
             span,
             c_const: false,
             c_global: None,
-        }));
+        })));
         self.stmt(&start, out);
         let cond = syn.binary(B::Lt, syn.name(at), syn.name(n));
         let cond = self.expr(&cond, None, Want::Borrow);

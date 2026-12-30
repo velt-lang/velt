@@ -138,8 +138,8 @@ describe("velt init", () => {
 
 describe("velt install and velt publish", () => {
   it("take their options and no word", () => {
-    expect(parseInstall([])).toBe(false);
-    expect(parseInstall(["--locked"])).toBe(true);
+    expect(parseInstall([]).locked).toBe(false);
+    expect(parseInstall(["--locked"]).locked).toBe(true);
     expect(failure(() => parseInstall(["x"]))).toBe("unexpected argument `x` for `velt install`");
     expect(parsePublish(["-p", "a*", "--package=b"]).selection.packages).toEqual(["a*", "b"]);
     expect(parsePublish(["--workspace"]).selection.workspace).toBe(true);

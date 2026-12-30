@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 
 use velt_common::{Diagnostics, FileId, SourceMap};
 
-use crate::manifest::{Dependency, DetailedDependency, Manifest, MANIFEST_FILE};
+use crate::manifest::{Dependency, DetailedDependency, Manifest, INHERITED_VERSION, MANIFEST_FILE};
 use crate::npm::workspace::{dirs_with, MAX_DIRS};
 use crate::relpath;
+use crate::rights::not_to_follow;
 
 mod check;
 #[cfg(test)]
@@ -42,6 +43,8 @@ pub struct WorkspaceFile {
     pub members: Vec<String>,
     /// Where each of `members` is written in the file (byte ranges).
     pub member_spans: Vec<std::ops::Range<u32>>,
+    /// `version`: that of every member that says `version: "workspace"`.
+    pub version: Option<String>,
     /// `velt`: the toolchain requirement of every member.
     pub toolchain: Option<String>,
     /// `registry`: the registry of every member.
@@ -57,7 +60,7 @@ pub struct WorkspaceFile {
 pub struct Member {
     /// Its root directory (absolute, normalized).
     pub dir: PathBuf,
-    /// Its `package.velt`, as written.
+    /// Its `package.velt`, as written, with the number of its version.
     pub manifest: Manifest,
     /// The text of its `package.velt`, for messages that point into it.
     pub src: String,
@@ -82,12 +85,12 @@ pub struct Workspace {
     pub members: Vec<Member>,
 }
 
-/// The nearest directory at or above `start` (absolute) holding a `velt.workspace.velt`.
+/// The nearest directory at or above `start` (absolute) holding a `velt.workspace.velt`. The search ends
+/// at one above where another user has a say in the file.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .find(|d| crate::probe::is_file(&d.join(WORKSPACE_FILE)))
-        .map(Path::to_path_buf)
+    let root = (start.ancestors()).find(|d| crate::probe::is_file(&d.join(WORKSPACE_FILE)))?;
+    let ends = root != start && not_to_follow(start, &root.join(WORKSPACE_FILE));
+    (!ends).then(|| root.to_path_buf())
 }
 
 /// The directories of the members `file` lists in the workspace at `root`, sorted.
@@ -108,6 +111,50 @@ pub fn listing(root: &Path) -> Result<Option<WorkspaceFile>, String> {
     let file = WorkspaceFile::from_path(&ws_root.join(WORKSPACE_FILE))?;
     let listed = velt_toolchain::members::lists(&file.members, &relpath::relative(&root, &ws_root));
     Ok(listed.then_some(file))
+}
+
+/// The version of the package in `dir`, whose manifest leaves it to the workspace, or why there is none.
+/// The package manager finds it by the same rule (packages/vpm/src/workspace/member_version.velt).
+pub fn member_version(dir: &Path) -> Result<String, String> {
+    let written = format!("`version` is `\"{INHERITED_VERSION}\"`");
+    let at = relpath::normalize(&relpath::absolute(dir));
+    // Where there is one all the same, another user has a say in it (`find_root`).
+    let none = match (at.ancestors().map(|d| d.join(WORKSPACE_FILE))).find(|f| f.is_file()) {
+        Some(file) if find_root(&at).is_none() => format!(
+            "{} is not used, as other users of this machine may change it",
+            file.display()
+        ),
+        _ => format!("no folder above has a {WORKSPACE_FILE}"),
+    };
+    let mut why = format!("{written}, but {none}: write the version here");
+    // A link (npm's `node_modules/x`) is no member; what it leads to may be.
+    let real = std::fs::canonicalize(&at).map(|d| relpath::plain(&d));
+    let real = real.ok().filter(|real| *real != at);
+    let mut without: Option<PathBuf> = None;
+    for at in std::iter::once(at).chain(real) {
+        let Some(root) = find_root(&at) else {
+            continue;
+        };
+        // The same workspace by another name has the same answer, said of the path that was given.
+        let same = |w: &PathBuf| std::fs::canonicalize(w).ok() == std::fs::canonicalize(&root).ok();
+        if without.as_ref().is_some_and(same) {
+            continue;
+        }
+        let path = root.join(WORKSPACE_FILE);
+        let file = WorkspaceFile::from_path(&path)?;
+        let shown = path.display();
+        if !velt_toolchain::members::lists(&file.members, &relpath::relative(&at, &root)) {
+            why = format!("{written}, but {shown} does not list this package in its `members`");
+            without = Some(root);
+            continue;
+        }
+        return file.version.ok_or_else(|| {
+            format!(
+                "{written}, but {shown} has no `version`: add one there, or write the version here"
+            )
+        });
+    }
+    Err(why)
 }
 
 impl WorkspaceFile {
@@ -159,6 +206,7 @@ impl Workspace {
         let mut report = check::Report::default();
         check::globs(&root, &file, &src, &mut report);
         let mut members = vec![];
+        let mut unread = false;
         for dir in member_dirs(&root, &file) {
             let text = crate::probe::read_to_string(&dir.join(MANIFEST_FILE)).unwrap_or_default();
             match Manifest::from_dir(&dir) {
@@ -167,7 +215,10 @@ impl Workspace {
                     manifest,
                     src: text,
                 }),
-                Err(e) => report.push(e),
+                Err(e) => {
+                    unread = true;
+                    report.push(e);
+                }
             }
         }
         let ws = Workspace {
@@ -176,7 +227,10 @@ impl Workspace {
             src,
             members,
         };
-        check::members(&ws, &mut report);
+        // Who depends on one that can't be read is not to blame.
+        if !unread {
+            check::members(&ws, &mut report);
+        }
         report.finish().map(|()| ws)
     }
 

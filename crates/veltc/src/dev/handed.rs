@@ -35,6 +35,8 @@ pub struct Handed {
     pub program: Program,
     /// The counted types it was lowered with (`Carried::seed`).
     pub seed: CountedSeed,
+    /// What this version assumed about arguments from its callers.
+    pub params: velt_opt::DevParams,
     /// The numbers of its closures, which the next version's keep.
     pub closures: ClosureNames,
     /// Where its calls of std's prebuilt hooks go; `None`: they are compiled in.
@@ -137,7 +139,7 @@ pub fn kept(mut program: Vec<u8>) -> Arc<Vec<u8>> {
 /// `program`, a version this process built, for the process that will run it.
 pub fn written(
     program: &Program,
-    seed: &CountedSeed,
+    (seed, params): (&CountedSeed, &velt_opt::DevParams),
     closures: &ClosureNames,
     library: Option<&HookLibrary>,
     files: &[ReadFile],
@@ -147,6 +149,7 @@ pub fn written(
     let mut rest = vec![];
     let out = &mut rest;
     chunks::put(out, &seed.written());
+    chunks::put(out, &params.written());
     chunks::put(out, &closures.written());
     chunks::list(out, library.into_iter(), |out, l| {
         let HookLibrary {
@@ -203,6 +206,7 @@ pub fn read(bytes: &[u8]) -> Result<Handed, String> {
 fn parts(c: &mut Chunks) -> Option<Handed> {
     let path = |c: &mut Chunks| Some(PathBuf::from(os_text(c.bytes()?)?));
     let seed = CountedSeed::read(c.bytes()?)?;
+    let params = velt_opt::DevParams::read(c.bytes()?)?;
     let closures = ClosureNames::read(c.bytes()?)?;
     let library = c.list(|c| {
         Some(HookLibrary {
@@ -220,6 +224,7 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
     })?;
     Some(Handed {
         seed,
+        params,
         closures,
         library: library.into_iter().next(),
         files,

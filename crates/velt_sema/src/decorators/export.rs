@@ -26,9 +26,10 @@ use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled", "velt_alloc"];
 
 /// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
-/// defines under the glue's names, reserved names otherwise: the turns and the conversions of host
+/// defines under the glue's names, reserved names otherwise: the final flush, turns and conversions of host
 /// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
 const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_flush",
     "velt_turn",
     "velt_settle",
     "velt_host_str_ptr",

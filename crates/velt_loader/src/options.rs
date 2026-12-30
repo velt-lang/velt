@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{EditRoom, PackageResolver, StdAstCache};
+use crate::{EditRoom, PackageResolver, ParsedFiles, StdAstCache};
 
 /// Inputs of [`crate::load_program`] besides the root path.
 #[derive(Default)]
@@ -73,6 +73,13 @@ pub struct LoadOptions<'a> {
     pub full_std_bodies: bool,
     /// `velt dev`: the program's own files get room for edits ([`EditRoom`]).
     pub edit_room: Option<EditRoom>,
+    /// What a load of the program that was thrown away parsed ([`ParsedFiles`]).
+    pub parsed: std::cell::RefCell<ParsedFiles>,
+    /// The bytes of the program's source, its packages' as [`Self::counts`] says, above which the load
+    /// ends where it is ([`crate::Loaded::stopped`]): what it is for doesn't serve a program that large.
+    pub stop_above: Option<usize>,
+    /// Does the source of the package of this name count for [`Self::stop_above`]? (`None`: each.)
+    pub counts: Option<fn(&str) -> bool>,
 }
 
 /// Are std function bodies kept encoded until the check reaches them (`velt_sema::lazy_bodies`)?

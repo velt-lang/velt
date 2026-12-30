@@ -16,7 +16,10 @@
 //!   processes.
 //!
 //! Interrupted (Ctrl-C, SIGTERM, SIGHUP; console events on Windows), the supervisor stops the
-//! program the way a reload does, waits for it and exits with 128 + the signal (130 on Windows).
+//! program the way a reload does, waits for it and exits with 128 + the signal (130 on Windows). In JIT mode
+//! that is at once, also while a version is built; in `--exe` mode once the build under way is done.
+//! A generator or a C compiler that a host runs is not waited for: where the signal reaches the
+//! supervisor alone (`kill`), it goes on to its own end. (On Windows the job object ends it.)
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -28,16 +31,19 @@ use crate::cli::{DevArgs, DevMode, Emit};
 use crate::commands::{build_options, failure_code, report};
 use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
 
-use crate::dev::handover::reload::{request_reload, Reloaded};
+use crate::dev::handover::reload::Reloaded;
 use crate::dev::handover::{ReadFile, Stream};
 
 use super::ahead::Word;
+use super::asks::ask;
 use super::child::{Launch, Running};
 use super::handed::{self, HANDED_ENV, HANDS_ENV, TAKES_ENV};
 use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
 use super::listeners::{Built, Handover, Report};
+use super::local_files::{later, LocalFiles};
+use super::packages::manifest_files;
 use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
@@ -52,7 +58,7 @@ pub struct Supervisor {
     watcher: Watcher,
     running: Option<Running>,
     /// JIT mode: the running host's reload channel.
-    channel: Option<Stream>,
+    channel: Option<Arc<Stream>>,
     /// Environment every program version gets (the dev channel).
     env: Vec<(OsString, OsString)>,
     /// `--exe` mode: the version executables (set up by the first build).
@@ -66,6 +72,8 @@ pub struct Supervisor {
     last_restarted: bool,
     /// The manifest's and lockfile's modification times when the last build started.
     manifest_seen: Vec<Option<SystemTime>>,
+    /// The `package.local.velt` files, which are fixed at the start.
+    local: LocalFiles,
     /// When the running version started (how long it ran picks the delay of a restart after a
     /// panic).
     started: Option<Instant>,
@@ -118,6 +126,7 @@ enum Outcome {
 impl Supervisor {
     /// Prepare a session (starts the dev channel server).
     pub fn new(args: DevArgs) -> Result<Supervisor, String> {
+        let local = LocalFiles::hold(args.build.input.as_deref());
         let (tx, reports) = std::sync::mpsc::channel();
         let last_word = LastWord::default();
         let word = last_word.clone();
@@ -133,13 +142,14 @@ impl Supervisor {
             dev_socket.name().to_os_string(),
         )];
         interrupt::install();
-        settle_lockfile(&args.build);
+        super::settle::settle_lockfile(&args.build);
         let cache = vpm::Locations::from_env().ok().map(|loc| loc.cache);
-        let watcher = first_watcher(
+        let mut watcher = first_watcher(
             Watcher::default(),
             watched_input(&args).as_deref(),
             cache.as_deref(),
         );
+        watcher.seed_files(local.held().to_vec());
         Ok(Supervisor {
             args,
             watcher,
@@ -150,6 +160,7 @@ impl Supervisor {
             dev_socket,
             reports,
             manifest_seen: vec![],
+            local,
             last_restarted: false,
             started: None,
             quick_panics: 0,
@@ -195,7 +206,8 @@ impl Supervisor {
         };
         let again = std::mem::take(&mut self.unlike);
         self.manifest_seen = manifest_stamps;
-        let manifest = manifest_files(watched_input(&self.args).as_deref());
+        let mut manifest = manifest_files(watched_input(&self.args).as_deref());
+        manifest.extend_from_slice(self.local.held());
         let manifest: Vec<ReadFile> = manifest.into_iter().map(ReadFile::from).collect();
         let ms = since.elapsed().as_millis();
         match outcome {
@@ -281,11 +293,15 @@ impl Supervisor {
         };
         let reply = match &self.channel {
             Some(channel) => {
-                let changed = self.watcher.changed();
-                let mut program = None;
-                let reply = request_reload(channel, &changed, ahead, &mut program);
-                self.handed = program.filter(|_| !manifest_changed).map(handed::kept);
-                reply
+                let answer = match ask(channel, self.watcher.changed(), ahead) {
+                    Ok(answer) => answer,
+                    Err(code) => {
+                        self.discard(spare);
+                        self.exit(code)
+                    }
+                };
+                self.handed = (answer.program.filter(|_| !manifest_changed)).map(handed::kept);
+                answer.reply
             }
             None => return self.rebuild_jit(spare),
         };
@@ -343,6 +359,7 @@ impl Supervisor {
     fn manifest_stamps(&self) -> Vec<Option<SystemTime>> {
         manifest_files(watched_input(&self.args).as_deref())
             .iter()
+            .chain(self.local.held())
             .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
             .collect()
     }
@@ -429,7 +446,7 @@ impl Supervisor {
                     let _ = crate::dev::handover::reply_go(&built.stream);
                     self.running = Some(candidate);
                     self.started = Some(Instant::now());
-                    self.channel = Some(built.stream);
+                    self.channel = Some(Arc::new(built.stream));
                     return Outcome::Replaced(built.files);
                 }
                 // A quiet host printed nothing: build again where the diagnostics show (the
@@ -531,6 +548,9 @@ impl Supervisor {
                 self.quick_panics = 0;
                 self.answers.saved();
                 return Wake::Changed(since);
+            }
+            for file in self.local.appeared() {
+                crate::style::line(format_args!("velt dev: {}", later(&file)));
             }
             if self.is_told() {
                 return Wake::Changed(Instant::now());
@@ -722,24 +742,6 @@ fn host_args(args: &DevArgs) -> Vec<OsString> {
     out
 }
 
-/// Install the program's package (as its first build would) before the watcher looks at it, so
-/// a lockfile the install writes (none yet, or a dependency added to the manifest) is there when
-/// the watcher is seeded, not seen as saved during the first build, which would build again
-/// right after it with no edit. What fails is left for the build to report.
-fn settle_lockfile(build: &crate::cli::BuildArgs) {
-    let dir = build
-        .input
-        .as_deref()
-        .and_then(Path::parent)
-        .filter(|d| !d.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let target = build
-        .target
-        .clone()
-        .unwrap_or_else(velt_codegen_cl::host_triple);
-    let _ = crate::commands::project::Project::settle(&dir, build.locked, &target);
-}
-
 /// The input as the builds name it: a host's by an absolute path (`host::at_its_place`), the supervisor's own as
 /// it was given.
 fn watched_input(args: &DevArgs) -> Option<PathBuf> {
@@ -778,21 +780,6 @@ fn program_dirs(input: Option<&Path>) -> Vec<PathBuf> {
         dirs.push(root);
     }
     dirs
-}
-
-/// The package manifest and lockfile, when the program is in a package.
-fn manifest_files(input: Option<&Path>) -> Vec<PathBuf> {
-    let start = input
-        .and_then(Path::parent)
-        .filter(|d| !d.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    match vpm::manifest::find_package_root(&start) {
-        Some(root) => vec![
-            root.join(vpm::manifest::MANIFEST_FILE),
-            root.join(vpm::lockfile::LOCK_FILE),
-        ],
-        None => vec![],
-    }
 }
 
 #[cfg(test)]

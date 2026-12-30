@@ -18,6 +18,7 @@ import { join } from "velt/path";
 import { writeAtomic } from "../files/atomic";
 import { LOCK_FILE } from "../lock/lockfile";
 import { Locations } from "../registry/locations";
+import { AUTO_LOCAL, localChoiceText } from "../local/local_layer";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot } from "../workspace/find";
 import { FetchedTree, GraphPackage, Installed, InstallOptions } from "./installed";
@@ -25,7 +26,7 @@ import { fromSourceSetting } from "./native_libraries";
 import { checkToolchain } from "./settle_lock";
 
 /** The version of the record's format: another one is no record. */
-export const RECORD_FORMAT: i64 = 3;
+export const RECORD_FORMAT: i64 = 4;
 
 /** The record of the package in `root` for `target` (null for none). */
 export function recordFile(root: string, target: string | null): string {
@@ -74,8 +75,20 @@ function treeJson(t: FetchedTree): string {
   );
 }
 
+/** Which local files `options` asks for, as the compiler asks the record for it. */
+function choiceText(options: InstallOptions): string {
+  const local = options.local ?? AUTO_LOCAL;
+  if (options.locked) {
+    return "locked";
+  }
+  return localChoiceText(local);
+}
+
 /** Whether `--locked` accepts what is installed; the lockfile is written by now. */
 function lockedIsFine(installed: Installed, toolchain: string): bool {
+  if (installed.local != null) {
+    return false;
+  }
   try {
     checkToolchain(installed.lockfile.velt, installed.pin, toolchain);
     return true;
@@ -95,7 +108,11 @@ export function writeRecord(
   options: InstallOptions,
 ): void throws VpmError {
   const workspace = findWorkspaceRoot(root);
-  const inputs = [...installed.manifests, join(installed.lockRoot, LOCK_FILE)];
+  const inputs = [
+    ...installed.manifests,
+    ...installed.localPlaces,
+    join(installed.lockRoot, LOCK_FILE),
+  ];
   if (workspace != null) {
     inputs.push(join(workspace, WORKSPACE_FILE));
   }
@@ -115,6 +132,12 @@ export function writeRecord(
       jsonField("workspace", nullable(workspace)),
       jsonField("members", jsonArray(installed.members.map(jsonString), 1)),
       jsonField("inputs", jsonStringMap(hashes, 1)),
+      jsonField("localChoice", jsonString(choiceText(options))),
+      jsonField("localFound", `${installed.localFound}`),
+      jsonField("localFiles", jsonArray((installed.local?.files ?? []).map(jsonString), 1)),
+      jsonField("localLine", nullable(installed.localLine)),
+      jsonField("localShort", nullable(installed.localShort)),
+      jsonField("localManifest", nullable(installed.local?.manifest ?? null)),
       jsonField("warnings", jsonArray(installed.warnings.map(jsonString), 1)),
       jsonField("packages", jsonArray(installed.packages.map(packageJson), 1)),
       jsonField("trees", jsonArray(installed.trees.map(treeJson), 1)),

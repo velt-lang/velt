@@ -2,7 +2,8 @@
 // to a registry server and to one in a directory; what is left after a failure; and an app elsewhere
 // that uses what was published.
 
-import { rmSync } from "velt/fs";
+import { rmSync, symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
 import { describe, expect, it } from "velt/test";
 import { hostTriple } from "vpm";
 import { Env, Sandbox } from "./support/sandbox";
@@ -229,6 +230,94 @@ describe("velt publish of a workspace's members", () => {
     const last = await s.ok("repo", ["publish", "--workspace"]);
     expect(published(last)).toEqual(["card"]);
     expect(last).not.toContain("has changed since");
+  });
+
+  it("gives them the workspace's version where they ask for it", async () => {
+    const s = await repo();
+    workspace(s, `version: "0.7.0"`);
+    s.edit("repo/core/package.velt", "0.4.1", "workspace");
+    s.edit("repo/ui/package.velt", "0.3.0", "workspace");
+    expect(
+      JSON.parse<{ version: string }>(await s.out("repo/ui", ["manifest", "--json"])).version,
+    ).toBe("0.7.0");
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual([
+      "core",
+      "ui",
+      "card",
+    ]);
+    expect(s.read(`${REGISTRY}/core/0.7.0/package.velt`)).toBe(manifest("core", "0.7.0"));
+    expect(s.read(`${REGISTRY}/card/0.1.0/package.velt`)).toContain(
+      `{ core: "0.7.0", ui: "0.7.0" }`,
+    );
+    // Changed under that version: the number to raise is in the workspace's file.
+    s.write("repo/core/src/more.velt", "export const more: number = 1;\n");
+    s.edit("repo/card/package.velt", "0.1.0", "0.2.0");
+    const raise = "raise the workspace's `version` in velt.workspace.velt";
+    expect(await s.fails("repo", ["publish", "--workspace"])).toContain(raise);
+    workspace(s, `version: "0.7.1"`);
+    expect(published(await s.ok("repo", ["publish", "--workspace"]))).toEqual([
+      "core",
+      "ui",
+      "card",
+    ]);
+
+    workspace(s, "");
+    const none = await s.fails("repo", ["publish", "--workspace"]);
+    expect(none.replaceAll("\\", "/")).toContain("core/package.velt: `version` is");
+    expect(none).not.toContain("no member");
+    expect(none).toContain("has no `version`: add one there, or write the version here");
+  });
+
+  it("sends the workspace's license files with a member that has none", async () => {
+    const s = await repo();
+    const none = "no license file, so nobody is told what they may do with it";
+    expect(await s.ok("repo", ["publish", "-p", "core"])).toContain(
+      `${none}: put a LICENSE beside package.velt, or beside velt.workspace.velt for every member`,
+    );
+
+    s.write("repo/LICENSE-MIT", "MIT\n");
+    s.write("repo/LICENSE-APACHE", "Apache\n");
+    s.write("repo/license.key", "secret");
+    s.write("repo/card/LICENCE-other.txt", "Other\n");
+    const said = await s.ok("repo", ["publish", "--workspace"]);
+    expect(said).toContain("License LICENSE-APACHE, LICENSE-MIT (the workspace's)\n");
+    expect(said).toContain("`license.key`, not a license file's name, beside velt.workspace.velt");
+    expect(said).toContain("License LICENCE-other.txt\n");
+    expect(said).toContain(
+      "not published: the workspace's LICENSE-APACHE, LICENSE-MIT, as the package has a license",
+    );
+    expect(said).not.toContain(none);
+    // A license alone is no new version.
+    expect(said).toContain("`core` 0.4.1 (it is published already)");
+    expect(s.has(`${REGISTRY}/core/0.4.1/LICENSE-MIT`)).toBe(false);
+    expect(s.read(`${REGISTRY}/ui/0.3.0/LICENSE-MIT`)).toBe("MIT\n");
+    expect(s.has(`${REGISTRY}/card/0.1.0/LICENSE-MIT`)).toBe(false);
+    expect(s.read(`${REGISTRY}/card/0.1.0/LICENCE-other.txt`)).toBe("Other\n");
+
+    // Who installs it has them, by the checksum of what was sent.
+    s.write("app/package.velt", manifest("app", "0.1.0", `  dependencies: { card: "0.1" },\n`));
+    await s.ok("app", ["install"]);
+    expect(s.read("home/cache/ui-0.3.0/LICENSE-APACHE")).toBe("Apache\n");
+  });
+
+  it("sends no license with a member whose link says another", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await repo();
+    s.write("repo/LICENSE", "MIT\n");
+    s.write("repo/ui/gpl.txt", "GPL\n");
+    symlinkSync("gpl.txt", s.path("repo/ui/LICENSE"));
+    symlinkSync("../LICENSE", s.path("repo/core/LICENSE"));
+    const ui = await s.ok("repo", ["publish", "-p", "ui"]);
+    expect(ui).toContain("no license file");
+    expect(ui).toContain(
+      "the workspace's LICENSE, as `LICENSE` isn't sent and may say that another",
+    );
+    expect(ui).not.toContain("License ");
+    const core = await s.ok("repo", ["publish", "-p", "core"]);
+    expect(core).toContain("License LICENSE (the workspace's)\n");
+    expect(core).not.toContain("not published");
   });
 
   it("says which members it needs, and what isn't for several", async () => {
