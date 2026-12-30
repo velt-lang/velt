@@ -39,34 +39,98 @@ pub(super) fn applies(target: &str) -> bool {
 /// Whether rustc's flags that the author of the crate at `root` gives say how the runtime is linked.
 pub(super) fn is_chosen(root: &Path, target: &str) -> bool {
     let files = crate_tools::cargo_configs(root, crate_tools::cargo_home(root));
-    chosen_in(&files, target, &|name| std::env::var(name).ok())
+    let env = |name: &str| std::env::var(name).ok();
+    chosen_in(&files, target, &env, &|| target_cfg(root, target))
 }
 
-fn chosen_in(files: &[toml::Table], target: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+/// What holds for `target`, a line each (`windows`, `target_os="windows"`), as the crate's rustc says.
+fn target_cfg(root: &Path, target: &str) -> Option<String> {
+    let o = std::process::Command::new(super::crate_build::rustc())
+        .args(["--print", "cfg", "--target", target])
+        .current_dir(root)
+        .output();
+    let o = o.ok().filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// Of the places with flags those count that cargo takes them from ([`crate_tools::configure`]): the
+/// variables of a build before the `files`, and in those a `target`'s before the `build` ones.
+fn chosen_in(
+    files: &[toml::Table],
+    target: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+    cfg: &dyn Fn() -> Option<String>,
+) -> bool {
+    const FLAG: &str = "crt-static";
+    if let Some(flags) = env("CARGO_ENCODED_RUSTFLAGS").or_else(|| env("RUSTFLAGS")) {
+        return flags.contains(FLAG);
+    }
     let says = |flags: &toml::Value| match flags {
-        toml::Value::String(s) => s.contains("crt-static"),
+        toml::Value::String(s) => s.contains(FLAG),
         toml::Value::Array(a) => a
             .iter()
-            .any(|f| f.as_str().is_some_and(|f| f.contains("crt-static"))),
+            .filter_map(|f| f.as_str())
+            .any(|f| f.contains(FLAG)),
         _ => false,
     };
     let of_target = target.to_uppercase().replace(['-', '.'], "_");
     let variables = [
-        "CARGO_ENCODED_RUSTFLAGS".to_string(),
-        "RUSTFLAGS".to_string(),
         "CARGO_BUILD_RUSTFLAGS".to_string(),
         format!("CARGO_TARGET_{of_target}_RUSTFLAGS"),
     ];
-    let in_env = |name: &String| env(name).is_some_and(|flags| flags.contains("crt-static"));
-    let in_file = |file: &toml::Table| {
-        let of_build = file.get("build").and_then(|b| b.get("rustflags"));
-        let targets = file.get("target").and_then(|t| t.as_table());
-        let of_targets = (targets.into_iter().flatten())
-            .filter(|(name, _)| *name == target || name.starts_with("cfg("))
-            .filter_map(|(_, t)| t.get("rustflags"));
-        of_build.into_iter().chain(of_targets).any(says)
-    };
-    variables.iter().any(in_env) || files.iter().any(in_file)
+    if (variables.iter()).any(|name| env(name).is_some_and(|flags| flags.contains(FLAG))) {
+        return true;
+    }
+    let targets: Vec<(&String, &toml::Value)> = (files.iter())
+        .filter_map(|file| file.get("target")?.as_table())
+        .flatten()
+        .filter(|(name, _)| *name == target || name.starts_with("cfg("))
+        .filter_map(|(name, t)| Some((name, t.get("rustflags")?)))
+        .collect();
+    if targets.is_empty() {
+        let mut of_build = files
+            .iter()
+            .filter_map(|f| f.get("build")?.get("rustflags"));
+        return of_build.any(says);
+    }
+    (targets.into_iter())
+        .filter(|(_, flags)| says(flags))
+        .any(|(name, _)| name == target || holds(name, cfg()))
+}
+
+/// Whether the `cfg(…)` named `name` holds where the lines of `cfg` do. One that can't be told does: the
+/// crate is built as cargo does by itself then.
+fn holds(name: &str, cfg: Option<String>) -> bool {
+    use syn::{punctuated::Punctuated, Meta, Token};
+    fn one(meta: &Meta, cfg: &str) -> Option<bool> {
+        let line = match meta {
+            Meta::Path(p) => p.get_ident()?.to_string(),
+            Meta::NameValue(v) => {
+                let syn::Expr::Lit(value) = &v.value else {
+                    return None;
+                };
+                let syn::Lit::Str(value) = &value.lit else {
+                    return None;
+                };
+                format!("{}=\"{}\"", v.path.get_ident()?, value.value())
+            }
+            Meta::List(list) => {
+                let parts = Punctuated::<Meta, Token![,]>::parse_terminated;
+                let parts = list.parse_args_with(parts).ok()?;
+                let parts: Option<Vec<bool>> = parts.iter().map(|m| one(m, cfg)).collect();
+                let parts = parts?;
+                return match list.path.get_ident()?.to_string().as_str() {
+                    "cfg" | "all" => Some(parts.iter().all(|p| *p)),
+                    "any" => Some(parts.iter().any(|p| *p)),
+                    "not" => parts.first().map(|p| !p),
+                    _ => None,
+                };
+            }
+        };
+        Some(cfg.lines().any(|l| l.trim_end() == line))
+    }
+    let told = || one(&syn::parse_str(name).ok()?, &cfg?);
+    told().unwrap_or(true)
 }
 
 /// Whether cargo failed (it `said` so) at a step that the way the runtime is linked decides: the link, or
@@ -109,30 +173,32 @@ mod tests {
 
     const TARGET: &str = "x86_64-pc-windows-msvc";
 
+    const CFG: &str = "debug_assertions\ntarget_env=\"msvc\"\ntarget_os=\"windows\"\nwindows\n";
+
     fn chosen(file: &str, env: &[(&str, &str)]) -> bool {
         let env = |name: &str| {
             let found = env.iter().find(|(n, _)| *n == name);
             found.map(|(_, v)| v.to_string())
         };
-        chosen_in(&[file.parse().unwrap()], TARGET, &env)
+        let cfg = || Some(CFG.to_string());
+        chosen_in(&[file.parse().unwrap()], TARGET, &env, &cfg)
     }
+
+    const FLAGS: &str = "rustflags = [\"-C\", \"target-feature=-crt-static\"]\n";
 
     /// The author may say it in each place cargo takes rustc's flags from.
     #[test]
     fn the_author_s_choice_is_found_wherever_it_is() {
         assert!(!chosen("", &[]));
-        let flags = "rustflags = [\"-C\", \"target-feature=-crt-static\"]\n";
-        for place in ["build", "target.x86_64-pc-windows-msvc", "target.'cfg(x)'"] {
-            assert!(chosen(&format!("[{place}]\n{flags}"), &[]), "{place}");
+        for place in ["build", "target.x86_64-pc-windows-msvc"] {
+            assert!(chosen(&format!("[{place}]\n{FLAGS}"), &[]), "{place}");
         }
         let text = "[build]\nrustflags = \"-C target-feature=+crt-static\"\n";
         assert!(chosen(text, &[]));
         // Another target's, and flags that say nothing of it.
-        assert!(!chosen(&format!("[target.t-linux]\n{flags}"), &[]));
-        assert!(!chosen(
-            "[build]\nrustflags = [\"-C\", \"target-cpu=x\"]\n",
-            &[]
-        ));
+        assert!(!chosen(&format!("[target.t-linux]\n{FLAGS}"), &[]));
+        let other = "rustflags = [\"-C\", \"target-cpu=x\"]\n";
+        assert!(!chosen(&format!("[build]\n{other}"), &[]));
         for name in [
             "RUSTFLAGS",
             "CARGO_ENCODED_RUSTFLAGS",
@@ -142,7 +208,32 @@ mod tests {
             let env = [(name, "-Ctarget-feature=-crt-static")];
             assert!(chosen("", &env), "{name}");
         }
-        assert!(!chosen("", &[("RUSTFLAGS", "-C target-cpu=x")]));
+        // Flags that cargo doesn't take, as it has others.
+        let build = format!("[build]\n{FLAGS}");
+        assert!(!chosen(&build, &[("RUSTFLAGS", "-C target-cpu=x")]));
+        let target = format!("{build}[target.{TARGET}]\n{other}");
+        assert!(!chosen(&target, &[]));
+    }
+
+    /// Flags for musl programs are often under a `cfg` of Linux, and say nothing of Windows.
+    #[test]
+    fn a_cfg_counts_where_it_holds() {
+        for (cfg, holds) in [
+            ("windows", true),
+            ("target_os = \"windows\"", true),
+            ("all(windows, target_env = \"msvc\")", true),
+            ("any(unix, windows)", true),
+            ("not(unix)", true),
+            ("target_os = \"linux\"", false),
+            ("all(windows, target_env = \"gnu\")", false),
+            ("not(windows)", false),
+            // It can't be told.
+            ("version(\"1.0\")", true),
+        ] {
+            let text = format!("[target.'cfg({cfg})']\n{FLAGS}");
+            assert_eq!(chosen(&text, &[]), holds, "{cfg}");
+        }
+        assert!(holds("cfg(unix)", None));
     }
 
     #[test]
