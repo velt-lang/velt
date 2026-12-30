@@ -27,6 +27,10 @@ pub(crate) struct Record {
 /// How many functions a save looks at to see that the record is of this program.
 const LOOKED_AT: usize = 4;
 
+/// Why, where a function the edit left alone says something else than the record has: then nothing of the kept
+/// check is to be gone by (`crate::kept_rules::mistrusted`).
+pub(crate) const MIXED_UP: &str = "the kept check isn't of this program";
+
 const NEW_FUNCTION: &str = "a function that wasn't there";
 
 /// Whether those `asked` about are in question: what is said of std's generic code is only in a program that
@@ -36,8 +40,8 @@ fn asked(generic: bool) -> impl Fn(About) -> bool {
 }
 
 impl Record {
-    pub(crate) fn of(cx: &mut Ctx, fns: &[DefId]) -> Record {
-        let mut known = Known::default();
+    /// `known`: the numbers given before.
+    pub(crate) fn of(cx: &mut Ctx, fns: &[DefId], mut known: Known) -> Record {
         let said: FxHashMap<DefId, Said> = (fns.iter())
             .map(|d| (*d, Said::of(cx, *d, &mut known)))
             .collect();
@@ -86,7 +90,7 @@ impl Record {
             "ICE: a function the edit left alone says something else"
         );
         if !holds {
-            return Some("the record isn't of this program");
+            return Some(MIXED_UP);
         }
         let now: Vec<Said> = (other.iter())
             .map(|d| Said::of(cx, *d, &mut known))
@@ -103,8 +107,7 @@ impl Record {
     }
 
     /// Do `look` functions, others each time, still say what the record has, but for those the edit made
-    /// `other`? A record mixed up with another program's costs a check of the whole program, not a wrong
-    /// answer.
+    /// `other`? A record mixed up with another program's costs a cold check, not a wrong answer.
     fn still_holds(&self, cx: &mut Ctx, other: &[DefId], known: &mut Known, look: usize) -> bool {
         let n = self.fns.len();
         let (from, look) = (self.next.get(), look.min(n));
