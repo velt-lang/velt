@@ -2,7 +2,7 @@
 // the same type (#854): `ctx.out` is only ever filled with a new array (`out: string[] = []`),
 // so `ctx.emit(…)` pushing to it and `ctx.out.push("!")` change nothing captured, although
 // `App` has `plugins: string[]`. sigx's SSR shape with a realistic `App`. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   name: string = "app";

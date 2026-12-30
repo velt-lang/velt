@@ -323,6 +323,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
     let dead = super::rest_branches::dead_closures(cx);
     let twins = twins::only_for_twins(cx);
     for i in 0..cx.defs.len() {
+        velt_common::give_up::point();
         let d = DefId(i as u32);
         if dead.contains(&d) {
             g.skipped.push(d);

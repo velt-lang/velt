@@ -1,7 +1,7 @@
 // A version that starts comparing function values (#2653): every closure then carries an
 // identity, an environment of its own, which the running version's closures do not have and the
 // new code would drop, so `velt dev` restarts instead of swapping.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let fns: (() => string)[] = [];
 

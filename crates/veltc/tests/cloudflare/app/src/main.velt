@@ -13,7 +13,7 @@ import {
   kvNamespace,
   R2ObjectBody,
   r2Bucket,
-} from "cloudflare";
+} from "velt/cloudflare";
 
 /** The `IoError` code of `e`, else what it is. */
 function code(e: Error): string {
