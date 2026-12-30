@@ -97,9 +97,9 @@ impl FnCx<'_, '_> {
         ))
     }
 
-    /// If one field alone supplies T, a callback already typed at
-    /// that field needs no adapter. A second occurrence could supply a
-    /// different result, so keep the common signature in that case.
+    /// Keep the concrete result and throws when every occurrence of T
+    /// is a field with the same known callback type. Otherwise the fields
+    /// may need a common signature to carry different results.
     pub(super) fn stored_callback(
         &mut self,
         c: &Callable,
@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
         bound: TyId,
     ) -> Option<TyId> {
         let mentions = |t: &TyKind| matches!(t, TyKind::Param(n) if *n as usize == k);
-        let mut field = None;
+        let mut known = None;
         for (i, p) in c.params.iter().enumerate() {
             if !self.cx.ty.any_in(p.ty, &mut |_, t| mentions(t)) {
                 continue;
@@ -122,14 +122,37 @@ impl FnCx<'_, '_> {
                     continue;
                 }
                 let core = self.cx.ty.opt_payload(t).unwrap_or(t);
-                if field.is_some() || !mentions(self.cx.ty.kind(core)) {
+                if !mentions(self.cx.ty.kind(core)) {
                     return None;
                 }
-                field = Some((args.get(i)?, name));
+                let candidate = self.callback_field(args.get(i)?, &name)?;
+                let candidate = self.cx.ty.opt_payload(candidate).unwrap_or(candidate);
+                if known.is_some_and(|t| t != candidate) {
+                    return None;
+                }
+                known = Some(candidate);
             }
         }
-        let (arg, name) = field?;
-        let known = match &super::method_value::strip_parens(arg).kind {
+        let known = known?;
+        let TyKind::FnPtr {
+            params,
+            rest: false,
+            ..
+        } = self.cx.ty.kind(known)
+        else {
+            return None;
+        };
+        if self.cx.has_type_params(known)
+            || self.cx.ty.has_error(known)
+            || !matches!(self.cx.ty.kind(bound), TyKind::FnPtr { params: want, .. } if want == params)
+        {
+            return None;
+        }
+        Some(known)
+    }
+
+    fn callback_field(&mut self, arg: &ast::Expr, name: &str) -> Option<TyId> {
+        Some(match &super::method_value::strip_parens(arg).kind {
             ast::ExprKind::Object(props) => {
                 let mut candidate = None;
                 for prop in props {
@@ -152,31 +175,10 @@ impl FnCx<'_, '_> {
             }
             ast::ExprKind::Ident(id) => {
                 let obj = self.peek_local_ty(&id.name)?;
-                self.cx.member_field_ty(obj, &name)?
+                self.cx.member_field_ty(obj, name)?
             }
             _ => return None,
-        };
-        let known = self.cx.ty.opt_payload(known).unwrap_or(known);
-        let TyKind::FnPtr {
-            params,
-            ret,
-            rest: false,
-            ..
-        } = self.cx.ty.kind(known)
-        else {
-            return None;
-        };
-        if self.cx.has_type_params(known)
-            || self.cx.ty.has_error(known)
-            || !matches!(self.cx.ty.kind(bound), TyKind::FnPtr { params: want, .. } if want == params)
-        {
-            return None;
-        }
-        if *ret == self.cx.ty.unit {
-            Some(bound)
-        } else {
-            Some(known)
-        }
+        })
     }
 
     /// One signature for a stored callback or callbacks with unlike
@@ -252,7 +254,11 @@ impl FnCx<'_, '_> {
             Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
         ) {
             self.void_bound_result(b, CallbackResult::Any).unwrap_or(b)
-        } else if self.f.result_spans.contains(&span) {
+        } else if self.f.result_spans.contains(&span) || result.is_none() {
+            // Keep an inferred local or member opaque. Use the same
+            // adapter for a discarded call: making a throwing adapter
+            // returning void would force every ordinary void callback
+            // of that type to return an error slot too (can_throw).
             self.common_callback(b)
         } else {
             b

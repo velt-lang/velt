@@ -12,23 +12,28 @@ use velt_sema::hir::{
 };
 
 impl FnLower<'_, '_> {
-    /// Keep the original share before evaluating the arguments. Use the
-    /// actual signature, including its return and error convention.
-    pub(super) fn bound_call(&mut self, f: &Expr, args: &[Expr], ty: TyId) -> Option<Operand> {
+    /// Use the actual signature, including its return and error convention.
+    pub(super) fn bound_call(
+        &mut self,
+        f: &Expr,
+        args: &[Expr],
+        ty: TyId,
+        used: bool,
+    ) -> Option<Operand> {
         let H::Block(b) = &f.kind else { return None };
         let (local, init) = binding(b)?;
         let H::ToDyn { expr, impl_index } = &init.kind else {
             return None;
         };
+        let H::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args: shared,
+        } = &expr.kind
+        else {
+            return None;
+        };
         if !self.cx.is_any_impl(*impl_index)
             || !matches!(self.cx.raw_kind(expr.ty), TyKind::Param(_))
-            || !matches!(
-                expr.kind,
-                H::Call {
-                    callee: Callee::Intrinsic(Intrinsic::Share),
-                    ..
-                }
-            )
             || self.ask.next
         {
             return None;
@@ -69,7 +74,9 @@ impl FnLower<'_, '_> {
 
         // Results such as promises have work to do even when ignored
         // (any_box_declared starts them). Leave those to the adapter.
-        let discard = matches!(self.cx.raw_kind(target), TyKind::Unit);
+        let discard = matches!(self.cx.raw_kind(target), TyKind::Unit)
+            || (!used
+                && matches!(self.cx.raw_kind(target), TyKind::Dyn(i, _) if Some(*i) == self.cx.hir.unknown()));
         let scalar = matches!(
             self.cx.raw_kind(ret),
             TyKind::Unit | TyKind::Bool | TyKind::Float(_) | TyKind::Int(_)
@@ -79,7 +86,26 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let v = self.call_indirect_in(expr, args, ret, false);
+        // The box needed an owner. A direct call can borrow a local
+        // through plain reads. Otherwise keep the share made before
+        // evaluating arguments: an argument could replace the callee.
+        let callee = match shared.as_slice() {
+            [read]
+                if matches!(read.kind, H::Local(l, hir::UseMode::Borrow)
+                if !self.info[l.0 as usize].in_cell)
+                    && args.iter().all(|a| {
+                        matches!(a.kind, H::Local(..) | H::Lit(_))
+                            && matches!(
+                                self.cx.raw_kind(a.ty),
+                                TyKind::Bool | TyKind::Float(_) | TyKind::Int(_)
+                            )
+                    }) =>
+            {
+                read
+            }
+            _ => expr,
+        };
+        let v = self.call_indirect_in(callee, args, ret, false, true);
         if discard || self.dead() {
             // finish_call already registered any owned temporary for drop.
             return Some(unit());

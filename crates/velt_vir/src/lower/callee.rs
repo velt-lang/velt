@@ -330,12 +330,13 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
         transfer: bool,
+        used: bool,
     ) -> Operand {
         if transfer || !self.temps_go_early(args, ty) {
-            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer));
+            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer, used));
         }
         self.start_given();
-        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false));
+        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false, used));
         self.end_given(&[(v.clone(), ty)], &[], false);
         v
     }
@@ -366,12 +367,13 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
         transfer: bool,
+        used: bool,
     ) -> Operand {
         // `f(...args)` of an `f: (...args: A) => R` where `A` is a tuple: its elements are
         // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
         let spread = self.rest_tuple_arg(f, args);
         if !transfer && !spread {
-            if let Some(v) = self.bound_call(f, args, ty) {
+            if let Some(v) = self.bound_call(f, args, ty, used) {
                 return v;
             }
             if let Some(v) = self.proxy_field_call(f, args, ty) {
