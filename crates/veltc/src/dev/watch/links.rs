@@ -48,6 +48,15 @@ impl Links {
             .collect()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Is the watched `file` known to be a link?
+    pub(super) fn has(&self, file: &Path) -> bool {
+        self.0.values().any(|files| files.contains(file))
+    }
+
     /// The watched files that lead to `path`, as a notification names it.
     pub(super) fn to(&self, path: &Path) -> Vec<PathBuf> {
         if self.0.is_empty() {
@@ -56,6 +65,11 @@ impl Links {
         let found = in_canonical_dir(path).and_then(|p| self.0.get(&p));
         found.into_iter().flatten().cloned().collect()
     }
+}
+
+/// Is `path` a symbolic link?
+pub(super) fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// The file that `path` leads to directly, if it is a link.

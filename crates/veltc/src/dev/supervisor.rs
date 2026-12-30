@@ -222,9 +222,9 @@ impl Supervisor {
                 crate::style::line(format_args!("velt dev: {verb} in {ms} ms"));
             }
             Outcome::Swapped(functions, files) => {
+                crate::style::line(format_args!("velt dev: {} in {ms} ms", swapped(functions)));
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                crate::style::line(format_args!("velt dev: {} in {ms} ms", swapped(functions)));
             }
             Outcome::Restarted(reason, files) => {
                 self.watcher
