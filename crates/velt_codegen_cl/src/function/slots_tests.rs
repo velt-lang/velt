@@ -68,7 +68,7 @@ fn str_value() -> Rvalue {
 fn field(l: Local, n: u32) -> Operand {
     Operand::Copy(Place {
         local: l,
-        proj: vec![Proj::Field(n)],
+        proj: [Proj::Field(n)].into(),
     })
 }
 
@@ -276,7 +276,7 @@ fn a_pointer_returned_by_a_call_is_followed() {
         sum,
         Rvalue::Use(Operand::Copy(Place {
             local: q,
-            proj: vec![Proj::Deref(S), Proj::Field(0)],
+            proj: [Proj::Deref(S), Proj::Field(0)].into(),
         })),
     );
     ret(b1, &mut fb);
@@ -303,7 +303,7 @@ fn an_address_stored_in_memory_escapes() {
         Stmt::Assign(
             Place {
                 local: holder,
-                proj: vec![Proj::Field(0)],
+                proj: [Proj::Field(0)].into(),
             },
             Rvalue::Cast(copy_local(p), Ty::U64),
         ),
@@ -626,7 +626,7 @@ fn result_after_a_loop(named: bool, calls: bool, around: bool) -> vir::Function 
     let result = |fb: &mut FuncBuilder, b: BlockId| {
         let to = Place {
             local: out,
-            proj: vec![Proj::Deref(Ty::U64)],
+            proj: [Proj::Deref(Ty::U64)].into(),
         };
         fb.push(b, Stmt::Assign(to, Rvalue::Use(int(1, Ty::U64))));
     };

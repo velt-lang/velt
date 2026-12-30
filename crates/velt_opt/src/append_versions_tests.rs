@@ -388,10 +388,11 @@ fn header_loop(pad: usize, inner: Option<(Ty, bool)>) -> (Program, usize) {
     );
     let len = |l: Local| Place {
         local: l,
-        proj: vec![
+        proj: [
             velt_vir::vir::Proj::Deref(Ty::Agg(hdr)),
             velt_vir::vir::Proj::Field(1),
-        ],
+        ]
+        .into(),
     };
     let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
     let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
