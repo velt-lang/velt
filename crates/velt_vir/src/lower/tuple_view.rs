@@ -348,10 +348,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let cur = self.tuple_view_at(&v, i);
-            let x = self.any_unbox_view_kept(&cur, e);
-            let vt = self.cx.ty(e);
-            let x = Place::local(self.copy_to_temp(x, vt));
-            self.drop_glue(x, e);
+            self.converted_and_dropped(e, |lw| lw.any_unbox_view_kept(&cur, e));
         }
         self.goto(done);
         self.switch_to(done);

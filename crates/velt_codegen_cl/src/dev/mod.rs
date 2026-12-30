@@ -111,8 +111,8 @@ pub struct DevSession {
     notes: Option<notes::Notes>,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
-    /// The slots of the running version whose initializers do nothing ([`refresh`]).
-    left_out: FxHashSet<u32>,
+    /// The initializers of the running version ([`refresh`]).
+    inits: refresh::Inits,
     /// The process's memory when a value in the block was first replaced, and now
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
@@ -215,7 +215,7 @@ impl DevSession {
             record: None,
             notes: None,
             again: vec![],
-            left_out: FxHashSet::default(),
+            inits: refresh::Inits::default(),
             replaced_from: None,
             memory: None,
             edited: vec![],
@@ -280,7 +280,7 @@ impl DevSession {
         let coming = Coming::First(read);
         let code = self.install(program, (&all, coming), &statics, State::New, timings)?;
         (self.running, self.kept) = (Some(running), None);
-        self.left_out = refresh::left_out(program);
+        self.inits = refresh::Inits::of(program);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
         Ok(JitProgram { main })
     }
@@ -347,9 +347,11 @@ impl DevSession {
             Decision::Restart(reason) => return Some(Ok(Reload::Restart(reason))),
             Decision::Swap(keys) => keys,
         };
-        let users = (running.module_state.as_ref()).map_or(vec![], |m| m.users.clone());
         let edits = change.functions(running);
-        let state = match self.state_over(program, &edits, &users, &mut keys) {
+        let inits = self.inits.but_for(program, &change.at());
+        // (The program's descriptor is the running one's: `Kept::change`.)
+        let block = running.module_state.clone();
+        let state = match self.state_over((program, inits), &edits, block.as_ref(), &mut keys) {
             Ok(state) => state,
             Err(reason) => return Some(Ok(Reload::Restart(reason))),
         };
@@ -469,10 +471,14 @@ impl DevSession {
         match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
-                let users = (facts.module_state.as_ref()).map_or(vec![], |m| m.users.clone());
                 let state = match share {
                     false => State::New,
-                    true => match self.state_over(program, &edits, &users, &mut keys) {
+                    true => match self.state_over(
+                        (program, refresh::Inits::of(program)),
+                        &edits,
+                        facts.module_state.as_ref(),
+                        &mut keys,
+                    ) {
                         Ok(state) => state,
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },

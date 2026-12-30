@@ -17,7 +17,7 @@ const STARTED: &str = "making the unit in the background";
 const LACKS: &str = "no unit on disk with the program's packages";
 
 /// A program with async code, whose debug build starts from std's unit.
-const PROGRAM: &str = r#"import { route } from "http-server";
+const PROGRAM: &str = r#"import { route } from "velt/net/http/server";
 import { twice } from "other";
 
 async function main() {
@@ -143,12 +143,13 @@ fn a_listed_package_gets_into_the_unit_with_nothing_set() {
     let dir = dir.path();
     let server = "export function route(path: string): string {\n  return `to ${path}`;\n}\n";
     let other = "export function twice(n: number): number {\n  return n * 2;\n}\n";
-    let ours = repository(&dir.join("http-server"), "http-server", server);
+    let ours = repository(&dir.join("http-server"), "velt/net/http/server", server);
     let theirs = repository(&dir.join("other"), "other", other);
     let other = format!("other: {{ git: \"{theirs}\", branch: \"main\" }}");
     let (app, home) = (dir.join("app"), dir.join("home"));
     let depend = |server: &str| {
-        let needs = format!(", dependencies: {{ \"http-server\": {{ {server} }}, {other} }}");
+        let needs =
+            format!(", dependencies: {{ \"velt/net/http/server\": {{ {server} }}, {other} }}");
         manifest(&app, "app", &needs);
         let _ = std::fs::remove_file(app.join("velt.lock.json"));
     };
@@ -196,7 +197,7 @@ fn a_listed_package_gets_into_the_unit_with_nothing_set() {
     ] {
         depend(&server);
         let said = build(&app, &home, &ours);
-        let kept_out = format!("`http-server` is checked with the program: {why}");
+        let kept_out = format!("`velt/net/http/server` is checked with the program: {why}");
         assert!(said.contains(&kept_out), "{said}");
         assert!(!said.contains(LACKS) && !said.contains(STARTED), "{said}");
         assert!(said.contains("std's unit loaded from disk"), "{said}");

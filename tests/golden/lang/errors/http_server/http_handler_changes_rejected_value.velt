@@ -1,6 +1,6 @@
 // A promise in a field rejects with what the handler captured itself, which is no `Error`
 // (http_handler_changes_rejected): changing it there is an error.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Box {
   n: number = 0;

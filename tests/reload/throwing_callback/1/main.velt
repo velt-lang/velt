@@ -1,7 +1,7 @@
 // An edit after which a function given as a callback throws, and one after which it doesn't any
 // more (#7066): whoever calls it is in the file that isn't edited, compiled for what threw before.
 // Between them, an edit that changes nothing of that.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { check } from "./check";
 
 type Check = (n: number) => number;

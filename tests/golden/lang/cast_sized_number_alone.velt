@@ -1,0 +1,10 @@
+// A cast to a type with an array of a sized number type, where nothing else in the program reads a
+// member of an `any`: it stopped with a `TypeError` in such a program alone.
+interface Held {
+  places: f32[];
+  name: string;
+}
+
+const parsed: any = { places: [1.5, 2.5], name: "far" };
+const held = parsed as Held;
+console.log(held.places.length, held.name);
