@@ -391,7 +391,14 @@ fn through_projection(base: StaticId, offset: i128, proj: Vec<Proj>) -> usize {
     let (s, m) = (fb.local(Ptr), fb.local(Ptr));
     let start = Operand::Const(Const::Static(base), Ptr);
     fb.assign(b, s, bin(BinOp::PtrAdd, start, int(offset, I64)));
-    fb.assign(b, m, Rvalue::Use(copy_place(Place { local: s, proj })));
+    fb.assign(
+        b,
+        m,
+        Rvalue::Use(copy_place(Place {
+            local: s,
+            proj: proj.into(),
+        })),
+    );
     end(&mut fb, b);
     let f = env.pb.add(fb.finish());
     let p = env.pb.finish();
@@ -455,7 +462,7 @@ fn aggregates_of_another_shape_forget_what_they_copy() {
         fb.assign(b, a, Rvalue::Aggregate(env.nested, fields));
         let inner = Place {
             local: a,
-            proj: vec![Proj::Field(1), Proj::Field(0)],
+            proj: [Proj::Field(1), Proj::Field(0)].into(),
         };
         fb.push(b, Stmt::Assign(inner, Rvalue::Use(int(0, Ptr))));
         fb.assign(b, x, Rvalue::Use(copy_place(field(a, 0))));

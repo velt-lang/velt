@@ -305,7 +305,7 @@ impl FnLower<'_, '_> {
         let ap = self.operand_place(at, Ty::Ptr);
         let target = Place {
             local: ap.local,
-            proj: vec![Proj::Deref(Ty::Ptr)],
+            proj: [Proj::Deref(Ty::Ptr)].into(),
         };
         let target = Operand::Copy(target);
         let target = match tagged {
