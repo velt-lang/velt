@@ -17,6 +17,7 @@ import {
   Member,
   VpmError,
   Workspace,
+  workspaceNotUsed,
 } from "vpm";
 import { runMembers } from "./run_members";
 import { selectMembers } from "./select";
@@ -68,8 +69,9 @@ export async function runOnMembers(
     selection.workspace = true;
   }
   if (root == null) {
+    const why = workspaceNotUsed(cwd);
     throw new UsageError(
-      `\`--workspace\`, \`-p\` and \`--affected\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it`,
+      `\`--workspace\`, \`-p\` and \`--affected\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it${why == null ? "" : ` (${why})`}`,
     );
   }
   if (file != null) {
