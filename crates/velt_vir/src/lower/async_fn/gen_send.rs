@@ -318,7 +318,7 @@ impl FnLower<'_, '_> {
         let err = lw.new_local(Ty::Ptr, Some("error".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(
             Ty::U32,

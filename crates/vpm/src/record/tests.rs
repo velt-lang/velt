@@ -82,6 +82,7 @@ impl World {
             "localFound": false,
             "localFiles": [],
             "localLine": null,
+            "localShort": null,
             "localManifest": null,
             "warnings": ["`json` 1.0.0 was yanked"],
             "packages": [

@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
             let pp = lw.operand_place(at, Ty::Ptr);
             Place {
                 local: pp.local,
-                proj: vec![Proj::Deref(t)],
+                proj: [Proj::Deref(t)].into(),
             }
         };
         let id = word(self, SLOT_GENERIC_TYPE, Ty::U64);

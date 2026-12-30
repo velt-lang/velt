@@ -415,6 +415,28 @@ fn linked_files(notify: bool, relative: bool) {
         !wait(&mut w, SETTLE * 5),
         "not next to a file the build read"
     );
+    // A directory on a link's way that leads elsewhere, to a file that is the same: no change, but the
+    // file to look at from the next build on.
+    for d in ["was", "is"] {
+        std::fs::create_dir(at(d)).unwrap();
+        std::fs::write(at(d).join("c.velt"), "a").unwrap();
+        touch(&at(d).join("c.velt"), old);
+    }
+    symlink("was", at("way")).unwrap();
+    symlink("../way/c.velt", at("app/by.velt")).unwrap();
+    let by = at("app/by.velt");
+    let start_by = |w: &mut Watcher| {
+        let snap = w.snapshot();
+        w.set([by.clone()], &snap);
+        assert!(!wait(w, SETTLE * 3), "nothing changed");
+    };
+    start_by(&mut w);
+    symlink("is", at("new")).unwrap();
+    std::fs::rename(at("new"), at("way")).unwrap();
+    start_by(&mut w);
+    std::fs::write(at("is/c.velt"), "where the directory leads").unwrap();
+    assert!(reported(&mut w), "the file behind the directory");
+    assert_eq!(w.changed(), std::slice::from_ref(&by));
 }
 
 #[cfg(unix)]
@@ -434,4 +456,85 @@ fn linked_files_from_notifications() {
 #[test]
 fn linked_files_named_from_the_working_directory() {
     linked_files(true, true);
+}
+
+/// Builds that read the same files follow their paths once; a file that is now a link to one with the
+/// same text, which is no change, is followed all the same. `building`: made one while a build runs.
+#[cfg(unix)]
+fn a_file_made_a_link(notify: bool, building: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |p: &str| dir.path().join(p);
+    let old = SystemTime::now() - Duration::from_secs(60);
+    for d in ["app", "lib"] {
+        std::fs::create_dir(at(d)).unwrap();
+    }
+    for f in ["app/a.velt", "lib/a.velt"] {
+        std::fs::write(at(f), "a").unwrap();
+        touch(&at(f), old);
+    }
+    let mut w = Watcher::new(notify);
+    let start = |w: &mut Watcher| {
+        let snap = w.snapshot();
+        w.set([read_as(&at("app/a.velt"), "a")], &snap);
+        assert!(!wait(w, SETTLE * 3), "nothing changed");
+    };
+    start(&mut w);
+    let followed = w.resolved.as_ref().unwrap().files.as_ptr();
+    start(&mut w);
+    let again = w.resolved.as_ref().unwrap().files.as_ptr();
+    assert_eq!(followed, again, "the same files");
+    touch(&at("lib/a.velt"), old + Duration::from_secs(5));
+    let snap = w.snapshot();
+    std::os::unix::fs::symlink("../lib/a.velt", at("app/new")).unwrap();
+    std::fs::rename(at("app/new"), at("app/a.velt")).unwrap();
+    if building {
+        w.set([read_as(&at("app/a.velt"), "a")], &snap);
+    }
+    // (Until the next build, too.)
+    assert!(!wait(&mut w, SETTLE * 5), "the same text");
+    std::fs::write(at("lib/a.velt"), "saved where it leads").unwrap();
+    assert!(reported(&mut w), "the file it leads to");
+    assert_eq!(w.changed(), [at("app/a.velt")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_by_polling() {
+    a_file_made_a_link(false, false);
+    a_file_made_a_link(false, true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_from_notifications() {
+    a_file_made_a_link(true, false);
+    a_file_made_a_link(true, true);
+}
+
+/// A notification may name a file by its directory's resolved path (FSEvents does). One that is a link
+/// since then is still the watched one, not the file it leads to.
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_is_known_by_another_name_of_its_directory() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let real = std::fs::canonicalize(tmp.path()).unwrap();
+    for d in ["is/app", "lib"] {
+        std::fs::create_dir_all(real.join(d)).unwrap();
+    }
+    for f in ["is/app/a.velt", "lib/a.velt"] {
+        std::fs::write(real.join(f), "a").unwrap();
+    }
+    symlink("is", real.join("by")).unwrap();
+    let file = real.join("by/app/a.velt");
+    let mut w = Watcher::new(false);
+    let snap = w.snapshot();
+    w.set([read_as(&file, "a")], &snap);
+    assert!(!w.links.has(&file), "no link yet");
+    let named = real.join("is/app/a.velt");
+    std::fs::remove_file(&named).unwrap();
+    symlink("../../lib/a.velt", &named).unwrap();
+    w.check_paths(vec![(Seen::Appeared, named)]);
+    w.follow_new_links();
+    assert!(w.links.has(&file), "followed as the link it is now");
 }
