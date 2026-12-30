@@ -284,7 +284,7 @@ pub(crate) fn run(
     served: crate::Served,
     mut away: Option<&mut Away>,
 ) -> bool {
-    let (mut state, sccs) = round(program);
+    let (mut state, sccs) = round(program, &budget.dropped);
     state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
@@ -324,8 +324,14 @@ pub(crate) fn run(
 }
 
 /// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
-fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
-    let graph = CallGraph::of(program);
+fn round(program: &Program, dropped: &budget::Dropped) -> (State, Vec<Vec<FuncId>>) {
+    let mut graph = CallGraph::of(program);
+    for f in &dropped.calls {
+        graph.call_sites[f.0 as usize] += 1;
+    }
+    for f in &dropped.addresses {
+        graph.address_taken[f.0 as usize] = true;
+    }
     let mut scc_of = vec![0usize; program.funcs.len()];
     let sccs = graph.sccs_bottom_up();
     for (i, scc) in sccs.iter().enumerate() {

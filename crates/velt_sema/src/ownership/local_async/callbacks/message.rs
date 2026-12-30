@@ -431,16 +431,19 @@ mod tests {
         let s = |x: &str| literal(&e(E::Lit(Lit::Str(x.into()))));
         assert_eq!(s("").as_deref(), Some("\"\""));
         assert_eq!(s("a\"b\\").as_deref(), Some("\"a\\\"b\\\\\""));
-        assert_eq!(literal(&e(E::Lit(Lit::Int(7)))).as_deref(), Some("7"));
+        assert_eq!(
+            literal(&e(E::Lit(Lit::Int(velt_common::U128::new(7))))).as_deref(),
+            Some("7")
+        );
         assert_eq!(literal(&e(E::Lit(Lit::Float(1.5)))).as_deref(), Some("1.5"));
         assert_eq!(literal(&e(E::Lit(Lit::Float(2.0)))).as_deref(), Some("2"));
         let neg = E::Unary {
             op: UnOp::Neg,
-            expr: Box::new(e(E::Lit(Lit::Int(3)))),
+            expr: Box::new(e(E::Lit(Lit::Int(velt_common::U128::new(3))))),
         };
         assert_eq!(literal(&e(neg)).as_deref(), Some("-3"));
         assert_eq!(literal(&e(E::ArrayLit(vec![]))).as_deref(), Some("[]"));
-        let call = E::ArrayLit(vec![e(E::Lit(Lit::Int(1)))]);
+        let call = E::ArrayLit(vec![e(E::Lit(Lit::Int(velt_common::U128::new(1))))]);
         assert_eq!(literal(&e(call)), None);
         assert_eq!(literal(&e(E::Lit(Lit::Null))).as_deref(), Some("null"));
     }

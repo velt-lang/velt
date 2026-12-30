@@ -4,7 +4,7 @@
 // other alive. Lowered on its own, the second version would not count `Node` and would free the
 // object the array still holds. The array is read and written only through helpers both versions
 // have and reach (#2654). A restart (`--exe` mode) starts with an empty array.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Node {
   v: number = 0;

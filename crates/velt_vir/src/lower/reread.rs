@@ -12,6 +12,7 @@ use super::super::known_calls::KnownCalls;
 #[cfg(debug_assertions)]
 use super::super::module_state::Reassigned;
 use super::super::record::between;
+use super::super::whole::Whole;
 use super::super::Cx;
 
 /// The definitions of `new` whose code may be another than in `old`, the program before, when the
@@ -85,13 +86,23 @@ impl Cx<'_> {
     /// Makes the answers those of the program at hand, in which the definitions `again` may be
     /// others ([`others`]). `Ok(false)`: a callee does something else by itself, and what callees
     /// store is to be found again from what each does. Not the same answers: which.
-    /// `moved`: numbers of other functions now ([`moved`]).
-    pub(super) fn read_again(&mut self, again: &[DefId], moved: &[DefId]) -> Result<bool, String> {
+    /// `moved`: numbers of other functions now ([`moved`]). `old`: the program before; none where only
+    /// values of literals are others.
+    pub(super) fn read_again(
+        &mut self,
+        old: Option<&hir::Program>,
+        again: &[DefId],
+        moved: &[DefId],
+    ) -> Result<bool, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(a) = self.assigned_fields.as_mut() {
             // Who asked is built again ([`About::Assigned`]).
             self.fields_named = a.read_again((hir, between()), again);
+        }
+        if let Some(w) = self.fn_writes.as_mut() {
+            // Who asked is built again ([`About::Writes`]).
+            self.fn_writes_were = w.read_again(old.map(Whole::new), (hir, between()), again);
         }
         if let Some(mut was) = self.field_writes.take() {
             let now = Rc::get_mut(&mut was)
@@ -132,6 +143,9 @@ impl Cx<'_> {
                 *a == AssignedFields::of(hir, between()),
                 "ICE: reread: assigned fields"
             );
+        }
+        if let Some(w) = &self.fn_writes {
+            w.assert_read_again(hir, between());
         }
         if let Some(was) = self.field_writes.clone() {
             assert!(

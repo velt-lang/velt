@@ -201,7 +201,7 @@ fn collect(cx: &mut Ctx) -> Sites {
                         recv: recv.ty,
                         iface: *iface,
                         slot: *slot,
-                        margs: method_type_args.clone(),
+                        margs: method_type_args.to_vec(),
                     })
                 }
                 // A generic method called on an interface value runs the method of every
@@ -222,7 +222,7 @@ fn collect(cx: &mut Ctx) -> Sites {
                         recv: recv.ty,
                         iface: *iface,
                         slot: *slot,
-                        margs: method_type_args.clone(),
+                        margs: method_type_args.to_vec(),
                     })
                 }
                 _ => return,

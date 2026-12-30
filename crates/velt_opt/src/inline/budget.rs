@@ -50,6 +50,16 @@ pub(crate) struct Budget {
     /// Library functions spend allowances of their own ([`Budget::spends_own`]): in a program up
     /// to `BUDGET_KNEE`, not in a larger one.
     pub(super) own_allowances: bool,
+    /// What the functions dropped after earlier rounds called and took the address of
+    /// ([`Budget::note_dropped`]).
+    pub(super) dropped: Dropped,
+}
+
+#[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
+pub(super) struct Dropped {
+    pub(super) calls: Vec<FuncId>,
+    pub(super) addresses: Vec<FuncId>,
 }
 
 impl Budget {
@@ -67,6 +77,43 @@ impl Budget {
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
             own_allowances: size <= BUDGET_KNEE,
+            dropped: Dropped::default(),
+        }
+    }
+
+    /// The functions of `program` that aren't `live` lose their bodies now; what they refer to is in
+    /// `notes`. Their calls still count as call sites: a large function they shared with one that lives
+    /// is not "called once" for their going, and stays a call where it was one (copied into its last
+    /// caller, `BTreeMap`'s split of a full node made every insert 5% slower).
+    pub(crate) fn note_dropped(
+        &mut self,
+        program: &Program,
+        live: &[bool],
+        notes: &(impl velt_vir::notes::Noted + ?Sized),
+    ) {
+        for (i, f) in program.funcs.iter().enumerate() {
+            if !live[i] && f.has_body() {
+                let notes = notes.notes(FuncId(i as u32));
+                self.dropped.calls.extend(&notes.calls);
+                self.dropped.addresses.extend(&notes.addresses);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dropped_calls(&self) -> &[FuncId] {
+        &self.dropped.calls
+    }
+
+    /// `clones` were made of functions (original, clone; one made of a clone comes after it): a dropped
+    /// function that called the original would call the clone now, as its live copy does. So a clone is
+    /// not "called once" either, and stays a function whose own calls the next round specializes.
+    pub(crate) fn note_clones(&mut self, clones: impl Iterator<Item = (FuncId, FuncId)>) {
+        for (original, clone) in clones {
+            let calls = &mut self.dropped.calls;
+            if calls.contains(&original) && !calls.contains(&clone) {
+                calls.push(clone);
+            }
         }
     }
 

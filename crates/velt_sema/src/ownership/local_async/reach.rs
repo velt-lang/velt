@@ -214,9 +214,10 @@ impl Visit for Binds<'_, '_> {
                 local,
                 init: Some(init),
             } => self.0.push((vec![*local], init.clone(), Bind::Whole)),
-            S::LetPat { pat, init } => self.0.push((bindings(pat), init.clone(), Bind::Parts)),
+            S::LetPat { pat, init } => self.0.push((bindings(pat), (**init).clone(), Bind::Parts)),
             S::ForOf { binding, iter, .. } => {
-                self.0.push((bindings(binding), iter.clone(), Bind::Parts))
+                self.0
+                    .push((bindings(binding), (**iter).clone(), Bind::Parts))
             }
             _ => {}
         }

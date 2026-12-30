@@ -1,0 +1,10 @@
+// The same of members that are numbers, written through the type alone (`cast_sized_number_alone`).
+interface Dot {
+  x: f32;
+  y: i32;
+}
+
+const parsed: any = { x: 1.5, y: 2 };
+const dot = parsed as Dot;
+dot.y = 3;
+console.log(dot.x + (dot.y as f32));

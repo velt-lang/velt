@@ -244,7 +244,9 @@ fn another_export_of_a_number_is_said() {
             ty: found.ret,
             span: found.span,
         };
-        let export = expr(hir::ExprKind::Lit(hir::Lit::Int(index)));
+        let export = expr(hir::ExprKind::Lit(hir::Lit::Int(velt_common::U128::new(
+            index,
+        ))));
         let mut f = found.clone();
         f.body.block.stmts = vec![hir::Stmt {
             kind: hir::StmtKind::Expr(expr(hir::ExprKind::Call {

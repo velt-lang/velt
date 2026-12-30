@@ -141,6 +141,9 @@ pub(super) enum Ended {
     Elsewhere,
     /// The sources are those of the program that runs, and give another: a fault of the compiler's.
     Another(String),
+    /// Likewise, but the program that runs has only more than they give: it counts more types, or has cases for
+    /// classes they don't use. Its values and its code agree, so it runs on. The next save is built from nothing.
+    More(String),
 }
 
 /// Told of a save as soon as it comes ([`saved`]), while the check runs.
@@ -233,48 +236,55 @@ pub(super) fn check(
         (&mut sess, built.ok()),
     ) {
         Ok(()) => Ended::Same,
-        Err(why) => match behind.unsure(&sess) {
+        Err((why, more)) => match behind.unsure(&sess) {
             Some(changed) => Ended::Superseded(changed),
+            None if more && !super::compare::verify_enabled() => Ended::More(why),
             None => Ended::Another(why),
         },
     }
 }
 
 /// Is `program`, what `sess` built of the sources of the version `behind` tells of, that version? Then the next
-/// save goes on from it. `Err`: in what it is another.
+/// save goes on from it. `Err`: in what it is another, and whether that program has only more
+/// ([`Ended::More`]).
 fn same(
     session: &mut DevSession,
     opts: &BuildOptions,
     carried: &mut Carried,
     behind: &mut Behind,
     (sess, program): (&mut Session, Option<Program>),
-) -> Result<(), String> {
-    let program = program.ok_or("its sources don't build")?;
-    let running = behind.running.take().ok_or("it was checked before")?;
+) -> Result<(), (String, bool)> {
+    let otherwise = |why: &str| (why.to_string(), false);
+    let program = program.ok_or_else(|| otherwise("its sources don't build"))?;
+    let running = (behind.running.take()).ok_or_else(|| otherwise("it was checked before"))?;
     let counted = carried.seed.clone().unwrap_or_default();
-    let next = sess.counted_seed.take();
+    let next = (sess.counted_seed.take()).ok_or_else(|| otherwise("its types were not counted"))?;
     let closures = sess.closures.take();
-    if !next.as_ref().is_some_and(|next| next.counts_as(&counted)) {
-        return Err("other types are counted".into());
-    }
+    // One that counts more types and has the same code is the same: none of its code has a value of them.
+    let more = counted.beyond(&next).map_err(|what| {
+        let why = format!("other types are counted: {what}");
+        (why, false)
+    })?;
     // By number: how many each function has had before matters to the closures of a process, which this one
     // started without.
     let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
-        return Err("its closures have other numbers".into());
+        return Err(otherwise("its closures have other numbers"));
     };
     if driver::library_checked() != behind.library {
-        return Err("std's hooks are elsewhere".into());
+        return Err(otherwise("std's hooks are elsewhere"));
     }
     if sess.c_libs != behind.c_libs {
-        return Err("it names other C libraries".into());
+        return Err(otherwise("it names other C libraries"));
     }
     if let Err(unlike) = session.is_running(&program, &running) {
         let some = unlike[..unlike.len().min(5)].join(", ");
-        let more = match unlike.len() {
+        let others = match unlike.len() {
             0..=5 => String::new(),
             n => format!(" and {} more", n - 5),
         };
-        return Err(format!("other code in {some}{more}"));
+        let counts = more.map_or(String::new(), |what| format!("; {what}"));
+        let only_more = running.has_only_more_than(&Whole::of(&program));
+        return Err((format!("other code in {some}{others}{counts}"), only_more));
     }
     let own = Snapshot::of_build(sess, &opts.input);
     // One that was handed over is written now; one from disk is there.
@@ -286,7 +296,7 @@ fn same(
     carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
-    carried.seed = next;
+    carried.seed = Some(next);
     carried.closures = closures;
     if carried.kept_lowering.is_some() {
         carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));

@@ -14,7 +14,7 @@ pub struct InterfaceDef {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterfaceMethodDef {
     pub name: String,
     /// `Def::Fn` of the default body; its `self_ty` is `TyKind::Param(generics)` (an implicit
@@ -30,7 +30,7 @@ pub struct InterfaceMethodDef {
     pub throws: Option<TyId>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VariantDef {
     pub name: String,
     pub payload: Vec<TyId>,

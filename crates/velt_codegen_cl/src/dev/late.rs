@@ -367,7 +367,7 @@ impl DevSession {
             self.positions.insert(func.symbol.clone(), at.collect());
         }
         (self.running, self.kept) = (Some(running), None);
-        self.left_out = refresh::left_out(program);
+        self.inits = refresh::Inits::of(program);
     }
 }
 
