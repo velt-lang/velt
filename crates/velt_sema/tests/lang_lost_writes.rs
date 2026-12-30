@@ -33,9 +33,9 @@ fn both(body: &str, want: &[usize]) {
 
 #[test]
 fn a_write_to_a_copy_whose_object_is_read_is_a_warning() {
-    // Another number type, a function of other parameters, both written and read by the field.
+    // A tuple, a function of other parameters, both written and read by the field.
     both(
-        "const o: any = { n: 1, m: 2 };\nconst x = o as { n: number; m: i32 };\nx.n = 5;\nconsole.log(o.n);",
+        "const o: any = { n: 1, m: [2, 3] };\nconst x = o as { n: number; m: [number, number] };\nx.n = 5;\nconsole.log(o.n);",
         &[3],
     );
     both(
@@ -47,7 +47,7 @@ fn a_write_to_a_copy_whose_object_is_read_is_a_warning() {
 
 #[test]
 fn a_write_that_is_not_lost_is_none() {
-    let copy = "const o: any = { n: 1, m: 2, d: { n: 1 } };\nconst x = o as { n: number; m: i32; d: { n: number } };\n";
+    let copy = "const o: any = { n: 1, m: 2, t: [1, 2], d: { n: 1 } };\nconst x = o as { n: number; m: number; t: [number, number]; d: { n: number } };\n";
     for rest in [
         // The object isn't read afterwards, or another field of it.
         "console.log(o.n);\nx.n = 5;\nconsole.log(x.n, o.m);",
