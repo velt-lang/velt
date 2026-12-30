@@ -62,7 +62,7 @@ impl FnCx<'_, '_> {
             }
             // The module cannot be loaded (the editor's check): the body is checked alone.
             None => syn.stmt(ast::StmtKind::While {
-                cond: syn.expr(E::Lit(ast::Lit::Bool(false))),
+                cond: Box::new(syn.expr(E::Lit(ast::Lit::Bool(false)))),
                 body: syn.block(vec![pattern_decl(&p, syn.name(&syn.array)), body_stmt(&p)]),
             }),
         };
@@ -220,7 +220,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
     };
     let Some(helper) = helper else {
         let lp = syn.stmt(ast::StmtKind::While {
-            cond: call("next"),
+            cond: Box::new(call("next")),
             body: syn.block(vec![decl, body_stmt(p)]),
         });
         return labelled(lp);
@@ -234,7 +234,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
             value: Box::new(flag(b)),
         }))
     };
-    let opened = syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+    let opened = syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
         kind: ast::VarKind::Let,
         pattern: syn.ident_pat(&open),
         ty: None,
@@ -242,17 +242,17 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
         span: syn.at,
         c_const: false,
         c_global: None,
-    }));
+    })));
     let ended = syn.stmt(ast::StmtKind::If {
-        cond: syn.expr(E::Unary {
+        cond: Box::new(syn.expr(E::Unary {
             op: ast::UnaryOp::Not,
             expr: Box::new(call("next")),
-        }),
+        })),
         then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
         els: None,
     });
     let lp = labelled(syn.stmt(ast::StmtKind::While {
-        cond: flag(true),
+        cond: Box::new(flag(true)),
         body: syn.block(vec![
             set_open(false),
             ended,
@@ -262,14 +262,14 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
         ]),
     }));
     let close = syn.stmt(ast::StmtKind::If {
-        cond: syn.binary(ast::BinaryOp::And, syn.name(&open), syn.name(helper)),
+        cond: Box::new(syn.binary(ast::BinaryOp::And, syn.name(&open), syn.name(helper))),
         then: syn.block(vec![syn.expr_stmt(call("close"))]),
         els: None,
     });
     let guarded = syn.stmt(ast::StmtKind::Try {
-        body: syn.block(vec![lp]),
+        body: Box::new(syn.block(vec![lp])),
         catch: None,
-        finally: Some(syn.block(vec![close])),
+        finally: Some(Box::new(syn.block(vec![close]))),
     });
     syn.stmt(ast::StmtKind::Block(syn.block(vec![opened, guarded])))
 }
@@ -277,7 +277,7 @@ fn any_walk_loop(syn: &Synth, p: &ForOfParts<'_>, walk: &str, helper: Option<&st
 /// `kind pattern = init` of the loop's pattern.
 fn pattern_decl(p: &ForOfParts<'_>, init: ast::Expr) -> ast::Stmt {
     ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind: p.kind,
             pattern: p.pattern.clone(),
             ty: None,
@@ -285,7 +285,7 @@ fn pattern_decl(p: &ForOfParts<'_>, init: ast::Expr) -> ast::Stmt {
             span: p.pattern.span,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: p.pattern.span,
     }
 }

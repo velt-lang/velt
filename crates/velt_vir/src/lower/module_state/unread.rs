@@ -10,8 +10,17 @@
 //! reached some other way is found when it is lowered, and the module state's functions are built
 //! again.
 //!
-//! Not for `velt dev`, whose reloads may read any slot of the running program, nor for std's
-//! constants, which sema leaves out by module (`lazy_std`).
+//! `velt dev`'s reloads may read any slot of the running program. There one left out has an
+//! initializer all the same, and a drop, which do nothing (module_slot.rs): an edit that reads it
+//! gives them their code, and the reload runs the initializer over the running block as it runs one that
+//! changed (velt_codegen_cl `dev/refresh.rs`). It then runs later than in a new start, so only one
+//! that reads no other slot, whose value may have changed since, is left out; and one that a version
+//! had stays in the ones after it, with the value it has. A program whose workers have copies of module
+//! state has every one.
+//!
+//! Not for std's constants, which sema leaves out by module (`lazy_std`).
+
+use std::collections::BTreeSet;
 
 use rustc_hash::FxHashMap;
 
@@ -37,6 +46,9 @@ pub(in crate::lower) struct Unread {
     out: Option<Vec<bool>>,
     /// `velt_main` was built as of a program without module state.
     main_without: bool,
+    /// The types counted at the start of the pass are of this program, by a pass before it: they
+    /// tell which may be a proxy.
+    proxies_known: bool,
 }
 
 /// Is `w` a function built for every slot of the module state?
@@ -68,10 +80,18 @@ impl Unread {
 
 impl Cx<'_> {
     /// Finds the slots that may be left out: the app's whose initializers only make a value.
-    pub(in crate::lower) fn find_silent_slots(&mut self) {
-        let Some(ms) = self.hir.module_state().filter(|_| !self.jit) else {
+    /// `known`: a pass before this one, or the version before, found what the program counts.
+    pub(in crate::lower) fn find_silent_slots(&mut self, known: bool) {
+        self.unread.proxies_known = known;
+        let Some(ms) = self.hir.module_state() else {
             return;
         };
+        let jit = self.jit;
+        // A worker's copy of module state is the block of one descriptor, which a save that makes a slot
+        // would leave behind (std's sched_isolate.velt `ensure`).
+        if jit && self.boxing.any_call_keys.contains("\u{1}isolates") {
+            return;
+        }
         let mut silent = Silent {
             cx: self,
             memo: FxHashMap::default(),
@@ -79,8 +99,8 @@ impl Cx<'_> {
         let open: Vec<bool> = (ms.slots.iter().zip(0..))
             .map(|(&d, i)| match silent.cx.hir.def(d) {
                 hir::Def::Global(g) => {
-                    let below = |reads: u32| reads <= i;
-                    !g.name.starts_with("std/") && silent.expr(&g.init, false).is_some_and(below)
+                    let reads = |reads: u32| may_read(jit, reads, i);
+                    !g.name.starts_with("std/") && silent.expr(&g.init, false).is_some_and(reads)
                 }
                 _ => false,
             })
@@ -93,6 +113,74 @@ impl Cx<'_> {
             self.unread.need(i);
         }
         self.unread.open = open;
+    }
+
+    /// Notes which slots the pass's code reads, though it leaves none out.
+    pub(in crate::lower) fn note_read_slots(&mut self) {
+        let slots = self.hir.module_state().map_or(0, |ms| ms.slots.len());
+        self.unread.needed = vec![false; slots];
+    }
+
+    /// After such a pass: is there a slot that one which leaves out does without?
+    pub(in crate::lower) fn may_leave_out(&mut self) -> bool {
+        let read = std::mem::take(&mut self.unread.needed);
+        self.find_silent_slots(true);
+        let open = std::mem::take(&mut self.unread.open);
+        (open.iter().zip(&read)).any(|(open, read)| *open && !read)
+    }
+
+    /// The slots of these names are needed: the version before had them (`velt dev`).
+    pub(in crate::lower) fn need_slots(&mut self, names: &BTreeSet<String>) {
+        if names.is_empty() || self.unread.open.is_empty() {
+            return;
+        }
+        let had = self.slot_names().filter(|(_, name)| names.contains(*name));
+        let had: Vec<u32> = had.map(|(i, _)| i).collect();
+        had.into_iter().for_each(|i| self.unread.need(i));
+    }
+
+    /// The names of the slots the program has.
+    pub(in crate::lower) fn needed_slots(&self) -> BTreeSet<String> {
+        let all = self.unread.open.is_empty();
+        let needed = |i: u32| all || self.unread.needed.get(i as usize) == Some(&true);
+        let names = self.slot_names().filter(|(i, _)| needed(*i));
+        names.map(|(_, name)| name.to_string()).collect()
+    }
+
+    fn slot_names(&self) -> impl Iterator<Item = (u32, &'_ str)> {
+        let hir = self.hir;
+        let slots = hir.module_state().map_or(&[][..], |ms| &ms.slots);
+        (0..)
+            .zip(slots)
+            .filter_map(move |(i, &d)| match hir.def(d) {
+                hir::Def::Global(g) => Some((i, g.name.as_str())),
+                _ => None,
+            })
+    }
+
+    /// After an edit of functions or initializers (kept.rs): a slot left out whose making does
+    /// something now is needed.
+    pub(in crate::lower) fn need_loud_slots(&mut self) {
+        let Some((ms, out)) = self.hir.module_state().zip(self.unread.out.clone()) else {
+            return;
+        };
+        let jit = self.jit;
+        self.unread.proxies_known = true;
+        let mut silent = Silent {
+            cx: self,
+            memo: FxHashMap::default(),
+        };
+        let mut loud = vec![];
+        for ((&d, i), _) in (ms.slots.iter().zip(0..).zip(&out)).filter(|(_, out)| **out) {
+            let hir::Def::Global(g) = silent.cx.hir.def(d) else {
+                continue;
+            };
+            let reads = |reads: u32| may_read(jit, reads, i);
+            if !silent.expr(&g.init, false).is_some_and(reads) {
+                loud.push(i);
+            }
+        }
+        loud.into_iter().for_each(|i| self.unread.need(i));
     }
 
     /// The function being built reaches slot `slot`.
@@ -112,7 +200,8 @@ impl Cx<'_> {
     /// Has the program module state, as far as `velt_main` has to set it up and drop it? Not where
     /// no slot is needed.
     pub(in crate::lower) fn module_state_needed(&mut self) -> bool {
-        let needed = self.unread.open.is_empty() || self.unread.needed.contains(&true);
+        // A version of `velt dev` after this one may need its first.
+        let needed = self.jit || self.unread.open.is_empty() || self.unread.needed.contains(&true);
         self.unread.main_without |= !needed;
         self.hir.module_state().is_some() && needed
     }
@@ -148,8 +237,17 @@ impl Cx<'_> {
         if before == self.unread.out {
             return false;
         }
+        // Of a slot with functions of its own, which did nothing.
+        let (before, now) = (before.unwrap_or_default(), &self.unread.out);
+        let is_out = |of: &[bool], i: u32| of.get(i as usize) == Some(&true);
+        let turned = |w: &Work| match w {
+            Work::ModuleSlot(i) | Work::ModuleSlotDrop(i) => {
+                is_out(&before, *i) && !now.as_ref().is_some_and(|o| is_out(o, *i))
+            }
+            w => of_all_slots(w),
+        };
         let mut again: Vec<(FuncId, Work)> = (self.work_map.iter())
-            .filter(|(w, f)| of_all_slots(w) && self.funcs[f.0 as usize].is_some())
+            .filter(|(w, f)| turned(w) && self.funcs[f.0 as usize].is_some())
             .map(|(w, &f)| (f, w.clone()))
             .collect();
         again.sort_by_key(|(f, _)| f.0);
@@ -206,6 +304,15 @@ struct Silent<'c, 'h> {
     memo: FxHashMap<DefId, Reads>,
 }
 
+/// Whether slot `slot` may be left out though its initializer reads the slots below `reads`: any before
+/// it, but in `velt dev` (`jit`), where it may be made later than they are.
+fn may_read(jit: bool, reads: u32, slot: u32) -> bool {
+    match jit {
+        true => reads == 0,
+        false => reads <= slot,
+    }
+}
+
 /// `None`: it does something. Else the slots it reads are all below this one: a slot read before
 /// its initializer ran is an error.
 type Reads = Option<u32>;
@@ -233,7 +340,9 @@ impl Silent<'_, '_> {
             }
             E::Binary { op, lhs, .. } if !self.plain(lhs.ty) || self.may_trap(*op, lhs.ty) => None,
             // A field of a proxy asks its handler.
-            E::Field { .. } | E::Match { .. } if self.cx.proxy_loaded => None,
+            E::Field { base: x, .. } | E::Match { scrutinee: x, .. } if self.may_be_proxy(x.ty) => {
+                None
+            }
             E::Match { arms, .. } if !arms.iter().all(|a| self.tells(&a.pat)) => None,
             E::AdtLit {
                 converted, spread, ..
@@ -380,6 +489,22 @@ impl Silent<'_, '_> {
     fn plain(&self, t: hir::TyId) -> bool {
         let k = self.cx.raw_kind(t);
         matches!(k, TyKind::Float(_) | TyKind::Bool | TyKind::Str) || self.whole(t)
+    }
+
+    /// May a value of `t` be a proxy, or hold one that looking at its parts asks? Only what the
+    /// passes before found tells which types may (proxy_close.rs), so the first one takes it of all.
+    fn may_be_proxy(&self, t: hir::TyId) -> bool {
+        if !self.cx.proxy_loaded || self.plain(t) {
+            return false;
+        }
+        if !self.cx.has_proxies() {
+            return !self.cx.unread.proxies_known;
+        }
+        match self.cx.raw_kind(t) {
+            // Functions are looked at as they are written, whatever their type arguments are.
+            TyKind::Adt(..) => self.cx.mentions_params(t) || self.cx.proxiable(t),
+            _ => true,
+        }
     }
 
     fn whole(&self, t: hir::TyId) -> bool {

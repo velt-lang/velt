@@ -24,10 +24,11 @@ import { checksumOf, listFiles, pack, readFiles } from "../cache/contents";
 import { isFile } from "../files/kind";
 import { placeFiles } from "../files/place";
 import { isWorkspace, requirementOf } from "../manifest/dependencies";
-import { ownManifestAt } from "../manifest/manifest_at";
+import { ownManifestAt, versionFile } from "../manifest/manifest_at";
 import { checkBundle, checkHasLibraries, metaOf, readBundle } from "../native/bundle";
 import { releaseLibraries } from "../native/release";
 import { VpmError } from "../vpm_error";
+import { withLicenses } from "./licenses";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
 import { PublishedManifest, publishedManifest, withManifest } from "./published_manifest";
@@ -196,7 +197,7 @@ export function ownFiles(
   published: PublishedManifest,
 ): ArchiveEntry[] throws VpmError {
   const paths = listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE);
-  return withManifest(readFiles(root, paths), published.text);
+  return withLicenses(root, withManifest(readFiles(root, paths), published.text));
 }
 
 /** The version of `manifest` in `loc`'s registry, or null when it isn't published. */
@@ -226,7 +227,7 @@ async function publishUnlocked(
   const index = (await readIndex(loc, name)) ?? new PackageIndex(name);
   if (index.versions.some((v: IndexEntry): bool => isVersion(v, version))) {
     throw new VpmError(
-      `\`${name}\` ${version.toString()} is already published (bump \`version\` in package.velt)`,
+      `\`${name}\` ${version.toString()} is already published (bump \`version\` in ${versionFile(root)})`,
     );
   }
   // Read once, so what is hashed is what is published. The checksums are this publish's own.

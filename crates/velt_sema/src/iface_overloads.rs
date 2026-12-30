@@ -144,11 +144,11 @@ fn merge(sigs: &[ast::FnSig]) -> Option<ast::FnSig> {
                     span: p.span,
                 };
                 param.ty = union(vec![ty, undefined], p.span);
-                param.default = Some(ast::Expr {
+                param.default = Some(Box::new(ast::Expr {
                     id: ast::NodeId(u32::MAX),
                     kind: ast::ExprKind::Lit(ast::Lit::Undefined),
                     span: p.span,
-                });
+                }));
             }
             false => {
                 param.ty = ty;

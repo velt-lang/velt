@@ -185,11 +185,13 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .collect();
     let mut ops: Vec<_> = type_ops.iter().map(|(a, b)| (h.ty(*a), h.ty(*b))).collect();
     ops.sort_unstable();
-    // The orders the literals write keys in, by type name: how lowering lists the keys.
-    let mut keys: Vec<_> = (key_orders.iter())
-        .map(|(d, order)| (h.name(*d).to_string(), order))
+    // The orders keys are listed in, by type name: those the literals write them in say no more.
+    let agreed = crate::key_order::of_program(h.p, key_orders);
+    let mut keys: Vec<_> = (agreed.orders())
+        .map(|(d, order)| (h.name(d).to_string(), order))
         .collect();
     keys.sort_unstable();
+    let own_order = h.sorted_names(agreed.each_its_own());
     // The object types whose objects keep the keys their type lacks: one more field each.
     let extra = h.sorted_names(extra_keys.iter().copied());
     let whole = h.sorted_names(whole_copies.keys().copied());
@@ -212,7 +214,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         unordered(unions),
         templates,
         ops,
-        keys,
+        (keys, own_order),
         extra,
     ));
 

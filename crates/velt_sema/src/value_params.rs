@@ -213,7 +213,8 @@ impl ValueParams {
     pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) -> bool {
         if !moved.is_empty() {
             // Their callers may be anywhere, so every body is read.
-            for d in moved {
+            let gone = again.iter().filter(|d| matches!(hir.def(**d), Def::Absent));
+            for d in moved.iter().chain(gone) {
                 self.params.remove(d);
             }
             let now = of_program(hir);
@@ -229,6 +230,12 @@ impl ValueParams {
             .collect();
         let captures = captures(&edited);
         let mut other = false;
+        // One that is gone has no caller left.
+        for d in again.iter().filter(|d| matches!(hir.def(**d), Def::Absent)) {
+            self.params.remove(d);
+            self.bits.remove(d);
+            other |= self.parts.remove(d).is_some();
+        }
         let mut params = vec![];
         for &(d, f) in &edited {
             let part = part_of(d, f, &Lowered(hir), &captures);

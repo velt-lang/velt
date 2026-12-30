@@ -41,6 +41,7 @@ mod local_def;
 mod modes;
 mod module_state;
 mod nothing;
+pub(crate) mod numbers;
 mod numeric;
 mod object_views;
 mod ops;
@@ -67,9 +68,12 @@ pub use impl_bound::{ImplBound, ImplDef};
 pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_assertion, failed_conversion, Conversion, PassMode, ThisUse, UseMode};
+pub use modes::{
+    failed_assertion, failed_conversion, panic_type_error, Conversion, PassMode, ThisUse, UseMode,
+};
 pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
+pub use numbers::NewNumbers;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
@@ -77,7 +81,7 @@ pub use object_views::{ObjectViews, METHOD_VIEW};
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::{Mentions, TyTable};
+pub use table::{LeftOver, Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

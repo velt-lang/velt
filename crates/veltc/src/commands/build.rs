@@ -366,6 +366,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             }
             config_cpu = project.as_ref().and_then(Project::build_cpu);
             threads = super::wasm::thread_target(args, project.as_ref())?;
+            say_local_release(args.release, project.as_ref());
             opts.packages = project.map(|p| p.graph);
             opts.input = file.clone();
         }
@@ -395,6 +396,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             opts.input = project.entry()?;
             config_cpu = project.build_cpu();
             threads = super::wasm::thread_target(args, Some(&project))?;
+            say_local_release(args.release, Some(&project));
             if let (Some(host), Emit::Exe) = (&opts.host, args.emit) {
                 let base = project.target_dir();
                 opts.output = Some(super::host::module_path(
@@ -457,6 +459,15 @@ pub fn exit_code(st: std::process::ExitStatus) -> i32 {
         }
     }
     1
+}
+
+/// A release build is seldom meant to have what is only on this machine.
+fn say_local_release(release: bool, project: Option<&Project>) {
+    if release && project.is_some_and(|p| !p.local_files.is_empty()) {
+        crate::style::warning(
+            "this release build has what package.local.velt says (`--local none` leaves it out)",
+        );
+    }
 }
 
 #[cfg(test)]

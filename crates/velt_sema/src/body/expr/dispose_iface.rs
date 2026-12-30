@@ -95,10 +95,10 @@ impl FnCx<'_, '_> {
         for d in classes.into_iter().rev() {
             let test = syn.expr(E::InstanceOf {
                 expr: Box::new(syn.name(&name)),
-                ty: syn.named_type(&format!("{}{}", crate::generated::CLASS, d.0)),
+                ty: Box::new(syn.named_type(&format!("{}{}", crate::generated::CLASS, d.0))),
             });
             chain = syn.stmt(ast::StmtKind::If {
-                cond: test,
+                cond: Box::new(test),
                 then: syn.block(vec![call(span)]),
                 els: Some(Box::new(chain)),
             });

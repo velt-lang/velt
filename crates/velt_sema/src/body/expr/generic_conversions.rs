@@ -573,7 +573,7 @@ impl FnCx<'_, '_> {
             optional: false,
         });
         let arrow = mk(ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: ps,
             ret: None,
             throws: None,

@@ -375,6 +375,37 @@ fn every_part_of_a_program_comes_back() {
     assert_eq!(encode(&back), bytes);
 }
 
+/// A body put away comes back whole, is written as the function's own, and counts as none meanwhile,
+/// but for its parameters' locals.
+#[test]
+fn a_body_put_away_comes_back() {
+    let p = program();
+    let mut away = p.clone();
+    away.funcs.iter_mut().for_each(Function::pack);
+    let bodies = p.funcs.iter().filter(|f| !f.blocks.is_empty()).count();
+    let packed = away.funcs.iter().filter(|f| f.is_packed());
+    assert_eq!(packed.clone().count(), bodies);
+    for f in packed {
+        assert!(f.blocks.is_empty() && f.locs.is_empty());
+        assert_eq!(f.locals.len(), f.params.len());
+    }
+    assert!(bodies > 0 && whole(&away) != whole(&p));
+    for (f, whole) in away.funcs.iter().zip(&p.funcs) {
+        assert_eq!(format!("{:?}", f.whole()), format!("{whole:?}"));
+        assert_eq!(
+            f.is_packed(),
+            matches!(f.whole(), std::borrow::Cow::Owned(_))
+        );
+    }
+    assert_eq!(encode(&away), encode(&p));
+    // Twice is once.
+    away.funcs.iter_mut().for_each(Function::pack);
+    for _ in 0..2 {
+        away.funcs.iter_mut().for_each(Function::unpack);
+        assert!(whole(&away) == whole(&p));
+    }
+}
+
 /// A `NaN` keeps its bits, which printing doesn't show.
 #[test]
 fn a_nan_keeps_its_bits() {

@@ -13,7 +13,7 @@ import { utf8Decode } from "velt/encoding";
 import { join } from "velt/path";
 import { isFile } from "../files/kind";
 import { absolute, parentOf, relative } from "../files/paths";
-import { ManifestRefused } from "../manifest/manifest_at";
+import { ManifestRefused } from "../manifest/manifest_refused";
 import { VpmError } from "../vpm_error";
 import { lists } from "./globs";
 

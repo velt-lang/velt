@@ -203,7 +203,7 @@ impl<'a> visit::Visit<'a> for Places {
         let values = sig.params.iter().filter_map(|p| p.default.as_ref());
         self.run.extend(values.map(|v| v.span));
         for p in &sig.params {
-            self.pattern(p.pattern.as_ref());
+            self.pattern(p.pattern.as_deref());
         }
     }
 
@@ -222,7 +222,7 @@ impl<'a> visit::Visit<'a> for Places {
             ast::ExprKind::Arrow { params, .. } => {
                 self.run.push(e.span);
                 for p in params {
-                    self.pattern(p.pattern.as_ref());
+                    self.pattern(p.pattern.as_deref());
                     if let Some(value) = &p.default {
                         visit::walk_expr(value, self);
                     }

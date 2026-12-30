@@ -96,6 +96,34 @@ impl Defs {
         self.kept.push(def);
     }
 
+    /// The list with each definition at the place `to` says, of `len` places. One nobody takes has what `left`
+    /// says of it, one of `before`'s.
+    pub(crate) fn placed(
+        self,
+        to: &[DefId],
+        len: usize,
+        before: &Defs,
+        left: impl Fn(usize) -> Def,
+    ) -> Defs {
+        let mut taken = vec![false; len];
+        to.iter().for_each(|d| taken[d.0 as usize] = true);
+        let mut heads: Vec<DefId> = self.heads.iter().map(|d| to[d.0 as usize]).collect();
+        let stay = before.heads.iter().filter(|d| !taken[d.0 as usize]);
+        heads.extend(stay);
+        heads.sort_unstable();
+        let mut placed: Vec<Option<Def>> = (0..len).map(|_| None).collect();
+        let ids: Vec<DefId> = self.present().map(|(d, _)| d).collect();
+        for (d, def) in ids.into_iter().zip(self.kept) {
+            placed[to[d.0 as usize].0 as usize] = Some(def);
+        }
+        let defs = placed.into_iter().enumerate().map(|(i, d)| match d {
+            Some(d) => d,
+            None if taken[i] => Def::Absent,
+            None => left(i),
+        });
+        defs.collect::<Defs>().with_heads(heads)
+    }
+
     pub fn clear(&mut self) {
         *self = Defs::default();
     }

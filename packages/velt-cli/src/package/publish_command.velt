@@ -8,17 +8,18 @@ import { UsageError } from "../args/usage_error";
 import { Selection, selectsNothing, takeSelection } from "../members/selection";
 import { status, warning } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
-import { isLicenseFile, Manifest, WORKSPACE_FILE } from "registry-core";
+import { Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
 import {
   addNative,
   below,
+  changedBy,
   Bundles,
   checkPublic,
   findPackageRoot,
   findWorkspaceRoot,
   isFile,
-  listFiles,
+  licensesFor,
   Locations,
   ownManifestAt,
   META_FILE,
@@ -98,7 +99,12 @@ export async function publishCommand(
   await publishMembers(
     workspace,
     members,
-    checkImports,
+    async (root, onlyLibraries) => {
+      checkUnchanged(root);
+      if (!onlyLibraries) {
+        await checkImports(root);
+      }
+    },
     async (root, onlyLibraries) => await publishOne(root, {
       ...args,
       nativeOnly: onlyLibraries,
@@ -127,8 +133,19 @@ async function checkImports(root: string): Promise<void> throws VpmError {
   }
 }
 
+/** Throws when a local file changes how the package at `root` is built here. */
+function checkUnchanged(root: string): void throws VpmError {
+  const local = changedBy(root);
+  if (local != null) {
+    throw new VpmError(
+      `\`${local}\` is in force here, and what is published must be what was built and tested without it: move it away, build and test, then publish`,
+    );
+  }
+}
+
 /** Publishes the package at `root`. */
 async function publishOne(root: string, args: PublishArgs): Promise<void> throws VpmError {
+  checkUnchanged(root);
   const { nativeOnly } = args;
   const manifest = ownManifestAt(root);
   // Before anything is built for it.
@@ -167,12 +184,28 @@ async function publishOne(root: string, args: PublishArgs): Promise<void> throws
 
 /** Names the license files that go with the package, and what looks like one and doesn't. */
 function sayLicenses(root: string): void throws VpmError {
-  const licenses = listFiles(root).filter(isLicenseFile);
-  if (licenses.length > 0) {
-    status("License", licenses.join(", "));
+  const { dir, names, left, why } = licensesFor(root);
+  const shared = dir != root;
+  if (names.length > 0) {
+    status("License", `${names.join(", ")}${shared ? " (the workspace's)" : ""}`);
+  } else {
+    const where = shared ? `, or beside ${WORKSPACE_FILE} for every member` : "";
+    warning(
+      `no license file, so nobody is told what they may do with it: put a LICENSE beside ${MANIFEST_FILE}${where}`,
+    );
   }
-  for (const left of unpublishedLicenses(root)) {
-    warning(`not published: ${left}`);
+  if (left.length > 0) {
+    warning(
+      `not published: the workspace's ${left.join(", ")}, as ${why ?? ""}; put a copy beside ${MANIFEST_FILE} if it holds for it`,
+    );
+  }
+  for (const other of unpublishedLicenses(root, !shared)) {
+    warning(`not published: ${other}`);
+  }
+  if (shared) {
+    for (const other of unpublishedLicenses(dir)) {
+      warning(`not published: ${other}, beside ${WORKSPACE_FILE}`);
+    }
   }
 }
 

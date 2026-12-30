@@ -317,8 +317,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(err_bb);
         let ev = self.cx.view(rty, 1);
         let ep = proj(&proj(&rp, Proj::Cast(ev)), Proj::Field(1));
-        self.report_uncaught(&ep, err);
-        self.drop_glue(ep, err);
+        // Keep the reporter's scratch space out of the frame of an inlined main.
+        // Its caller still has to run the module and scheduler cleanup.
+        if self.cx.hir.types().one_error.is_some() && self.cx.ty(err) == Ty::Ptr {
+            let f = self.cx.func(Work::Glue(super::glue::Glue::ReportMain, err));
+            self.call(vir::Callee::Func(f), vec![Operand::Copy(ep)], None, false);
+        } else {
+            self.report_uncaught(&ep, err);
+            self.drop_glue(ep, err);
+        }
         self.store(code.clone(), cint(1, Ty::I32));
         self.goto(join);
         self.switch_to(ok_bb);
@@ -333,6 +340,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(code)
+    }
+
+    pub(super) fn report_main_body(&mut self, err: vir::Local, ty: TyId) {
+        let ep = Place::local(err);
+        self.report_uncaught(&ep, ty);
+        self.drop_glue(ep, ty);
+        self.terminate(Terminator::Return(super::unit()));
     }
 
     /// `Uncaught <Name>: <message>` (an `Error`) or `Uncaught <value>` (anything else) on stderr

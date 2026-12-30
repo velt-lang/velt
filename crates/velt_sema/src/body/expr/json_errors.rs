@@ -242,7 +242,7 @@ impl FnCx<'_, '_> {
                 continue;
             };
             let body = crate::body::driver::decl_body(self.cx.modules[f.module], d);
-            if MayThrow::block(body, reads) {
+            if MayThrow::block(&body, reads) {
                 found.push(m);
             }
         }

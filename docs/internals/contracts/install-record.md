@@ -33,6 +33,7 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 | `install [--target <triple>] [--locked]` | installs the package and writes its record (below) |
 | `index <package>` | the registry's index of the package as JSON, or `null`; the editor's, in seconds |
 | `search <text>` | what `velt search --json` prints; the editor's |
+| `local` | what `package.local.velt` files make of the package, as JSON: `files`, `places` (where one is looked for) and `manifest`, the text of the merged `package.velt`; it fetches and writes nothing |
 | `zig <version>` | the path of the pinned zig, downloaded first when it isn't there |
 
 ## What `velt` asks `veltc`
@@ -49,7 +50,7 @@ manifest), `native headers`, `native build` and `clean --cache`.
 `<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
 packages of the last install, so that a build opens them without resolving anything.
 `packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
-`format` (3).
+`format` (4).
 
 | Field | |
 |---|---|
@@ -59,7 +60,9 @@ packages of the last install, so that a build opens them without resolving anyth
 | `fromSource` | `$VELT_NATIVE_FROM_SOURCE`, `""` when it isn't set |
 | `locked` | whether `--locked` accepts the lockfile as it is |
 | `workspace`, `members` | the workspace's root, or `null`, and its members' directories |
-| `inputs` | every manifest, the lockfile, the workspace file and those of other workspaces whose members are path dependencies, each with its SHA-256 (`""` for one that wasn't there) |
+| `inputs` | every manifest, each place a `package.local.velt` could be, the lockfile, the workspace file and those of other workspaces whose members are path dependencies, each with its SHA-256 (`""` for one that wasn't there) |
+| `localChoice`, `localFound` | which local files were asked for (`auto`, `none`, `locked`, a path, or `held:` and those `velt dev` started with), and whether there is one; without one each choice but a path gives the same |
+| `localFiles`, `localLine`, `localManifest` | the files that changed something, what every command says of them, and the text of the root's `package.velt` with their fields (`null`: its own) |
 | `warnings` | what each command tells the user (a yanked version) |
 | `packages` | the graph, the root first: `name`, `root`, `dependencies` and `npm` (name → directory; the root's and a member's own have its `devDependencies` too), `devNpm` (the names of `npm` that only those provide), `fetched`, `checkout`, `prebuilt` and `fromSource` (the directory of its C libraries, or of their sources) |
 | `trees` | every fetched tree: `kind`, `dir`, `checksum`, `fetchedAt` |
@@ -69,7 +72,7 @@ Paths have `/` on every system.
 A record is **current** when its `format` and `velt` are the reader's; its target, registry, cache and
 `fromSource` are this command's; its first package is the one that is built (a copied directory brings the
 original's record); `locked` is true if the command has `--locked`; the workspace found and
-its members are the same; every input has the hash it had; and every fetched tree passes the check a
+its members are the same; the local files asked for are, if there is one; every input has the hash it had; and every fetched tree passes the check a
 no-op build makes (`TreeCheck::Directories`). Otherwise `veltc` asks for `install` and reads it again.
 In the background, where nobody asked for it, it doesn't: without a current record it makes nothing. So
 `velt install`, `add` and `update` write the record of the package they install.

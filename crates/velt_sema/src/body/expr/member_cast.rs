@@ -200,7 +200,7 @@ impl FnCx<'_, '_> {
         let arm = |x: &ast::Expr| {
             let kind = ast::ExprKind::Cast {
                 expr: Box::new(x.clone()),
-                ty: ty.clone(),
+                ty: Box::new(ty.clone()),
             };
             Box::new(super::callback::synth(kind, x.span))
         };
