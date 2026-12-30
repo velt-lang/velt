@@ -1,0 +1,16 @@
+// What is stored into a parsed object: a primitive that an operator gives, or an object others have (#8084).
+type I = { n: number };
+function put(o: any): void { o.n = 9;
+}
+function main(): void {
+const g: any = JSON.parse('{"a":{"n":4}}');
+const h: any = JSON.parse('{"n":1}');
+let p: any = 1;
+p = h;
+g.a = p;
+const c = g.a as I;
+h.n = 9;
+console.log(c.n);
+}
+main();
+put({ n: 1 });

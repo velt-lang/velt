@@ -14,11 +14,20 @@ use velt_common::Span;
 use super::held::{Sites, Var};
 use super::looks;
 use crate::hir::{
-    Callee, Def, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::visit_ref::{self as visit, Visit};
 
 const WALK: &str = velt_common::std_hook!(any_walk);
+
+/// The operators on an `any`: what they give is a primitive, and they keep none of what they are given.
+const OPERATORS: [&str; 5] = [
+    velt_common::std_hook!(any_add),
+    velt_common::std_hook!(any_number_of),
+    velt_common::std_hook!(any_operand_number),
+    velt_common::std_hook!(any_relational),
+    velt_common::std_hook!(any_loose_eq),
+];
 
 /// The groups (module docs), by number.
 #[derive(Default)]
@@ -29,6 +38,8 @@ pub(super) struct Apart {
     handed: Vec<bool>,
     /// The casts of a value of a group, by the span of the value.
     casts: FxHashMap<Span, usize>,
+    /// The hidden variables that hold a primitive as an `any`: what `d.n += 1` stores.
+    primitive: FxHashSet<Var>,
     /// The uses that hand nothing on, by the expression.
     known: FxHashSet<*const Expr>,
 }
@@ -73,6 +84,40 @@ impl Sites<'_, '_> {
     fn know(&mut self, e: &Expr) {
         if let Some((_, at)) = self.group(e) {
             self.apart.known.insert(at);
+        }
+    }
+
+    fn is_operator(&self, callee: &Callee) -> bool {
+        let one = |d: &DefId| {
+            let is =
+                |h: &str| matches!(self.cx.std_def(h), Some(crate::ctx::Item::Def(o)) if o == *d);
+            OPERATORS.iter().any(|h| is(h))
+        };
+        matches!(callee, Callee::Def(d, _) if one(d))
+    }
+
+    /// Is the value of `e`, an `any` maybe, a primitive whatever it is made of?
+    fn is_primitive(&self, e: &Expr) -> bool {
+        match &e.kind {
+            _ if super::plain(self.cx, e.ty) => true,
+            E::ToDyn { expr, .. } => self.is_primitive(expr),
+            E::Local(l, _) => self.apart.primitive.contains(&(self.f, *l)),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } => args.first().is_some_and(|x| self.is_primitive(x)),
+            E::Call { callee, .. } => self.is_operator(callee),
+            _ => false,
+        }
+    }
+
+    /// Is `l` a variable the compiler made, which is given one value?
+    fn is_hidden(&self, l: LocalId) -> bool {
+        match self.cx.defs.get(self.f.0 as usize) {
+            Some(Some(Def::Fn(f))) => {
+                (f.body.locals.get(l.0 as usize)).is_some_and(|l| l.name.starts_with('<'))
+            }
+            _ => false,
         }
     }
 
@@ -122,7 +167,9 @@ impl Sites<'_, '_> {
                 init: Some(init),
             } => {
                 let v = (self.f, *local);
-                if self.is_parse(init) {
+                if self.is_hidden(*local) && self.is_primitive(init) {
+                    self.apart.primitive.insert(v);
+                } else if self.is_parse(init) {
                     self.apart.of.insert(v, (self.apart.handed.len(), false));
                     self.apart.handed.push(false);
                 } else if let Some((g, at)) = self.group(init) {
@@ -190,17 +237,16 @@ impl Sites<'_, '_> {
                 }
                 // What is written is a use of its own. An object put into a value is one others may have.
                 (Intrinsic::AnySet, [x, rest @ ..]) => {
-                    let plain = |v: &Expr| match &v.kind {
-                        E::ToDyn { expr, .. } => super::plain(self.cx, expr.ty),
-                        _ => super::plain(self.cx, v.ty),
-                    };
-                    if rest.last().is_some_and(plain) {
+                    if rest.last().is_some_and(|v| self.is_primitive(v)) {
                         self.know(x);
                     }
                 }
                 _ if looks::tests(*i) => args.iter().for_each(|x| self.know(x)),
                 _ => {}
             },
+            E::Call { callee, args } if self.is_operator(callee) => {
+                args.iter().for_each(|x| self.know(x));
+            }
             _ => {}
         }
     }
