@@ -559,6 +559,7 @@ fn model_json(m: &velt_sema::generated::model::Model) -> Value {
                     "literal": t.literal,
                     "mayBeProxy": t.may_be_proxy,
                     "keepsKeys": t.keeps_keys,
+                    "declaresGetter": t.declares_getter,
                     "hasProperties": t.has_properties,
                     "classValue": t.class_value,
                     "dynamic": t.dynamic,

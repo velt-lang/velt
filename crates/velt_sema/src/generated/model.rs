@@ -83,6 +83,8 @@ pub struct ModelType {
     pub may_be_proxy: bool,
     /// Whether an object of the type may have keys its type lacks (`crate::extra_keys`).
     pub keeps_keys: bool,
+    /// The class declares an instance getter, apart from any its base declares.
+    pub declares_getter: bool,
     /// A `function` with properties (`Object.assign(f, { … })`).
     pub has_properties: bool,
     /// A class used as a value (`typeof C`: its constructor and statics).
@@ -375,6 +377,10 @@ impl Builder {
                     })
                     .collect();
                 let (kind, base, span) = (a.kind, a.base, a.span);
+                m.declares_getter = kind == AdtKind::Class
+                    && a.methods
+                        .values()
+                        .any(|m| !m.is_static && cx.try_fn(m.def).is_some_and(|f| f.is_getter));
                 let decl_c_struct = a.c_struct;
                 // A fields-only interface's (no `struct` declaration): a typed proxy or a view
                 // may stand for it, as for an object type (`FnCx::may_be_typed_proxy`).
@@ -603,7 +609,12 @@ impl Model {
             h.str(&t.repr);
             h.str(&t.literal);
             h.u32(u32::from(t.may_be_proxy) | u32::from(t.keeps_keys) << 1);
-            let flags = [t.has_properties, t.class_value, t.dynamic];
+            let flags = [
+                t.declares_getter,
+                t.has_properties,
+                t.class_value,
+                t.dynamic,
+            ];
             h.u32(flags.iter().fold(0, |acc, &b| acc << 1 | u32::from(b)));
             h.str(&t.private_field);
             h.str(t.ctor_access);

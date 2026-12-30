@@ -31,7 +31,13 @@ import {
   share,
   stdUsed,
 } from "velt/lang/intrinsics";
-import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import {
+  jsonKeyLeftOut,
+  jsonKeyListPause,
+  jsonKeyListResume,
+  jsonKeysListed,
+  jsonListedValue,
+} from "velt/encoding/json/key_list";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
 
@@ -321,8 +327,32 @@ function writeElements(w: StringBuilder, v: any): void {
   w.append("]");
 }
 
+// A property list asks for the values by name, in its own order, including
+// inherited getters. A getter's own JSON.stringify runs without this list.
+function writeListed(w: StringBuilder, v: any, keys: string[]): void {
+  w.append("{");
+  let sep = false;
+  for (const key of keys) {
+    if (jsonFaulted()) {
+      break;
+    }
+    const x = jsonListedValue(v, key);
+    if (jsonPresent(x)) {
+      sep = writeJsonMember(w, x, key, sep);
+    }
+  }
+  w.append("}");
+}
+
 /** The members of an object, a class instance, a struct or a record, in `order`. */
 function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
+  if (stdUsed("jsonKeyList") && stdUsed("accessors") && typeOf(v).kind == "class") {
+    const keys = jsonKeysListed();
+    if (keys != null) {
+      writeListed(w, v, keys);
+      return;
+    }
+  }
   const n = entryCount(v);
   if (n < 0) {
     unsupported();

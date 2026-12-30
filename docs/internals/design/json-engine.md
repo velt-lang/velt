@@ -188,7 +188,7 @@ requires identical bytes.
 | Key order: index-like keys first, ascending; a repeated key keeps its last value in its first place; `__proto__` is an ordinary key | fuzz `values`; goldens `json_duplicate_keys`, `record_json_index_order` |
 | Syntax errors: Node's message and UTF-16 position | goldens `json_parse_syntax_node`, `json_error_paths` |
 | `toJSON(key)` runs before a replacer; `undefined`, functions and symbols skipped in objects, `null` in arrays | goldens `json_to_json`, `any_json_undefined`, `void_field_any_json` |
-| Getters of object literals run and are written; class prototype getters are not; symbol keys are skipped | goldens `any_literal_accessor_json_only`, `any_literal_getter_unions`, `symbol_keys` |
+| Getters of object literals run. A key list reads the class prototype getters it names, in order. Symbol keys are skipped. | goldens `any_literal_accessor_json_only`, `any_literal_getter_unions`, `json_listed_getter`, `symbol_keys` |
 | Proxies go through `ownKeys`, `getOwnPropertyDescriptor`, `get` | golden `proxy_json` |
 
 Differences from Node:

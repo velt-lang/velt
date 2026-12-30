@@ -1,0 +1,13 @@
+{"n":1}
+first
+next
+{"first":"{\"inside\":3}","next":2,"n":2}
+next
+{"row":{"n":2,"next":3}}
+next
+[{"next":4,"n":4}]
+skipped
+{"n":4}
+once
+next
+{"next":2,"n":2}

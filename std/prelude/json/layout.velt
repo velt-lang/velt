@@ -5,9 +5,9 @@
 import { JSON } from "velt/prelude/json/json";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { propertyList, relayout } from "velt/encoding/json/relayout";
-import { hookCall, noteStdUse } from "velt/lang/intrinsics";
+import { hookCall, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
-import { jsonFaulted } from "velt/lang/hooks/json_fault";
+import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 import { jsonThrowKept, writeJsonTop } from "velt/encoding/json/generated";
 import { jsonKeyListBegin, jsonKeyListEnd } from "velt/encoding/json/key_list";
 import { StringBuilder } from "velt/text/string_builder";
@@ -99,7 +99,14 @@ function jsonListedText<T>(value: T, keys: string): string {
   const prev = jsonKeyListBegin(keys.length > 0 ? propertyList(keys) : null);
   writeJsonTop<T>(w, value);
   jsonKeyListEnd(prev);
-  jsonThrowKept<T>();
+  // Even a class with only plain fields can have a listed getter that threw.
+  if (stdUsed("accessors")) {
+    if (jsonFaulted()) {
+      jsonThrow();
+    }
+  } else {
+    jsonThrowKept<T>();
+  }
   return w.take();
 }
 

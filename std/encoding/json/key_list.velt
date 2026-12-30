@@ -10,6 +10,7 @@
 // writers set it aside around the program's code they call (a `toJSON`, a getter, a proxy's
 // traps), so that what it writes, with `JSON.stringify` or `writeJson`, is written without it.
 
+import { jsonThrew } from "velt/lang/hooks/json_fault";
 import {
   addressLoad,
   addressStore,
@@ -95,6 +96,29 @@ export function jsonKeyLeftOut(name: string): bool {
     }
   }
   return true;
+}
+
+// A getter of the program can throw, even when none of the fields can.
+function readListed(v: any, key: string): any throws Error {
+  return v[key];
+}
+
+/** Read a listed property with the outer list set aside while a getter runs. */
+export function jsonListedValue(v: any, key: string): any {
+  const list = jsonKeyListPause();
+  let x: any = undefined;
+  try {
+    x = readListed(v, key);
+  } catch (e) {
+    jsonThrew(e);
+  }
+  jsonKeyListResume(list);
+  return x;
+}
+
+/** Whether the writer is reading the properties a key list names. */
+export function jsonKeyListActive(): bool {
+  return KEY_LIST.get() != 0;
 }
 
 /** The members this thread's property list names, in its order; null when no list applies. */

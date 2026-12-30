@@ -198,6 +198,21 @@ export function extendsDate(model: Model, t: Type): bool {
   return false;
 }
 
+/** Can a property list name a getter of this class, including an inherited one? */
+export function hasGetter(model: Model, t: Type): bool {
+  let c = t;
+  while (c.kind == "class") {
+    if (c.declaresGetter) {
+      return true;
+    }
+    if (c.base < 0) {
+      break;
+    }
+    c = model.type(c.base);
+  }
+  return false;
+}
+
 /** The `toJSON` method of `t`, if it has one a generator can call. */
 export function toJsonMethod(t: Type): i64 {
   for (let i: i64 = 0; i < (t.methods.length as i64); i++) {

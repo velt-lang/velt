@@ -44,10 +44,16 @@ impl Cx<'_> {
 
     /// The entry of `ty`'s `any` table for the slot, `None` for null.
     pub(super) fn accessor_entry(&mut self, ty: TyId) -> Option<(i128, Const)> {
-        if !self.asks_accessors() || self.accessor_lengths(ty) == 0 {
+        // A JSON property list reads a getter on the object itself. It needs to
+        // know whether there are accessors, but never needs the receiver slot.
+        let receiver = self.asks_accessors();
+        if !(receiver || self.std_used("jsonKeyList")) || self.accessor_lengths(ty) == 0 {
             return None;
         }
         self.note_std_use(SOME);
+        if !receiver {
+            return None;
+        }
         let f = self.func(Work::Glue(Glue::AnyAccessor, ty));
         Some((SLOT_ACCESSOR, Const::Func(f)))
     }

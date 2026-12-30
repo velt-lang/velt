@@ -24,6 +24,7 @@ import {
   dynamicArms,
   extendsDate,
   genericTest,
+  hasGetter,
   rawEmpty,
   isDynamic,
   isRecursive,
@@ -294,6 +295,12 @@ function writeGuarded(out: Output, model: Model, t: Type, v: string, raw: bool):
   if (isError(model, t)) {
     out.line(`${raw ? "writeJsonAnyRaw" : "writeJsonAny"}(w, ${v}, "");`);
     return;
+  }
+  // A list can name a getter on the prototype, outside the fields in the model.
+  // A toJSON, if any, has already run.
+  if (!raw && hasGetter(model, t)) {
+    out.line(`if (stdUsed("jsonKeyList") && jsonKeyListActive()) {`);
+    out.line(`writeJsonResult(w, jsonHeld(${v}), ""); return; }`);
   }
   const recursive = isRecursive(model, t);
   if (recursive) {

@@ -8,6 +8,7 @@ import {
   dynamicArms,
   hidden,
   hiddenKey,
+  hasGetter,
   isDynamic,
   keyOrder,
   member,
@@ -46,7 +47,13 @@ export function runsCode(model: Model, id: i64, seen: i64[]): bool {
   }
   seen.push(id);
   const t = model.type(id);
-  if (isDynamic(t) || t.kind == "interface" || t.kind == "date" || toJsonMethod(t) >= 0) {
+  if (
+    isDynamic(t) ||
+    t.kind == "interface" ||
+    t.kind == "date" ||
+    toJsonMethod(t) >= 0 ||
+    hasGetter(model, t)
+  ) {
     return true;
   }
   for (const f of t.fields) {
