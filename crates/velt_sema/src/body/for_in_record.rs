@@ -116,17 +116,17 @@ impl FnCx<'_, '_> {
                 };
                 let has = syn.method(rec, has, vec![syn.name(&entry)]);
                 let gone = syn.stmt(ast::StmtKind::If {
-                    cond: syn.expr(E::Unary {
+                    cond: Box::new(syn.expr(E::Unary {
                         op: ast::UnaryOp::Not,
                         expr: Box::new(has),
-                    }),
+                    })),
                     then: syn.block(vec![syn.stmt(ast::StmtKind::Continue(None))]),
                     els: None,
                 });
                 let mut inner = vec![gone];
                 let (kind, pattern) = match own {
                     true => {
-                        inner.push(syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+                        inner.push(syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
                             kind,
                             pattern: pattern.clone(),
                             ty: None,
@@ -134,7 +134,7 @@ impl FnCx<'_, '_> {
                             span: pattern.span,
                             c_const: false,
                             c_global: None,
-                        })));
+                        }))));
                         let name = ast::PatternKind::Ident(syn.ident(&entry));
                         let span = pattern.span;
                         let id = pattern.id;
@@ -152,8 +152,8 @@ impl FnCx<'_, '_> {
                 inner.push(syn.stmt(ast::StmtKind::Block(body.clone())));
                 syn.stmt(ast::StmtKind::ForOf {
                     kind,
-                    pattern,
-                    iter: syn.name(&list),
+                    pattern: Box::new(pattern),
+                    iter: Box::new(syn.name(&list)),
                     body: syn.block(inner),
                     is_await: false,
                 })
@@ -235,7 +235,7 @@ impl FnCx<'_, '_> {
             )),
         });
         let end = syn.stmt(ast::StmtKind::If {
-            cond: syn.member(syn.name(&walk), "done"),
+            cond: Box::new(syn.member(syn.name(&walk), "done")),
             then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
             els: None,
         });
@@ -253,11 +253,11 @@ impl FnCx<'_, '_> {
         };
         let mut inner = self.record_step(syn, (&walk, &keys), &rec, vec![syn.expr_stmt(step), end]);
         inner.extend([
-            syn.stmt(ast::StmtKind::Var(key)),
+            syn.stmt(ast::StmtKind::Var(Box::new(key))),
             syn.stmt(ast::StmtKind::Block(body.clone())),
         ]);
         syn.stmt(ast::StmtKind::While {
-            cond: syn.expr(E::Lit(ast::Lit::Bool(true))),
+            cond: Box::new(syn.expr(E::Lit(ast::Lit::Bool(true)))),
             body: syn.block(inner),
         })
     }
@@ -284,7 +284,7 @@ impl FnCx<'_, '_> {
         let index = |e: ast::Expr| {
             syn.expr(E::Cast {
                 expr: Box::new(e),
-                ty: syn.named_type("usize"),
+                ty: Box::new(syn.named_type("usize")),
             })
         };
         let args = (rec, syn.name(keys), index(at()));
@@ -300,12 +300,12 @@ impl FnCx<'_, '_> {
             ]))),
         });
         let end = syn.stmt(ast::StmtKind::If {
-            cond: syn.binary(ast::BinaryOp::Eq, at(), syn.int(0)),
+            cond: Box::new(syn.binary(ast::BinaryOp::Eq, at(), syn.int(0))),
             then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
             els: None,
         });
         vec![syn.stmt(ast::StmtKind::If {
-            cond: syn.member(syn.name(walk), "listed"),
+            cond: Box::new(syn.member(syn.name(walk), "listed")),
             then: syn.block(vec![syn.expr_stmt(step), end]),
             els: Some(Box::new(syn.stmt(ast::StmtKind::Block(syn.block(plain))))),
         })]

@@ -112,9 +112,71 @@ export function last(xs: number[]): number { return told(() => \"1\") ? 0 : xs[2
         "<div><Press onPress={() => { count.value += 1; }}>Turn</Press><Side",
         1,
     );
-    for text in [with.as_str(), first.as_str(), app] {
+    for (i, text) in [with.as_str(), first.as_str(), app].iter().enumerate() {
         let out = d.reload(&[("buttons.velt", text)]);
         assert!(matches!(out, Reload::Warm), "{out:?}: {text}");
+        // (The first one's `Press` makes types the program had not.)
+        assert!(i == 0 || d.whole.is_none(), "{i}: {:?}", d.whole);
+    }
+}
+
+/// A function literal that comes and goes again and again: in a component of a constant, in a method of a class, one
+/// that changes what it captures. Nothing else of the program is lowered again, also where it takes functions out of
+/// an `any`, whose own literals are gone with each check, and the functions the passes make get other numbers.
+#[test]
+fn a_literal_that_comes_and_goes_leaves_the_rest_as_it_was() {
+    let held = "export class Knot { n = 1; toString(radix?: number): string { return `k${radix ?? this.n}`; } }
+type Kid = boolean | string | i64 | f64 | Knot | null | undefined;
+export function told(f: any): boolean { const g = f as () => Kid | Kid[] | (Kid | Kid[])[]; return g() === null; }
+";
+    let app = "import { component } from \"kit\";
+import { Knot, told } from \"./held\";
+function Press(props: { onPress: () => void; children?: string }) { props.onPress(); return <span>{props.children ?? \"\"}</span>; }
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  return () => { return <div><Press onPress={() => { count.value = 2; }}>Two</Press><p>{count.value} clicks</p></div>; };
+});
+export const Links = component(({ signal, name }) => {
+  const seen = signal(5);
+  return () => <span class={name}>Links: {seen.value}</span>;
+});
+class Steps {
+  all: (() => number)[] = [];
+  fill(n: number): number { this.all.push(() => n); return this.all.length; }
+}
+export function last(xs: number[]): number {
+  let most = 0;
+  const l = [new Knot()];
+  const text = `${l}`;
+  xs.forEach((x) => { most += x; });
+  return told(() => \"1\") ? 0 : most + text.length + new Steps().fill(2);
+}
+";
+    let edits = [
+        (
+            "<p>{count",
+            "<Press onPress={() => { count.value += 1; }}>Turn</Press><p>{count",
+        ),
+        (
+            "this.all.push(() => n);",
+            "this.all.push(() => n); this.all.push(() => n * 2);",
+        ),
+        (
+            "most += x; });",
+            "most += x; }); xs.forEach((x) => { most -= x / 2; });",
+        ),
+    ];
+    let mut d = super::bodies::gallery_with(app, &[("held.velt", held)]);
+    for (from, to) in edits {
+        assert!(app.contains(from), "{from}");
+        let with = app.replacen(from, to, 1);
+        for round in 0..5 {
+            for text in [with.as_str(), app] {
+                let out = d.reload(&[("buttons.velt", text)]);
+                assert!(matches!(out, Reload::Warm), "{out:?}: {to}, {round}");
+                assert_eq!(d.whole, None, "{to}, {round}, with: {}", text == with);
+            }
+        }
     }
 }
 
@@ -159,14 +221,14 @@ function main() { console.log(run(1)); }
 }
 
 /// The `<toString>` of a class whose own takes a parameter is made by the passes after the bodies' check,
-/// so its number is another's once a closure is added. Lowered code that calls it is not kept.
+/// so its number is another's once a closure is added, which lowered code calls it by: it has it back.
 #[test]
-fn a_closure_that_takes_the_number_of_a_lowered_function_lowers_whole() {
+fn a_function_whose_number_a_closure_takes_has_it_back() {
     let main = "class P { toString(radix?: number): string { return `p${radix ?? 0}`; } }
 function text(p: P): string { const l: P[] = [p]; return `${l}` + l.join(); }
 function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(text(new P()), run([1])); }
@@ -178,11 +240,7 @@ function main() { console.log(text(new P()), run([1])); }
     );
     let out = d.reload(&[("main.velt", &added)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let whole = d.whole.clone().unwrap_or_default();
-    assert!(
-        whole.contains("a function made after the bodies"),
-        "{whole}"
-    );
+    assert_eq!(d.whole, None);
 }
 
 /// Two classes of one name, in two functions or two files, of which the second alone is lowered: the
@@ -198,7 +256,7 @@ fn classes_of_one_name_are_told_apart_when_their_numbers_move() {
     let second = "const l: P[] = [new P()]; return `${l}` + l.join();";
     let rest = "function apply(f: (x: number) => number, x: number): number { return f(x); }
 function run(xs: number[]): number {
-  const one = apply((x) => x + xs.length, 2);
+  const one = apply((x) => x + xs.length, xs.length) + apply((x) => x - xs.length, 1);
   return one;
 }
 function main() { console.log(first(), second(), run([1])); }
@@ -222,10 +280,6 @@ function main() { console.log(first(), second(), run([1])); }
         );
         let out = d.reload(&[("main.velt", &added)]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
-        let whole = d.whole.clone().unwrap_or_default();
-        assert!(
-            whole.contains("a function made after the bodies"),
-            "{whole}"
-        );
+        assert_eq!(d.whole, None);
     }
 }

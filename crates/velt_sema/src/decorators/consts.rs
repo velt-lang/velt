@@ -94,7 +94,7 @@ fn eval(f: &Fold, m: usize, e: &ast::Expr, depth: u32) -> Result<ConstTree, Span
     Ok(match &e.kind {
         ast::ExprKind::Lit(lit) => match lit {
             ast::Lit::Int { value, .. } => {
-                ConstTree::Int(i128::try_from(*value).map_err(|_| e.span)?)
+                ConstTree::Int(i128::try_from(value.get()).map_err(|_| e.span)?)
             }
             ast::Lit::Float { value, .. } => ConstTree::Float(value.to_bits()),
             ast::Lit::Str(s) => ConstTree::Str(s.clone()),

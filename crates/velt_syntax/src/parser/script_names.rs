@@ -137,7 +137,7 @@ type ParamParts<'a> = (&'a Ident, Option<&'a Pattern>, Option<&'a Expr>);
 fn fn_params(params: &[Param]) -> Vec<ParamParts<'_>> {
     params
         .iter()
-        .map(|p| (&p.name, p.pattern.as_ref(), p.default.as_ref()))
+        .map(|p| (&p.name, p.pattern.as_deref(), p.default.as_deref()))
         .collect()
 }
 
@@ -463,7 +463,7 @@ impl Names {
             ExprKind::Arrow { params, body, .. } => {
                 let params: Vec<ParamParts> = params
                     .iter()
-                    .map(|p| (&p.name, p.pattern.as_ref(), p.default.as_ref()))
+                    .map(|p| (&p.name, p.pattern.as_deref(), p.default.as_deref()))
                     .collect();
                 self.function(None, &params, |n| match body {
                     ArrowBody::Expr(e) => n.expr(e),

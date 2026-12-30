@@ -99,7 +99,7 @@ impl FnCx<'_, '_> {
             return false;
         };
         let left_out = |p: &ast::ArrowParam| p.optional || p.rest || p.default.is_some();
-        let direct = !is_async && self.is_void_task(params, ret, body);
+        let direct = !is_async && self.is_void_task(params, ret.as_deref(), body);
         if direct || !params.iter().all(left_out) {
             return false;
         }

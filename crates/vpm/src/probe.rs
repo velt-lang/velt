@@ -331,9 +331,15 @@ pub fn is_settled(time: u128) -> bool {
 }
 
 fn settled(time: u128) -> bool {
+    is_settled_at(time, std::time::SystemTime::now())
+}
+
+/// [`is_settled`], as of the instant `now`: taken before the first question, where what is asked is to be
+/// trusted later.
+pub fn is_settled_at(time: u128, now: SystemTime) -> bool {
     const TICK: u128 = 2_000_000_000; // FAT's 2 s, the coarsest time a file system keeps.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = now
+        .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     time + TICK < now
 }

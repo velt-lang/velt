@@ -163,3 +163,50 @@ fn a_program_whose_only_error_is_lowering_s_own_compiles_for_every_target() {
     let failed = failed.into_inner().unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// The two methods have different failure texts and locations, but the same return
+/// and drop. The golden checks the path that runs, including the final release.
+#[test]
+fn failed_interface_assertions_share_their_exit() {
+    shared_exit(
+        include_str!("../../../tests/golden/lang/assertion_exit.velt"),
+        "assertionFailed(",
+    );
+}
+
+#[test]
+fn failed_interface_assertions_share_their_exit_with_any() {
+    shared_exit(
+        include_str!("../../../tests/golden/lang/assertion_exit_any.velt"),
+        "textTypeError(",
+    );
+}
+
+fn shared_exit(source: &str, hook: &str) {
+    let dir = test_dir::TestDir::new();
+    let file = dir.path().join("assertion_exit.velt");
+    std::fs::write(&file, source).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--release", "--emit=vir"])
+        .arg(file)
+        .env("VELT_HOME", dir.path().join("home"))
+        .env("VELT_BUILD_STAMP", "off")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vir = String::from_utf8(out.stdout).unwrap();
+    let calls = |name: &str| {
+        vir.lines()
+            .filter(|l| l.contains("call fn#") && l.contains(name))
+            .count()
+    };
+    assert_eq!(calls("_Gcast_exit("), 2);
+    assert_eq!(calls(hook), 1);
+    if hook == "assertionFailed(" {
+        assert_eq!(calls("_Greportmain_"), 1);
+    }
+}

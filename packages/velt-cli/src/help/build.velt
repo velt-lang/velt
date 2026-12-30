@@ -7,6 +7,7 @@ import {
   CPU,
   DEBUG_INFO,
   FAIL_FAST,
+  LOCAL,
   LOCKED,
   MEMBER,
   NO_GENERATORS,
@@ -60,6 +61,7 @@ export function buildHelp(): CommandHelp {
       BACKEND,
       ["--emit <kind>", "vir | llvm (print VIR / LLVM IR and stop) | obj (object file only) | exe"],
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       [
         "--json",
@@ -107,6 +109,7 @@ export function runHelp(): CommandHelp {
       CPU,
       BACKEND,
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       VERBOSE,
     ],
@@ -178,6 +181,7 @@ export function checkHelp(): CommandHelp {
           "has (default: the host)",
       ],
       LOCKED,
+      LOCAL,
       NO_GENERATORS,
       VERBOSE,
     ],
@@ -219,6 +223,7 @@ export function devHelp(): CommandHelp {
       CPU,
       BACKEND,
       LOCKED,
+      LOCAL,
       VERBOSE,
       TIMINGS,
     ],
@@ -260,6 +265,7 @@ export function testHelp(): CommandHelp {
       ["--release", "build the tests optimized"],
       CPU,
       LOCKED,
+      LOCAL,
       ["--watch", "rerun on every change"],
       ["--jobs <n>, -j <n>", "run <n> test files at once (default: one per core)"],
       ["--no-run", "build the test programs without running them, and print their paths"],
@@ -345,9 +351,12 @@ export function lspHelp(): CommandHelp {
   return {
     name: "lsp",
     summary: "Language server on stdin/stdout (for editors)",
-    usage: ["lsp [--stdio]"],
+    usage: ["lsp [--stdio] [--local <file>|none]"],
     about: "",
-    options: [["--stdio", "accepted for editor compatibility (stdio is the only transport)"]],
+    options: [
+      ["--stdio", "accepted for editor compatibility (stdio is the only transport)"],
+      LOCAL,
+    ],
     examples: [["velt lsp", "started by the VS Code extension"]],
   };
 }

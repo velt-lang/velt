@@ -17,6 +17,7 @@ import { Locations } from "../registry/locations";
 import { Unreachable } from "../registry/unreachable";
 import { asVpmError, VpmError } from "../vpm_error";
 import { Candidate } from "./candidate";
+import { LocalOverrides } from "../local/local_overrides";
 import { Provider } from "./provider";
 import {
   conflict,
@@ -115,7 +116,8 @@ async function solve(
     // The root's own first, so each of its entries is selected before another package's requirement
     // of the same name.
     const root = pending.findIndex((r: Asked): bool => r.root);
-    const [asked] = pending.splice(root < 0 ? 0 : root, 1);
+    const [next] = pending.splice(root < 0 ? 0 : root, 1);
+    const asked = provider.led(next);
     const sel = selected.get(asked.name);
     if (sel != null) {
       selected.set(asked.name, alsoFor(selected, sel, asked));
@@ -259,6 +261,7 @@ export async function resolve(
   prefer: Lockfile | null,
   target: string | null,
   std: string | null = null,
+  local: LocalOverrides = new LocalOverrides([], null, []),
 ): Promise<Resolution> throws VpmError {
   const chain = [`${manifest.name} ${manifest.version}`];
   const provider = new Provider(
@@ -268,6 +271,7 @@ export async function resolve(
     new Map(),
     target,
     new StdModules(std, [manifest.name]),
+    local,
   );
   const without = (all: Named[]): Named[] throws VpmError => provider.std.without(
     all,
@@ -297,6 +301,7 @@ export async function resolveMembers(
   prefer: Lockfile | null,
   target: string | null,
   std: string | null = null,
+  local: LocalOverrides = new LocalOverrides([], null, []),
 ): Promise<Resolution> throws VpmError {
   const asked: Asked[] = [];
   for (const [dir, manifest] of members) {
@@ -309,6 +314,14 @@ export async function resolveMembers(
     });
   }
   const own = asked.map((a: Asked): string => a.name);
-  const provider = new Provider(loc, rootDir, prefer, members, target, new StdModules(std, own));
+  const provider = new Provider(
+    loc,
+    rootDir,
+    prefer,
+    members,
+    target,
+    new StdModules(std, own),
+    local,
+  );
   return await resolution(asked, provider);
 }

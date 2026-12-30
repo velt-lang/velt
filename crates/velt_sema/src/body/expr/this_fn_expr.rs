@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
         };
         let new = synth(
             ast::ExprKind::New {
-                class,
+                class: Box::new(class),
                 args: if uses_arguments(d) {
                     let yes = synth(ast::ExprKind::Lit(ast::Lit::Bool(true)), span);
                     vec![arrow, yes]
@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
             }
             let at = synth(
                 ast::ExprKind::Lit(ast::Lit::Int {
-                    value: i as u128,
+                    value: velt_common::U128::new(i as u128),
                     suffix: None,
                 }),
                 p.span,
@@ -175,16 +175,17 @@ impl FnCx<'_, '_> {
                         let x = ident("<rest>", p.span);
                         let conv = synth(
                             ast::ExprKind::Arrow {
-                                type_params: vec![],
+                                type_params: vec![].into(),
                                 params: vec![ast::ArrowParam {
                                     name: x.clone(),
                                     pattern: None,
-                                    ty: Some(named_ty("any", p.span)),
+                                    ty: Some(Box::new(named_ty("any", p.span))),
                                     default: None,
                                     optional: false,
                                     rest: false,
-                                }],
-                                ret: Some(elem.clone()),
+                                }]
+                                .into(),
+                                ret: Some(Box::new(elem.clone())),
                                 throws: None,
                                 body: ast::ArrowBody::Expr(Box::new(synth(
                                     ast::ExprKind::Ident(x),
@@ -252,7 +253,7 @@ impl FnCx<'_, '_> {
                                     ast::ExprKind::Lit(ast::Lit::Undefined),
                                     p.span,
                                 )),
-                                ty: named_ty("any", p.span),
+                                ty: Box::new(named_ty("any", p.span)),
                             },
                             p.span,
                         )),
@@ -275,7 +276,7 @@ impl FnCx<'_, '_> {
                         synth(
                             ast::ExprKind::Cond {
                                 cond: Box::new(cond),
-                                then: Box::new(def.clone()),
+                                then: def.clone(),
                                 els: Box::new(read),
                             },
                             p.span,
@@ -290,15 +291,15 @@ impl FnCx<'_, '_> {
                 span: p.name.span,
             };
             stmts.push(ast::Stmt {
-                kind: ast::StmtKind::Var(ast::VarDecl {
+                kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                     kind: ast::VarKind::Let,
                     pattern,
-                    ty: Some(p.ty.clone()),
+                    ty: Some(Box::new(p.ty.clone())),
                     init: Some(init),
                     span: p.span,
                     c_const: false,
                     c_global: None,
-                }),
+                })),
                 span: p.span,
             });
         }
@@ -309,7 +310,7 @@ impl FnCx<'_, '_> {
                 span: Span::new(span.file, span.lo, span.lo),
             },
             pattern: None,
-            ty: Some(any_ty.clone()),
+            ty: Some(Box::new(any_ty.clone())),
             default: None,
             optional: false,
             rest: false,
@@ -317,24 +318,24 @@ impl FnCx<'_, '_> {
         let arguments = ast::ArrowParam {
             name: ident(ARGUMENTS, span),
             pattern: None,
-            ty: Some(ast::TypeExpr {
+            ty: Some(Box::new(ast::TypeExpr {
                 kind: ast::TypeExprKind::Array(Box::new(any_ty)),
                 span,
-            }),
+            })),
             default: None,
             optional: false,
             rest: false,
         };
         Some(synth(
             ast::ExprKind::Arrow {
-                type_params: vec![],
-                params: vec![this, arguments],
-                ret: d.sig.ret.clone(),
+                type_params: vec![].into(),
+                params: vec![this, arguments].into(),
+                ret: d.sig.ret.clone().map(Box::new),
                 throws: d.sig.throws.clone(),
-                body: ast::ArrowBody::Block(ast::Block {
+                body: ast::ArrowBody::Block(Box::new(ast::Block {
                     stmts,
                     span: d.body.span,
-                }),
+                })),
                 is_async: d.sig.is_async,
             },
             span,
@@ -351,8 +352,8 @@ fn shared_this_fn(key: &str, made: ast::Expr, span: Span) -> ast::Expr {
     );
     let make = synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(made)),

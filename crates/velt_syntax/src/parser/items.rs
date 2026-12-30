@@ -454,7 +454,7 @@ impl<'a> Parser<'a> {
             generics,
             params,
             ret,
-            throws,
+            throws: throws.map(Box::new),
             is_async,
             is_unsafe: false,
             is_decorator: false,
@@ -681,9 +681,9 @@ impl<'a> Parser<'a> {
         }
         Ok(Param {
             name,
-            pattern,
+            pattern: pattern.map(Box::new),
             ty,
-            default,
+            default: default.map(Box::new),
             decorators,
             optional,
             rest,

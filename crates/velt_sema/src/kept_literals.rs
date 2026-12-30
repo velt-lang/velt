@@ -13,7 +13,8 @@
 //! (`setTimeout(run, 100)`). Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`),
 //! an index, a pattern, a format, a text given to a function of std's. Such a literal, and everything
 //! else of the body (its types, definitions and locals), must be as it was: two bodies
-//! are compared by their whole `Debug` text, positions and the free literals left out. Two checks do
+//! are compared by their whole `Debug` text, positions and the free literals left out. The order an object literal
+//! writes its keys in no body says, so that is compared too (`crate::kept_orders`). Two checks do
 //! read the value of a free one, and are asked about both: is it the value a field has already
 //! (`ownership::literals_tell`), and is it one a function of std's takes ([`std_passes`]).
 //!
@@ -37,6 +38,8 @@ use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Lit, Pat, Program, Stmt,
     StmtKind as S,
 };
+use crate::kept_orders::Orders;
+use crate::kept_versions::Versions;
 use crate::visit::VisitMut;
 
 /// The bodies of some functions and of the closures in them, as their check left them, before the
@@ -73,71 +76,38 @@ pub(crate) struct Version {
     pub bodies: Bodies,
     /// Its diagnostics, where they aren't the kept check's.
     pub said: Option<velt_common::Diagnostics>,
+    /// The orders its literals write their keys in, where they may be others than the kept check's.
+    orders: Option<Orders>,
 }
 
 impl Version {
-    pub fn of(bodies: Bodies, said: &[velt_common::Diagnostic]) -> Version {
+    /// The version with `bodies`, checked in `cx`, whose diagnostics are `said`.
+    pub fn of(cx: &Ctx, bodies: Bodies, said: &[velt_common::Diagnostic]) -> Version {
         Version {
             bodies,
             said: Some(said.to_vec()),
+            orders: Some(Orders::of(cx)),
         }
     }
-}
 
-pub(crate) struct Versions {
-    /// The one the finished program at hand is of; `None` when that isn't known.
-    pub last: Option<Version>,
-    /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
-    pub next: Option<Version>,
-    /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
-    pub more_than_literals: Option<String>,
-    /// Why the last reload's passes that keep answers went over the whole program
-    /// ([`crate::kept_rules`]); `None`: they didn't.
-    pub over_all: Option<String>,
-}
-
-impl Default for Versions {
-    fn default() -> Self {
-        Versions {
-            last: Some(Version::default()),
-            next: None,
-            more_than_literals: None,
-            over_all: None,
-        }
-    }
-}
-
-impl crate::KeptCheck {
-    /// The version the last reload gave is the one the finished program at hand is of: what the
-    /// next save is compared with ([`Reloaded::Literals`]).
-    pub fn taken(&self) {
-        let mut versions = self.versions.borrow_mut();
-        versions.last = versions.next.take();
-    }
-
-    /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
-    /// the edited functions and those they change.
-    pub fn over_the_whole_program(&self) -> Option<String> {
-        self.versions.borrow().over_all.clone()
-    }
-
-    /// What of the last reload's edit was more than literals, when it was asked for one of literals
-    /// alone and made the program instead.
-    pub fn more_than_literals(&self) -> Option<String> {
-        self.versions.borrow().more_than_literals.clone()
+    pub fn with_said(mut self, said: &[velt_common::Diagnostic]) -> Version {
+        self.said = Some(said.to_vec());
+        self
     }
 }
 
 impl Versions {
-    /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
+    /// The edit from the version `last` to the one with the bodies `next`, checked in `cx`, a
     /// copy of `kept`, if it is one of literals alone; otherwise what says it isn't. `gpu`: `kept`'s.
     pub(crate) fn edit(
         kept: &Ctx,
         cx: &Ctx,
-        last: &Bodies,
+        last: &Version,
         next: &Bodies,
         gpu: &GpuCode,
     ) -> Result<LiteralEdit, String> {
+        let orders = last.orders.clone().unwrap_or_else(|| Orders::of(kept));
+        let last = &last.bodies;
         // A function edited in one of the two versions alone is the kept check's in the other.
         let with_kept = |of: &Bodies, other: &Bodies| {
             let missing: Vec<DefId> = (other.keys().copied())
@@ -166,7 +136,11 @@ impl Versions {
             }
             false => gpu,
         };
-        between(cx, &old, &new, kept.ty.table.len(), gpu)
+        let edit = between(cx, &old, &new, kept.ty.table.len(), gpu)?;
+        match orders.are(&Orders::of(cx), &edit.spans) {
+            true => Ok(edit),
+            false => Err("the order a literal writes its keys in".into()),
+        }
     }
 }
 
@@ -428,6 +402,14 @@ pub enum Reloaded {
 }
 
 impl LiteralEdit {
+    /// In the numbers of the finished program, `defs` by the check's.
+    pub(crate) fn number(&mut self, defs: &[DefId]) {
+        let of = |d: DefId| defs.get(d.0 as usize).copied().unwrap_or(d);
+        self.fns.iter_mut().for_each(|d| *d = of(*d));
+        self.fns.sort_unstable();
+        self.at = (self.at.drain()).map(|(d, s)| (of(d), s)).collect();
+    }
+
     /// The name `name` of a local of a function that was at `was`, which has the place it is made for
     /// in it ([`hidden_place`]), as the new body has it. `None`: the edit moved that place, and it
     /// is not known where.

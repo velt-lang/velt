@@ -398,7 +398,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(I::Panic),
             args,
-        } if w.program && ty.table.one_error.is_some() && fails_assertion(args) => {
+        } if w.program
+            && ty.table.one_error.is_some()
+            && hir::panic_type_error(args, true).is_some() =>
+        {
             w.asserts = true;
         }
         E::Call {
@@ -627,10 +630,4 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
     evaluate(cx, &w);
     add_walk(cx, w);
-}
-
-/// Is the message `args` of a `Panic` one of a type assertion that fails?
-fn fails_assertion(args: &[hir::Expr]) -> bool {
-    matches!(args, [m] if matches!(&m.kind, E::Lit(hir::Lit::Str(s))
-        if hir::failed_assertion(s).or(hir::failed_conversion(s)).is_some()))
 }

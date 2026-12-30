@@ -136,6 +136,7 @@ mod borrowed_copies;
 mod bounds;
 mod box_parts;
 mod callgraph;
+mod cast_exits;
 mod char_cursor;
 mod check_spans;
 mod cold_calls;
@@ -173,7 +174,7 @@ mod numrep;
 mod parallel;
 mod range_versions;
 mod return_slots;
-mod scc;
+use velt_vir::scc;
 mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
@@ -196,7 +197,7 @@ pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
-pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use numrep::{dev::DevParams, Unnarrowed, Why as UnnarrowedWhy};
 pub use timings::PassTimings;
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`OptLevel::None`]):
@@ -629,6 +630,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            t.time("cast_exits", || cast_exits::run(program));
             t.time("heap_calls", || heap_calls::run(program, true));
         }
     }

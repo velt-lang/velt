@@ -69,7 +69,7 @@ impl FnCx<'_, '_> {
             let any = named("any", arg.span);
             let cast = E::Cast {
                 expr: Box::new(arg.clone()),
-                ty: any,
+                ty: Box::new(any),
             };
             return self.any_values(helper, &synth(cast, arg.span), span);
         }
@@ -254,7 +254,7 @@ fn by_key(
 /// `(param) => body`.
 pub(super) fn arrow(param: &str, body: ast::Expr, span: Span) -> ast::Expr {
     let arrow = E::Arrow {
-        type_params: vec![],
+        type_params: vec![].into(),
         params: vec![ast::ArrowParam {
             name: ast::Ident {
                 name: param.to_string(),
@@ -265,7 +265,8 @@ pub(super) fn arrow(param: &str, body: ast::Expr, span: Span) -> ast::Expr {
             default: None,
             optional: false,
             rest: false,
-        }],
+        }]
+        .into(),
         ret: None,
         throws: None,
         body: ast::ArrowBody::Expr(Box::new(body)),

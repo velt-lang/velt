@@ -367,7 +367,7 @@ impl FnCx<'_, '_> {
         let as_key = |x: &ast::Expr| {
             let kind = ast::ExprKind::Cast {
                 expr: Box::new(x.clone()),
-                ty: key_ty.clone(),
+                ty: Box::new(key_ty.clone()),
             };
             synth(kind, span)
         };
@@ -469,7 +469,7 @@ fn plain_literal(e: &ast::Expr) -> Option<f64> {
         ast::ExprKind::Lit(ast::Lit::Int {
             value,
             suffix: None,
-        }) => Some(*value as f64),
+        }) => Some(value.get() as f64),
         ast::ExprKind::Lit(ast::Lit::Float {
             value,
             suffix: None,
