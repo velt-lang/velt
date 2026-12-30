@@ -20,7 +20,8 @@ use rustc_hash::{FxHashMap, FxHasher};
 use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir::{Function, Program};
 
-use super::facts::{unused, Facts};
+use super::facts::unused;
+use super::running::Running;
 use super::DevSession;
 
 /// A program by content: per function that something reaches a hash of its code, of what that uses and
@@ -78,7 +79,7 @@ impl DevSession {
         }
         let unlike = was.unlike(&Whole::of(program));
         if unlike.is_empty() {
-            (self.running, self.kept) = (Some(Facts::of(program)), None);
+            (self.running, self.kept) = (Some(Running::of(program)), None);
             return Ok(());
         }
         Err(unlike)

@@ -39,8 +39,14 @@ const V1: Edit = Edit {
 /// header), `main`, which prints `answer()`, `(&answer)()` and `task()(0, 0)`, and
 /// `velt_main`.
 fn program(e: &Edit) -> Program {
+    numbered(e, false)
+}
+
+/// The same, where `poll_first` with other numbers: another build of the same sources has them.
+fn numbered(e: &Edit, poll_first: bool) -> Program {
     let (mut pb, rt) = ProgramBuilder::new();
     let helper = e.helper.then(|| pb.add(constant_fn("helper", 100)));
+    let early = poll_first.then(|| pb.add(poll_fn(e.poll)));
     let point = pb.agg(AggLayout {
         name: "Point".into(),
         size: 8 * e.point_fields,
@@ -48,7 +54,7 @@ fn program(e: &Edit) -> Program {
         fields: (0..e.point_fields).map(|i| (I64, 8 * i)).collect(),
     });
     let answer = pb.add(answer_fn(e, point, helper));
-    let poll = pb.add(poll_fn(e.poll));
+    let poll = early.unwrap_or_else(|| pb.add(poll_fn(e.poll)));
     let task = pb.add(task_fn(poll));
     let main = pb.add(main_fn(e, &rt, answer, task));
     pb.add(entry_fn(main));
@@ -493,4 +499,121 @@ fn a_version_that_failed_to_compile_never_ran() {
     let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains("201"));
+}
+
+/// A save of `first`'s `answer`, which called `helper` and no longer does, once `first` was kept as the
+/// running version: what refers to what is told by the numbers `first` has.
+fn next_save_swaps(session: &mut DevSession, first: &Program, main: extern "C" fn() -> i32) {
+    session.keep_running(first);
+    let answer = (first.funcs.iter()).position(|f| f.symbol == "answer");
+    let mut next = first.clone();
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 3, ..V1 }, AggId(0), None);
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    assert_eq!(outcome, Ok(swapped(1)));
+    assert!(call_capturing(main).1.contains('3'));
+    // And the one after it, compared with what the first left.
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 5, ..V1 }, AggId(0), None);
+    session.keep_running(&next);
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    assert_eq!(outcome, Ok(swapped(1)));
+    assert!(call_capturing(main).1.contains('5'));
+}
+
+/// A process that was handed its version builds that version again once it runs, and goes on from what it
+/// built: the same code, with other numbers.
+#[test]
+fn a_version_built_again_is_known_by_its_new_numbers() {
+    let sources = Edit { helper: true, ..V1 };
+    let (handed, built) = (numbered(&sources, false), numbered(&sources, true));
+    let symbols = |p: &Program| p.funcs.iter().map(|f| f.symbol.clone()).collect::<Vec<_>>();
+    assert_ne!(symbols(&handed), symbols(&built));
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&handed).expect("load").main();
+    let same = session.is_running(&built, &crate::Whole::of(&handed));
+    assert_eq!(same, Ok(()));
+    next_save_swaps(&mut session, &built, main);
+}
+
+/// A version the session refuses leaves what it knows of the running one, however it was compared: whole
+/// or by its changed functions, before or after something was kept of the running one.
+#[test]
+fn a_refused_version_leaves_what_is_known_of_the_running_one() {
+    let sources = Edit { helper: true, ..V1 };
+    let first = numbered(&sources, true);
+    let other_main = |poll_first| {
+        let main_extra = true;
+        let of = Edit {
+            main_extra,
+            ..sources.clone()
+        };
+        numbered(&of, poll_first)
+    };
+    let main_at = (first.funcs.iter()).position(|f| f.symbol == "main");
+    for (kept, changed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut session = DevSession::new(&stub_symbols());
+        let main = session.load(&first).expect("load").main();
+        if kept {
+            session.keep_running(&first);
+        }
+        // A cold build of the refused one has numbers of its own.
+        let refused = other_main(changed);
+        let outcome = match changed {
+            true => session.reload_changed(&refused, &[main_at.unwrap()], &mut vec![]),
+            false => session.reload(&refused),
+        };
+        assert!(matches!(outcome, Ok(Reload::Restart(_))), "{outcome:?}");
+        next_save_swaps(&mut session, &first, main);
+    }
+}
+
+/// A version that was checked cold and taken in is the one the next save is compared with, with its own
+/// numbers.
+#[test]
+fn a_cold_version_brings_its_own_numbers() {
+    let sources = Edit { helper: true, ..V1 };
+    for kept in [false, true] {
+        let first = numbered(&sources, false);
+        let mut session = DevSession::new(&stub_symbols());
+        let main = session.load(&first).expect("load").main();
+        if kept {
+            session.keep_running(&first);
+        }
+        let cold = Edit {
+            poll: 8,
+            ..sources.clone()
+        };
+        let cold = numbered(&cold, true);
+        assert!(matches!(session.reload(&cold), Ok(Reload::Swapped { .. })));
+        next_save_swaps(&mut session, &cold, main);
+    }
+}
+
+/// Given a program that isn't the running version, the session keeps nothing of it, and compares the next
+/// version whole, whatever functions it is told changed.
+#[test]
+fn nothing_is_kept_of_another_program() {
+    let sources = Edit { helper: true, ..V1 };
+    let first = numbered(&sources, false);
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&first).expect("load").main();
+    let other = numbered(&sources, true);
+    session.keep_running(&other);
+    let next = Edit {
+        value: 3,
+        poll: 8,
+        ..sources
+    };
+    let next = numbered(&next, true);
+    // Told of one change of two: `answer` alone.
+    let answer = (next.funcs.iter()).position(|f| f.symbol == "answer");
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    let whole = {
+        let mut session = DevSession::new(&stub_symbols());
+        session.load(&first).expect("load");
+        session.reload(&next)
+    };
+    assert_eq!(outcome, whole);
+    assert_ne!(outcome, Ok(swapped(1)));
+    let out = call_capturing(main).1;
+    assert!(out.contains("103") && out.contains('8'), "{out}");
 }

@@ -72,24 +72,16 @@ impl Change {
 }
 
 impl Kept {
-    /// What to keep of `program`, the running version, whose facts are `facts`, and `known` what its
-    /// functions refer to, if that was read with them ([`facts::Read::refs`]).
-    pub fn of(program: &Program, facts: &Facts, known: Option<Vec<Box<[u32]>>>) -> Kept {
-        let found = known.unwrap_or_else(|| {
-            crate::bodies::each(&program.funcs, |f| refs_of(facts::references(&f.whole())))
-        });
-        debug_assert!(
-            (found.iter().zip(&program.funcs)).all(|(r, f)| *r == refs(&f.whole()))
-                && found.len() == program.funcs.len(),
-            "ICE: what was read of the running version is another's"
-        );
+    /// What to keep of `program`, the running version, whose facts are `facts` and whose functions
+    /// refer to `refs` ([`super::running::Running::keep`]).
+    pub fn of(program: &Program, facts: &Facts, refs: Vec<Box<[u32]>>) -> Kept {
         let mut kept = Kept {
             names: Canon::new(program, Mode::HotReload).into_names(),
             keys: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
             addresses: FxHashMap::default(),
-            refs: found,
+            refs,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
@@ -340,7 +332,7 @@ impl Kept {
 }
 
 /// The functions `f` calls or takes the address of, by index, each once.
-fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
+pub(super) fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
     refs_of(facts::references(f))
 }
 
@@ -377,6 +369,7 @@ fn static_hash(data: &StaticData) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::running::Running;
     use super::*;
     use velt_vir::vir::{
         BasicBlock, FuncId, Function, Linkage, Local, Operand, Place, Rvalue, Stmt, Terminator, Ty,
@@ -420,8 +413,9 @@ mod tests {
         };
         let mut refs: Vec<Vec<u32>> = vec![vec![1, 2], vec![3], vec![], vec![1], vec![5], vec![4]];
         let first = program(&refs);
-        let mut facts = Facts::of(&first);
-        let mut kept = Kept::of(&first, &facts, None);
+        let mut running = Running::of(&first);
+        let mut kept = running.keep(&first).expect("it is the one");
+        let mut facts = running.facts;
         let (mut asked, mut lost) = (0, 0);
         for _ in 0..200 {
             let mut changed = vec![];

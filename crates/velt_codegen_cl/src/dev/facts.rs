@@ -95,14 +95,6 @@ pub(crate) struct ModuleState {
 }
 
 impl Facts {
-    /// Gather the facts of `program`.
-    pub(crate) fn of(program: &Program) -> Facts {
-        match Facts::read(program, vec![], |_, _| Ok(())) {
-            Ok((facts, _)) => facts,
-            Err(errs) => unreachable!("ICE: no check, but {errs:?}"),
-        }
-    }
-
     /// The facts of `program`, a version whose functions other than `changed` are those of the
     /// version whose facts are `prev` (`velt dev`'s spliced versions): theirs are taken from
     /// `prev` (when their keys are still theirs), the program-wide ones gathered again.
