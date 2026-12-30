@@ -149,7 +149,7 @@ export function publishHelp(): CommandHelp {
       "they are downloaded and checked, with --native-artifacts also against those built, and " +
       "their checksums published. The license files beside package.velt (LICENSE, LICENCE, " +
       "COPYING or NOTICE, also as LICENSE.md, LICENSE-MIT or COPYING.LESSER) are part of the package. " +
-      "A workspace's member without any goes out with those beside velt.workspace.velt.\n\n" +
+      "A workspace's member without any goes out with those beside velt.workspace.velt, unless a file or a link says that others may hold.\n\n" +
       "With --workspace or -p, publishes members of the workspace, each after the ones it depends " +
       "on. `\"workspace\"` becomes a version in what is published. Members with `private: true` " +
       "are left out, and so are versions the registry has already: after a failure, the same " +

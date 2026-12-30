@@ -184,7 +184,7 @@ async function publishOne(root: string, args: PublishArgs): Promise<void> throws
 
 /** Names the license files that go with the package, and what looks like one and doesn't. */
 function sayLicenses(root: string): void throws VpmError {
-  const { dir, names, left, link } = licensesFor(root);
+  const { dir, names, left, why } = licensesFor(root);
   const shared = dir != root;
   if (names.length > 0) {
     status("License", `${names.join(", ")}${shared ? " (the workspace's)" : ""}`);
@@ -195,12 +195,8 @@ function sayLicenses(root: string): void throws VpmError {
     );
   }
   if (left.length > 0) {
-    const has =
-      names.length > 0
-        ? "a license file of its own"
-        : `\`${link ?? ""}\`, a link that leads to none of them`;
     warning(
-      `not published: the workspace's ${left.join(", ")}, as the package has ${has}; put a copy beside ${MANIFEST_FILE} if it holds for it too`,
+      `not published: the workspace's ${left.join(", ")}, as ${why ?? ""}; put a copy beside ${MANIFEST_FILE} if it holds for it`,
     );
   }
   for (const other of unpublishedLicenses(root, !shared)) {
