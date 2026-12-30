@@ -244,7 +244,19 @@ fn forget_hidden(cx: &mut Ctx) {
         (Target::Def(d), Some(name)) => *name == d.0 as usize,
         (_, name) => name.is_none(),
     };
+    // One of its names in its value (`const [f, g] = [() => g(), …]`) is the module's all the same.
+    let of_module = |at: Span, t: &Target| match t {
+        Target::Local(l) if !names.contains_key(&at) => {
+            names.get(&l.decl).map(|i| Target::Def(DefId(*i as u32)))
+        }
+        _ => None,
+    };
     if let Some(r) = &mut cx.ide {
+        for (at, t) in &mut r.refs {
+            if let Some(def) = of_module(*at, t) {
+                *t = def;
+            }
+        }
         r.refs.retain(|(at, t)| shown(Some(*at), t));
         r.scopes.retain(|e| shown(None, &e.target));
     }
