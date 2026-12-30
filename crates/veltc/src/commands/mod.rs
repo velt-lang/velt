@@ -94,13 +94,14 @@ fn execute_command(cmd: Command) -> ExitCode {
             say,
             objects,
             thread_locals,
+            words,
         } => {
-            let linked =
-                crate::driver::prebuilt_link_library(&target, &key, &objects, &thread_locals);
-            if say {
-                return crate::driver::prebuilt_say_link(linked);
+            let defines = [&thread_locals[..], &words];
+            let linked = crate::driver::prebuilt_link_library(&target, &key, &objects, defines);
+            match say {
+                Some(name) => return crate::driver::prebuilt_say_link(&name, linked),
+                None => linked,
             }
-            linked
         }
         Command::Build(args) => return build::build_command(&args),
         Command::Run {
