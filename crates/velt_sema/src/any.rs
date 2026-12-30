@@ -640,6 +640,8 @@ fn literal_accessors(cx: &mut Ctx, d: DefId, members: &mut Vec<DynMember>) {
             _ => continue,
         };
         let setter = kind == DynMemberKind::Setter;
+        let rest = kind == DynMemberKind::Method
+            && held.is_some_and(|t| matches!(cx.ty.kind(t), TyKind::FnPtr { rest: true, .. }));
         if members
             .iter()
             .any(|m| m.name == name && (m.kind == DynMemberKind::Setter) == setter)
@@ -651,7 +653,7 @@ fn literal_accessors(cx: &mut Ctx, d: DefId, members: &mut Vec<DynMember>) {
             kind,
             def,
             owner,
-            rest: false,
+            rest,
         });
     }
 }
