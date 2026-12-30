@@ -4,7 +4,7 @@
 // The servers velt/server.velt (a template literal) and velt-tsx/server.velt (TSX) differ only in
 // how they render the fortunes page: `startApp(render)`.
 
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { Pool } from "velt/db/postgres";
 import { args } from "velt/process";
 import {

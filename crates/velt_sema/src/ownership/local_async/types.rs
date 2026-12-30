@@ -83,7 +83,10 @@ pub(super) fn crossing_fns(
                     // A field of a function type takes the closures stored in it (#6013).
                     if dynamic.by_field && !w.library {
                         dynamic.fn_fields_of(cx, d, subs, w);
-                        let by_type = |cx: &Ctx, d, i| fn_field_key(cx, d, i).is_none();
+                        let by_type = |cx: &Ctx, d, i| {
+                            fn_field_key(cx, d, i).is_none()
+                                && !dynamic.by_store.is_some_and(|l| l.contains_key(&(d, i)))
+                        };
                         work.extend(adt_parts_where(cx, d, &args, subs, &by_type));
                         continue;
                     }
@@ -150,7 +153,10 @@ pub(super) fn crossing_types(
 
 /// The fields of a dynamic type that crossing values hold ([`crossing_fns`]).
 #[derive(Default)]
-pub(super) struct Dynamic {
+pub(super) struct Dynamic<'a> {
+    /// Elements of fields whose stores the graph follows, when walking for closures.
+    pub by_store: Option<&'a super::elements::Elements>,
+    pub stored: Vec<(usize, Why)>,
     /// The names of those of a dynamic type itself, each with why its object crosses.
     pub fields: Vec<(String, Why)>,
     /// The names of those that are a container of dynamic values (an `any[]`), which take what the
@@ -169,9 +175,9 @@ pub(super) struct Dynamic {
     pub thrown: Vec<Why>,
 }
 
-impl Dynamic {
+impl Dynamic<'_> {
     /// One that collects the fields of a function type.
-    pub fn with_fn_fields() -> Dynamic {
+    pub fn with_fn_fields() -> Self {
         Dynamic {
             by_field: true,
             ..Dynamic::default()
@@ -191,6 +197,10 @@ impl Dynamic {
                 continue;
             };
             for (i, f) in a.fields.iter().enumerate() {
+                if let Some(nodes) = self.by_store.and_then(|l| l.get(&(d, i as u32))) {
+                    self.stored.extend(nodes.iter().map(|&n| (n, why)));
+                    continue;
+                }
                 if let Some(key) = fn_field_key(cx, d, i as u32) {
                     let ty = match cx.ty.kind(f.ty) {
                         TyKind::Option(x, _) => *x,

@@ -1,0 +1,46 @@
+// check: no leaks
+// Map and Set entries and their storage aren't properties of the subclass.
+class Kept<T> extends Set<T> {
+  last: T | undefined;
+  tag = "s";
+}
+class Sub extends Kept<number> { extra = 8; }
+class Named<V> extends Map<string, V> {
+  last: V | undefined;
+  tag = "m";
+}
+class Words extends Named<string> { extra = "after"; }
+
+const s = new Kept<number>();
+console.log(Object.keys(s).join(","));
+s.add(3);
+s.last = 7;
+console.log(Object.keys(s).join(","));
+for (const k in s) console.log(k);
+const m = new Named<string>();
+console.log(Object.keys(m).join(","));
+m.set("k", "v");
+m.last = "ok";
+for (const k in m) console.log(k);
+
+function show(s: Kept<number>, m: Named<string>): void {
+  console.log(Object.keys(s).join(","), Object.keys(m).join(","));
+  for (const k in s) console.log(k);
+  for (const k in m) console.log(k);
+  console.log({ ...s }, { ...m });
+  console.log(JSON.stringify(s), JSON.stringify(m));
+  console.log(Object.values(m), Object.entries(s));
+  console.log(s);
+  console.log(m);
+}
+const sub = new Sub();
+sub.add(4);
+sub.last = 5;
+const words = new Words();
+words.set("k", "v");
+words.last = "last";
+show(sub, words);
+console.log(Object.keys(sub).join(","), Object.keys(words).join(","));
+const a: any = sub;
+const b: any = words;
+console.log(Object.keys(a).join(","), Object.keys(b).join(","));

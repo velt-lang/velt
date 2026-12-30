@@ -18,11 +18,12 @@ pub(crate) struct Round {
 
 /// One round of the `Speed` pipeline. `puts_away`: from the end of a function's visit by the inliner to
 /// the passes over it, it is put away (`crate::away`); what no passes are for stays so to the next round.
+/// `drops`: a function nothing calls any more loses its body at the end.
 pub(crate) fn speed_round(
     program: &mut vir::Program,
     (budget, specs): (&mut inline::Budget, &mut const_fields::Specializations),
     served: Served,
-    puts_away: bool,
+    (puts_away, drops): (bool, bool),
     t: &mut PassTimings,
 ) -> Round {
     let left = program.funcs.iter_mut().filter(|f| f.is_packed());
@@ -41,11 +42,21 @@ pub(crate) fn speed_round(
     let fold = constfold::Program::of(&signatures);
     let changing = heap_sroa::changing(program);
     let allocator = heap_sroa::Allocator::find(program, &changing);
-    // A function inlining left without callers (one called once, now in its caller) is removed
-    // at the end: optimizing it again would only double the work on its body.
+    // A function inlining left without callers (one called once, now in its caller) is removed at the
+    // end, when the numbers may change: optimizing it again would only double the work on its body.
     let live = t.time("dead_funcs", || {
         dead_funcs::live_by(program, &away.refers(program))
     });
+    // In a large program it loses its body now (a quarter of what the program takes): in the rounds to
+    // come it takes nothing of the budget, and what it called is remembered (`Budget::note_dropped`).
+    // Not in a smaller one, which needs no room: what its dead functions still do to the inliner's and
+    // `const_fields`' choices is part of how fast it is (`sort` specialized for its comparison).
+    if drops {
+        budget.note_dropped(program, &live, &away.refers(program));
+        budget.note_clones(specs.clones());
+        specs.forget(&live);
+        dead_funcs::drop_bodies(program, &live);
+    }
     drop(away);
     let funcs = (program.funcs.iter_mut().zip(live)).filter(|(f, l)| *l && f.has_body());
     let (aggs, statics) = (&program.aggs, &program.statics);
