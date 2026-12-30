@@ -596,7 +596,7 @@ impl KeptCheck {
                 }
             }
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
-            let again = std::time::Instant::now();
+            let again = crate::timings::now();
             let from = check_again(&mut cx, &ids, |cx, def| {
                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
                     // SAFETY: as for the module above, in both.

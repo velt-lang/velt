@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 pub mod chunks;
+pub mod count;
 pub mod cpu_features;
 mod deferred;
 pub mod give_up;

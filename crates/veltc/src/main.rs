@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use veltc::cli;
 
 fn main() -> ExitCode {
+    velt_common::count::open();
     // First, while there is one thread.
     veltc::open_files::make_room();
     // The launcher counts launchers running one another (#948); a toolchain ends the chain, so
