@@ -3,6 +3,8 @@
 //! is refused ([`super::check_reads`]). A package's own `target` has a bundle for one checkout only.
 //!
 //! Not of a package with a Rust crate: its build script and cargo's configuration may read what is in no key.
+//! So only a build says that a crate's DLL needs Visual C++'s redistributable
+//! ([`CBuildRequest::needs_redistributable`]), and no bundle that was taken leaves that out.
 
 use std::path::{Component, Path};
 

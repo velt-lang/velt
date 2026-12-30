@@ -152,6 +152,39 @@ fn after_a_changed_c_source_the_program_is_linked_again_once() {
     assert_eq!(run_host(&app, &home, &[], false), "242\n4\n8\n");
 }
 
+/// No file below `dir` has the path `place` in it, nor the home directory of whoever built it.
+fn no_file_names(dir: &Path, place: &Path) {
+    let home = std::env::home_dir().filter(|home| home.components().count() > 1);
+    let names: Vec<Vec<u8>> = (home.iter().map(|home| home.as_path()).chain([place]))
+        .flat_map(|path| {
+            let text = path.to_string_lossy().into_owned();
+            [text.replace('\\', "/"), text].map(String::into_bytes)
+        })
+        .collect();
+    let (mut work, mut files) = (vec![dir.to_path_buf()], 0);
+    while let Some(dir) = work.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                work.push(path);
+                continue;
+            }
+            files += 1;
+            let bytes = std::fs::read(&path).unwrap();
+            for name in &names {
+                let has = bytes.windows(name.len()).any(|part| part == name);
+                assert!(
+                    !has,
+                    "{} has {}",
+                    path.display(),
+                    String::from_utf8_lossy(name)
+                );
+            }
+        }
+    }
+    assert!(files > 2, "a bundle has more files than {files}");
+}
+
 /// A second checkout takes the library the first one built, by its contents: no zig is there to build it.
 /// Another text is another library.
 #[test]
@@ -181,6 +214,7 @@ fn another_checkout_builds_no_library_again() {
     for _ in 0..2 {
         assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
     }
+    no_file_names(&second.join("tiny/target"), dir.path());
     // What its author publishes is built, not taken; and what was built is there for a program too.
     let build = |env| velt(&second.join("tiny"), &home, env, &["native", "build"]);
     let o = build(&no_zig[..]);

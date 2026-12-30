@@ -498,6 +498,7 @@ fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
             velt_h: None,
             compiling: &|| {},
             first_for_target: &|| {},
+            needs_redistributable: &|_, _| {},
             stop: &Default::default(),
             kept: Some(&store),
         };
@@ -554,12 +555,20 @@ fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
         "sources: [\"native/a.c\"], defines: { X: \"1\" }",
         "crate: \"native/k\", headers: [\"native/k.h\"]",
     );
-    with(&checkout("crate", &of_crate, "int a;\n"), &|req, dir| {
+    // Also where one is there: whether its DLL needs the redistributable is told by the build alone.
+    let one = store.0.borrow().values().next().unwrap().clone();
+    let crate_checkout = checkout("crate", &of_crate, "int a;\n");
+    with(&crate_checkout, &|req, dir| {
         made(req, dir);
         kept::keep(req, "key", dir);
+        assert_eq!(store.0.borrow().len(), 1, "one bundle was kept");
+        store.put("key", &one);
         assert!(!kept::take(req, "key", &dir.join("other")));
     });
-    assert_eq!(store.0.borrow().len(), 1, "one bundle was kept");
+    // The same bundle serves the package without the crate.
+    with(&first, &|req, dir| {
+        assert!(kept::take(req, "key", &dir.join("other")));
+    });
 }
 
 #[test]
