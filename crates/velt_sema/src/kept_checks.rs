@@ -103,6 +103,11 @@ impl Kept {
             return Err("fewer definitions".into());
         }
         let now = before(cx);
+        let (defs, records) = (now.0.len(), now.1.len());
+        crate::check_work::add_written(defs, records);
+        crate::timings::say(|| {
+            format!("kept: {defs} definitions and {records} records written since the modes")
+        });
         let mut other = differing(&cx.defs, (&self.before.0, &now.0));
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
         other.sort_unstable();
