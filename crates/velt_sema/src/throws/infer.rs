@@ -264,6 +264,7 @@ impl Worklist {
     fn settle(&mut self, cx: &mut Ctx, guarded: &mut Guarded) -> bool {
         let mut changed = false;
         while let Some(i) = self.queue.pop_front() {
+            velt_common::give_up::point();
             self.queued[i as usize] = false;
             let d = self.open[i as usize];
             let (t, moved) = match guarded.ranges.contains_key(&d) {

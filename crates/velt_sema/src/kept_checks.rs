@@ -71,6 +71,7 @@ impl Kept {
     pub(crate) fn of(cx: &mut Ctx, types: usize) -> Option<Kept> {
         let before = before(cx);
         let surroundings = surroundings(cx, types);
+        velt_common::give_up::point();
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
         let variables = (0..cx.info.len() as u32)
@@ -78,6 +79,7 @@ impl Kept {
             .filter(|d| d.0 >= cx.unit_base && matches!(cx.info[d.0 as usize], DefInfo::Global(_)))
             .map(|d| (d, shape(cx, d)))
             .collect();
+        velt_common::give_up::point();
         let exclusive = exclusive::Kept::of(cx)?;
         Some(Kept {
             before,
