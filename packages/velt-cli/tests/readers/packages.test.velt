@@ -4,7 +4,7 @@
 
 import { symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
-import { exec } from "velt/process/child";
+import { exec, execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { testCompiler } from "../../../vpm/tests/support/build_program";
 import { Sandbox } from "../support/sandbox";
@@ -233,6 +233,21 @@ describe("the package manager and the compiler alone find the same packages", ()
     s.write("app/node_modules/.keep", "");
     symlinkSync("../../lib/ui", s.path("app/node_modules/ui"));
     app(s, "app", `ui: { path: "node_modules/ui" }`);
+    expect(await compilerAlone(s, "app")).toBe("ui on low");
+    expect(await withVelt(s, "app")).toBe("ui on low");
+  });
+
+  it("a workspace in a folder that others may write to", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const s = await world();
+    execSync("chmod", ["777", s.path("lib")]);
+    expect(await compilerAlone(s, "app")).toBe(REFUSED);
+    const said = await s.fails("app", ["run"]);
+    expect(said).toContain("`ui` is not a member of a workspace");
+    expect(said).toContain("lib/velt.workspace.velt is not used");
+    execSync("chmod", ["755", s.path("lib")]);
     expect(await compilerAlone(s, "app")).toBe("ui on low");
     expect(await withVelt(s, "app")).toBe("ui on low");
   });

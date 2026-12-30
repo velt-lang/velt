@@ -36,6 +36,7 @@ pub mod probe;
 pub mod record;
 pub mod registry;
 pub mod relpath;
+mod rights;
 pub mod source_url;
 pub mod sources;
 pub mod steady;
