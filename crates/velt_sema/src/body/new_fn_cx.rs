@@ -109,7 +109,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             collect_iterable_args: false,
             guard_async_defaults: false,
             awaited_call: None,
-            void_bound_arg: None,
             split_await: None,
             weak_key_args: false,
             species_ctor: false,
