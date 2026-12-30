@@ -13,7 +13,6 @@ mod test_dir;
 
 /// The blocks a program allocates that calls `held` `calls` times, and what it prints.
 fn blocks(calls: u32, held: &str) -> (u64, String) {
-    let dir = test_dir::TestDir::new();
     let src = format!(
         "class Counter {{
   n: number = 0;
@@ -35,6 +34,11 @@ for (let i = 0; i < {calls}; i++) {{
 console.log(sum);
 "
     );
+    run(&src)
+}
+
+fn run(src: &str) -> (u64, String) {
+    let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["run", "main.velt"])
@@ -74,4 +78,29 @@ fn a_function_of_another_type_is_called_through_any() {
     let (many, sum) = blocks(1010, other);
     assert_eq!(sum, "1019090");
     assert!(many > few + 1000, "{few} and {many} blocks");
+}
+
+/// A discarded result of a generic callback must cost no box for the
+/// argument, function or result. Both calls have the same void bound.
+#[test]
+fn stored_callbacks_drop_their_results_without_boxing() {
+    let src = r#"function each<T extends (n: number) => void>(o: { visit: T }, count: number): void {
+  const visit = o.visit;
+  for (let i = 0; i < count; i++) visit(i);
+}
+function run(count: number): number {
+  let sum = 0;
+  const add = (n: number) => { sum += n; };
+  const countAndReturn = (n: number) => { sum += n; return sum; };
+  each({ visit: add }, count);
+  each({ visit: countAndReturn }, count);
+  return sum;
+}
+console.log(run(1010));
+"#;
+    let (few, small) = run(&src.replace("run(1010)", "run(10)"));
+    let (many, sum) = run(src);
+    assert_eq!(small, "90");
+    assert_eq!(sum, "1019090");
+    assert!(many < few + 100, "{few} and {many} blocks");
 }

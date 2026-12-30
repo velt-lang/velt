@@ -153,7 +153,10 @@ impl FnCx<'_, '_> {
                     self.void_bound_result(*b, super::fn_bounds::CallbackResult::Infer)
                 {
                     if !self.infer_callback_result(c, k) {
-                        *slot = Some(self.common_callback(*b));
+                        *slot = Some(
+                            self.stored_callback(c, args, k, *b)
+                                .unwrap_or_else(|| self.common_callback(*b)),
+                        );
                         continue;
                     }
                     // A neighbouring callback may have supplied the result

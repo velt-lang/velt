@@ -97,6 +97,88 @@ impl FnCx<'_, '_> {
         ))
     }
 
+    /// If one field alone supplies T, a callback already typed at
+    /// that field needs no adapter. A second occurrence could supply a
+    /// different result, so keep the common signature in that case.
+    pub(super) fn stored_callback(
+        &mut self,
+        c: &Callable,
+        args: &[ast::Expr],
+        k: usize,
+        bound: TyId,
+    ) -> Option<TyId> {
+        let mentions = |t: &TyKind| matches!(t, TyKind::Param(n) if *n as usize == k);
+        let mut field = None;
+        for (i, p) in c.params.iter().enumerate() {
+            if !self.cx.ty.any_in(p.ty, &mut |_, t| mentions(t)) {
+                continue;
+            }
+            let ty = self.cx.ty.opt_payload(p.ty).unwrap_or(p.ty);
+            if !self.cx.is_object_type(ty) {
+                return None;
+            }
+            for (name, t, _) in self.cx.view_fields(ty)? {
+                if !self.cx.ty.any_in(t, &mut |_, t| mentions(t)) {
+                    continue;
+                }
+                let core = self.cx.ty.opt_payload(t).unwrap_or(t);
+                if field.is_some() || !mentions(self.cx.ty.kind(core)) {
+                    return None;
+                }
+                field = Some((args.get(i)?, name));
+            }
+        }
+        let (arg, name) = field?;
+        let known = match &super::method_value::strip_parens(arg).kind {
+            ast::ExprKind::Object(props) => {
+                let mut candidate = None;
+                for prop in props {
+                    let (key, value) = match prop {
+                        ast::ObjectProp::KeyValue(key, value) => (key, Some(value)),
+                        ast::ObjectProp::Shorthand(key) => (key, None),
+                        _ => return None,
+                    };
+                    if key.name == name {
+                        if candidate.is_some() {
+                            return None;
+                        }
+                        candidate = Some(match value {
+                            Some(v) => self.remembered_type(v)?,
+                            None => self.peek_local_ty(&key.name)?,
+                        });
+                    }
+                }
+                candidate?
+            }
+            ast::ExprKind::Ident(id) => {
+                let obj = self.peek_local_ty(&id.name)?;
+                self.cx.member_field_ty(obj, &name)?
+            }
+            _ => return None,
+        };
+        let known = self.cx.ty.opt_payload(known).unwrap_or(known);
+        let TyKind::FnPtr {
+            params,
+            ret,
+            rest: false,
+            ..
+        } = self.cx.ty.kind(known)
+        else {
+            return None;
+        };
+        if self.cx.has_type_params(known)
+            || self.cx.ty.has_error(known)
+            || !matches!(self.cx.ty.kind(bound), TyKind::FnPtr { params: want, .. } if want == params)
+        {
+            return None;
+        }
+        if *ret == self.cx.ty.unit {
+            Some(bound)
+        } else {
+            Some(known)
+        }
+    }
+
     /// One signature for a stored callback or callbacks with unlike
     /// results. Keep their parameter types, and carry the result opaquely.
     /// No concrete result may be assumed when the bound says `void`.

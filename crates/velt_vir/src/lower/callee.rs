@@ -6,6 +6,8 @@
 //! All dynamic calls use the *borrow ABI*: aggregates by pointer, the caller keeps ownership of
 //! every argument; entries that need adapting (owned params, env param) are thunks (glue/thunk.rs).
 
+mod bound;
+
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -369,6 +371,9 @@ impl FnLower<'_, '_> {
         // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
         let spread = self.rest_tuple_arg(f, args);
         if !transfer && !spread {
+            if let Some(v) = self.bound_call(f, args, ty) {
+                return v;
+            }
             if let Some(v) = self.proxy_field_call(f, args, ty) {
                 return v;
             }
