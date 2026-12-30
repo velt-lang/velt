@@ -93,8 +93,7 @@ fn files_to_format(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if paths.is_empty() {
         let cwd = std::env::current_dir()
             .map_err(|e| format!("cannot read the current directory: {e}"))?;
-        let (dir, keep): (PathBuf, fn(&Path) -> bool) = match vpm::manifest::find_package_root(&cwd)
-        {
+        let (dir, keep): (PathBuf, fn(&Path) -> bool) = match vpm::manifest::package_around(&cwd)? {
             Some(root) => {
                 let manifest = root.join(vpm::manifest::MANIFEST_FILE);
                 if manifest.is_file() {
