@@ -24,13 +24,12 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any::{TAG_NUMBER, TAG_STRING};
-use super::any_awaited::Awaits;
 use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::late_answers::No;
 use super::operand::proj;
-use super::{cint, ice, Cx, FnLower, Work};
+use super::{ice, Cx, FnLower, Work};
 use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
@@ -596,6 +595,19 @@ impl FnLower<'_, '_> {
         out: Operand,
     ) {
         self.any_nullish_check(desc, NullKey::Str(&key));
+        self.any_get_str_or(data, desc, key, out, true);
+    }
+
+    /// [`Self::any_get_str`] of a value that has members. What can't be read stops (`stops`), or
+    /// leaves `out` as it is.
+    pub(super) fn any_get_str_or(
+        &mut self,
+        data: &Operand,
+        desc: &Operand,
+        key: Operand,
+        out: Operand,
+        stops: bool,
+    ) {
         let done = self.proxy_branch(
             velt_common::std_key!(proxy_get),
             data,
@@ -613,6 +625,9 @@ impl FnLower<'_, '_> {
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
         let st = self.any_read_threw(st, &out);
+        if !stops {
+            return self.proxy_join(done);
+        }
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
             false => st,
@@ -681,119 +696,6 @@ impl FnLower<'_, '_> {
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
         self.any_index_at(&data, &desc, iv, oa);
-        self.own_value(Operand::Copy(Place::local(out)), ty)
-    }
-
-    /// `AnyCall` (`key` given) and `AnyApply`: the arguments boxed into a buffer the slot owns.
-    pub(super) fn any_call(
-        &mut self,
-        o: &hir::Expr,
-        key: Option<&hir::Expr>,
-        this: Option<&hir::Expr>,
-        text: &hir::Expr,
-        args: &[hir::Expr],
-        ty: TyId,
-    ) -> Operand {
-        let ty = self.sub(ty);
-        // Not a call in the receiver or an argument.
-        let awaited = std::mem::take(&mut self.awaited_call);
-        if let Some(k) = key {
-            // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
-            match &k.kind {
-                hir::ExprKind::Lit(hir::Lit::Str(name)) => self.cx.note_any_call_key(name),
-                _ => self.cx.note_any_call_key(""),
-            }
-        }
-        let (data, desc) = self.any_receiver(o);
-        // `AnyApplyThis`: the address of the borrowed `this`, read before the arguments.
-        let this = this.map(|t| {
-            let tt = self.sub(t.ty);
-            let tv = self.expr(t);
-            let tp = self.place_of(tv, tt);
-            self.addr(tp)
-        });
-        let ka = key.map(|k| {
-            let kt = self.sub(k.ty);
-            let kv = self.expr(k);
-            let kp = self.place_of(kv, kt);
-            self.addr(kp)
-        });
-        // A `null` / `undefined` receiver throws before the arguments are evaluated, as in
-        // JavaScript (`n.f(g())` never calls `g`).
-        if let (Some(ka), false) = (&ka, self.dead()) {
-            self.any_nullish_check(&desc, NullKey::Str(ka));
-        }
-        // A spread call (`f(...xs)`, `o.m(a, ...xs)`): sema built the arguments as one `any[]`,
-        // whose elements move into the call; its buffer is freed after it.
-        let spread = match args {
-            [a] => {
-                let at = self.sub(a.ty);
-                matches!(self.cx.kind(at), TyKind::Array(_)).then_some(at)
-            }
-            _ => None,
-        };
-        let vals = self.consume_each(args);
-        if self.dead() {
-            let vt = self.cx.ty(ty);
-            return self.zero_value(vt);
-        }
-        let text = match &text.kind {
-            hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
-            _ => "the value".to_string(),
-        };
-        let avt = self.cx.ty(ty);
-        let (argv, argc) = match spread {
-            Some(at) => {
-                let v = vals
-                    .into_iter()
-                    .next()
-                    .expect("ICE: spread call without its array");
-                let vt = self.cx.ty(at);
-                let held = Place::local(self.copy_to_temp(v, vt));
-                let arr = self.content(&held, at);
-                let argv = Operand::Copy(proj(&arr, Proj::Field(0)));
-                let argc = Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1))));
-                let argc = self.rvalue_temp(Ty::U64, argc);
-                // The call owns the elements: the array keeps none of them, and its buffer is
-                // freed after the call, also when it throws.
-                self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
-                self.own_place(held, at);
-                (argv, argc)
-            }
-            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
-            None => {
-                let tvt = self.cx.any_args_ty(vals.len());
-                let buf = Place::local(self.temp(tvt));
-                for (k, v) in vals.into_iter().enumerate() {
-                    self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));
-                }
-                (self.addr(buf), cint(args.len() as i128, Ty::U64))
-            }
-        };
-        let out = self.temp(avt);
-        let awaits = match awaited {
-            true => Awaits::Yes,
-            false => Awaits::No,
-        };
-        let call = (argv, argc, out);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
-        self.class_call_check(&st, Place::local(out), ty);
-        let what = "TypeError: calling '";
-        let tail = "' through `any` is not supported for this value yet (#924)";
-        let threw = Some((&Place::local(out), true));
-        match &ka {
-            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true)), threw),
-            None => self.any_status_check(
-                st,
-                (
-                    "TypeError: calling this function through `any` is not supported yet (#924)",
-                    None,
-                    "",
-                ),
-                Some((&text, true)),
-                threw,
-            ),
-        }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
 }
