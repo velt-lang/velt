@@ -260,7 +260,11 @@ fn a_start_with_other_surroundings_is_built() {
         ("VELT_BUILD_CACHE", cache.as_str()),
         ("VELT_PREBUILT_HOOKS", "0"),
     ];
-    let main = place.dir.path().join("main.velt");
+    // (macOS names its temporary directory by a link, and a process its own by where that leads.)
+    let main = match cfg!(unix) {
+        true => place.dir.path().canonicalize().unwrap().join("main.velt"),
+        false => place.dir.path().join("main.velt"),
+    };
     let dev = Dev::start_of(place.cache.path(), main.to_str().unwrap(), &["-v"], &env);
     says(&dev, Mark::default(), STARTED);
     assert_eq!(count(&dev, RUNS), 0, "{}", dev.transcript());
