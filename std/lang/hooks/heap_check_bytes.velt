@@ -82,7 +82,9 @@ export function allAre(p: usize, byte: u8, n: usize): bool {
  * Fills the `n` bytes at `p`, a block given back, with the poison `word`, repeated (a shorter tail its
  * first bytes). A block that starts with a count (one of the last reference, 1, or of none, 0) gets 0 for
  * it, and `COUNTED` for its header: a reference taken to it and given up again would leave a poisoned
- * count as it was, and from 0 it gives the block back a second time, which is reported.
+ * count as it was, and from 0 it gives the block back a second time, which is reported. What a block is
+ * isn't known here: another one that starts with 0 or 1 (an array of numbers) gets 0 there too, and a late
+ * read of that word finds nothing amiss; its other words are the poison.
  */
 export function poisonFill(p: usize, word: u64, n: usize): void {
   const words = n / 8;
