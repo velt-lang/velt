@@ -4,7 +4,8 @@
 use super::model::Builder;
 use crate::ctx::Ctx;
 use crate::extra_keys::twin_of;
-use crate::hir::{AdtKind, DefId};
+use crate::hir::DefId;
+use crate::key_order::KeyOrders;
 
 impl Builder {
     /// May an object of type `d` have keys the type lacks, of `d` or what `readonly::erase` makes
@@ -18,24 +19,16 @@ impl Builder {
     /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
     /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
     pub(super) fn key_order(&mut self, cx: &Ctx, d: DefId) -> (Vec<u32>, bool) {
-        // A class's objects may carry their own order without any literal (key_order.rs).
-        if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
-            return (vec![], false);
-        }
         let twin_of = |x: DefId| twin_of(cx, x);
         let n = cx.key_orders.len() + cx.anon.len();
         if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            let mut entries = crate::alike_orders::model_orders(cx, twin_of);
-            entries.extend(crate::key_order_shapes::shape_orders(cx, &entries));
-            let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
-            let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
-            self.key_orders = Some((n, orders));
+            self.key_orders = Some((n, agreed(cx)));
         }
         let Some((_, orders)) = &self.key_orders else {
             return (vec![], false);
         };
         let t = twin_of(d).unwrap_or(d);
+        (cx.for_reload.model_orders.borrow_mut()).insert(t, one_of(orders, t));
         // The word holds the field indices of the type lowering lays out, `t`, whose fields are
         // `d`'s in the same order.
         if orders.per_object(t) {
@@ -62,5 +55,29 @@ impl Builder {
             .collect();
         let mapped = mapped.filter(|m| m.len() == a.fields.len());
         (mapped.unwrap_or_default(), false)
+    }
+}
+
+/// The orders the program's literals write each type's keys in, merged.
+fn agreed(cx: &Ctx) -> KeyOrders {
+    let mut entries = crate::alike_orders::model_orders(cx, |x| twin_of(cx, x));
+    entries.extend(crate::key_order_shapes::shape_orders(cx, &entries));
+    let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
+    let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
+    crate::key_order::key_orders_in(cx, &entries, fields, eligible)
+}
+
+fn one_of(orders: &KeyOrders, d: DefId) -> (Vec<u32>, bool) {
+    let order = orders.of(d).map(<[u32]>::to_vec);
+    (order.unwrap_or_default(), orders.per_object(d))
+}
+
+/// Would a generator be told another order of a type than in the check `cx` is a copy of, whose generated code it
+/// has? A literal edited since may write its keys otherwise.
+pub(crate) fn model_orders_differ(cx: &Ctx) -> bool {
+    let asked = cx.for_reload.model_orders.borrow();
+    !asked.is_empty() && {
+        let now = agreed(cx);
+        asked.iter().any(|(d, was)| one_of(&now, *d) != *was)
     }
 }

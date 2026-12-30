@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xeb";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xed";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -729,6 +729,17 @@ super::enums! {
         1 => Slot(slot),
         2 => Ctor(ctor),
     }
+}
+
+/// [`content_of`] but for places in the source, and for the source itself.
+pub(crate) fn shape_of<T: Codec>(x: &T) -> u64 {
+    use std::hash::Hasher;
+    let mut w = Writer::new();
+    w.placeless = true;
+    x.enc(&mut w);
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(&w.out);
+    h.finish()
 }
 
 /// A number for what `x` holds: that of its encoding.
