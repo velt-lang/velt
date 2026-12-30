@@ -452,3 +452,79 @@ await main();"#,
         assert_eq!(velt("build", dir.path()), (false, said));
     }
 }
+
+/// The maker's result matters only on a path that sends it and then
+/// uses the same captured variable. A read in the other arm is separate.
+#[test]
+fn sending_the_result_of_a_generic_call_on_one_path() {
+    const CASES: &[(&str, bool)] = &[
+        ("if (n > 0) { c.trySend(box(bump)); }", true),
+        (
+            "for (let i = 0; i < 2; i++) { c.trySend(box(bump)); }",
+            true,
+        ),
+        (
+            "try { c.trySend(box(bump)); } catch (e) { console.log(1); }",
+            true,
+        ),
+        (
+            "const ok = n > 0 ? c.trySend(box(bump)) : false; console.log(ok);",
+            true,
+        ),
+        ("let o = box(bump); c.trySend(o);", true),
+        ("let o = box(bump); c.trySend(o); o = box(calm);", true),
+        (
+            "let o = box(bump); (o = box(calm), c).trySend(o); o = box(calm);",
+            false,
+        ),
+        (
+            "let other = box(bump); c.trySend(box(bump)); other = box(calm); other.v();",
+            true,
+        ),
+        ("const o = box(bump); c.trySend(o); c.trySend(o);", true),
+        ("c.trySend(either(bump, true));", true),
+        ("channel<{ v: F | null }>(1).trySend(maybe<F>(bump));", true),
+        ("if (n > 0) { c.trySend(box(bump)); return; }", false),
+        ("if (n > 0) { c.trySend(box(calm)); }", false),
+        ("let o = box(bump); o = box(calm); c.trySend(o);", false),
+        (
+            "let o = box(bump); o.v = calm; c.trySend(o); c.trySend(o);",
+            false,
+        ),
+        ("c.trySend(choose(bump, calm, false));", false),
+    ];
+    for &(body, refused) in CASES {
+        let program = format!(
+            r#"import {{ channel }} from "velt/sync";
+type F = () => void;
+function box<T>(x: T): {{ v: T }} {{ return {{ v: x }}; }}
+function either<T>(x: T, k: boolean) {{ if (k) return {{ v: x }}; return {{ v: x }}; }}
+function choose<T>(x: T, y: T, k: boolean) {{ if (k) return {{ v: x }}; return {{ v: y }}; }}
+function maybe<T>(x?: T): {{ v: T | null }} {{ return {{ v: x ?? null }}; }}
+async function main() {{
+    let n = 0;
+    const bump: F = () => {{ n += 1; }};
+    const calm: F = () => {{}};
+    bump();
+    const beside: {{ cb: F }} = {{ cb: calm }};
+    beside.cb();
+    const c = channel<{{ v: F }}>(2);
+    {body}
+    n += 1;
+    console.log(n);
+}}"#
+        );
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), &program).unwrap();
+        let checked = velt("check", dir.path());
+        assert_eq!(checked, velt("build", dir.path()), "{program}");
+        let (ok, said) = checked;
+        assert_eq!(ok, !refused, "{program}\n{said}");
+        if refused {
+            assert!(
+                said.contains("`n`") && said.contains("sent on a channel"),
+                "{program}\n{said}"
+            );
+        }
+    }
+}

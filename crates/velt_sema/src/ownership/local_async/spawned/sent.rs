@@ -10,7 +10,8 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalId, StmtKind as S,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalId, PatKind,
+    StmtKind as S, UnOp,
 };
 
 use super::super::{
@@ -88,12 +89,13 @@ fn check_owners(
             sends,
             left: 1024,
             sent: vec![],
+            flow: None,
         };
         walk.block(&f.body.block, &mut Locals::new(f), 0, None);
         if walk.left == 0 || walk.sent.is_empty() || walk.sent.len() > 24 {
             continue;
         }
-        let flow = Flow::new(cx, &f.body.block);
+        let flow = walk.flow.unwrap_or_else(|| Flow::new(cx, &f.body.block));
         for (c, w) in walk.sent {
             if g.parent.get(&c) != Some(&d)
                 || reported.contains(&c)
@@ -149,6 +151,7 @@ struct Walk<'a, 'm> {
     sends: &'a [DefId],
     left: usize,
     sent: Vec<(DefId, Why)>,
+    flow: Option<Flow>,
 }
 
 struct Locals<'f> {
@@ -178,7 +181,7 @@ impl<'f> Locals<'f> {
 
 /// Keep the positions: sending one field need not send the others. A container
 /// is followed only on its first use, before another reference can change it.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 enum Value {
     #[default]
     Unknown,
@@ -232,19 +235,82 @@ impl Walk<'_, '_> {
             return Value::Unknown;
         }
         self.left -= b.stmts.len();
-        for s in &b.stmts {
+        for (index, s) in b.stmts.iter().enumerate() {
             match &s.kind {
                 S::Let {
                     local,
                     init: Some(e),
                 } => {
                     let v = self.value(e, locals, depth, at);
-                    locals.bind(*local, v);
+                    let l = &locals.function.body.locals[local.0 as usize];
+                    if at.is_none() && l.mutable && !l.boxed && matches!(v, Value::Parts(_)) {
+                        // A let is as good as a const when nothing assigns
+                        // it. Reuse the same graph for the later-use check.
+                        let flow = self
+                            .flow
+                            .get_or_insert_with(|| Flow::new(self.cx, &locals.function.body.block));
+                        if !flow.reassigned(*local) || self.sent_next(&b.stmts[index + 1..], *local)
+                        {
+                            locals.values.insert(*local, v);
+                        }
+                    } else {
+                        locals.bind(*local, v);
+                    }
                 }
                 S::Expr(e) => {
                     self.value(e, locals, depth, at);
                 }
                 S::Return(Some(e)) => return self.value(e, locals, depth, at),
+                S::If { cond, then, els } if at.is_none() => {
+                    // Flow checks later uses from the call itself, even in one arm.
+                    if !matches!(cond.kind, E::Lit(Lit::Bool(false))) {
+                        self.arm(then, locals, depth);
+                    }
+                    if let Some(other) = els {
+                        if !matches!(cond.kind, E::Lit(Lit::Bool(true))) {
+                            self.arm(other, locals, depth);
+                        }
+                    }
+                    locals.escape();
+                }
+                S::While { body, cond, .. } if at.is_none() => {
+                    if !matches!(cond.kind, E::Lit(Lit::Bool(false))) {
+                        self.arm(body, locals, depth);
+                    }
+                    locals.escape();
+                }
+                S::ForOf { body, .. } | S::Block(body) if at.is_none() => {
+                    self.arm(body, locals, depth);
+                }
+                S::Try {
+                    body,
+                    catch,
+                    finally,
+                } if at.is_none() => {
+                    self.arm(body, locals, depth);
+                    if let Some((_, b)) = catch {
+                        self.arm(b, locals, depth);
+                    }
+                    if let Some(b) = finally {
+                        self.arm(b, locals, depth);
+                    }
+                }
+                S::If { then, els, .. } => {
+                    // Inside a maker we need its result on *both* paths.
+                    let other = els.as_ref().map_or(&b.stmts[index + 1..], |b| &b.stmts[..]);
+                    let ([a], [b]) = (&then.stmts[..], other) else {
+                        return Value::Unknown;
+                    };
+                    let (S::Return(Some(a)), S::Return(Some(b))) = (&a.kind, &b.kind) else {
+                        return Value::Unknown;
+                    };
+                    locals.escape();
+                    let before = self.sent.len();
+                    let a = self.value(a, locals, depth, at);
+                    let b = self.value(b, locals, depth, at);
+                    self.sent.truncate(before);
+                    return if a == b { a } else { Value::Unknown };
+                }
                 _ => {
                     locals.escape();
                     return Value::Unknown;
@@ -255,6 +321,36 @@ impl Walk<'_, '_> {
             .as_ref()
             .map(|v| self.value(v, locals, depth, at))
             .unwrap_or_default()
+    }
+
+    // Even a reassigned binding still has its initial value at a
+    // send immediately after the declaration. Require a plain receiver:
+    // computing the channel itself could change what the argument holds.
+    fn sent_next(&self, rest: &[crate::hir::Stmt], local: LocalId) -> bool {
+        let Some(S::Expr(e)) = rest.first().map(|s| &s.kind) else {
+            return false;
+        };
+        let E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &e.kind
+        else {
+            return false;
+        };
+        let [receiver, value] = args.as_slice() else {
+            return false;
+        };
+        self.sends.contains(d)
+            && matches!(receiver.kind, E::Local(..))
+            && matches!(value.kind, E::Local(l, _) if l == local)
+    }
+
+    // A branch or a turn of a loop can change a container. Carry only
+    // immutable function bindings across that boundary.
+    fn arm(&mut self, body: &Block, locals: &mut Locals<'_>, depth: usize) {
+        locals.escape();
+        self.block(body, locals, depth + 1, None);
+        locals.escape();
     }
 
     fn send(&mut self, mut value: Value, w: Why) {
@@ -328,6 +424,25 @@ impl Walk<'_, '_> {
                 v
             }
             E::Block(b) => self.block(b, locals, depth, at),
+            E::If { cond, then, els } if at.is_none() => {
+                locals.escape();
+                if !matches!(cond.kind, E::Lit(Lit::Bool(false))) {
+                    self.value(then, locals, depth, at);
+                }
+                locals.escape();
+                if !matches!(cond.kind, E::Lit(Lit::Bool(true))) {
+                    self.value(els, locals, depth, at);
+                }
+                locals.escape();
+                Unknown
+            }
+            E::Match { scrutinee, arms } if at.is_some() && passes_present(arms) => {
+                // A known function cannot take the default of x ?? null.
+                match self.value(scrutinee, locals, depth, at) {
+                    f @ Function(..) => f,
+                    _ => Unknown,
+                }
+            }
             E::ToDyn { expr: x, .. }
             | E::WrapSome(x)
             | E::UnwrapSome(x, _)
@@ -340,6 +455,11 @@ impl Walk<'_, '_> {
                 if let [recv, arg] = args.as_slice() {
                     self.value(recv, locals, depth, at);
                     let sent = self.value(arg, locals, depth, at);
+                    // A direct send consumes the proof. A later use of this
+                    // same binding cannot change what was already sent.
+                    if let (Value::Parts(_), E::Local(l, _)) = (&sent, &arg.kind) {
+                        locals.values.remove(l);
+                    }
                     self.send(sent, Why::at(at.unwrap_or(e.span)));
                 }
                 Unknown
@@ -457,4 +577,33 @@ impl Walk<'_, '_> {
         }
         self.block(&f.body.block, &mut inner, depth, Some(at))
     }
+}
+
+/// The present arm of an optional argument's default returns the bound
+/// value itself. In a generic body it may also test that T isn't null.
+fn passes_present(arms: &[crate::hir::Arm]) -> bool {
+    let [first, _] = arms else {
+        return false;
+    };
+    let PatKind::Some(p) = &first.pat.kind else {
+        return false;
+    };
+    let PatKind::Binding(l, _) = p.kind else {
+        return false;
+    };
+    let is_bound = |e: &Expr| matches!(e.kind, E::Local(id, _) if id == l);
+    let body = &first.body;
+    let returns = is_bound(body) || matches!(&body.kind, E::WrapSome(x) if is_bound(x));
+    returns
+        && first.guard.as_ref().is_none_or(|g| {
+            let E::Unary {
+                op: UnOp::Not,
+                expr,
+            } = &g.kind
+            else {
+                return false;
+            };
+            matches!(&expr.kind, E::Call {callee:Callee::Intrinsic(Intrinsic::IsNullish),args}
+            if matches!(args.as_slice(), [x] if is_bound(x)))
+        })
 }
