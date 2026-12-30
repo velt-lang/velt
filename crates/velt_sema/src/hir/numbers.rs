@@ -233,6 +233,7 @@ impl Program {
             dyn_members,
             array_methods_open: _,
             any_call_names: _,
+            read_first: _,
             std_noted: _,
             generator_throw: _,
             nothing_slots: _,

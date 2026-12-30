@@ -23,7 +23,7 @@ impl Project {
     /// The package enclosing `start`, installed with the native libraries for `target`;
     /// `Ok(None)` if `start` is not inside a package.
     pub fn find(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
-        match vpm::manifest::find_package_root(start) {
+        match vpm::manifest::package_around(start)? {
             Some(root) => Project::open(
                 &root,
                 OpenOptions {
@@ -45,7 +45,7 @@ impl Project {
     /// The package enclosing `start`, installed first if it has to be, with nothing said.
     pub fn settled(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
         let target = Some(target);
-        match vpm::manifest::find_package_root(start) {
+        match vpm::manifest::package_around(start)? {
             Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(Some),
             None => Ok(None),
         }
@@ -60,7 +60,7 @@ impl Project {
     pub fn current_root() -> Result<PathBuf, String> {
         let cwd = std::env::current_dir()
             .map_err(|e| format!("cannot read the current directory: {e}"))?;
-        vpm::manifest::find_package_root(&cwd).ok_or_else(|| no_package_message(&cwd))
+        vpm::manifest::package_around(&cwd)?.ok_or_else(|| no_package_message(&cwd))
     }
 
     /// The package rooted at `root`, installed first if it has to be. A compiler with no `velt` to
@@ -100,7 +100,8 @@ impl Project {
                 local: Default::default(),
             },
         };
-        if let Some(line) = opened.local.line.as_ref().filter(|_| warns) {
+        let short = (opened.local.short.as_ref()).filter(|_| !crate::style::verbose());
+        if let Some(line) = short.or(opened.local.line.as_ref()).filter(|_| warns) {
             crate::style::line(format_args!("note: {line}"));
         }
         for warning in &opened.warnings {

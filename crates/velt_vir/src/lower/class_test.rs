@@ -354,3 +354,116 @@ impl FnLower<'_, '_> {
         }
     }
 }
+
+impl FnLower<'_, '_> {
+    /// Read a number through the checked cast that sema's `tested_downcast` builds.
+    /// The class test only inspects the interface, and the number is copied before
+    /// any other code can run. The field can therefore lend its value until then.
+    /// Keep the check and its failure, including the original source location.
+    pub(super) fn read_through_cast(
+        &mut self,
+        base: &hir::Expr,
+        target: TyId,
+        index: u32,
+    ) -> Option<Operand> {
+        use hir::{ExprKind as K, PatKind as P, UseMode};
+
+        let K::Block(block) = &base.kind else {
+            return None;
+        };
+        let [stmt] = block.stmts.as_slice() else {
+            return None;
+        };
+        let hir::StmtKind::Let {
+            local,
+            init: Some(init),
+        } = &stmt.kind
+        else {
+            return None;
+        };
+        let K::If { cond, then, els } = &block.value.as_ref()?.kind else {
+            return None;
+        };
+        let K::Downcast(value) = &then.kind else {
+            return None;
+        };
+        let K::Match { scrutinee, arms } = &cond.kind else {
+            return None;
+        };
+        let [yes, no] = arms.as_slice() else {
+            return None;
+        };
+        let P::InstanceOf(class) = yes.pat.kind else {
+            return None;
+        };
+        if !matches!(value.kind, K::Local(l, UseMode::Move) if l == *local)
+            || !matches!(scrutinee.kind, K::Local(l, UseMode::Borrow) if l == *local)
+            || yes.guard.is_some()
+            || no.guard.is_some()
+            || !matches!(yes.body.kind, K::Lit(hir::Lit::Bool(true)))
+            || !matches!(no.pat.kind, P::Wildcard)
+            || !matches!(no.body.kind, K::Lit(hir::Lit::Bool(false)))
+            || !matches!(&els.kind, K::Call { callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic), args }
+                    if hir::panic_type_error(args, true).is_some())
+        {
+            return None;
+        }
+        let source = super::stabilize::shared_place(init).unwrap_or(init);
+        let K::Field {
+            base: owner, mode, ..
+        } = &source.kind
+        else {
+            return None;
+        };
+        if !matches!(owner.kind, K::Local(..))
+            || self.asyncx.is_some()
+            || self.frozen_root(source)
+            || self.in_shared_cell(source)
+            || (*mode == UseMode::Move && !self.borrowed_root(source) && !self.counted_part(owner))
+        {
+            return None;
+        }
+        let from = self.sub(source.ty);
+        let holder = self.sub(owner.ty);
+        let info = &self.info[local.0 as usize];
+        if info.ty != from
+            || info.indirect
+            || info.in_cell
+            || info.cell
+            || info.weak.is_some()
+            || info.vir.is_none()
+            || info.cursor.is_some()
+            || !matches!(self.cx.kind(from), TyKind::Dyn(..))
+            || self.cx.is_dynamic(from)
+            || !matches!(self.cx.kind(target), TyKind::Adt(d, _) if d == class)
+            || !self.cx.is_class(target)
+            || !self.cx.is_class(holder)
+            || self.cx.proxiable(target)
+            || self.cx.proxiable(holder)
+            || self.cx.has_adapters()
+        {
+            return None;
+        }
+        let field = self.cx.member_ty(target, index);
+        let ty = self.cx.ty(field);
+        if !super::place::number(ty) {
+            return None;
+        }
+
+        self.lend(*local, source);
+        if self.dead() {
+            return Some(super::unit());
+        }
+        let test = self.expr(cond);
+        let (ok, fail) = (self.new_block(), self.new_block());
+        self.branch(test, ok, fail);
+        self.switch_to(fail);
+        self.expr_stmt(els);
+        self.switch_to(ok);
+        self.note_narrowed(from, target);
+        let tmp = self.local_place(*local);
+        let object = self.downcast_place(tmp, (from, target));
+        let p = self.field_place(&object, target, index);
+        Some(self.rvalue_temp(ty, Rvalue::Use(Operand::Copy(p))))
+    }
+}

@@ -261,7 +261,9 @@ impl<'a> Program<'a> {
         velt_vir::parallel::map_chunks(&parts, 1, 2, velt_vir::parallel::jobs(), |_, part| {
             for part in part {
                 let mut part = part.lock().unwrap_or_else(PoisonError::into_inner);
-                part.iter_mut().for_each(vir::Function::pack);
+                let mut packer = vir::Packer::default();
+                (part.iter().enumerate()).for_each(|(i, f)| packer.add(i, f));
+                packer.finish(&mut part);
             }
         });
         drop(parts);
