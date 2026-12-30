@@ -288,6 +288,17 @@ impl Dev {
             .map_err(|log| format!("no `{line}` on stdout:\n{log}"))
     }
 
+    /// Wait until the stdout line `line` came `times` times after `mark`.
+    #[allow(dead_code)]
+    pub fn wait_stdout_times(&self, mark: Mark, line: &str, times: usize) -> Result<(), String> {
+        let came = |log: &Log| {
+            let lines = log.stdout[mark.stdout..].iter();
+            lines.filter(|(_, l)| l == line).count() >= times
+        };
+        self.wait(came)
+            .map_err(|log| format!("`{line}` not {times} times on stdout:\n{log}"))
+    }
+
     /// Wait for a stdout line starting with `prefix`; the rest of the latest such line.
     #[allow(dead_code)]
     pub fn stdout_after(&self, prefix: &str) -> Result<String, String> {

@@ -12,6 +12,7 @@
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
 use super::super::boxing::refs::Node;
+use super::super::closure::closure_name;
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::record::{self, Say};
@@ -350,13 +351,20 @@ impl super::super::Cx<'_> {
                 let mut owned = self.env_owned(*def, targs);
                 owned.retain(|&(c, _)| leads.contains(&Node::Ty(c)));
                 if !owned.is_empty() {
-                    envs.push(Work::EnvTrace(*def, targs.clone()));
+                    envs.push((*def, targs.clone()));
                 }
                 cells.extend(owned.iter().filter(|(_, cell)| *cell).map(|&(c, _)| c));
             }
         }
         cells.sort_by_cached_key(|&t| (self.type_key(t), t.0));
         cells.dedup();
+        // By name too, not in the order they were met: a version made from the one before meets them in another
+        // than one made anew, and the two are compared.
+        envs.sort_by_cached_key(|(d, targs)| {
+            let name = self.instance_symbol(&closure_name(self.hir, *d), targs);
+            (name, d.0)
+        });
+        let envs = envs.into_iter().map(|(d, targs)| Work::EnvTrace(d, targs));
         let glue = |g: Glue, tys: Vec<TyId>| tys.into_iter().map(move |t| Work::Glue(g, t));
         (glue(Glue::Trace, blocks).chain(glue(Glue::WeakBoxTrace, cells)))
             .chain(envs)

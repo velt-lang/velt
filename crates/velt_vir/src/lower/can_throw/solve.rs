@@ -568,6 +568,7 @@ impl<'p, 't> Solver<'p, 't> {
 
     /// The functions made values that may throw.
     fn find_made(&mut self) {
+        let mut seen: FxHashSet<Made> = self.out.made.iter().cloned().collect();
         for (ty, d, targs) in std::mem::take(&mut self.made) {
             let Def::Fn(f) = self.p.def(d) else { continue };
             if f.is_async || f.is_generator || !self.type_throws(f) {
@@ -587,7 +588,7 @@ impl<'p, 't> Solver<'p, 't> {
                 throws: false,
                 by,
             };
-            if !self.out.made.contains(&made) {
+            if seen.insert(made.clone()) {
                 self.out.made.push(made);
             }
         }

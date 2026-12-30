@@ -4,42 +4,16 @@
 //! which the makers leave (veltc `commands::warm::spawn_detached`).
 
 mod installed;
+mod launched;
 mod no_window;
 mod test_dir;
 mod unit_makers;
 mod unit_turn;
 mod velt_cli;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
-
-const SUFFIX: &str = std::env::consts::EXE_SUFFIX;
-
-/// An installation under `root`: the launcher and one toolchain, linked as `dev`. `None` without
-/// the runtime library.
-fn install(root: &Path) -> Option<PathBuf> {
-    let prefix = installed::install(root)?;
-    let velt = prefix.join("bin").join(format!("velt{SUFFIX}"));
-    std::fs::copy(velt_cli::program(), velt).unwrap();
-    // One small program to warm with: the rest of a warm-up takes minutes.
-    let warm = prefix.join("share/velt/warm");
-    std::fs::create_dir_all(&warm).unwrap();
-    std::fs::write(warm.join("hi.velt"), "console.log(1);\n").unwrap();
-    std::fs::create_dir_all(root.join("bin")).unwrap();
-    std::fs::create_dir_all(root.join("links")).unwrap();
-    std::fs::write(root.join("links/dev"), prefix.display().to_string()).unwrap();
-    let launcher = root.join("bin").join(format!("velt{SUFFIX}"));
-    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/velt-launcher");
-    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "src/main.velt", "-o"])
-        .arg(&launcher)
-        .current_dir(package)
-        .output()
-        .unwrap();
-    assert!(built.status.success(), "{built:?}");
-    Some(launcher)
-}
 
 /// The launcher in `dir`, with a build cache of its own, `cache`.
 fn velt(launcher: &Path, dir: &Path, cache: &Path, args: &[&str]) -> Command {
@@ -109,7 +83,9 @@ fn a_unit_s_maker_outlives_the_launcher_s_build() {
     let _turn = unit_turn::turn();
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    let Some(launcher) = install(dir) else { return };
+    let Some(launcher) = launched::install(dir) else {
+        return;
+    };
     let program = "async function main() {\n  await sleep(1);\n  console.log(3);\n}\n";
     std::fs::write(dir.join("main.velt"), program).unwrap();
     let cache = dir.join("cache");
@@ -138,7 +114,9 @@ fn a_warm_up_in_the_background_outlives_the_launcher() {
     let _turn = unit_turn::turn();
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    let Some(launcher) = install(dir) else { return };
+    let Some(launcher) = launched::install(dir) else {
+        return;
+    };
     let cache = dir.join("cache");
     let args = ["cache", "warm", "--background"];
     // It waits for std's unit, which nobody makes here, and has the lock of its own by then: a second
