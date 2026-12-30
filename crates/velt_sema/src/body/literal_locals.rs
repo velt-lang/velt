@@ -42,8 +42,10 @@ use crate::hir::{self, BinOp, DefId, ExprKind as H, LocalId, TyId, UnOp};
 /// The candidates of one check of a body and their uses.
 #[derive(Default, Clone)]
 pub(crate) struct LiteralLocals {
-    /// Types decided by an earlier check of this body, by the local's declaration span.
-    pub decided: FxHashMap<Span, TyId>,
+    /// What an earlier check of this body decided.
+    pub decided: Decided,
+    /// The variables that hold a group of a match later (`expr/group_locals.rs`).
+    pub late_groups: LateGroups,
     /// The candidates of this check, by declaration span: an index into `parent` / `uses`.
     index: FxHashMap<Span, usize>,
     /// Union-find: candidates that are used together get one type.
@@ -53,6 +55,25 @@ pub(crate) struct LiteralLocals {
     int_literals: FxHashSet<Span>,
     /// The spreads of `f32`s into arrays of numbers (`expr::math_f32`).
     pub f32_spreads: FxHashSet<Span>,
+}
+
+/// What the checks of a body so far decided, by the local's declaration span.
+#[derive(Default, Clone)]
+pub(crate) struct Decided {
+    /// The integer types of locals declared from literals.
+    types: FxHashMap<Span, TyId>,
+    /// The variables that hold a group of a match later ([`LateGroups`]).
+    pub late_groups: FxHashSet<Span>,
+}
+
+/// The `string` variables declared with something else that are assigned a group of a match later, which may be
+/// missing: the declaration has to make the variable that says so, and an earlier check found them.
+#[derive(Default, Clone)]
+pub(crate) struct LateGroups {
+    /// By the declaration span. Those declared so far that could be.
+    pub candidates: FxHashSet<Span>,
+    /// Those that this check found.
+    pub found: FxHashSet<Span>,
 }
 
 /// The uses of one candidate (merged into its class's root).
@@ -179,9 +200,12 @@ pub(crate) fn decide(cx: &mut Ctx, def: DefId) -> bool {
     let decided = cx.literal_types.entry(def).or_default();
     for (decl, t, _) in found.resolved(&cx.ty) {
         if let Some(t) = t {
-            new |= decided.insert(decl, t).is_none();
+            new |= decided.types.insert(decl, t).is_none();
         }
     }
+    let before = decided.late_groups.len();
+    decided.late_groups.extend(found.late_groups.found.drain());
+    new |= decided.late_groups.len() > before;
     cx.literal_found.insert(def, found);
     new
 }
@@ -327,7 +351,7 @@ impl FnCx<'_, '_> {
 
     /// The type decided for the unannotated local declared at `name` (by an earlier check).
     pub(crate) fn literal_decided(&self, name: Span) -> Option<TyId> {
-        self.literal.decided.get(&name).copied()
+        self.literal.decided.types.get(&name).copied()
     }
 
     /// `let x = init` without a type declared `local`: a candidate when `init` is built from
