@@ -64,6 +64,8 @@ static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_SETUPS: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_DEFS: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_RECORDS: AtomicU64 = AtomicU64::new(0);
 static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -133,6 +135,12 @@ pub(crate) fn add_lock_steps(n: u64) {
 /// The closures that cross to other threads were checked for what they change, once more.
 pub(crate) fn add_crossing_check() {
     add(&CROSSING_CHECKS, 1);
+}
+
+/// So many definitions, and records of them, were written after the modes.
+pub(crate) fn add_written(defs: usize, records: usize) {
+    add(&WRITTEN_DEFS, defs as u64);
+    add(&WRITTEN_RECORDS, records as u64);
 }
 
 /// The function values and stores for a walk of changed captures were asked for.
@@ -474,6 +482,10 @@ pub struct CheckWork {
     pub crossing_checks: u64,
     /// Times recording changed captures asked for function values and stores.
     pub capture_setups: u64,
+    /// Definitions, and their records, that the passes after the modes wrote in a kept check's reload
+    /// (`kept_checks`).
+    pub written_defs: u64,
+    pub written_records: u64,
 }
 
 /// See [`CheckWork`].
@@ -527,6 +539,8 @@ pub fn check_work() -> CheckWork {
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
         capture_setups: CAPTURE_SETUPS.load(Ordering::Relaxed),
+        written_defs: WRITTEN_DEFS.load(Ordering::Relaxed),
+        written_records: WRITTEN_RECORDS.load(Ordering::Relaxed),
     }
 }
 
