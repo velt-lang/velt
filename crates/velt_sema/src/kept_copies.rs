@@ -59,7 +59,13 @@ impl Copies {
         impl Shared<'_> {
             // A method, so that the closure captures the wrapper, not its fields.
             fn find(&self) {
-                *self.0.rules.borrow_mut() = crate::kept_rules::of(self.1.clone(), self.2);
+                use velt_common::give_up::{probe, stage};
+                probe("clone");
+                let cx = stage("find: clone", || self.1.clone());
+                let of = crate::kept_rules::of(cx, self.2);
+                probe("store");
+                *self.0.rules.borrow_mut() = of;
+                probe("end");
             }
         }
         if self.rules.borrow().is_none() {

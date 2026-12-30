@@ -118,8 +118,58 @@ pub fn token() -> Option<Token> {
     NOW.with(|n| n.borrow().clone())
 }
 
+thread_local! {
+    static LAST: std::cell::Cell<Option<(std::time::Instant, &'static str, u32)>> = const { std::cell::Cell::new(None) };
+    static PASS: std::cell::Cell<(&'static str, u32)> = const { std::cell::Cell::new(("", 0)) };
+}
+/// Milliseconds since the process first asked.
+pub fn since() -> f64 {
+    static FROM: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    FROM.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
+}
+/// PROBE: is it asked for?
+pub fn asked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VELT_GAPS").is_some())
+}
+/// PROBE: the pass `what` begins on this thread.
+pub fn probe(what: &'static str) {
+    if asked() {
+        stretch();
+        PASS.set((what, 0));
+    }
+}
+/// PROBE: a stopping point: how long since the one before.
+fn stretch() {
+    if token().is_none_or(|t| t.flag.is_none()) {
+        return;
+    }
+    let now = std::time::Instant::now();
+    let (pass, n) = PASS.get();
+    PASS.set((pass, n + 1));
+    if let Some((t, was, k)) = LAST.replace(Some((now, pass, n))) {
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        if ms > 20.0 {
+            eprintln!("GAP {:.0} {ms:.0} ms {was} point {k} -> {pass} {n}", since());
+        }
+    }
+}
+/// PROBE: `work` is a stage between saves.
+pub fn stage<T>(what: &'static str, work: impl FnOnce() -> T) -> T {
+    let t = std::time::Instant::now();
+    let out = work();
+    if !asked() {
+        return out;
+    }
+    eprintln!("STAGE {:.0} {:.0} ms {what}", since(), t.elapsed().as_secs_f64() * 1000.0);
+    out
+}
+
 /// A place the work may stop at: nothing is half done here that anyone would read later.
 pub fn point() {
+    if asked() {
+        stretch();
+    }
     let stops = NOW.with(|n| n.borrow().as_ref().is_some_and(Token::stops));
     // (Code that runs as a panic goes through can't start another.)
     if stops && !std::thread::panicking() {

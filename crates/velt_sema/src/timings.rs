@@ -141,6 +141,7 @@ pub(crate) fn start() {
 /// Run `f`, the pass `name`, timing it when timing is on. The check may be told to stop before it
 /// (`velt_common::give_up`).
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    velt_common::give_up::probe(name);
     velt_common::give_up::point();
     if PASSES.with(|p| p.borrow().is_none()) {
         return f();

@@ -414,19 +414,20 @@ pub fn between_saves(
     program: Option<&mut (vir::Program, velt_opt::DebugKept)>,
     waiting: &velt_sema::Waiting,
 ) {
+    use velt_common::give_up::stage;
     let work = || {
         if let Some(lowering) = lowering {
-            lowering.settle();
+            stage("settle", || lowering.settle());
         }
         if let Some(kept) = kept {
             kept.prepare(waiting);
         }
         if let Some((program, kept)) = program {
-            kept.pack(program, waiting);
+            stage("pack", || kept.pack(program, waiting));
         }
         // What the reload and the making of these freed: the process keeps running.
         if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
-            super::memory::give_back();
+            stage("give back", super::memory::give_back);
         }
     };
     // Without a thread the next reload does it.

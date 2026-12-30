@@ -137,9 +137,9 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                keep(&mut session, &carried);
+                velt_common::give_up::stage("keep", || keep(&mut session, &carried));
                 requests.next();
-                carried.prepare(&requests.waiting);
+                velt_common::give_up::stage("prepare: all", || carried.prepare(&requests.waiting));
             }
         });
     if let Err(e) = spawned {
@@ -180,6 +180,9 @@ impl Requests {
                     };
                     let came = Instant::now();
                     seen.store(true, Ordering::Relaxed);
+                    if velt_common::give_up::asked() {
+                        eprintln!("CAME {:.0}", velt_common::give_up::since());
+                    }
                     behind::saved(&was, &changed);
                     if give.send((changed, came)).is_err() {
                         return;
