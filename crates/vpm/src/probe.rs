@@ -223,7 +223,7 @@ pub fn read_dir(dir: &Path) -> std::io::Result<Vec<DirEntry>> {
         }
     };
     if recording() {
-        let hash = hash_names(entries.iter().map(entry_name).collect());
+        let hash = hash_entries(dir, entries.iter());
         note(dir, |seen, p| {
             seen.listed.entry(p).or_insert(hash);
         });
@@ -375,12 +375,24 @@ pub fn content_hash(bytes: &[u8]) -> String {
 }
 
 /// The hash a [`Seen::listed`] directory records of its entries (names and whether each is a
-/// directory); `None` when `dir` cannot be listed.
+/// directory), but for velt's own output ([`is_output`]); `None` when `dir` cannot be listed.
 pub fn listing_hash(dir: &Path) -> Option<String> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    Some(hash_names(
-        entries.flatten().map(|e| entry_name(&e)).collect(),
-    ))
+    let entries: Vec<DirEntry> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    Some(hash_entries(dir, entries.iter()))
+}
+
+fn hash_entries<'a>(dir: &Path, entries: impl Iterator<Item = &'a DirEntry>) -> String {
+    let names = entries.map(entry_name);
+    hash_names(names.filter(|e| !is_output(dir, e)).collect())
+}
+
+/// Is the entry of `dir` the directory velt writes to beside a package, `target/velt` or
+/// `target/velt-native`? A build makes it after it listed the package's directory, so a stamp with it
+/// said that something changed though the build itself was all that did: the second build of a program
+/// whose member package has C sources was made again whole. What is in it is no source.
+fn is_output(dir: &Path, (name, is_dir): &(String, bool)) -> bool {
+    let has = |output: &str| dir.join(name).join(output).is_dir();
+    *is_dir && name == "target" && ["velt", "velt-native"].into_iter().any(has)
 }
 
 fn entry_name(e: &DirEntry) -> (String, bool) {
@@ -459,6 +471,31 @@ mod tests {
         assert_ne!(seen.listed[&abs("")], listing_hash(dir).unwrap());
         let ((), again) = record(|| ());
         assert_eq!(again, Seen::default());
+    }
+
+    /// A build that writes `target/velt` or `target/velt-native` beside a package changed no source; a
+    /// directory `target` of the user's is an entry as any other.
+    #[test]
+    fn a_listing_leaves_velt_s_own_output_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join("a.ts"), "a").unwrap();
+        let ((), seen) = record(|| drop(read_dir(dir).unwrap()));
+        let before = listing_hash(dir).unwrap();
+        assert_eq!(seen.listed.values().collect::<Vec<_>>(), [&before]);
+        for output in ["velt", "velt-native"] {
+            std::fs::create_dir_all(dir.join("target").join(output)).unwrap();
+            assert_eq!(listing_hash(dir).unwrap(), before, "{output}");
+            let (entries, seen) = record(|| read_dir(dir).unwrap());
+            assert_eq!(entries.len(), 2, "who lists it sees it");
+            assert_eq!(seen.listed.values().collect::<Vec<_>>(), [&before]);
+            std::fs::remove_dir_all(dir.join("target")).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("target/mine")).unwrap();
+        assert_ne!(listing_hash(dir).unwrap(), before);
+        std::fs::remove_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target"), "").unwrap();
+        assert_ne!(listing_hash(dir).unwrap(), before);
     }
 
     /// A path is one key however it was spelled, and a recording made under one spelling is

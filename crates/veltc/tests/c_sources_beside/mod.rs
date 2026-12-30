@@ -84,3 +84,25 @@ fn a_package_without_permission_starts_no_c_build() {
     assert!(text(&o).contains("allowNative"), "{}", text(&o));
     assert!(!dir.path().join("tiny/target/velt-native").exists());
 }
+
+/// The first build makes the library in the package's `target`, a new entry of a directory it had listed:
+/// the second one has nothing to do all the same.
+#[test]
+fn the_library_a_build_makes_is_no_change_for_the_next() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    let app = project(dir.path());
+    let build = || text(&ok(velt(&app, &home, &[], &["build", "-v"])));
+    let unchanged = "unchanged: nothing to compile";
+    let first = build();
+    assert!(!first.contains(unchanged), "{first}");
+    assert!(dir.path().join("tiny/target/velt-native").is_dir());
+    let second = build();
+    assert!(second.contains(unchanged), "built again: {second}");
+    // That it isn't an entry of the listing doesn't mean nobody looks for the library.
+    std::fs::remove_dir_all(dir.path().join("tiny/target")).unwrap();
+    build();
+    assert!(dir.path().join("tiny/target/velt-native").is_dir());
+    assert_eq!(run_host(&app, &home, &[], false), "42\n4\n9\n");
+}
