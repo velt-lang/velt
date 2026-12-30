@@ -135,7 +135,6 @@ impl Watcher {
         if replaced.is_empty() {
             return false;
         }
-        self.resolved = None;
         self.follow();
         // Another file with the time and the length of the one that was read is compared by its text.
         let here = |file: &Path| replaced.iter().any(|d| super::directory(file) == *d);

@@ -147,13 +147,12 @@ fn links_that_come_with_a_directory_are_followed() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         let (src, file) = (at("src"), at("src").join("main.velt"));
+        // The one the link leads to has the time and the length of the one that was read.
+        let time = SystemTime::now() - Duration::from_secs(60);
         for d in ["src", "far"] {
             std::fs::create_dir(at(d)).unwrap();
             std::fs::write(at(d).join("main.velt"), "text").unwrap();
-            touch(
-                &at(d).join("main.velt"),
-                SystemTime::now() - Duration::from_secs(60),
-            );
+            touch(&at(d).join("main.velt"), time);
         }
         let mut w = Watcher::new(true);
         let build = |w: &mut Watcher| {
@@ -171,7 +170,12 @@ fn links_that_come_with_a_directory_are_followed() {
             std::fs::rename(at("new"), &src).unwrap();
         }
         match builds {
-            true => build(&mut w),
+            // The build comes before the next look: it alone finds the directory replaced.
+            true => {
+                w.notifier.as_mut().unwrap().rest = Duration::from_secs(3600);
+                while w.poll().is_some() || wait(&mut w, SETTLE) {}
+                build(&mut w);
+            }
             // Until the directory was looked for.
             false => assert!(!wait(&mut w, replaced::LOOK * 3), "the same text"),
         }
