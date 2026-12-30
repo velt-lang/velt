@@ -14,7 +14,7 @@ pub(super) type Resolved = HashMap<usize, names::Names>;
 
 pub(super) fn resolved(
     analysis: &crate::analysis::Analysis,
-    parsed: &HashMap<usize, ast::Module>,
+    parsed: &HashMap<usize, (ast::Module, String)>,
 ) -> Resolved {
     let modules = &analysis.modules;
     let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
@@ -29,12 +29,16 @@ pub(super) fn resolved(
         .filter(|m| !analysis_is_library(analysis, *m))
         .collect();
     let ast = |m: usize| match parsed.get(&m) {
-        Some(parsed) => parsed,
+        Some((parsed, _)) => parsed,
         None => &*modules[m].ast,
     };
     let modules: Vec<names::Module> = (0..modules.len())
         .map(|m| names::Module {
             ast: ast(m),
+            text: match parsed.get(&m) {
+                Some((_, text)) => text,
+                None => analysis.sm.get(modules[m].file).text(),
+            },
             imports: imports(m),
         })
         .collect();
@@ -55,15 +59,16 @@ impl Renamed<'_> {
         let moves: Vec<Moves> = (0..modules.len())
             .map(|m| Moves::of(edits, modules[m].file, new))
             .collect();
-        let mut parsed: HashMap<usize, ast::Module> = HashMap::new();
+        let mut parsed = HashMap::new();
         for (m, moves) in moves.iter().enumerate().filter(|(_, e)| !e.0.is_empty()) {
             let file = self.analysis.sm.get(modules[m].file);
             let (_, before) = parsed_as(&file.path, file.text());
-            let (after, errors) = parsed_as(&file.path, &moves.applied(file.text()));
+            let text = moves.applied(file.text());
+            let (after, errors) = parsed_as(&file.path, &text);
             if errors > before {
                 return Err(self.refusal(new, m, moves.0[0].lo));
             }
-            parsed.insert(m, after);
+            parsed.insert(m, (after, text));
         }
         let after = resolved(self.analysis, &parsed);
         for (&m, before) in before {
