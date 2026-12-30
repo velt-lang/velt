@@ -210,6 +210,16 @@ fn no_worker_runs_when_the_end_is_told() {
     });
 }
 
+/// A worker may be stopped while it still loads. Where a module it had loaded waits at its top (an
+/// `await`), node (22.24) then died now and then with a fault of its own, after the program had
+/// printed all it should. A run rarely stops one at that moment, so what is asked is that none waits.
+#[test]
+fn a_worker_loads_without_waiting() {
+    check_by("loads.mjs", "prints", &[1], 1, 0, |_| {
+        "velt_web.mjs function\nvelt_threads.mjs function\n".into()
+    });
+}
+
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.

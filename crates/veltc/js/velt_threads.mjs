@@ -378,5 +378,7 @@ if (threads && !threads.isMainThread) {
   const workers = Number(process.env.VELT_THREADS) || undefined;
   // What std reads for itself; a JS host passes no other variables (velt_web.mjs `envHost`).
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("VELT_")));
-  process.exit(await runVelt(node("node:fs").readFileSync(file), { workers, env }));
+  // Not awaited: velt_web.mjs, at its end, says why.
+  process.exitCode = 13;
+  runVelt(node("node:fs").readFileSync(file), { workers, env }).then((code) => process.exit(code));
 }

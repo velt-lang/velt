@@ -776,7 +776,11 @@ if (
   process.argv?.[1] &&
   import.meta.url === node("node:url").pathToFileURL(process.argv[1]).href
 ) {
-  await main(node("node:fs"));
+  // No `await` at the top of this file or velt_threads.mjs, which every worker loads: node dies
+  // ("Check failed: (location_) != nullptr") when a worker is stopped just as it goes on from the
+  // `await` of a module it imports. 13 is node's code for one that nothing settles.
+  process.exitCode = 13;
+  main(node("node:fs"));
 } else if (typeof node !== "function" && globalThis.process?.argv?.[1]?.endsWith("velt_web.mjs")) {
   process.stderr.write("velt_web.mjs needs node 20.16 or newer (process.getBuiltinModule)\n");
   process.exit(2);
