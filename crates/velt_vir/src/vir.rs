@@ -105,7 +105,7 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
-pub use packed::{CallNotes, ConstArgs, Packed};
+pub use packed::{CallNotes, ConstArgs, Packed, Packer};
 pub use path::ProjPath;
 pub use place::{Extent, SrcLoc};
 
