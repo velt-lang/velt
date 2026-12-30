@@ -115,7 +115,7 @@ pub(crate) fn erase(
     let merged = std::mem::take(&mut plan.merged);
     // So are the orders noted for an object type merged into another.
     let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();
-    let more = twin_orders(cx, |x| objects.get(&x).copied());
+    let more = twin_orders(cx, &cx.key_orders, |x| objects.get(&x).copied());
     cx.key_orders.extend(more);
     cx.replaced_unions = std::mem::take(&mut plan.replaced);
     // Unions solving made (first written with an unsolved member) get their defs, erased below.
@@ -418,15 +418,16 @@ fn last_twin(twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>, d: DefId) -> 
 /// The orders the program's literals write keys in (`hir::Program::key_orders`), also for the
 /// twins that replace their types here, the field indices matched by name (#1593).
 fn follow_twins(cx: &mut Ctx, twins: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
-    let more = twin_orders(cx, |x| last_twin(twins, x));
+    let more = twin_orders(cx, &cx.key_orders, |x| last_twin(twins, x));
     cx.key_orders.extend(more);
 }
 
-/// The key orders (`Ctx::key_orders`) the twins (`twin_of`) of the types they are noted for
+/// The key orders `noted` (`Ctx::key_orders`) that the twins (`twin_of`) of the types they are noted for
 /// take, the field indices matched by name: the entries [`follow_twins`] adds, which the model
 /// generators see also needs before the types are erased (`generated::model`).
 pub(crate) fn twin_orders(
     cx: &Ctx,
+    noted: &[(DefId, Vec<u32>)],
     twin_of: impl Fn(DefId) -> Option<DefId>,
 ) -> Vec<(DefId, Vec<u32>)> {
     let index = |cx: &Ctx, d: DefId, i: u32, to: DefId| -> Option<u32> {
@@ -435,7 +436,7 @@ pub(crate) fn twin_orders(
         Some(at as u32)
     };
     let mut more = vec![];
-    for (d, order) in &cx.key_orders {
+    for (d, order) in noted {
         match order.as_slice() {
             // A spread's plan (`key_order::SPREAD_PLAN`): its keys and sources mapped.
             [m, plan @ ..] if *m == crate::key_order::SPREAD_PLAN => {
