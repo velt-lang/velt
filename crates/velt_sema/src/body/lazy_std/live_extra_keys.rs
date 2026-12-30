@@ -106,8 +106,9 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     };
     // The classes a view adds a field to an instance of (#7208).
     if !cx.object_impls.views.added_classes.is_empty() {
-        let all = (0..cx.info.len() as u32).map(DefId);
-        out.extend(all.filter(|&d| cx.gains_field(d)));
+        let types = super::super::defs_of(cx, crate::units::kind::ADT);
+        let types = types.into_iter().map(|i| DefId(i as u32));
+        out.extend(types.filter(|&d| cx.gains_field(d)));
     }
     out
 }

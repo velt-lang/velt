@@ -447,14 +447,22 @@ impl Calls {
             }
             _ => {}
         };
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(crate::hir::Def::Fn(f)) = d {
-                let body = Some(DefId(i as u32));
+        // Of the unit's functions those the program has, as a whole check: to look at the others would read
+        // each of them from it.
+        for i in 0..cx.defs.len() {
+            let d = DefId(i as u32);
+            if !crate::body::lazy_std::walks(cx, d) {
+                continue;
+            }
+            if let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(i) {
+                let body = Some(d);
                 crate::visit_ref::exprs(&f.body.block, &mut |e| see(e, body));
             }
         }
         // Field defaults and module variables' initializers call functions too.
-        crate::inst_sites::for_each_init(&cx.ty, &cx.info, true, &mut |_, _, e| see(e, None));
+        let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
+        let see = &mut |_: &crate::types::Types, _: DefId, e: &crate::hir::Expr| see(e, None);
+        crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, &walks, see);
         c
     }
 }
@@ -472,16 +480,18 @@ fn no_fn(cx: &Ctx, t: crate::hir::TyId) -> bool {
 
 /// The class methods only calls naming them run (`Calls::methods`).
 fn methods_named_only(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
-    let all = || (0..cx.info.len() as u32).map(DefId);
-    let iface: rustc_hash::FxHashSet<&str> = all()
+    use crate::units::kind;
+    let all =
+        |kind| (crate::body::lazy_std::defs_of(cx, kind).into_iter()).map(|i| DefId(i as u32));
+    let iface: rustc_hash::FxHashSet<&str> = all(kind::IFACE)
         .filter_map(|d| cx.iface(d))
         .flat_map(|i| i.methods.iter().map(|m| m.name.as_str()))
         .collect();
-    let virt: rustc_hash::FxHashSet<DefId> = all()
+    let virt: rustc_hash::FxHashSet<DefId> = all(kind::ADT)
         .filter_map(|d| cx.vtable_of(d))
         .flat_map(|v| v.iter().copied())
         .collect();
-    all()
+    all(kind::ADT)
         .filter_map(|d| cx.adt(d))
         .flat_map(|a| a.methods.iter())
         .filter(|(k, m)| !m.is_static && !virt.contains(&m.def) && !iface.contains(k.as_str()))

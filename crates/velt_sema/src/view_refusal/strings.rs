@@ -132,17 +132,20 @@ impl Ctx<'_> {
         }
         let mut sites = vec![];
         let mut passed: Vec<(DefId, usize, Span)> = vec![];
-        for (i, def) in self.defs.iter().enumerate() {
-            let std = std_def(self, DefId(i as u32));
-            match def {
-                Some(Def::Fn(f)) if !std => {
+        for i in 0..self.defs.len() {
+            // Asked before a definition is read: reading one of std's unit decodes it.
+            if std_def(self, DefId(i as u32)) {
+                continue;
+            }
+            match &self.defs[i] {
+                Some(Def::Fn(f)) => {
                     let b = self.uses(&f.body.block);
                     let held = b.held.iter().filter(|(l, _)| !b.used.contains(l));
                     sites.extend(held.map(|&(_, s)| s));
                     sites.extend(b.sites);
                     passed.extend(b.passed);
                 }
-                Some(Def::Global(g)) if !std => {
+                Some(Def::Global(g)) => {
                     let mut b = self.body();
                     visit::expr(&g.init, &mut b);
                     sites.extend(b.sites);
