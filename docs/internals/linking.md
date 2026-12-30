@@ -109,6 +109,15 @@ program, which makes it import `vcruntime140.dll`. `scripts/package.ps1` links i
 the bundled lld-link and the kit (`cargo rustc -- -C linker=lld-link -C link-arg=/NODEFAULTLIB
 …`), so the toolchain runs on a machine without the Visual C++ redistributable.
 
+**A package's crate** is linked by cargo with the machine's Visual Studio, not with the kit. Its DLL has
+Visual C++'s part of the runtime in it and imports the Universal CRT (`crates/vpm/src/native/c_runtime.rs`):
+the crate is built with `-C target-feature=+crt-static`, so the `cc` crate compiles C and C++ with `/MT`,
+and the DLL is linked with `/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib`. One Universal CRT means one
+heap, `errno` and set of open files for the program and all its libraries. An author who names
+`crt-static` in rustc's flags (`RUSTFLAGS`, a `.cargo/config.toml`) gets what they say. A crate whose link
+or build script fails this way is built again with the DLLs' runtime. `velt` warns when it builds a DLL that
+needs the redistributable. The library `velt` links on Windows is this DLL, in a release too.
+
 ## Linux, glibc (`*-unknown-linux-gnu`)
 
 Executables are dynamically linked against the system's glibc, as `cc` links them, and run on

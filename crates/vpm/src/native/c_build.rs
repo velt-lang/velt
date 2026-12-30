@@ -74,6 +74,9 @@ pub struct CBuildRequest<'a> {
     /// Told after that when zig's cache has no C runtime of the target yet, which the first link
     /// for it builds: minutes for Windows (#6856).
     pub first_for_target: &'a dyn Fn(),
+    /// Told of a crate's library whose DLL needs DLLs of Visual C++'s redistributable, which a Windows
+    /// without it lacks, and of those.
+    pub needs_redistributable: &'a dyn Fn(&str, &[String]),
     /// Ends the build where somebody else may: it fails then.
     pub stop: &'a Stop,
 }
@@ -258,7 +261,7 @@ fn key(
         if let Some(dir) = &config.crate_dir {
             add(b"crate");
             add(dir.as_bytes());
-            add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
+            add(super::crate_build::tool_versions(&req.root.join(dir), req.target)?.as_bytes());
         }
         // Only when there are some, so the key of a library without them stays what it was.
         if !config.includes.is_empty() {
