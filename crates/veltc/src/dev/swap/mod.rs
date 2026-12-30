@@ -31,6 +31,9 @@ use crate::driver::{self, BuildOptions, Session};
 /// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
+/// For tests: the milliseconds a reload waits after each function it puts in place.
+const PAUSE_ENV: &str = "VELT_DEV_SWAP_PAUSE";
+
 /// Answer reload requests on `channel` on a background thread for the life of the program;
 /// `args` says what to report (`-v`, `--timings`).
 pub fn serve_reloads(
@@ -49,6 +52,10 @@ pub fn serve_reloads(
     let natives = Fingerprint::of(opts.packages.as_ref());
     let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
+    let pause = std::env::var(PAUSE_ENV).ok();
+    if let Some(ms) = pause.and_then(|ms| ms.parse().ok()) {
+        session.pause_between(std::time::Duration::from_millis(ms));
+    }
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
