@@ -139,29 +139,15 @@ impl FnCx<'_, '_> {
                 self.optional_slot(a, crate::body::OptionalSlot::Param);
             }
         }
-        // A type parameter with an exact function bound (`F extends (x: number) => number`) is
+        // A type parameter bounded by a function type (`F extends (x: number) => number`) is
         // that function type: arrows take their parameter types from it, other functions convert
         // to it, and the body calls it as one (`fn_bound_value`; issue #1212).
         for (k, slot) in slots.iter_mut().enumerate() {
             let Some(Some(b)) = c.constraints.get(k) else {
                 continue;
             };
-            if slot.is_none() {
-                if self.cx.exact_fn_bound(*b) {
-                    *slot = Some(*b);
-                } else if let Some(hint) = self.void_bound_result(*b, true) {
-                    if !self.infer_callback_result(c, k) {
-                        *slot = Some(*b);
-                        continue;
-                    }
-                    // A neighbouring callback may have supplied the result
-                    // context, as in `[keep(a), keep(b)]`. Infer each result.
-                    if context[k].is_none_or(|t| {
-                        matches!(self.cx.ty.kind(t), TyKind::FnPtr { ret, .. } if *ret != self.cx.ty.unit)
-                    }) {
-                        context[k] = Some(hint);
-                    }
-                }
+            if slot.is_none() && self.cx.exact_fn_bound(*b) {
+                *slot = Some(*b);
             }
         }
         let args_before = self.cx.diags.len();
