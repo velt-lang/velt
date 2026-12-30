@@ -724,6 +724,7 @@ fn check_again(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
+    crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }

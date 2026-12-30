@@ -115,6 +115,8 @@ pub(crate) struct ForReload {
     pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The types of the objects the edited bodies made before (`crate::kept_views`).
+    pub made_before: rustc_hash::FxHashSet<TyId>,
 }
 
 impl Facts {

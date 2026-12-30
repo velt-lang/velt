@@ -184,6 +184,7 @@ mod kept_rules;
 mod kept_scans;
 mod kept_shape;
 mod kept_versions;
+mod kept_views;
 mod key_groups;
 mod known;
 mod known_classes;
