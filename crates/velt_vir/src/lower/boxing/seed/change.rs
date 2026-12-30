@@ -192,7 +192,7 @@ impl CountedSeed {
             .zip(UNSEEDED_SETS)
             .chain((self.unseeded_defs.iter().zip(&sources.unseeded_defs)).zip(UNSEEDED_SETS));
         for ((runs, of_sources), what) in sets {
-            let both = |name: &&String| self.known.contains(*name) && sources.known.contains(*name);
+            let both = |name: &&String| self.known.contains(name) && sources.known.contains(name);
             if let Some(name) = runs.symmetric_difference(of_sources).find(both) {
                 return Err(format!("{} in one alone", more_of(name, what)));
             }
@@ -231,8 +231,8 @@ impl CountedSeed {
         let first = (self.shapes.0.keys()).find(|name| !sources.shapes.0.contains_key(*name));
         more = more.or_else(|| first.map(|name| format!("{} is there", shown_name(name))));
         let first = (self.shapes.1.keys()).find(|name| !sources.shapes.1.contains_key(*name));
-        let there = |name: &Box<str>| format!("{} is there", crate::mangle::demangle(name));
-        Ok(more.or_else(|| first.map(there)))
+        let there = |name: &str| format!("{} is there", crate::mangle::demangle(name));
+        Ok(more.or_else(|| first.map(|name| there(name))))
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -357,7 +357,7 @@ fn a_running_program_may_count_more_and_nothing_less_or_otherwise() {
         of(&move |s| {
             s.types.resize_with(TYPE_SETS.len(), Default::default);
             s.types[0].insert(name.into());
-            s.known.insert(name.into());
+            s.known = super::known::Known::of(std::iter::once(name.to_string()));
         })
     };
     let made = |field: &'static str, passing: &'static str| {

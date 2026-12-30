@@ -146,7 +146,7 @@ fn of_std(p: &mut Program) -> &mut velt_vir::vir::Function {
 fn a_version_that_has_only_more_goes_on() {
     // Its first statement twice. (Its lines, where the program has some, are as many.)
     let twice = |f: &mut velt_vir::vir::Function| {
-        let i = f.blocks.iter().position(|b| b.stmts.len() > 1);
+        let i = f.blocks.iter().position(|b| !b.stmts.is_empty());
         let i = i.expect("statements");
         let stmt = f.blocks[i].stmts[0].clone();
         f.blocks[i].stmts.insert(0, stmt);
