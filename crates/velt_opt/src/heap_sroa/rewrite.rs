@@ -91,7 +91,7 @@ pub(super) fn apply(
             (Some((l, _)), _, Some(Proj::Deref(_))) => {
                 *p = Place {
                     local: l,
-                    proj: p.proj[1..].to_vec(),
+                    proj: p.proj.part(1..),
                 }
             }
             _ => {}

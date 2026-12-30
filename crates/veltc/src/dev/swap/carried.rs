@@ -266,7 +266,12 @@ impl Carried {
     /// `waiting`: a save came meanwhile.
     pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting) {
         if self.warm {
-            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut(), waiting);
+            driver::between_saves(
+                self.kept.as_mut(),
+                self.kept_lowering.as_mut(),
+                self.dev_program.as_mut(),
+                waiting,
+            );
         }
     }
 

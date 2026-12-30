@@ -63,7 +63,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let opts = match at_its_place(&args.build).and_then(|build| build_options(&build)) {
+    let opts = match at_its_place(&args.build).and_then(|build| options_here(&build)) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -240,6 +240,13 @@ pub(super) fn place(input: &std::path::Path) -> Result<std::path::PathBuf, Strin
     place.map_err(|e| format!("cannot tell where `{}` is: {e}", input.display()))
 }
 
+/// [`build_options`] of a program that runs in this process.
+fn options_here(build: &crate::cli::BuildArgs) -> Result<crate::driver::BuildOptions, String> {
+    let mut opts = build_options(build)?;
+    opts.names_for = crate::commands::names_here(build)?;
+    Ok(opts)
+}
+
 /// `build` with an input that is found from any directory: the program may change this process's, and each save
 /// is built here. It is still named as it was given.
 fn at_its_place(build: &crate::cli::BuildArgs) -> Result<crate::cli::BuildArgs, String> {
@@ -278,6 +285,7 @@ fn compile_and_load(
     read();
     let start = Instant::now();
     let mut steps = vec![];
+    session.knows(std::mem::take(&mut sess.dev_read));
     // The hook library's calls out reach this version (`calls_out.rs`).
     let loaded = super::calls_out::load(session, &program, &mut steps)
         .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")));

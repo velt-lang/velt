@@ -471,7 +471,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn tag_place(&mut self) -> Place {
         Place {
             local: self.actx().state,
-            proj: vec![Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)].into(),
         }
     }
 

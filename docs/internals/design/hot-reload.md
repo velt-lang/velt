@@ -193,6 +193,13 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    that a constant it uses changed. Not those that only made a closure that will read it (a
    component stays the one it is when a style changes), and not those that ran a function the save
    edited: that value was made by the old one, as every other object in the program.
+   - They run only once every function of the version is in place. A reload stores the functions one
+     after the other, and the running program may reach the new descriptor through the first of them:
+     an initializer that ran then would call an old function, and nothing would make its value again.
+     So the first access through a new descriptor calls the host, which comes back after the last
+     store (`refresh.rs` `Told`), and every later access is as before. The reload's thread does nothing
+     but the stores meanwhile. `VELT_DEV_SWAP_PAUSE=20` makes it wait 20 ms after each, for tests
+     (`crates/veltc/tests/reload_in_place.rs`).
    - Which values an initializer read and which functions it ran, the program notes itself while
      the initializer runs (`crates/velt_codegen_cl/src/dev/notes.rs`): every function a session
      compiles asks one word when it starts, which is 0 when no initializer runs. Only the

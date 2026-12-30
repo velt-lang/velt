@@ -1,0 +1,19 @@
+// A function of an object that is spread stays where it is, beside an object with a field of its name that is
+// sent (closure_kept_beside_sent_object).
+import { channel } from "velt/sync";
+type Opts = { work: () => void; size: number };
+class Parcel { work: (() => void) | null = null; }
+function draw(o: Opts): number {
+  const c = { ...o, size: o.size + 1 };
+  c.work();
+  return c.size;
+}
+function main() {
+  let n = 0;
+  const size = draw({ work: () => { n += 1; }, size: 2 });
+  const p = new Parcel();
+  p.work = () => { console.log("x"); };
+  const px = new Proxy({ z: 1 }, {});
+  console.log(channel<Parcel[]>(1).trySend([p]), n, size, px.z);
+}
+main();

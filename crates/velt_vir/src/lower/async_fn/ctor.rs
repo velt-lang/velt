@@ -314,7 +314,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let value = match vt {
             Ty::Agg(_) => Operand::Copy(Place {
                 local: l,
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             }),
             _ => Operand::Copy(Place::local(l)),
         };
@@ -362,7 +362,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let st = lw.new_local(Ty::Ptr, Some("state".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(
             Ty::U32,

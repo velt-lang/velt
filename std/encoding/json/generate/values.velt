@@ -3,6 +3,7 @@
 
 import { Field, Model, Output, Type } from "velt/generate";
 import {
+  className,
   collectionState,
   dynamicArms,
   hidden,
@@ -12,7 +13,12 @@ import {
   member,
   toJsonMethod,
 } from "velt/encoding/json/generate/facts";
-import { needsKey } from "velt/encoding/json/generate/own_hook";
+import {
+  needsKey,
+  ownRecordHook,
+  ownRecordTest,
+  ownToJson,
+} from "velt/encoding/json/generate/own_hook";
 import {
   held,
   maybeUnwritten,
@@ -215,6 +221,77 @@ function testedAlways(model: Model, t: Type): bool {
   return isDynamic(t) || dynamicArms(model, t).length > 0 || maybeUnwritten(model, t);
 }
 
+/**
+ * When the member `x` must be written after its hook has run: "" for never, "true" for always,
+ * or a test of the actual value. Without an expression, ask only whether this is possible.
+ */
+export function lateMember(model: Model, id: i64, x: string = ""): string {
+  if (id < 0) {
+    return "true";
+  }
+  const t = model.type(id);
+  if (t.kind == "option") {
+    return lateMember(model, t.args[0], x) == "" ? "" : "true";
+  }
+  if (t.kind == "union") {
+    return t.arms.some((a) => lateMember(model, a, x) != "") ? "true" : "";
+  }
+  if (isDynamic(t) || t.kind == "interface" || ownToJson(model, t) || dynamicResult(model, t)) {
+    return "true";
+  }
+  if (ownRecordHook(model, t)) {
+    return x == "" ? "true" : ownRecordTest(x);
+  }
+  if (t.subclasses.length == 0 && t.genericSubclasses.length == 0) {
+    return "";
+  }
+  // An Error, for example, has ThrownValue as one subclass. Keep its typed writer for the rest.
+  const tests: string[] = [];
+  for (const s of t.subclasses.concat(t.genericSubclasses)) {
+    const sub = model.type(s);
+    if (dynamicResult(model, sub) && (sub.privateField.length == 0 || t.subclasses.includes(s))) {
+      if (x == "") {
+        return "true";
+      }
+      tests.push(`${x} instanceof ${className(sub)}`);
+    }
+  }
+  return tests.join(" || ");
+}
+
+function dynamicResult(model: Model, t: Type): bool {
+  const m = toJsonMethod(t);
+  return m >= 0 && isDynamic(model.type(t.methods[m].ret));
+}
+
+/** A record entry or a field that may need the hook's result before its key is written. */
+export function writeMemberValue(
+  out: Output,
+  model: Model,
+  id: i64,
+  x: string,
+  name: string,
+  raw: bool = false,
+): void {
+  const late = raw ? "" : lateMember(model, id, x);
+  const call = `sep = writeJsonMember(w, jsonHeld(${x}), ${name}, sep);`;
+  if (late == "true") {
+    out.line(call);
+    return;
+  }
+  if (late != "") {
+    out.line(`if (${late}) { ${call} } else {`);
+  }
+  out.line(`if (sep) { w.append(","); }`);
+  out.line(`sep = true;`);
+  out.line(`appendJsonString(w, ${name});`);
+  out.line(`w.append(":");`);
+  writeValue(out, model, id, x, name, raw);
+  if (late != "") {
+    out.line(`}`);
+  }
+}
+
 /** May field `f` be left out (a getter, a dynamic value, a function, `x?: T`, `x: T | undefined`)? */
 export function mayLeaveOut(model: Model, f: Field): bool {
   const ft = model.type(f.type);
@@ -222,7 +299,7 @@ export function mayLeaveOut(model: Model, f: Field): bool {
   // `x?: T` and `x: T | undefined` are left out when absent, as JavaScript leaves out an
   // absent or `undefined` property; `x?: T | null` is written when present, `null` too.
   const omit = f.optional || (ft.kind == "option" && ft.literal.endsWith("undefined"));
-  return f.isGetter || dynamic || omit;
+  return f.isGetter || dynamic || omit || lateMember(model, f.type) != "";
 }
 
 /**
