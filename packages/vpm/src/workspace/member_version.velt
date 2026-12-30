@@ -8,7 +8,7 @@ import { absolute, fromHost, relative } from "../files/paths";
 import { sameDirectory } from "../files/real";
 import { ManifestRefused } from "../manifest/manifest_refused";
 import { VpmError } from "../vpm_error";
-import { findWorkspaceRoot, workspaceFileAt } from "./find";
+import { findWorkspaceRoot, workspaceFileAt, workspaceNotUsed } from "./find";
 import { lists } from "./globs";
 
 /** Whether `dir` is `top` or below it. */
@@ -39,7 +39,8 @@ function places(dir: string): string[] {
  */
 export function memberVersion(dir: string, within: string | null = null): string throws VpmError {
   const written = `\`version\` is \`"${INHERITED_VERSION}"\``;
-  let why = `${written}, but no folder above has a ${WORKSPACE_FILE}: write the version here`;
+  const ends = within == null ? workspaceNotUsed(dir) : null;
+  let why = `${written}, but ${ends ?? `no folder above has a ${WORKSPACE_FILE}`}: write the version here`;
   let without: string | null = null;
   for (const at of places(dir)) {
     const root = findWorkspaceRoot(at);
