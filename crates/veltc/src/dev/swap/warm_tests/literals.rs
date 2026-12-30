@@ -707,3 +707,21 @@ give();
         assert_eq!(out.len(), 2, "{to}: {out:?}");
     }
 }
+
+/// The source scans keep the place of a key such as `i` in `all[i] = 1`, which another length of a text before it
+/// moves: what they found isn't taken for the edited file's then (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_before_a_place_the_scans_keep_is_an_edit_of_its_own() {
+    let src = "function fill(): number[] {
+  console.log(\"fill it\");
+  const all: number[] = [0, 0];
+  for (let i = 0; i < 2; i++) all[i] = 1;
+  return all;
+}
+console.log(fill().length);
+";
+    let to = |text: &str| src.replace("fill it", text);
+    let out = reloads(src, &[to("fill in"), to("fill all of it"), src.to_string()]);
+    assert_eq!(out.len(), 3);
+    assert!(matches!(out[0], Reload::Warm), "nothing moves: {out:?}");
+}

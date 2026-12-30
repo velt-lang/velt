@@ -39,7 +39,7 @@ use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
-use crate::kept_probe::probe;
+use crate::kept_probe::{probe, Probed};
 use crate::kept_reload::{
     code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
 };
@@ -460,6 +460,7 @@ impl KeptCheck {
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
             &'a std::sync::OnceLock<GpuCode>,
+            Option<&'a [SourceModule]>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -484,6 +485,7 @@ impl KeptCheck {
             &self.copies,
             &self.scans,
             &self.gpu,
+            self.owned.input.as_deref().filter(|_| literals),
         );
         let last = self.versions.borrow().last.clone();
         {
@@ -492,7 +494,7 @@ impl KeptCheck {
             versions.next_numbers = Default::default();
         }
         let (mut out, next, why, over_all, calls) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu, input) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Before the clone, which borrows its modules: dropped after it.
@@ -515,12 +517,46 @@ impl KeptCheck {
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
-            let (Some(kept_facts), Some(answer)) = (
-                &cx.for_reload.source_facts,
+            // Where only texts and numbers that name nothing are others, they find the same, if it
+            // has no place in an edited file, which the edit moves.
+            let known = crate::timings::pass("kept: alike", || {
+                let placed = &cx.for_reload.source_facts.as_ref()?.files;
+                let made = |&m: &usize| {
+                    let (old, new) = (input?.get(m)?, modules.get(m)?);
+                    if placed.contains(&old.file.0) {
+                        return None;
+                    }
+                    Some((m, crate::kept_alike::rewritten(old, new, cx.modules[m])?))
+                };
+                // (A save of a comment moves code of a file and names no code of it.)
+                let mut others = (input?.iter().zip(modules).enumerate())
+                    .filter(|(m, _)| !edited_modules.contains(m));
+                if !others.all(|(_, (old, new))| std::sync::Arc::ptr_eq(&old.ast, &new.ast)) {
+                    return None;
+                }
+                let modules: Vec<_> = edited_modules.iter().map(made).collect::<Option<_>>()?;
+                let facts = cx.for_reload.source_facts.clone()?;
+                Some(Probed { facts, modules })
+            });
+            let ask = || {
                 crate::timings::pass("kept: probe", || {
                     probe(modules, root, opts, &edited_modules, scans)
-                }),
-            ) else {
+                })
+            };
+            #[cfg(debug_assertions)]
+            if let Some(known) = &known {
+                let differs = match ask() {
+                    Some(asked) => asked.differs(known),
+                    None => Some("nothing is found".into()),
+                };
+                assert!(
+                    differs.is_none(),
+                    "ICE: the rewrites make another program of an edited value: {differs:?}"
+                );
+            }
+            let (Some(kept_facts), Some(answer)) =
+                (&cx.for_reload.source_facts, known.or_else(ask))
+            else {
                 return Err("the source rewrites and scans were not kept".into());
             };
             probed = answer;
