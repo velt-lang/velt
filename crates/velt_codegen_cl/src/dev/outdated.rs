@@ -35,12 +35,8 @@ pub(super) struct Outdated {
     makers: FxHashMap<String, Vec<String>>,
     /// Those that were left, each with the number of its swap.
     left: Vec<(String, u32)>,
-    /// The functions seen so far, by the name of the source's function each is of: whether it gives back its
-    /// environments, and its address.
-    named: FxHashMap<String, Vec<(bool, u64)>>,
-    seen: FxHashSet<usize>,
-    /// The entries of the wrappers seen so far.
-    wraps: Vec<[u64; 4]>,
+    /// The table the program has, which is never freed: a thread may be reading it.
+    table: &'static [u64],
     /// By the name of a function: the closures lowering makes to give it another type, which call it by name
     /// and hold nothing. Each is asked as the function is.
     named_wrappers: FxHashMap<String, FxHashSet<String>>,
@@ -50,6 +46,12 @@ pub(super) struct Outdated {
 /// too, so the name doesn't say which it is in ([`DevSession::made_by`] does).
 fn around(name: &str) -> Option<&str> {
     Some(&name[..name.find("::{closure#")?])
+}
+
+/// Are the first `n` bytes of `symbol` a function's whole name: is what follows nothing, an instance's types or
+/// place (`_T…`), or a part's name (`$poll`)?
+fn is_named(symbol: &str, n: usize) -> bool {
+    matches!(symbol.as_bytes().get(n), Some(b'_' | b'$')) || symbol.len() == n
 }
 
 /// Where the environment that `symbol` gives back holds the function it wraps, if it is a wrapper's.
@@ -92,46 +94,51 @@ impl DevSession {
             return;
         };
         let known = &mut self.outdated;
-        for (key, (_, address)) in &self.slots {
-            if !known.seen.insert(*address) {
-                continue;
-            }
-            let ends = key.starts_with(ENV_DROP);
-            if let Some(at) = wraps(key) {
-                known.wraps.push([*address as u64, WRAPS, at, 0]);
-            }
-            // Of a generic one, whichever instance.
-            let shown = roles::display(roles::within(key));
-            let name = match shown.rfind("::{closure#").zip(shown.rfind('}')) {
-                Some((from, to)) if from < to => &shown[..=to],
-                _ => shown.split('<').next().unwrap_or(&shown),
-            };
-            (known.named.entry(name.to_string()).or_default()).push((ends, *address as u64));
-        }
-        let mut entries = known.wraps.clone();
+        // What is said of each function, by what its symbol begins with.
+        let mut asked: FxHashMap<String, Vec<[u64; 3]>> = FxHashMap::default();
+        let mut say = |name: &str, says: [u64; 3]| {
+            let of = asked.entry(velt_vir::mangle::mangle(name)).or_default();
+            of.push(says);
+        };
         for (name, swap) in &known.left {
-            let of = |name: &str, ends: bool| {
-                let all = known.named.get(name).into_iter().flatten();
-                all.filter(move |f| f.0 == ends).map(|f| f.1)
-            };
-            entries.extend(of(name, true).map(|at| [at, LEFT, 0, 0]));
+            say(name, [LEFT, 0, 0]);
             let living = self.static_atomics.get(&velt_vir::tls::living_word(name));
             let Some(living) = living else { continue };
             let living = std::ptr::from_ref::<std::sync::atomic::AtomicU64>(living) as u64;
             let within = known.makers.get(name).into_iter().flatten();
             for made in around(name).into_iter().chain(within.map(String::as_str)) {
                 let wrappers = known.named_wrappers.get(made).into_iter().flatten();
-                for asked in std::iter::once(made).chain(wrappers.map(String::as_str)) {
-                    entries.extend(of(asked, false).map(|at| [at, MADE, u64::from(*swap), living]));
+                for maker in std::iter::once(made).chain(wrappers.map(String::as_str)) {
+                    say(maker, [MADE, u64::from(*swap), living]);
+                }
+            }
+        }
+        let mut lengths: Vec<usize> = asked.keys().map(String::len).collect();
+        lengths.sort_unstable();
+        lengths.dedup();
+        let mut entries = vec![];
+        for (key, (_, address)) in &self.slots {
+            let at = *address as u64;
+            if let Some(held) = wraps(key) {
+                entries.push([at, WRAPS, held, 0]);
+            }
+            let ends = key.starts_with(ENV_DROP);
+            let symbol = roles::within(key);
+            let names = lengths.iter().filter(|&&n| is_named(symbol, n));
+            for says in names.filter_map(|&n| asked.get(&symbol[..n])).flatten() {
+                if ends == (says[0] == LEFT) {
+                    entries.push([at, says[0], says[1], says[2]]);
                 }
             }
         }
         entries.sort_unstable();
+        entries.dedup();
         let mut table = vec![entries.len() as u64];
         table.extend(entries.into_iter().flatten());
-        // Never freed: a thread of the program may be reading the one before.
-        let table: &'static [u64] = Vec::leak(table);
-        word.store(table.as_ptr() as u64, Ordering::Release);
+        if known.table != table {
+            known.table = Vec::leak(table);
+            word.store(known.table.as_ptr() as u64, Ordering::Release);
+        }
     }
 }
 
@@ -143,6 +150,22 @@ mod tests {
     fn a_closure_is_of_the_function_its_name_begins_with() {
         assert_eq!(around("page::Page::{closure#3}"), Some("page::Page"));
         assert_eq!(around("main"), None);
+    }
+
+    #[test]
+    fn a_symbol_is_of_the_function_it_begins_with() {
+        let name = velt_vir::mangle::mangle("a::{closure#1}");
+        for (rest, is) in [
+            ("", true),
+            ("$poll", true),
+            ("_T3f64", true),
+            ("N1b", false),
+        ] {
+            assert_eq!(is_named(&format!("{name}{rest}"), name.len()), is, "{rest}");
+        }
+        let ten = velt_vir::mangle::mangle("a::{closure#10}");
+        assert!(!ten.starts_with(&name) || !is_named(&ten, name.len()));
+        assert!(!is_named("_V1a", 9));
     }
 
     #[test]
