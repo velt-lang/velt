@@ -1,5 +1,17 @@
 type Num<T> = T extends { run(): number } ? "yes" : "no";
-class Infer { run() { return 4; } }
-class Early { x: Num<Infer> = "yes"; }
-const same: Num<Infer> = new Early().x;
-console.log(same);
+type Via<T> = Num<T>;
+class Read { value: number = 4; run() { return this.value; } }
+class Box<T> {
+  value: T;
+  constructor(value: T) { this.value = value; }
+  run() { return this.value; }
+}
+class NumberBox extends Box<number> {}
+class Early {
+  a: Num<Read> = "no";
+  b: Via<Read> = "no";
+  c: Via<Box<number>> = "no";
+  d: Via<NumberBox> = "no";
+  e: Via<Box<string>> = "no";
+}
+console.log(new Early().a);

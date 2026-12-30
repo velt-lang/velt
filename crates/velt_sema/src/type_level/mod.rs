@@ -164,6 +164,34 @@ pub(crate) struct Expanded {
     pub(crate) recursions: u32,
     /// How often expansion met the alias itself or a method signature still being collected.
     pub(crate) unsettled: u32,
+    /// An unwritten result encountered by the current question, if any.
+    missing_result: Option<(String, Span)>,
+    pub(crate) pending_methods: Vec<PendingMethod>,
+}
+
+/// A negative answer during collection that depends on a method body.
+/// Save the instantiated types, not the environment that computed them.
+/// The spelling distinguishes a method from a function-valued property.
+#[derive(Clone)]
+pub(crate) struct PendingMethod {
+    subject: TyId,
+    pattern: TyId,
+    written: Box<ast::TypeExpr>,
+    module: usize,
+    slots: usize,
+    name: String,
+    site: Span,
+}
+
+impl PendingMethod {
+    pub(crate) fn check(self, cx: &mut Ctx) {
+        let mut slots = Slots::new(self.slots);
+        slots.types_only = true;
+        let at = members::Pattern::new(self.module, &self.written);
+        if cx.relate_at(self.subject, self.pattern, &mut slots, at) {
+            cx.err(format!("write the return type of `{}` explicitly because its inferred result changes this conditional type", self.name), self.site);
+        }
+    }
 }
 
 /// The deferred types lowering may meet, with what they reduce to (`hir::Program::type_ops`):
@@ -511,18 +539,35 @@ impl Ctx<'_> {
         let mut slots = Slots::new(names.len());
         slots.types_only = true;
         let before = self.diags.len();
+        // Resolving a signature can ask another conditional question.
+        let outer = self.type_level.expanded.missing_result.take();
         let ok = match s {
             Subject::Ty(t) => {
                 self.relate_at(t, p, &mut slots, members::Pattern::new(env.module, pat))
             }
             Subject::Nothing(n) => self.relate_nothing(n, p),
         };
+        let missing = std::mem::replace(&mut self.type_level.expanded.missing_result, outer);
         // A signature that could not be collected isn't a negative
         // answer. Don't use the false arm and report spurious mismatches.
         if self.diags.len() != before {
             return Err(());
         }
         if !ok {
+            if let (Subject::Ty(subject), Some((name, site))) = (s, missing) {
+                self.type_level
+                    .expanded
+                    .pending_methods
+                    .push(PendingMethod {
+                        subject,
+                        pattern: p,
+                        written: Box::new(pat.clone()),
+                        module: env.module,
+                        slots: names.len(),
+                        name,
+                        site,
+                    });
+            }
             return Ok(None);
         }
         let found = self.finish_slots(slots, env.module, pat.span)?;

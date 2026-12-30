@@ -756,7 +756,7 @@ pub(crate) fn symbol_init(e: &ast::Expr) -> bool {
     }
 }
 
-fn literal_init(e: &ast::Expr) -> Option<ast::SignedLit> {
+pub(crate) fn literal_init(e: &ast::Expr) -> Option<ast::SignedLit> {
     match &e.kind {
         ast::ExprKind::Lit(
             lit @ (ast::Lit::Str(_)

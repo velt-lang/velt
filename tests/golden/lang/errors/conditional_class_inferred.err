@@ -1,1 +1,4 @@
-conditional_class_inferred.velt:3:18: error: cannot infer the result of `run` here; write its return type explicitly
+conditional_class_inferred.velt:11:6: error: write the return type of `run` explicitly because its inferred result changes this conditional type
+conditional_class_inferred.velt:12:6: error: write the return type of `run` explicitly because its inferred result changes this conditional type
+conditional_class_inferred.velt:13:6: error: write the return type of `run` explicitly because its inferred result changes this conditional type
+conditional_class_inferred.velt:14:6: error: write the return type of `run` explicitly because its inferred result changes this conditional type

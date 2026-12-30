@@ -441,7 +441,7 @@ impl Ctx<'_> {
             && self.relate_param(s_last, p_last, slots, method)
     }
 
-    fn has_infer(&self, t: TyId) -> bool {
+    pub(super) fn has_infer(&self, t: TyId) -> bool {
         let mut ps = vec![];
         crate::types::collect_params(&self.ty, t, &mut ps);
         ps.iter().any(|p| *p >= INFER_BASE)
@@ -502,7 +502,8 @@ impl Ctx<'_> {
         let Some(mut sf) = self.conditional_fields(s, slots.types_only) else {
             return false;
         };
-        if slots.types_only && !self.class_signatures(s, &pf, &mut sf) {
+        let mut pending = None;
+        if slots.types_only && !self.class_signatures(s, &pf, &mut sf, &mut pending) {
             return false;
         }
         if pf.iter().all(|f| f.optional)
@@ -514,6 +515,16 @@ impl Ctx<'_> {
         slots.relating.push((s, p));
         let ok = self.relate_field_types(p, &pf, &sf, slots, pattern);
         slots.relating.pop();
+        // Missing members and incompatible parameters settle the question
+        // without the result of a method whose body isn't available yet.
+        if ok {
+            if let Some((name, site)) = pending {
+                // Keep the old negative answer until the whole conditional
+                // can be asked with the result, after collection.
+                self.type_level.expanded.missing_result = Some((name, site));
+                return false;
+            }
+        }
         ok
     }
 
