@@ -318,7 +318,7 @@ fn compared(
     // By number: how many each function has had before matters to the closures of a process, which this one
     // started without.
     let closures = sess.closures.take();
-    let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
+    let Some(closures) = closures.filter(|c| c.are_of(&carried.closures)) else {
         return Err(otherwise("its closures have other numbers"));
     };
     if (driver::library_checked(), driver::lasting::library())

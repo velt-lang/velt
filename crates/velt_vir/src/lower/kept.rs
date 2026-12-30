@@ -507,8 +507,8 @@ impl Cx<'_> {
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
         let sites = self.facts.take_sites();
-        let gone = self.forget_gone();
-        let told = self.told();
+        let (gone, owned) = self.forget_gone(old);
+        let told = self.told(owned);
         let types = self.types.len();
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.

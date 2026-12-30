@@ -27,7 +27,7 @@
 //! variables, each a counted `[count][value]` block traced like a weak map box. Borrowed
 //! captures belong to the frame that made the closure and are not visited.
 
-use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use crate::lower::boxing::{Boxing, CycleKey};
 use crate::lower::closure::closure_name;
@@ -88,6 +88,15 @@ impl Cx<'_> {
     /// the frame that made the closure. A `weak` variable's capture holds a slot, no edge.
     pub(in crate::lower) fn env_owned(&mut self, def: DefId, targs: &[TyId]) -> Vec<(TyId, bool)> {
         let f = self.fn_def(def);
+        self.owned_by(f, targs)
+    }
+
+    /// [`Self::env_owned`] of the closure `f`.
+    pub(in crate::lower) fn owned_by(
+        &mut self,
+        f: &hir::FnDef,
+        targs: &[TyId],
+    ) -> Vec<(TyId, bool)> {
         let caps: Vec<(TyId, bool)> = (f.captures.iter())
             .filter(|c| matches!(c.mode, PassMode::Copy | PassMode::Owned))
             .filter(|c| !f.body.locals[c.inner.0 as usize].weak)

@@ -1,6 +1,6 @@
 // A handler that captures another variable is swapped in: what was made of it before goes on with the
 // old code, and what is made of it after runs the new.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Hits { n: i64 = 0; }
 

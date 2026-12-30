@@ -158,6 +158,9 @@ pub(in crate::lower) struct Told {
     tuple_writes: Table<FuncId, Vec<TyId>>,
     read_params: Table<FuncId, Vec<TyId>>,
     closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
+    /// What those owned that the program no longer has ([`Cx::forget_gone`]): the functions there were are lowered
+    /// for them.
+    gone: EnvParts,
     #[cfg(debug_assertions)]
     all: Facts,
 }
@@ -173,10 +176,21 @@ pub(in crate::lower) enum News {
 }
 
 impl Cx<'_> {
-    /// Forgets what was told of functions a reload's program no longer has. Was there any?
-    pub(in crate::lower) fn forget_gone(&mut self) -> bool {
+    /// Forgets what was told of functions a reload's program no longer has. Was there any? With what the closures
+    /// among them owned, by `old`, the version that had them.
+    pub(in crate::lower) fn forget_gone(&mut self, old: Option<&hir::Program>) -> (bool, EnvParts) {
         let hir = self.hir;
         let here = |d: DefId| !matches!(hir.def(d), hir::Def::Absent);
+        let gone: Vec<_> = (self.facts.closure_envs.iter())
+            .filter(|(_, d, _)| !here(*d))
+            .cloned()
+            .collect();
+        let owned = old.map_or_else(EnvParts::default, |old| {
+            self.env_parts_in(gone, &|d| match old.defs.get(d.0 as usize) {
+                Some(hir::Def::Fn(f)) => Some((f, old.closure_changes.get(&d).is_some())),
+                _ => None,
+            })
+        });
         let facts = &mut self.facts;
         let told = |f: &Facts| {
             [
@@ -191,12 +205,13 @@ impl Cx<'_> {
         facts.fresh_made.retain(|(d, ..)| here(*d));
         facts.gens_ask.retain(|d| here(*d));
         facts.gen_frames.retain(|(_, d, _)| here(*d));
-        told(facts) != before
+        (told(facts) != before, owned)
     }
 
-    /// The facts as they are, for [`Self::told_since`].
-    pub(in crate::lower) fn told(&self) -> Told {
+    /// The facts as they are, for [`Self::told_since`], with what [`Self::forget_gone`] gave.
+    pub(in crate::lower) fn told(&self, gone: EnvParts) -> Told {
         Told {
+            gone,
             sizes: self.facts.sizes(),
             functions: self.funcs.len(),
             tuple_writes: self.facts.fn_tuple_writes.clone(),
@@ -246,7 +261,11 @@ impl Cx<'_> {
         // Of the function types that have one more, what those there were own.
         let keys: FxHashSet<_> = new.iter().map(|(key, ..)| key.clone()).collect();
         let of_them = was.iter().filter(|(key, ..)| keys.contains(key));
-        let was = self.env_parts(of_them.cloned().collect());
+        let mut was = self.env_parts(of_them.cloned().collect());
+        // (A closure that captures something else is another one, and the one before is gone.)
+        for (key, parts) in before.gone {
+            was.entry(key).or_default().extend(parts);
+        }
         let is = self.env_parts(new);
         let mut news = false;
         for (key, parts) in is {
@@ -351,10 +370,26 @@ impl Cx<'_> {
     }
 
     fn env_parts(&mut self, envs: Vec<(Option<CycleKey>, DefId, Vec<TyId>)>) -> EnvParts {
+        let hir = self.hir;
+        self.env_parts_in(envs, &|d| match hir.def(d) {
+            hir::Def::Fn(f) => Some((f, hir.closure_changes().get(&d).is_some())),
+            _ => None,
+        })
+    }
+
+    /// [`Self::env_parts`] of the closures that `of` gives, each with whether it changes what it captures.
+    fn env_parts_in<'p>(
+        &mut self,
+        envs: Vec<(Option<CycleKey>, DefId, Vec<TyId>)>,
+        of: &dyn Fn(DefId) -> Option<(&'p hir::FnDef, bool)>,
+    ) -> EnvParts {
         let mut out = EnvParts::default();
         for (key, d, targs) in envs {
-            let mut parts = self.env_owned(d, &targs);
-            if self.hir.closure_changes().get(&d).is_some() {
+            let Some((f, changes)) = of(d) else {
+                continue;
+            };
+            let mut parts = self.owned_by(f, &targs);
+            if changes {
                 parts.push(WATCHED);
             }
             out.entry(key).or_default().extend(parts);
