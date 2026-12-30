@@ -817,9 +817,25 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   info (`.velt` file:line in debuggers and symbolizers); with Cranelift, DWARF line tables in ELF,
   Mach-O and COFF objects (the bundled `lld-link` keeps them in the `.exe`, beside the PDB; a
   build that `link.exe` links emits none, leaving function symbols).
-- Panics print `panic: <msg> at <path>:<line>:<col>` (path as given to the compiler; a
-  standard-library file as `std/<path below the std root>`) and exit 101;
+- Panics print `panic: <msg> at <path>:<line>:<col>` (`<path>` as below) and exit 101;
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
+- A program calls its source files the same in every text and on every system, with `/`, and a built one
+  names no folder of the machine that built it (veltc `driver/file_names.rs`, #7636):
+  - the program's own files as they were given to the compiler; relative to the package's root (without
+    a package, to the root module's directory) when they were given by an absolute path or one through `..`,
+    and in a package built without naming a file;
+  - a fetched package's (registry, git, URL) as `picky-0.1.0/src/lib.velt`, a workspace member's or path
+    dependency's as `levels/src/lib.velt`;
+  - a standard-library file as `std/<path below the std root>`.
+
+  Two files that would have one name get two (`levels~2/src/lib.velt`). Debug builds that `velt run`, `velt
+  dev` and `velt test` make to run here name what a terminal or an editor opens: a fetched package's file
+  by its full path in the cache, others relative to the current directory. `import.meta.url`, `filename` and
+  `dirname` are absolute, as in Node: a program that asks for them holds its folder. Debug info of a debug
+  build has paths a debugger finds from the directory of the build; with `--release -g` it has the names
+  above and `.` as the directory (tell the debugger where the sources are, or start it there). On macOS a
+  program with debug info also names its object files, where that information stays; on Windows it names
+  its PDB without a directory.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.
   On Windows `velt` prints `velt: the compiler ended with 0x<NTSTATUS>` on stderr when `veltc`'s exit
@@ -1060,7 +1076,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   has them (native_abi.md);
   `--native-only` adds bundles for targets not yet published to the published version. The package's
   license files go with it (manifest.md "Archives") and are named: `License LICENSE-APACHE, LICENSE-MIT`;
-  a link and a name that only begins like one are left out with a warning.
+  a workspace's member with none beside its `package.velt` goes out with those beside
+  `velt.workspace.velt` (`… (the workspace's)`), one with any of its own with only those. A link to one
+  of the workspace's asks for that one; another link, a file with a name like `UNLICENSE`, a folder
+  `LICENSES`, or any of these in a folder between the two says that something else may hold, so nothing
+  is added and a line says so. Without any license there is a warning; a link and a name that only begins like one are left out
+  with a warning.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`
   files, plus `.ts`/`.tsx` (not `.d.ts`) under a package's `src/` and `tests/`; skips
@@ -1132,9 +1153,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Set by `velt` for its compiler: `VELT_CLI` (its own path).
   Set by `velt dev` for the program (not for users): `VELT_DEV_SOCKET` (a Unix socket path, or a
   named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows). Set by the launcher for the toolchain:
-  `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`. Set by the test runner for a
-  harness: `VELT_TEST_PLAN`, `VELT_TEST_MARK`, `VELT_SCRIPT` (and the runner's own
-  `VELT_TEST_FILE`, `VELT_TEST_FROM`, `VELT_TEST_FILTER`, `VELT_TEST_EXACT`).
+  `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`; like the launcher's own, they
+  are no part of what a kept answer, a build stamp or a test stamp goes by (veltc
+  `stamp::CHOOSES_VELT`). Set by the test runner for a harness: `VELT_TEST_PLAN`,
+  `VELT_TEST_MARK`, `VELT_SCRIPT` (and the runner's own `VELT_TEST_FILE`, `VELT_TEST_FROM`,
+  `VELT_TEST_FILTER`, `VELT_TEST_EXACT`).
 - Lockfile (`velt.lock.json`, written by `packages/vpm/src/lock/lockfile.velt`,
   read by `crates/vpm/src/lockfile.rs`; generated JSON):
   `{"version": 1, "velt"?, "allowNative"?, "packages": [...]}`, each package `{"name",

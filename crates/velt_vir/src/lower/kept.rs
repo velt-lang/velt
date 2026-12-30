@@ -261,6 +261,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();
@@ -274,8 +275,8 @@ impl KeptLowering {
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
-            let new = || super::srcloc::LocMap::new(sm, opts.std_root);
-            had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
+            let new = || super::srcloc::LocMap::new(sm, opts);
+            had.map_or_else(new, |l| l.again(sm, opts)).into()
         });
         let holds = self.places.of(files);
         let old = self.replaced.as_deref();

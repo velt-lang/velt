@@ -21,6 +21,7 @@ mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
 mod executable;
+mod file_names;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
@@ -72,6 +73,7 @@ mod timings;
 
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
+pub use file_names::NamesFor;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
@@ -461,9 +463,12 @@ fn lower_checked(
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
+    let names = file_names::FileNames::of(opts);
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
+        file_names: Some(&|path| names.name(path)),
+        debug_as_shown: opts.release,
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
         // does a source generator host under either executor: it runs no tasks, so the check would

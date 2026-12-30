@@ -213,7 +213,8 @@ impl ValueParams {
     pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) -> bool {
         if !moved.is_empty() {
             // Their callers may be anywhere, so every body is read.
-            for d in moved {
+            let gone = again.iter().filter(|d| matches!(hir.def(**d), Def::Absent));
+            for d in moved.iter().chain(gone) {
                 self.params.remove(d);
             }
             let now = of_program(hir);

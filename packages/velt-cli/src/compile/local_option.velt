@@ -35,12 +35,17 @@ export function localOption(value: string): LocalChoice throws UsageError | VpmE
 }
 
 /** The choice this process was started with. */
-export function inheritedLocal(): LocalChoice {
-  return parseLocalChoice(process.env.VELT_LOCAL ?? "");
+export function inheritedLocal(): LocalChoice throws VpmError {
+  return parseLocalChoice(process.env.VELT_LOCAL ?? "", currentDirectory());
 }
 
 /** Takes `--local` out of the arguments of `command` that are velt's, and sets it for the compiler. */
 export function takeLocal(command: string, args: string[]): string[] throws UsageError | VpmError {
+  // A path in the environment is from here too, not from where the compiler or an install works.
+  const inherited = inheritedLocal();
+  if (inherited.kind == "file") {
+    setEnv(LOCAL_VAR, localChoiceText(inherited));
+  }
   const own = ownArguments(command, args);
   const rest: string[] = [];
   for (let i: usize = 0; i < own.length; i++) {

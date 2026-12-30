@@ -304,7 +304,7 @@ fn lower_passes<'h>(
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
+                .map(|sm| srcloc::LocMap::new(sm, opts).into())
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
@@ -336,7 +336,7 @@ fn lower_passes<'h>(
         match leaves_out {
             _ if !leaves => {}
             true => {
-                cx.find_silent_slots();
+                cx.find_silent_slots(pass > 0 || known);
                 if let Some(seed) = opts.counted_seed {
                     cx.need_slots(&seed.slots);
                 }
