@@ -69,7 +69,7 @@ pub(crate) use std_cache::{
     decline_library, lasting, library_checked, library_file_changed, library_is_linked,
     library_runs, library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
     prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, HookLibrary,
-    HOOK_LIBRARY, LASTING_LIBRARY, NOT_STORED, PREBUILT_SAY,
+    NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 

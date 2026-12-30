@@ -210,16 +210,16 @@ pub enum Command {
     },
     /// `velt cache warm-package …` (internal): one of those packages, for one CPU.
     WarmPackage(crate::commands::warm_packages::PackageArgs),
-    /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
+    /// `velt cache hook-library --target <t> --key <hex> [--say <name>] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
-    /// `--say`: say how the link ended on the standard error (the host's `-v`). An input that is
+    /// `--say`: say how the link of the library called `name` ended on the standard error (the host's `-v`). An input that is
     /// a `velt_tls_*` symbol names a thread-local value the library defines, one that is a symbol, `=` and
     /// bytes a word of state it does; the others are objects.
     CacheHookLibrary {
         target: String,
         key: String,
-        say: bool,
+        say: Option<String>,
         objects: Vec<PathBuf>,
         thread_locals: Vec<String>,
         words: Vec<String>,
@@ -385,10 +385,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
             [t, target, k, key, rest @ ..] if t == "--target" && k == "--key" => {
-                let say = rest
-                    .first()
-                    .is_some_and(|a| a == crate::driver::PREBUILT_SAY);
-                let inputs = &rest[usize::from(say)..];
+                let (say, inputs) = match rest {
+                    [say, name, rest @ ..] if say == crate::driver::PREBUILT_SAY => {
+                        (Some(name.clone()), rest)
+                    }
+                    rest => (None, rest),
+                };
                 let tls = |a: &&String| velt_vir::tls::TlsCall::of_symbol(a).is_some();
                 let word = |a: &&String| a.starts_with("velt_") && a.contains('=');
                 Ok(Command::CacheHookLibrary {
@@ -405,7 +407,7 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 })
             }
             _ => Err(
-                "usage: velt cache hook-library --target <t> --key <hex> [--say] <object>..."
+                "usage: velt cache hook-library --target <t> --key <hex> [--say <name>] <object>..."
                     .into(),
             ),
         },
@@ -597,7 +599,7 @@ mod tests {
             Command::CacheHookLibrary {
                 target: "t".into(),
                 key: "k".into(),
-                say: false,
+                say: None,
                 objects: vec![PathBuf::from("a.o"), PathBuf::from("b.o")],
                 thread_locals: vec![],
                 words: vec![],
@@ -612,6 +614,7 @@ mod tests {
                 "--key",
                 "k",
                 "--say",
+                "the library",
                 "a.o",
                 "velt_tls_get_7_64_0"
             ])
@@ -619,7 +622,7 @@ mod tests {
             Command::CacheHookLibrary {
                 target: "t".into(),
                 key: "k".into(),
-                say: true,
+                say: Some("the library".into()),
                 objects: vec![PathBuf::from("a.o")],
                 thread_locals: vec!["velt_tls_get_7_64_0".into()],
                 words: vec![],
