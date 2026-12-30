@@ -97,7 +97,7 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
     let body = ast::Block {
         stmts: vec![
             ast::Stmt {
-                kind: ast::StmtKind::Var(local),
+                kind: ast::StmtKind::Var(Box::new(local)),
                 span,
             },
             ast::Stmt {
@@ -109,11 +109,11 @@ fn expand(item: ast::Item) -> Vec<ast::Item> {
     };
     let arrow = expr(
         ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(body),
+            body: ast::ArrowBody::Block(Box::new(body)),
             is_async: false,
         },
         span,

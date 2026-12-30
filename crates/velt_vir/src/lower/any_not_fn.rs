@@ -44,7 +44,15 @@ impl FnLower<'_, '_> {
         // error made here, eight times for one read of a member, kept it from being inlined.
         let hook = velt_common::std_hook!(text_type_error);
         let one = self.cx.hir.types().one_error.is_some();
-        if let Some(h) = one.then(|| self.cx.std_hook_live(hook)).flatten() {
+        // The hook for `any` is absent where the program never holds one.
+        // Both hooks throw, so there is no second path for a normal return.
+        let helper = || {
+            self.cx.std_hook_live(hook).or_else(|| {
+                self.cx
+                    .std_hook_live(velt_common::std_hook!(assertion_failed))
+            })
+        };
+        if let Some(h) = one.then(helper).flatten() {
             let text = self.str_lit(msg);
             let text = self.operand_addr(text, Ty::Agg(STR_AGG));
             self.call_type_error(h, vec![text], te);

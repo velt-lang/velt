@@ -85,16 +85,21 @@ export class Workspace {
     const report = new Report();
     checkGlobs(at, file, text, data, report);
     const members: Member[] = [];
+    let unread = false;
     for (const dir of packageDirs(at, file.members, VELT_PACKAGE).dirs) {
       try {
         members.push(Member.at(normalize(dir)));
       } catch (e) {
+        unread = true;
         report.push(e.message);
       }
     }
     members.sort((a: Member, b: Member): i32 => comparePaths(a.dir, b.dir));
     const workspace = new Workspace(at, file, text, data, members);
-    checkMembers(workspace, report);
+    // Who depends on one that can't be read is not to blame.
+    if (!unread) {
+      checkMembers(workspace, report);
+    }
     report.finish();
     return workspace;
   }
@@ -118,19 +123,23 @@ export class Workspace {
   /**
    * `member`'s manifest as resolution and builds use it: each `"workspace"` is the member's directory
    * or what the workspace requires (paths made absolute), and `velt`, `registry` and `registries`
-   * are the workspace's.
+   * are the workspace's, as its `version` is where the member leaves it to it. `manifest` is what a
+   * local file made of it, or else the member's own.
    */
-  effectiveManifest(member: Member): Manifest throws VpmError {
-    const manifest = member.copyManifest();
+  effectiveManifest(
+    member: Member,
+    manifest: Manifest = member.copyManifest(),
+  ): Manifest throws VpmError {
+    manifest.version = member.manifest.version;
     manifest.toolchain = this.file.toolchain;
     manifest.registry = this.file.registry;
     manifest.registries = this.file.registries;
-    for (const [name, dep] of member.manifest.dependencies) {
+    for (const [name, dep] of [...manifest.dependencies]) {
       if (isWorkspace(dep)) {
         manifest.dependencies.set(name, this.#required(name));
       }
     }
-    for (const [name, dep] of member.manifest.devDependencies) {
+    for (const [name, dep] of [...manifest.devDependencies]) {
       if (isWorkspace(dep)) {
         manifest.devDependencies.set(name, this.#required(name));
       }

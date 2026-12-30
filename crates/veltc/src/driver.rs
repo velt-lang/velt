@@ -16,6 +16,7 @@ use velt_loader as loader;
 
 pub(crate) mod all_std;
 pub(crate) mod c_sources;
+mod checks;
 mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
@@ -24,6 +25,7 @@ mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
 mod last_counted;
+mod load_stage;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -51,13 +53,14 @@ mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
 pub(crate) use last_counted::{has_starter, leave_starter, Start, COUNTED_START};
+use load_stage::{load_modules, load_stage};
 pub(crate) use sema_stage::KeptHandover;
 use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -67,6 +70,7 @@ pub(crate) use std_cache::{
 };
 mod timings;
 
+pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
@@ -149,7 +153,7 @@ pub struct Session {
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
-    pub std_file_list: Option<std::sync::Arc<all_std::StdFiles>>,
+    pub std_file_list: all_std::StdList,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
@@ -190,6 +194,8 @@ pub struct Session {
     /// `velt dev`: the counted types of the previous version, which lowering starts from, and
     /// after lowering the new version's (`velt_vir::lower_seeded`). `None`: lowering as always.
     pub counted_seed: Option<velt_vir::CountedSeed>,
+    /// Which loaded files came from packages that can supply counted types.
+    pub(crate) starter_files: std::collections::BTreeMap<velt_common::FileId, String>,
     /// `velt dev`: what a program lowered whole does with the counted types of its last start
     /// (`last_counted.rs`).
     pub dev_start: DevStart,
@@ -206,6 +212,7 @@ pub struct Session {
     pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
+    pub(crate) next_load: units_lowering::NextLoad, // What the load before leaves it.
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
     /// `velt dev`: the closures of the version before this one, whose numbers this one's keep
@@ -223,6 +230,9 @@ pub struct Session {
     pub kept_lowering: Option<velt_vir::KeptLowering>,
     /// A warm reload's edited files, whose functions are lowered into the kept lowering.
     pub splice_files: Option<Vec<velt_common::FileId>>,
+    /// A warm reload's program got the numbers of the version before, or why not
+    /// (`velt_sema::KeptCheck::align`).
+    pub aligned: Option<Result<velt_sema::Aligned, String>>,
     /// Why the kept lowering could not take a warm reload.
     pub splice_refused: Option<String>,
     /// A warm reload changed literals alone: the last version's finished program got the new
@@ -232,6 +242,8 @@ pub struct Session {
     pub dev_program: Option<vir::Program>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
+    /// What a call in an earlier version of this process may still pass.
+    pub dev_params: velt_opt::DevParams,
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
     pub dev_changed: Option<Vec<usize>>,
@@ -353,35 +365,6 @@ impl Session {
     }
 }
 
-/// Load and parse the program; stops if that reported errors.
-fn load_stage(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    let loaded = load_modules(sess, opts, scope)?;
-    all_std::settled(sess)?;
-    Ok(loaded)
-}
-
-/// Load and parse the program, recovering from syntax errors (they are in the session). The
-/// fetched packages are checked first ([`stamp::check_fetched`]): every build that compiles and
-/// every `velt check` comes here.
-fn load_modules(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<loader::Loaded, BuildError> {
-    stamp::check_fetched(opts).map_err(BuildError::Failed)?;
-    sess.other_releases = other_release::of(opts);
-    let t = Instant::now();
-    let reported = sess.diagnostics.len();
-    let loaded = all_std::load(sess, opts, scope)?;
-    sess.load_reported = reported..sess.diagnostics.len();
-    sess.record("parse", t);
-    Ok(loaded)
-}
-
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
 /// none for a source generator's host, or where `scope` asks for none.
 fn prebuilt_finder(
@@ -404,19 +387,6 @@ pub(crate) fn wasm32(opts: &BuildOptions) -> bool {
 /// Front half of the pipeline: source file → verified VIR. Stops after the first stage with errors.
 pub fn compile_to_vir(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, BuildError> {
     compile_to_vir_linking(sess, opts, VirFor::Other)
-}
-
-/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DevStart {
-    /// It isn't one: nothing.
-    #[default]
-    Not,
-    /// The first version of a start: it begins with those the last one left, and leaves its own.
-    First,
-    /// A version of the running program, which begins with those of the version before: it leaves its
-    /// own, as a restart is a start too.
-    Next,
 }
 
 /// Where the VIR [`compile_to_vir_linking`] makes goes.
@@ -639,6 +609,9 @@ fn lower_checked(
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
+        None if sess.dev_start != DevStart::Not && dest == VirFor::Jit => {
+            warm::optimize_kept(sess, &mut program)?
+        }
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
     if let Some(kept) = &mut sess.kept_lowering {
@@ -705,77 +678,6 @@ pub fn compile_for_jit_noted(
         program
     });
     (program, seen)
-}
-
-/// Parse + sema only (`velt check`), on a large-stack thread: every diagnostic the front end
-/// reports, no lowering, codegen or link. The root need not define `main` (a library module).
-pub fn check(sess: &mut Session, opts: &BuildOptions) -> Result<(), BuildError> {
-    check_with(sess, opts, &CheckScope::default())
-}
-
-/// [`check`] of `opts.input` and `scope`'s extra roots in one front-end run (`velt check` in a
-/// package), with `main` required of the root when `scope` says so.
-pub fn check_with(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(), BuildError> {
-    let _at_work = crate::build_cache::at_work();
-    on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
-}
-
-/// [`check_with`], with what the check looked at, as a stamped build notes it, and separately the
-/// project files (manifests, lockfile, workspace) it noted: for `velt check`, which keeps its answer
-/// until something of that changes, but not when a project file changed near the run's start
-/// (`commands/check_kept.rs`).
-pub fn check_noted(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> (Result<(), BuildError>, vpm::probe::Seen, vpm::probe::Seen) {
-    let mut seen = vpm::probe::Seen::default();
-    let mut project = vpm::probe::Seen::default();
-    let checked = on_pipeline_thread(sess, |sess| {
-        let (checked, noted) = vpm::probe::record(|| {
-            // The project files on their own, then folded back in so the stamp still has them.
-            let (_, noted) = vpm::probe::record(|| stamp::note_project(opts));
-            vpm::probe::merge(noted.clone());
-            project = noted;
-            recover::check_recovering(sess, opts, scope)
-        });
-        seen = noted;
-        checked
-    });
-    (checked, seen, project)
-}
-
-/// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
-/// --perf`, `--fix`): the same diagnostics as [`check_with`]; `Err` when loading failed.
-pub fn check_with_modules(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    let mut scope = scope.whole.as_deref().unwrap_or(scope).clone();
-    scope.modules_read = true;
-    on_pipeline_thread(sess, |sess| {
-        recover::check_recovering_loaded(sess, opts, &scope)
-    })
-}
-
-/// [`check_with`] for a lint of the checked modules (`velt check --ts-compat`): the loaded
-/// modules once the type checker ran, with its outcome (whose errors are in the session).
-/// `Err` when loading or parsing failed, so nothing was type-checked.
-pub fn check_for_lint(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(sess, |sess| {
-        let mut loaded = load_stage(sess, opts, scope)?;
-        let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
-        Ok((loaded, checked))
-    })
 }
 
 /// In a source generator host ([`Session::generator_build`]): an error when the generators reach

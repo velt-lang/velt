@@ -38,7 +38,7 @@ impl<'p> Hashing<'p> {
     /// A definition's name: what stands for it in a hash.
     pub fn name(&self, d: DefId) -> &'p str {
         match self.p.defs.get(d.0 as usize) {
-            Some(Def::Fn(f)) => &f.name,
+            Some(Def::Fn(f)) => super::unnumbered(&f.name),
             Some(Def::ExternFn(f)) => &f.name,
             Some(Def::Adt(a)) => &a.name,
             Some(Def::Enum(e)) => &e.name,
@@ -228,6 +228,7 @@ impl<'p> Hashing<'p> {
             hir::FnWrapped::Local(l) => (0u8, l.0 as u64, None, vec![]),
             hir::FnWrapped::Fn(f, args) => (1, 0, Some(self.name(*f)), self.tys(args)),
             hir::FnWrapped::Rest(l) => (2, l.0 as u64, None, vec![]),
+            hir::FnWrapped::Method(l) => (7, l.0 as u64, None, vec![]),
             hir::FnWrapped::Hidden(e) => (3, 0, Some(self.name(*e)), vec![]),
             hir::FnWrapped::Entry(h) => (4, 0, Some(self.name(*h)), vec![]),
             hir::FnWrapped::HiddenLocal(l, e) => (5, l.0 as u64, Some(self.name(*e)), vec![]),

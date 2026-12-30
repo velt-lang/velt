@@ -43,6 +43,12 @@ export const BACKEND: HelpRow = [
 
 export const LOCKED: HelpRow = ["--locked", "fail if velt.lock.json would change"];
 
+export const LOCAL: HelpRow = [
+  "--local <file>",
+  "use this package.local.velt alone; none: no such file (default: the ones beside " +
+    "package.velt and in the folders above)",
+];
+
 export const NO_GENERATORS: HelpRow = [
   "--no-generators",
   "run no source generator: code that needs one is an error naming it (for audits)",

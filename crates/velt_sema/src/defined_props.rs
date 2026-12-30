@@ -185,7 +185,7 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
                 }
             }
             hoisted.push(ast::Item {
-                kind: ast::ItemKind::Var(v.clone()),
+                kind: ast::ItemKind::Var(*v.clone()),
                 exported: false,
                 span: s.span,
             });
@@ -211,7 +211,7 @@ fn hoist_keys(module: &mut ast::Module, keys: &[&str]) {
             matches!(&v.pattern.kind, ast::PatternKind::Ident(n) if described.contains(&n.name));
         if v.kind == ast::VarKind::Const && string && named {
             descriptions.push(ast::Item {
-                kind: ast::ItemKind::Var(v.clone()),
+                kind: ast::ItemKind::Var(*v.clone()),
                 exported: false,
                 span: s.span,
             });
@@ -389,7 +389,7 @@ impl<'a> Visit<'a> for Scan<'_> {
             Some(E::Cast { ty, .. }) => Some(ty),
             _ => None,
         });
-        if let Some(t) = written.and_then(type_name) {
+        if let Some(t) = written.and_then(|t| type_name(t)) {
             self.declared.push((name.name.clone(), t));
         }
     }
@@ -407,7 +407,9 @@ impl<'a> Visit<'a> for Scan<'_> {
                 }
             }
             E::Cast { expr, ty } => self.cast(expr, ty),
-            E::Arrow { params, .. } => self.params(params.iter().map(|p| (&p.name, p.ty.as_ref()))),
+            E::Arrow { params, .. } => {
+                self.params(params.iter().map(|p| (&p.name, p.ty.as_deref())))
+            }
             E::Object(props) => {
                 for p in props {
                     if let ast::ObjectProp::KeyValue(k, _) = p {

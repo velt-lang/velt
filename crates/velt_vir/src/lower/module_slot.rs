@@ -92,11 +92,24 @@ impl FnLower<'_, '_> {
         lw.init_locals = Some(0);
         lw.in_module_slot = true;
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        lw.push_scope(ScopeKind::Block);
-        lw.init_slot(d, i, state);
-        lw.pop_scope();
+        if !lw.cx.left_out(i) {
+            lw.push_scope(ScopeKind::Block);
+            lw.init_slot(d, i, state);
+            lw.pop_scope();
+        }
         lw.terminate(Terminator::Return(super::unit()));
         lw.finish(format!("{SLOT_INIT}{i}"), vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// `(state: ptr)`: drops slot `i` alone (`Work::ModuleSlotDrop`).
+    pub(super) fn build_module_slot_drop(cx: &mut Cx<'_>, i: u32) -> Function {
+        let mut lw = FnLower::bare(cx, vec![]);
+        let state = lw.new_local(Ty::Ptr, Some("state".into()));
+        if !lw.cx.left_out(i) {
+            lw.drop_slot(i, state);
+        }
+        lw.terminate(Terminator::Return(super::unit()));
+        lw.finish(format!("_Gmodule_drop_slot_{i}"), vec![Ty::Ptr], Ty::Unit)
     }
 
     /// In a module state slot's initializer (`Work::ModuleSlot`): the address of the reload's record

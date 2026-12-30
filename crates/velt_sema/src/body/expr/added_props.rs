@@ -264,7 +264,7 @@ impl FnCx<'_, '_> {
         };
         let is = |op: ast::BinaryOp, value: u128| {
             let answer = ast::Lit::Int {
-                value,
+                value: velt_common::U128::new(value),
                 suffix: None,
             };
             let kind = ast::ExprKind::Binary {
@@ -288,7 +288,7 @@ impl FnCx<'_, '_> {
         }
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -297,14 +297,14 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![msg],
             },
             span,
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond,
+                cond: Box::new(cond),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Throw(error),
@@ -346,7 +346,7 @@ impl FnCx<'_, '_> {
         );
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -355,14 +355,14 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![id],
             },
             span,
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond,
+                cond: Box::new(cond),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Throw(error),

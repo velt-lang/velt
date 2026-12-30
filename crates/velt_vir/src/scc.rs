@@ -4,12 +4,12 @@
 /// Components of the graph with nodes `0..edges.len()` and adjacency lists `edges`, in
 /// Tarjan's order: a component comes before every component that has an edge into it. Each
 /// component is sorted. Computed iteratively, so deep graphs cannot overflow the stack.
-pub(crate) fn sccs(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub fn sccs(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     Tarjan::new(edges).run()
 }
 
 /// Per node: whether it lies on a cycle (a component with several nodes, or a self-edge).
-pub(crate) fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
+pub fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
     let mut out = vec![false; edges.len()];
     for scc in sccs(edges) {
         let cyclic = scc.len() > 1 || edges[scc[0]].contains(&scc[0]);

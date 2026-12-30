@@ -11,7 +11,7 @@ import { manifestBase } from "../files/real";
 import { linkWarnings, resolveRef } from "../git/checkout";
 import { GitSpec } from "../git/git_spec";
 import { LockedPackage } from "../lock/locked_package";
-import { manifestAt } from "../manifest/manifest_at";
+import { manifestAt, writtenManifestAt } from "../manifest/manifest_at";
 import { cutNote, NpmPackage, npmPackagesAt } from "../npm/provided";
 import { Locations } from "../registry/locations";
 import { archiveRoot, checkoutUrl, urlLinkWarnings } from "../url/url_checkout";
@@ -165,7 +165,7 @@ export function gitCandidate(
     return { root, dir };
   };
   let { root, dir } = checkedOut();
-  if (sparse && isFile(join(dir, MANIFEST_FILE)) && usesWorkspace(manifestAt(dir))) {
+  if (sparse && isFile(join(dir, MANIFEST_FILE)) && usesWorkspace(writtenManifestAt(dir))) {
     // One checkout for the package, its workspace's file and its neighbours. No lock has such a package
     // from a checkout of its directory alone.
     sparse = false;
@@ -186,7 +186,7 @@ export function gitCandidate(
       warnings: [],
     };
   }
-  const whole = want.whole || usesWorkspace(manifestAt(dir));
+  const whole = want.whole || usesWorkspace(writtenManifestAt(dir));
   let manifest: Manifest;
   try {
     manifest = checkouts.manifests.at(dir, root, root);
@@ -238,11 +238,11 @@ export async function urlCandidate(
       `${spec.describe()} has no \`package.velt\`${sub == null ? "" : ` in \`${sub}\``}`,
     );
   }
-  const manifest = manifestAt(dir);
+  const root = archiveRoot(dir, spec);
+  const manifest = manifestAt(dir, root);
   if (manifest.name != name) {
     throw new VpmError(`the package in ${spec.describe()} is \`${manifest.name}\``);
   }
-  const root = archiveRoot(dir, spec);
   const dependencies = wantsOf(manifest, dir, false).map((dep: Named): Named throws VpmError => {
     const want = dep.want;
     if (want.kind != "path") {

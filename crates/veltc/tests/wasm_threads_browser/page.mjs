@@ -4,6 +4,8 @@ document.querySelector("#said").textContent = sessionStorage.getItem("said") ?? 
 if (run.page === "no-wait") delete Atomics.waitAsync;
 let text = "";
 let notes = "";
+const toConsole = run.module.endsWith("worker_tail.wasm");
+if (toConsole) console.log = (line) => (text += line + "\n");
 console.warn = (line) => (text += `console: ${line}\n`);
 const { runVelt } = await import("./velt_threads.mjs");
 const decoders = [new TextDecoder(), new TextDecoder()];
@@ -25,7 +27,7 @@ try {
     workers: run.workers,
     host: new URL("./host.mjs", import.meta.url),
     data: { asked: run.asked, noWait: run.page === "no-wait" },
-    write: (stream, bytes) => {
+    write: toConsole ? undefined : (stream, bytes) => {
       const said = decoders[stream - 1].decode(bytes, { stream: true });
       if (stream === 1) text += said;
       else errors(said);

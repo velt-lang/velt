@@ -132,7 +132,7 @@ export function fsReaderOpenedStats(r: u64): IoResult<Stats> {
     return {
       code: c.code,
       message: c.message,
-      value: { size: 0, mtimeMs: 0, file: false, dir: false, symlink: false },
+      value: { size: 0, mtimeMs: 0, bits: 0, user: 0, group: 0 },
     };
   }
   return { code: 0, message: "", value: st };

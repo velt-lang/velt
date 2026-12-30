@@ -291,7 +291,7 @@ impl FnCx<'_, '_> {
             return Some(self.error_expr(span));
         }
         let one = ast::Lit::Int {
-            value: 1,
+            value: velt_common::U128::new(1),
             suffix: None,
         };
         let op = match op {

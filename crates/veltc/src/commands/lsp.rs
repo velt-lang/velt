@@ -29,8 +29,8 @@ pub fn lsp_command() -> Result<(), String> {
 }
 
 /// [`ProgramLoader`] over [`loader::load_program`]. A package's dependency graph is installed like
-/// the first `velt build` does, and again whenever its saved `package.velt` changes (so editing the
-/// dependencies needs no server restart).
+/// the first `velt build` does, and again whenever its saved `package.velt` or a
+/// `package.local.velt` for it changes (so editing the dependencies needs no server restart).
 #[derive(Default)]
 pub struct CliLoader {
     /// Package root → what was installed for it.
@@ -41,22 +41,29 @@ pub struct CliLoader {
     clean: Clean,
 }
 
-/// A package as installed from one state of its manifest.
+/// A package as installed from one state of its manifest and its local files.
 struct Installed {
-    /// The manifest it was installed from.
-    stamp: ManifestStamp,
+    /// The files it was installed from.
+    stamp: Vec<ManifestStamp>,
     /// Its graph (`None`: not installable, package imports fail).
     graph: Option<Arc<PackageGraph>>,
     /// The modules of its dependencies, listed on first use.
     dependency_modules: Option<Arc<Vec<ModuleEntry>>>,
 }
 
-/// When `package.velt` was last written, and its size: what tells a saved change apart.
+/// When a file was last written, and its size: what tells a saved change apart (`None`: it isn't there).
 type ManifestStamp = Option<(std::time::SystemTime, u64)>;
 
-fn manifest_stamp(root: &Path) -> ManifestStamp {
-    let meta = std::fs::metadata(root.join(vpm::manifest::MANIFEST_FILE)).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+/// The stamps of the package's `package.velt` and of every `package.local.velt` there can be for it, which
+/// is in its folder or above.
+fn manifest_stamp(root: &Path) -> Vec<ManifestStamp> {
+    let stamp = |file: PathBuf| {
+        let meta = std::fs::metadata(file).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    };
+    let own = root.join(vpm::manifest::MANIFEST_FILE);
+    let locals = root.ancestors().map(|d| d.join(vpm::manifest::LOCAL_FILE));
+    std::iter::once(own).chain(locals).map(stamp).collect()
 }
 
 impl CliLoader {

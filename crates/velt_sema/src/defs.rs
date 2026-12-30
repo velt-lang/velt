@@ -369,7 +369,7 @@ impl<'m> FnInfo<'m> {
         self.rest = sig.is_some_and(|s| s.params.last().is_some_and(|p| p.rest));
         self.sig_unsafe = sig.is_some_and(|s| s.is_unsafe);
         self.generator = match source {
-            Some(FnSource::Decl(decl)) => decl.sig.generator.clone(),
+            Some(FnSource::Decl(decl)) => decl.sig.generator.as_deref().cloned(),
             _ => None,
         };
         self.ret_this = matches!(source, Some(FnSource::Decl(d))

@@ -151,7 +151,8 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
-        let void_task = self.void_task == Some(e.span) && self.is_void_task(params, ret, body);
+        let void_task =
+            self.void_task == Some(e.span) && self.is_void_task(params, ret.as_deref(), body);
         if void_task {
             self.void_task = None;
         }
@@ -317,7 +318,7 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let l = self.declare_local_mut(&p.name, *ty, LocalKind::Param, false);
-            self.note_readonly_array(l, p.ty.as_ref());
+            self.note_readonly_array(l, p.ty.as_deref());
             if rejection && p.ty.is_none() && self.is_plain_error(*ty) {
                 self.f.plain_catch.push(l);
             }
@@ -351,7 +352,15 @@ impl FnCx<'_, '_> {
                 } else {
                     n_params
                 })
-                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, p.ty.as_ref(), *ty)),
+                .map(|(p, ty)| {
+                    (
+                        &p.name,
+                        p.default.as_deref(),
+                        p.optional,
+                        p.ty.as_deref(),
+                        *ty,
+                    )
+                }),
             &mut locals,
         );
         self.flat_names(
@@ -362,7 +371,7 @@ impl FnCx<'_, '_> {
         self.destructure_params(
             params
                 .iter()
-                .map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+                .map(|p| (&p.name, p.pattern.as_deref(), p.optional)),
             &mut locals,
         );
         for (t, w) in ptys.iter_mut().zip(&wide) {
@@ -486,7 +495,7 @@ impl FnCx<'_, '_> {
         let inner = crate::body::defaults::without_undefined(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
-            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
+            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_deref()) {
                 Ok(d) => (d, inner),
                 Err(d) => (self.coerce(d, ty), ty),
             },

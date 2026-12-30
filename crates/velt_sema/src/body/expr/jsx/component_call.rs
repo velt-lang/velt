@@ -84,7 +84,7 @@ impl FnCx<'_, '_> {
             optional: false,
         };
         let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: vec![ast::ArrowParam {
                 name: param,
                 pattern: None,
@@ -92,7 +92,8 @@ impl FnCx<'_, '_> {
                 default: None,
                 optional: false,
                 rest: false,
-            }],
+            }]
+            .into(),
             ret: None,
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(synthetic(call, span))),

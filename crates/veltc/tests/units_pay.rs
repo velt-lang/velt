@@ -477,3 +477,56 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         goes(&check, true, "");
     }
 }
+
+/// A large program whose check takes one round whole and counts two by the unit goes by the unit once,
+/// which tells, and whole from then on, a check as a build. A build of one that was checked doesn't try. A
+/// small one stays with the unit.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
+fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let uses = "console.log(JSON.stringify([1]), \"a-b\".replace(/-/g, \"+\"));\n";
+    let large = "// a line of a large program\n".repeat(1600);
+    let ways = |name: &str, text: &str, command: &str| {
+        let main = format!("{name}.velt");
+        let go = |k: usize| {
+            let edited = format!("{text}{FETCHES}{uses}console.log({k});\n");
+            std::fs::write(dir.join(&main), edited).unwrap();
+            let args = match command {
+                "check" => vec!["check", &main],
+                _ => vec!["build", &main, "-o", "b"],
+            };
+            let (ok, _, said) = velt_counting(dir, dir, "cache", &args, None, "1");
+            assert!(ok, "{said}");
+            said
+        };
+        (0..5).map(go).collect::<Vec<String>>()
+    };
+    let by_unit = |said: &[String]| said.iter().map(|s| s.contains(LOADED)).collect::<Vec<_>>();
+    let small = ways("small", "", "check");
+    assert_eq!(by_unit(&small), [true; 5], "{small:?}");
+    for (command, why) in [
+        (
+            "check",
+            "its last check took 2 rounds, too many against the 1 of a whole one",
+        ),
+        (
+            "build",
+            "its last check by the unit took 2 rounds, more than the 1 of a whole one",
+        ),
+    ] {
+        let said = ways(&format!("large_{command}"), &large, command);
+        assert_eq!(
+            by_unit(&said),
+            [false, true, false, false, false],
+            "{command}: {said:?}"
+        );
+        assert!(said[2].contains(why) && said[4].contains(why), "{said:?}");
+    }
+    let said = ways("large_check", &large, "build");
+    assert_eq!(by_unit(&said), [false; 5], "{said:?}");
+}

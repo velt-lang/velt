@@ -31,7 +31,7 @@ pub(super) struct Cx<'h> {
     /// `Cx::nothing_carrier`, once asked.
     pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
-    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<(TyId, bool), DefId>>,
     /// The fields a view looks at as it is made (any_view/walk.rs), once looked up.
     pub(super) walked: Option<super::any_view::walk::WalkedFields>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -161,6 +161,9 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// What they were, where a reload's are others (kept_answers.rs).
+    pub(super) fields_named: Option<index_order::Named>,
+    pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
