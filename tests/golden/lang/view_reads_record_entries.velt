@@ -1,0 +1,35 @@
+// check: no leaks
+// A parsed object seen through a cast: each read gives what the object holds by then, whatever the field's
+// type (#8084).
+type In = { x: number; s: string };
+type Row = { id: number; name: string; on: boolean; at: In; k?: number; n: number | null; w: number; h: number; tags: string[] };
+const text = '{"id":1,"name":"a","on":true,"at":{"x":2,"s":"b"},"n":null,"w":7,"h":0.5,"tags":["t"]}';
+const show = (o: Row): void =>
+  console.log(o.id, o.name, o.on, o.at.x, o.at.s, o.k, o.n, o.w, o.h, o.tags.length);
+const g: any = JSON.parse(text);
+const o = g as Row;
+o.id = 1;
+show(o);
+g.id = 3;
+g.name = "c" + g.id;
+g.on = false;
+g.at.x = 4;
+g.k = 5;
+g.n = 6;
+g.w = 8;
+g.h = 1.5;
+g.tags.push("u");
+show(o);
+g.at = { x: 9, s: "new" };
+delete g.k;
+show(o);
+let sum = 0;
+for (let i = 0; i < 1000; i++) {
+  g.id = i;
+  sum += o.id + o.at.x;
+}
+console.log(sum);
+const rows = JSON.parse(`[${text},${text}]`) as Row[];
+let all = 0;
+for (let i = 0; i < 3; i++) for (const r of rows) all += r.id + r.at.x + r.name.length;
+console.log(all);

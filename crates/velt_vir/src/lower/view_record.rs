@@ -2,8 +2,12 @@
 //! velt_sema `record_cast_views`) and the field's type is `V`, or `V | undefined`: the record's
 //! `[RECORD_GET]`, called directly. The `get` of a proxy (`Glue::ProxyGet`) gives the same, by way
 //! of an `any` key and an `any` value.
+//!
+//! So is a record of `any`, a parsed object's, where the field is a number, a string or a boolean and the
+//! entry holds one. Another entry goes the way of the glue, which says what is wrong with it, or converts
+//! it: an object to a view of its own, a number to one of a size.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{FloatTy, TyId, TyKind};
 
 use super::operand::proj;
 use super::FnLower;
@@ -45,7 +49,12 @@ impl FnLower<'_, '_> {
                 TyKind::Option(v, _) => self.cx.canon(v) == self.cx.canon(fty),
                 _ => false,
             };
-            if !whole && !held {
+            let entry = match self.cx.kind(get.ret) {
+                TyKind::Option(v, _) => v,
+                _ => get.ret,
+            };
+            let dynamic = self.cx.is_dynamic(entry) && self.is_held_plain(fty);
+            if !whole && !held && !dynamic {
                 continue;
             }
             let Some(table) = self.any_table_of(from) else {
@@ -69,7 +78,27 @@ impl FnLower<'_, '_> {
             let str_ = self.cx.str_ty();
             let v = self.invoke_ready(&get, this, vec![(key, str_)]);
             let p = self.place_of(v, get.ret);
-            if whole {
+            if dynamic {
+                let p = if entry == get.ret {
+                    p
+                } else {
+                    let there = self.option_present(&p, get.ret);
+                    let some = self.new_block();
+                    self.branch(there, some, no);
+                    self.switch_to(some);
+                    self.some_payload(&p, get.ret)
+                };
+                let is = self.value_accepts(&p, fty);
+                let (own, other) = (self.new_block(), self.new_block());
+                self.branch(is, own, other);
+                self.switch_to(other);
+                self.drop_glue(p.clone(), entry);
+                self.goto(no);
+                self.switch_to(own);
+                let v = self.any_unbox(&p, entry, fty);
+                self.assign(out.clone(), Rvalue::Use(v));
+                self.goto(done);
+            } else if whole {
                 self.assign(out.clone(), Rvalue::Use(Operand::Copy(p)));
                 self.goto(done);
             } else {
@@ -84,6 +113,16 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         any.then_some(done)
+    }
+
+    /// Is `t` a type whose values an `any` holds as they are: a number, a string or a boolean, of no
+    /// size and no literal's?
+    fn is_held_plain(&mut self, t: TyId) -> bool {
+        let t = self.cx.canon(t);
+        matches!(
+            self.cx.kind(t),
+            TyKind::Str | TyKind::Bool | TyKind::Float(FloatTy::F64)
+        )
     }
 
     /// What the untagged proxy `u` stands for: its `any`, in place.

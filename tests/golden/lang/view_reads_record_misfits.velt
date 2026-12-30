@@ -1,0 +1,23 @@
+// check: no leaks
+// An entry of another type than the field's stops the read of a parsed object with the error that says so
+// (#8084). No `catch` takes it yet.
+type Row = { id: number; name: string; on: boolean; w: number };
+const g: any = JSON.parse('{"id":1,"name":"a","on":true,"w":2}');
+const o = g as Row;
+o.id = 1;
+function tried(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+const each = (): void => {
+  tried("id", () => { try { return o.id; } catch (e) { return (e as Error).message; } });
+  tried("name", () => { try { return o.name; } catch (e) { return (e as Error).message; } });
+  tried("on", () => { try { return o.on; } catch (e) { return (e as Error).message; } });
+  tried("w", () => { try { return o.w; } catch (e) { return (e as Error).message; } });
+};
+each();
+g.id = "x";
+each();
