@@ -63,7 +63,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // the version again where that shows.
     let ahead = std::env::var_os(QUIET_ENV).is_some();
     super::ahead::set(ahead);
-    let opts = match at_its_place(&args.build).and_then(|build| build_options(&build)) {
+    let opts = match at_its_place(&args.build).and_then(|build| options_here(&build)) {
         Ok(opts) => opts,
         Err(msg) => {
             if !ahead {
@@ -236,6 +236,13 @@ fn left(code: u8) -> ExitCode {
 pub(super) fn place(input: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let place = std::path::absolute(input);
     place.map_err(|e| format!("cannot tell where `{}` is: {e}", input.display()))
+}
+
+/// [`build_options`] of a program that runs in this process.
+fn options_here(build: &crate::cli::BuildArgs) -> Result<crate::driver::BuildOptions, String> {
+    let mut opts = build_options(build)?;
+    opts.names_for = crate::commands::names_here(build)?;
+    Ok(opts)
 }
 
 /// `build` with an input that is found from any directory: the program may change this process's, and each save
