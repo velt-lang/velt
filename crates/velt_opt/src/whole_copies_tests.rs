@@ -20,7 +20,7 @@ fn at(l: u32, k: Option<u32>) -> Place {
     proj.extend(k.map(Proj::Field));
     Place {
         local: Local(l),
-        proj,
+        proj: proj.into(),
     }
 }
 

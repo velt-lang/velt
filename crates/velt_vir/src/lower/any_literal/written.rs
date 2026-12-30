@@ -90,7 +90,7 @@ impl FnLower<'_, '_> {
         let p = self.deref_param(v, any);
         let count = Place {
             local: left,
-            proj: vec![Proj::Deref(Ty::U64)],
+            proj: vec![Proj::Deref(Ty::U64)].into(),
         };
         let none = Rvalue::Binary(BinOp::Eq, Operand::Copy(count.clone()), cint(0, Ty::U64));
         let none = self.rvalue_temp(Ty::Bool, none);
