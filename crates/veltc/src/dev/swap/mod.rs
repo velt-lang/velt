@@ -88,7 +88,7 @@ pub fn serve_reloads(
             };
             keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
-            while let Some(changed) = requests.wait(flags.verbose) {
+            while let Some(changed) = requests.wait(&mut carried, flags) {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
@@ -207,14 +207,26 @@ impl Requests {
         let _ = self.next.send(());
     }
 
-    /// The next request; `None` once the supervisor has gone away. `-v` (`verbose`) says how long one waited
-    /// for what is made between saves.
-    fn wait(&self, verbose: bool) -> Option<Vec<PathBuf>> {
-        let request = self.read.recv().ok();
+    /// The next request; `None` once the supervisor has gone away. When none comes for a while the version
+    /// that runs is written for the next start. `-v` says how long one waited for what is made between saves.
+    fn wait(&self, carried: &mut Carried, flags: Report) -> Option<Vec<PathBuf>> {
+        let mut changed = Err(mpsc::RecvTimeoutError::Timeout);
+        while let (Err(mpsc::RecvTimeoutError::Timeout), Some(due)) =
+            (&changed, carried.keeper.due())
+        {
+            changed = self.read.recv_timeout(due);
+            if let Err(mpsc::RecvTimeoutError::Timeout) = changed {
+                carried.keep(flags);
+            }
+        }
+        let request = match changed {
+            Err(mpsc::RecvTimeoutError::Timeout) => self.read.recv().ok(),
+            changed => changed.ok(),
+        };
         self.waiting.store(false, Ordering::Relaxed);
         let (changed, came) = request?;
         let waited = came.elapsed().as_millis();
-        if verbose && waited > 0 {
+        if flags.verbose && waited > 0 {
             crate::style::line(format_args!("velt dev: the save waited {waited} ms"));
         }
         Some(changed)
@@ -290,6 +302,7 @@ fn cold_session(
     sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
+    sess.looks = super::host::began();
     sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
     sess
 }
@@ -679,6 +692,9 @@ fn attempt(
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
     let files = files_read(&sess, opts, carried);
+    if taken {
+        (carried.keeper).runs(&mut sess, &files, super::kept_start::after_a_save());
+    }
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },

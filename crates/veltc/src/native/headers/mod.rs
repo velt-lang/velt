@@ -20,6 +20,7 @@ mod fn_pointer;
 mod probe;
 mod record;
 mod shape;
+mod sought;
 mod std_check;
 mod structs;
 mod variables;
@@ -82,13 +83,15 @@ pub fn stamp_inputs(checked: &Checked, inputs: &mut Vec<String>) {
 /// Check the C declarations of `p` (std's, in `std_files`, aside) against their libraries'
 /// headers for `target`: a package built here runs clang, one fetched has its record
 /// (`c-headers.json`) compared, or is checked here too ([`checked_here`]). Every library a package declares functions of lists its
-/// headers or says `unchecked: true`. Errors go to `diags`; what passed is returned.
+/// headers or says `unchecked: true`. Errors go to `diags`; the places
+/// a header could newly stand in go to `inputs` (`sought`); what passed is returned.
 pub fn check(
     p: &hir::Program,
     sm: &SourceMap,
     graph: Option<&PackageGraph>,
     std_files: &HashSet<FileId>,
     target: &str,
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> Checked {
     let mut checked = Checked::new();
@@ -170,7 +173,15 @@ pub fn check(
         };
         let record = match here {
             false => compare_record(package, &library, &decls, read, zig_target, diags),
-            true => check_library(&root, &library, read, &decls, (zig_target, target), diags),
+            true => check_library(
+                &root,
+                &library,
+                read,
+                &decls,
+                (zig_target, target),
+                inputs,
+                diags,
+            ),
         };
         if let Some(record) = record {
             checked.entry(root).or_default().insert(library, record);
@@ -301,6 +312,7 @@ fn check_library(
     read: LibraryHeaders,
     decls: &[Decl],
     (zig_target, target): (&str, &str),
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> Option<LibraryRecord> {
     let (headers, defines, includes) = (read.headers, read.defines, read.includes);
@@ -315,11 +327,12 @@ fn check_library(
     let key = cache_key(root, read, decls, target);
     let remembered = home.join("cache").join("headers").join(&key);
     if let Some(read) = still_holds(&remembered) {
+        constants::stamp_absent(&read, inputs);
         return Some(library_record(root, decls, (defines, includes), &read));
     }
     let parsed =
         velt_toolchain::zig::zig(&home).and_then(|zig| parse(&zig, &home, root, read, zig_target));
-    let (mut parsed, read) = match parsed {
+    let (mut parsed, files, places) = match parsed {
         Ok(parsed) => parsed,
         Err(e) => {
             diags.push(
@@ -388,11 +401,7 @@ fn check_library(
             return None;
         }
     }
-    let Some(read) = read
-        .iter()
-        .map(|file| Some((file.clone(), file_digest(file)?)))
-        .collect::<Option<Vec<_>>>()
-    else {
+    let Some(read) = sought::noted(files, places) else {
         diags.push(Diagnostic::error(
             format!("the headers of C library `{library}` changed during the check"),
             first,
@@ -401,6 +410,7 @@ fn check_library(
     };
     // Remembered only when it passed; a failure to write it costs a check next time.
     remember(&remembered, &read);
+    constants::stamp_absent(&read, inputs);
     Some(library_record(root, decls, (defines, includes), &read))
 }
 
@@ -437,7 +447,7 @@ fn still_holds(remembered: &Path) -> Option<Vec<(PathBuf, String)>> {
         .map(|line| {
             let (digest, file) = line.split_once('\t')?;
             let file = PathBuf::from(file);
-            (file_digest(&file).as_deref() == Some(digest)).then(|| (file, digest.to_string()))
+            sought::is_so(&file, digest).then(|| (file, digest.to_string()))
         })
         .collect()
 }
@@ -542,6 +552,8 @@ fn check_decl(d: &Decl, h: &Headers, headers: &[String], windows: bool, diags: &
 fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) -> String {
     let headers = read.headers;
     let mut h = Sha256::new();
+    // (What is remembered has the places without a header.)
+    h.update("2\0");
     for (name, value) in read.defines {
         h.update(format!("{name}={value}\0"));
     }
@@ -571,15 +583,18 @@ fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) ->
 
 pub use velt_toolchain::zig::target as zig_target;
 
+/// What headers declare, the files clang read for it, and where it could newly find others (`sought`).
+type Parsed = (Headers, Vec<PathBuf>, Vec<PathBuf>);
+
 /// Parse `headers` (of the package at `root`) with zig's clang for `zig_target`: what they
-/// declare, and every file the parse read.
+/// declare, and what the parse read.
 fn parse(
     zig: &Path,
     home: &Path,
     root: &Path,
     read: LibraryHeaders,
     zig_target: &str,
-) -> Result<(Headers, Vec<PathBuf>), String> {
+) -> Result<Parsed, String> {
     let dir = work_dir(home);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let result = parse_in(zig, &dir, root, read, zig_target);
@@ -618,7 +633,7 @@ fn parse_in(
     root: &Path,
     read: LibraryHeaders,
     zig_target: &str,
-) -> Result<(Headers, Vec<PathBuf>), String> {
+) -> Result<Parsed, String> {
     let source = includes(root, read.headers)?;
     let file = dir.join("headers.c");
     std::fs::write(&file, source).map_err(|e| e.to_string())?;
@@ -651,7 +666,9 @@ fn parse_in(
         serde_json::from_slice(&out.stdout).map_err(|e| format!("clang's AST is not JSON: {e}"))?;
     let dependencies = std::fs::read_to_string(dir.join(DEPENDENCIES))
         .map_err(|e| format!("clang wrote no list of the files it read: {e}"))?;
-    Ok((Headers::from_json(&json), files_read(dir, &dependencies)))
+    let files = files_read(dir, &dependencies);
+    let places = sought::places(root, &full, &files);
+    Ok((Headers::from_json(&json), files, places))
 }
 
 /// zig, run in `dir` with its caches there.
