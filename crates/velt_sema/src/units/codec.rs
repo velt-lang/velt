@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Until the unit is saved (#2943 M2).
 
 pub(crate) mod ast_refs;
+pub(crate) mod away;
 pub(crate) mod content;
 mod def_table;
 mod defs;

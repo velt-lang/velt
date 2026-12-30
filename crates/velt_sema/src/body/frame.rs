@@ -245,6 +245,9 @@ pub(crate) struct Frame {
     /// The sources of loops that are the only readers of their held iterator
     /// (`for_map_held::loop_only_source`).
     pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
+    /// For editors: where the parameters are declared. What the body sees of one (its default filled in, an
+    /// index as a number) may be a local of its own, declared at the same place.
+    pub param_names: Vec<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -584,6 +587,7 @@ impl Frame {
             held_iters: Default::default(),
             loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            param_names: vec![],
             fn_consts: Default::default(),
             named_fns: Default::default(),
             fn_values: Default::default(),

@@ -263,7 +263,7 @@ impl FnLower<'_, '_> {
         let word = |i: u32| {
             Operand::Copy(Place {
                 local: at,
-                proj: vec![Proj::Deref(note), Proj::Field(i)],
+                proj: [Proj::Deref(note), Proj::Field(i)].into(),
             })
         };
         self.switch_to(look);

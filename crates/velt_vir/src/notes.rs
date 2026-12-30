@@ -83,7 +83,7 @@ pub trait Noted {
 
 impl Noted for [Function] {
     fn notes(&self, func: FuncId) -> Cow<'_, FnNotes> {
-        Cow::Owned(FnNotes::of(&self[func.0 as usize]))
+        Cow::Owned(FnNotes::of(&self[func.0 as usize].whole()))
     }
 }
 
