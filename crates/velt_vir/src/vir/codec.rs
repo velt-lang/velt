@@ -263,7 +263,11 @@ impl Codec for Int {
         self.get().enc(w);
     }
     fn dec(r: &mut Reader) -> Self {
-        Int::new(i128::dec(r))
+        // Damaged bytes only: no constant has more.
+        Int::of(i128::dec(r)).unwrap_or_else(|| {
+            r.fail();
+            Int::new(0)
+        })
     }
 }
 
