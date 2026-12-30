@@ -389,6 +389,11 @@ impl<'m> Kept<'m> {
         cx.kept_fns = self.kept_fns.clone();
     }
 
+    /// Function `d` as the inference left it.
+    pub(crate) fn body(&self, d: DefId) -> &Option<Def> {
+        &self.after.defs[d.0 as usize]
+    }
+
     /// Has `cx` as many definitions and types as the kept check had: did the edit make none?
     pub(crate) fn as_many(&self, cx: &Ctx) -> bool {
         sizes(cx) == self.sizes
@@ -457,9 +462,14 @@ impl<'m> Kept<'m> {
     }
 
     /// The inference for `cx`, whose bodies are as checked, and those of all but `edited` the kept
-    /// check's: only `edited`, and what they change. `Err`, and `cx` as it was: over the whole program,
-    /// and why.
-    pub(crate) fn again(&self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<(), &'static str> {
+    /// check's: only `edited`, and what they change. The functions and closures asked again, with those the
+    /// edit took away: all others are as in the kept check. `Err`, and `cx` as it was: over the whole
+    /// program, and why.
+    pub(crate) fn again(
+        &self,
+        cx: &mut Ctx<'m>,
+        edited: &[DefId],
+    ) -> Result<Vec<DefId>, &'static str> {
         if values(cx) != self.values {
             return Err("other functions used as values");
         }
@@ -490,8 +500,8 @@ impl<'m> Kept<'m> {
         }
         .run(cx, edited);
         let done = done.and_then(
-            |()| match sizes(cx) == after && cx.diags.len() == reported {
-                true => Ok(()),
+            |asked| match sizes(cx) == after && cx.diags.len() == reported {
+                true => Ok(asked),
                 false => Err("something is reported, or a constant kept"),
             },
         );
@@ -570,7 +580,7 @@ struct Again<'a, 'm> {
 }
 
 impl<'m> Again<'_, 'm> {
-    fn run(mut self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<(), &'static str> {
+    fn run(mut self, cx: &mut Ctx<'m>, edited: &[DefId]) -> Result<Vec<DefId>, &'static str> {
         put_back(cx, &self.kept.noted.lowered, &FxHashSet::default());
         for &d in edited {
             for d in self.roots(cx, d)? {
@@ -746,7 +756,7 @@ impl<'m> Again<'_, 'm> {
     }
 
     /// Every mode is settled.
-    fn end(self, cx: &mut Ctx<'m>) -> Result<(), &'static str> {
+    fn end(self, cx: &mut Ctx<'m>) -> Result<Vec<DefId>, &'static str> {
         let mut visited: Vec<DefId> = (self.families.values())
             .flat_map(|(of, _)| of)
             .copied()
@@ -766,6 +776,7 @@ impl<'m> Again<'_, 'm> {
             }
         }
         visited.iter().for_each(|&d| finish_body(cx, d));
-        Ok(())
+        visited.extend(self.gone.iter().filter(|d| !set.contains(d)));
+        Ok(visited)
     }
 }

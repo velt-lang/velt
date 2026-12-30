@@ -10,6 +10,7 @@
 //! find them, owned by its answers, and read by a save, never written. So it holds however a save ends
 //! (one that is refused, called off or taken back), and a restart, which checks anew, makes it anew.
 
+mod calls;
 mod locks;
 mod names;
 mod record;
@@ -21,8 +22,10 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-use names::{Known, Names};
-pub(crate) use record::Record;
+pub(crate) use calls::Calls;
+pub(crate) use names::Known;
+use names::Names;
+pub(crate) use record::{Record, MIXED_UP};
 
 /// What the facts are about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +38,8 @@ pub(crate) enum About {
     Converted,
     Written,
     OfStd,
+    Called,
+    Typed,
 }
 
 /// Below what a fact is about.
@@ -47,7 +52,7 @@ const BITS: u32 = 59;
 pub(crate) struct Fact(u64);
 
 impl About {
-    pub(crate) const ALL: [About; 7] = [
+    pub(crate) const ALL: [About; 9] = [
         About::Lock,
         About::Made,
         About::Stored,
@@ -55,6 +60,8 @@ impl About {
         About::Converted,
         About::Written,
         About::OfStd,
+        About::Called,
+        About::Typed,
     ];
 
     /// The fact of which `hash` is made.
@@ -76,6 +83,8 @@ impl About {
             About::Converted => "what it converts to `any` or another type",
             About::Written => "the object types whose fields it writes",
             About::OfStd => "the types it calls std's generic code with",
+            About::Called => "the types it calls generic code with",
+            About::Typed => "the types it uses",
         }
     }
 }
@@ -103,11 +112,16 @@ pub(crate) struct Counted(FxHashMap<Fact, u32>);
 
 impl Counted {
     pub(crate) fn of<'s>(all: impl Iterator<Item = &'s [Fact]>) -> Counted {
-        let mut by: FxHashMap<Fact, u32> = FxHashMap::default();
-        for fact in all.flatten() {
-            *by.entry(*fact).or_default() += 1;
+        let mut by = Counted::default();
+        all.for_each(|facts| by.add(facts));
+        by
+    }
+
+    /// One more body, which says `facts`.
+    fn add(&mut self, facts: &[Fact]) {
+        for fact in facts {
+            *self.0.entry(*fact).or_default() += 1;
         }
-        Counted(by)
     }
 
     /// What the facts are about, among those `asked`, that the program says for the first time or no longer

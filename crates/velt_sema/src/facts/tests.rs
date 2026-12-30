@@ -59,7 +59,7 @@ fn a_record_of_another_program_is_found_out() {
     let mut cx = Ctx::new(&[], 0);
     (0..6).for_each(|_| cx.defs.push(None));
     let fns: Vec<DefId> = (0..6).map(DefId).collect();
-    let mixed = |cx: &mut Ctx| Record::of(cx, &fns).mixed_up(DefId(5));
+    let mixed = |cx: &mut Ctx| Record::of(cx, &fns, Known::default()).mixed_up(DefId(5));
     let record = mixed(&mut cx);
     assert!(record.holds_in_a_save(&mut cx, &[]));
     assert!(!record.holds_in_a_save(&mut cx, &[]));
