@@ -154,7 +154,7 @@ fn check(func: &mut Function, plan: &Plan, fast: BlockId) -> BlockId {
             Limit::Length(array) => {
                 let header_len = Place {
                     local: at,
-                    proj: vec![Proj::Deref(Ty::U64)],
+                    proj: [Proj::Deref(Ty::U64)].into(),
                 };
                 cx.test(
                     vec![

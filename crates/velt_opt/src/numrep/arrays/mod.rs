@@ -546,7 +546,7 @@ impl Retyper<'_> {
         if !self.retyped(p) {
             return false;
         }
-        p.proj = vec![Proj::Deref(Ty::I64)];
+        p.proj = [Proj::Deref(Ty::I64)].into();
         true
     }
 
