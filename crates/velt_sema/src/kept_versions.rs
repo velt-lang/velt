@@ -1,0 +1,68 @@
+//! The versions made since the kept check (`crate::kept`): the one the finished program at hand is of, and that of
+//! the last reload, until it is taken in.
+
+use crate::kept_literals::Version;
+use crate::kept_rules::CHECKS;
+
+pub(crate) struct Versions {
+    /// The one the finished program at hand is of; `None` when that isn't known.
+    pub last: Option<Version>,
+    /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
+    pub next: Option<Version>,
+    /// The numbers of the finished program at hand, and of the last reload's, until it is taken in.
+    pub numbers: crate::kept_numbers::KeptNumbers,
+    pub next_numbers: crate::kept_numbers::KeptNumbers,
+    /// Why the last reload's edit isn't one of literals alone ([`Versions::edit`]).
+    pub more_than_literals: Option<String>,
+    /// Why the last reload's passes that keep answers went over the whole program
+    /// ([`crate::kept_rules`]); `None`: they didn't.
+    pub over_all: Option<String>,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Versions {
+            last: Some(Version::default()),
+            next: None,
+            numbers: Default::default(),
+            next_numbers: Default::default(),
+            more_than_literals: None,
+            over_all: None,
+        }
+    }
+}
+
+impl crate::KeptCheck {
+    /// The version the last reload gave is the one the finished program at hand is of: what the
+    /// next save is compared with ([`Reloaded::Literals`]).
+    pub fn taken(&self) {
+        let mut versions = self.versions.borrow_mut();
+        versions.last = versions.next.take();
+        versions.numbers = std::mem::take(&mut versions.next_numbers);
+    }
+
+    /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
+    /// the edited functions and those they change.
+    pub fn over_the_whole_program(&self) -> Option<String> {
+        let over_all = self.versions.borrow().over_all.clone();
+        over_all.filter(|why| !why.starts_with(CHECKS))
+    }
+
+    /// Why a check after the modes went over the whole program in that reload, though the modes
+    /// didn't.
+    pub fn checks_over_the_whole_program(&self) -> Option<String> {
+        let over_all = self.versions.borrow().over_all.clone();
+        over_all.and_then(|why| Some(why.strip_prefix(CHECKS)?.to_string()))
+    }
+
+    /// What of the last reload's edit was more than literals, when it was asked for one of literals
+    /// alone and made the program instead.
+    pub fn more_than_literals(&self) -> Option<String> {
+        self.versions.borrow().more_than_literals.clone()
+    }
+
+    /// The edit of literals couldn't be made in the finished program, for `why`, and the program is made instead.
+    pub fn not_as_literals(&self, why: String) {
+        self.versions.borrow_mut().more_than_literals = Some(why);
+    }
+}

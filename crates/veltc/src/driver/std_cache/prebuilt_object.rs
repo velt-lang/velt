@@ -141,6 +141,8 @@ fn world(
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),
         std_root: Some(std_root),
+        file_names: None,
+        debug_as_shown: false,
         cell_checks: false,
         debug_info: false,
         debug_std: false,
@@ -161,6 +163,7 @@ fn world(
         executor_object: module_entry == prebuilt::EXECUTOR,
         entries: with_entries,
         asked: None,
+        packs_after: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();

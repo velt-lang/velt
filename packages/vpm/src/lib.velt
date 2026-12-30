@@ -70,17 +70,33 @@ export {
   parentOf,
   relative,
 } from "./files/paths";
+export { gitIn } from "./git/run_git";
 export { HttpError } from "./http/http_error";
 export { HttpLimits } from "./http/limits";
 export { HttpResponse, request, RequestOptions } from "./http/request";
 export { download } from "./url/download";
 export { UrlSpec } from "./url/url_spec";
 export { Dependency } from "registry-core";
+export { changedBy, localView, stillLed } from "./local/in_force";
+export {
+  AUTO_LOCAL,
+  LocalChoice,
+  localChoiceText,
+  localPlaces,
+  NO_LOCAL,
+  parseLocalChoice,
+} from "./local/local_layer";
 export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
 export { DependencyField } from "./manifest/edit";
 export { DATABASES, OlderPackage, ReleaseTags, withReleaseTags } from "./manifest/own_packages";
 export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_at";
-export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";
+export {
+  findPackageRoot,
+  findWorkspaceRoot,
+  packageAround,
+  workspaceListing,
+  workspaceNotUsed,
+} from "./workspace/find";
 export { segmentMatches } from "./workspace/globs";
 export { Member } from "./workspace/member";
 export { Workspace } from "./workspace/workspace";
@@ -136,6 +152,7 @@ export {
 } from "./registry/published_manifest";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles, unpublishedLicenses } from "./cache/contents";
+export { licensesFor } from "./registry/licenses";
 export { placeFiles } from "./files/place";
 export { metaOf, openBundleArchive, packBundle, readBundle } from "./native/bundle";
 export { searchEntries } from "./registry/client";

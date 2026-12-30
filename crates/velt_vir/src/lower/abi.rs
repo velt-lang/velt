@@ -270,6 +270,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::GenTrace(def, targs) => Self::build_gen_trace(cx, *def, targs),
             Work::ModuleInit(from, to) => Self::build_module_init(cx, *from, *to),
             Work::ModuleSlot(slot) => Self::build_module_slot(cx, *slot),
+            Work::ModuleSlotDrop(slot) => Self::build_module_slot_drop(cx, *slot),
             Work::Constant(d) => Self::build_constant(cx, *d),
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
@@ -761,14 +762,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let view = self.cx.view(r, 0);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)],
+                    proj: [Proj::Deref(rv), Proj::Cast(view), Proj::Field(1)].into(),
                 }
             }
             None => {
                 let rv = self.cx.ty(ret);
                 Place {
                     local: out,
-                    proj: vec![Proj::Deref(rv)],
+                    proj: [Proj::Deref(rv)].into(),
                 }
             }
         }

@@ -1,0 +1,5 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: the default in a parameter's object pattern.
+const g = (k: any): any => "b" + k;
+const o: any = { m: (k: any): any => "a" + k };
+function a({ n = (o.m = g, 1) }: { n?: number }): number { return n; }
+console.log(o.m(a({})), o.m(0));

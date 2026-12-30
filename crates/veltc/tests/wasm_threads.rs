@@ -200,6 +200,16 @@ fn a_run_that_fails_leaves_no_worker() {
     });
 }
 
+/// Whoever hears the end may call `process.exit`, which node (22.24 on Windows) took badly while it still
+/// stopped the workers: one run in some thousands ended with node's own fault and code. Of a program
+/// that ends well and of one that never starts, no worker runs then.
+#[test]
+fn no_worker_runs_when_the_end_is_told() {
+    check_by("stops.mjs", "prints", &[2, 8], 5, 0, |_| {
+        "ended with 0: true 0\nno host: 0\n".into()
+    });
+}
+
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.
@@ -310,8 +320,14 @@ fn a_stack_that_is_out_ends_the_program() {
         let Some(module) = module("stacks", flags) else {
             return;
         };
-        for worker in ["0", "1", "3"] {
-            let out = run_with(&module, "drive.mjs", 4, &[("ASKED", worker)]);
+        // 200 runs worker 0 through a timer that is already due.
+        for worker in ["0", "1", "3", "200"] {
+            let out = run_with(
+                &module,
+                "drive.mjs",
+                4,
+                &[("ASKED", worker), ("ONE_STREAM", "1")],
+            );
             let said = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
             assert_eq!(
                 said,
@@ -322,6 +338,37 @@ fn a_stack_that_is_out_ends_the_program() {
         }
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
     }
+}
+
+/// The same trap in a program without workers: even an unfinished line precedes the report.
+#[test]
+fn a_trap_writes_what_stdout_holds() {
+    for (name, prefix) in [("partial", "partial"), ("bytes", "hi"), ("silent", "")] {
+        let Some(module) = threads_module::build(name, &[], None, "wasm32-unknown-unknown") else {
+            return;
+        };
+        let prints = if prefix.is_empty() { "no" } else { "yes" };
+        let out = run_with(&module, "partial.mjs", 1, &[("PRINTS", prints)]);
+        let (code, said) = if prefix.is_empty() {
+            (0, String::new())
+        } else {
+            (134, format!("{prefix}wasm trap: ended\n"))
+        };
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), said, "{name}");
+        let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+}
+
+/// Both streams can have text left when main returns or process.exit ends the program.
+#[test]
+fn the_console_finishes_both_streams() {
+    let Some(module) = threads_module::build("tails", &[], None, "wasm32-unknown-unknown") else {
+        return;
+    };
+    let out = run(&module, "tails.mjs", 1);
+    assert!(out.status.success(), "{out:?}");
+    let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
 }
 
 /// std's own deep walks stop before a worker's stack is out, for which it has to know where that is.

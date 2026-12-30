@@ -255,6 +255,7 @@ pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
+pub mod scc;
 pub mod simd;
 pub mod slots;
 pub mod start_up;
@@ -270,6 +271,21 @@ use std::path::Path;
 use velt_common::SourceMap;
 use velt_sema::hir;
 
+/// What a program calls one of its source files ([`LowerOptions::file_names`]), with `/` between the
+/// parts on every system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileName {
+    /// In the texts it prints and in its symbols (`levels/src/lib.velt`). Two files that would have
+    /// one name get two.
+    pub shown: String,
+    /// In its debug information, where a debugger finds the file by it from the build's directory;
+    /// `None`: as `shown`.
+    pub debug: Option<String>,
+}
+
+/// What names a program's files by their paths ([`LowerOptions::file_names`]).
+pub type NamesFiles<'a> = dyn Fn(&Path) -> Option<FileName> + 'a;
+
 /// Options for [`lower_with`].
 #[derive(Clone, Copy, Default)]
 pub struct LowerOptions<'a> {
@@ -279,6 +295,11 @@ pub struct LowerOptions<'a> {
     /// Root of the standard library: its functions that panic on behalf of their caller
     /// (`unwrap`, `assert`, …) report the call site instead of their own location.
     pub std_root: Option<&'a Path>,
+    /// What the program calls a file that isn't std's ([`FileName`]); `None`, also of a file: its
+    /// path as loaded.
+    pub file_names: Option<&'a NamesFiles<'a>>,
+    /// Debug information calls every file what the texts do, std's too: a program to give away.
+    pub debug_as_shown: bool,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers
     /// of captured variables' cells, and calls of closures assigning them, to the executor in
     /// Velt's check (std/lang/hooks/sched_cells.velt, rt_abi.md "Counted objects"), which stops
@@ -307,6 +328,10 @@ pub struct LowerOptions<'a> {
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,
+    /// Once a pass has built so many functions, the bodies of further ones are put away as soon as they
+    /// are built (`vir::Packed`), and the program has them so. `None`: every body is there, for a
+    /// caller that reads `Function::blocks` as they are.
+    pub packs_after: Option<usize>,
     /// The most threads each C library's pool runs as the manifests set it (the root's
     /// `nativeThreads`, else the package's `native.c.<lib>.threads`), by library name: what
     /// `Intrinsic::NativeThreads` folds to (0 for a library not listed). Empty: none set.
@@ -436,7 +461,7 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, packages_of, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
+    other_types, AskedProgram, Changed, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
     RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
@@ -553,9 +578,14 @@ fn from_start<T>(
     lower(&cold)
 }
 
-/// [`verify`] of a program whose functions other than `changed` passed it before (`velt dev`'s
+/// [`verify`]'s checks of what isn't in one function, for a program whose functions are checked by themselves.
+pub fn verify_tables(program: &vir::Program) -> Result<(), Vec<String>> {
+    verify::verify_tables(program)
+}
+
+/// [`verify`] of a program that passed it before but for what is `changed` since (`velt dev`'s
 /// spliced versions, `KeptLowering`).
-pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {
+pub fn verify_changed(program: &vir::Program, changed: &Changed) -> Result<(), Vec<String>> {
     verify::verify_changed(program, changed)
 }
 

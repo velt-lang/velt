@@ -130,7 +130,7 @@ describe("velt init", () => {
     // The README stays, .gitignore gets `target/`, and .gitattributes the line that makes GitHub
     // highlight `.velt` files.
     expect(s.read("My Tool/README.md")).toBe("my readme\n");
-    expect(s.read("My Tool/.gitignore")).toBe("*.log\ntarget/\n");
+    expect(s.read("My Tool/.gitignore")).toBe("*.log\ntarget/\npackage.local.velt\n");
     expect(s.read("My Tool/.gitattributes")).toBe(
       "* text=auto\n*.velt linguist-language=TypeScript\n",
     );

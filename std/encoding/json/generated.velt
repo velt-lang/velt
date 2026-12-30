@@ -21,6 +21,7 @@ import {
   jsonGetter,
   jsonPresent,
   writeJsonAny,
+  writeJsonMember,
   writeJsonResult,
 } from "velt/encoding/json/any";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";

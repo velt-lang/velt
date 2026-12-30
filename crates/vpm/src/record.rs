@@ -24,7 +24,12 @@ use crate::with_std;
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
+
+/// The environment variable that says which `package.local.velt` files count, as the record writes it:
+/// `auto` (or unset), `none`, one file, or `held:` with those that `velt dev` started with. `velt`
+/// sets it from `--local`.
+pub const LOCAL_VAR: &str = "VELT_LOCAL";
 
 /// The environment variable that says which fetched packages' libraries may be built here.
 pub const FROM_SOURCE_VAR: &str = "VELT_NATIVE_FROM_SOURCE";
@@ -45,6 +50,16 @@ struct Record {
     members: Vec<String>,
     /// Every file the result depends on, with its SHA-256 ("" for one that wasn't there).
     inputs: BTreeMap<String, String>,
+    /// Which local files were asked for ([`LOCAL_VAR`], or `locked`), and whether there is one
+    /// ([`Record::is_of_choice`]).
+    local_choice: String,
+    local_found: bool,
+    /// The ones that changed something, and what every command says of them.
+    local_files: Vec<String>,
+    local_line: Option<String>,
+    local_short: Option<String>,
+    /// The root's `package.velt` with their fields.
+    local_manifest: Option<String>,
     warnings: Vec<String>,
     packages: Vec<Package>,
     trees: Vec<Tree>,
@@ -91,6 +106,21 @@ pub struct Opened {
     pub graph: PackageGraph,
     /// What every command tells the user (a yanked version).
     pub warnings: Vec<String>,
+    /// What `package.local.velt` files changed.
+    pub local: Local,
+}
+
+/// What `package.local.velt` files changed in the package that is built.
+#[derive(Debug, Default)]
+pub struct Local {
+    /// The files, the nearest first.
+    pub files: Vec<PathBuf>,
+    /// What every command says of them, or that `--locked` left one out.
+    pub line: Option<String>,
+    /// The line with the changes counted where there are many, for a command that isn't told `-v`.
+    pub short: Option<String>,
+    /// The package's manifest with their fields.
+    pub manifest: Option<Manifest>,
 }
 
 /// The packages of the package rooted at `root` (absolute), installed by `cli` when the record
@@ -151,8 +181,15 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
     let lock = record.inputs.keys().find(is_lock);
     let sources = lock.map_or_else(BTreeMap::new, |file| locked_sources(&path(file)));
     let mut graph = PackageGraph::default();
+    let merged = match &record.local_manifest {
+        Some(text) => Some(Manifest::parse_installed(text).ok()?),
+        None => None,
+    };
     for (i, package) in record.packages.iter().enumerate() {
-        let manifest = Manifest::installed_at(&path(&package.root)).ok()?;
+        let manifest = match &merged {
+            Some(merged) if i == 0 => merged.clone(),
+            _ => Manifest::installed_at(&path(&package.root)).ok()?,
+        };
         if i == 0 {
             let allowed: Vec<String> = (manifest.allow_native.iter())
                 .map(|a| a.name.clone())
@@ -167,9 +204,18 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
         added.other_release = with_std::other_release(&own.name, source);
     }
     graph.set_fetched(fetched);
+    if record.local_found {
+        graph.set_local_choice(&record.local_choice);
+    }
     Some(Opened {
         graph,
         warnings: record.warnings,
+        local: Local {
+            files: record.local_files.iter().map(|f| path(f)).collect(),
+            line: record.local_line,
+            short: record.local_short,
+            manifest: merged,
+        },
     })
 }
 
@@ -195,9 +241,16 @@ impl Record {
             && path(&self.cache) == path(&loc.cache.to_string_lossy())
             && self.from_source == from_source_setting()
             && (self.locked || !opts.locked)
+            && self.is_of_choice(&local_choice(opts.locked))
             && self.is_of(root)
             && self.in_same_workspace(root)
             && (self.inputs.iter()).all(|(file, hash)| hash_of(&path(file)) == *hash)
+    }
+
+    /// Whether an install that is asked for the local files `now` finds what this one did. Where there was
+    /// none every choice gives the same, but for one file by its path: that one wasn't looked for.
+    fn is_of_choice(&self, now: &str) -> bool {
+        self.local_choice == now || (!self.local_found && named_file(now).is_none())
     }
 
     /// Whether the record is of the package at `root`: a copied directory brings the original's.
@@ -225,6 +278,44 @@ impl Record {
         let mut members: Vec<PathBuf> = self.members.iter().map(|m| path(m)).collect();
         members.sort();
         workspace::member_dirs(&ws, &file) == members
+    }
+}
+
+/// The one local file that `choice` asks for by its path ([`LOCAL_VAR`]).
+pub fn named_file(choice: &str) -> Option<&Path> {
+    let searches = ["", "auto", "none", "locked"].contains(&choice) || choice.starts_with("held:");
+    (!searches).then(|| Path::new(choice))
+}
+
+/// Makes the path that [`LOCAL_VAR`] names, if it names one, absolute from the current folder, with `/` on
+/// every system, for this process and those it starts: an install works in another folder, and the record has
+/// the path so. Called before there are other threads.
+pub fn settle_named_file() {
+    let choice = std::env::var(LOCAL_VAR).unwrap_or_default();
+    if let Some(file) = named_file(&choice) {
+        std::env::set_var(LOCAL_VAR, settled(file));
+    }
+}
+
+/// `file` as the package manager writes it (`below` in packages/vpm/src/files/paths.velt).
+fn settled(file: &Path) -> String {
+    let file = crate::relpath::absolute(&crate::relpath::plain(file));
+    let text = file.to_string_lossy();
+    match cfg!(windows) {
+        true => text.replace('\\', "/"),
+        false => text.into_owned(),
+    }
+}
+
+/// Which local files this command asks for.
+fn local_choice(locked: bool) -> String {
+    if locked {
+        return "locked".into();
+    }
+    let choice = std::env::var(LOCAL_VAR).unwrap_or_default();
+    match choice.is_empty() {
+        true => "auto".into(),
+        false => choice,
     }
 }
 
@@ -294,6 +385,7 @@ impl Package {
 /// `jsx`, `define`, `nativeThreads` and `native.c`.
 pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.dev_dependencies = manifest.dev_dependencies.keys().cloned().collect();
+    package.version = manifest.package.version.clone();
     package.entry = manifest.package.entry.clone();
     package.paths = manifest.paths.clone();
     package.imports = manifest.imports.clone();

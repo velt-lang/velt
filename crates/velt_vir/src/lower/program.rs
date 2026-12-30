@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, DefId};
 
+use super::kept::grown::Grown;
 use super::layout::Layouts;
 pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
@@ -85,18 +86,18 @@ impl<'h> Cx<'h> {
             deferred_new: vec![],
             versioned: 0,
             types,
-            aggs: vec![AggLayout {
+            aggs: Grown::of(vec![AggLayout {
                 name: "string".into(),
                 size: 24,
                 align: 8,
                 fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
-            }],
+            }]),
             externs: vec![],
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
             extern_map: FxHashMap::default(),
             c_shapes: Vec::new(),
-            statics: vec![],
+            statics: Grown::of(vec![]),
             module_desc: None,
             static_atomics: FxHashMap::default(),
             slot_index: (hir.module_state().iter())
@@ -122,6 +123,8 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            fields_named: None,
+            writes_were: None,
             captured_types: None,
             key_orders: None,
             fn_writes: None,
@@ -132,6 +135,9 @@ impl<'h> Cx<'h> {
             undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
+            noted: FxHashMap::default(),
+            packs_after: None,
+            packed: 0,
             work_map: FxHashMap::default(),
             queue: Default::default(),
             iface_glues: vec![],
@@ -245,12 +251,12 @@ impl<'h> Cx<'h> {
         self.check_forms();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
-        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());
         vir::Program {
-            aggs: self.aggs,
+            aggs: self.aggs.into_all(),
             funcs,
             externs: self.externs,
-            statics: self.statics,
+            statics: self.statics.into_all(),
             files: (self.locs).map_or_else(Vec::new, |m| {
                 std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
             }),
@@ -267,15 +273,11 @@ impl<'h> Cx<'h> {
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
         vir::Program {
-            aggs: self.aggs.clone(),
+            aggs: self.aggs.tell_all(),
             funcs,
             externs: self.externs.clone(),
-            statics: self.statics.clone(),
-            files: self
-                .locs
-                .as_ref()
-                .map(|m| m.files.clone())
-                .unwrap_or_default(),
+            statics: self.statics.tell_all(),
+            files: (self.locs.as_ref()).map_or_else(Vec::new, |m| m.files.clone()),
             debug_types: self
                 .debug
                 .as_ref()
@@ -387,34 +389,7 @@ impl<'h> Cx<'h> {
     fn in_mode(&mut self, work: Work, mode: super::LkMode) -> Work {
         use super::LkMode as M;
         // Without a lock set every function counts the same way: one version.
-        let fixed = matches!(
-            work,
-            Work::Checked(_)
-                | Work::Read(_)
-                | Work::ReadOwn(_)
-                | Work::ByMode(_)
-                | Work::Deferred(_)
-                | Work::Main
-                | Work::ModuleInit(..)
-                | Work::ModuleSlot(_)
-                | Work::Constant(_)
-                | Work::ModuleDrop
-                | Work::ModuleCopy
-                | Work::StaticsDrop
-                | Work::CExport(_)
-                | Work::CThunk(..)
-                | Work::CTrampoline(..)
-                | Work::CDrain(..)
-                | Work::AddressThunk(..)
-                | Work::ArrayGrow
-                | Work::ArrayTooLong
-                | Work::RcOverflow
-                | Work::ArrayAppend(_)
-                | Work::ArrayOwnerDrop
-                | Work::KeyOrderMove
-                | Work::Oob(_)
-                | Work::UndefinedIndex(..)
-        ) || self.has_one_version(&work);
+        let fixed = work.has_one_mode() || self.has_one_version(&work);
         let work = self.generated_instance(work);
         match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,
@@ -506,7 +481,7 @@ impl<'h> Cx<'h> {
         self.finish_fn_tuples(fid, outer_tuples);
         self.bind_unique_params(fid);
         super::lower_profile::leave(prof, &func);
-        self.funcs[fid.0 as usize] = Some(func);
+        self.built(fid, func);
         if let Some(log) = self.built_log.as_mut() {
             log.push(fid);
         }

@@ -1,6 +1,7 @@
 //! The program-level lowering state (`Cx`), shared by every function's lowering
 //! (`FnLower::cx`); its methods are in the modules of the concerns they serve.
 
+use super::kept::grown::Grown;
 use super::*;
 
 /// Program-level lowering state.
@@ -31,7 +32,7 @@ pub(super) struct Cx<'h> {
     /// `Cx::nothing_carrier`, once asked.
     pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
-    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<(TyId, bool), DefId>>,
     /// The fields a view looks at as it is made (any_view/walk.rs), once looked up.
     pub(super) walked: Option<super::any_view::walk::WalkedFields>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
@@ -145,7 +146,7 @@ pub(super) struct Cx<'h> {
     pub(super) versioned: usize,
     /// Copy of the HIR type table, extended with substituted (monomorphic) types.
     pub(super) types: TyTable,
-    pub(super) aggs: Vec<AggLayout>,
+    pub(super) aggs: Grown<AggLayout>,
     pub(super) externs: Vec<ExternFn>,
     pub(super) extern_map: FxHashMap<String, ExternId>,
     /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
@@ -154,13 +155,16 @@ pub(super) struct Cx<'h> {
     /// parameters it only reads (boxing/tuples.rs).
     pub(super) cur_tuple_writes: Vec<TyId>,
     pub(super) cur_read_params: Vec<TyId>,
-    pub(super) statics: Vec<StaticData>,
+    pub(super) statics: Grown<StaticData>,
     /// The module state's descriptor, once a slot is used (module_state.rs).
     pub(super) module_desc: Option<StaticId>,
     /// The module state slots some code assigns as a whole, once asked (module_state.rs).
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// What they were, where a reload's are others (kept_answers.rs).
+    pub(super) fields_named: Option<index_order::Named>,
+    pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
@@ -217,6 +221,11 @@ pub(super) struct Cx<'h> {
     pub(super) value_ids: FxHashMap<TyId, u64>,
     /// Slots are filled as the worklist is processed.
     pub(super) funcs: Vec<Option<Function>>,
+    /// What is noted of those whose bodies are put away or handed over (noted.rs).
+    pub(super) noted: FxHashMap<FuncId, super::noted::Noted>,
+    /// `LowerOptions::packs_after`, and how many functions the pass has built.
+    pub(super) packs_after: Option<usize>,
+    pub(super) packed: usize,
     pub(super) work_map: FxHashMap<Work, FuncId>,
     pub(super) queue: VecDeque<(FuncId, Work)>,
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and

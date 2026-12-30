@@ -50,7 +50,8 @@ pub use lint::{LintConfig, LintLevel};
 pub use names::{
     directory_of, file_name, is_root, is_valid_dependency_name, is_valid_package_name,
     is_valid_scope_part, is_valid_segment, is_windows_device_name, last_segment, official_package,
-    prefixes, renamed_package, root_of, split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
+    prefixes, renamed_import, renamed_package, root_of, split_scoped, MAX_NAME, OFFICIAL_PACKAGES,
+    RESERVED_NAMES,
 };
 pub(crate) mod write;
 
@@ -59,6 +60,9 @@ pub(crate) use names::{check_dependency_name, check_name};
 
 /// File name of the manifest at a package root.
 pub const MANIFEST_FILE: &str = "package.velt";
+/// File name of a file beside or above a manifest whose fields go before its own on this machine. The
+/// package manager reads and merges it (`packages/vpm/src/local/`).
+pub const LOCAL_FILE: &str = "package.local.velt";
 /// The manifest's former name: still found, to report how to migrate it ([`legacy`]).
 pub const LEGACY_MANIFEST_FILE: &str = "velt.toml";
 /// The manifest's name before sources moved to `.velt` (#2419): renaming it is all a package needs.
@@ -72,6 +76,9 @@ pub const SRC_DIR: &str = "src";
 /// The requirement of a dependency that a workspace provides: the member of that name, or the
 /// workspace's own requirement for it ([`crate::workspace`]).
 pub const WORKSPACE_REQUIREMENT: &str = "workspace";
+
+/// What a workspace's member has for its `version` when it is the workspace's.
+pub const INHERITED_VERSION: &str = "workspace";
 
 /// A parsed and validated manifest. The serde attributes describe the legacy `velt.toml` layout
 /// ([`legacy`]); `package.velt` is decoded by [`read`].
@@ -237,7 +244,8 @@ pub struct Package {
     /// Package name: lowercase words of letters and digits joined by single `-` or `_`
     /// ([`is_valid_package_name`]).
     pub name: String,
-    /// Semver version (validated).
+    /// Semver version (validated). [`INHERITED_VERSION`] where the text alone was read: a reader of the
+    /// package's directory puts the workspace's in its place.
     pub version: String,
     /// One line about the package, for `velt search` and registry listings.
     #[serde(default)]
@@ -346,7 +354,12 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", path.display()))?;
-        let manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        let mut manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        if manifest.package.version == INHERITED_VERSION {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            manifest.package.version = crate::workspace::member_version(dir)
+                .map_err(|e| render(path, &src, &vec![read::at_version(FileId(0), &src, e)]))?;
+        }
         // `workers` names files of the package: each must be one (#5224).
         if manifest.workers.is_some() {
             let root = path.parent().unwrap_or(Path::new(""));
@@ -500,6 +513,14 @@ fn check_keyword(word: &str) -> Result<(), String> {
 }
 
 /// The message names the value, not the field: callers prefix it.
+fn check_own_version(version: &str) -> Result<(), String> {
+    match version {
+        INHERITED_VERSION => Ok(()),
+        _ => check_version(version),
+    }
+}
+
+/// The message names the value, not the field: callers prefix it.
 fn check_version(version: &str) -> Result<(), String> {
     semver::Version::parse(version)
         .map(drop)
@@ -590,7 +611,7 @@ pub fn define_literal(text: &str) -> Result<velt_syntax::ast::Lit, String> {
     if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
         if let Ok(value) = t.parse::<u128>() {
             return Ok(Lit::Int {
-                value,
+                value: velt_common::U128::new(value),
                 suffix: None,
             });
         }
@@ -634,6 +655,31 @@ pub fn find_package_root(start: &Path) -> Option<PathBuf> {
                 .any(|name| d.join(name).is_file())
         })
         .map(Path::to_path_buf)
+}
+
+/// [`find_package_root`] for a command, which `start` is the folder of. A `package.velt` of another user
+/// above the current folder is an error: what it says is built and run only where one goes to it. The
+/// package manager has the same rule (`packageAround` in packages/vpm/src/workspace/find.velt).
+pub fn package_around(start: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(root) = find_package_root(start) else {
+        return Ok(None);
+    };
+    // (The current folder is named by its real path; `start` may lead there by a link.)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let at = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    if cwd != at && cwd.starts_with(&at) {
+        let file = [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]
+            .iter()
+            .map(|name| root.join(name))
+            .find(|file| file.is_file());
+        if let Some(file) = file.filter(|f| crate::rights::is_of_another(&cwd, f)) {
+            return Err(format!(
+                "{} belongs to another user, so it isn't used from here: run the command in its folder",
+                file.display()
+            ));
+        }
+    }
+    Ok(Some(root))
 }
 
 #[cfg(test)]

@@ -10,8 +10,8 @@
     {
       "name": "velt/db/sqlite",
       "version": "0.2.0",
-      "source": "git+https://github.com/velt-lang/db?rev=710933472143c66cc68c2bcd1980f057b9cc6ea5&path=packages/sqlite&sparse=1#710933472143c66cc68c2bcd1980f057b9cc6ea5",
-      "checksum": "sha256:1c0b5852cca337efabac657039977236bb6e6d67469c1edb97e9168dea22d599"
+      "source": "git+https://github.com/velt-lang/db?rev=d69647ce591bb65e88a03ceb1e10f996c3794230&path=packages/sqlite&sparse=1#d69647ce591bb65e88a03ceb1e10f996c3794230",
+      "checksum": "sha256:2b635aa13eb03fc2ea52a40eaf5d2745b4d8449ad37b2eb8672c33c872dc5276"
     },
     {
       "name": "velt/net/http/server",

@@ -255,7 +255,7 @@ impl FnLower<'_, '_> {
                 };
                 let src = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+                    proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
                 };
                 let out = self.temp(Ty::Agg(STR_AGG));
                 self.str_share(src, Place::local(out));
@@ -291,7 +291,7 @@ impl FnLower<'_, '_> {
                 let t = self.vty(ty);
                 let place = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(t)],
+                    proj: [Proj::Deref(t)].into(),
                 };
                 self.rvalue_temp(t, Rvalue::Use(Operand::Copy(place)))
             }
@@ -376,13 +376,9 @@ impl FnLower<'_, '_> {
             }
             (I::Panic, [a]) => {
                 // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
-                if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
-                    let one = self.cx.hir.types().one_error.is_some();
-                    let failed = hir::failed_conversion(s)
-                        .or_else(|| hir::failed_assertion(s).filter(|_| one));
-                    if failed.is_some_and(|m| self.throw_type_error(m)) {
-                        return unit();
-                    }
+                let one = self.cx.hir.types().one_error.is_some();
+                if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
+                    return unit();
                 }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {

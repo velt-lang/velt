@@ -22,7 +22,7 @@
 // any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there, and
 // the console says why. So it is in a browser without `Atomics.waitAsync`.
 
-import { VeltExit, clockHost, envHost, loadVelt } from "./velt_web.mjs";
+import { VeltExit, clockHost, defaultWrite, envHost, loadVelt } from "./velt_web.mjs";
 
 const node = globalThis.process?.getBuiltinModule;
 const threads = node?.("node:worker_threads");
@@ -57,6 +57,10 @@ export async function runVelt(source, options = {}) {
   const count = shares ? wanted : 1;
   const memory = shares ? sharedMemory() : null;
   // One clock for all: each worker's `performance.now()` counts from its own start.
+  // A line can end on a different worker from the one that began it. The
+  // page owns the console and sees the buffered writes before it ends.
+  // Node's workers write straight to their file descriptors as before.
+  const consoleOut = threads || options.write ? undefined : defaultWrite();
   const common = { tag: TAG, module, memory, count, origin: performance.timeOrigin, env: options.env };
   // The writes every worker sent so far: messages of two workers may come in either order, and the
   // end, which one of them tells, must not overtake what another printed before it.
@@ -78,9 +82,17 @@ export async function runVelt(source, options = {}) {
         return;
       }
       over = true;
-      for (const w of all) w.terminate();
-      if (error === undefined) resolve(code);
-      else reject(error);
+      const stopped = all.map((w) => w.terminate());
+      try {
+        consoleOut?.finish();
+      } catch (e) {
+        error ??= e;
+      }
+      const settle = () => (error === undefined ? resolve(code) : reject(error));
+      // A `process.exit` right after this one, while node still stops the workers, ended a run in some
+      // thousands with a fault of node's own in place of the program's code (22.24 on Windows).
+      if (threads) Promise.all(stopped).then(settle, settle);
+      else settle();
     };
     const orFails = (f) => (value) => {
       if (over) return;
@@ -94,9 +106,11 @@ export async function runVelt(source, options = {}) {
       const w = newWorker(orFails((message) => {
         if (message.write) {
           printed++;
-          options.write(message.write, message.bytes);
+          if (consoleOut) consoleOut(message.write, message.bytes);
+          else options.write(message.write, message.bytes);
           ending?.();
         }
+        else if (message.beforeTrap) consoleOut?.finish();
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
         else if (message.end) {
           told = true;
@@ -113,7 +127,7 @@ export async function runVelt(source, options = {}) {
     };
     // The other workers and the executor's monitor, while `main` already runs. Not before worker 0
     // has its instance: the first one lays out the memory.
-    const prints = options.write !== undefined;
+    const prints = consoleOut !== undefined || options.write !== undefined;
     const spare = () => {
       for (let i = 0; i < count && count > 1; i++) ready.push(make({ prints }));
     };
@@ -236,8 +250,7 @@ async function workerMain(message, post, begun) {
   };
   const threadsHost = {
     count: () => count,
-    // Where this thread's stack ends; the first one's at the memory's start, which 0 would not say.
-    stack: () => rt.exports.velt_stack_low.value || STACK_SPARE,
+    stack: () => rt.exports.velt_stack_low.value,
     begin: (start, arg, stack, size) => post({ begin: { start, arg, stack, size } }),
     idle(word) {
       wanted = word;
@@ -274,9 +287,9 @@ async function workerMain(message, post, begun) {
     behind,
     write,
     imports,
+    beforeTrap: threads ? undefined : () => post({ beforeTrap: true }),
     trapped() {
       const { __stack_pointer: at, velt_stack_low: low } = rt.exports;
-      // Below its end; the first thread's then wrapped below address 0.
       return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
     },
     ended: (code, error) =>
@@ -294,6 +307,9 @@ async function workerMain(message, post, begun) {
   const size = new DataView(memory.buffer).getUint32(velt_tls_start.value, true);
   if (main) {
     begins(velt_tls_first.value, size);
+    // A leaf may write 128 bytes below the pointer without moving it. Even at
+    // address zero leave room for that, so the guard trips before the write.
+    velt_stack_low.value = STACK_SPARE;
     post({ loaded: true });
     return enter(() => rt.exports.velt_start());
   }
@@ -303,6 +319,7 @@ async function workerMain(message, post, begun) {
   // The values at the top of the thread's memory, its stack below them.
   const at = (begin.stack + begin.size - size) & -16;
   begins(at, size);
+  rt.stackTop = at;
   __stack_pointer.value = at;
   velt_stack_low.value = begin.stack + STACK_SPARE;
   rt.enter(() => __indirect_function_table.get(begin.start)(begin.arg));

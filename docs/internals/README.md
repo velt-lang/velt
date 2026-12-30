@@ -68,7 +68,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    `constfold`, `copyprop`, `addr_forward`, `heap_sroa`, `enum_sroa` (an enum local such as a
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
-   block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   block just set goes where the tag sends it) and `simplify_cfg`. In the first round of a large
+   program a function is put away in a compact form (`vir::Packer`) from the end of the inliner's
+   visit to those passes over it (`velt_opt::away`; `VELT_PUT_AWAY=1` or `0`: for every program, or
+   none), as inlining nearly doubles the program and the passes halve it again. Then `dead_funcs`,
    `box_parts` (a function that is left and returns a counted object it has just made, such as a
    tuple of a type the program changes in place, gives its parts to a caller that only reads them:
    the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
@@ -159,6 +162,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    chains grouped up to a fixed size, each group in the unit a hash of its first function's
    symbol picks, so a release build after an edit recompiles the units of the functions the edit
    changed (and of those that import their bodies) and takes the others from the build cache.
+   Once the units are planned the program's functions are put away in a compact form
+   (`vir::Function::pack`), and each unit takes out those it prints, so the optimized program isn't
+   kept beside the clang processes.
    Past the inliner's knee (64,000) an edit also changes what library functions inline, so more
    units are compiled again. Calls that would grow a
    function past velt_opt's caller limit are `noinline` (`velt_codegen_llvm::inlining`), so LLVM's

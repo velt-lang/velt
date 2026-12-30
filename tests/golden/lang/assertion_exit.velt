@@ -1,0 +1,65 @@
+// Both methods take a copy of the interface. An error must release that copy
+// after recording the place, and the last owner must drop the value once.
+interface Shape {
+  area(): i64;
+}
+
+class Square implements Shape {
+  constructor(public side: i64) {}
+  area(): i64 { return this.side * this.side; }
+  [Symbol.dispose](): void { console.log("drop square", this.side); }
+}
+
+class Dot implements Shape {
+  constructor(public radius: i64) {}
+  area(): i64 { return this.radius; }
+  [Symbol.dispose](): void { console.log("drop dot", this.radius); }
+}
+
+interface Row {
+  size(): i64;
+}
+
+class Side implements Row {
+  constructor(public shape: Shape) {}
+  size(): i64 {
+    let s = this.shape as Square;
+    return s.side;
+  }
+}
+
+class Radius implements Row {
+  constructor(public shape: Shape) {}
+  size(): i64 {
+    let d = this.shape as Dot;
+    return d.radius;
+  }
+}
+
+function after(): i64 {
+  console.log("after");
+  return 1;
+}
+
+function read() {
+  const rows: Row[] = [
+    new Side(new Square(4)),
+    new Radius(new Square(5)),
+    new Side(new Dot(6)),
+    new Radius(new Dot(7)),
+  ];
+  for (const row of rows) {
+    try {
+      console.log(row.size() + after());
+    } catch {
+      console.log("caught");
+    }
+  }
+}
+
+function main() {
+  read();
+  console.log("uncaught");
+  const bad: Row = new Side(new Dot(8));
+  console.log(bad.size() + after());
+}

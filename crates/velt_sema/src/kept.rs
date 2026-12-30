@@ -36,13 +36,14 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
-use crate::kept_literals::{self, GpuCode, Reloaded, Version, Versions};
+use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
     signature, Code,
 };
+use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
@@ -69,8 +70,9 @@ thread_local! {
 
 /// Keep a clone of `cx`, whose bodies are checked and whose later passes are yet to run, for a
 /// reload to check edited bodies again from (the latest round's replaces an earlier one's).
-pub(crate) fn stash(cx: &Ctx<'_>) {
-    STASH.with(|s| *s.borrow_mut() = Some(detach(cx.clone())));
+pub(crate) fn stash(cx: &mut Ctx<'_>) {
+    let copy = crate::kept_copies::to_keep(cx);
+    STASH.with(|s| *s.borrow_mut() = Some(detach(copy)));
 }
 
 /// Ask the check about to run on this thread to keep itself, if it checks `modules`. The
@@ -312,12 +314,19 @@ impl KeptCheck {
     /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
     /// has answered a reload, when nobody waits for it.
     /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
-    /// comes meanwhile and sets `waiting`.
+    /// comes meanwhile and sets `waiting`. Then the definitions these read back go again
+    /// (`DefTable::put_away`).
     pub fn prepare(&self, waiting: &crate::Waiting) {
         if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
             self.copies.find_rules(before, waiting);
             self.gpu.get_or_init(|| GpuCode::of(before));
+            if self.copies.has_rules() {
+                // SAFETY: the copies are of this kept check, which one thread uses at a time, and
+                // nothing runs in one between two reloads; what is kept of the passes above, which read
+                // every definition back, holds no reference to one.
+                unsafe { before.defs.put_away() };
+            }
         }
     }
 
@@ -501,7 +510,11 @@ impl KeptCheck {
             &self.gpu,
         );
         let last = self.versions.borrow().last.clone();
-        self.versions.borrow_mut().next = None;
+        {
+            let mut versions = self.versions.borrow_mut();
+            versions.next = None;
+            versions.next_numbers = Default::default();
+        }
         let (mut out, next, why, over_all) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
@@ -634,13 +647,13 @@ impl KeptCheck {
                 } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
-                        Versions::edit(kept, &cx, &last.bodies, next, gpu)
+                        Versions::edit(kept, &cx, last, next, gpu)
                     });
                     match edit {
                         Ok(edit) => {
                             crate::timings::finish();
+                            let next = Version::of(&cx, next.clone(), said);
                             copies.drop_later(cx);
-                            let next = Version::of(next.clone(), said);
                             return Ok((
                                 Reloaded::Literals(edit, said.clone()),
                                 Some(next),
@@ -655,8 +668,9 @@ impl KeptCheck {
             if let Some(rules) = copies.rules() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
+            let next = next.map(|bodies| Version::of(&cx, bodies, &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
-            let next = next.map(|bodies| Version::of(bodies, &diags));
+            let next = next.map(|v| v.with_said(&diags));
             Ok((
                 Reloaded::Program(program, diags),
                 next,
@@ -668,10 +682,29 @@ impl KeptCheck {
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
         drop(versions);
-        if let Reloaded::Program(program, _) = &mut out {
-            self.c.give(program);
+        match &mut out {
+            Reloaded::Program(program, _) => self.c.give(program),
+            Reloaded::Literals(edit, _) => {
+                let mut versions = self.versions.borrow_mut();
+                edit.number(&versions.numbers.defs);
+                versions.next_numbers = versions.numbers.clone();
+            }
         }
         Ok(out)
+    }
+
+    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
+    /// made after (`crate::kept_numbers`), or leaves it its own, and says why.
+    pub fn align(
+        &self,
+        before: &crate::hir::Program,
+        program: &mut crate::hir::Program,
+        files: &[velt_common::FileId],
+    ) -> Result<crate::Aligned, String> {
+        let mut versions = self.versions.borrow_mut();
+        let (numbers, done) = crate::kept_numbers::align(before, program, files)?;
+        versions.next_numbers = numbers;
+        Ok(done)
     }
 }
 

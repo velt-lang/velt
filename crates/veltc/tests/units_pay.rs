@@ -477,3 +477,110 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         goes(&check, true, "");
     }
 }
+
+/// A large program whose check takes one round whole and counts two by the unit goes by the unit once,
+/// which tells, and whole from then on, a check as a build. A build of one that was checked doesn't try. A
+/// small one stays with the unit.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
+fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let uses = "console.log(JSON.stringify([1]), \"a-b\".replace(/-/g, \"+\"));\n";
+    let large = "// a line of a large program\n".repeat(1600);
+    let ways = |name: &str, text: &str, command: &str| {
+        let main = format!("{name}.velt");
+        let go = |k: usize| {
+            let edited = format!("{text}{FETCHES}{uses}console.log({k});\n");
+            std::fs::write(dir.join(&main), edited).unwrap();
+            let args = match command {
+                "check" => vec!["check", &main],
+                _ => vec!["build", &main, "-o", "b"],
+            };
+            let (ok, _, said) = velt_counting(dir, dir, "cache", &args, None, "1");
+            assert!(ok, "{said}");
+            said
+        };
+        (0..5).map(go).collect::<Vec<String>>()
+    };
+    let by_unit = |said: &[String]| said.iter().map(|s| s.contains(LOADED)).collect::<Vec<_>>();
+    let small = ways("small", "", "check");
+    assert_eq!(by_unit(&small), [true; 5], "{small:?}");
+    for (command, why) in [
+        (
+            "check",
+            "its last check took 2 rounds, too many against the 1 of a whole one",
+        ),
+        (
+            "build",
+            "its last check by the unit took 2 rounds, more than the 1 of a whole one",
+        ),
+    ] {
+        let said = ways(&format!("large_{command}"), &large, command);
+        assert_eq!(
+            by_unit(&said),
+            [false, true, false, false, false],
+            "{command}: {said:?}"
+        );
+        assert!(said[2].contains(why) && said[4].contains(why), "{said:?}");
+    }
+    let said = ways("large_check", &large, "build");
+    assert_eq!(by_unit(&said), [false; 5], "{said:?}");
+}
+
+/// A package of the name `app` in `dir`: a checkout, whose program is `text`.
+fn checkout(dir: &Path, text: &str) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = "export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n";
+    std::fs::write(dir.join("package.velt"), manifest).unwrap();
+    std::fs::write(dir.join("src/main.velt"), text).unwrap();
+}
+
+/// What one checkout learned of a large program the next one knows, and a small one of the same name doesn't ask.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
+fn another_checkout_knows_that_the_unit_takes_a_round_more() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let large = "// a line of a large program\n".repeat(1600);
+    let uses = "console.log(JSON.stringify([1]), \"a-b\".replace(/-/g, \"+\"));\n";
+    let text = |start: &str| format!("{start}{FETCHES}{uses}");
+    let loads = std::cell::RefCell::new(vec![]);
+    // Which of the checks and builds of the program in `at` go by the unit; and how often each loaded it.
+    let ways = |at: &str, command: &str, times: usize| {
+        let at = dir.join(at);
+        let args = match command {
+            "check" => vec!["check", "src/main.velt"],
+            _ => vec!["build", "src/main.velt", "-o", "b"],
+        };
+        let go = |_| {
+            let (ok, _, said) = velt_counting(&at, dir, "cache", &args, None, "1");
+            assert!(ok, "{said}");
+            let again = said.contains("loaded again");
+            loads.borrow_mut().push(1 + usize::from(again));
+            said.contains(LOADED)
+        };
+        (0..times).map(go).collect::<Vec<bool>>()
+    };
+    for name in ["first", "second", "third"] {
+        checkout(&dir.join(name), &text(&large));
+    }
+    for command in ["check", "build"] {
+        let first = ways("first", command, 3);
+        assert_eq!(first[2..], [false], "{command}: {first:?}");
+        assert!(command == "build" || first[1], "it tries the unit once");
+        assert_eq!(ways("second", command, 3), [false; 3], "{command}");
+    }
+    // A small program of that name costs less by the unit, and isn't held to what a large one takes.
+    checkout(&dir.join("small"), &text(""));
+    loads.borrow_mut().clear();
+    assert_eq!(ways("small", "check", 3), [true; 3]);
+    assert_eq!(loads.take(), [1; 3], "it is loaded for the unit at once");
+    assert_eq!(ways("second", "check", 1), [false]);
+}

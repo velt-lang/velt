@@ -733,7 +733,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
         E::Function(Box::new(f))
     } else {
         E::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params: f
                 .sig
                 .params
@@ -741,15 +741,15 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
                 .map(|p| ast::ArrowParam {
                     name: p.name,
                     pattern: p.pattern,
-                    ty: Some(p.ty),
+                    ty: Some(Box::new(p.ty)),
                     default: p.default,
                     optional: p.optional,
                     rest: p.rest,
                 })
                 .collect(),
-            ret: f.sig.ret,
+            ret: f.sig.ret.map(Box::new),
             throws: f.sig.throws,
-            body: ast::ArrowBody::Block(f.body.into_block()),
+            body: ast::ArrowBody::Block(Box::new(f.body.into_block())),
             is_async: f.sig.is_async,
         }
     };
@@ -772,7 +772,7 @@ fn closure_const(s: ast::Stmt, in_group: bool) -> ast::Stmt {
         c_global: None,
     };
     ast::Stmt {
-        kind: S::Var(var),
+        kind: S::Var(Box::new(var)),
         span: s.span,
     }
 }

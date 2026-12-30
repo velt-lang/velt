@@ -60,13 +60,31 @@ impl Dev {
 
     /// `velt dev` with `mode` of `input` in `dir`.
     pub fn start_of(dir: &Path, input: &str, mode: &[&str], env: &[(&str, &str)]) -> Dev {
+        Self::with_input(dir, input, mode, env, Stdio::null())
+    }
+
+    /// A program that reads one line to let a call in progress continue after a save.
+    #[allow(dead_code)]
+    pub fn waiting(dir: &Path, env: &[(&str, &str)]) -> (Dev, std::process::ChildStdin) {
+        let mut dev = Self::with_input(dir, "main.velt", &["--timings"], env, Stdio::piped());
+        let input = dev.child.stdin.take().expect("piped input");
+        (dev, input)
+    }
+
+    fn with_input(
+        dir: &Path,
+        input: &str,
+        mode: &[&str],
+        env: &[(&str, &str)],
+        stdin: Stdio,
+    ) -> Dev {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.envs(env.iter().copied());
         cmd.arg("dev")
             .args(mode)
             .arg(input)
             .current_dir(dir)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("start velt dev");
@@ -268,6 +286,17 @@ impl Dev {
     pub fn wait_stdout(&self, mark: Mark, line: &str) -> Result<(), String> {
         self.wait(|log| log.stdout[mark.stdout..].iter().any(|(_, l)| l == line))
             .map_err(|log| format!("no `{line}` on stdout:\n{log}"))
+    }
+
+    /// Wait until the stdout line `line` came `times` times after `mark`.
+    #[allow(dead_code)]
+    pub fn wait_stdout_times(&self, mark: Mark, line: &str, times: usize) -> Result<(), String> {
+        let came = |log: &Log| {
+            let lines = log.stdout[mark.stdout..].iter();
+            lines.filter(|(_, l)| l == line).count() >= times
+        };
+        self.wait(came)
+            .map_err(|log| format!("`{line}` not {times} times on stdout:\n{log}"))
     }
 
     /// Wait for a stdout line starting with `prefix`; the rest of the latest such line.

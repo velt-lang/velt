@@ -21,6 +21,9 @@ pub(crate) struct Frame {
     pub locals: Vec<LocalDef>,
     /// The `const`s initialized with an arrow (`expr/literal_this.rs` `stored_value`).
     pub arrow_consts: rustc_hash::FxHashSet<LocalId>,
+    /// Its `const`s whose type is the one written for their value (`body::written_values`),
+    /// with where that is.
+    pub written_consts: rustc_hash::FxHashMap<LocalId, Vec<velt_common::Span>>,
     /// The `let`s declared without a value (`let x;`): read before an assignment they are
     /// unassigned (`crate::moves`), which a `catch` of a `TypeError` may reach (`expr::catch_any`).
     pub unset_lets: rustc_hash::FxHashSet<LocalId>,
@@ -242,6 +245,9 @@ pub(crate) struct Frame {
     /// The sources of loops that are the only readers of their held iterator
     /// (`for_map_held::loop_only_source`).
     pub loop_only_iters: rustc_hash::FxHashSet<velt_common::Span>,
+    /// For editors: where the parameters are declared. What the body sees of one (its default filled in, an
+    /// index as a number) may be a local of its own, declared at the same place.
+    pub param_names: Vec<velt_common::Span>,
     /// `const f = (…) => …`: the closure each such local holds, whose parameter defaults a
     /// call `f(…)` fills in.
     pub closure_consts: rustc_hash::FxHashMap<LocalId, DefId>,
@@ -504,6 +510,7 @@ impl Frame {
             type_guards: vec![],
             locals: vec![],
             arrow_consts: Default::default(),
+            written_consts: Default::default(),
             unset_lets: Default::default(),
             kinds: vec![],
             scopes: vec![Scope::default()],
@@ -580,6 +587,7 @@ impl Frame {
             held_iters: Default::default(),
             loop_only_iters: Default::default(),
             closure_consts: Default::default(),
+            param_names: vec![],
             fn_consts: Default::default(),
             named_fns: Default::default(),
             fn_values: Default::default(),

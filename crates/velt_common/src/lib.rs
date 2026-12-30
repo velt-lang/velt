@@ -2,8 +2,9 @@
 //! CONTRACT FILE — changes need maintainer review (docs/internals/contracts/README.md).
 
 use std::fmt;
+use std::hash::Hasher as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub mod chunks;
 pub mod cpu_features;
@@ -22,6 +23,7 @@ pub mod shown;
 pub mod std_modules;
 pub mod std_hooks;
 pub mod stop;
+mod u128_words;
 
 /// Index into a [`SourceMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -58,6 +60,7 @@ impl Span {
 
 pub use deferred::DeferredRead;
 pub use room::Room;
+pub use u128_words::U128;
 
 /// A source file: its path and its text. The text of a file added with
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
@@ -68,6 +71,16 @@ pub struct SourceFile {
     deferred: Option<Arc<deferred::Deferred>>,
     /// The spare blanks in `src` ([`SourceMap::add_with_room`]).
     room: Room,
+    /// [`Self::written_hash`], once asked for; shared like `src`.
+    hash: Arc<OnceLock<u64>>,
+}
+
+/// The hash of a file's text, by which a build tells later whether the file still holds it.
+pub fn text_hash(text: &[u8]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(text);
+    h.write_usize(text.len());
+    h.finish()
 }
 
 impl SourceFile {
@@ -77,6 +90,7 @@ impl SourceFile {
             src: Arc::new(src.into()),
             deferred: None,
             room: Room::default(),
+            hash: Arc::default(),
         }
     }
 
@@ -111,6 +125,7 @@ impl SourceFile {
             src: self.src.clone(),
             deferred: self.deferred.clone(),
             room: self.room.clone(),
+            hash: self.hash.clone(),
         }
     }
 
@@ -122,6 +137,11 @@ impl SourceFile {
     /// The file's text as it was written: [`Self::text`] without its room.
     pub fn written(&self) -> std::borrow::Cow<'_, str> {
         self.room.written(self.text())
+    }
+
+    /// [`text_hash`] of [`Self::written`], computed once for all copies of the file.
+    pub fn written_hash(&self) -> u64 {
+        *(self.hash).get_or_init(|| text_hash(self.written().as_bytes()))
     }
 
     /// Is `src` the file's text as it was written ([`Self::written`])?
@@ -167,6 +187,7 @@ impl SourceMap {
             src: Arc::default(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
+            hash: Arc::default(),
         });
         FileId(self.files.len() as u32 - 1)
     }

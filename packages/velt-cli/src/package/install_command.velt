@@ -10,16 +10,19 @@ import {
   addUrl,
   Dependency,
   DependencyField,
-  findPackageRoot,
   findWorkspaceRoot,
   install,
   Installed,
   InstallOptions,
   installWorkspace,
   latestVersion,
-  removeDependency,
+  LocalChoice,
   Locations,
   NO_FIELDS,
+  NO_LOCAL,
+  packageAround,
+  removeDependency,
+  stillLed,
   VpmError,
   Workspace,
   writeRecord,
@@ -31,21 +34,27 @@ import {
   registryOf,
   warnUnusedRegistry,
 } from "./current";
+import { inheritedLocal, localOption } from "../compile/local_option";
 import { ReleaseTags, withMoved } from "./release_tags";
 import { sayNative, sayWarnings } from "./report";
 
-/** `velt install [--locked]`. */
-export function parseInstall(args: string[]): bool throws UsageError {
+/** `velt install [--locked] [--local <file>|none]`. */
+export type InstallArgs = { locked: bool; local: LocalChoice };
+
+export function parseInstall(args: string[]): InstallArgs throws UsageError | VpmError {
   const read = new ArgReader("install", args);
-  let locked = false;
+  const found: InstallArgs = { locked: false, local: inheritedLocal() };
   while (read.next()) {
-    if (read.flag != "--locked") {
+    if (read.flag == "--local") {
+      found.local = localOption(read.value());
+    } else if (read.flag == "--locked") {
+      read.plain();
+      found.locked = true;
+    } else {
       throw read.unexpected();
     }
-    read.plain();
-    locked = true;
   }
-  return locked;
+  return found;
 }
 
 /** What `velt add` adds: a package by its name, or the archive at a URL. */
@@ -116,10 +125,14 @@ function schemeOf(spec: string): string | null {
   return scheme;
 }
 
-/** The options of an install on this machine. */
-function options(locked: bool, update: bool): InstallOptions throws VpmError {
+/** The options of an install on this machine, for what is committed when `local` is left out. */
+function options(
+  locked: bool,
+  update: bool,
+  local: LocalChoice = NO_LOCAL,
+): InstallOptions throws VpmError {
   const info = toolchainInfo();
-  return { locked, update, target: info.host, toolchain: info.version, std: stdDirectory() };
+  return { locked, update, target: info.host, toolchain: info.version, std: stdDirectory(), local };
 }
 
 /**
@@ -127,9 +140,12 @@ function options(locked: bool, update: bool): InstallOptions throws VpmError {
  * nearer (its root, or between it and its members). An `update` first moves velt's own packages to
  * this velt's release.
  */
-export async function installCommand(locked: bool, update: bool): Promise<void> throws VpmError {
+export async function installCommand(
+  args: InstallArgs,
+  update: bool,
+): Promise<void> throws VpmError {
   warnUnusedRegistry(currentRegistry());
-  const how = options(locked, update);
+  const how = options(args.locked, update, args.local);
   const loc = Locations.fromEnv();
   const workspace = workspaceWithoutPackage();
   const roots = workspace == null ? [currentPackage()] : workspace.members.map((m) => m.dir);
@@ -152,11 +168,17 @@ export async function installCommand(locked: bool, update: bool): Promise<void> 
   }
   tags?.say();
   sayWarnings(installed);
+  if (installed.localLine != null) {
+    line(`note: ${installed.localLine}`);
+  }
   for (const note of installed.notes) {
     line(`note: ${note}`);
   }
   const count = installed.lockfile.packages.length;
-  const lock = installed.lockChanged ? "updated velt.lock.json" : "velt.lock.json unchanged";
+  const lock =
+    installed.lockChanged
+      ? "updated velt.lock.json"
+      : installed.local == null ? "velt.lock.json unchanged" : "velt.lock.json left as it is";
   status("Installed", `${count} package${count == 1 ? "" : "s"} (${lock})`);
   sayNative(installed, how.target);
 }
@@ -167,7 +189,7 @@ function workspaceWithoutPackage(): Workspace | null throws VpmError {
   if (root == null) {
     return null;
   }
-  const pkg = findPackageRoot(dir);
+  const pkg = packageAround(dir);
   if (pkg != null && (pkg == root || pkg.startsWith(`${root}/`))) {
     return null;
   }
@@ -194,7 +216,16 @@ export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
   const what =
     version == null ? `path ${path}` : path == null ? version : `${version} (path ${path})`;
   status("Adding", `\`${name}\` ${what}${addedTo(field)}`);
+  sayStillLed(root, name);
   sayNative(installed, how.target);
+}
+
+/** Says that a local file goes before the new entry of `name`, if one does. */
+function sayStillLed(root: string, name: string): void throws VpmError {
+  const led = stillLed(root, name);
+  if (led != null) {
+    line(`note: ${led}`);
+  }
 }
 
 /** What to say of the list a dependency went to. */
@@ -246,6 +277,7 @@ async function addArchive(
   recordAdded(root, installed, loc, how);
   sayWarnings(installed);
   status("Adding", `\`${name}\` from ${spec.url}${addedTo(field)}`);
+  sayStillLed(root, name);
   const strip = spec.strip == 0 ? "" : `, strip ${spec.strip}`;
   const at = spec.subdir == null ? "" : `, path ${spec.subdir}`;
   status("Pinned", `sha256 ${spec.sha256}${strip}${at}`);

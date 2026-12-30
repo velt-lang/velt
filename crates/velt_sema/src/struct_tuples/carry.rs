@@ -119,26 +119,17 @@ struct State {
     on_target: FxHashMap<DefId, FxHashSet<Target>>,
     /// See [`members_by_name`].
     by_name: bool,
-    /// The functions that read each source (or each interface whose conversions they make).
-    readers: FxHashMap<DefId, Vec<usize>>,
+    /// Knows the functions that read each source (or each interface whose conversions they make).
     rounds: Rounds,
 }
 
 impl State {
     /// `d` (a source, or an interface) changed: its readers read it on their next visit.
     fn changed(&mut self, d: DefId) {
-        for &r in self.readers.get(&d).into_iter().flatten() {
+        for r in self.rounds.readers(d) {
             self.units[r].dirty.insert(d);
         }
         self.rounds.changed(d);
-    }
-
-    fn reads(&mut self, i: usize, d: DefId) {
-        let rs = self.readers.entry(d).or_default();
-        if !rs.contains(&i) {
-            rs.push(i);
-        }
-        self.rounds.read(i, d);
     }
 
     /// Function `i` reads `g` through `e`: what the other edges of `g` read so far, now (the rest
@@ -157,7 +148,7 @@ impl State {
             None => {
                 let l = lens(s, g);
                 self.units[i].read.insert(g, l);
-                self.reads(i, g);
+                self.rounds.read(i, g);
                 l
             }
         };
@@ -304,7 +295,7 @@ fn first_visit(
         converted(cx, u, s, None, &mut v);
         for (_, to, _) in &u.converts {
             if let TyKind::Dyn(j, _) = *cx.ty.kind(*to) {
-                st.reads(i, j);
+                st.rounds.read(i, j);
             }
         }
     }
@@ -352,7 +343,6 @@ pub(super) fn carry(
         defs: uses.iter().map(|(d, _)| *d).collect(),
         on_target,
         by_name,
-        readers: FxHashMap::default(),
         rounds: Rounds::new(uses.len(), []),
     };
     while let Some(i) = st.rounds.pop() {

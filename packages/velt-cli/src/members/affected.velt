@@ -3,8 +3,7 @@
 // them all.
 
 import { WORKSPACE_FILE } from "registry-core";
-import { execSync } from "velt/process/child";
-import { LOCK_FILE, Member, VpmError, Workspace } from "vpm";
+import { gitIn, LOCK_FILE, Member, VpmError, Workspace } from "vpm";
 import { membersUsed } from "./select";
 
 /** The names of the members a change since `base` affects; null: since the upstream branch's. */
@@ -92,10 +91,9 @@ function split(text: string, mark: string): string[] {
 }
 
 function git(dir: string, args: string[]): string throws VpmError {
-  const env = new Map([["GIT_TERMINAL_PROMPT", "0"]]);
   let stderr = "";
   try {
-    const ran = execSync("git", ["-C", dir, ...args], { env });
+    const ran = gitIn(dir, args);
     if (ran.ok) {
       return ran.stdout;
     }

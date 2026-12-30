@@ -31,6 +31,9 @@ use crate::driver::{self, BuildOptions, Session};
 /// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
+/// For tests: the milliseconds a reload waits after each function it puts in place.
+const PAUSE_ENV: &str = "VELT_DEV_SWAP_PAUSE";
+
 /// Answer reload requests on `channel` on a background thread for the life of the program;
 /// `args` says what to report (`-v`, `--timings`).
 pub fn serve_reloads(
@@ -47,7 +50,12 @@ pub fn serve_reloads(
         hands,
     };
     let natives = Fingerprint::of(opts.packages.as_ref());
+    let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
+    let pause = std::env::var(PAUSE_ENV).ok();
+    if let Some(ms) = pause.and_then(|ms| ms.parse().ok()) {
+        session.pause_between(std::time::Duration::from_millis(ms));
+    }
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
@@ -71,6 +79,14 @@ pub fn serve_reloads(
                 );
                 ran = start(&carried);
             }
+            // Before the bodies are put away, which it reads.
+            let keep = |session: &mut DevSession, carried: &Carried| {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+                    session.keep_running(running);
+                }
+            };
+            keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
@@ -94,6 +110,11 @@ pub fn serve_reloads(
                         files: (source_files(opts.packages.as_ref()).into_iter())
                             .map(Into::into)
                             .collect(),
+                    }
+                } else if super::packages::are_others(&opts, locked, &changed) {
+                    Reloaded::Restart {
+                        reason: "the packages changed".into(),
+                        files: vec![],
                     }
                 } else {
                     let likely = ran.as_ref().is_some_and(|ran| ran.is_another(&opts.input));
@@ -123,10 +144,7 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
+                keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting);
             }
@@ -347,6 +365,7 @@ fn attempt(
     let running = carried.seed.take().unwrap_or_default();
     let closures = carried.closures.clone();
     let mut sess = cold_session(flags, &running, &carried.closures);
+    sess.dev_params = carried.params.clone();
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -393,7 +412,9 @@ fn attempt(
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
-            crate::style::line(format_args!("velt dev: only literals changed"));
+            crate::style::line(format_args!(
+                "velt dev: only literals and plain expressions changed"
+            ));
         } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
             .and_then(velt_sema::KeptCheck::more_than_literals)
         {
@@ -404,8 +425,11 @@ fn attempt(
         if !matches!(out, Ok(Some(_))) {
             unused = sess.dev_program.take().zip(sess.debug_kept.take());
         }
+        let aligned = sess.aligned.take();
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
+        } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
+            crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
         }
         match out {
             Ok(Some(p)) => {
@@ -414,6 +438,7 @@ fn attempt(
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
                     let mut cold = cold_session(flags, &running, &carried.closures);
+                    cold.dev_params = carried.params.clone();
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
                     cold.closures_in_place = sess.literals_only;
@@ -444,6 +469,7 @@ fn attempt(
                 // say what the warm front end took until it gave up.
                 let before = sess.before;
                 sess = cold_session(flags, &running, &carried.closures);
+                sess.dev_params = carried.params.clone();
                 sess.before = before;
                 sess.record_time("warm try", started.elapsed());
             }
@@ -454,7 +480,11 @@ fn attempt(
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.
-    let changed = (next.as_ref()).and_then(|next| running.representation_change(next));
+    let changed = next.as_ref().and_then(|next| {
+        running
+            .representation_change(next)
+            .or_else(|| running.retired_change(next, &mut carried.retired))
+    });
     let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
@@ -541,7 +571,11 @@ fn attempt(
         return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
-        let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
+        let said = lowered(
+            &program,
+            sess.dev_changed.as_ref().map(|c| &c.functions[..]),
+            &whole,
+        );
         crate::style::line(format_args!("velt dev: {said}"));
     }
     if changed.is_some() && !last && driver::decline_library() {
@@ -551,7 +585,7 @@ fn attempt(
     }
     if let Some(reason) = changed {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
         report(&sess, verbose);
@@ -571,7 +605,10 @@ fn attempt(
     if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
+    session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
+    session.widening(carried.params.widened(&sess.dev_params));
+    session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
@@ -608,13 +645,14 @@ fn attempt(
     // may go on: its new host fails to build.
     if restarts {
         let files = files_read(&sess, opts, carried);
-        carried.hands(flags, &program, next.as_ref(), &files);
+        carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
     }
     if !taken {
         carried.seed = Some(running);
         carried.not_taken(Some((&mut sess, program)), &closures, changes);
     } else {
         carried.seed = next;
+        carried.params = sess.dev_params.clone();
         if carried.kept_lowering.is_some() {
             carried.dev_program = sess.debug_kept.take().map(|kept| (program, kept));
         }

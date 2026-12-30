@@ -599,7 +599,7 @@ impl Hidden {
         let result = self.var(ast::VarKind::Const, self.ident_pat(&self.result), next);
         let done = self.member(self.name(&self.result), "done");
         let stop = self.stmt(ast::StmtKind::If {
-            cond: done,
+            cond: Box::new(done),
             then: self.block(vec![self.stmt(ast::StmtKind::Break(None))]),
             els: None,
         });
@@ -618,7 +618,7 @@ impl Hidden {
             body,
         ];
         let mut lp = self.stmt(ast::StmtKind::While {
-            cond: self.bool_lit(true),
+            cond: Box::new(self.bool_lit(true)),
             body: self.block(steps),
         });
         if let Some(l) = p.label {
@@ -628,16 +628,16 @@ impl Hidden {
             });
         }
         let close = self.stmt(ast::StmtKind::If {
-            cond: self.name(&self.open),
+            cond: Box::new(self.name(&self.open)),
             then: self.block(vec![
                 self.expr_stmt(self.awaited(self.call(&self.iterator, "return"), is_async))
             ]),
             els: None,
         });
         let guarded = self.stmt(ast::StmtKind::Try {
-            body: self.block(vec![lp]),
+            body: Box::new(self.block(vec![lp])),
             catch: None,
-            finally: Some(self.block(vec![close])),
+            finally: Some(Box::new(self.block(vec![close]))),
         });
         vec![open, guarded]
     }
@@ -718,7 +718,7 @@ impl Hidden {
     }
 
     fn var(&self, kind: ast::VarKind, pattern: ast::Pattern, init: ast::Expr) -> ast::Stmt {
-        self.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty: None,
@@ -726,7 +726,7 @@ impl Hidden {
             span: self.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     /// `<open> = b;`

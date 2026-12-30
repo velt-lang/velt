@@ -3,7 +3,10 @@
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
 mod dev;
+mod place;
 mod stored;
+
+pub use place::Placed;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -14,6 +17,8 @@ use std::path::{Path, PathBuf};
 pub struct GraphPackage {
     /// Package name.
     pub name: String,
+    /// Its version (`""`: a package added without a manifest).
+    pub version: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
     /// Dependency name → that dependency's package root. Of the root package also its
@@ -94,6 +99,8 @@ pub struct PackageGraph {
     allow_native: Option<(PathBuf, Vec<String>)>,
     /// The fetched trees (git, url) of the graph's packages, for [`PackageGraph::verify_fetched`].
     fetched: Vec<crate::tree_stamp::Fetched>,
+    /// Which `package.local.velt` files were asked for, where there are any ("" else).
+    local_choice: String,
 }
 
 /// Canonical form of `p`; for a path that does not exist (yet), its deepest existing ancestor is
@@ -142,6 +149,16 @@ impl PackageGraph {
         self.fetched = fetched;
     }
 
+    pub(crate) fn set_local_choice(&mut self, choice: &str) {
+        self.local_choice = choice.to_string();
+    }
+
+    /// Which `package.local.velt` files the graph was made with, where there are any: the same files on
+    /// disk make another graph with another choice.
+    pub fn local_choice(&self) -> &str {
+        &self.local_choice
+    }
+
     /// `Err` unless every fetched tree of the graph still has its locked checksum, each file's
     /// metadata compared: what a build runs once it is no longer a no-op, before it compiles
     /// (`crate::tree_stamp`). A no-op build needs none of it.
@@ -162,6 +179,7 @@ impl PackageGraph {
         let key = canonical(root);
         self.packages.push(GraphPackage {
             name: name.to_string(),
+            version: String::new(),
             root: root.to_path_buf(),
             dependencies,
             dev_dependencies: Default::default(),
@@ -401,14 +419,6 @@ impl PackageGraph {
     }
 }
 
-/// The import that `spec`, of an official package by its old name, is now: the package and the
-/// specifier (`velt/net/http/server` and its module `velt/net/http/server/websocket`).
-pub fn renamed_import(spec: &str) -> Option<(&'static str, String)> {
-    let first = crate::manifest::prefixes(spec).last()?;
-    let new = crate::manifest::renamed_package(first)?;
-    Some((new, format!("{new}{}", &spec[first.len()..])))
-}
-
 /// The error for the import `spec`, which no dependency of the importing package provides and no
 /// npm package either.
 pub fn not_provided(spec: &str) -> String {
@@ -421,7 +431,7 @@ pub fn not_provided(spec: &str) -> String {
             "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
         );
     }
-    if let Some((new, import)) = renamed_import(spec) {
+    if let Some((new, import)) = crate::manifest::renamed_import(spec) {
         let old = spec.split('/').next().unwrap_or(spec);
         return format!(
             "no dependency or npm package `{old}` was found; Velt's package of that name is now `{new}`: run `velt add {new}` and import `{import}`"

@@ -57,6 +57,27 @@ pub(super) fn whole_again(
     super::lower_checked(sess, opts, dest, checked, None)
 }
 
+/// What a load is given beside its options ([`Session::next_load`]).
+#[derive(Default)]
+pub(crate) struct NextLoad {
+    /// The program was loaded before, by loads that parsed so many files of it.
+    pub(super) before: Option<usize>,
+    /// What that load, which was thrown away, parsed of the program.
+    pub(super) parsed: velt_loader::ParsedFiles,
+    /// It ends once it has so much of the program's source (`velt_loader::LoadOptions::stop_above`).
+    pub(super) stop_above: Option<usize>,
+}
+
+impl Session {
+    /// The program is loaded again in place of `loaded`, whose files are those of the session from `files` on:
+    /// the next load has what this one parsed of the program.
+    pub(super) fn load_again(&mut self, loaded: &mut velt_loader::Loaded, files: usize) {
+        self.next_load.before = Some(loaded.state.parses);
+        self.next_load.parsed = loaded.parsed(&self.sm);
+        self.sm.truncate(files);
+    }
+}
+
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and with a unit of std on disk where that pays
 /// ([`load_where_it_pays`]): a debug build unless `VELT_UNITS` says otherwise, a release build with
@@ -92,6 +113,10 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     if !(all_std::by_units() || all_std::auto(opts.release)) {
+        return super::load_stage(sess, opts, scope);
+    }
+    // `velt dev`'s check has a unit of its own, by its key, which nothing makes ([`lacks`]).
+    if scope.jit && !all_std::by_units() && !all_std::always() {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {
@@ -137,7 +162,8 @@ fn load_where_it_pays(
         if sess.has_errors() {
             return Ok(loaded);
         }
-        let mut note = units_pay::Note::of(opts, scope);
+        let large = units_pay::is_large(sess, &loaded);
+        let mut note = units_pay::Note::of(opts, scope).for_size(large);
         let mut why = units_pay::none_wanted(scope, &note, &loaded);
         if why.is_none() {
             by_units.units = true;
@@ -158,12 +184,13 @@ fn load_where_it_pays(
         return Ok(loaded);
     }
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let again = |sess: &mut Session| {
-        velt_sema::units_say(format_args!("loaded again"));
-        sess.sm.truncate(before.0);
+    let again = |sess: &mut Session, mut loaded: velt_loader::Loaded, scope: &CheckScope| {
+        sess.load_again(&mut loaded, before.0);
+        drop(loaded);
         sess.diagnostics.truncate(before.1);
         sess.stubbed = false;
         sess.units_unserved = None;
+        load(sess, opts, scope)
     };
     let note = units_pay::Note::of(opts, scope);
     let for_unit = units_pay::loads_for_unit(opts, scope, &note);
@@ -173,24 +200,32 @@ fn load_where_it_pays(
         if units_pay::asks_rounds(scope, &note, loaded, for_unit) {
             note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
         }
-        units_pay::pays(sess, scope, &note, loaded, for_unit)
+        units_pay::pays(sess, opts, scope, &note, loaded, for_unit)
     };
     if for_unit {
+        sess.std_file_list.begin();
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
-        // whole-program check does.
-        let loaded = load(sess, opts, &by_units);
-        if let Ok(loaded) = loaded {
-            match (pays(sess, scope, &loaded), sess.units_unserved) {
-                (true, None) => {
-                    *scope = by_units;
-                    return Ok(loaded);
-                }
-                (true, Some(_)) => lacks(opts, scope, sess.units_key, Lacks::Facts),
-                (false, _) => {}
+        // whole-program check does. A large program that is to go whole is told by its size, and
+        // the load ends there.
+        sess.next_load.stop_above = units_pay::stops_above(&note);
+        let loaded = match load(sess, opts, &by_units) {
+            Ok(loaded) => loaded,
+            Err(_) => {
+                sess.sm.truncate(before.0);
+                sess.diagnostics.truncate(before.1);
+                (sess.stubbed, sess.units_unserved) = (false, None);
+                return load(sess, opts, scope);
             }
+        };
+        match (pays(sess, scope, &loaded), sess.units_unserved) {
+            (true, None) => {
+                *scope = by_units;
+                return Ok(loaded);
+            }
+            (true, Some(_)) => lacks(opts, scope, sess.units_key, Lacks::Facts),
+            (false, _) => {}
         }
-        again(sess);
-        return load(sess, opts, scope);
+        return again(sess, loaded, scope);
     }
     let loaded = load(sess, opts, scope)?;
     // One with syntax errors ends at them: nothing of it is checked.
@@ -202,9 +237,8 @@ fn load_where_it_pays(
         lacks(opts, scope, sess.units_key, Lacks::Facts);
         return Ok(loaded);
     }
-    again(sess);
     *scope = by_units;
-    load(sess, opts, scope)
+    again(sess, loaded, scope)
 }
 
 /// A build or check of `opts` in `scope` lacks the unit of the std of `key`: one is made in the

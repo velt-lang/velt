@@ -71,7 +71,9 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
         .map(|(i, p)| {
             let ty = match (&p.ty, written) {
                 (Some(t), None) => t.clone(),
-                (None, Some((tys, _, _))) if p.default.is_none() && !p.optional => tys[i].clone(),
+                (None, Some((tys, _, _))) if p.default.is_none() && !p.optional => {
+                    Box::new(tys[i].clone())
+                }
                 _ => return None,
             };
             if p.rest {
@@ -81,7 +83,7 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
                 span: p.name.span.to(ty.span),
                 name: p.name.clone(),
                 pattern: p.pattern.clone(),
-                ty,
+                ty: *ty,
                 default: p.default.clone(),
                 decorators: vec![],
                 optional: p.optional,
@@ -90,21 +92,19 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
         })
         .collect::<Option<Vec<_>>>()?;
     let (ret, throws) = match written {
-        Some((_, r, th)) if ret.is_none() && throws.is_none() => {
-            (Some((**r).clone()), th.as_deref().cloned())
-        }
+        Some((_, r, th)) if ret.is_none() && throws.is_none() => (Some((**r).clone()), th.clone()),
         Some(_) => return None,
-        None => (ret.clone(), throws.clone()),
+        None => (ret.as_deref().cloned(), throws.clone()),
     };
     let body = match body {
         ast::ArrowBody::Block(b) => b.clone(),
-        ast::ArrowBody::Expr(e) => ast::Block {
+        ast::ArrowBody::Expr(e) => Box::new(ast::Block {
             stmts: vec![ast::Stmt {
                 kind: ast::StmtKind::Return(Some((**e).clone())),
                 span: e.span,
             }],
             span: e.span,
-        },
+        }),
     };
     Some(ast::FnDecl {
         sig: ast::FnSig {
@@ -124,7 +124,7 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
             this_param: None,
             span: v.span,
         },
-        body: body.into(),
+        body: (*body).into(),
         overloads: vec![],
     })
 }

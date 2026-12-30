@@ -323,7 +323,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     }
     let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
     record::record_closure_changes(cx, &g, &p.flags, leaves);
-    let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags, &p.carries);
+    let reported = callbacks::check_crossing_callbacks(cx, &g, &p);
     for &c in &g.skipped {
         finish(cx, c, true, None);
     }
@@ -494,8 +494,8 @@ struct Propagation {
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
-    /// How many times a node started to cross or got a shallower reason, and how many when
-    /// `call_sites::crossing_params` last looked: it has nothing new to match while that stays.
+    /// How many times a node started to cross, got a shallower reason or settled more types,
+    /// and how many when `call_sites::crossing_params` last looked.
     crossing: usize,
     params_seen: Option<usize>,
     /// For `call_sites::crossing_results`: the results and flags handled, each call's `Ret`

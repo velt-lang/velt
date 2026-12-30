@@ -24,6 +24,7 @@ use crate::driver::{self, BuildOptions, HookLibrary, Session};
 pub struct Behind {
     pub files: Vec<ReadFile>,
     pub seed: velt_vir::CountedSeed,
+    pub params: velt_opt::DevParams,
     pub closures: Arc<velt_sema::ClosureNames>,
     pub library: Option<HookLibrary>,
     own: Vec<PathBuf>,
@@ -42,6 +43,7 @@ impl Behind {
         let Handed {
             program,
             seed,
+            params,
             closures,
             library,
             files,
@@ -53,6 +55,7 @@ impl Behind {
         Behind {
             files,
             seed,
+            params,
             closures: Arc::new(closures),
             library,
             own,
@@ -189,6 +192,7 @@ pub(super) fn check(
     }
     let counted = carried.seed.clone().unwrap_or_default();
     let mut sess = cold_session(flags, &counted, &carried.closures);
+    sess.dev_params = carried.params.clone();
     let build = || {
         let built = driver::compile_for_jit(&mut sess, opts);
         wait_for_test();

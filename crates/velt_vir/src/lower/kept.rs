@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
-use velt_sema::hir::{self, DefId};
+use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::{Change, Summary};
 
 use super::whole::Whole;
@@ -32,7 +32,15 @@ pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
 mod places;
+pub(super) use places::files_of;
 use places::Places;
+
+#[path = "delta.rs"]
+mod delta;
+pub use delta::{Changed, Delta};
+
+#[path = "grown.rs"]
+pub(super) mod grown;
 
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
@@ -63,47 +71,12 @@ impl Drop for KeptLowering {
 // makes share nothing with it): a kept lowering is used on one thread at a time.
 unsafe impl Send for KeptLowering {}
 
-/// What a splice changed in the program the kept lowering last gave: the functions it lowered
-/// (again or new), by index, and the program's tables as they are now.
-pub struct Delta {
-    pub funcs: Vec<(u32, vir::Function)>,
-    /// The program's function count.
-    pub len: usize,
-    pub aggs: Vec<vir::AggLayout>,
-    pub externs: Vec<vir::ExternFn>,
-    pub statics: Vec<vir::StaticData>,
-    pub files: Vec<String>,
-    pub debug_types: Vec<vir::DebugTy>,
-}
-
-impl Delta {
-    /// Make `program` (the last version, its functions possibly optimized since) this version:
-    /// the indices of the functions it changed.
-    pub fn apply(self, program: &mut vir::Program) -> Vec<usize> {
-        let placeholder = |i: usize| {
-            vir::Function::new(
-                format!("#{i}"),
-                vec![],
-                vir::Ty::Unit,
-                vir::Linkage::Internal,
-            )
-        };
-        while program.funcs.len() < self.len {
-            let i = program.funcs.len();
-            program.funcs.push(placeholder(i));
-        }
-        let changed: Vec<usize> = self.funcs.iter().map(|(i, _)| *i as usize).collect();
-        for (i, f) in self.funcs {
-            program.funcs[i as usize] = f;
-        }
-        super::keys::disambiguate(&mut program.funcs);
-        program.aggs = self.aggs;
-        program.externs = self.externs;
-        program.statics = self.statics;
-        program.files = self.files;
-        program.debug_types = self.debug_types;
-        changed
-    }
+/// Whether what a save need not ask is asked all the same, and must be what there is: in a debug compiler, and
+/// with `VELT_DEV_VERIFY=1`, which compares each version with a cold build.
+fn verifies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        || *ON.get_or_init(|| std::env::var("VELT_DEV_VERIFY").is_ok_and(|v| v == "1"))
 }
 
 /// A refused splice: why, and the program handed to it.
@@ -130,9 +103,14 @@ impl KeptLowering {
         if let Some(cx) = cx.as_mut() {
             // What an edit is compared with ([`Cx::relower`]).
             cx.check_can_throw();
-            for (i, f) in p.funcs.iter().enumerate() {
-                places.insert(i as u32, f);
+            for (i, f) in (0u32..).zip(&p.funcs) {
+                match cx.noted.get_mut(&vir::FuncId(i)) {
+                    Some(noted) => places.insert_from(i, std::mem::take(&mut noted.files)),
+                    None => places.insert(i, f),
+                }
             }
+            // A splice hands its few functions over whole.
+            cx.packs_after = None;
         }
         let seed = seeds.version.unwrap_or_default();
         let kept = KeptLowering {
@@ -234,6 +212,7 @@ impl KeptLowering {
     ) -> Result<(Delta, KeptLowering), Refused> {
         // Without one, `program` is the kept one with other literals ([`Self::edited`]).
         let literals = self.hir.is_none();
+        let mut closures_changed = FxHashSet::default();
         let mut files = files.to_vec();
         if let Some(old) = self.hir.as_deref() {
             files = with_shaders(old, &program, &files);
@@ -246,9 +225,10 @@ impl KeptLowering {
             };
             let was = of(self.interfaces.take(), old);
             let is = of(interfaces, &program);
-            if let Some(why) = refuse((old, &was), (&program, &is), &files) {
-                return Err((why, program));
-            }
+            closures_changed = match changed_closures((old, &was), (&program, &is), &files) {
+                Ok(changed) => changed,
+                Err(why) => return Err((why, program)),
+            };
             self.interfaces = Some(is);
         }
         let files = &files[..];
@@ -259,6 +239,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         cx.names = std::cell::OnceCell::new();
@@ -272,13 +253,24 @@ impl KeptLowering {
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
-            let new = || super::srcloc::LocMap::new(sm, opts.std_root);
-            had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
+            let new = || super::srcloc::LocMap::new(sm, opts);
+            had.map_or_else(new, |l| l.again(sm, opts)).into()
         });
         let holds = self.places.of(files);
         let old = self.replaced.as_deref();
         match cx.relower(files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
+                // (The first change copies a seed that is shared.)
+                let slots = cx.needed_slots();
+                if self.seed.slots != slots {
+                    self.seed.slots = slots;
+                }
+                // A closure in an edited file can be lowered in place. Its new code
+                // must still agree with callers and captures from the running version.
+                if !closures_changed.is_empty() {
+                    self.seed.refresh_closures(cx, &closures_changed);
+                }
+                self.seed.refresh_passing(cx, &built);
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
@@ -342,17 +334,17 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
     ))
 }
 
-/// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
-fn refuse(
+/// Did a closure's interface change? Refuse the splice for any other interface change.
+fn changed_closures(
     (old, was): (&hir::Program, &Summary),
     (new, is): (&hir::Program, &Summary),
     files: &[FileId],
-) -> Option<String> {
+) -> Result<FxHashSet<String>, String> {
     if let Some(which) = other_types(old, new) {
-        return Some(format!("the edit makes other types: {which}"));
+        return Err(format!("the edit makes other types: {which}"));
     }
     if new.defs.len() < old.defs.len() {
-        return Some("the edit has fewer definitions".into());
+        return Err("the edit has fewer definitions".into());
     }
     // A closure of a function in an edited file is lowered again with it, whatever its
     // interface; any other interface is everyone's.
@@ -365,12 +357,16 @@ fn refuse(
         .collect();
     let closure_of_own =
         |name: &str| (name.find("::{closure#")).is_some_and(|at| own.contains(&name[..at]));
-    let changes = was.changes(is);
-    let other = changes.iter().find(|c| match c {
-        Change::Fn(name) => !closure_of_own(name),
-        Change::Fact(_) => true,
-    });
-    other.map(|c| format!("the edit changes the interface of {c}"))
+    let mut closures = FxHashSet::default();
+    for change in was.changes(is) {
+        match change {
+            Change::Fn(name) if closure_of_own(&name) => {
+                closures.insert(name);
+            }
+            other => return Err(format!("the edit changes the interface of {other}")),
+        }
+    }
+    Ok(closures)
 }
 
 impl Cx<'_> {
@@ -435,6 +431,8 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        // What was lowered of one that is gone stays: a program made before may still run it.
+        let gone = |d: DefId| matches!(hir.def(d), hir::Def::Absent);
         let edited_constant = |d: DefId| match hir.def(d) {
             hir::Def::Global(g) => files.contains(&g.span.file),
             _ => false,
@@ -457,8 +455,9 @@ impl Cx<'_> {
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
-                self.built_of(w)
-                    .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
+                self.built_of(w).is_some_and(|d| {
+                    !gone(d) && (edited(d) || edited_constant(d) || holds.contains(&id.0))
+                })
                     // Without a function for each initializer, it is all of them.
                     || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
@@ -483,7 +482,8 @@ impl Cx<'_> {
         let (sched, statics) = (self.module_sched(), self.statics_used());
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
-        let facts = self.facts.clone();
+        self.forget_gone();
+        let facts = (self.facts.clone(), self.funcs.len());
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
@@ -492,6 +492,7 @@ impl Cx<'_> {
         let same_callees = self.read_again(again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
+        self.need_loud_slots();
         for (id, work) in &redo {
             self.build_now(*id, work);
         }
@@ -518,17 +519,40 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
-        if self.facts != facts {
-            return Err("the edit tells lowering something new of the program".into());
+        // The counted types are made of the facts, of declarations and types, and of what the bodies
+        // capture and hold in variables: where only values changed, the same facts give the same ones.
+        let as_counted = literals && self.told_nothing(&facts);
+        if let Some(what) = self.told_since(facts) {
+            return Err(format!(
+                "the edit tells lowering something new of the program ({what})"
+            ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        let next = self.close_boxing();
-        if next != counted {
-            return Err(format!(
-                "the edit counts other types: {}",
-                counted.changes(&next)
-            ));
+        if !as_counted || verifies() {
+            // What finding them writes here is what the last time left, too.
+            let left = as_counted.then(|| {
+                let shares = (self.share_from.clone(), self.shared_locks.clone());
+                (shares, (self.facts.clone(), self.funcs.len()))
+            });
+            let mut next = self.close_boxing();
+            if let Some((shares, facts)) = left {
+                let same = shares.0 == self.share_from && shares.1 == self.shared_locks;
+                if !same || !self.told_nothing(&facts) {
+                    super::ice("the same facts leave something else when types are counted");
+                }
+            }
+            if next.looks_into_others(&counted) {
+                self.trace_again(&next)?;
+                next = self.close_boxing();
+            }
+            if next != self.boxing {
+                let changes = counted.changes(&next);
+                if as_counted {
+                    super::ice(format_args!("the same facts count other types: {changes}"));
+                }
+                return Err(format!("the edit counts other types: {changes}"));
+            }
         }
         self.unfreeze_module_reach();
         self.version_deferred();
@@ -582,7 +606,8 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
-            if !self.built_of(work).is_some_and(plain) {
+            let glue = matches!(work, Work::Glue(..) | Work::EnvTrace(..));
+            if !glue && !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
             }
             again.push((id, work.clone()));
@@ -600,6 +625,30 @@ impl Cx<'_> {
         Ok(())
     }
 
+    /// The trace glue of a function value looks into the closures that `next` has of its type, one more or fewer
+    /// (glue/trace_env.rs): lowered again, with the collector's table, which names them too.
+    fn trace_again(&mut self, next: &super::boxing::Boxing) -> Result<(), String> {
+        let others = self.boxing.look_into(next);
+        self.refs.closures.clear();
+        let asked: Vec<TyId> = (self.readers.keys())
+            .filter_map(|about| match about {
+                About::Traced(t) => Some(*t),
+                _ => None,
+            })
+            .collect();
+        let mut again = FxHashSet::default();
+        for t in asked {
+            if self.cycle_key(t).is_some_and(|k| others.contains(&k)) {
+                let readers = self.readers.get(&About::Traced(t)).into_iter().flatten();
+                again.extend(readers.flatten());
+            }
+        }
+        self.build_readers_again(again.into_iter().collect())?;
+        self.cycle_table_fill();
+        self.drain_splice();
+        Ok(())
+    }
+
     /// The functions `which` as a [`Delta`], with the program's tables.
     fn delta(&mut self, which: impl Iterator<Item = usize>) -> Delta {
         self.fill_registry();
@@ -609,9 +658,11 @@ impl Cx<'_> {
         Delta {
             funcs: self.take_bodies(which.into_iter()),
             len: self.funcs.len(),
-            aggs: self.aggs.clone(),
+            #[cfg(debug_assertions)]
+            whole: delta::tables(&self.aggs, &self.statics),
+            aggs: self.aggs.take_new(),
             externs: self.externs.clone(),
-            statics: self.statics.clone(),
+            statics: self.statics.take_new(),
             files: self
                 .locs
                 .as_ref()
@@ -625,47 +676,32 @@ impl Cx<'_> {
         }
     }
 
-    /// A reload needs only the signatures, attributes and calls of the functions
-    /// already lowered. Other users of the final context keep the bodies too.
+    /// A reload needs only the signatures and attributes of the functions already lowered, and what
+    /// is noted of them (noted.rs). Other users of the final context keep the bodies too.
     pub(super) fn kept_functions(&mut self, hand_over: bool) -> Vec<vir::Function> {
-        if hand_over {
-            self.funcs
-                .iter_mut()
-                .flatten()
-                .map(Self::take_body)
-                .collect()
-        } else {
-            self.funcs.iter().flatten().cloned().collect()
+        match hand_over {
+            true => (0..self.funcs.len())
+                .filter_map(|i| self.take_body(i))
+                .collect(),
+            false => self.funcs.iter().flatten().cloned().collect(),
         }
     }
 
-    /// Move the body to the optimizer. Keep the block ends for the calls
-    /// lowering follows, without copying a single statement.
-    fn take_body(f: &mut vir::Function) -> vir::Function {
-        let locals = std::mem::take(&mut f.locals);
-        let locs = std::mem::take(&mut f.locs);
-        let blocks = std::mem::take(&mut f.blocks);
-        let mut body = f.clone();
-        f.blocks = blocks
-            .iter()
-            .map(|b| vir::BasicBlock {
-                stmts: Vec::new(),
-                term: b.term.clone(),
-            })
-            .collect();
-        body.locals = locals;
-        body.locs = locs;
-        body.blocks = blocks;
-        body
+    /// Function `i` as it was built, for the optimizer. What is left of it here has no body.
+    fn take_body(&mut self, i: usize) -> Option<vir::Function> {
+        let id = vir::FuncId(i as u32);
+        let f = self.funcs.get_mut(i)?.as_mut()?;
+        let whole = f.take_body();
+        if !whole.is_packed() {
+            self.noted.insert(id, super::noted::Noted::of(&whole));
+        }
+        Some(whole)
     }
 
     /// Hand over only the bodies built by a splice.
     fn take_bodies(&mut self, which: impl Iterator<Item = usize>) -> Vec<(u32, vir::Function)> {
         which
-            .filter_map(|i| {
-                let f = self.funcs.get_mut(i)?.as_mut()?;
-                Some((i as u32, Self::take_body(f)))
-            })
+            .filter_map(|i| Some((i as u32, self.take_body(i)?)))
             .collect()
     }
 
@@ -673,12 +709,18 @@ impl Cx<'_> {
     /// accesses are built at once: whether the program runs on the executor is known, and kept,
     /// `module_sched`.)
     fn drain_splice(&mut self) {
-        while let Some((fid, work)) = self.queue.pop_front() {
-            if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
-                self.queue.push_back((fid, work));
-                continue;
+        loop {
+            while let Some((fid, work)) = self.queue.pop_front() {
+                if matches!(work, Work::StaticsDrop) && !self.queue.is_empty() {
+                    self.queue.push_back((fid, work));
+                    continue;
+                }
+                self.build_now(fid, &work);
             }
-            self.build_now(fid, &work);
+            // Slots of the module state the edited code reads and the program had left out.
+            if !self.settle_slots() {
+                return;
+            }
         }
     }
 }

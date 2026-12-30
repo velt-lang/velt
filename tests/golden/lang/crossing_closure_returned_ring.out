@@ -1,0 +1,11 @@
+two 5
+two 9
+left right 2
+right left -1
+left right 3
+right left -2
+two 1
+a closure that changes captured `last` went to another task | the variable
+a closure that changes captured `last` went to another task | the variable
+a closure that changes captured `count` went to another task | the closure
+a closure that changes captured `count` went to another task | the closure

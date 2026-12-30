@@ -274,7 +274,7 @@ fn not_declared_before<'a>(
                 bounds
                     .chain(sig.params.iter().map(|p| &p.ty))
                     .chain(&sig.ret)
-                    .chain(&sig.throws)
+                    .chain(sig.throws.as_deref())
             })
             .chain(std::iter::once(&**members))
             .find_map(|a| not_declared_before(a, rest)),

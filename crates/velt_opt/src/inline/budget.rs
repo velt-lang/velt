@@ -20,7 +20,10 @@ pub(super) struct Own {
 }
 
 /// Code growth allowances for inlining, shared by all pipeline rounds.
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Budget {
+    /// The size the program had.
+    pub(crate) program: u64,
     /// What is left of the allowance the program's own code shares (not [`local`]).
     pub(super) remaining: u64,
     /// Per library function ([`local`]), what is left of its own allowance, from its first visit
@@ -54,6 +57,7 @@ impl Budget {
     pub fn for_program(program: &Program) -> Budget {
         let size: u64 = program.funcs.iter().map(cost).sum();
         Budget {
+            program: size,
             remaining: growth_for(size),
             own: FxHashMap::default(),
             set_aside: vec![],

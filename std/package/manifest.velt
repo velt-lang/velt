@@ -8,7 +8,8 @@ export type Package = {
   /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
   /// reserved.
   name: string;
-  /// A semantic version, such as `"0.1.0"`.
+  /// A semantic version, such as `"0.1.0"`. A member of a workspace may write `"workspace"`: it has the
+  /// `version` of `velt.workspace.velt` then.
   version: string;
   /// The velt versions that build the package, such as `"0.1"`: the newest installed `0.1.x`
   /// (`"0.1.3"`: at least `0.1.3`; `"=0.1.3"`: exactly). The velt launcher runs that

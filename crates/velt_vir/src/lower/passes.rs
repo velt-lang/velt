@@ -63,6 +63,8 @@ struct Handed {
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     calm: Option<Option<Box<super::can_throw::Calm>>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
+    /// In `velt dev`, whose later passes leave out code (`Cx::slot_lists`).
+    slot_lists: Vec<(super::glue::SlotKey, Vec<Vec<hir::TyId>>)>,
 }
 
 impl Handed {
@@ -80,6 +82,7 @@ impl Handed {
             can_throw: cx.can_throw.take(),
             calm: cx.calm.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
+            slot_lists: cx.slot_lists(),
         }
     }
 
@@ -94,6 +97,7 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
+        cx.take_slot_lists(self.slot_lists);
         self.locs
     }
 }
@@ -223,6 +227,13 @@ fn lower_passes<'h>(
     let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;
+    // Whether a pass leaves out the module constants nothing reads (module_state/unread.rs). In `velt dev`
+    // not until one has found what they count: an edit that reads one for the first time would count
+    // it then, which no running program can take in. A start from what an earlier one counted has that.
+    let known = opts
+        .counted_seed
+        .is_some_and(|s| !s.is_empty() && !s.borrowed);
+    let mut leaves_out = !opts.jit || known;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -252,6 +263,7 @@ fn lower_passes<'h>(
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         // Before anything asks what throws: instances that share a body have one answer.
         cx.shapes.wanted = shape::wanted(opts.shapes);
+        cx.packs_after = opts.packs_after.filter(|_| opts.asked.is_none());
         // Types are asked for from here on, which depend on what throws.
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
         let seed = opts.counted_seed.filter(|_| pass == 0);
@@ -293,7 +305,7 @@ fn lower_passes<'h>(
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
+                .map(|sm| srcloc::LocMap::new(sm, opts).into())
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
@@ -321,8 +333,16 @@ fn lower_passes<'h>(
             None => record::off(),
         }
         // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
-        if !keep && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none() {
-            cx.find_silent_slots();
+        let leaves = (!keep || cx.jit) && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none();
+        match leaves_out {
+            _ if !leaves => {}
+            true => {
+                cx.find_silent_slots(pass > 0 || known);
+                if let Some(seed) = opts.counted_seed {
+                    cx.need_slots(&seed.slots);
+                }
+            }
+            false => cx.note_read_slots(),
         }
         cx.seed_functions();
         cx.drain(false);
@@ -337,6 +357,7 @@ fn lower_passes<'h>(
         while cx.build_iface_glues() {
             cx.drain(true);
         }
+        cx.seed_trap_flush();
         cx.traces.last = true;
         cx.drain(true);
         while cx.build_iface_glues() || cx.traces_again() {
@@ -391,6 +412,15 @@ fn lower_passes<'h>(
             keep::report(&mut cx, &asked);
             asked_before.push(cx.said_by_functions(asked));
         }
+        if next == counted && leaves && !leaves_out && cx.may_leave_out() {
+            leaves_out = true;
+            again(pass, "without the constants nothing reads");
+            record::stop();
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
+        leaves_out = true;
         if next == counted && cx.sketches() {
             // Only a lock shared by value, an error, is never counted: the pass again, whole.
             may_sketch = false;

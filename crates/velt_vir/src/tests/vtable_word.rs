@@ -479,12 +479,13 @@ fn a_store_into_the_word_at_the_end_of_a_longer_place_is_reported() {
         };
         let place = Place {
             local: p.local,
-            proj: vec![
+            proj: [
                 Proj::Deref(agg),
                 Proj::Field(1),
                 Proj::Deref(agg),
                 Proj::Field(0),
-            ],
+            ]
+            .into(),
         };
         Stmt::Assign(place, null())
     });

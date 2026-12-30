@@ -133,9 +133,29 @@ impl Untyped {
                     None => {
                         made.named.contains(&d)
                             || !made.fns.is_empty() && {
-                                let tys = tys.get_or_insert_with(|| value_types(cx, g, outside, d));
-                                (tys.iter())
-                                    .any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
+                                let lit = g.ids.get(&Node::Lit(d));
+                                let tys = tys.get_or_insert_with(|| {
+                                    let mut tys = value_types(cx, g, outside, d);
+                                    if let Some(&i) = lit {
+                                        // The declared parameter may be T. Ask about the same
+                                        // instance that may be called: a resolver of void takes
+                                        // no function, even when the argument is an `any`.
+                                        tys.retain(|&t| {
+                                            let TyKind::FnPtr { params, .. } = cx.ty.kind(t) else {
+                                                return true;
+                                            };
+                                            params.get(k).is_none_or(|&a| types::carries_fn(cx, a))
+                                                && !p.settles_here(cx, i, n, t)
+                                        });
+                                    }
+                                    tys
+                                });
+                                tys.iter().any(|&t| {
+                                    made.fns.iter().any(|&m| {
+                                        types::may_be(cx, t, m)
+                                            && !lit.is_some_and(|&i| p.settles_here(cx, i, n, m))
+                                    })
+                                })
                             }
                     }
                 };

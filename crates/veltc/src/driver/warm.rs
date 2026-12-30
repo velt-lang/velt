@@ -117,18 +117,22 @@ fn warm_inner(
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
                 .and_then(|l| l.edited(|p| edit.apply(p)));
-            if let Ok(program) = program {
-                sess.record("sema (warm)", t);
-                sess.literals_only = true;
-                // No interface changed with the literals.
-                if sess.interfaces.is_some() && sess.running.is_some() {
-                    sess.interfaces = sess.running.clone();
+            let why = match program {
+                Ok(program) => {
+                    sess.record("sema (warm)", t);
+                    sess.literals_only = true;
+                    // No interface changed with the literals.
+                    if sess.interfaces.is_some() && sess.running.is_some() {
+                        sess.interfaces = sess.running.clone();
+                    }
+                    return lower_warm(sess, opts, kept, *program, (files.clone(), None));
                 }
-                return lower_warm(sess, opts, kept, *program, (files.clone(), None));
-            }
+                Err(why) => why,
+            };
             // The finished program holds a literal otherwise: made again.
             sess.diagnostics.truncate(said);
             found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
+            kept.not_as_literals(why);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
@@ -236,6 +240,32 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
     }
 }
 
+/// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by
+/// them.
+fn align_numbers(
+    sess: &mut Session,
+    kept: &velt_sema::KeptCheck,
+    checked: &mut hir::Program,
+    files: &[velt_common::FileId],
+) {
+    let Some(before) = &sess.kept_lowering else {
+        return;
+    };
+    let t = Instant::now();
+    let done = kept.align(before.hir(), checked, files);
+    // Without them its numbers say nothing of the version before.
+    if let Ok(velt_sema::Aligned {
+        apart: Some(why), ..
+    })
+    | Err(why) = &done
+    {
+        sess.splice_refused = Some(why.clone());
+        sess.kept_lowering = None;
+    }
+    sess.aligned = Some(done);
+    sess.record("numbers", t);
+}
+
 /// The interface summary of `checked`, where the session asks for one and has none yet.
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
@@ -289,7 +319,12 @@ fn lower_warm(
             };
             sess.closures = Some(names.into());
         }
-        _ => number_closures(sess, &mut checked),
+        _ => {
+            number_closures(sess, &mut checked);
+            if edited.is_some() {
+                align_numbers(sess, kept, &mut checked, &files);
+            }
+        }
     }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
@@ -348,22 +383,37 @@ pub fn copy_files(sm: &velt_common::SourceMap) -> velt_common::SourceMap {
     copy
 }
 
+/// What a whole lowering of `velt dev` does with the counted types kept for its starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevStart {
+    /// It isn't one: nothing.
+    #[default]
+    Not,
+    /// The first version of a start: it begins with those the last one left, and leaves its own.
+    First,
+    /// A version of the running program, which begins with those of the version before: it leaves its
+    /// own, as a restart is a start too.
+    Next,
+}
+
 /// What a lowering for `velt dev` ([`lower_kept`]) leaves to the optimizer.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum DevOpt {
     /// The whole program, for the debug pipeline to optimize and keep
     /// (`velt_opt::optimize_debug_kept`, `Session::debug_kept`).
     Whole,
-    /// Nothing: the last version's program with the spliced functions (these) optimized.
-    Done(Vec<usize>),
+    /// Nothing: the last version's program with the spliced functions optimized, and what of it is new.
+    Done(velt_vir::Changed),
 }
 
 /// What a reload leaves for after its answer, when nobody waits: the copy of the kept check for the
-/// next one, and the checked programs it is done with to drop. On a thread with the compiler's
+/// next one, the checked programs it is done with to drop, and the compiled program's bodies to put
+/// away (`velt_vir::vir::Packed`). On a thread with the compiler's
 /// stack: copying and dropping go down a program's expressions as deep as they nest.
 pub fn between_saves(
     kept: Option<&mut velt_sema::KeptCheck>,
     lowering: Option<&mut velt_vir::KeptLowering>,
+    program: Option<&mut (vir::Program, velt_opt::DebugKept)>,
     waiting: &velt_sema::Waiting,
 ) {
     let work = || {
@@ -372,6 +422,9 @@ pub fn between_saves(
         }
         if let Some(kept) = kept {
             kept.prepare(waiting);
+        }
+        if let Some((program, kept)) = program {
+            kept.pack(program, waiting);
         }
         // What the reload and the making of these freed: the process keeps running.
         super::memory::give_back();
@@ -430,23 +483,40 @@ pub(super) fn lower_kept(
     let Some(program) = hir.take() else {
         return Ok(None);
     };
-    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, lower_opts)?;
+    let lower_opts = velt_vir::LowerOptions {
+        packs_after: Some(sess.packs_after.unwrap_or(PACKS_AFTER)),
+        ..*lower_opts
+    };
+    let (p, seed, kept) = velt_vir::KeptLowering::lower(program, &lower_opts)?;
     sess.counted_seed = Some(seed);
     sess.kept_lowering = Some(kept.with_interfaces(sess.interfaces.clone()));
     Ok(Some((p, DevOpt::Whole)))
 }
 
+/// The functions of a program for `velt dev` whose bodies stay as they are built, before the others'
+/// are put away: a small program is spared the work.
+const PACKS_AFTER: usize = 256;
+
 /// `delta` applied to the last version's program, its changed functions optimized
 /// (`velt_opt::optimize_debug_delta`); why not when the optimizer refuses.
-fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Vec<usize>), String> {
+fn apply(
+    sess: &mut Session,
+    delta: velt_vir::Delta,
+) -> Result<(vir::Program, velt_vir::Changed), String> {
     let (Some(mut program), Some(mut kept)) = (sess.dev_program.take(), sess.debug_kept.take())
     else {
         return Err("no program kept".into());
     };
-    let changed = delta.apply(&mut program);
+    let changed = delta.apply(&mut program)?;
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_debug_delta(&mut program, &mut kept, &changed, &mut passes)?;
+    velt_opt::optimize_debug_delta(
+        &mut program,
+        &mut kept,
+        &changed,
+        &mut passes,
+        &mut sess.dev_params,
+    )?;
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
     sess.debug_kept = Some(kept);
@@ -454,16 +524,28 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
 }
 
 /// The debug pipeline over a program lowered and kept for `velt dev`, keeping what it learns
-/// (`Session::debug_kept`), then verification.
+/// (`Session::debug_kept`). A velt with debug assertions checks what the passes made here, where an
+/// error is theirs; every other leaves that to the session that takes the program
+/// (`DevSession::load_timed` and `reload_timed` check all of it).
 pub(super) fn optimize_kept(
     sess: &mut Session,
     program: &mut vir::Program,
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
-    sess.debug_kept = Some(velt_opt::optimize_debug_kept(program, &mut passes));
+    let kept = velt_opt::optimize_debug_kept(
+        program,
+        &mut passes,
+        &mut sess.dev_params,
+        velt_codegen_cl::reader,
+    );
+    let (kept, read) = kept.map_err(|errs| super::verify_stage::wrong(&errs))?;
+    (sess.debug_kept, sess.dev_read) = (Some(kept), read);
     let verify_start = Instant::now();
-    let verified = velt_vir::verify(program);
+    let verified = match cfg!(debug_assertions) {
+        true => velt_vir::verify(program),
+        false => Ok(()),
+    };
     let mut steps = passes.entries().to_vec();
     steps.push(("verify", verify_start.elapsed()));
     sess.record("optimize", t);

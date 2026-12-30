@@ -16,6 +16,7 @@
 //!   programs to the supervisor.
 
 pub(crate) mod ahead;
+mod asks;
 mod calls_out;
 mod child;
 mod control;
@@ -32,10 +33,13 @@ mod interrupt;
 #[cfg(windows)]
 pub(crate) mod job;
 mod listeners;
+mod local_files;
 mod native;
 #[cfg(unix)]
 mod orphan;
+mod packages;
 pub(crate) mod process_statics;
+mod settle;
 mod supervisor;
 mod swap;
 mod told;
@@ -107,7 +111,7 @@ fn files_of(sess: &crate::driver::Session, generated: bool) -> Vec<handover::Rea
         .filter(|(_, f)| f.path.starts_with(crate::generate::GENERATED_DIR) == generated)
         .map(|(_, f)| handover::ReadFile {
             path: f.path.clone(),
-            contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
+            contents: (!f.is_unread()).then(|| f.written_hash()),
         });
     files.collect()
 }

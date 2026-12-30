@@ -23,8 +23,10 @@ use crate::native::{
 };
 
 mod apple_sdk;
+mod kept;
 mod runs;
 mod system_names;
+pub use kept::Kept;
 pub use runs::{leave_cores, Stop};
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
@@ -74,8 +76,14 @@ pub struct CBuildRequest<'a> {
     /// Told after that when zig's cache has no C runtime of the target yet, which the first link
     /// for it builds: minutes for Windows (#6856).
     pub first_for_target: &'a dyn Fn(),
+    /// Told of a crate's library whose DLL needs DLLs of Visual C++'s redistributable, which a Windows
+    /// without it lacks, and of those.
+    pub needs_redistributable: &'a dyn Fn(&str, &[String]),
     /// Ends the build where somebody else may: it fails then.
     pub stop: &'a Stop,
+    /// The bundles built in other directories, to take this one from ([`kept`]); `None` for one that is to
+    /// be built here, to publish it say, also where one that was taken lies already.
+    pub kept: Option<&'a dyn Kept>,
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -85,11 +93,26 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
     let key = current_key(&req, &|path| std::fs::read(path))?;
-    let recorded = std::fs::read_to_string(&key_file).ok();
-    if recorded.as_deref() == Some(key.as_str()) {
+    let recorded = std::fs::read_to_string(&key_file).unwrap_or_default();
+    // One taken from the cache is none that this request built here from these sources, where it is to be.
+    if recorded == key || req.kept.is_some() && recorded == kept::taken(&key) {
         if let Ok(lib) = NativeLib::open(req.out, req.origin.clone()) {
             return Ok(lib);
         }
+    }
+    // Its own name: a compiler of a process that was ended may still write to that one's.
+    let tmp = (req.out).with_extension(format!("tmp-{}", std::process::id()));
+    clean_left(req.out)?;
+    let place = |req: CBuildRequest, key: &str| {
+        clean(req.out)?;
+        std::fs::rename(&tmp, req.out)
+            .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
+        // Best effort: without it the next build runs zig again.
+        let _ = std::fs::write(&key_file, key);
+        NativeLib::open(req.out, req.origin)
+    };
+    if kept::take(&req, &key, &tmp) {
+        return place(req, &kept::taken(&key));
     }
     (req.compiling)();
     let home = crate::locations::velt_home()?;
@@ -105,11 +128,6 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
-    // Its own name: a compiler of a process that was ended may still write to that one's.
-    let tmp = req
-        .out
-        .with_extension(format!("tmp-{}", std::process::id()));
-    clean_left(req.out)?;
     let built = (|| {
         let tool = Tool {
             zig: &zig,
@@ -140,12 +158,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if let Some(mark) = linked {
         let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
     }
-    clean(req.out)?;
-    std::fs::rename(&tmp, req.out)
-        .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
-    // Best effort: without it the next build runs zig again.
-    let _ = std::fs::write(&key_file, key);
-    NativeLib::open(req.out, req.origin)
+    kept::keep(&req, &key, &tmp);
+    place(req, &key)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
@@ -205,9 +219,7 @@ fn current_key(
             return Ok(key.to_string());
         }
     }
-    let found = key(req, &|path| {
-        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
-    })?;
+    let found = contents_key(req, read)?;
     // Not of files that changed while they were read. Not written: they are read again next time.
     if let Some(states) = states.filter(|s| of_states().as_ref() == Some(s)) {
         if let Some(dir) = states_file.parent() {
@@ -216,6 +228,16 @@ fn current_key(
         let _ = crate::json_file::write_atomic(&states_file, &format!("{states} {found}\n"));
     }
     Ok(found)
+}
+
+/// The [`key`] of the files' contents.
+fn contents_key(
+    req: &CBuildRequest,
+    read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    key(req, &|path| {
+        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+    })
 }
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,
@@ -258,7 +280,7 @@ fn key(
         if let Some(dir) = &config.crate_dir {
             add(b"crate");
             add(dir.as_bytes());
-            add(super::crate_build::tool_versions(&req.root.join(dir))?.as_bytes());
+            add(super::crate_build::tool_versions(&req.root.join(dir), req.target)?.as_bytes());
         }
         // Only when there are some, so the key of a library without them stays what it was.
         if !config.includes.is_empty() {
@@ -338,18 +360,15 @@ impl Tool<'_> {
 
     /// What [`Tool::run`] prints on stderr when it succeeds.
     pub(super) fn output(&self, dir: &Path, args: &[String]) -> Result<String, String> {
-        // `CPATH` and `C_INCLUDE_PATH` would add this machine's directories to every include.
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
         // read as a separator.
         let mut command = Command::new(self.zig);
-        command
-            .args(args)
-            .current_dir(crate::relpath::plain(dir))
-            .env_remove("CPATH")
-            .env_remove("C_INCLUDE_PATH")
-            .envs(self.caches())
-            .env("SOURCE_DATE_EPOCH", "0");
+        command.args(args).current_dir(crate::relpath::plain(dir));
+        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
+            command.env_remove(name);
+        }
+        command.envs(self.caches()).env("SOURCE_DATE_EPOCH", "0");
         let (done, stderr) = runs::run(&mut command, self.stop)
             .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
         if done {
@@ -362,6 +381,41 @@ impl Tool<'_> {
         ))
     }
 }
+
+/// Does the variable `name` change what zig, clang or lld make of the same arguments? They add this
+/// machine's directories to every include (`CPATH`), options to every compile (`CCC_OVERRIDE_OPTIONS`),
+/// another C library (`ZIG_LIBC`). None is in a bundle's key, so none reaches them. (`ZIG_LIB_DIR` says where
+/// zig is installed: [`kept`].)
+fn steers(name: &std::ffi::OsStr) -> bool {
+    const NAMES: [&str; 17] = [
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        "OBJCPLUS_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "COMPILER_PATH",
+        "GCC_EXEC_PREFIX",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "DEPENDENCIES_OUTPUT",
+        "SUNPRO_DEPENDENCIES",
+        "INCLUDE",
+        "LIB",
+        "LIBPATH",
+        "CL",
+        "_CL_",
+    ];
+    let name = name.to_string_lossy().to_uppercase();
+    let starts = |with: &str| name.starts_with(with);
+    NAMES.contains(&name.as_str())
+        || ["CCC_", "CLANG_", "RC_DEBUG_", "LLD_"]
+            .into_iter()
+            .any(starts)
+        || starts("ZIG_") && name != ZIG_LIB_DIR
+}
+
+const ZIG_LIB_DIR: &str = "ZIG_LIB_DIR";
 
 /// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
 /// the crates built, and each C library is linked after the libraries of the package it calls

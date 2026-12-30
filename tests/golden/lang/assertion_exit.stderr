@@ -1,0 +1,2 @@
+Uncaught TypeError: type assertion failed: the value is not of type `Square` at
+assertion_exit.velt:26:13

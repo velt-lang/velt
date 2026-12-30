@@ -104,7 +104,7 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
     };
     // The build is done, and the program may run for long.
     crate::driver::units_background::start_wanted();
-    match command.status() {
+    match crate::link::start(&exe, || command.status()) {
         // `process::exit` keeps the full code (Windows codes like 0xC0000005 exceed u8).
         Ok(st) => std::process::exit(exit_code(st)),
         Err(e) => {
@@ -166,6 +166,10 @@ fn build_with_input(
     })?;
     opts.debug_vars = debug_vars;
     if runs_here {
+        opts.names_for = names_here(args).map_err(|msg| {
+            crate::style::error(&msg);
+            ExitCode::from(1)
+        })?;
         opts.cpu = super::cpu::for_running_here(opts.cpu.take(), &opts.target(), opts.release);
     }
     let mut sess = Session::new();
@@ -366,6 +370,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             }
             config_cpu = project.as_ref().and_then(Project::build_cpu);
             threads = super::wasm::thread_target(args, project.as_ref())?;
+            say_local_release(args.release, project.as_ref());
             opts.packages = project.map(|p| p.graph);
             opts.input = file.clone();
         }
@@ -395,6 +400,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             opts.input = project.entry()?;
             config_cpu = project.build_cpu();
             threads = super::wasm::thread_target(args, Some(&project))?;
+            say_local_release(args.release, Some(&project));
             if let (Some(host), Emit::Exe) = (&opts.host, args.emit) {
                 let base = project.target_dir();
                 opts.output = Some(super::host::module_path(
@@ -424,6 +430,14 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         &opts.target(),
     )?;
     Ok(opts)
+}
+
+/// Who reads the file names in a program built by `args` to run here right away.
+pub(crate) fn names_here(args: &BuildArgs) -> Result<driver::NamesFor, String> {
+    let dir =
+        std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    let given = args.input.is_some();
+    Ok(driver::NamesFor::run_in(&dir, args.release, given))
 }
 
 /// Default output of a package build: `<target dir>/<name>` (`.exe` added on Windows by the
@@ -457,6 +471,15 @@ pub fn exit_code(st: std::process::ExitStatus) -> i32 {
         }
     }
     1
+}
+
+/// A release build is seldom meant to have what is only on this machine.
+fn say_local_release(release: bool, project: Option<&Project>) {
+    if release && project.is_some_and(|p| !p.local_files.is_empty()) {
+        crate::style::warning(
+            "this release build has what package.local.velt says (`--local none` leaves it out)",
+        );
+    }
 }
 
 #[cfg(test)]

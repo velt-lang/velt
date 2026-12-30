@@ -127,7 +127,7 @@ impl Cx<'_> {
                 self.same_entry_captures(def, *e);
                 Some(Wrapper::Hidden(*e))
             }
-            FnWrapped::Entry(_) => None,
+            FnWrapped::Entry(_) | FnWrapped::Method(_) => None,
         }
     }
 
@@ -205,6 +205,7 @@ impl Cx<'_> {
         match self.layout_wrapper(def) {
             Some(Wrapper::Hidden(_)) => WRAPPED + 1,
             Some(_) => WRAPPED,
+            None if self.is_made_method(def) => WRAPPED,
             None => super::ENV_HEADER,
         }
     }
@@ -316,6 +317,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The header field a marked wrapper `def` adds to its environment at `base`, its kind, and
     /// a named function's value.
     pub(in crate::lower) fn fill_wrapper_header(&mut self, def: DefId, base: &Place) {
+        if self.cx.is_made_method(def) {
+            return self.fill_method_header(base);
+        }
         let Some(w) = self.cx.marked_wrapper(def) else {
             return;
         };

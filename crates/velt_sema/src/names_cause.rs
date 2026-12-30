@@ -408,7 +408,7 @@ impl Named {
         for p in &s.params {
             // A constructor's may be a property too.
             self.name(&p.name);
-            self.pattern(p.pattern.as_ref());
+            self.pattern(p.pattern.as_deref());
         }
     }
 }
@@ -436,7 +436,7 @@ impl<'a> Visit<'a> for Named {
         match &s.kind {
             S::ForOf { pattern, .. } => self.pattern(Some(pattern)),
             S::Try { catch, .. } => {
-                self.pattern(catch.as_ref().and_then(|(p, _)| p.as_ref()));
+                self.pattern(catch.as_ref().and_then(|(p, _)| p.as_deref()));
             }
             _ => {}
         }
@@ -462,7 +462,9 @@ impl<'a> Visit<'a> for Named {
                 P::Spread(_) => {}
             }),
             E::Arrow { params, .. } => {
-                params.iter().for_each(|p| self.pattern(p.pattern.as_ref()));
+                params
+                    .iter()
+                    .for_each(|p| self.pattern(p.pattern.as_deref()));
             }
             _ => {}
         }

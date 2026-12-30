@@ -34,7 +34,10 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
     let own = Snapshot::of_build(&sess, &opts.input);
     let bytes = handed::written(
         &program,
-        &sess.counted_seed.clone().expect("the counted types"),
+        (
+            &sess.counted_seed.clone().expect("the counted types"),
+            &sess.dev_params,
+        ),
         &sess.closures.clone().expect("the closures' numbers"),
         driver::library_checked().as_ref(),
         &crate::dev::read_files(&sess),

@@ -303,7 +303,7 @@ pub(crate) fn target(
                 // Its new name is a dependency already: only the import is left to change.
                 let declared =
                     |new| packages.is_some_and(|p| p.dependency_root(importer, new).is_ok());
-                let message = match (vpm::graph::renamed_import(&spec), packages) {
+                let message = match (vpm::manifest::renamed_import(&spec), packages) {
                     (Some((new, import)), _) if declared(new) => {
                         format!("`{name}` is the package `{new}` now: import `{import}`")
                     }

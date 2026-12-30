@@ -88,6 +88,14 @@ pub fn renamed_package(name: &str) -> Option<&'static str> {
     (RENAMED.iter().find(|(old, _)| *old == name)).map(|(_, new)| *new)
 }
 
+/// The import that `spec`, of an official package by its old name, is now: the package and the
+/// specifier (`velt/net/http/server` and its module `velt/net/http/server/websocket`).
+pub fn renamed_import(spec: &str) -> Option<(&'static str, String)> {
+    let first = prefixes(spec).last()?;
+    let new = renamed_package(first)?;
+    Some((new, format!("{new}{}", &spec[first.len()..])))
+}
+
 /// The directory in velt's `packages` of the official package `name`: what it was called before.
 pub fn directory_of(name: &str) -> &str {
     (RENAMED.iter().find(|(_, new)| *new == name)).map_or(name, |(old, _)| *old)

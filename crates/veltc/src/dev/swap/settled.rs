@@ -207,8 +207,10 @@ mod tests {
         let mut carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: None,
             interfaces: None,
+            retired: Default::default(),
             kept: None,
             kept_own: None,
             kept_files: None,
@@ -285,8 +287,10 @@ mod tests {
         let carried = Carried {
             c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: sess.interfaces.take(),
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(crate::driver::copy_files(&sess.sm)),
@@ -364,10 +368,11 @@ mod tests {
                 Ok(())
             })
         };
-        // New code, overtaken twice: neither is taken in, and nothing is lost.
-        let second = text("n * 2 + 1", "one", "a");
-        let third = text("n * 2 + 1", "two", "a");
-        let last = text("n * 2 + 1", "two", "b");
+        // New code (a choice is no plain expression, whose edits are shown at once), overtaken twice: neither is
+        // taken in, and nothing is lost.
+        let second = text("n > 5 ? n : n + 1", "one", "a");
+        let third = text("n > 5 ? n : n + 1", "two", "a");
+        let last = text("n > 5 ? n : n + 1", "two", "b");
         for (now, next) in [(&second, &third), (&third, &last)] {
             assert!(save(&mut carried, now, Some(next)).is_none());
             assert!(!carried.ahead.is_none());
@@ -382,7 +387,10 @@ mod tests {
         assert!(carried.ahead.is_none());
         assert_eq!(carried.warm_reloads, 3);
         // Other literals alone in the version that runs are shown at once.
-        let (now, next) = (text("n * 2 + 1", "x", "b"), text("n * 2 + 1", "y", "b"));
+        let (now, next) = (
+            text("n > 5 ? n : n + 1", "x", "b"),
+            text("n > 5 ? n : n + 1", "y", "b"),
+        );
         for (now, next) in [(&now, Some(&*next)), (&next, None)] {
             let done = save(&mut carried, now, next);
             assert!(

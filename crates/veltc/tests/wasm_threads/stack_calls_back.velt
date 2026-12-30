@@ -44,8 +44,12 @@ async function run(n: i64): Promise<bool> {
   return down(n, page(1.0)).a.a > 0.0;
 }
 
+async function finish(ok: bool): Promise<bool> {
+  console.log(ok, read.load());
+  return down(10000000, page(1.0)).a.a > 0.0;
+}
+
 async function main() {
-  // To stderr, which is written at once: what stdout still holds at a trap is lost (#8015).
-  console.error(await spawn(run(50), { worker: 1 }), read.load());
-  console.log(await spawn(run(10000000), { worker: 1 }));
+  const ok = await spawn(run(50), { worker: 1 });
+  console.log(await spawn(finish(ok), { worker: 1 }));
 }

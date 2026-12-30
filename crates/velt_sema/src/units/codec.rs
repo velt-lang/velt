@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Until the unit is saved (#2943 M2).
 
 pub(crate) mod ast_refs;
+pub(crate) mod away;
 pub(crate) mod content;
 mod def_table;
 mod defs;
@@ -139,6 +140,8 @@ pub(crate) struct Writer {
     pub(crate) ast_bytes: usize,
     /// The program's own numbers, kept out of the bytes ([`content`]).
     aside: Option<content::Asides>,
+    /// No place is written ([`shape_of`]).
+    placeless: bool,
 }
 
 impl Writer {
@@ -154,6 +157,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: false,
         }
     }
 
@@ -175,6 +179,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: w.placeless,
         }
     }
 
@@ -745,8 +750,8 @@ pub(crate) use ast_refs::{Arena, AstNode};
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{
-    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, unit_module_paths,
-    Opened, FORMAT,
+    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, shape_of,
+    unit_module_paths, Opened, FORMAT,
 };
 
 impl Reader<'_> {

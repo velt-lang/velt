@@ -88,11 +88,16 @@ pub(crate) const USERS: &[Users] = &[
         binaries: &["docs"],
     },
     // What a build starts in the background outlives the launcher and `velt` (`background_outlives_velt`
-    // builds the launcher, and reads how vpm runs the compiler).
+    // builds the launcher, and reads how vpm runs the compiler). What is kept for the next command is used
+    // through it (`launcher_answers` builds it, `check_again` reads which variables it sets).
     Users {
         package: "velt-launcher",
         goldens: &[],
-        binaries: &["background_outlives_velt"],
+        binaries: &[
+            "background_outlives_velt",
+            "launcher_answers",
+            "check_again",
+        ],
     },
     Users {
         package: "vpm",
