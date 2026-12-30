@@ -34,7 +34,6 @@
 //!
 //! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use velt_loader::Loaded;
@@ -43,6 +42,7 @@ use super::{all_std, BuildOptions, CheckScope, Session};
 
 mod bodies;
 mod checks;
+mod places;
 use bodies::Used;
 use checks::Checks;
 
@@ -202,6 +202,9 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
 
 /// Is the program to be loaded for std's unit first, or for a whole build (module docs)?
 pub(super) fn loads_for_unit(opts: &BuildOptions, scope: &CheckScope, note: &Note) -> bool {
+    // How large the program is only its load tells, so another place's note may not be for it.
+    let none = Note::default();
+    let note = if note.elsewhere { &none } else { note };
     if all_std::always() || note.many_rounds(scope.check_only).is_some() {
         return all_std::always();
     }
@@ -316,59 +319,6 @@ impl Note {
     fn with_checks(mut self, checks: &Note, now: u64) -> Note {
         self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
         self
-    }
-
-    /// The note of the program's place, else the one of its name.
-    fn read(
-        cache: &velt_build_cache::Cache,
-        opts: &BuildOptions,
-        check_only: bool,
-    ) -> Option<Note> {
-        let at = |path: Option<PathBuf>| {
-            let path = path?;
-            let note = Note::parse(&std::fs::read_to_string(&path).ok()?)?;
-            cache.used_own(&path);
-            Some(note)
-        };
-        at(Note::path(cache, opts, check_only)).or_else(|| {
-            let note = at(Note::path_by_name(cache, opts, check_only))?;
-            Some(Note {
-                elsewhere: true,
-                ..note
-            })
-        })
-    }
-
-    /// The note for a program that is `large` or not: one of its name tells nothing of a small one.
-    fn for_size(&self, large: bool) -> Note {
-        match self.elsewhere && !large {
-            true => Note::default(),
-            false => self.clone(),
-        }
-    }
-
-    fn path(
-        cache: &velt_build_cache::Cache,
-        opts: &BuildOptions,
-        check_only: bool,
-    ) -> Option<PathBuf> {
-        let input = std::fs::canonicalize(&opts.input).ok()?;
-        let mut name = velt_build_cache::KeyHasher::new();
-        name.part(input.as_os_str().as_encoded_bytes());
-        name.part(&[u8::from(check_only)]);
-        Some(cache.own_dir(KIND).join(name.finish().hex()))
-    }
-
-    fn path_by_name(
-        cache: &velt_build_cache::Cache,
-        opts: &BuildOptions,
-        check_only: bool,
-    ) -> Option<PathBuf> {
-        let mut name = velt_build_cache::KeyHasher::new();
-        name.part(b"by name");
-        name.part(opts.program_name()?.as_bytes());
-        name.part(&[u8::from(check_only)]);
-        Some(cache.own_dir(KIND).join(name.finish().hex()))
     }
 
     fn parse(text: &str) -> Option<Note> {

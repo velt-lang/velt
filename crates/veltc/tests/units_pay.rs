@@ -551,7 +551,8 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     let large = "// a line of a large program\n".repeat(1600);
     let uses = "console.log(JSON.stringify([1]), \"a-b\".replace(/-/g, \"+\"));\n";
     let text = |start: &str| format!("{start}{FETCHES}{uses}");
-    // Which of the checks and builds of the program in `at` go by the unit, and what the last printed.
+    let loads = std::cell::RefCell::new(vec![]);
+    // Which of the checks and builds of the program in `at` go by the unit; and how often each loaded it.
     let ways = |at: &str, command: &str, times: usize| {
         let at = dir.join(at);
         let args = match command {
@@ -561,6 +562,8 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
         let go = |_| {
             let (ok, _, said) = velt_counting(&at, dir, "cache", &args, None, "1");
             assert!(ok, "{said}");
+            let again = said.contains("loaded again");
+            loads.borrow_mut().push(1 + usize::from(again));
             said.contains(LOADED)
         };
         (0..times).map(go).collect::<Vec<bool>>()
@@ -576,6 +579,8 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     }
     // A small program of that name costs less by the unit, and isn't held to what a large one takes.
     checkout(&dir.join("small"), &text(""));
+    loads.borrow_mut().clear();
     assert_eq!(ways("small", "check", 3), [true; 3]);
+    assert_eq!(loads.take(), [1; 3], "it is loaded for the unit at once");
     assert_eq!(ways("second", "check", 1), [false]);
 }
