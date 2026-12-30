@@ -63,11 +63,24 @@ async function writes(levels: i64): Promise<string> {
   }
 }
 
+// Print on the worker that runs out of stack. No turn back to the host is needed.
+// With an already due timer there need not be a turn back even at an await.
+async function finish(ok: bool, text: string, timer: bool): Promise<bool> {
+  console.log(ok, text);
+  if (timer) {
+    const s = sleep(20);
+    const until = performance.now() + 30;
+    while (performance.now() < until) {}
+    await s;
+  }
+  return down(1000000, page(1.0)).a.a > 0.0;
+}
+
 async function main() {
   const asks = asked() as i64;
   const worker = asks % 100;
   const levels: i64 = asks < 100 ? 3000 : 200;
-  // To stderr, which is written at once: what stdout still holds at a trap is lost (#8015).
-  console.error(await spawn(run(100), { worker }), await spawn(writes(levels), { worker }));
-  console.log(await spawn(run(1000000), { worker }));
+  const ok = await spawn(run(100), { worker });
+  const text = await spawn(writes(levels), { worker });
+  console.log(await spawn(finish(ok, text, asks === 200), { worker }));
 }

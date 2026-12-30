@@ -108,7 +108,7 @@ fn desugar(
     };
     let index = || syn.name(&syn.index);
     let var = |kind, pattern, ty, init| {
-        syn.stmt(StmtKind::Var(ast::VarDecl {
+        syn.stmt(StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
             ty,
@@ -116,7 +116,7 @@ fn desugar(
             span: syn.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     };
     let read = velt_common::std_key!(array_entry_at);
     let pair = ast::Expr {
@@ -137,7 +137,7 @@ fn desugar(
     let bind = var(p.kind, p.pattern.clone(), None, pair);
     let more = syn.binary(ast::BinaryOp::Lt, index(), syn.member(xs(), "length"));
     let mut walk = syn.stmt(StmtKind::While {
-        cond: more,
+        cond: Box::new(more),
         body: syn.block(vec![bind, step, body]),
     });
     if let Some(l) = p.label {
@@ -149,7 +149,7 @@ fn desugar(
     let start = var(
         ast::VarKind::Let,
         syn.ident_pat(&syn.index),
-        Some(syn.named_type("usize")),
+        Some(Box::new(syn.named_type("usize"))),
         syn.int(0),
     );
     let mut stmts = vec![start, walk];

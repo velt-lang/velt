@@ -6,6 +6,8 @@ use std::time::Duration;
 use velt_codegen_cl::{CacheStats, CodeCache};
 use velt_vir::vir;
 
+use crate::driver::memory::give_back;
+
 /// A code generation backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -71,7 +73,8 @@ impl Backend {
     /// object; LLVM one per codegen unit (`units`, see `velt_codegen_llvm::emit_objects_timed`).
     /// Both go through the machine's build cache (`build_cache`); the stats say how much came
     /// from it (Cranelift: functions; LLVM: codegen units), `None` without a cache. The caller is
-    /// done with `program`: Cranelift frees its functions' code once they are compiled.
+    /// done with `program`: Cranelift frees its functions' code once they are compiled, LLVM puts it
+    /// away small once the units are split.
     pub fn emit_objects(
         self,
         program: &mut vir::Program,
@@ -94,8 +97,9 @@ impl Backend {
                 let filling = std::env::var_os("VELT_STD_OBJECT_FILL").is_some();
                 let cache = cache.filter(|_| !filling).map(crate::build_cache::Objects);
                 let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
-                let (objs, stats) =
-                    velt_codegen_llvm::emit_objects_cached(program, opts, units, timings, cache)?;
+                let (objs, stats) = velt_codegen_llvm::emit_objects_packing(
+                    program, opts, units, timings, cache, &give_back,
+                )?;
                 Ok((objs, cache.map(|_| stats)))
             }
         }

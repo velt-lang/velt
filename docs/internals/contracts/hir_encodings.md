@@ -2575,6 +2575,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type. `F` may be a `Generator<T>` or an `AsyncGenerator<T>` itself (#5864): a cast of an `any`
   to it, or to a type holding it, passes a generator of another type through the same function; a
   value that is no generator is the cast's `TypeError`. Empty in a program without such conversions.
+  A function whose name begins with `hir::METHOD_VIEW` (#7925) is another one for its result type: the
+  closure it returns calls `f` without its first argument, and passes that as `f`'s `this` where `f`
+  takes one. The glue of a write through `any` calls it for a field that holds an object literal's
+  method using `this`; a read or call there takes the `f` it holds (`FnWrapped::Method`).
 
 ## Object built-ins (issue #925)
 

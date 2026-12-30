@@ -9,7 +9,7 @@
 //! reads the disk. Per thread, as [`crate::probe`]'s notes are.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +26,9 @@ struct Known {
     /// package's boundary (`crate::graph`).
     past: HashMap<(PathBuf, PathBuf), bool>,
     stats: HashMap<OsString, (u64, u128)>,
+    /// Import candidates asked for that were no file: to compare with ([`asked`]), never an answer, as
+    /// one can be made during a build.
+    missed: HashSet<OsString>,
 }
 
 thread_local! {
@@ -122,6 +125,8 @@ fn lookup(path: &Path) -> (Kind, Stat) {
         let stat = meta.as_ref().and_then(probe::stat_of);
         if let (Kind::File, Some(stat), Some(k)) = (kind, stat, known.as_mut()) {
             k.stats.insert(key.to_owned(), stat);
+        } else if let Some(k) = known.as_mut() {
+            k.missed.insert(key.to_owned());
         }
         (kind, stat)
     })
@@ -147,6 +152,18 @@ pub fn stat(path: &Path) -> Stat {
 /// a check for changes since a listing must ask the file system again.
 pub fn known_stat(path: &Path) -> Stat {
     KNOWN.with(|k| k.borrow().as_ref()?.stats.get(path.as_os_str()).copied())
+}
+
+/// What was asked for so far: `f` is given the files found, each with its size and time ([`known_stat`]),
+/// and the candidates that were none. `None` outside [`while_files_stay`], where nothing is kept.
+pub fn asked<T>(
+    f: impl FnOnce(&HashMap<OsString, (u64, u128)>, &HashSet<OsString>) -> T,
+) -> Option<T> {
+    KNOWN.with(|k| {
+        let known = k.borrow();
+        let known = known.as_ref()?;
+        Some(f(&known.stats, &known.missed))
+    })
 }
 
 #[cfg(test)]

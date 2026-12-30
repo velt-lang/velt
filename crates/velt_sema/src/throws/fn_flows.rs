@@ -180,13 +180,6 @@ impl Ctx<'_> {
         self.fn_sites.vars.get(n as usize).copied()
     }
 
-    /// The type of the parameter or field named at `name` is written at `ty`.
-    pub(crate) fn note_written_type(&mut self, name: Span, ty: Span) {
-        if name != Span::DUMMY && ty != Span::DUMMY {
-            self.fn_sites.written.insert(name, ty);
-        }
-    }
-
     /// The site written within `range` (the outermost one) whose type is `t`'s function type,
     /// or its promise type (`promise_sites`).
     pub(crate) fn site_in(&self, range: Span, t: TyId) -> Option<Span> {

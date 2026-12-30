@@ -26,7 +26,7 @@ export async function fsOpenReadRange(path: string, start: u64, end: u64): Promi
 
 export function fsReaderOpenedStats(r: u64): IoResult<Stats> {
   const s = closed();
-  const none: Stats = { size: 0, mtimeMs: 0, file: false, dir: false, symlink: false };
+  const none: Stats = { size: 0, mtimeMs: 0, bits: 0, user: 0, group: 0 };
   return { code: s.code, message: s.message, value: none };
 }
 

@@ -779,11 +779,11 @@ pub(super) fn wrap(blk: &ast::Block) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
+            type_params: vec![].into(),
+            params: vec![].into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Block(blk.clone()),
+            body: ast::ArrowBody::Block(Box::new(blk.clone())),
             is_async: false,
         },
         span: blk.span,

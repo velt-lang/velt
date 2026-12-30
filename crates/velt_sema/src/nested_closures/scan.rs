@@ -105,7 +105,7 @@ impl Scan {
 
     /// The names that `params`, each a name and its pattern, bind.
     pub(super) fn bound<'a>(
-        params: impl Iterator<Item = (&'a ast::Ident, &'a Option<ast::Pattern>)>,
+        params: impl Iterator<Item = (&'a ast::Ident, &'a Option<Box<ast::Pattern>>)>,
     ) -> Scan {
         let mut s = Scan::default();
         for (name, pattern) in params {
@@ -400,7 +400,7 @@ pub(super) fn param_inits(ps: &[ast::Param]) -> bool {
         }
     }
     ps.iter()
-        .any(|p| p.default.is_some() || p.optional || p.pattern.as_ref().is_some_and(pat))
+        .any(|p| p.default.is_some() || p.optional || p.pattern.as_deref().is_some_and(pat))
 }
 
 pub(crate) fn scan_stmt(st: &ast::Stmt) -> Scan {
@@ -434,7 +434,7 @@ fn stmt_returns_value(s: &ast::Stmt) -> bool {
         } => {
             returns_value(body)
                 || catch.as_ref().is_some_and(|(_, c)| returns_value(c))
-                || finally.as_ref().is_some_and(returns_value)
+                || finally.as_deref().is_some_and(returns_value)
         }
         _ => false,
     }

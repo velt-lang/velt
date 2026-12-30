@@ -220,14 +220,14 @@ fn in_trap_try(
                 span,
             };
             let block = |stmts| ast::Block { stmts, span };
-            *body = ast::ArrowBody::Block(block(vec![stmt(ast::StmtKind::Try {
-                body: block(vec![tried]),
+            *body = ast::ArrowBody::Block(Box::new(block(vec![stmt(ast::StmtKind::Try {
+                body: Box::new(block(vec![tried])),
                 catch: Some((
-                    Some(pattern),
+                    Some(Box::new(pattern)),
                     block(vec![stmt(ast::StmtKind::Expr(report))]),
                 )),
                 finally: None,
-            })]));
+            })])));
         }
     }
     arrow

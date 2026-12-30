@@ -168,6 +168,11 @@ export function findHeld(s: usize): void {
   }
 }
 
+/** Has question `s` answers (`findHeld`): they led to no more objects than are looked at? */
+export function isAnswered(s: usize): bool {
+  return m.vlen(m.ld(s + OBJECTS)) <= LIMIT;
+}
+
 /** Does something outside hold `object`, one question `s` is about, or what leads to it? */
 export function isHeld(s: usize, object: usize): bool {
   return m.vat(m.ld(s + REFS), m.ld(placeOf(s, object) + 8)) === SEEN;

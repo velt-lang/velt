@@ -210,7 +210,11 @@ export class InflateDecoder {
           return;
         }
       } else if (state == NEXT) {
-        if (this.available() > 0) {
+        if (this.available() > 0 && b.inp[b.ip] == 0) {
+          // What `tar` fills its last block with: no member starts so, and the rest is left out, as
+          // `gzip` and Node do.
+          this.#state = DONE;
+        } else if (this.available() > 0) {
           b.restart();
           this.#state = HEAD;
         } else if (this.#last) {

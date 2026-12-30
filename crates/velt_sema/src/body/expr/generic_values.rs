@@ -167,7 +167,7 @@ impl FnCx<'_, '_> {
         let plain = ast::Expr {
             id: e.id,
             kind: ast::ExprKind::Arrow {
-                type_params: vec![],
+                type_params: vec![].into(),
                 params: params.clone(),
                 ret: ret.clone(),
                 throws: throws.clone(),
@@ -611,7 +611,7 @@ impl FnCx<'_, '_> {
             optional: false,
         });
         mk(ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params,
             ret: None,
             throws: None,
@@ -665,7 +665,7 @@ impl FnCx<'_, '_> {
         let plain = ast::Expr {
             id: e.id,
             kind: ast::ExprKind::Arrow {
-                type_params: vec![],
+                type_params: vec![].into(),
                 params: params.clone(),
                 ret: ret.clone(),
                 throws: throws.clone(),
