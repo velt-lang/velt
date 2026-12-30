@@ -490,7 +490,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     let kept = kit.replace("{ 1 }", "{ 10 }");
     let out = d.reload(&[("kit/src/lib.velt", &kept)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let bare = kit.replace("SAFETY: nothing", "Nothing");
+    let bare = kit.replacen("SAFETY: nothing", "Nothing", 1);
     refused(&[d.reload(&[("kit/src/lib.velt", &bare)])], "unsafe code");
     let raw = main.replace("return 2;", "return unsafe { 3 };");
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");

@@ -231,6 +231,8 @@ impl Differential {
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
+        // What the running version's functions may assume of their arguments holds for the next one.
+        cold.dev_params = warm.dev_params.clone();
         self.closures = warm.closures.take().unwrap_or_default();
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
@@ -252,6 +254,7 @@ impl Differential {
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
         let (warm_lines, cold_lines) = (lines(&program), lines(&built));
+        let dbg = (Some(program.to_string()), Some(built.to_string()));
         let (warm, cold) = comparable(program, built);
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
@@ -268,6 +271,10 @@ impl Differential {
         }
         for (name, places) in &cold_lines {
             let now = warm_lines.get(name).unwrap_or(places);
+            if now != places {
+                let of = |t: &str| t.split("\nfn").find(|f| f.lines().next().is_some_and(|l| l.contains(name.as_str()))).map(String::from);
+                eprintln!("DBG {name}\n{:?}\n--- cold\n{:?}", dbg.0.as_deref().and_then(of), dbg.1.as_deref().and_then(of));
+            }
             assert_eq!(
                 now, places,
                 "{files:?}: the line table of {name}, warm and cold"

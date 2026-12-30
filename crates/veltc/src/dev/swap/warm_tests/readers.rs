@@ -122,10 +122,16 @@ function make(): number {
   a.run = () => b.n;
   return (a.run?.() ?? 0) + a.n + b.n + c.n;
 }
+// (Nodes have two owners before.)
+function both(): number {
+  const n = new Node();
+  const m = [n, n];
+  return m[0].n + m[1].n;
+}
 function main() {
   const r = new Ring();
   r.next = r;
-  console.log(make(), r.next === r);
+  console.log(make(), both(), r.next === r);
 }
 ";
     let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
@@ -175,6 +181,8 @@ function main() {
     );
     let twice = once.replace("given(ops);", "given(ops); given(ops);");
     for version in [once.as_str(), &twice, &once, util] {
+        // (The summary leaves another use of a module's variable to the cold front end.)
+        d.interfaces = None;
         let out = d.reload(&[("util.velt", version)]);
         assert!(matches!(out, Reload::Warm), "{out:?} {:?}", d.whole);
     }
