@@ -195,10 +195,13 @@ fn an_importer_with_an_error() {
 /// Links, from and to.
 type Links<'a> = &'a [(&'a str, &'a str)];
 
+/// Files, each with its text.
+type Files<'a> = &'a [(&'a str, &'a str)];
+
 /// Asks for a rename of `make` and one of `LIMIT` in the first of `files`, on disk with `links` between them;
 /// with the workspace's folder (`ws`, if there is one) and without.
 #[cfg(unix)]
-fn asked_on_disk(files: &[(&str, &str)], links: Links) -> Vec<[Result<usize, String>; 2]> {
+fn asked_on_disk(files: Files, links: Links) -> Vec<[Result<usize, String>; 2]> {
     let tmp = tempfile::tempdir().unwrap();
     for (link, to) in links {
         let link = tmp.path().join(link);
@@ -242,7 +245,7 @@ fn importers_behind_links_and_in_hidden_folders() {
     let make = |spec: &str| format!("import {{ make }} from \"{spec}\";\nconsole.log(make());");
     let (up, npm) = (make("../il"), make("../../il"));
     let (linked, folder) = (make("./node_modules/core/il"), make("./node_modules/core"));
-    let cases: [(&[(&str, &str)], Links, &str); 6] = [
+    let cases: [(Files, Links, &str); 6] = [
         (&[("il.velt", LIB), (".example/u.velt", &up)], &[], "u.velt"),
         (&[("il.velt", LIB), ("target/u.velt", &up)], &[], "u.velt"),
         (
