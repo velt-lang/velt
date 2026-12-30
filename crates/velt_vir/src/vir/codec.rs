@@ -313,6 +313,26 @@ impl<T: Codec> Codec for Vec<T> {
     }
 }
 
+/// As the list of its steps.
+impl Codec for ProjPath {
+    fn enc(&self, w: &mut Writer) {
+        w.int(self.len() as u64);
+        for step in self {
+            step.enc(w);
+        }
+    }
+    #[inline]
+    fn dec(r: &mut Reader) -> Self {
+        match r.length() {
+            0 => ProjPath::new(),
+            1 => ProjPath::one(Proj::dec(r)),
+            n => (0..n)
+                .map_while(|_| (!r.failed).then(|| Proj::dec(r)))
+                .collect(),
+        }
+    }
+}
+
 impl<T: Codec> Codec for Option<T> {
     fn enc(&self, w: &mut Writer) {
         match self {

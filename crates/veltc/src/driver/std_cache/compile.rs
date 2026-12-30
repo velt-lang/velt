@@ -350,7 +350,7 @@ mod tests {
     fn word(p: u32) -> Place {
         Place {
             local: Local(p),
-            proj: vec![Proj::Deref(Ty::Agg(AggId(1))), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(AggId(1))), Proj::Field(0)].into(),
         }
     }
 
@@ -450,7 +450,7 @@ mod tests {
         main.locals.push(LocalDecl::new(Ty::I64, None)); // 3: the result
         let cell = Place {
             local: Local(1),
-            proj: vec![Proj::Field(0)],
+            proj: [Proj::Field(0)].into(),
         };
         main.blocks = vec![
             BasicBlock {
