@@ -248,6 +248,7 @@ fn a_share_too_small_for_a_call_goes_to_the_next_caller() {
 fn wants_of(p: &Program) -> Vec<u64> {
     let (mut state, sccs) = round(p);
     let budget = Budget {
+        program: 0,
         remaining: 0,
         own: FxHashMap::default(),
         set_aside: vec![],
