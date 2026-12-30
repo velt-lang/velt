@@ -7,6 +7,8 @@
 
 use velt_vir::vir::Program;
 
+use super::{BuildError, Session};
+
 /// C library functions std calls that touch only the program's memory or this thread's error
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
@@ -381,6 +383,24 @@ fn reason(symbol: &str) -> Option<String> {
         return None;
     }
     Some(format!("a runtime function `{symbol}`"))
+}
+
+/// In a source generator host ([`Session::generator_build`]): an error when the generators reach
+/// outside the program. A generator is a pure function of its request, which makes its output
+/// cacheable and running it at compile time safe (docs/internals/design/source-generators.md
+/// "Running generators").
+pub fn check_generator_host(sess: &mut Session, program: &Program) -> Result<(), BuildError> {
+    if !sess.generator_build {
+        return Ok(());
+    }
+    let reaches = generator_reaches(program);
+    if reaches == "-" {
+        return Ok(());
+    }
+    Err(BuildError::Failed(format!(
+        "a source generator cannot reach {reaches}: it runs at compile time and gets everything \
+         from its request"
+    )))
 }
 
 #[cfg(test)]
