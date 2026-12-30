@@ -89,10 +89,9 @@ fn a_file_far_from_the_program_is_called_by_its_folder() {
     let opts = build(at("app/main.velt"), NamesFor::Anyone, None);
     assert_eq!(shown(&opts, &at("app/main.velt")).unwrap(), "main.velt");
     assert_eq!(shown(&opts, &at("lib/x.velt")).unwrap(), "../lib/x.velt");
-    let far = at("")
-        .parent()
-        .unwrap()
-        .parent()
+    let far = at("app")
+        .ancestors()
+        .last()
         .unwrap()
         .join("other/me/lib/x.velt");
     assert_eq!(shown(&opts, &far).unwrap(), "lib/x.velt");
