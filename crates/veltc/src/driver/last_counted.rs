@@ -28,6 +28,7 @@
 //!
 //! An entry that is missing, damaged or another compiler's costs the passes of a first build.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use velt_build_cache::Key;
@@ -49,7 +50,7 @@ const MOST_BUILDS: u32 = 50;
 const MOST_GROWTH: usize = 110;
 
 /// What the last build of a program left.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Entry {
     /// How many builds in a row started from another one's types.
     builds: u32,
@@ -105,7 +106,8 @@ impl Entry {
 /// Where the last build of a program left its counted types, and what they were.
 pub(super) struct LastCounted {
     key: Key,
-    last: Entry,
+    /// Not read for a version, which starts from the version before, until it leaves its own.
+    last: Option<Entry>,
     /// What to start from where `last` isn't fit to.
     starter: Option<CountedSeed>,
     /// It is of a version of a running program, which starts from the version before.
@@ -244,21 +246,22 @@ impl LastCounted {
         };
         let version = sess.dev_start == DevStart::Next;
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
-            Ok("off") => (Entry::default(), None),
+            Ok("off") => (Some(Entry::default()), None),
             Ok(package) => {
                 let mut starters =
                     (STARTS.iter()).filter_map(|s| starter_of(cache, &target, package, *s));
                 let starter = starters.find(|s| s.names_no_more(program));
-                (Entry::default(), starter)
+                (Some(Entry::default()), starter)
             }
+            Err(_) if version => (None, None),
             Err(_) => {
                 let last = entry(cache, &key).unwrap_or_default();
-                let first = !last.is_fit() && !version;
+                let first = !last.is_fit();
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
                 let package = || starter_for(cache, &target, &sess.starter_files, program);
                 let starter = build.or_else(|| first.then(package).flatten());
-                (last, starter)
+                (Some(last), starter)
             }
         };
         Some(LastCounted {
@@ -271,10 +274,10 @@ impl LastCounted {
 
     /// The types to start from; `None` for a build from nothing.
     pub(super) fn seed(&self) -> Option<&CountedSeed> {
-        match self.last.is_fit() {
+        match &self.last {
             _ if self.version => None,
-            true => Some(&self.last.seed),
-            false => self.starter.as_ref(),
+            Some(last) if last.is_fit() => Some(&last.seed),
+            _ => self.starter.as_ref(),
         }
     }
 
@@ -282,10 +285,15 @@ impl LastCounted {
     pub(super) fn keep(&self, seed: CountedSeed) {
         if let Some(cache) = build_cache::cache() {
             // One that started from another's entry, or from nothing, is the first of its own.
-            let first = !self.version && !self.last.is_fit();
+            let read = || entry(cache, &self.key).unwrap_or_default();
+            let last = self
+                .last
+                .as_ref()
+                .map_or_else(|| Cow::Owned(read()), Cow::Borrowed);
+            let first = !self.version && !last.is_fit();
             let next = match first {
                 true => Entry::first(seed),
-                false => self.last.next(seed),
+                false => last.next(seed),
             };
             let text = next.to_text();
             cache.replace_key(KIND, &self.key, text.as_bytes());

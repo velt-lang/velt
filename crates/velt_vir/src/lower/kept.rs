@@ -34,6 +34,13 @@ pub(super) use answers::About;
 mod places;
 use places::Places;
 
+#[path = "delta.rs"]
+mod delta;
+pub use delta::Delta;
+
+#[path = "grown.rs"]
+pub(super) mod grown;
+
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
 pub struct KeptLowering {
@@ -62,49 +69,6 @@ impl Drop for KeptLowering {
 // holds what they share (the `Rc`s of the context are its own; the programs `finish_kept`
 // makes share nothing with it): a kept lowering is used on one thread at a time.
 unsafe impl Send for KeptLowering {}
-
-/// What a splice changed in the program the kept lowering last gave: the functions it lowered
-/// (again or new), by index, and the program's tables as they are now.
-pub struct Delta {
-    pub funcs: Vec<(u32, vir::Function)>,
-    /// The program's function count.
-    pub len: usize,
-    pub aggs: Vec<vir::AggLayout>,
-    pub externs: Vec<vir::ExternFn>,
-    pub statics: Vec<vir::StaticData>,
-    pub files: Vec<String>,
-    pub debug_types: Vec<vir::DebugTy>,
-}
-
-impl Delta {
-    /// Make `program` (the last version, its functions possibly optimized since) this version:
-    /// the indices of the functions it changed.
-    pub fn apply(self, program: &mut vir::Program) -> Vec<usize> {
-        let placeholder = |i: usize| {
-            vir::Function::new(
-                format!("#{i}"),
-                vec![],
-                vir::Ty::Unit,
-                vir::Linkage::Internal,
-            )
-        };
-        while program.funcs.len() < self.len {
-            let i = program.funcs.len();
-            program.funcs.push(placeholder(i));
-        }
-        let changed: Vec<usize> = self.funcs.iter().map(|(i, _)| *i as usize).collect();
-        for (i, f) in self.funcs {
-            program.funcs[i as usize] = f;
-        }
-        super::keys::disambiguate(&mut program.funcs);
-        program.aggs = self.aggs;
-        program.externs = self.externs;
-        program.statics = self.statics;
-        program.files = self.files;
-        program.debug_types = self.debug_types;
-        changed
-    }
-}
 
 /// A refused splice: why, and the program handed to it.
 pub type Refused = (String, Box<hir::Program>);
@@ -663,9 +627,11 @@ impl Cx<'_> {
         Delta {
             funcs: self.take_bodies(which.into_iter()),
             len: self.funcs.len(),
-            aggs: self.aggs.clone(),
+            #[cfg(debug_assertions)]
+            whole: delta::tables(&self.aggs, &self.statics),
+            aggs: self.aggs.take_new(),
             externs: self.externs.clone(),
-            statics: self.statics.clone(),
+            statics: self.statics.take_new(),
             files: self
                 .locs
                 .as_ref()

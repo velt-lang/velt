@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, DefId};
 
+use super::kept::grown::Grown;
 use super::layout::Layouts;
 pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
@@ -85,18 +86,18 @@ impl<'h> Cx<'h> {
             deferred_new: vec![],
             versioned: 0,
             types,
-            aggs: vec![AggLayout {
+            aggs: Grown::of(vec![AggLayout {
                 name: "string".into(),
                 size: 24,
                 align: 8,
                 fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
-            }],
+            }]),
             externs: vec![],
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
             extern_map: FxHashMap::default(),
             c_shapes: Vec::new(),
-            statics: vec![],
+            statics: Grown::of(vec![]),
             module_desc: None,
             static_atomics: FxHashMap::default(),
             slot_index: (hir.module_state().iter())
@@ -247,12 +248,12 @@ impl<'h> Cx<'h> {
         self.check_forms();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
-        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());
         vir::Program {
-            aggs: self.aggs,
+            aggs: self.aggs.into_all(),
             funcs,
             externs: self.externs,
-            statics: self.statics,
+            statics: self.statics.into_all(),
             files: (self.locs).map_or_else(Vec::new, |m| {
                 std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
             }),
@@ -269,10 +270,10 @@ impl<'h> Cx<'h> {
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
         vir::Program {
-            aggs: self.aggs.clone(),
+            aggs: self.aggs.tell_all(),
             funcs,
             externs: self.externs.clone(),
-            statics: self.statics.clone(),
+            statics: self.statics.tell_all(),
             files: self
                 .locs
                 .as_ref()
