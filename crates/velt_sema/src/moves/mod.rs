@@ -694,7 +694,7 @@ impl Moves<'_> {
                 finally,
             } => {
                 let walk = |m: &mut Self, st: &mut Flow| {
-                    m.try_stmt(body, catch.as_ref(), finally.as_ref(), st);
+                    m.try_stmt(body, catch.as_ref(), finally.as_deref(), st);
                 };
                 match finally {
                     Some(_) => self.walked_once(s, st, walk),

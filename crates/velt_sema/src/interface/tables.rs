@@ -5,6 +5,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use super::hashing::{finish, unordered, Hashing};
+use super::types::Named;
 use crate::hir::{self, DecoratorTarget};
 
 /// Each kind of fact and its hash, in a fixed order.

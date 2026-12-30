@@ -288,6 +288,15 @@ impl FnCx<'_, '_> {
             });
             return self.expr(&cond, None, crate::body::Want::Move);
         }
+        // The temporary of an array literal taken apart holds a group of a match or an `s[i]`, as a
+        // variable of the program may (`const [a = "d"] = [m[1]]`).
+        if s.ty == self.cx.ty.str_ && self.missing_untested(&s, value) {
+            let s = match self.group_or(s, default, span) {
+                Ok(either) => return either,
+                Err(s) => self.missing_option(s),
+            };
+            return self.nullish_checked(s, default, exp, span);
+        }
         if !self.is_three_state(s.ty) {
             return self.nullish_checked(s, default, exp, span);
         }
@@ -448,7 +457,7 @@ impl FnCx<'_, '_> {
         };
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant: v as u32,
             args: vec![inner],
         };

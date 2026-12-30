@@ -1,0 +1,2 @@
+fn_bound_void_plain.velt:3:16: error: mismatched types
+  = note: expected () => f64, found () => void

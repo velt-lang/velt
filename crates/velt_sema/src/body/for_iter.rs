@@ -340,7 +340,10 @@ impl FnCx<'_, '_> {
         let body = hir::Block {
             stmts: vec![
                 hir::Stmt {
-                    kind: S::LetPat { pat, init: value },
+                    kind: S::LetPat {
+                        pat: Box::new(pat),
+                        init: Box::new(value),
+                    },
                     span: names.at,
                 },
                 hir::Stmt {
@@ -353,8 +356,8 @@ impl FnCx<'_, '_> {
         };
         let lp = S::While {
             label,
-            cond: resume,
-            body,
+            cond: Box::new(resume),
+            body: Box::new(body),
             step: None,
         };
         let lp = hir::Stmt { kind: lp, span };
@@ -462,7 +465,11 @@ impl FnCx<'_, '_> {
     pub(super) fn delegate_closing(&mut self, lp: hir::Stmt, g: hir::Expr, at: Span) -> hir::Stmt {
         let u32_ = self.cx.ty.intern(TyKind::Int(IntTy::U32));
         let code = self.intrinsic_hir(Intrinsic::GeneratorReturn, vec![g], u32_, at);
-        let one = self.mk(H::Lit(hir::Lit::Int(GENERATOR_RETURNED)), u32_, at);
+        let one = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(GENERATOR_RETURNED))),
+            u32_,
+            at,
+        );
         let kind = H::Binary {
             op: hir::BinOp::Eq,
             lhs: Box::new(code),
@@ -471,7 +478,12 @@ impl FnCx<'_, '_> {
         let returned = self.mk(kind, self.cx.ty.bool_, at);
         let close = self.return_if(returned, at);
         let kind = S::If {
-            cond: self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![], self.cx.ty.bool_, at),
+            cond: Box::new(self.intrinsic_hir(
+                Intrinsic::GeneratorClosing,
+                vec![],
+                self.cx.ty.bool_,
+                at,
+            )),
             then: hir::Block {
                 stmts: vec![close],
                 value: None,
@@ -493,7 +505,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond,
+                cond: Box::new(cond),
                 then: hir::Block {
                     stmts: vec![ret],
                     value: None,
@@ -515,9 +527,9 @@ impl FnCx<'_, '_> {
         let span = lp.span;
         hir::Stmt {
             kind: S::Try {
-                body: block(vec![lp]),
+                body: Box::new(block(vec![lp])),
                 catch: None,
-                finally: Some(block(vec![fin])),
+                finally: Some(Box::new(block(vec![fin]))),
             },
             span,
         }
