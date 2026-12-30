@@ -231,6 +231,8 @@ impl Differential {
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
         cold.closures_before = Some(self.closures.clone());
         cold.closures_in_place = warm.literals_only;
+        // What the running version's functions may assume of their arguments holds for the next one.
+        cold.dev_params = warm.dev_params.clone();
         self.closures = warm.closures.take().unwrap_or_default();
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
