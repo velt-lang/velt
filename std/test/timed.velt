@@ -90,13 +90,17 @@ async function started(exe: string, env: Map<string, string>): Promise<ChildProc
       if (!(e instanceof SpawnError) || e.code != "ENOENT" || Date.now() > until) {
         throw e;
       }
-      if (isAside(exe)) {
+      if (existsSync(exe)) {
+        // There it is again, or what it needs to start isn't.
+        found++;
+        if (found > 20) {
+          throw e;
+        }
+      } else if (isAside(exe)) {
         await new Promise<void>((done) => {
           setTimeout(done, 5);
         });
-      } else if (existsSync(exe) && found < 20) {
-        found++;
-      } else if (!isAside(exe)) {
+      } else if (!existsSync(exe)) {
         throw e;
       }
     }
@@ -106,7 +110,12 @@ async function started(exe: string, env: Map<string, string>): Promise<ChildProc
 /** Is there what a link moved aside from `exe`? */
 function isAside(exe: string): bool {
   const old = `${basename(exe)}.old-`;
-  return readDirSync(dirname(exe)).some((name) => name.startsWith(old));
+  try {
+    return readDirSync(dirname(exe)).some((name) => name.startsWith(old));
+  } catch {
+    // The directory is gone too.
+    return false;
+  }
 }
 
 /** Kill `child` for `why`, unless the other timer already did. */
