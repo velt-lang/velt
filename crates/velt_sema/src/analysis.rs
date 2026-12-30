@@ -331,6 +331,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         });
     });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
+    let before = std::env::var_os("BLOCK").map(|_| block_state(cx));
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)
@@ -349,6 +350,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
             }
         }
     });
+    if let Some(before) = before {
+        block_written(cx, &before);
+    }
     timings::pass("ownership::check_exclusive", || {
         kept_rules::check_exclusive(cx)
     });
@@ -375,4 +379,31 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
     Some((uses?, defs))
+}
+
+fn block_state(cx: &ctx::Ctx) -> Vec<(u64, u64)> {
+    let of = units::codec::content_of::<Option<hir::Def>>;
+    (0..cx.defs.len())
+        .map(|i| (of(&cx.defs[i]), units::codec::content_of(&cx.info[i])))
+        .collect()
+}
+
+fn block_written(cx: &ctx::Ctx, before: &[(u64, u64)]) {
+    let now = block_state(cx);
+    let (mut defs, mut infos, mut exprs, mut soft) = (0, 0, 0usize, 0usize);
+    for (i, (a, b)) in before.iter().zip(&now).enumerate() {
+        if a.0 != b.0 {
+            defs += 1;
+            if let Some(hir::Def::Fn(f)) = &cx.defs[i] {
+                visit_ref::exprs(&f.body.block, &mut |_| exprs += 1);
+            }
+        }
+        if a.1 != b.1 {
+            infos += 1;
+            if let Some(f) = cx.try_fn(hir::DefId(i as u32)) {
+                soft += f.soft_moves.len();
+            }
+        }
+    }
+    eprintln!("BLOCK writes {defs} definitions of {} ({exprs} expressions of {} bytes), {infos} records ({soft} soft moves)", now.len(), std::mem::size_of::<hir::Expr>());
 }

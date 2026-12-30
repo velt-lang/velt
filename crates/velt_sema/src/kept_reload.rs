@@ -607,6 +607,32 @@ pub(crate) fn reanalyze(
     if crate::analysis::before_generated_differs(&mut cx) {
         return Err("other key orders or methods called through `any`".into());
     }
+    // MEASURING ONLY: the bodies that aren't the program's own are empty.
+    if let Some(what) = std::env::var_os("OWN_ONLY") {
+        let own = |cx: &Ctx, i: usize| {
+            cx.try_fn(DefId(i as u32)).is_some_and(|f| {
+                let s = &cx.scopes[f.module];
+                !s.is_std && !s.is_library
+            })
+        };
+        let (mut n, mut left) = (0, 0);
+        for i in 0..cx.defs.len() {
+            if own(&cx, i) {
+                left += 1;
+                if what != "2" {
+                    continue;
+                }
+            }
+            if what != "0" {
+                if let Some(crate::hir::Def::Fn(f)) = &mut cx.defs[i] {
+                    f.body.block.stmts.clear();
+                    f.body.block.value = None;
+                    n += 1;
+                }
+            }
+        }
+        eprintln!("OWN {left} functions kept, {n} emptied");
+    }
     crate::analyze_after_phase(&mut cx);
     // Such a pass went on without it: a conversion a cold check writes with a function of the module
     // is a panic here.
