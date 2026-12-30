@@ -187,7 +187,7 @@ impl Cx<'_> {
             .collect();
         let owned = old.map_or_else(EnvParts::default, |old| {
             self.env_parts_in(gone, &|d| match old.defs.get(d.0 as usize) {
-                Some(hir::Def::Fn(f)) => Some((f, old.closure_changes.get(&d).is_some())),
+                Some(hir::Def::Fn(f)) => Some((f, old.closure_changes.contains_key(&d))),
                 _ => None,
             })
         });
