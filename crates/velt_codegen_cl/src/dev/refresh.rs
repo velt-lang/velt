@@ -2,13 +2,19 @@
 //! names and types), takes over the running block: which initializers run again, and how the program
 //! hears of it (docs/internals/design/hot-reload.md "Module state").
 //!
-//! An initializer runs again when it changed, or when it read a slot that is made again, itself or
-//! in what it called: its value was made of the old one. A constant without a slot is in the code
-//! that uses it, so an initializer also runs again when it ran a function that changed though its
-//! own text did not ([`super::DevSession::edited_are`]). What it read and ran, it noted when it did
-//! ([`super::notes`]); one that has not come to its end, or left something running that may read
-//! more, counts as having read everything. A closure it only made, which will read the slot when it
-//! is called, is no reader: a component stays the one it is when a style it uses changes.
+//! An initializer runs again when the user changed it, or when it read a slot that is made again,
+//! itself or in what it called: its value was made of the old one. A constant without a slot is in the
+//! code that uses it, so an initializer also runs again when it ran a function that names an edited
+//! one though its own text did not change ([`super::DevSession::edited_are`]). What it read and ran,
+//! it noted when it did ([`super::notes`]); one that has not come to its end, or left something running
+//! that may read more, counts as having read everything the user changed. A closure it only made,
+//! which will read the slot when it is called, is no reader: a component stays the one it is when a
+//! style it uses changes.
+//!
+//! That a function's code differs is not enough: with more of std loaded, the same source is
+//! compiled otherwise, std's functions among them, and what was made with them would be the
+//! program's state thrown away by a save that has nothing to do with it. So both are asked for: other
+//! code, and a source that names what the user edited ([`Edited::touched`]).
 //!
 //! The program runs them at its first access of module state through the new version's descriptor,
 //! under the module lock (std/lang/hooks/module_blocks.velt `takeOver`), from the [`Record`] made
@@ -44,11 +50,10 @@ impl DevSession {
         self.memory = Some(bytes);
     }
 
-    /// The functions whose own text the next version changes (`greet`, `ui/user::User.greet`), said
-    /// before its reload. An initializer that ran one keeps its value; one that ran a function changed in
-    /// any other way, by a constant it uses, runs again.
-    pub fn edited_are(&mut self, functions: Vec<String>) {
-        self.edited = functions;
+    /// What the user edited of the next version, said before its reload; else every function of the
+    /// program that differs is taken to be edited in what it uses.
+    pub fn edited_are(&mut self, edited: Edited) {
+        self.edited = edited;
     }
 
     /// For tests: a reload waits this long after each function it puts in place, so that running
@@ -69,12 +74,15 @@ impl DevSession {
     ) -> Result<State, String> {
         let out = left_out(program);
         let was_out = std::mem::replace(&mut self.left_out, out);
-        let is_out = |k: &&String| slot_of(k).is_some_and(|s| self.left_out.contains(&s));
-        let changed: Vec<String> = changed.iter().filter(|k| !is_out(k)).cloned().collect();
         let edited = std::mem::take(&mut self.edited);
-        let used = |k: &&String| slot_of(k).is_none() && !is_of(k, &edited);
-        let ran: Vec<&str> = changed.iter().filter(used).map(|k| &**k).collect();
-        let changed: Vec<u32> = changed.iter().filter_map(|k| slot_of(k)).collect();
+        let ran = changed.iter().filter(|k| slot_of(k).is_none());
+        let ran: Vec<&str> = ran.filter(|k| edited.changes(k)).map(|k| &**k).collect();
+        let changed = changed.iter().filter_map(|k| slot_of(k));
+        let mut changed: Vec<u32> = changed.filter(|s| !self.left_out.contains(s)).collect();
+        let called = names(program, &changed);
+        let mut called = called.iter();
+        // One that did nothing until now has made no value.
+        changed.retain(|s| called.next().is_none_or(|n| edited.touches(n)) || was_out.contains(s));
         let waiting = !changed.is_empty();
         let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
         if changed.is_empty() && open.is_empty() && ran.is_empty() {
@@ -237,11 +245,58 @@ extern "C" fn until_in_place(record: *const [AtomicU64; HEAD]) {
     }
 }
 
+/// What the user changed from one version to the next, by the names in the source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Edited {
+    /// The functions whose own text differs, with their module (`greet`, `ui/user::User.greet`). An
+    /// initializer that ran one keeps its value.
+    pub functions: Vec<String>,
+    /// The constants, types and classes that differ, those that name one of them, and the functions
+    /// and methods that name any of these (`GAP`, `Theme`, `User.greet`): what may make
+    /// another value than before. `None`: that isn't known.
+    pub touched: Option<Vec<String>>,
+}
+
+impl Edited {
+    /// Does the function with this key, whose code differs, make other values for what the user
+    /// changed but in its own text?
+    fn changes(&self, key: &str) -> bool {
+        // Std names nothing of the program's, and its functions differ with what is loaded of it.
+        if key.starts_with(STD) || key.starts_with("_G") || is_of(key, &self.functions) {
+            return false;
+        }
+        let shown = super::roles::display(key);
+        let name = source_name(&shown);
+        self.touches(name.rsplit("::").next().unwrap_or(name))
+    }
+
+    /// Is what is called `name` in its module, or the class it is of, one of [`Self::touched`]?
+    fn touches(&self, name: &str) -> bool {
+        let Some(touched) = &self.touched else {
+            return true;
+        };
+        // A module's top-level statements are called by their file.
+        let name = if name.starts_with('<') { "<" } else { name };
+        let class = |n: &str| n.split('.').next() == Some(name) && !name.contains('.');
+        let whole = name.split('.').next();
+        (touched.iter()).any(|t| t == name || Some(&**t) == whole || class(t))
+    }
+}
+
+/// Std's functions' keys.
+const STD: &str = "_V3std";
+
+/// What the source calls the function `shown` (`ui/user::User.greet`), whatever closure of it that is;
+/// of a method of a type with type arguments, the type (`Box` of `Box<i64>.get`).
+fn source_name(shown: &str) -> &str {
+    let name = shown.split("::{closure#").next().unwrap_or(shown);
+    name.split('<').next().unwrap_or(name)
+}
+
 /// Is the function with this key one of `functions` (`greet`, `ui/user::User.greet`), or in one?
 pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
-    let name = super::roles::display(key);
-    let name = name.split("::{closure#").next().unwrap_or(&name);
-    let name = name.split('<').next().unwrap_or(name);
+    let shown = super::roles::display(key);
+    let name = source_name(&shown);
     functions.iter().any(|f| f == name)
 }
 
@@ -381,6 +436,44 @@ mod tests {
     use super::*;
     use crate::tests::FuncBuilder;
     use velt_vir::vir::{Function, Rvalue, StaticData, Ty};
+
+    #[test]
+    fn a_function_changes_what_it_makes_by_what_its_source_names() {
+        let key = velt_vir::mangle::mangle;
+        let of = |touched: &[&str]| Edited {
+            functions: vec!["ui/user::User.greet".into(), "main".into()],
+            touched: Some(touched.iter().map(|t| t.to_string()).collect()),
+        };
+        let edited = of(&["GAP", "Theme", "User.greet", "User.name", "wide"]);
+        for name in [
+            "GAP",
+            "ui/sizes::GAP",
+            "wide",
+            "wide::{closure#2}",
+            "wide<i64>",
+            "a::User.name",
+            "b::Theme.dark",
+            "c::User.greet",
+            "User<i64>.age",
+        ] {
+            assert!(edited.changes(&key(name)), "{name}");
+        }
+        for name in [
+            "ui/user::User.greet",
+            "User.age",
+            "narrow",
+            "main",
+            "std/collections/map::GAP",
+        ] {
+            assert!(!edited.changes(&key(name)), "{name}");
+        }
+        assert!(!of(&[]).changes(&key("wide")));
+        assert!(of(&["<"]).touches("<main.velt>") && !of(&["x"]).touches("<main.velt>"));
+        // Not known what: std's own differ for themselves all the same.
+        let unknown = Edited::default();
+        assert!(unknown.changes(&key("wide")) && unknown.touches("wide"));
+        assert!(!unknown.changes(&key("std/collections/map::Map.get")));
+    }
 
     /// What an initializer does is read of its body, put away or not.
     #[test]

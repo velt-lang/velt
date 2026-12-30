@@ -485,7 +485,7 @@ fn attempt(
             .representation_change(next)
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
-    let mut edited = vec![];
+    let mut edited = velt_codegen_cl::Edited::default();
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
             Some(own) => own,
@@ -498,7 +498,10 @@ fn attempt(
             carried.closures = closures;
         }
         if let Some(before) = &carried.own {
-            edited = super::edits::functions(before, &own, &opts.input);
+            edited = velt_codegen_cl::Edited {
+                functions: super::edits::functions(before, &own, &opts.input),
+                touched: super::edits::touched(before, &own),
+            };
         }
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);

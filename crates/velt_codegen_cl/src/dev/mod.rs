@@ -40,6 +40,7 @@ mod widening;
 
 pub use alike::Whole;
 pub use facts::{reader, FunctionRead};
+pub use refresh::Edited;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
@@ -117,8 +118,8 @@ pub struct DevSession {
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
     memory: Option<usize>,
-    /// The functions whose own text the next version changes ([`Self::edited_are`]).
-    edited: Vec<String>,
+    /// What the user edited of the next version ([`Self::edited_are`]).
+    edited: Edited,
     /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
     pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
@@ -216,7 +217,7 @@ impl DevSession {
             left_out: FxHashSet::default(),
             replaced_from: None,
             memory: None,
-            edited: vec![],
+            edited: Edited::default(),
             pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),

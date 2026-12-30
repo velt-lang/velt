@@ -190,8 +190,8 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    and store over the old values (std/lang/hooks/module_blocks.velt `takeOver`,
    `crates/velt_codegen_cl/src/dev/refresh.rs`). With them run the initializers whose values were
    made of a changed one: that read it, themselves or in a function they called, or ran a function
-   that a constant it uses changed. Not those that only made a closure that will read it (a
-   component stays the one it is when a style changes), and not those that ran a function the save
+   that names an edited constant, type or class. Not those that only made a closure that will read
+   it (a component stays the one it is when a style changes), and not those that ran a function the save
    edited: that value was made by the old one, as every other object in the program.
    - They run only once every function of the version is in place. A reload stores the functions one
      after the other, and the running program may reach the new descriptor through the first of them:
@@ -207,7 +207,15 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      say: a search from the initializer through everything it may call reaches, through its calls
      of function values, most of a large program. An initializer that has not come to its end, and
      one that started a promise or a task, which may read more later, counts as having read
-     everything, and so do all once the list is full (1.5 million notes).
+     everything, and so do all once the list is full (1.5 million notes): they run again when a
+     value or a constant is edited.
+   - What changed is asked of the source, not of the compiled code alone (veltc
+     `dev/edits/touched.rs`): the definitions whose text differs, those that name one of them, in
+     turn, and the functions that name one of all these. An initializer runs again when its code or
+     that of a function it ran differs *and* is among them. Code differs for other reasons: a save
+     that brings in more of std, or tells the compiler more of a function's callers, compiles the
+     same source otherwise, std's own functions among them, and running the initializers again
+     for that would throw away what the program has put in its values since.
    - A function that differs only in how it reaches std's hooks, in the program or in the hook
      library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
      (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
