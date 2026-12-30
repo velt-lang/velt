@@ -33,6 +33,10 @@
 //!
 //! Only builds without diagnostics get a stamp, so a build that warned warns every time.
 
+mod others;
+use others::compose_header;
+pub(crate) use others::with_others;
+
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -75,13 +79,19 @@ pub(crate) fn required<T>(build: impl FnOnce() -> T) -> T {
 
 /// The key of what a build is configured by (everything but the files it reads).
 pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
+    let input = format!("{:?}", vpm::relpath::absolute(&opts.input));
+    options_key_at(opts, backend, &input)
+}
+
+/// [`options_key`] of the program that `at` says the place of.
+pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) -> Key {
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
     h.part(&crate::build_cache::compiler_identity().0);
     // Its path too: two copies of one velt read std and the runtime beside each.
     h.part(format!("{:?}", std::env::current_exe().ok()).as_bytes());
     let BuildOptions {
-        input,
+        input: _, // `at`
         root_source,
         test_harness,
         packages, // From the manifest and lockfile, recorded with their directory, but for:
@@ -100,7 +110,7 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
     } = opts;
-    h.part(format!("{:?}", vpm::relpath::absolute(input)).as_bytes());
+    h.part(at.as_bytes());
     h.part(format!("{root_source:?} {test_harness}").as_bytes());
     let settings = format!(
         "{output:?} {release} {debug_info} {} {host:?} {cpu:?} {emit:?} {backend:?} \
@@ -351,10 +361,10 @@ pub(super) fn render(key: &Key, sm: &SourceMap, built: &Built) -> String {
 /// build is never a no-op. A head never holds one: heads are hashes, numbers and letters, or
 /// taken from a line already (a generator's lookups, [`compose`]'s entries), where a `\r`
 /// before the tab is inside the line.
-fn write_entries(s: &mut String, lines: &[(String, String)]) {
+fn write_entries<T: AsRef<str>>(s: &mut String, lines: &[(T, T)]) {
     // One character each: `str::contains` searches a word at a time (`memchr`).
     let breaks = |t: &str| t.contains('\n') || t.contains('\r');
-    if (lines.iter()).any(|(_, path)| breaks(path)) {
+    if (lines.iter()).any(|(_, path)| breaks(path.as_ref())) {
         s.push_str("unusable: a path holds a line break\n");
         return;
     }
@@ -367,6 +377,7 @@ fn write_entries(s: &mut String, lines: &[(String, String)]) {
     // Entries come in runs from one directory: the last one's number is taken without a lookup.
     let mut last: Option<(&str, usize)> = None;
     for (head, path) in lines {
+        let (head, path) = (head.as_ref(), path.as_ref());
         let split = path.rfind(std::path::is_separator).filter(|&i| i > 0);
         let short = split.map(|i| {
             let dir = &path[..i];
@@ -471,14 +482,8 @@ pub(crate) fn entry_lines(text: &str) -> Option<Vec<String>> {
 /// A stamp of `key` with `objects` (a count its maker gives meaning to) and `entries` (lines as
 /// [`render`] writes them), which [`still_valid`] checks like a build's.
 pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
-    let mut s = format!(
-        "{HEADER}\nkey {}\nobjects {objects}\noutside -\nc-libs \n",
-        key.hex()
-    );
-    let lines: Vec<(String, String)> = (entries.iter())
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(head, path)| (head.to_string(), path.to_string()))
-        .collect();
+    let mut s = compose_header(key, objects);
+    let lines: Vec<(&str, &str)> = entries.iter().filter_map(|l| l.split_once('\t')).collect();
     write_entries(&mut s, &lines);
     s
 }
