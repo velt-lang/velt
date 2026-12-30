@@ -411,9 +411,9 @@ pub(in crate::ownership::local_async) fn finish(
     below: &FxHashMap<DefId, Vec<DefId>>,
 ) {
     if g.fn_fields.all_open {
-        g.fn_fields.containers.clear();
         return;
     }
+    outside_bodies(cx, g);
     views(cx, g, below);
     made_from_dynamic(cx, g, below);
     if g.fn_fields.all_open {
@@ -563,7 +563,7 @@ fn made_from_dynamic(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<D
 /// The initializers of module constants and of class fields, which the graph does not walk: a
 /// field that one stores a function of unknown origin in is open, and so is a parameter one
 /// passes such a function to. A closure written there is no closure of a function body.
-pub(super) fn outside_bodies(cx: &Ctx, g: &mut Graph) {
+fn outside_bodies(cx: &Ctx, g: &mut Graph) {
     let mut out = Outside { cx, g };
     for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
         match &cx.info[i] {
@@ -601,33 +601,10 @@ struct Outside<'a, 'm> {
 impl Outside<'_, '_> {
     /// `e` is stored in field `index` of a `def`.
     fn stored(&mut self, def: DefId, index: u32, e: &Expr) {
-        if known(e) {
-            return;
-        }
-        let Some(key) = fn_field_key(self.cx, def, index) else {
-            return;
-        };
-        // A field initializer using this is a call of a hidden method.
-        // Its result goes into the field just as in an assignment in
-        // the constructor.
-        if let Some(r) = self.initializer(e) {
-            let n = self.g.function_field(key, e.ty);
-            self.g.srcs[n].push((r, None));
-        } else {
-            self.g.fn_fields.open_keys.insert(key);
-        }
-    }
-
-    fn initializer(&self, e: &Expr) -> Option<usize> {
-        match &e.kind {
-            E::Call {
-                callee: Callee::Def(d, _),
-                ..
-            } if crate::is_init_method(&self.cx.try_fn(*d)?.name) => {
-                self.g.ids.get(&Node::Ret(*d)).copied()
+        if !known(e) {
+            if let Some(key) = fn_field_key(self.cx, def, index) {
+                self.g.fn_fields.open_keys.insert(key);
             }
-            E::WrapSome(x) | E::Cast(x) => self.initializer(x),
-            _ => None,
         }
     }
 

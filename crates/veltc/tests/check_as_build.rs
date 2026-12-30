@@ -211,7 +211,7 @@ main();"#
 }
 
 /// The function is sent by itself. The property it came from can be a
-/// getter or a trap, or have been set by the class or by a generic call.
+/// getter or a trap, or have been set by a constructor or by a generic call.
 #[test]
 fn sent_function_values_are_checked_at_the_send() {
     fn check(defs: &str, body: &str, ty: &str, sent: &str, name: &str) {
@@ -259,12 +259,13 @@ main();
         "g",
         "`n`",
     );
-    for cls in [
-        "class Box { hits = 0; f: Job = () => { this.hits++; }; }",
+    check(
         "class Box { hits = 0; f: Job; constructor() { this.f = () => { this.hits++; }; } }",
-    ] {
-        check(cls, "const o = new Box();", "Job", "o.f", "`this`");
-    }
+        "const o = new Box();",
+        "Job",
+        "o.f",
+        "`this`",
+    );
     let same = "function same<T>(x: T): T { return x; }";
     check(
         same,

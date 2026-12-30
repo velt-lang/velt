@@ -378,7 +378,6 @@ pub(super) fn build(cx: &Ctx) -> Graph {
     }
     super::unknown_callees::mark(cx, &mut g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
-    fn_fields::outside_bodies(cx, &mut g);
     let getters = std::mem::take(&mut g.getters);
     for (key, to) in getters.reads {
         if let Some(&n) = getters.results.get(&key) {
