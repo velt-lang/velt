@@ -161,7 +161,7 @@ mod tests {
         let file = server.join("src/lib.velt");
         std::fs::write(&file, "export const n = 1;\n").unwrap();
         let graph = |checksum: &str| {
-            let mut g = marked(&[("app", false, &[]), ("http-server", true, &[])]);
+            let mut g = marked(&[("app", false, &[]), ("velt/net/http/server", true, &[])]);
             let mut p = g.packages.pop().unwrap();
             (p.root, p.key, p.checkout) = (server.clone(), canonical(&server), true);
             g.packages.push(p);
@@ -175,7 +175,7 @@ mod tests {
             g
         };
         let locked = crate::git::tree_checksum(&tree).unwrap();
-        let is = |g: &PackageGraph| g.stored(&[]).contains("http-server");
+        let is = |g: &PackageGraph| g.stored(&[]).contains("velt/net/http/server");
         assert!(is(&graph(&locked)));
         assert!(!is(&graph("sha256:0")), "locked to other files");
         let mut unlisted = graph(&locked);
@@ -220,23 +220,23 @@ mod tests {
             graph(name).stored(&loaded).contains(name)
         };
         let lib = ("src/lib.velt", text);
-        assert!(!is("http-server", &[lib]), "none was tested");
+        assert!(!is("velt/net/http/server", &[lib]), "none was tested");
         let files = crate::tested_files::of(&root).unwrap();
         crate::with_std::set_http_server(&crate::tested_files::of_all(&files));
-        assert!(is("http-server", &[lib]) && is("http-server", &[]));
+        assert!(is("velt/net/http/server", &[lib]) && is("velt/net/http/server", &[]));
         assert!(!is("http-client", &[lib]), "of another name");
         assert!(!is(
-            "http-server",
+            "velt/net/http/server",
             &[("src/lib.velt", "export const n = 2;\n")]
         ));
-        assert!(!is("http-server", &[lib, ("tests/a.velt", "")]));
+        assert!(!is("velt/net/http/server", &[lib, ("tests/a.velt", "")]));
         let app = tmp.path().join("app/main.velt");
         assert!(
-            is("http-server", &[lib, (app.to_str().unwrap(), "")]),
+            is("velt/net/http/server", &[lib, (app.to_str().unwrap(), "")]),
             "the program's own"
         );
         std::fs::write(root.join("src/more.velt"), "").unwrap();
-        assert!(!is("http-server", &[lib]), "a file more");
+        assert!(!is("velt/net/http/server", &[lib]), "a file more");
     }
 
     /// A link is none of the tested files, wherever it leads.

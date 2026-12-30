@@ -1,10 +1,10 @@
-# host-cloudflare
+# velt/cloudflare/host
 
 Runs Velt programs on [Cloudflare Workers](https://developers.cloudflare.com/workers/). Add it to
 a package's dependencies and build with:
 
 ```sh
-velt build --release --host host-cloudflare
+velt build --release --host velt/cloudflare/host
 ```
 
 The build writes `target/velt/<name>-workers/`: the program (`program.wasm`), the runtime's glue,
