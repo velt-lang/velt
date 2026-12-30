@@ -155,17 +155,34 @@ fn output(dir: &Path, text: &str) -> Result<String, String> {
     }
 }
 
-/// The words of `text` with both names as one: a class prints its name, and an error too. How long a name is
-/// decides where a printed object is broken into lines.
+/// The words of `text` with both names as one: a class prints its name, and an error too, `an U` as `a
+/// zebra9`. How long a name is decides where a printed object is broken into lines.
 fn unnamed(text: &str, names: [&str; 2]) -> String {
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut out = String::new();
+    // Where the article before the next word begins.
+    let mut article = None;
     for part in text.split_inclusive(|c| !is_word(c)) {
         let word = part.trim_end_matches(|c| !is_word(c));
-        out.push_str(if names.contains(&word) { "•" } else { word });
+        let named = names.contains(&word);
+        if let Some(at) = article.filter(|_| named) {
+            out.replace_range(at.., "a");
+        }
+        article = (["a", "an"].contains(&word) && part.ends_with(' ')).then_some(out.len());
+        out.push_str(if named { "•" } else { word });
         out.extend(part[word.len()..].chars().filter(|c| !c.is_whitespace()));
     }
     out
+}
+
+#[test]
+fn an_article_goes_with_the_name() {
+    let same = |a: &str, b: &str| unnamed(a, ["U", "zebra9"]) == unnamed(b, ["U", "zebra9"]);
+    assert!(same("the value is not an U.", "the value is not a zebra9."));
+    assert!(same("a U and an apple", "a zebra9 and an apple"));
+    assert!(!same("an apple", "a apple"));
+    assert!(!same("an U or a V", "a zebra9 or an V"));
+    assert!(!same("U is an UX", "zebra9 is a zebra9X"));
 }
 
 #[derive(Default)]
