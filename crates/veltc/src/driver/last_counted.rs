@@ -11,7 +11,14 @@
 //! it.) `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a build from nothing at any time, and
 //! `--release` always is one.
 //!
-//! A program that has no entry to start from starts from what others count that use a package it uses,
+//! An entry is of the program in one place: its file's path. A program that has none starts from the entry
+//! of the last build of the same program anywhere else ([`Named`]: the package's name and the file in it), as
+//! a repository has several checkouts, and a new one took all the passes of a first build. It may be of
+//! another version, or of another program with the same name, so it is taken as one of the starters below:
+//! only where it names no part of std the program doesn't use, and what it has too much isn't left for the
+//! next build.
+//!
+//! A program that has no such entry either starts from what others count that use a package it uses,
 //! where there is such a starter: `velt cache warm-packages` leaves two for a package ([`leave_starter`],
 //! [`Start`], velt_vir `lower/boxing/seed/starter.rs`), of the programs the compiler makes up from what the
 //! package exports. That counts as a build from
@@ -42,6 +49,8 @@ use crate::build_cache;
 const KIND: &str = "counted";
 /// The kind of a package's starter: its seed as text.
 const STARTER: &str = "counted-start";
+/// The kind that says which entry a program's last build anywhere left: that entry's key ([`Named`]).
+const LATEST: &str = "counted-latest";
 /// The variable that says what a build starts from (module docs).
 pub(crate) const COUNTED_START: &str = "VELT_COUNTED_START";
 /// So many builds in a row start from the last one's types.
@@ -112,6 +121,43 @@ pub(super) struct LastCounted {
     starter: Option<CountedSeed>,
     /// It is of a version of a running program, which starts from the version before.
     version: bool,
+    /// The program wherever it lies; `None` for a file in no package.
+    named: Option<Named>,
+}
+
+/// A program by its package's name and its file's path in the package, which every checkout of a
+/// repository has the same: under this key lies the key of the entry its last build left, in whichever
+/// checkout.
+struct Named(Key);
+
+impl Named {
+    fn of(opts: &BuildOptions, target: &str, dev: bool) -> Option<Named> {
+        let package = opts.packages.as_ref()?.package_of(&opts.input)?;
+        let input = std::fs::canonicalize(&opts.input).ok()?;
+        let root = std::fs::canonicalize(&package.root).ok()?;
+        let file = input.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
+        let what = format!("{}\0{file}\0{dev}", package.name);
+        Some(Named(key(target, what.as_bytes())))
+    }
+
+    /// What the program's last build elsewhere counted, for `program`.
+    fn start(
+        &self,
+        cache: &velt_build_cache::Cache,
+        program: &hir::Program,
+    ) -> Option<CountedSeed> {
+        let at = cache.get_key(LATEST, &self.0)?;
+        let last = entry(cache, &Key(at.try_into().ok()?))?;
+        let seed = Some(last).filter(Entry::is_fit)?.seed.of_another();
+        seed.names_no_more(program).then_some(seed)
+    }
+
+    /// The entry under `key` is the last one now.
+    fn note(&self, cache: &velt_build_cache::Cache, key: &Key) {
+        if cache.get_key(LATEST, &self.0).is_none_or(|at| at != key.0) {
+            cache.replace_key(LATEST, &self.0, &key.0);
+        }
+    }
 }
 
 /// The key of what is kept for `what` (a program's file, or a package) in builds for `target`.
@@ -245,6 +291,7 @@ impl LastCounted {
             false => built,
         };
         let version = sess.dev_start == DevStart::Next;
+        let named = Named::of(opts, &target, dev);
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Some(Entry::default()), None),
             Ok(package) => {
@@ -255,12 +302,19 @@ impl LastCounted {
             }
             Err(_) if version => (None, None),
             Err(_) => {
-                let last = entry(cache, &key).unwrap_or_default();
+                let own = entry(cache, &key);
+                // Not where it has one that isn't fit: that asks for a build from nothing, and two checkouts
+                // would hand each other what they count too much.
+                let is_new = own.is_none();
+                let last = own.unwrap_or_default();
                 let first = !last.is_fit();
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
                 let package = || starter_for(cache, &target, &sess.starter_files, program);
-                let starter = build.or_else(|| first.then(package).flatten());
+                let elsewhere = || named.as_ref().filter(|_| is_new)?.start(cache, program);
+                let starter = build
+                    .or_else(elsewhere)
+                    .or_else(|| first.then(package).flatten());
                 (Some(last), starter)
             }
         };
@@ -269,6 +323,7 @@ impl LastCounted {
             last,
             starter,
             version,
+            named,
         })
     }
 
@@ -297,6 +352,9 @@ impl LastCounted {
             };
             let text = next.to_text();
             cache.replace_key(KIND, &self.key, text.as_bytes());
+            if let Some(named) = &self.named {
+                named.note(cache, &self.key);
+            }
         }
     }
 }
