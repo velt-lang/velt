@@ -30,7 +30,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
             return;
         }
         let mut proj = target.proj.clone();
-        proj.extend(place.proj.drain(1..));
+        proj.extend(place.proj[1..].iter().cloned());
         *place = Place {
             local: target.local,
             proj,
@@ -88,7 +88,7 @@ mod tests {
         let b = fb.block();
         let through = |l, agg, n| Place {
             local: l,
-            proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+            proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
         };
         fb.assign(b, p, Rvalue::AddrOf(field(a, 1)));
         fb.push(
@@ -107,12 +107,12 @@ mod tests {
         let stmts = &program.funcs[0].blocks[0].stmts;
         let a_1_0 = Place {
             local: a,
-            proj: vec![Proj::Field(1), Proj::Field(0)],
+            proj: [Proj::Field(1), Proj::Field(0)].into(),
         };
         assert_eq!(stmts[1], Stmt::Assign(a_1_0, Rvalue::Use(int(7, Ty::I64))));
         let a_1_1 = Place {
             local: a,
-            proj: vec![Proj::Field(1), Proj::Field(1)],
+            proj: [Proj::Field(1), Proj::Field(1)].into(),
         };
         assert_eq!(
             stmts[2],

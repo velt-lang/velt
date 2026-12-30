@@ -31,7 +31,7 @@ fn getters() -> Case {
         let b = fb.block();
         let place = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(point)), Proj::Field(field)],
+            proj: [Proj::Deref(Ty::Agg(point)), Proj::Field(field)].into(),
         };
         fb.assign(b, r, Rvalue::Use(copy_place(place)));
         fb.ret(b, copy_local(r));
@@ -42,7 +42,7 @@ fn getters() -> Case {
     let b = fb.block();
     let place = Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(point)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(point)), Proj::Field(0)].into(),
     };
     fb.push(b, Stmt::Assign(place, Rvalue::Use(copy_local(v))));
     fb.ret(b, unit());
@@ -130,7 +130,7 @@ fn out_pointer() -> Case {
     fb.assign(b, m, bin(BinOp::Mul, copy_local(a), copy_local(a)));
     let place = Place {
         local: out,
-        proj: vec![Proj::Deref(Ty::Agg(pair))],
+        proj: [Proj::Deref(Ty::Agg(pair))].into(),
     };
     fb.push(
         b,
@@ -202,7 +202,7 @@ fn enum_views() -> Case {
     );
     let view = |agg, n| Place {
         local: sh,
-        proj: vec![Proj::Cast(agg), Proj::Field(n)],
+        proj: [Proj::Cast(agg), Proj::Field(n)].into(),
     };
     let (b0, mk_c, mk_r, matched) = (fb.block(), fb.block(), fb.block(), fb.block());
     fb.assign(b0, c, bin(BinOp::Eq, copy_local(kind), int(0, I64)));

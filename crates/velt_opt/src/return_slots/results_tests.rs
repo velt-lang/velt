@@ -82,11 +82,11 @@ fn program(with: With) -> Made {
     let [entry, call, test, err, noted, dropped, ok, end] = [(); 8].map(|()| fb.block());
     let slot = |proj: &[Proj]| Place {
         local: ret,
-        proj: [&[Proj::Deref(Ty::Agg(whole))], proj].concat(),
+        proj: [&[Proj::Deref(Ty::Agg(whole))], proj].concat().into(),
     };
     let given = |proj: &[Proj]| Place {
         local: tmp,
-        proj: proj.to_vec(),
+        proj: proj.into(),
     };
     let payload = |v: AggId| vec![Proj::Cast(v), Proj::Field(1)];
     let word = |v: AggId, i: u32| [payload(v), vec![Proj::Field(i)]].concat();

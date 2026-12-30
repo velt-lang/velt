@@ -178,7 +178,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
     }
     let field = Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(point)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(point)), Proj::Field(1)].into(),
     };
     f.blocks = vec![
         BasicBlock {
@@ -735,7 +735,7 @@ fn a_function_s_text_names_each_type_and_place() {
     for n in [0, 9, 10, 1_203, u32::MAX] {
         let place = Place {
             local: Local(n),
-            proj: vec![Proj::Field(n)],
+            proj: [Proj::Field(n)].into(),
         };
         f.blocks = vec![BasicBlock {
             stmts: vec![],

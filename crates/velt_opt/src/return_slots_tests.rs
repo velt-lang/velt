@@ -144,7 +144,7 @@ fn program(with: With) -> (Program, BlockId, BlockId) {
     for i in 0..2 {
         let p = Place {
             local: to,
-            proj: vec![Proj::Deref(Ty::Agg(pair)), Proj::Field(i)],
+            proj: [Proj::Deref(Ty::Agg(pair)), Proj::Field(i)].into(),
         };
         gb.push(b, Stmt::Assign(p, Rvalue::Use(int(5, Ty::U64))));
     }
@@ -244,7 +244,7 @@ fn in_a_result(after: After) -> (Program, BlockId, BlockId) {
     let [call, join] = [(); 2].map(|()| fb.block());
     let slot = |proj: &[Proj]| Place {
         local: ret,
-        proj: [&[Proj::Deref(Ty::Agg(whole))], proj].concat(),
+        proj: [&[Proj::Deref(Ty::Agg(whole))], proj].concat().into(),
     };
     let unit = || Operand::Const(velt_vir::vir::Const::Unit, Ty::Unit);
     fb.assign(call, r, Rvalue::AddrOf(Place::local(tmp)));
