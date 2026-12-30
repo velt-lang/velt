@@ -18,6 +18,9 @@ mod process_tree;
 mod reload_support;
 mod test_dir;
 mod timed_output;
+#[cfg(windows)]
+#[path = "c_crates/windows_runtime.rs"]
+mod windows_runtime;
 mod zig_env;
 mod zig_home;
 
