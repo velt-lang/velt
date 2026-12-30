@@ -2,6 +2,8 @@
 //! member the symbol names, `{ [KEY]: v }` sets it, and `KEY in o` tests for it, all resolved
 //! while checking (no lookup at run time).
 
+use std::borrow::Cow;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -121,6 +123,24 @@ impl FnCx<'_, '_> {
         }
         let name = self.cx.member_key(self.module, &k);
         ast::Ident { name, span: k.span }
+    }
+
+    /// `props` with each key's member name ([`Self::literal_key_name`]).
+    pub(super) fn literal_key_names<'p>(
+        &mut self,
+        props: &'p [ast::ObjectProp],
+    ) -> Cow<'p, [ast::ObjectProp]> {
+        let computed = |p: &ast::ObjectProp| matches!(p, ast::ObjectProp::KeyValue(k, _) if crate::symbols::is_computed_key(k));
+        if !props.iter().any(computed) {
+            return Cow::Borrowed(props);
+        }
+        let named = props.iter().map(|p| match p {
+            ast::ObjectProp::KeyValue(k, v) => {
+                ast::ObjectProp::KeyValue(self.literal_key_name(k.clone()), v.clone())
+            }
+            p => p.clone(),
+        });
+        Cow::Owned(named.collect())
     }
 
     /// `o[KEY]` with a symbol key that names a member of `o`'s type: that member.
