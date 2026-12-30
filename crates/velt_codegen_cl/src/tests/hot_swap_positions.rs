@@ -88,7 +88,11 @@ fn a_kept_version_writes_the_moved_positions_too() {
     ] {
         texts.push(text);
         let next = program(&texts, other);
-        let outcome = session.reload_changed(&next, &[0, 1], &mut vec![]);
+        let outcome = session.reload_changed(
+            &next,
+            &velt_vir::Changed::functions_of(&next, vec![0, 1]),
+            &mut vec![],
+        );
         assert_eq!(outcome, Ok(Reload::Swapped { functions }), "{text}");
         assert_eq!(main(), shown(text));
     }

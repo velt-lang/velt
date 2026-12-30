@@ -81,6 +81,7 @@ none!(
     i64,
     u128,
     i128,
+    U128,
     f64,
     usize,
     String,
@@ -142,6 +143,12 @@ impl<T: Numbers> Numbers for Box<T> {
 }
 
 impl<T: Numbers> Numbers for Vec<T> {
+    fn number(&mut self, to: &NewNumbers) {
+        self.iter_mut().for_each(|x| x.number(to));
+    }
+}
+
+impl<T: Numbers> Numbers for Few<T> {
     fn number(&mut self, to: &NewNumbers) {
         self.iter_mut().for_each(|x| x.number(to));
     }
@@ -238,6 +245,7 @@ impl Program {
             dyn_members,
             array_methods_open: _,
             any_call_names: _,
+            read_first: _,
             std_noted: _,
             generator_throw: _,
             nothing_slots: _,
@@ -397,5 +405,17 @@ mod tests {
         assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(1), TyId(2)]);
         // As they are.
         assert_eq!(give(&mut p, [0, 1, 2, 3, 4]), [TyId(1), TyId(2)]);
+    }
+
+    /// The type arguments of a call and of a value of a generic type.
+    #[test]
+    fn a_short_list_gets_the_new_numbers() {
+        let to = NewNumbers {
+            defs: vec![],
+            types: vec![TyId(0), TyId(4)],
+        };
+        let mut args = Few::from(vec![TyId(1), TyId(0), TyId(7)]);
+        args.number(&to);
+        assert_eq!(args[..], [TyId(4), TyId(0), TyId(7)]);
     }
 }

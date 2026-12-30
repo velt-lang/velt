@@ -47,11 +47,14 @@
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
 mod code;
+mod entries;
 
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
+
+use rustc_hash::FxHasher;
 
 use crate::vir::{
     AggId, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue,
@@ -59,6 +62,7 @@ use crate::vir::{
 };
 
 pub use code::code_bytes;
+pub use entries::{has_entry, hooks_as_entries};
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
 pub type Fingerprint = u128;
@@ -186,6 +190,15 @@ impl<'p> Canon<'p> {
         fingerprint(&self.text(func))
     }
 
+    /// How `func` is called: what it takes and gives.
+    pub fn signature(&self, func: &Function) -> Fingerprint {
+        let mut out = String::new();
+        func.params.iter().for_each(|t| self.ty(&mut out, *t));
+        out.push(')');
+        self.ty(&mut out, func.ret);
+        fingerprint(&out)
+    }
+
     /// [`Self::function`] with each reference to a prebuilt hook's function spelled as one to its
     /// entry point in the hook's object (`velt_hook_<name>`, an extern): the same for code that
     /// calls a module compiled into the program and code that calls it in `velt dev`'s hook
@@ -199,6 +212,7 @@ impl<'p> Canon<'p> {
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
     /// hashes it, BLAKE3, next to the compiler and target).
     pub fn text(&self, func: &Function) -> String {
+        debug_assert!(!func.is_packed(), "a body put away has no text");
         let mut out = String::new();
         let _ = write!(out, "fn(");
         func.params.iter().for_each(|t| self.ty(&mut out, *t));
@@ -658,6 +672,7 @@ pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
 
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
+    debug_assert!(!func.is_packed(), "a body put away has no operands");
     func.blocks.iter().flat_map(block_operands).collect()
 }
 
@@ -732,43 +747,6 @@ fn target_static(target: &Const) -> &StaticId {
     }
 }
 
-/// [`Canon::function_hooks_as_entries`] of the function whose canonical text is `text`.
-pub fn hooks_as_entries(text: &str) -> Fingerprint {
-    let entries = hook_entries();
-    // Words are separated by spaces and lines by newlines; a function's name is a word.
-    let lines: Vec<String> = (text.split('\n'))
-        .map(|line| {
-            let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
-                .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
-                    Some(entry) => format!("E{entry}").into(),
-                    None => w.into(),
-                })
-                .collect();
-            words.join(" ")
-        })
-        .collect();
-    fingerprint(&lines.join("\n"))
-}
-
-/// Is `symbol` a function that [`hooks_as_entries`] spells as its entry point?
-pub fn has_entry(symbol: &str) -> bool {
-    hook_entries().contains_key(symbol)
-}
-
-/// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its
-/// module's object ([`Canon::function_hooks_as_entries`]).
-fn hook_entries() -> &'static std::collections::HashMap<String, String> {
-    use velt_common::std_hooks::{prebuilt, HOOKS};
-    static ENTRIES: std::sync::OnceLock<std::collections::HashMap<String, String>> =
-        std::sync::OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        (HOOKS.iter())
-            .filter(|h| h.prebuilt)
-            .map(|h| (crate::mangle::mangle(h.qualified()), prebuilt::symbol(h)))
-            .collect()
-    })
-}
-
 /// The longest spelling of an aggregate that one around it repeats (`Canon::agg_text`).
 const WHOLE: usize = 256;
 
@@ -777,15 +755,15 @@ fn digest(text: &str) -> String {
     format!("#{:x}", fingerprint(text))
 }
 
-/// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
-/// same for one compiler binary).
+/// Two independent 64-bit hashes of `text`: rustc-hash's and std's SipHash (the lower half), with fixed
+/// keys, so the result is the same for one compiler binary.
 pub fn fingerprint(text: &str) -> Fingerprint {
     fingerprint_of(text)
 }
 
 /// [`fingerprint`] of any value.
 fn fingerprint_of(value: impl Hash) -> Fingerprint {
-    let mut a = DefaultHasher::new();
+    let mut a = FxHasher::default();
     value.hash(&mut a);
     let mut b = DefaultHasher::new();
     0x5eed_u32.hash(&mut b);

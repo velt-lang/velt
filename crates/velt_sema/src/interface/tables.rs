@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 
 use super::fact::{Fact, Parts};
 use super::hashing::{finish, unordered, Hashing};
+use super::types::Named;
 use crate::hir::{self, DecoratorTarget};
 
 /// Each kind of fact, in a fixed order.
@@ -48,6 +49,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
         any_call_names,         // "dynamic members"
+        read_first,             // "dynamic members"
         std_noted: _,           // What a start is chosen by: no code depends on it.
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
@@ -270,7 +272,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
     let views = (objects, (tested, walked), (uncopied, unkept), extended);
-    dynamic.made((calls, methods));
+    dynamic.made((calls, read_first, methods));
     dynamic.whole((array_methods_open, views, added_keys));
 
     let mut decorated = Parts::new("decorators");

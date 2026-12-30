@@ -285,7 +285,10 @@ fn a_symbol_tells_its_module() {
     let of = [
         ("_V3stdP3netP3urlP5parseN8parseUrl", "std/net/url"),
         ("_V3stdP4langP5hooksP8str__keyN9strEquals", "std/lang/hooks"),
-        ("_V13http_2dserverP5serveN5serve_T3u32$poll", "http-server"),
+        (
+            "_V4veltP3netP4httpP6serverP5serveN5serve_T3u32$poll",
+            "velt/net/http/server",
+        ),
         ("_V13_3cmade_3e__aP1bN1c", "<made>_a"),
         ("_Gdrop_53Option_3cfn_28_29", "drop glue"),
         ("_V4main$poll", "the program"),

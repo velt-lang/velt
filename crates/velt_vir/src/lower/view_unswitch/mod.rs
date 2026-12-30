@@ -586,7 +586,7 @@ impl FnLower<'_, '_> {
             self.switch_to(test);
             let hdr = Place {
                 local: *l,
-                proj: vec![Proj::Deref(*t)],
+                proj: [Proj::Deref(*t)].into(),
             };
             let is = self.proxy_tagged(Operand::Copy(super::operand::proj(&hdr, Proj::Field(0))));
             let view = self.new_block();

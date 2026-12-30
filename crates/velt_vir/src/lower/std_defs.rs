@@ -27,24 +27,26 @@ pub(super) mod not_there;
 use not_there::By;
 
 use std::cell::OnceCell;
+use std::collections::hash_map::Entry;
+use std::hash::{Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::whole::Whole;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
 
-/// std's definitions by qualified name, and the modules they come from.
+/// std's definitions by qualified name, and the modules they come from. It borrows nothing of the
+/// program: a save that changes only values of literals keeps it (kept.rs).
 #[derive(Default)]
-pub(super) struct StdDefs<'h> {
-    /// The first function or class of each name, as a scan finds it.
-    by_name: FxHashMap<&'h str, DefId>,
+pub(super) struct StdDefs {
+    by_name: ByName,
     /// The modules (`std/lang/hooks/array_view`) with at least one function or class here.
-    modules: FxHashSet<&'h str>,
+    modules: FxHashSet<String>,
     /// Modules loaded under a second name: the canonical std module (`std/lang/hooks/sched_all`)
     /// to the name it has here (`std/../../…/std/lang/hooks/sched_all`).
-    second_names: FxHashMap<&'h str, &'h str>,
+    second_names: FxHashMap<String, String>,
     /// What holds an error's `cause` ([`Cx::no_cause`]), in a program that gives none: the class,
     /// and the type of its options.
     no_cause: Option<(DefId, Option<DefId>)>,
@@ -52,14 +54,47 @@ pub(super) struct StdDefs<'h> {
     pub(super) json_error: OnceCell<Option<DefId>>,
 }
 
-impl StdDefs<'_> {
-    pub(super) fn has(&self, name: &str) -> bool {
-        self.by_name.contains_key(name)
+/// The first function or class of each name, as a scan finds it: by the hash of the name, which the
+/// definition itself has.
+#[derive(Default, PartialEq)]
+struct ByName {
+    first: FxHashMap<u64, DefId>,
+    /// Those whose hash another name had first.
+    others: Vec<DefId>,
+}
+
+fn hash_of(name: &str) -> u64 {
+    let mut hasher = FxHasher::default();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The name of a function or a class that is there.
+fn name_of(def: &hir::Def) -> Option<&str> {
+    match def {
+        hir::Def::Fn(f) => Some(&f.name),
+        hir::Def::Adt(a) if !a.absent => Some(&a.name),
+        _ => None,
+    }
+}
+
+impl ByName {
+    /// Adds the definition `d` of `defs`, named `name`, unless one before it has that name.
+    fn add(&mut self, defs: &hir::Defs, name: &str, d: DefId) {
+        let named = |d: &DefId| name_of(&defs[d.0 as usize]) == Some(name);
+        match self.first.entry(hash_of(name)) {
+            Entry::Vacant(e) => _ = e.insert(d),
+            Entry::Occupied(e) if named(e.get()) || self.others.iter().any(named) => {}
+            Entry::Occupied(_) => self.others.push(d),
+        }
     }
 
-    /// Is the module of the qualified name `name` loaded?
-    pub(super) fn has_module(&self, name: &str) -> bool {
-        self.modules.contains(split(name).map_or(name, |(m, _)| m))
+    fn get(&self, defs: &hir::Defs, name: &str) -> Option<DefId> {
+        let named = |d: &&DefId| name_of(&defs[d.0 as usize]) == Some(name);
+        let first = self.first.get(&hash_of(name))?;
+        (Some(first).filter(named))
+            .or_else(|| self.others.iter().find(named))
+            .copied()
     }
 }
 
@@ -110,9 +145,13 @@ fn split(name: &str) -> Option<(&str, &str)> {
 
 /// `ErrorExtras` (std/prelude/errors.velt) and the type of its `given`, `ErrorOptions` as it is laid
 /// out: an interface of fields alone is an object type of its own.
-fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<DefId>)> {
+fn cause_holders(
+    hir: Whole<'_>,
+    defs: &StdDefs,
+    o: Overview<'_>,
+) -> Option<(DefId, Option<DefId>)> {
     let name = velt_common::std_item!(prelude_error, "ErrorExtras");
-    let extras = *defs.by_name.get(name)?;
+    let extras = defs.by_name.get(hir.all_defs(o), name)?;
     let hir::Def::Adt(a) = hir.def(extras) else {
         return None;
     };
@@ -128,48 +167,70 @@ fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<De
     Some((extras, options))
 }
 
-impl<'h> Cx<'h> {
-    pub(super) fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
-        let hir: Whole<'h> = self.hir;
-        self.prelude_defs.get_or_init(|| {
-            let mut defs = StdDefs::default();
-            // The module of the definition before: a module's definitions follow each other.
-            let mut last = "";
-            for (i, d) in hir.all_defs(o).iter().enumerate() {
-                let name = match d {
-                    hir::Def::Fn(f) => f.name.as_str(),
-                    hir::Def::Adt(a) if !a.absent => a.name.as_str(),
-                    _ => continue,
-                };
-                defs.by_name.entry(name).or_insert(DefId(i as u32));
-                // A hook its prebuilt object defines: declared, its module not loaded for it.
-                if hir.is_hook_entry(DefId(i as u32)) {
+impl StdDefs {
+    /// Is there a function or a class of this name among `defs`, the program's?
+    pub(super) fn has(&self, defs: &hir::Defs, name: &str) -> bool {
+        self.by_name.get(defs, name).is_some()
+    }
+
+    /// Is the module of the qualified name `name` loaded?
+    pub(super) fn has_module(&self, name: &str) -> bool {
+        self.modules.contains(split(name).map_or(name, |(m, _)| m))
+    }
+
+    /// Is it what `other` is, but for what was asked for since?
+    pub(super) fn same(&self, other: &StdDefs) -> bool {
+        self.by_name == other.by_name
+            && self.modules == other.modules
+            && self.second_names == other.second_names
+            && self.no_cause == other.no_cause
+    }
+
+    /// Those of the program `hir`.
+    pub(super) fn of(hir: Whole<'_>, o: Overview<'_>) -> StdDefs {
+        let all = hir.all_defs(o);
+        let mut defs = StdDefs::default();
+        // The module of the definition before: a module's definitions follow each other.
+        let mut last = "";
+        for (i, d) in all.iter().enumerate() {
+            let Some(name) = name_of(d) else {
+                continue;
+            };
+            defs.by_name.add(all, name, DefId(i as u32));
+            // A hook its prebuilt object defines: declared, its module not loaded for it.
+            if hir.is_hook_entry(DefId(i as u32)) {
+                continue;
+            }
+            if let Some((module, item)) = module_of(name, last) {
+                // A module's own functions only: not a closure in one (`anyArr_sort::{closure#0}`).
+                if item.starts_with("any")
+                    && matches!(d, hir::Def::Fn(_))
+                    && module.starts_with("std/")
+                    && !item.contains("::")
+                {
+                    unlisted_method(name, item);
+                }
+                if std::mem::replace(&mut last, module) == module {
                     continue;
                 }
-                if let Some((module, item)) = module_of(name, last) {
-                    // A module's own functions only: not a closure in one (`anyArr_sort::{closure#0}`).
-                    if item.starts_with("any")
-                        && matches!(d, hir::Def::Fn(_))
-                        && module.starts_with("std/")
-                        && !item.contains("::")
-                    {
-                        unlisted_method(name, item);
-                    }
-                    if std::mem::replace(&mut last, module) == module {
-                        continue;
-                    }
-                    if defs.modules.insert(module) {
-                        if let Some(canonical) = canonical_std_module(module) {
-                            defs.second_names.entry(canonical).or_insert(module);
-                        }
+                if defs.modules.insert(module.to_string()) {
+                    if let Some(canonical) = canonical_std_module(module) {
+                        (defs.second_names.entry(canonical.to_string()))
+                            .or_insert_with(|| module.to_string());
                     }
                 }
             }
-            if !hir.gives_cause() {
-                defs.no_cause = cause_holders(hir, &defs);
-            }
-            defs
-        })
+        }
+        if !hir.gives_cause() {
+            defs.no_cause = cause_holders(hir, &defs, o);
+        }
+        defs
+    }
+}
+
+impl Cx<'_> {
+    pub(super) fn std_defs(&self, o: Overview<'_>) -> &StdDefs {
+        self.prelude_defs.get_or_init(|| StdDefs::of(self.hir, o))
     }
 
     /// Is `d` a type that holds the `cause` of an error, in a program that gives no error one: what
@@ -205,11 +266,11 @@ impl<'h> Cx<'h> {
     pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
         let found =
             crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o));
-        self.noted(By::Name, name, found)
+        self.note_asked(By::Name, name, found)
     }
 
     fn find_prelude_def(&self, name: &str, o: Overview<'_>) -> Option<DefId> {
-        self.std_defs(o).by_name.get(name).copied()
+        (self.std_defs(o).by_name).get(self.hir.all_defs(o), name)
     }
 
     /// The method with the qualified name `name` (`Map.set`).
@@ -220,7 +281,7 @@ impl<'h> Cx<'h> {
                 |d| matches!(d, hir::Def::Fn(f) if f.name == name && f.self_ty.is_some()),
             )
         });
-        self.noted(By::Method, name, found)
+        self.note_asked(By::Method, name, found)
     }
 
     /// The function with the qualified name `name`, a closure in one too.
@@ -228,7 +289,7 @@ impl<'h> Cx<'h> {
         let found = super::record::answer("fn_named", name, |o| {
             self.def_where(o, |d| matches!(d, hir::Def::Fn(f) if f.name == name))
         });
-        self.noted(By::Function, name, found)
+        self.note_asked(By::Function, name, found)
     }
 
     /// The type with fields and the qualified name `name`, loaded or not.
@@ -236,7 +297,7 @@ impl<'h> Cx<'h> {
         let found = super::record::answer("class_named", name, |o| {
             self.def_where(o, |d| matches!(d, hir::Def::Adt(a) if a.name == name))
         });
-        self.noted(By::Class, name, found)
+        self.note_asked(By::Class, name, found)
     }
 
     /// [`Self::class_named`] whose module the program loads.
@@ -247,11 +308,11 @@ impl<'h> Cx<'h> {
                 |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name),
             )
         });
-        self.noted(By::Class, name, found)
+        self.note_asked(By::Class, name, found)
     }
 
     /// `found`, asked for `by` the name `name`; that it isn't there is noted (not_there.rs).
-    fn noted(&self, by: By, name: &str, found: Option<DefId>) -> Option<DefId> {
+    fn note_asked(&self, by: By, name: &str, found: Option<DefId>) -> Option<DefId> {
         if found.is_none() {
             self.note_not_there(by, name);
         }
@@ -281,7 +342,7 @@ impl<'h> Cx<'h> {
     /// Hook `name`, missing under its canonical name, found under a second name of its module:
     /// an internal error naming both.
     fn under_second_name(&self, name: &str) {
-        let defs = super::record::table(|o| self.std_defs(o));
+        let (defs, all) = super::record::table(|o| (self.std_defs(o), self.hir.all_defs(o)));
         if defs.second_names.is_empty() {
             return;
         }
@@ -292,7 +353,7 @@ impl<'h> Cx<'h> {
             return;
         };
         let found = format!("{second}::{item}");
-        if defs.by_name.contains_key(found.as_str()) {
+        if defs.by_name.get(all, &found).is_some() {
             ice(format_args!(
                 "std hook `{name}` missing, found as `{found}`: its module is loaded under a \
                  second name"

@@ -193,6 +193,13 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    that a constant it uses changed. Not those that only made a closure that will read it (a
    component stays the one it is when a style changes), and not those that ran a function the save
    edited: that value was made by the old one, as every other object in the program.
+   - They run only once every function of the version is in place. A reload stores the functions one
+     after the other, and the running program may reach the new descriptor through the first of them:
+     an initializer that ran then would call an old function, and nothing would make its value again.
+     So the first access through a new descriptor calls the host, which comes back after the last
+     store (`refresh.rs` `Told`), and every later access is as before. The reload's thread does nothing
+     but the stores meanwhile. `VELT_DEV_SWAP_PAUSE=20` makes it wait 20 ms after each, for tests
+     (`crates/veltc/tests/reload_in_place.rs`).
    - Which values an initializer read and which functions it ran, the program notes itself while
      the initializer runs (`crates/velt_codegen_cl/src/dev/notes.rs`): every function a session
      compiles asks one word when it starts, which is 0 when no initializer runs. Only the
@@ -348,7 +355,7 @@ the time of the code alone, not of the front end.
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
   its lines, the counted types, the closures' numbers and the
-  hook library. It ends in one of five ways:
+  hook library. It ends in one of six ways:
   - the *same*: the next save goes on from it;
   - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
     watcher was not there yet, which builds them once until the next save. A program that isn't the same
@@ -358,6 +365,13 @@ the time of the code alone, not of the front end.
   - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
     ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
     `-v` says so, and the next save is built;
+  - *more than its sources give*: it counts more types (one that only code taken out by now had stays counted
+    while the program runs), or a function of std's or of the compiler's is called the same and has more code (a
+    case for a class of a std module that is loaded and not used any more). Its values and its code agree, so
+    it runs on. A line says so, with what differs, to be reported; the next save is built from nothing and
+    compared with what runs. Nothing it lacks, nothing laid out, called or counted otherwise, and no other
+    function of the program's own passes for more (velt_vir `CountedSeed::beyond`, velt_codegen_cl
+    `Whole::has_only_more_than`). With `VELT_DEV_VERIFY=1` it is a fault like the next.
   - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
     supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
     then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the

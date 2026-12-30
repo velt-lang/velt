@@ -15,6 +15,7 @@ mod bodies;
 mod c_constants;
 mod checks;
 mod closures;
+mod comments;
 mod copied_constants;
 mod differential;
 mod errors_asked;
@@ -27,12 +28,14 @@ mod literals;
 mod made_items;
 mod modes;
 mod numbers;
+mod plain;
 mod plain_tuples;
 mod proxies;
 mod quiet;
 mod reach_std;
 mod readers;
 mod same_types;
+mod sized_numbers;
 mod std_methods;
 mod std_modules;
 mod tested;
@@ -427,6 +430,7 @@ function twice(n: number): number { return n * 2; }
             library: None,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: true,
             unlike: false,

@@ -142,6 +142,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         dyn_members,
         array_methods_open,
         any_call_names,
+        read_first,
         std_noted,
         generator_throw,
         nothing_slots,
@@ -226,7 +227,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
-        ("any_call_names", one((any_call_names, std_noted))),
+        (
+            "any_call_names",
+            one((any_call_names, read_first, std_noted)),
+        ),
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
@@ -340,6 +344,11 @@ fn build(
         true => None,
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
+    let read_first = crate::read_first::names(
+        &mut cx,
+        &any_call_names,
+        dyn_members.as_ref().map(|m| m.iter()),
+    );
     let mut any_call_names = any_call_names;
     let std_noted = body::lazy_std::all_noted(&cx);
     any_call_names.extend(body::lazy_std::program_notes(&cx));
@@ -473,6 +482,7 @@ fn build(
         dyn_members: dyn_members.map(|m| m.into_iter().collect()),
         array_methods_open,
         any_call_names,
+        read_first,
         std_noted,
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
@@ -670,7 +680,7 @@ fn sort_c_exports(p: &mut hir::Program) {
                 ..
             }] = &mut args[..]
             {
-                *i = new_index[*i as usize];
+                *i = velt_common::U128::new(new_index[i.get() as usize]);
             }
         });
     }

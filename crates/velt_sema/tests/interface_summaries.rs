@@ -6,11 +6,16 @@ mod common;
 
 use common::programs::ok_src;
 use velt_sema::hir::Def;
-use velt_sema::interface::{is_closure_of, Change, Summary, MARKS};
+use velt_sema::interface::{is_closure_of, plainly_same, Change, Summary, MARKS};
 
-/// The changes from the program `before` to the program `after`.
+/// The changes from the program `before` to the program `after`; two that are plainly the same have
+/// none.
 fn changes(before: &str, after: &str) -> Vec<Change> {
-    Summary::of(&ok_src(before)).changes(&Summary::of(&ok_src(after)))
+    let (before, after) = (ok_src(before), ok_src(after));
+    let found = Summary::of(&before).changes(&Summary::of(&after));
+    let plainly = plainly_same(&before, &after);
+    assert!(!plainly || found.is_empty(), "plainly the same: {found:?}");
+    found
 }
 
 fn changed_fn(name: &str) -> Change {
@@ -48,6 +53,58 @@ fn a_body_edit_that_keeps_the_interface_changes_nothing() {
          {main}"
     );
     assert_eq!(changes(&before, &after), vec![]);
+}
+
+/// Edits of what a body says that make no type: known without a summary (`interface/same.rs`), also where
+/// the text's length moves every place after it (a default's, an object type's, a closure's).
+#[test]
+fn an_edit_of_a_literal_is_plainly_the_same() {
+    let program = |text: &str, step: &str| {
+        format!(
+            "class P {{ x: number = 0; get twice(): number {{ return this.x * 2; }} }}
+             enum E {{ A, B }}
+             interface Named {{ name(): string }}
+             class Q implements Named {{ name(): string {{ return \"{text}\"; }} }}
+             function step(p: P): void {{ p.x += {step}; }}
+             function by(n: number, times = 2): {{ all: number }} {{ return {{ all: n * times }}; }}
+             function main() {{
+               const p = new P();
+               const more = (n: number, of = 3): number => n * of + p.x;
+               step(p);
+               const named: Named = new Q();
+               console.log(p.twice, by(1).all, more(1), named.name(), E.B);
+             }}"
+        )
+    };
+    let was = ok_src(&program("a", "1"));
+    for (text, step) in [
+        ("a", "1"),
+        ("a", "2"),
+        ("a longer text", "1"),
+        ("a", "1000 / 8"),
+    ] {
+        let now = ok_src(&program(text, step));
+        assert!(plainly_same(&was, &now), "{text}, {step}");
+        assert_eq!(Summary::of(&was).changes(&Summary::of(&now)), vec![]);
+    }
+    // And what others see of a function isn't.
+    for (from, to) in [
+        ("times = 2", "times: number"),
+        ("p.x +=", "p.x = p.twice +"),
+        ("by(1)", "by(1, 2)"),
+    ] {
+        let text = program("a", "1");
+        assert!(text.contains(from), "{from}");
+        let now = text
+            .replace(from, to)
+            .replace("times: number", "times?: number");
+        let now = match from {
+            "times = 2" => now.replace("n * times", "n * (times ?? 2)"),
+            _ => now,
+        };
+        let found = changes(&text, &now);
+        assert_eq!(from == "times = 2", !found.is_empty(), "{from}: {found:?}");
+    }
 }
 
 #[test]

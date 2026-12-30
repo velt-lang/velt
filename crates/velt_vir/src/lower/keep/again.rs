@@ -172,6 +172,9 @@ impl<'h> Cx<'h> {
             ("path_shown", Said::At(at)) => {
                 return Some(self.path_shown(at.file)?.say());
             }
+            ("declared_at", Said::Def(d)) => {
+                return Some(self.declared_at(*d)?.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }
@@ -269,6 +272,7 @@ impl<'h> Cx<'h> {
             env: |d, ts| DefId, Vec<TyId> => cx.env_agg(d, &ts);
             field_assigned: |d, i| DefId, u32 => cx.place_names_field(d, i);
             hook_writes: |()| () => cx.hook_writes(false);
+            own_hook_writes: |()| () => cx.own_hook_writes();
             variable_hook_writes: |()| () => cx.hook_writes(true);
             held_fn: |d, at| DefId, velt_common::Span => cx.held_fn_at(d, at);
             narrow_identity: |()| () => cx.narrow_identity();

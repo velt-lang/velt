@@ -5,7 +5,7 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::strings::str_w1;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{Const, Operand, Place, Proj, ProjPath, Rvalue, Ty, STR_AGG};
 
 /// Wrap an integer constant to the width/signedness of `ty`.
 pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
@@ -21,10 +21,16 @@ pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
 
 /// `place` extended by one projection.
 pub(super) fn proj(place: &Place, p: Proj) -> Place {
-    // Made at its length: a clone is full, so pushing to it allocates a second time.
-    let mut proj = Vec::with_capacity(place.proj.len() + 1);
-    proj.extend_from_slice(&place.proj);
-    proj.push(p);
+    let proj = match place.proj.is_empty() {
+        true => ProjPath::one(p),
+        // Made at its length: a clone is full, so pushing to it allocates a second time.
+        false => {
+            let mut proj = Vec::with_capacity(place.proj.len() + 1);
+            proj.extend_from_slice(&place.proj);
+            proj.push(p);
+            proj.into()
+        }
+    };
     Place { proj, ..*place }
 }
 
@@ -40,7 +46,7 @@ impl FnLower<'_, '_> {
             let t = self.cx.ty(ty);
             Place {
                 local: l,
-                proj: vec![Proj::Deref(t)],
+                proj: [Proj::Deref(t)].into(),
             }
         } else {
             Place::local(l)
@@ -162,14 +168,14 @@ impl FnLower<'_, '_> {
         // A storage float literal: the bits of its f64 value rounded once (#2049).
         if let Some(h) = self.half_of(ty) {
             match l {
-                hir::Lit::Int(n) => return super::half::half_lit(*n as f64, h),
+                hir::Lit::Int(n) => return super::half::half_lit(n.get() as f64, h),
                 hir::Lit::Float(f) => return super::half::half_lit(*f, h),
                 _ => {}
             }
         }
         match l {
-            hir::Lit::Int(n) if t.is_float() => Operand::Const(Const::Float(*n as f64), t),
-            hir::Lit::Int(n) => cint(wrap_int(*n as i128, t), t),
+            hir::Lit::Int(n) if t.is_float() => Operand::Const(Const::Float(n.get() as f64), t),
+            hir::Lit::Int(n) => cint(wrap_int(n.get() as i128, t), t),
             hir::Lit::Float(f) => Operand::Const(Const::Float(*f), t),
             hir::Lit::Bool(b) => Operand::Const(Const::Bool(*b), Ty::Bool),
             hir::Lit::Unit => unit(),

@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
 use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId};
+use velt_vir::Changed;
 
 use super::classify::{self, Decision};
 use super::facts::{self, Facts, FunctionFacts};
@@ -56,6 +57,11 @@ impl Change {
             .collect()
     }
 
+    /// The functions changed and new, by index.
+    pub fn at(&self) -> Vec<usize> {
+        self.funcs.iter().map(|(i, ..)| *i).collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
@@ -72,15 +78,16 @@ impl Change {
 }
 
 impl Kept {
-    /// What to keep of `program`, the running version, whose facts are `facts`.
-    pub fn of(program: &Program, facts: &Facts) -> Kept {
+    /// What to keep of `program`, the running version, whose facts are `facts` and whose functions
+    /// refer to `refs` ([`super::running::Running::keep`]).
+    pub fn of(program: &Program, facts: &Facts, refs: Vec<Box<[u32]>>) -> Kept {
         let mut kept = Kept {
             names: Canon::new(program, Mode::HotReload).into_names(),
             keys: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
             addresses: FxHashMap::default(),
-            refs: program.funcs.iter().map(refs).collect(),
+            refs,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
@@ -98,25 +105,30 @@ impl Kept {
         self.names.static_fingerprint(StaticId(i as u32))
     }
 
-    /// Compare `program`, whose functions other than `changed` are the running version's, with
+    /// Compare `program`, of which what isn't `changed` is as in the running version, with
     /// that version, whose facts are `facts`. `None`: something this doesn't follow changed, and
     /// this is of no more use.
     pub fn change(
         &mut self,
         facts: &Facts,
         program: &Program,
-        changed: &[usize],
+        changed: &Changed,
     ) -> Option<Change> {
         let known = self.keys.len();
-        if program.funcs.len() < known || !self.same_tables(program) {
+        if program.funcs.len() < known || !self.same_tables(program, changed) {
             return None;
         }
-        let mut at: Vec<usize> = changed.to_vec();
+        let mut at: Vec<usize> = changed.functions.clone();
         at.extend(known..program.funcs.len());
         at.sort_unstable();
         at.dedup();
         // An index is one function's for good; its key could still get a repeated symbol's suffix.
-        if (self.keys.iter().zip(&program.funcs)).any(|(key, f)| f.symbol != *key) {
+        let others = || (self.keys.iter().zip(&program.funcs)).any(|(key, f)| f.symbol != *key);
+        debug_assert!(
+            changed.symbols || !others(),
+            "ICE: another symbol nobody told"
+        );
+        if changed.symbols && others() {
             return None;
         }
         let desc = facts.module_state.as_ref().map(|m| m.desc);
@@ -129,9 +141,10 @@ impl Kept {
             })
         };
         let canon = Canon::resume(program, Mode::HotReload, std::mem::take(&mut self.names));
-        let mut funcs = vec![];
+        let (mut funcs, mut now) = (vec![], vec![]);
         for &i in &at {
-            let func = &program.funcs[i];
+            // (Put away where an earlier save changed it, whose version was not taken in.)
+            let func = &*program.funcs[i].whole();
             let (f, _) =
                 facts::function_facts(program, &canon, &facts::PinnedStatics::of_some(), i, func);
             let kept =
@@ -145,9 +158,9 @@ impl Kept {
                 return None;
             }
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
+            now.push(refs(func));
         }
         // Another reference, a new function or a new table: what is reached may be another.
-        let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
@@ -171,11 +184,25 @@ impl Kept {
     }
 
     /// Are the running version's aggregates and statics the first ones of `program`?
-    fn same_tables(&self, program: &Program) -> bool {
-        program.aggs.len() >= self.aggs.len()
+    fn same_tables(&self, program: &Program, changed: &Changed) -> bool {
+        let agg = |i: usize| {
+            self.aggs
+                .get(i)
+                .is_none_or(|h| *h == agg_hash(&program.aggs[i]))
+        };
+        let data = |i: usize| {
+            let had = self.statics.get(i);
+            had.is_none_or(|h| *h == static_hash(&program.statics[i]))
+        };
+        let same = program.aggs.len() >= self.aggs.len()
             && program.statics.len() >= self.statics.len()
-            && (self.aggs.iter().zip(&program.aggs)).all(|(h, a)| *h == agg_hash(a))
-            && (self.statics.iter().zip(&program.statics)).all(|(h, s)| *h == static_hash(s))
+            && changed.aggs.iter().all(|&i| agg(i))
+            && changed.statics.iter().all(|&i| data(i));
+        debug_assert!(
+            !same || (0..self.aggs.len()).all(agg) && (0..self.statics.len()).all(data),
+            "ICE: another table nobody told"
+        );
+        same
     }
 
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
@@ -331,8 +358,13 @@ impl Kept {
 }
 
 /// The functions `f` calls or takes the address of, by index, each once.
-fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
-    let mut to: Vec<u32> = facts::references(f).into_iter().map(|(f, _)| f).collect();
+pub(super) fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
+    refs_of(facts::references(f))
+}
+
+/// The functions in `references`, each once.
+pub(super) fn refs_of(references: Vec<(u32, bool)>) -> Box<[u32]> {
+    let mut to: Vec<u32> = references.into_iter().map(|(f, _)| f).collect();
     to.sort_unstable();
     to.dedup();
     to.into()
@@ -363,6 +395,7 @@ fn static_hash(data: &StaticData) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::running::Running;
     use super::*;
     use velt_vir::vir::{
         BasicBlock, FuncId, Function, Linkage, Local, Operand, Place, Rvalue, Stmt, Terminator, Ty,
@@ -406,8 +439,9 @@ mod tests {
         };
         let mut refs: Vec<Vec<u32>> = vec![vec![1, 2], vec![3], vec![], vec![1], vec![5], vec![4]];
         let first = program(&refs);
-        let mut facts = Facts::of(&first);
-        let mut kept = Kept::of(&first, &facts);
+        let mut running = Running::of(&first);
+        let mut kept = running.keep(&first).expect("it is the one");
+        let mut facts = running.facts;
         let (mut asked, mut lost) = (0, 0);
         for _ in 0..200 {
             let mut changed = vec![];
@@ -426,7 +460,8 @@ mod tests {
                 changed.push(i);
             }
             let now = program(&refs);
-            let change = (kept.change(&facts, &now, &changed)).expect("only functions changed");
+            let change = (kept.change(&facts, &now, &Changed::functions_of(&now, changed.clone())))
+                .expect("only functions changed");
             let whole = facts::unused(&now);
             let told = change.unused.as_ref().unwrap_or(&facts.unused);
             assert_eq!(*told, whole, "{refs:?}");

@@ -168,7 +168,7 @@ impl Cx<'_> {
             }
         }
         let there = |(by, name): &(By, String)| match by {
-            By::Name => self.std_defs(o).has(name),
+            By::Name => self.std_defs(o).has(self.hir.all_defs(o), name),
             By::Module => self.std_defs(o).has_module(name),
             By::Method | By::Function | By::Class => any.contains(name.as_str()),
             By::Code => with_code.contains(name.as_str()),

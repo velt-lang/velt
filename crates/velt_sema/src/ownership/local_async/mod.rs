@@ -67,6 +67,7 @@ mod converts;
 mod dyn_fields;
 mod dynamic_classes;
 pub(crate) use dynamic_classes::dynamic_classes;
+mod elements;
 mod events;
 mod fed;
 mod fn_names;
@@ -188,6 +189,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
+    let before = cx.diags.len();
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
@@ -199,12 +201,14 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         }
     }
     graph::finish_fn_fields(cx, &mut g, &below);
-    let g = g;
+
     if cx.objects.static_tables.asks() {
         cx.find_static_tables(|cx| dynamic_classes::in_dynamic_values(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
+    g.elements = elements::find(cx, &g, &below, &mut p.containers);
+
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -227,6 +231,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
         let mut dynamic = types::Dynamic::with_fn_fields();
+        dynamic.by_store = (!g.elements.is_empty()).then_some(&g.elements);
         let roots = &p.roots[rooted..];
         types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
@@ -323,7 +328,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     }
     let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
     record::record_closure_changes(cx, &g, &p.flags, leaves);
-    let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags, &p.carries);
+    let reported = callbacks::check_crossing_callbacks(cx, &g, &p);
+    spawned::check_sent(cx, &g, &p, &reported);
     for &c in &g.skipped {
         finish(cx, c, true, None);
     }
@@ -404,6 +410,14 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
+    if let Some(f) = g.recursive_limit.get() {
+        let name = &cx.fn_info(f).name;
+        let limit = instances::RECURSIVE_LIMIT;
+        let note = format!("reached the limit of {limit} growing recursive instantiations of `{name}` when checking what crosses between tasks; its type parameters may carry any closure");
+        for d in &mut cx.diags[before..] {
+            d.notes.push(note.clone());
+        }
+    }
 }
 
 /// A sync closure handed to a standard-library function that runs it on other threads (a

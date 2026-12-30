@@ -47,6 +47,8 @@ mod object_views;
 mod ops;
 mod pattern;
 pub mod set_flags;
+#[cfg(test)]
+mod size_tests;
 pub mod spread_lit;
 mod stmt;
 mod table;
@@ -54,7 +56,8 @@ mod ty_op;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-use velt_common::Span;
+use velt_common::{Span, U128};
+use velt_syntax::ast::Few;
 
 pub use adt::{AdtDef, AdtKind};
 pub use const_array::{ConstArray, ConstElem};
@@ -62,7 +65,7 @@ pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use defs::Defs;
 pub(crate) use defs::ABSENT;
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
-pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
+pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit, ReadFirst};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
@@ -313,6 +316,8 @@ pub struct Program {
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    /// Those of `any_call_names` that a call may have to read before its arguments, and when. Sorted.
+    pub read_first: Vec<(String, ReadFirst)>,
     pub std_noted: Vec<String>, // Additive: the `stdUsed` names live code notes, sorted (velt_vir `starter.rs`).
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
@@ -611,17 +616,17 @@ pub enum Callee {
         /// Type arguments of a generic interface method's own type params (empty for
         /// non-generic methods): the table holds one entry per instantiation lowering reaches
         /// (hir_encodings.md "Generic methods").
-        method_type_args: Vec<TyId>,
+        method_type_args: Few<TyId>,
     },
     /// Method call on a receiver of type `TyKind::Param(n)` bounded by `iface` (`<T extends I>`);
     /// resolved statically via `Program::impls` after monomorphization. M2.
     ParamMethod {
         iface: DefId,
-        iface_args: Vec<TyId>,
+        iface_args: Few<TyId>,
         slot: u32,
         /// Type arguments of a generic interface method's own type params; they follow the
         /// implementing method's owner type args (empty for non-generic methods).
-        method_type_args: Vec<TyId>,
+        method_type_args: Few<TyId>,
     },
     Intrinsic(Intrinsic),
 }
@@ -689,7 +694,7 @@ pub enum ExprKind {
     /// Struct/class/anon literal; `fields` in declaration order.
     AdtLit {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         fields: Vec<Expr>,
         /// Whether the literal converts an object to another object type by copying its
         /// fields (hir_encodings.md "Object conversions").
@@ -699,7 +704,7 @@ pub enum ExprKind {
     },
     Variant {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         variant: u32,
         args: Vec<Expr>,
     },
@@ -729,7 +734,7 @@ pub enum ExprKind {
     /// `new C<T>(args)` (see header); `args` exclude `this`.
     New {
         def: DefId,
-        type_args: Vec<TyId>,
+        type_args: Few<TyId>,
         args: Vec<Expr>,
     },
     /// Subclass instance -> base class (no-op on the pointer); `Expr::ty` is the base type. Also

@@ -21,8 +21,7 @@ impl CountedSeed {
             &self.unseeded_types,
             &self.unseeded_defs,
         ];
-        let mut bytes = self.known.capacity() * size_of::<String>()
-            + self.known.iter().map(String::capacity).sum::<usize>();
+        let mut bytes = self.known.bytes();
         for set in sets.into_iter().flatten().chain([&self.keeping]) {
             bytes +=
                 set.len() * size_of::<String>() + set.iter().map(String::capacity).sum::<usize>();
@@ -61,18 +60,13 @@ impl CountedSeed {
         if Arc::ptr_eq(&self.0, &next.0) {
             return None;
         }
-        let gone: FxHashSet<_> = self
-            .known
-            .difference(&next.known)
-            .filter(|k| !retired.known.contains(*k))
-            .cloned()
-            .collect();
+        let gone = self.known.without([&next.known, &retired.known]);
         if !gone.is_empty() {
             let keep = |out: &mut Vec<std::collections::BTreeSet<String>>,
                         sets: &[std::collections::BTreeSet<String>]| {
                 out.resize_with(sets.len(), Default::default);
                 for (to, from) in out.iter_mut().zip(sets) {
-                    to.extend(from.iter().filter(|k| gone.contains(*k)).cloned());
+                    to.extend(from.iter().filter(|k| gone.contains(k)).cloned());
                 }
             };
             keep(&mut retired.types, &self.types);
@@ -81,7 +75,7 @@ impl CountedSeed {
             keep(&mut retired.unseeded_defs, &self.unseeded_defs);
             retired
                 .keeping
-                .extend(self.keeping.iter().filter(|k| gone.contains(*k)).cloned());
+                .extend(self.keeping.iter().filter(|k| gone.contains(k)).cloned());
             retired.known.extend(gone);
         }
         for (key, shape) in &self.shapes.0 {
@@ -108,13 +102,13 @@ impl CountedSeed {
         // A function with no captures has no separate captures entry.
         // When the function itself returns, losing or gaining that entry
         // matters just as much as changing a captured field's type.
-        let changed = retired
-            .known
-            .intersection(&next.known)
-            .filter_map(|k| k.strip_prefix("fn "))
+        let both = [&retired.shapes.0, &next.shapes.0];
+        let changed = (both.into_iter().flat_map(|s| s.keys()))
+            .filter(|k| both.iter().any(|s| !s.contains_key(*k)))
+            .filter_map(|k| k.strip_prefix("captures "))
             .filter(|name| {
-                let key = format!("captures {name}");
-                retired.shapes.0.contains_key(&key) != next.shapes.0.contains_key(&key)
+                let function = format!("fn {name}");
+                retired.known.contains(&function) && next.known.contains(&function)
             })
             .min();
         if let Some(name) = changed {
@@ -143,7 +137,7 @@ impl CountedSeed {
                 }
                 if let Some(shapes) = new {
                     if key.starts_with("fn ") {
-                        self.known.insert(key.clone());
+                        self.known.insert_function(&key);
                     }
                     self.shapes.0.insert(key, shapes);
                 } else {
@@ -154,71 +148,91 @@ impl CountedSeed {
         }
     }
 
-    /// In what the values of a program lowered as `self` are not those of the running one, lowered as `running`
-    /// from the same sources. All that [`CountedSeed::representation_change`] looks at must be the same, by name.
-    /// But `running` may say more: a save made from the version before keeps what that one counted, and adds what
-    /// it lowers ([`CountedSeed::refresh_passing`]).
-    /// - Of a type or a function `self` doesn't have: no code of the program has a value of it.
-    /// - Of how more functions take their arguments: nothing in the running program calls those.
-    ///
-    /// (`self` was lowered from what `running` counts, so it counts all of that it has a name for.)
-    pub fn unlike(&self, running: &CountedSeed) -> Option<String> {
-        let has = |name: &String| self.known.contains(name);
-        let type_sets = TYPE_SETS
-            .iter()
-            .map(|what| what.unwrap_or("borrowed inside a counted object"));
-        let sets = (self.types.iter().zip(&running.types))
-            .zip(type_sets.chain(std::iter::repeat("made or read another way")))
-            .chain((self.defs.iter().zip(&running.defs)).zip(DEF_SETS))
-            .chain((self.unseeded_types.iter().zip(&running.unseeded_types)).zip(UNSEEDED_SETS))
-            .chain((self.unseeded_defs.iter().zip(&running.unseeded_defs)).zip(UNSEEDED_SETS))
-            .chain([(
-                (&self.keeping, &running.keeping),
-                "given properties it doesn't declare",
-            )]);
-        for ((sources, runs), what) in sets {
-            if let Some(name) = sources.difference(runs).next() {
-                return Some(format!(
-                    "{} is {what} in its sources alone",
-                    shown_name(name)
-                ));
-            }
-            if let Some(name) = runs.difference(sources).find(|n| has(n)) {
-                return Some(format!(
-                    "{} is {what} in the program alone",
-                    shown_name(name)
-                ));
-            }
-        }
-        for (sources, runs, what) in [
-            (&self.any_call_keys, &running.any_call_keys, "called"),
-            (&self.any_write_keys, &running.any_write_keys, "written"),
-        ] {
-            if let Some(name) = sources.symmetric_difference(runs).next() {
-                return Some(format!("`{name}` is {what} through an `any` in one alone"));
-            }
-        }
-        if let Some(what) = self.choice_change(running) {
-            return Some(what);
-        }
-        let shapes = &running.shapes.0;
-        if let Some(name) = (self.shapes.0.iter()).find(|(n, of)| shapes.get(*n) != Some(of)) {
-            return Some(format!("{} is made otherwise", shown_name(name.0)));
-        }
-        let of_its_own = |name: &String| match name.strip_prefix("captures ") {
-            Some(function) => has(&format!("fn {function}")),
-            None => has(name),
+    /// Are the values of a program lowered as `self` those of the running one, lowered as `running` from the
+    /// same sources? All that [`CountedSeed::representation_change`] looks at is the same, by name. But
+    /// `running` may say of more functions how they take their arguments: a save made from the version before
+    /// adds what it lowers ([`CountedSeed::refresh_passing`]) and keeps the rest, also of a function nothing
+    /// has any more. Nothing in the running program calls that.
+    pub fn counts_as(&self, running: &CountedSeed) -> bool {
+        let of = |s: &CountedSeed| {
+            let sets = [&s.types, &s.defs, &s.unseeded_types, &s.unseeded_defs].map(Clone::clone);
+            let keys = [&s.any_call_keys, &s.any_write_keys, &s.keeping].map(Clone::clone);
+            let flags = [&s.flags, &s.unseeded_flags].map(Clone::clone);
+            (sets, keys, flags, s.any_walked, s.shapes.0.clone())
         };
-        if let Some(name) = shapes
-            .keys()
-            .find(|n| !self.shapes.0.contains_key(*n) && of_its_own(n))
-        {
-            return Some(format!("{} is in the program alone", shown_name(name)));
-        }
         let mut passing = self.shapes.1.iter();
-        passing
-            .find(|(f, how)| running.shapes.1.get(*f) != Some(how))
-            .map(|(f, _)| format!("{f} takes its arguments otherwise"))
+        of(self) == of(running) && passing.all(|(f, how)| running.shapes.1.get(f) == Some(how))
+    }
+
+    /// What a running program, lowered as `self`, counts beyond a build of its sources, lowered as `sources`, if
+    /// it does. A type taken out of the sources stays counted while the program runs, and all of the running code
+    /// counts it. `Err`: where the two differ otherwise. The sources count something the running program
+    /// doesn't, whose memory may then be freed too early or never; or both know a type, a function or a choice
+    /// of the whole program, and lay it out, call it or make it in two ways.
+    pub fn beyond(&self, sources: &CountedSeed) -> Result<Option<String>, String> {
+        let mut more = None;
+        let more_of = |name: &String, what: &str| format!("{} is {what}", shown_name(name));
+        let counted = (self.types.iter().zip(&sources.types))
+            .zip(TYPE_SETS.into_iter().chain(std::iter::repeat(None)))
+            .chain((self.defs.iter().zip(&sources.defs)).zip(DEF_SETS.map(Some)))
+            .chain([(
+                (&self.keeping, &sources.keeping),
+                Some("given properties it doesn't declare"),
+            )]);
+        for ((runs, sources), what) in counted {
+            let what = what.unwrap_or("made or read in a way of its own");
+            if let Some(name) = sources.difference(runs).next() {
+                return Err(format!("{} in its sources alone", more_of(name, what)));
+            }
+            let first = runs.difference(sources).next();
+            more = more.or_else(|| first.map(|name| more_of(name, what)));
+        }
+        // No version takes these over from the one before: of what both know they are the same.
+        let sets = (self.unseeded_types.iter().zip(&sources.unseeded_types))
+            .zip(UNSEEDED_SETS)
+            .chain((self.unseeded_defs.iter().zip(&sources.unseeded_defs)).zip(UNSEEDED_SETS));
+        for ((runs, of_sources), what) in sets {
+            let both = |name: &&String| self.known.contains(name) && sources.known.contains(name);
+            if let Some(name) = runs.symmetric_difference(of_sources).find(both) {
+                return Err(format!("{} in one alone", more_of(name, what)));
+            }
+            if let Some(name) = of_sources.difference(runs).next() {
+                return Err(format!("{} in its sources alone", more_of(name, what)));
+            }
+            let first = runs.difference(of_sources).next();
+            more = more.or_else(|| first.map(|name| more_of(name, what)));
+        }
+        if self.any_call_keys != sources.any_call_keys
+            || self.any_write_keys != sources.any_write_keys
+        {
+            return Err("other members are called or written through an `any`".into());
+        }
+        if let Some(what) = self.choice_change(sources) {
+            return Err(what);
+        }
+        for (name, shape) in &sources.shapes.0 {
+            match self.shapes.0.get(name) {
+                Some(runs) if runs == shape => {}
+                Some(runs) if is_stub_of(shape, runs) => {
+                    more = more.or_else(|| Some(more_of(name, "used")));
+                }
+                _ => return Err(format!("{} is made otherwise", shown_name(name))),
+            }
+        }
+        for (function, passing) in &sources.shapes.1 {
+            let runs = self.shapes.1.get(function);
+            if runs != Some(passing) {
+                let how = runs.map_or("is in its sources alone", |_| {
+                    "takes its arguments otherwise"
+                });
+                return Err(format!("{} {how}", crate::mangle::demangle(function)));
+            }
+        }
+        let first = (self.shapes.0.keys()).find(|name| !sources.shapes.0.contains_key(*name));
+        more = more.or_else(|| first.map(|name| format!("{} is there", shown_name(name))));
+        let first = (self.shapes.1.keys()).find(|name| !sources.shapes.1.contains_key(*name));
+        let there = |name: &str| format!("{} is there", crate::mangle::demangle(name));
+        Ok(more.or_else(|| first.map(|name| there(name))))
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -257,7 +271,7 @@ impl CountedSeed {
 
     /// A type or class both have that one has in a set and the other hasn't.
     fn membership_change(&self, next: &Self) -> Option<String> {
-        let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
+        let both = |name: &&String| self.known.contains(name) && next.known.contains(name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
             .chain((self.defs.iter().zip(&next.defs).zip(DEF_SETS)).map(|((a, b), w)| (a, b, w)))
@@ -301,14 +315,25 @@ impl CountedSeed {
         self.shapes.change(&next.shapes).or_else(|| {
             // Every function both versions know should have both records.
             // If either list is incomplete, refuse the swap.
-            self.known
-                .intersection(&next.known)
-                .filter(|k| k.starts_with("fn "))
-                .filter(|k| !self.shapes.0.contains_key(*k) || !next.shapes.0.contains_key(*k))
-                .min()
-                .map(|k| format!("the signature of {} is unknown", &k[3..]))
+            let shapes = [&self.shapes.0, &next.shapes.0];
+            let name = self.known.function_without_shape(&next.known, shapes)?;
+            let shown = name.map_or("a function", |k| &k[3..]);
+            Some(format!("the signature of {shown} is unknown"))
         })
     }
+}
+
+/// Is `shape` that of a class of std's no code of its program uses, whose fields alone are known, and `runs` the
+/// same class in a program that does?
+fn is_stub_of(shape: &[super::super::shapes::Shape], runs: &[super::super::shapes::Shape]) -> bool {
+    let of_table = |(name, is): &(String, String)| name == "extends" || is.is_empty();
+    let stub = |(fields, all): (&super::super::shapes::Shape, &super::super::shapes::Shape)| {
+        let rest = all.strip_prefix(fields.as_slice());
+        rest.is_some_and(|rest| {
+            rest.first().is_some_and(|f| f.0 == "extends") && rest.iter().all(of_table)
+        })
+    };
+    shape.len() == runs.len() && shape.iter().zip(runs).all(stub)
 }
 
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.
@@ -320,6 +345,51 @@ fn shown_name(name: &str) -> String {
     }
 }
 
+/// What a running program may say more than its sources, and what it may not.
+#[test]
+fn a_running_program_may_count_more_and_nothing_less_or_otherwise() {
+    let of = |change: &dyn Fn(&mut super::Counted)| {
+        let mut seed = CountedSeed::default();
+        change(&mut seed);
+        seed
+    };
+    let counts = |name: &'static str| {
+        of(&move |s| {
+            s.types.resize_with(TYPE_SETS.len(), Default::default);
+            s.types[0].insert(name.into());
+            s.known = super::known::Known::of(std::iter::once(name.to_string()));
+        })
+    };
+    let made = |field: &'static str, passing: &'static str| {
+        of(&move |s| {
+            let shape = vec![vec![(field.to_string(), "number".to_string())]];
+            s.shapes.0.insert("adt C".into(), shape);
+            s.shapes.1.insert("f".into(), passing.into());
+        })
+    };
+    let none = counts("x[]");
+    assert_eq!(none.beyond(&none), Ok(None));
+    let mut two = none.clone();
+    two.types[0].insert("y[]".into());
+    let more = two.beyond(&none).expect("more of it").expect("named");
+    assert!(more.contains("y[]"), "{more}");
+    let less = none.beyond(&two).unwrap_err();
+    assert!(less.contains("y[]"), "{less}");
+    assert_eq!(made("a", "own").beyond(&made("a", "own")), Ok(None));
+    assert!(made("a", "own").beyond(&made("b", "own")).is_err());
+    assert!(made("a", "own").beyond(&made("a", "borrow")).is_err());
+    // A class that no code of the sources uses is known by its fields alone.
+    let mut used = made("a", "own");
+    let parts = &mut used.shapes.0.get_mut("adt C").expect("the class")[0];
+    parts.push(("extends".into(), "B".into()));
+    parts.push(("C.text".into(), String::new()));
+    assert!(matches!(used.beyond(&made("a", "own")), Ok(Some(_))));
+    assert!(made("a", "own").beyond(&used).is_err() && used.beyond(&made("b", "own")).is_err());
+    let nothing = CountedSeed::default();
+    assert!(matches!(made("a", "own").beyond(&nothing), Ok(Some(_))));
+    assert!(nothing.beyond(&made("a", "own")).is_err());
+}
+
 #[test]
 fn each_retired_name_is_charged_once() {
     let mut retired = CountedSeed::default();
@@ -327,7 +397,7 @@ fn each_retired_name_is_charged_once() {
     let mut before = retired.retired_bytes();
     for key in ["fn a", "fn b"] {
         let mut running = CountedSeed::default();
-        running.known.insert(key.into());
+        running.known.insert_function(key);
         running
             .shapes
             .0
@@ -344,53 +414,29 @@ fn each_retired_name_is_charged_once() {
 mod tests {
     use super::*;
 
-    /// What the running version alone says of what the sources no longer have is no difference: a function's way
-    /// to take its arguments, a type and a shape. The same of what they have is.
+    /// Only a function more in the running version is no difference: one that takes its arguments in another
+    /// way, one that isn't known there, a type and a shape are.
     #[test]
-    fn what_is_gone_alone_is_no_difference() {
-        let seed = |passing: &[(&str, &str)], known: &[&str]| {
+    fn a_gone_function_alone_is_no_difference() {
+        let seed = |passing: &[(&str, &str)]| {
             let mut seed = CountedSeed::default();
             let passing = passing.iter().map(|(f, how)| ((*f).into(), (*how).into()));
             seed.shapes.1 = passing.collect();
-            seed.known = known.iter().map(|k| k.to_string()).collect();
-            seed.types = vec![Default::default(); 2];
             seed
         };
-        let sources = seed(&[("f", "ob")], &["T", "fn g"]);
-        let same = |running: &CountedSeed| assert_eq!(sources.unlike(running), None);
-        let other = |running: &CountedSeed, said: &str| {
-            let why = sources.unlike(running).expect("another program");
-            assert!(why.contains(said), "{why}");
-        };
-        same(&seed(&[("f", "ob")], &[]));
-        same(&seed(&[("f", "ob"), ("gone", "o")], &[]));
-        other(
-            &seed(&[("f", "bb"), ("gone", "o")], &[]),
-            "f takes its arguments",
-        );
-        other(&seed(&[("gone", "o")], &[]), "f takes its arguments");
-        for set in 0..2 {
-            let mut running = sources.clone();
-            running.types[set].insert("Gone".into());
-            same(&running);
-            running.types[set].insert("T".into());
-            other(&running, "T is");
-            let why = running
-                .unlike(&sources)
-                .expect("counted in the sources alone");
-            assert!(why.contains("in its sources alone"), "{why}");
-        }
-        let mut running = sources.clone();
-        (running.shapes.0).insert("captures gone".into(), vec![vec![]]);
-        same(&running);
-        (running.shapes.0).insert("captures g".into(), vec![vec![]]);
-        other(&running, "captures g");
-        assert!(running.unlike(&sources).is_some());
-        let mut running = sources.clone();
-        running.any_walked = true;
-        other(&running, "trace slot");
-        let mut running = sources.clone();
-        running.any_call_keys.insert("run".into());
-        other(&running, "`run` is called");
+        let sources = seed(&[("f", "ob")]);
+        assert!(sources.counts_as(&seed(&[("f", "ob")])));
+        assert!(sources.counts_as(&seed(&[("f", "ob"), ("gone", "o")])));
+        assert!(!sources.counts_as(&seed(&[("f", "bb"), ("gone", "o")])));
+        assert!(!sources.counts_as(&seed(&[("gone", "o")])));
+        let mut other = sources.clone();
+        other.shapes.0.insert("captures g".into(), vec![vec![]]);
+        assert!(!sources.counts_as(&other) && !other.counts_as(&sources));
+        let mut other = sources.clone();
+        other.any_walked = true;
+        assert!(!sources.counts_as(&other));
+        let mut other = sources.clone();
+        other.types = vec![["T".to_string()].into()];
+        assert!(!sources.counts_as(&other) && !other.counts_as(&sources));
     }
 }

@@ -1,9 +1,11 @@
 // vpm (internal): why a resolution failed. Every conflicting requirement is shown with the packages
 // that brought it in, so the user sees which dependency to change.
 
-import { Version } from "registry-core";
+import { LOCAL_FILE, Version } from "registry-core";
 import { GitSpec } from "../git/git_spec";
 import { LOCK_FILE } from "../lock/lockfile";
+import { objectKey } from "../manifest/edit";
+import { renamedNote } from "../manifest/official";
 import { VpmError } from "../vpm_error";
 import { ResolvedPackage } from "./resolution";
 import { Asked, Want } from "./want";
@@ -135,6 +137,15 @@ export function lockedElsewhere(name: string, version: Version, registry: string
   );
 }
 
+/** What the error for a package `name` that a registry doesn't have adds. */
+export function orLocal(name: string): string {
+  const renamed = renamedNote(name);
+  if (renamed != "") {
+    return renamed;
+  }
+  return `; one on this machine can be named in ${LOCAL_FILE}: \`dependencies: { ${objectKey(name)}: { path: "<its folder>" } }\``;
+}
+
 /**
  * Nothing is what `asked` asks for. `available` lists the published versions, null for a package that
  * isn't in the registry `registry`.
@@ -147,7 +158,7 @@ export function noMatch(asked: Asked, available: string | null, registry: string
   }
   return new VpmError(
     available == null
-      ? `package \`${asked.name}\` is not in the registry \`${registry}\` (required by ${by})`
+      ? `package \`${asked.name}\` is not in the registry \`${registry}\` (required by ${by})${orLocal(asked.name)}`
       : `no version of \`${asked.name}\` matches ${what} (required by ${by}); available: ${available}`,
   );
 }

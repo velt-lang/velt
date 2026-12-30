@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
         let copy = self.new_local(vt, Some(f.body.locals[l].name.clone()));
         let src = Place {
             local: ptr,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         };
         self.assign(Place::local(copy), Rvalue::Use(Operand::Copy(src)));
         self.info[l].vir = Some(copy);

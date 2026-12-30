@@ -149,8 +149,8 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
+    /// Where they are others.
     fn_writes: Option<write_effects::FnWrites>,
-    /// Where it is another.
     fields_named: Option<index_order::Named>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
@@ -293,7 +293,7 @@ impl Cx<'_> {
         let whole = (!literals).then(|| Whole {
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
-            fn_writes: self.fn_writes.take(),
+            fn_writes: self.fn_writes_were.take(),
             fields_named: self.fields_named.take(),
             field_writes: self.writes_were.take(),
             callee_stores: match same_callees {
@@ -433,14 +433,11 @@ impl Cx<'_> {
             self.key_orders = Some(now);
         }
         let mut changed = vec![];
-        if let Some(was) = was.fn_writes {
-            let now =
-                (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
+        if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
             let Some(others) = now.changed(&was, hir) else {
                 return differs("what the program stores");
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
-            self.fn_writes = Some(now);
         }
         for (callee, was) in was.callee_stores {
             let now = self.find_summary_of(replaceable::CalleeId::of(callee));

@@ -37,6 +37,20 @@ fn calls_to(f: &Function, id: FuncId) -> usize {
     direct_calls(f).filter(|&c| c == id).count()
 }
 
+/// [`super::run`], which gives the same program and spends the same where each function is put away
+/// after its visit.
+fn run(p: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
+    let (mut other, mut left) = (p.clone(), budget.clone());
+    let mut away = Away::default();
+    let changed = super::run(&mut other, &mut left, served, Some(&mut away));
+    assert!(other.funcs.iter().all(|f| f.blocks.is_empty()));
+    other.funcs.iter_mut().for_each(Function::unpack);
+    assert_eq!(super::run(p, budget, served, None), changed);
+    assert_eq!(other.to_string(), p.to_string());
+    assert_eq!(left.remaining, budget.remaining);
+    changed
+}
+
 fn inline(p: &mut Program) {
     let mut budget = Budget::for_program(p);
     run(p, &mut budget, crate::Served::default());
@@ -164,6 +178,8 @@ fn budget_caps_growth() {
     pb.add(caller(&[small], 200));
     let mut p = pb.finish();
     let mut budget = Budget {
+        dropped: Default::default(),
+        program: 0,
         remaining: 100,
         own: FxHashMap::default(),
         set_aside: vec![],

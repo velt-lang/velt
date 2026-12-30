@@ -48,9 +48,10 @@ pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THR
 
 pub use lint::{LintConfig, LintLevel};
 pub use names::{
-    file_name, is_root, is_valid_dependency_name, is_valid_package_name, is_valid_scope_part,
-    is_valid_segment, is_windows_device_name, last_segment, official_package, prefixes, root_of,
-    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
+    directory_of, file_name, is_root, is_valid_dependency_name, is_valid_package_name,
+    is_valid_scope_part, is_valid_segment, is_windows_device_name, last_segment, official_package,
+    prefixes, renamed_import, renamed_package, root_of, split_scoped, MAX_NAME, OFFICIAL_PACKAGES,
+    RESERVED_NAMES,
 };
 pub(crate) mod write;
 
@@ -654,6 +655,31 @@ pub fn find_package_root(start: &Path) -> Option<PathBuf> {
                 .any(|name| d.join(name).is_file())
         })
         .map(Path::to_path_buf)
+}
+
+/// [`find_package_root`] for a command, which `start` is the folder of. A `package.velt` of another user
+/// above the current folder is an error: what it says is built and run only where one goes to it. The
+/// package manager has the same rule (`packageAround` in packages/vpm/src/workspace/find.velt).
+pub fn package_around(start: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(root) = find_package_root(start) else {
+        return Ok(None);
+    };
+    // (The current folder is named by its real path; `start` may lead there by a link.)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let at = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    if cwd != at && cwd.starts_with(&at) {
+        let file = [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]
+            .iter()
+            .map(|name| root.join(name))
+            .find(|file| file.is_file());
+        if let Some(file) = file.filter(|f| crate::rights::is_of_another(&cwd, f)) {
+            return Err(format!(
+                "{} belongs to another user, so it isn't used from here: run the command in its folder",
+                file.display()
+            ));
+        }
+    }
+    Ok(Some(root))
 }
 
 #[cfg(test)]

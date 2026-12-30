@@ -41,7 +41,7 @@ pub(super) fn verify(
 
 /// The first line in which the programs differ, if one does.
 fn difference(warm: &Program, cold: &Program) -> Option<String> {
-    let (warm, cold) = comparable(warm.clone(), cold.clone());
+    let (warm, cold) = comparable(warm.whole().into_owned(), cold.whole().into_owned());
     if warm == cold {
         return None;
     }

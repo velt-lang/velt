@@ -9,11 +9,27 @@ use velt_vir::vir::{
     Stmt, Terminator, Ty,
 };
 
+/// [`super::run`], which gives the same program where the functions are put away, and they stay so.
+fn run(p: &mut Program, specs: &mut Specializations) -> bool {
+    let (mut other, mut its) = (p.clone(), specs.clone());
+    let (mut away, count) = (Away::default(), p.funcs.len());
+    (0..count as u32).for_each(|f| away.put(&mut other, FuncId(f)));
+    away.finish(&mut other);
+    let changed = super::run(&mut other, &mut its, &mut away);
+    assert!(other.funcs[..count].iter().all(|f| f.blocks.is_empty()));
+    let live = crate::dead_funcs::live_by(&other, &away.refers(&other));
+    other.funcs.iter_mut().for_each(Function::unpack);
+    assert_eq!(live, crate::dead_funcs::live_functions(&other));
+    assert_eq!(super::run(p, specs, &mut Away::default()), changed);
+    assert_eq!(other.to_string(), p.to_string());
+    changed
+}
+
 /// `(*p as agg).n`
 fn through(p: velt_vir::vir::Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 
@@ -152,6 +168,31 @@ fn specializes_recursive_callee_for_known_closure() {
     // A second run reuses the clone instead of cloning it again.
     run(&mut p, &mut specs);
     assert_eq!(p.funcs.len(), 4);
+    for n in [0, 1, 5] {
+        assert_eq!(run_main(&original, n), run_main(&p, n));
+    }
+}
+
+/// A clone that lost its body with its last caller is not called again: the next one that needs it gets a
+/// new one, with a name of its own.
+#[test]
+fn a_clone_nothing_calls_is_made_again() {
+    let original = closure_program(false);
+    let mut p = original.clone();
+    let mut specs = Specializations::default();
+    run(&mut p, &mut specs);
+    // `main` as it was: it calls `apply`, and nothing the clone.
+    let main = (p.funcs.iter()).position(|f| f.symbol == "main").unwrap();
+    p.funcs[main] = original.funcs[main].clone();
+    let live = crate::dead_funcs::live_functions(&p);
+    assert!(!live[3]);
+    specs.forget(&live);
+    crate::dead_funcs::drop_bodies(&mut p, &live);
+    assert!(run(&mut p, &mut specs));
+    assert_eq!(p.funcs.len(), 5);
+    assert!(p.funcs[4].has_body() && p.funcs[4].symbol != p.funcs[3].symbol);
+    crate::dead_funcs::run(&mut p);
+    assert_valid(&p);
     for n in [0, 1, 5] {
         assert_eq!(run_main(&original, n), run_main(&p, n));
     }
@@ -422,7 +463,7 @@ fn optional_closure_program(other: bool) -> Program {
     let (code, env, d) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr), fb.local(Ty::I64));
     let path = |f| Place {
         local: o,
-        proj: vec![Proj::Field(1), Proj::Field(f)],
+        proj: [Proj::Field(1), Proj::Field(f)].into(),
     };
     fb.assign(b3, code, Rvalue::Use(copy_place(path(0))));
     fb.assign(b3, env, Rvalue::Use(copy_place(path(1))));
@@ -664,7 +705,7 @@ fn a_declarations_pointer_params_are_not_read_only() {
         ],
         ..Program::default()
     };
-    let ro = readonly::ReadOnly::of(&program);
+    let ro = readonly::ReadOnly::of(&program, &Default::default());
     assert!(!ro.get(0, 0), "a declaration may write through its param");
     assert!(ro.get(1, 0) && ro.get(2, 0));
 }
@@ -711,7 +752,7 @@ fn a_param_handed_on_to_a_writer_is_not_read_only() {
             fb.ret(b, copy_place(deref(p, Ty::I64)));
             pb.set(last, fb.finish());
             let program = pb.finish();
-            let ro = readonly::ReadOnly::of(&program);
+            let ro = readonly::ReadOnly::of(&program, &Default::default());
             for f in ids {
                 assert_eq!(ro.get(f.0 as usize, 0), !writes, "{order:?}");
             }

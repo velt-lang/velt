@@ -21,6 +21,7 @@ mod cpu_check;
 mod debug_runtime;
 mod error_arguments;
 mod executable;
+mod file_names;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
@@ -60,7 +61,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -72,10 +73,12 @@ mod timings;
 
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
+pub use file_names::NamesFor;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
+pub use outside::check_generator_host;
 use pipeline::on_pipeline_thread;
 
 /// What [`check_with`] checks besides [`BuildOptions::input`].
@@ -240,13 +243,19 @@ pub struct Session {
     pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
+    /// After how many functions a kept lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
+    /// where a test asks for another number than `warm`'s.
+    pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
+    /// What was read of its functions while they were optimized, for the JIT session that takes it
+    /// as its first version (`velt_codegen_cl::DevSession::knows`).
+    pub dev_read: Vec<Option<velt_codegen_cl::FunctionRead>>,
     /// What a call in an earlier version of this process may still pass.
     pub dev_params: velt_opt::DevParams,
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
-    pub dev_changed: Option<Vec<usize>>,
+    pub dev_changed: Option<velt_vir::Changed>,
     /// The program being compiled goes to an object function by function (`one_go`), whose code is
     /// then here.
     one_go: bool,
@@ -461,9 +470,12 @@ fn lower_checked(
     let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
+    let names = file_names::FileNames::of(opts);
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
+        file_names: Some(&|path| names.name(path)),
+        debug_as_shown: opts.release,
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
         // does a source generator host under either executor: it runs no tasks, so the check would
@@ -498,6 +510,7 @@ fn lower_checked(
             ),
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
+        packs_after: None,
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -569,24 +582,34 @@ fn lower_checked(
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     if sess.ends {
         std::mem::forget(hir.take());
-    } else {
+    } else if !matches!(dev_opt, Some(warm::DevOpt::Done(_))) {
+        // (A save frees little, and gives that back once the new code runs: `warm::between_saves`.)
         drop(hir);
         memory::give_back();
     }
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
-        program.files.clear();
-        program.funcs.iter_mut().for_each(|f| f.locs.clear());
+        program.clear_places();
     }
     sess.record("lower", t);
 
-    verify_stage::run(sess, &program, dev_opt.as_ref())?;
+    // (The arms of the optimizer below that go through `warm::optimize_kept`.)
+    let kept = match &dev_opt {
+        Some(how) => *how == warm::DevOpt::Whole,
+        None => sess.dev_start != DevStart::Not && dest == VirFor::Jit,
+    };
+    verify_stage::run(sess, &program, dev_opt.as_ref(), kept)?;
     // What each function asked while it was lowered, with its code (`VELT_ASKED`).
     std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
-    velt_vir::start_up::mark_baseline(&mut program);
+    match &dev_opt {
+        Some(warm::DevOpt::Done(changed)) => {
+            velt_vir::start_up::mark_baseline_changed(&mut program, changed)
+        }
+        _ => velt_vir::start_up::mark_baseline(&mut program),
+    }
     // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
     // end (`prebuilt_object::build`); every other object calls the program's.
     if dest == VirFor::Link {
@@ -603,15 +626,14 @@ fn lower_checked(
         true => std_cache::wanted(opts),
         false => std_cache::Use::Off,
     };
+    sess.dev_changed = None;
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
-            velt_opt::debug_delta_heap_calls(&mut program, &changed);
+            velt_opt::debug_delta_heap_calls(&mut program, &changed.functions);
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
-        None if sess.dev_start != DevStart::Not && dest == VirFor::Jit => {
-            warm::optimize_kept(sess, &mut program)?
-        }
+        None if kept => warm::optimize_kept(sess, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
     if let Some(kept) = &mut sess.kept_lowering {
@@ -621,7 +643,10 @@ fn lower_checked(
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
     // a warm reload's, whose kept functions call the hooks already, is.
     if dest == VirFor::Jit {
-        velt_vir::start_up::mark_baseline(&mut program);
+        match &sess.dev_changed {
+            Some(changed) => velt_vir::start_up::mark_baseline_changed(&mut program, changed),
+            None => velt_vir::start_up::mark_baseline(&mut program),
+        }
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;
@@ -629,8 +654,7 @@ fn lower_checked(
     if opts.report_numbers {
         sess.reports.push(crate::numbers_report::render(&program));
         if !line_info {
-            program.files.clear();
-            program.funcs.iter_mut().for_each(|f| f.locs.clear());
+            program.clear_places();
         }
     }
     Ok(program)
@@ -678,24 +702,6 @@ pub fn compile_for_jit_noted(
         program
     });
     (program, seen)
-}
-
-/// In a source generator host ([`Session::generator_build`]): an error when the generators reach
-/// outside the program. A generator is a pure function of its request, which makes its output
-/// cacheable and running it at compile time safe (docs/internals/design/source-generators.md
-/// "Running generators").
-pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Result<(), BuildError> {
-    if !sess.generator_build {
-        return Ok(());
-    }
-    let reaches = outside::generator_reaches(program);
-    if reaches == "-" {
-        return Ok(());
-    }
-    Err(BuildError::Failed(format!(
-        "a source generator cannot reach {reaches}: it runs at compile time and gets everything \
-         from its request"
-    )))
 }
 
 #[cfg(test)]

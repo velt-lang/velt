@@ -73,8 +73,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.cx.sched_does(super::sched::TASKS);
         }
         let work = match drain {
-            false => Work::CTrampoline(c, k as u32),
-            true => Work::CDrain(c, k as u32),
+            false => Work::CTrampoline(c, k.get() as u32),
+            true => Work::CDrain(c, k.get() as u32),
         };
         let f = self.cx.func(work);
         let a = Operand::Const(crate::vir::Const::Func(f), Ty::Ptr);
@@ -401,7 +401,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let place = Place {
             local: p.local,
-            proj: vec![Proj::Deref(t)],
+            proj: [Proj::Deref(t)].into(),
         };
         self.store(place, v);
     }

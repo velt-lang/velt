@@ -15,7 +15,10 @@ fn at(line: u32) -> SrcLoc {
 
 fn copy(local: u32, proj: Vec<Proj>) -> Operand {
     let local = Local(local);
-    Operand::Copy(Place { local, proj })
+    Operand::Copy(Place {
+        local,
+        proj: proj.into(),
+    })
 }
 
 fn int(n: i128) -> Operand {
@@ -33,8 +36,8 @@ fn constants() -> Vec<Const> {
         i128::from(u64::MAX),
         i128::from(u64::MAX) / 2,
         -i128::from(u64::MAX) / 2 - 1,
-        i128::MIN,
-        i128::MAX,
+        -(1 << 95),
+        (1 << 95) - 1,
     ];
     let floats = [0.0, -0.0, 1.5, f64::INFINITY, f64::MIN_POSITIVE];
     let mut all: Vec<_> = ints.into_iter().map(Const::int).collect();
@@ -75,11 +78,12 @@ fn statements() -> Vec<Stmt> {
     use BinOp::*;
     let place = || Place {
         local: Local(2),
-        proj: vec![
+        proj: [
             Proj::Field(1),
             Proj::Deref(Ty::Agg(AggId(4))),
             Proj::Cast(AggId(5)),
-        ],
+        ]
+        .into(),
     };
     let binary = [
         Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, UShr, Eq, Ne, Lt, Le, Gt, Ge,
@@ -375,8 +379,7 @@ fn every_part_of_a_program_comes_back() {
     assert_eq!(encode(&back), bytes);
 }
 
-/// A body put away comes back whole, is written as the function's own, and counts as none meanwhile,
-/// but for its parameters' locals.
+/// A body put away comes back whole, is written as the function's own, and counts as none meanwhile.
 #[test]
 fn a_body_put_away_comes_back() {
     let p = program();
@@ -386,24 +389,84 @@ fn a_body_put_away_comes_back() {
     let packed = away.funcs.iter().filter(|f| f.is_packed());
     assert_eq!(packed.clone().count(), bodies);
     for f in packed {
-        assert!(f.blocks.is_empty() && f.locs.is_empty());
-        assert_eq!(f.locals.len(), f.params.len());
+        assert!(f.blocks.is_empty() && f.locals.len() == f.params.len() && f.locs.is_empty());
     }
     assert!(bodies > 0 && whole(&away) != whole(&p));
-    for (f, whole) in away.funcs.iter().zip(&p.funcs) {
-        assert_eq!(format!("{:?}", f.whole()), format!("{whole:?}"));
-        assert_eq!(
-            f.is_packed(),
-            matches!(f.whole(), std::borrow::Cow::Owned(_))
-        );
-    }
+    assert!(whole(&away.whole()) == whole(&p));
     assert_eq!(encode(&away), encode(&p));
+    assert_eq!(away.to_string(), p.to_string());
     // Twice is once.
     away.funcs.iter_mut().for_each(Function::pack);
-    for _ in 0..2 {
-        away.funcs.iter_mut().for_each(Function::unpack);
-        assert!(whole(&away) == whole(&p));
+    away.unpack();
+    away.unpack();
+    assert!(whole(&away) == whole(&p));
+    assert!(matches!(away.whole(), std::borrow::Cow::Borrowed(_)));
+}
+
+/// Whoever only reads a body leaves it as it was put away; a change of it is put away with it.
+#[test]
+fn a_body_put_away_is_read_and_changed() {
+    let mut p = program();
+    let f = (p.funcs.iter_mut())
+        .find(|f| !f.blocks.is_empty())
+        .expect("a body");
+    let whole = f.clone();
+    f.pack();
+    let packed = f.packed.clone();
+    assert!(!f.with_body_read(|f| {
+        assert_eq!(format!("{:?}", f.blocks), format!("{:?}", whole.blocks));
+        false
+    }));
+    assert!(f.packed == packed && f.blocks.is_empty() && f.locals.len() == f.params.len());
+    assert!(f.with_body_read(|f| {
+        f.blocks.push(f.blocks[0].clone());
+        true
+    }));
+    assert!(f.is_packed() && f.packed != packed);
+    assert_eq!(f.whole().blocks.len(), whole.blocks.len() + 1);
+}
+
+/// Functions put away in one block each get their own back, in any order, one taken out already or
+/// none of them too; the ones the packer wasn't given stay as they are.
+#[test]
+fn functions_put_away_together_come_back() {
+    let mut p = Program::default();
+    for i in 0..3 {
+        p.funcs.extend(program().funcs);
+        p.funcs.last_mut().expect("one").locals.truncate(i + 1);
     }
+    let whole = p.clone();
+    let mut packer = Packer::default();
+    let given: Vec<usize> = (0..p.funcs.len()).rev().filter(|i| i % 3 != 1).collect();
+    for &i in &given {
+        packer.add(i, &p.funcs[i]);
+        assert_eq!(format!("{:?}", p.funcs[i]), format!("{:?}", whole.funcs[i]));
+    }
+    assert!(packer.size() > 0);
+    packer.finish(&mut p.funcs);
+    assert_eq!(packer.size(), 0);
+    for (i, f) in p.funcs.iter_mut().enumerate() {
+        let had = !whole.funcs[i].blocks.is_empty();
+        assert_eq!(f.is_packed(), had && given.contains(&i), "{i}");
+        assert_eq!(format!("{:?}", f.whole()), format!("{:?}", whole.funcs[i]));
+        f.unpack();
+        assert_eq!(format!("{f:?}"), format!("{:?}", whole.funcs[i]));
+    }
+    packer.finish(&mut p.funcs);
+    assert!(!p.funcs.iter().any(Function::is_packed));
+}
+
+/// What was written is what comes back: a change after it would be lost.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "was changed before it was put away")]
+fn a_function_changed_after_it_was_written_is_an_error() {
+    let mut p = program();
+    let i = (p.funcs.iter().position(|f| !f.blocks.is_empty())).expect("one with a body");
+    let mut packer = Packer::default();
+    packer.add(i, &p.funcs[i]);
+    p.funcs[i].blocks.pop();
+    packer.finish(&mut p.funcs);
 }
 
 /// A `NaN` keeps its bits, which printing doesn't show.
@@ -427,6 +490,21 @@ fn cut_bytes_are_no_program() {
     }
     let more = [&bytes[..], &[0]].concat();
     assert!(decode(&more).is_none());
+}
+
+#[test]
+fn a_number_no_constant_can_have_is_not_read() {
+    for (n, read) in [(i128::from(u64::MAX), true), (1 << 95, false)] {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        n.enc(&mut w);
+        let mut r = Reader::new(&w.out);
+        let int = Int::dec(&mut r);
+        assert_eq!(!r.failed, read);
+        assert_eq!(int.get() == n, read);
+    }
 }
 
 /// Any bit another way: another program or none, and no panic nor the memory a count that isn't true says.
@@ -455,11 +533,7 @@ fn a_number_past_64_bits_is_none() {
     for last in [&[2][..], &[4], &[0x7e], &[0x80, 0]] {
         assert!(!list(&[&nine[..], last].concat()), "{last:?}");
     }
-    let mut r = Reader {
-        bytes: &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
-        last: None,
-        failed: false,
-    };
+    let mut r = Reader::new(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1]);
     assert_eq!((r.int(), r.failed), (u64::MAX, false));
 }
 
@@ -474,11 +548,7 @@ fn a_count_of_more_than_the_bytes_left_is_none() {
         };
         w.int(count);
         w.out.extend([0; 3]);
-        let mut r = Reader {
-            bytes: &w.out,
-            last: None,
-            failed: false,
-        };
+        let mut r = Reader::new(&w.out);
         T::dec(&mut r);
         assert_eq!(r.failed, count > 3, "{count}");
     }
@@ -506,13 +576,155 @@ fn nothing_is_read_of_a_list_that_cannot_be() {
         }
     }
     for (bytes, read) in [([3, 0, 0, 0], 3), ([4, 0, 0, 0], 0)] {
-        let mut r = Reader {
-            bytes: &bytes,
-            last: None,
-            failed: false,
-        };
+        let mut r = Reader::new(&bytes);
         READ.set(0);
         Vec::<Element>::dec(&mut r);
         assert_eq!((READ.get(), r.failed), (read, read == 0));
     }
+}
+
+/// A path is written as the list of its steps, and one that is cut short is not read.
+#[test]
+fn a_path_is_written_as_the_list_of_its_steps() {
+    fn bytes(v: &impl Codec) -> Vec<u8> {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        v.enc(&mut w);
+        w.out
+    }
+    for n in [0, 1, 2, 3, 200] {
+        let steps: Vec<Proj> = (0..n)
+            .map(|i| match i % 3 {
+                0 => Proj::Field(i),
+                1 => Proj::Deref(Ty::Agg(AggId(i))),
+                _ => Proj::Cast(AggId(i)),
+            })
+            .collect();
+        let path = ProjPath::from(&steps[..]);
+        let written = bytes(&path);
+        assert_eq!(written, bytes(&steps));
+        for cut in 0..=written.len() {
+            let mut r = Reader::new(&written[..cut]);
+            let read = ProjPath::dec(&mut r);
+            assert_eq!(!r.failed, cut == written.len());
+            assert!(r.failed || read == path);
+        }
+    }
+}
+
+/// What is noted beside a body put away is what the body has, and goes with it.
+#[test]
+fn a_body_put_away_has_its_calls_noted() {
+    let mut f = Function::new("f".into(), vec![], Ty::Unit, Linkage::Internal);
+    let unit = Operand::Const(Const::Unit, Ty::Unit);
+    let call = |to, args, next| BasicBlock {
+        stmts: vec![],
+        term: Terminator::Call {
+            callee: Callee::Func(FuncId(to)),
+            args,
+            dest: None,
+            next: BlockId(next),
+            unwind: None,
+        },
+    };
+    let (five, address) = (Const::int(5), Const::Func(FuncId(7)));
+    let args = vec![
+        Operand::Const(address, Ty::Ptr),
+        Operand::Const(five.clone(), Ty::I64),
+    ];
+    f.blocks = vec![
+        call(3, args, 1),
+        call(4, vec![unit.clone()], 2),
+        BasicBlock {
+            stmts: vec![],
+            term: Terminator::Return(unit),
+        },
+    ];
+    let of_body = CallNotes::of(&f);
+    assert_eq!(&*of_body.taken, [FuncId(7)]);
+    let passed: ConstArgs = [None, Some((five, Ty::I64))].into();
+    let calls = [(FuncId(3), passed), (FuncId(4), ConstArgs::default())];
+    assert_eq!(&*of_body.calls, calls);
+    let mut plain = f.clone();
+    plain.pack();
+    assert!(plain.packed.calls().is_none());
+    f.pack_noting();
+    assert_eq!(f.packed.calls(), Some(&of_body));
+    assert_eq!(f.packed, plain.packed, "the same body");
+    f.with_body(|_| ());
+    assert!(f.packed.calls().is_none(), "put away again");
+}
+
+/// Places are written as runs over the ends of blocks, however the blocks lie.
+#[test]
+fn places_come_back_as_the_blocks_have_them() {
+    let (a, b) = (Some(at(1)), Some(at(2)));
+    let all: [Vec<Vec<Option<SrcLoc>>>; 7] = [
+        vec![],
+        vec![vec![]],
+        vec![vec![None]],
+        vec![vec![a, a], vec![a], vec![], vec![a, b], vec![b]],
+        vec![vec![a, b, a, b], vec![a, None, None], vec![None, a]],
+        vec![vec![], vec![a; 300], vec![], vec![a; 300], vec![]],
+        vec![vec![b], vec![a]],
+    ];
+    let written = |locs: &[Vec<Option<SrcLoc>>]| {
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        enc_locs(locs, &mut w);
+        w.out
+    };
+    // As if the statements they are of had been read before them.
+    let read = |bytes: &[u8]| {
+        let mut r = Reader::new(bytes);
+        r.uncounted = 700;
+        let locs = dec_locs(&mut r);
+        (!r.failed && r.bytes.is_empty()).then_some(locs)
+    };
+    for locs in &all {
+        let bytes = written(locs);
+        assert_eq!(read(&bytes).as_ref(), Some(locs));
+        for n in 0..bytes.len() {
+            assert!(read(&bytes[..n]).is_none(), "{locs:?} cut at {n}");
+        }
+    }
+    assert!(written(&all[5]).len() < 20, "one run");
+    // A run of none, one longer than the blocks are, and more than there are statements.
+    for bytes in [&[1, 1, 0, 0][..], &[1, 1, 2, 0], &[1, 0xbd, 5, 0xbd, 5, 0]] {
+        assert!(read(bytes).is_none(), "{bytes:?}");
+    }
+    assert!(read(&[1, 0xbc, 5, 0xbc, 5, 0]).is_some(), "700");
+}
+
+/// Any local with any path; one without is a byte while its number is small.
+#[test]
+fn a_place_without_a_path_is_one_number() {
+    for (local, steps, bytes) in [
+        (0, 0, 1),
+        (63, 0, 1),
+        (64, 0, 2),
+        (u32::MAX, 0, 5),
+        (5, 1, 4),
+    ] {
+        let place = Place {
+            local: Local(local),
+            proj: vec![Proj::Field(9); steps].into(),
+        };
+        let mut w = Writer {
+            out: vec![],
+            last: None,
+        };
+        place.enc(&mut w);
+        assert_eq!(w.out.len(), bytes, "{place:?}");
+        let mut r = Reader::new(&w.out);
+        assert_eq!((Place::dec(&mut r), r.failed), (place, false));
+    }
+    // A local past 32 bits.
+    let mut r = Reader::new(&[0x80, 0x80, 0x80, 0x80, 0x20]);
+    Place::dec(&mut r);
+    assert!(r.failed);
 }

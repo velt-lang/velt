@@ -9,7 +9,7 @@
 //! (`type_spelling.rs`). A long one is cut in a symbol, with a hash of the whole
 //! (`mangle::type_segment`).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{FloatTy, IntTy, LitValue, TyId, TyKind};
 
@@ -90,17 +90,62 @@ pub(super) fn shown_name(name: &str) -> &str {
 /// An imported function (vir.rs invariant 11) keeps its symbol, which the object defining it
 /// uses: on a clash, the program's own function is renamed.
 pub(super) fn disambiguate(funcs: &mut [Function]) {
-    let mut seen: FxHashMap<String, u32> = FxHashMap::default();
+    let mut seen: FxHashMap<&str, u32> =
+        FxHashMap::with_capacity_and_hasher(funcs.len(), Default::default());
     for f in funcs.iter().filter(|f| f.linkage == Linkage::Import) {
-        seen.insert(f.symbol.clone(), 1);
+        seen.insert(&f.symbol, 1);
     }
-    for f in funcs.iter_mut().filter(|f| f.linkage != Linkage::Import) {
-        let n = seen.entry(f.symbol.clone()).or_insert(0);
+    let mut others = vec![];
+    for (i, f) in (funcs.iter().enumerate()).filter(|(_, f)| f.linkage != Linkage::Import) {
+        let n = seen.entry(&f.symbol).or_insert(0);
         *n += 1;
         if *n > 1 {
-            f.symbol = format!("{}$dup{n}", f.symbol);
+            others.push((i, *n));
         }
     }
+    // (A program that is changed has some with a number already, `put_functions`.)
+    let mut made: FxHashSet<String> = FxHashSet::default();
+    let mut named: Vec<(usize, String)> = vec![];
+    for (i, mut n) in others {
+        let symbol = loop {
+            let symbol = format!("{}{DUPLICATE}{n}", funcs[i].symbol);
+            if !seen.contains_key(symbol.as_str()) && made.insert(symbol.clone()) {
+                break symbol;
+            }
+            n += 1;
+        };
+        named.push((i, symbol));
+    }
+    for (i, symbol) in named {
+        funcs[i].symbol = symbol;
+    }
+}
+
+/// What a repeated symbol has after it, before its number ([`disambiguate`]).
+const DUPLICATE: &str = "$dup";
+
+/// Puts the functions `new`, by index, into the program `funcs`, whose symbols are unique, and keeps them so
+/// ([`disambiguate`]): one that has the symbol it had, but for a repeated one's suffix, keeps it. Whether there
+/// are other symbols now.
+pub(super) fn put_functions(funcs: &mut [Function], new: Vec<(u32, Function)>) -> bool {
+    let mut others = false;
+    for (i, mut f) in new {
+        let was = &mut funcs[i as usize];
+        let suffix = was.symbol.strip_prefix(f.symbol.as_str());
+        match suffix.map(|s| s.strip_prefix(DUPLICATE)) {
+            Some(Some(n)) if n.bytes().all(|b| b.is_ascii_digit()) => {
+                f.symbol = std::mem::take(&mut was.symbol);
+            }
+            _ => others |= suffix != Some(""),
+        }
+        // (`start_up::mark_baseline_changed`.)
+        f.baseline = was.baseline;
+        *was = f;
+    }
+    if others {
+        disambiguate(funcs);
+    }
+    others
 }
 
 pub(super) fn int_key(i: IntTy) -> &'static str {
@@ -161,5 +206,28 @@ mod tests {
         disambiguate(&mut funcs);
         let symbols: Vec<&str> = funcs.iter().map(|f| f.symbol.as_str()).collect();
         assert_eq!(symbols, ["a$dup2", "a", "b", "b$dup2"]);
+    }
+
+    /// Functions put into a program that has others of their symbols: each keeps the one it has, and one that is new
+    /// gets one no other has.
+    #[test]
+    fn a_function_put_into_a_program_keeps_its_symbol() {
+        let f = |sym: &str| Function::new(sym.into(), vec![], Ty::Unit, Linkage::Internal);
+        let mut funcs = vec![f("a"), f("b"), f("a"), f("a")];
+        disambiguate(&mut funcs);
+        let symbols = |funcs: &[Function]| -> Vec<String> {
+            funcs.iter().map(|f| f.symbol.clone()).collect()
+        };
+        assert_eq!(symbols(&funcs), ["a", "b", "a$dup2", "a$dup3"]);
+        assert!(!put_functions(&mut funcs, vec![(3, f("a")), (0, f("a"))]));
+        assert_eq!(symbols(&funcs), ["a", "b", "a$dup2", "a$dup3"]);
+        // Another symbol, and new functions, whose places are made before (`Delta::apply`).
+        funcs.extend([f("#4"), f("#5")]);
+        let new = vec![(1, f("c")), (4, f("a")), (5, f("b"))];
+        assert!(put_functions(&mut funcs, new));
+        assert_eq!(
+            symbols(&funcs),
+            ["a", "c", "a$dup2", "a$dup3", "a$dup4", "b"]
+        );
     }
 }

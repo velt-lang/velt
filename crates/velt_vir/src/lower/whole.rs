@@ -9,7 +9,8 @@ use std::hash::Hash;
 use velt_common::{std_hooks::HookSet, Span};
 use velt_sema::hir::{
     CExport, CpuTargets, Decorator, DecoratorTarget, Def, DefId, DynMember, FnShape, FnWrapped,
-    FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ThisUse, TyId, TyTable,
+    FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ReadFirst, ThisUse, TyId,
+    TyTable,
 };
 
 use super::ask::ask_set;
@@ -194,6 +195,7 @@ questions! {
     lists {
         counted_objects: TyId,
         any_call_names: String,
+        read_first: (String, ReadFirst),
         added_keys: String,
         extra_keys: DefId,
         extra_sources: TyId,

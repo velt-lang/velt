@@ -325,6 +325,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         c
     };
     note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
+    crate::read_first::note_written(cx, &writes);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -424,6 +425,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        velt_common::give_up::point();
         // Of a literal nothing but fields may be read.
         if c.literal && read.contains(&c.span) {
             continue;

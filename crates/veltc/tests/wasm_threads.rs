@@ -200,6 +200,58 @@ fn a_run_that_fails_leaves_no_worker() {
     });
 }
 
+/// Whoever hears the end may call `process.exit`, which node (22.24 on Windows) took badly while it still
+/// stopped the workers: one run in some thousands ended with node's own fault and code. Of a program
+/// that ends well and of one that never starts, no worker runs then.
+#[test]
+fn no_worker_runs_when_the_end_is_told() {
+    check_by("stops.mjs", "prints", &[2, 8], 5, 0, |_| {
+        "ended with 0: true 0\nno host: 0\n".into()
+    });
+}
+
+/// A worker may be stopped while it still loads. Where a module it had loaded waits at its top (an
+/// `await`), node (22.24) then died now and then with a fault of its own, after the program had
+/// printed all it should. A run rarely stops one at that moment, so what is asked is that none waits.
+#[test]
+fn a_worker_loads_without_waiting() {
+    check_by("loads.mjs", "prints", &[1], 1, 0, |_| {
+        "velt_web.mjs function\nvelt_threads.mjs function\n".into()
+    });
+}
+
+/// A program that waits for what can't come any more says so, with an exit code of its own; where another
+/// module runs it, how node ends is that module's to say.
+#[test]
+fn a_run_that_nothing_settles_is_told() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the run that waits");
+        return;
+    }
+    let root = wasm_tools::root();
+    let dir =
+        work_dir::work_dir(&root, "wasm-threads").join(format!("waits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("work dir");
+    for file in ["velt_web.mjs", "velt_threads.mjs"] {
+        std::fs::copy(root.join("crates/veltc/js").join(file), dir.join(file)).expect("the glue");
+    }
+    let scripts = root.join("crates/veltc/tests/wasm_threads");
+    std::fs::copy(scripts.join("waits.mjs"), dir.join("waits.mjs")).expect("the script");
+    // `velt_start` hands its root to the host's turns, asks for none and returns.
+    let module = dir.join("waits.wasm");
+    let bytes = b"\0asm\x01\0\0\0\0\x21\x09velt.hostvelt:turns\thosted\t\tvoid\
+        \x01\x08\x02\x60\0\0\x60\0\x01\x7f\x02\x15\x01\x0avelt:turns\x06hosted\0\0\
+        \x03\x02\x01\x01\x07\x0e\x01\x0avelt_start\0\x01\x0a\x08\x01\x06\0\x10\0\x41\0\x0b";
+    std::fs::write(&module, bytes).expect("the module");
+    let told = "velt: the program ended while it still waited for something\n";
+    for (script, code, said) in [("velt_web.mjs", 13, told), ("waits.mjs", 0, "")] {
+        let out = run(&module, script, 1);
+        assert_eq!(out.status.code(), Some(code), "{script}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), said, "{script}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.

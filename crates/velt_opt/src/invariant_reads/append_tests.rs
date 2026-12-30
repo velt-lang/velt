@@ -21,7 +21,7 @@ fn appending_loop(pad: usize) -> Program {
     );
     let len = |l: Local| Place {
         local: l,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
     let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
@@ -147,7 +147,7 @@ fn field_appending_loop() -> Program {
     let b = fb.block();
     let alen = Place {
         local: a,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let bump = bin(BinOp::Add, copy_place(alen.clone()), int(1, u));
     fb.push(b, Stmt::Assign(alen, bump));
@@ -181,7 +181,7 @@ fn field_appending_loop() -> Program {
     }
     let field = |f: u32| Place {
         local: po,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(1), Proj::Field(f)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(1), Proj::Field(f)].into(),
     };
     fb.assign(at, l, Rvalue::Use(copy_place(field(1))));
     fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
@@ -190,7 +190,7 @@ fn field_appending_loop() -> Program {
     fb.branch(at, c, app, latch);
     let xs_place = Place {
         local: po,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(1)].into(),
     };
     fb.assign(app, q, Rvalue::AddrOf(xs_place));
     let after = fb.call(app, Callee::Func(append), vec![copy_local(q)], None);
@@ -236,7 +236,7 @@ fn nested_appending_loop() -> Program {
     );
     let len = |l: Local| Place {
         local: l,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
     let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);

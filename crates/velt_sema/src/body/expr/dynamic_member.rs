@@ -382,6 +382,10 @@ impl FnCx<'_, '_> {
         if user {
             let names = &mut self.cx.method_facts.call_names;
             names.insert(prop.name.clone());
+            if args.iter().any(crate::read_first::may_run_code) {
+                let names = &mut self.cx.method_facts.call_first;
+                names.insert(prop.name.clone());
+            }
         }
         let key = self.key_lit(&prop.name, prop.span);
         let text = format!("{}.{}", self.callee_text(&recv), prop.name);
@@ -761,7 +765,7 @@ impl FnCx<'_, '_> {
         }
         let span = h.span;
         if let H::Lit(Lit::Int(n)) = h.kind {
-            return self.mk(H::Lit(Lit::Float(n as f64)), f64_, span);
+            return self.mk(H::Lit(Lit::Float(n.get() as f64)), f64_, span);
         }
         let base = self.cx.widened(h.ty);
         let h = self.coerce(h, base);

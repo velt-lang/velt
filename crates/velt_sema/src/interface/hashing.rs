@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::types::Named;
 use crate::hir::{self, Def, DefId, FnDef, TyId, TyKind};
 
 pub(super) fn finish(x: impl Hash) -> u64 {
@@ -25,6 +26,37 @@ pub(super) fn unordered(mut items: Vec<(String, u64)>) -> u64 {
 pub(super) struct Hashing<'p> {
     pub p: &'p hir::Program,
     tys: FxHashMap<TyId, u64>,
+    defaults: Defaults,
+}
+
+/// `Program::arrow_defaults` by the arrow's place.
+pub(super) type Defaults = FxHashMap<velt_common::Span, Vec<(u32, DefId)>>;
+
+pub(super) fn defaults_of(p: &hir::Program) -> Defaults {
+    let mut of = Defaults::default();
+    for &(at, i, e) in &p.arrow_defaults {
+        of.entry(at).or_default().push((i, e));
+    }
+    of
+}
+
+impl<'p> Named<'p> for Hashing<'p> {
+    fn kind(&self, t: TyId) -> &'p TyKind {
+        self.p.types.kind(t)
+    }
+
+    fn def_into(&mut self, d: DefId, s: &mut DefaultHasher) {
+        self.name(d).hash(s);
+    }
+
+    fn known(&self, t: TyId) -> Option<u64> {
+        self.tys.get(&t).copied()
+    }
+
+    fn keep(&mut self, t: TyId, hash: u64) -> u64 {
+        self.tys.insert(t, hash);
+        hash
+    }
 }
 
 impl<'p> Hashing<'p> {
@@ -32,6 +64,7 @@ impl<'p> Hashing<'p> {
         Self {
             p,
             tys: FxHashMap::default(),
+            defaults: defaults_of(p),
         }
     }
 
@@ -89,62 +122,6 @@ impl<'p> Hashing<'p> {
 
     pub fn opt_name(&self, d: Option<DefId>) -> Option<&'p str> {
         d.map(|d| self.name(d))
-    }
-
-    pub fn ty(&mut self, t: TyId) -> u64 {
-        if let Some(&h) = self.tys.get(&t) {
-            return h;
-        }
-        let mut s = DefaultHasher::new();
-        let kind = self.p.types.kind(t);
-        std::mem::discriminant(kind).hash(&mut s);
-        match kind {
-            TyKind::Int(i) => i.hash(&mut s),
-            TyKind::Float(f) => f.hash(&mut s),
-            TyKind::Bool
-            | TyKind::Str
-            | TyKind::Unit
-            | TyKind::Never
-            | TyKind::Error
-            | TyKind::Symbol => {}
-            TyKind::Adt(d, args) | TyKind::Dyn(d, args) => {
-                self.name(*d).hash(&mut s);
-                self.tys_into(args, &mut s);
-            }
-            TyKind::Array(x) | TyKind::Shared(x) | TyKind::Ptr(x) => self.ty(*x).hash(&mut s),
-            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
-                (self.ty(*a), self.ty(*b)).hash(&mut s)
-            }
-            TyKind::Tuple(xs) => self.tys_into(xs, &mut s),
-            TyKind::Option(x, n) => (self.ty(*x), n).hash(&mut s),
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            } => {
-                self.tys_into(params, &mut s);
-                (self.ty(*ret), self.ty(*throws), rest).hash(&mut s);
-            }
-            TyKind::Closure(d) => self.name(*d).hash(&mut s),
-            TyKind::Param(n) => n.hash(&mut s),
-            TyKind::Literal(v) => v.hash(&mut s),
-            TyKind::Simd(v) => v.hash(&mut s),
-            TyKind::Op(op, args) => {
-                op.hash(&mut s);
-                self.tys_into(args, &mut s);
-            }
-        }
-        let h = s.finish();
-        self.tys.insert(t, h);
-        h
-    }
-
-    fn tys_into(&mut self, ts: &[TyId], s: &mut DefaultHasher) {
-        ts.len().hash(s);
-        for &t in ts {
-            self.ty(t).hash(s);
-        }
     }
 
     pub fn tys(&mut self, ts: &[TyId]) -> Vec<u64> {
@@ -273,8 +250,7 @@ impl<'p> Hashing<'p> {
         let shape = p.fn_shapes.get(span);
         let shape = shape.map(|sh| (&sh.name, sh.length, self.opt_name(sh.wraps)));
         shape.hash(&mut s);
-        let defaults = (p.arrow_defaults.iter()).filter(|(at, ..)| at == span);
-        for (_, i, e) in defaults {
+        for (i, e) in self.defaults.get(span).into_iter().flatten() {
             (i, self.name(*e)).hash(&mut s);
         }
         s.finish()

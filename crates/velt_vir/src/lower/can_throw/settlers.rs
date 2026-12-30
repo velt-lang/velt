@@ -104,7 +104,10 @@ impl Walked {
             E::ToDyn { expr: x, .. } | E::Upcast(x) | E::Downcast(x) | E::Cast(x) => {
                 self.leaves(p, x.ty);
             }
-            E::New { type_args, .. } | E::FnRef(_, type_args) => {
+            E::New { type_args, .. } => {
+                type_args.iter().for_each(|&t| self.leaves(p, t));
+            }
+            E::FnRef(_, type_args) => {
                 type_args.iter().for_each(|&t| self.leaves(p, t));
             }
             E::Match { scrutinee, arms } => {

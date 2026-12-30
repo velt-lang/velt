@@ -181,6 +181,14 @@ pub(crate) enum Member {
     Static(usize),
 }
 
+/// The function named `name` among `cx`'s definitions.
+pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
+    (0..cx.defs.len())
+        .map(|i| DefId(i as u32))
+        .find(|&d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) && cx.fn_info(d).name == name)
+        .ok_or_else(|| format!("no function `{name}`"))
+}
+
 /// The definition with the code named `name` ([`body_name`]) in the module at `module` (its
 /// canonical path): it, its module and where the code is there; an error when there is none or
 /// more than one of that name.

@@ -138,7 +138,7 @@ fn numbered(kind: &ExprKind, w: &mut Writer) -> bool {
             else {
                 return false;
             };
-            let Ok(n) = u32::try_from(*n) else {
+            let Ok(n) = u32::try_from(n.get()) else {
                 return false;
             };
             w.puts_aside(Aside::Export(n));
@@ -260,6 +260,15 @@ impl Contents {
         self.write(None, |w| match def {
             Def::Fn(f) => signature(f, w),
             d => d.enc(w),
+        })
+    }
+
+    /// What an expression says wherever it stands: without its places.
+    pub(crate) fn of_expr_anywhere(&mut self, e: &Expr) -> (&[u8], &[Aside]) {
+        self.0.placeless = true;
+        self.write(None, |w| {
+            e.enc(w);
+            w.placeless = false;
         })
     }
 

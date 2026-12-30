@@ -31,6 +31,9 @@ use crate::driver::{self, BuildOptions, Session};
 /// each build has one).
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
+/// For tests: the milliseconds a reload waits after each function it puts in place.
+const PAUSE_ENV: &str = "VELT_DEV_SWAP_PAUSE";
+
 /// Answer reload requests on `channel` on a background thread for the life of the program;
 /// `args` says what to report (`-v`, `--timings`).
 pub fn serve_reloads(
@@ -49,6 +52,10 @@ pub fn serve_reloads(
     let natives = Fingerprint::of(opts.packages.as_ref());
     let locked = args.locked;
     let crash = std::env::var(CRASH_ON_RELOAD_ENV).ok();
+    let pause = std::env::var(PAUSE_ENV).ok();
+    if let Some(ms) = pause.and_then(|ms| ms.parse().ok()) {
+        session.pause_between(std::time::Duration::from_millis(ms));
+    }
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
@@ -72,8 +79,16 @@ pub fn serve_reloads(
                 );
                 ran = start(&carried);
             }
+            // Before the bodies are put away, which it reads.
+            let keep = |session: &mut DevSession, carried: &Carried| {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+                    session.keep_running(running);
+                }
+            };
+            keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
-            while let Some(changed) = requests.wait() {
+            while let Some(changed) = requests.wait(flags.verbose) {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
@@ -129,10 +144,7 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
+                keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting);
             }
@@ -154,7 +166,8 @@ struct Requests {
     /// Asks for the next to be read. Only once the last is answered: on Windows a read of the channel
     /// under way holds up a write of it.
     next: mpsc::Sender<()>,
-    read: mpsc::Receiver<Vec<PathBuf>>,
+    /// Each with when it came.
+    read: mpsc::Receiver<(Vec<PathBuf>, Instant)>,
 }
 
 impl Requests {
@@ -172,9 +185,10 @@ impl Requests {
                     let Ok(changed) = wait_reload(&from) else {
                         return;
                     };
+                    let came = Instant::now();
                     seen.store(true, Ordering::Relaxed);
                     behind::saved(&was, &changed);
-                    if give.send(changed).is_err() {
+                    if give.send((changed, came)).is_err() {
                         return;
                     }
                 }
@@ -193,11 +207,17 @@ impl Requests {
         let _ = self.next.send(());
     }
 
-    /// The next request; `None` once the supervisor has gone away.
-    fn wait(&self) -> Option<Vec<PathBuf>> {
-        let changed = self.read.recv().ok();
+    /// The next request; `None` once the supervisor has gone away. `-v` (`verbose`) says how long one waited
+    /// for what is made between saves.
+    fn wait(&self, verbose: bool) -> Option<Vec<PathBuf>> {
+        let request = self.read.recv().ok();
         self.waiting.store(false, Ordering::Relaxed);
-        changed
+        let (changed, came) = request?;
+        let waited = came.elapsed().as_millis();
+        if verbose && waited > 0 {
+            crate::style::line(format_args!("velt dev: the save waited {waited} ms"));
+        }
+        Some(changed)
     }
 }
 
@@ -299,7 +319,15 @@ fn reload(
     carried: &mut Carried,
     changed: &[PathBuf],
 ) -> Reloaded {
-    let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
+    let open = std::cell::RefCell::new(carried.open_libs.take());
+    let load = |sess: &Session| {
+        if open.borrow().as_ref() == Some(&sess.c_libs) {
+            return Ok(());
+        }
+        super::native::load_c_libraries(opts, &sess.c_libs)?;
+        open.replace(Some(sess.c_libs.clone()));
+        Ok(())
+    };
     if flags.verbose && !changed.is_empty() {
         let names: Vec<_> = (changed.iter())
             .map(|p| velt_common::shown::shown(p).to_string())
@@ -310,6 +338,7 @@ fn reload(
         // Files that change all the time are taken as they are in the end.
         let last = again == ATTEMPTS;
         if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
+            carried.open_libs = open.take();
             return done;
         }
     }
@@ -400,7 +429,9 @@ fn attempt(
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
-            crate::style::line(format_args!("velt dev: only literals changed"));
+            crate::style::line(format_args!(
+                "velt dev: only literals and plain expressions changed"
+            ));
         } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
             .and_then(velt_sema::KeptCheck::more_than_literals)
         {
@@ -557,7 +588,11 @@ fn attempt(
         return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
-        let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
+        let said = lowered(
+            &program,
+            sess.dev_changed.as_ref().map(|c| &c.functions[..]),
+            &whole,
+        );
         crate::style::line(format_args!("velt dev: {said}"));
     }
     if changed.is_some() && !last && driver::decline_library() {
@@ -590,6 +625,7 @@ fn attempt(
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     session.widening(carried.params.widened(&sess.dev_params));
+    session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),

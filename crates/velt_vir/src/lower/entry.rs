@@ -532,7 +532,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let pp = self.operand_place(p, Ty::Ptr);
             Place {
                 local: pp.local,
-                proj: vec![Proj::Deref(Ty::Agg(crate::vir::STR_AGG))],
+                proj: [Proj::Deref(Ty::Agg(crate::vir::STR_AGG))].into(),
             }
         } else {
             let name = self.error_shown_class(err);

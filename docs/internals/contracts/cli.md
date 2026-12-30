@@ -817,9 +817,25 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   info (`.velt` file:line in debuggers and symbolizers); with Cranelift, DWARF line tables in ELF,
   Mach-O and COFF objects (the bundled `lld-link` keeps them in the `.exe`, beside the PDB; a
   build that `link.exe` links emits none, leaving function symbols).
-- Panics print `panic: <msg> at <path>:<line>:<col>` (path as given to the compiler; a
-  standard-library file as `std/<path below the std root>`) and exit 101;
+- Panics print `panic: <msg> at <path>:<line>:<col>` (`<path>` as below) and exit 101;
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
+- A program calls its source files the same in every text and on every system, with `/`, and a built one
+  names no folder of the machine that built it (veltc `driver/file_names.rs`, #7636):
+  - the program's own files as they were given to the compiler; relative to the package's root (without
+    a package, to the root module's directory) when they were given by an absolute path or one through `..`,
+    and in a package built without naming a file;
+  - a fetched package's (registry, git, URL) as `picky-0.1.0/src/lib.velt`, a workspace member's or path
+    dependency's as `levels/src/lib.velt`;
+  - a standard-library file as `std/<path below the std root>`.
+
+  Two files that would have one name get two (`levels~2/src/lib.velt`). Debug builds that `velt run`, `velt
+  dev` and `velt test` make to run here name what a terminal or an editor opens: a fetched package's file
+  by its full path in the cache, others relative to the current directory. `import.meta.url`, `filename` and
+  `dirname` are absolute, as in Node: a program that asks for them holds its folder. Debug info of a debug
+  build has paths a debugger finds from the directory of the build; with `--release -g` it has the names
+  above and `.` as the directory (tell the debugger where the sources are, or start it there). On macOS a
+  program with debug info also names its object files, where that information stays; on Windows it names
+  its PDB without a directory.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.
   On Windows `velt` prints `velt: the compiler ended with 0x<NTSTATUS>` on stderr when `veltc`'s exit
@@ -897,7 +913,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   and a test. `cli`: std/cli argument parsing, subcommands, `--help`, usage errors → exit 2. `api`:
   JSON HTTP API (routes, validation, `ApiError` subclasses → status codes, `shared<Mutex<…>>`
   state), tests with `fetch` against a server on port 0. `websocket`: chat server + terminal
-  client (`serve`/`connect`). `api` and `websocket` depend on the `http-server` package as a git
+  client (`serve`/`connect`). `api` and `websocket` depend on the `velt/net/http/server` package as a git
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
   doc`, and a manifest with a `description` to edit. Templates are in the toolchain's
