@@ -303,7 +303,11 @@ fn a_version_put_away_swaps_as_a_whole_one() {
             if keeps {
                 small.keep_running(&away);
             }
-            let outcome = small.reload_changed(&spliced, &changed, &mut vec![]);
+            let outcome = small.reload_changed(
+                &spliced,
+                &velt_vir::Changed::functions_of(&spliced, changed.clone()),
+                &mut vec![],
+            );
             assert_eq!(outcome, whole.reload(&next), "{hooked} {keeps} {changed:?}");
             let after = mains.map(run);
             assert_eq!(after[0].0, after[1].0);
