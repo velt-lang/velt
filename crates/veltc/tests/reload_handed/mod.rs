@@ -341,6 +341,57 @@ fn nothing_is_left_of_a_hand_over() {
     }
 }
 
+/// Uses of std that come and go: what the code taken out counted is no other program, and no version that runs
+/// loses its state for it (#7066).
+#[test]
+fn uses_of_std_that_come_and_go_stop_no_program() {
+    let main = |text: &str, body: &str| {
+        format!(
+            "function use(n: number): string {{
+  const out: string[] = [];
+  {body}
+  return out.join();
+}}
+async function main() {{
+  console.log(\"{text}\");
+  let count = 0;
+  while (true) {{ use(3); count += 1; if (count == 40) console.log(\"forty\"); await sleep(10); }}
+}}
+"
+        )
+    };
+    let map = "const m = new Map<string, number>([[\"k\", n]]); m.forEach((v, k) => { out.push(k + v); });";
+    let any = "const a: any = [n, \"b\"]; a.push(1); out.push(String(a.length) + a.map((x: any) => String(x)).join());";
+    let sorted = "const s = [n, 1]; s.sort((a, b) => a - b); out.push(String(s));";
+    let case = Case::start(&main("start", ""), &[]);
+    for (text, body) in [
+        ("one", map),
+        ("two", ""),
+        ("three", any),
+        ("four", ""),
+        ("five", sorted),
+    ] {
+        let mark = case.save("main.velt", &main(text, body));
+        case.prints(mark, text);
+        case.says(mark, RESTARTED);
+        // (Checked, where it was handed over.)
+        if case.said(mark, RUNS) > 0 {
+            case.says(mark, "velt dev: the version handed over is checked");
+        }
+        // The program that began then goes on.
+        case.dev
+            .wait_stdout(mark, "forty")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let starts = case.dev.stdout_since(mark);
+        assert_eq!(
+            starts.iter().filter(|l| *l == text).count(),
+            1,
+            "{text}: {starts:?}"
+        );
+        case.was_right();
+    }
+}
+
 /// A version that isn't what its sources give, which no program should have: it is said, also without `-v`, and
 /// the program starts again from a build at once. Nothing is handed over any more.
 #[test]
