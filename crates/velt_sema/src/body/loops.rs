@@ -82,7 +82,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond: not_c,
+                cond: Box::new(not_c),
                 then: brk,
                 els: None,
             },
@@ -115,8 +115,8 @@ impl FnCx<'_, '_> {
                 });
                 let w = S::While {
                     label: p.label,
-                    cond: p.cond,
-                    body: p.body,
+                    cond: Box::new(p.cond),
+                    body: Box::new(p.body),
                     step: None,
                 };
                 Self::push(out, w, span);
@@ -341,8 +341,8 @@ impl FnCx<'_, '_> {
             // (for the literal only: `while ((true))` can end there).
             let w = S::While {
                 label,
-                cond: t,
-                body: b,
+                cond: Box::new(t),
+                body: Box::new(b),
                 step: None,
             };
             Self::push(&mut stmts, w, span);
@@ -359,9 +359,9 @@ impl FnCx<'_, '_> {
             let step = self.mk(H::Block(step_block), self.cx.ty.unit, cspan);
             let w = S::While {
                 label,
-                cond: t,
-                body: b,
-                step: Some(step),
+                cond: Box::new(t),
+                body: Box::new(b),
+                step: Some(Box::new(step)),
             };
             Self::push(&mut stmts, w, span);
         } else {
@@ -379,8 +379,8 @@ impl FnCx<'_, '_> {
             };
             let w = S::While {
                 label,
-                cond: t,
-                body,
+                cond: Box::new(t),
+                body: Box::new(body),
                 step: None,
             };
             Self::push(&mut stmts, w, span);
@@ -420,9 +420,9 @@ impl FnCx<'_, '_> {
         let w = hir::Stmt {
             kind: S::While {
                 label: p.label,
-                cond: p.cond,
-                body: p.body,
-                step: p.step,
+                cond: Box::new(p.cond),
+                body: Box::new(p.body),
+                step: p.step.map(Box::new),
             },
             span,
         };
@@ -549,9 +549,9 @@ impl FnCx<'_, '_> {
         self.pop_scope();
         let f = S::ForOf {
             label,
-            binding,
-            iter: it,
-            body: b,
+            binding: Box::new(binding),
+            iter: Box::new(it),
+            body: Box::new(b),
             consume,
             share_elems: false,
             elems_stay: false,

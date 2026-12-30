@@ -272,7 +272,7 @@ impl FnCx<'_, '_> {
                     .collect();
                 let kind = H::AdtLit {
                     def: d,
-                    type_args: args,
+                    type_args: args.into(),
                     fields,
                     converted,
                     spread,

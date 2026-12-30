@@ -329,7 +329,7 @@ impl FnCx<'_, '_> {
         let handler = vec![self.assign_to(res, pty, rejected, span)];
         self.pop_scope();
         let kind = S::Try {
-            body: super::accessor_rmw::block(body, None, span),
+            body: Box::new(super::accessor_rmw::block(body, None, span)),
             catch: Some((Some(e), super::accessor_rmw::block(handler, None, span))),
             finally: None,
         };
@@ -384,7 +384,7 @@ impl FnCx<'_, '_> {
         let handler = vec![stmt(S::Expr(awaited), span), stmt(S::Expr(again), span)];
         self.pop_scope();
         let kind = S::Try {
-            body: super::accessor_rmw::block(body, None, span),
+            body: Box::new(super::accessor_rmw::block(body, None, span)),
             catch: Some((Some(e), super::accessor_rmw::block(handler, None, span))),
             finally: None,
         };

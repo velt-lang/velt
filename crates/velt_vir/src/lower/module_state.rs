@@ -604,7 +604,8 @@ fn stmts_of(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     for s in &b.stmts {
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(&mut *f),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => f(init),
+            S::LetPat { init, .. } => f(init),
+            S::Expr(init) | S::Return(Some(init)) => f(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 f(cond);
@@ -616,7 +617,7 @@ fn stmts_of(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
             } => {
                 f(cond);
                 stmts_of(body, f);
-                step.iter().for_each(&mut *f);
+                step.iter().for_each(|e| f(e));
             }
             S::ForOf { iter, body, .. } => {
                 f(iter);
@@ -646,7 +647,8 @@ fn block(b: &hir::Block, f: &mut dyn FnMut(&hir::Expr)) {
     for s in &b.stmts {
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| expr(e, f)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => expr(init, f),
+            S::LetPat { init, .. } => expr(init, f),
+            S::Expr(init) | S::Return(Some(init)) => expr(init, f),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 expr(cond, f);

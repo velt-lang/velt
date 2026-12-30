@@ -113,7 +113,11 @@ impl FnCx<'_, '_> {
                     )),
             );
         }
-        self.mk(H::Lit(hir::Lit::Int(value)), ty, span)
+        self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(value))),
+            ty,
+            span,
+        )
     }
 
     fn float_lit(

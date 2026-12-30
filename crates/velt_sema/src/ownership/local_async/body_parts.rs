@@ -26,8 +26,8 @@ impl Visit for Parts {
                 local,
                 init: Some(e),
             } => self.binds.push((vec![*local], e.clone())),
-            S::LetPat { pat, init } => self.binds.push((bound(pat), init.clone())),
-            S::ForOf { binding, iter, .. } => self.binds.push((bound(binding), iter.clone())),
+            S::LetPat { pat, init } => self.binds.push((bound(pat), (**init).clone())),
+            S::ForOf { binding, iter, .. } => self.binds.push((bound(binding), (**iter).clone())),
             S::Return(Some(e)) => self.leaves.push(e.clone()),
             S::Try {
                 catch: Some((Some(l), _)),
