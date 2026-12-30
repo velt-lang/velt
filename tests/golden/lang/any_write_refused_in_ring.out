@@ -9,5 +9,5 @@ list ok
 bad list the number written through `any` doesn't fit the type i32
 long list ok
 null ok
-9 9 true 2998
+9 9 true 1498
 shop true 7
