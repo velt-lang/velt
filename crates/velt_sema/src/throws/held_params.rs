@@ -54,11 +54,24 @@ impl Ctx<'_> {
             return;
         }
         for d in self.unit_fns() {
-            let Some(Def::Fn(f)) = &mut self.defs[d.0 as usize] else {
+            let i = d.0 as usize;
+            // Read first: a body opened to write is one of the table's own from then on
+            // (`DefTable::share`), and hardly one has such a test.
+            let Some(Def::Fn(f)) = &self.defs[i] else {
+                continue;
+            };
+            let mut tests = false;
+            crate::visit_ref::exprs(&f.body.block, &mut |e| {
+                tests |= without_test(e, &unheld).is_some();
+            });
+            if !tests {
+                continue;
+            }
+            let Some(Def::Fn(f)) = &mut self.defs[i] else {
                 continue;
             };
             crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
-                while let Some(value) = without_test(e, &unheld) {
+                while let Some(value) = without_test(e, &unheld).cloned() {
                     *e = value;
                 }
             });
@@ -79,13 +92,13 @@ impl Ctx<'_> {
 
 /// The value of `test ? … : value`, the test of a type parameter's value for a promise
 /// (`body/expr/param_promise.rs`), where that is at one of the places `at`.
-fn without_test(e: &mut Expr, at: &FxHashSet<Span>) -> Option<Expr> {
-    let ExprKind::If { cond, els, .. } = &mut e.kind else {
+fn without_test<'e>(e: &'e Expr, at: &FxHashSet<Span>) -> Option<&'e Expr> {
+    let ExprKind::If { cond, els, .. } = &e.kind else {
         return None;
     };
     let asks = matches!(&cond.kind, ExprKind::Call {
         callee: Callee::Intrinsic(Intrinsic::AnyIsPromise),
         args,
     } if args.len() == 2);
-    (asks && e.span == cond.span && at.contains(&e.span)).then(|| (**els).clone())
+    (asks && e.span == cond.span && at.contains(&e.span)).then_some(&**els)
 }

@@ -1,7 +1,7 @@
 // A component made at the start, whose setup ran once and gave the function that draws it: an edit
 // of a constant it draws with leaves it and what it holds as they are, as it leaves a table another
 // module filled at the start. (`--exe` mode restarts.)
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { look, note } from "./table";
 import { ACCENT, TITLE } from "./theme";
 

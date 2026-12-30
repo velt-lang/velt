@@ -31,6 +31,7 @@ pub(crate) fn check_many_threads(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     let mut checked = FxHashSet::default();
     for d in fns {
+        velt_common::give_up::point();
         let Some(f) = cx.defs.lend(d) else {
             continue;
         };

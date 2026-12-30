@@ -409,7 +409,12 @@ fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Op
         return None;
     }
     let Some((bd, _)) = cx.class_of(bt) else {
-        if bt != cx.ty.error {
+        if matches!(cx.ty.kind(bt), TyKind::Array(_)) {
+            cx.error(
+                Diagnostic::error("`Array` cannot be extended yet", t.span)
+                    .with_note("use a class with an array field instead"),
+            );
+        } else if bt != cx.ty.error {
             let tn = cx.display(bt);
             cx.err(
                 format!("`{tn}` is not a class; a class can only extend a class"),
