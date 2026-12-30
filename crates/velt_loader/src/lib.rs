@@ -228,15 +228,12 @@ pub fn load_program(
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
-    let canonical = |file: &Path| {
-        let std = opts.std_root.clone().unwrap_or_default();
-        Origin::Std(std).canonical(file)
-    };
+    let std = opts.std_root.clone().unwrap_or_default();
     let globals = std::mem::take(&mut loader.globals);
-    let left_out = globals::LeftOut::of(&globals, canonical);
-    let later = LaterGlobals::of(globals, &modules, canonical);
+    let canonical = |file: &Path| Origin::Std(std.clone()).canonical(file);
+    let later = LaterGlobals::of(&globals, &modules, canonical);
     let mut state = loader.into_state();
-    state.left_out = left_out;
+    state.left_out = globals::LeftOut { globals, std };
     Ok(Loaded {
         modules,
         root: root_index,

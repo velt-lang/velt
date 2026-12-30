@@ -112,7 +112,7 @@
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{self, DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
 use super::super::record::between;
@@ -321,13 +321,17 @@ impl Cx<'_> {
     /// Gives the functions of other files to lower again for an answer they were built with alone.
     pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
-        for ((d, level), was) in asked.quiet {
+        // The last call of a function of std's can go with the edit, and the function with it: nothing
+        // asks about it any more, and nobody can say what it is called.
+        let hir = self.hir;
+        let there = |d: DefId| !matches!(hir.def(d), hir::Def::Absent);
+        for ((d, level), was) in asked.quiet.into_iter().filter(|((d, _), _)| there(*d)) {
             if self.quiet_as(d, level) != was {
                 let name = name(self, d);
                 return Err(format!("the edit changes whether `{name}` runs user code"));
             }
         }
-        for (d, was) in asked.lazy_returns {
+        for (d, was) in asked.lazy_returns.into_iter().filter(|(d, _)| there(*d)) {
             if self.returns_lazy(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -335,7 +339,7 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (d, was) in asked.lazy_hands {
+        for (d, was) in asked.lazy_hands.into_iter().filter(|(d, _)| there(*d)) {
             if self.lazy_hands(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -343,14 +347,14 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (key, was) in asked.states {
+        for (key, was) in asked.states.into_iter().filter(|(key, _)| there(key.0)) {
             let now = self.asyncs.get(&key).map(|info| self.state_shape(info));
             if now.as_ref() != Some(&was) {
                 let name = name(self, key.0);
                 return Err(format!("the edit changes the state of async `{name}`"));
             }
         }
-        for (key, was) in asked.envs {
+        for (key, was) in asked.envs.into_iter().filter(|(key, _)| there(key.0)) {
             // An environment not built again belongs to a closure the edit removed.
             let now = self.lay.envs.get(&key).map(|a| self.shape(*a));
             if now.is_some_and(|now| now != was) {
@@ -358,7 +362,6 @@ impl Cx<'_> {
                 return Err(format!("the edit changes the captures of `{name}`"));
             }
         }
-        let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
             .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
             .cloned()
@@ -366,7 +369,7 @@ impl Cx<'_> {
         if now != asked.by_ref {
             return Err("the edit changes which closures take their params by pointer".into());
         }
-        for (d, was) in asked.cpu_checks {
+        for (d, was) in asked.cpu_checks.into_iter().filter(|(d, _)| there(*d)) {
             if self.cpu_check(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -374,7 +377,7 @@ impl Cx<'_> {
                 ));
             }
         }
-        for (d, was) in asked.plain_returns {
+        for (d, was) in asked.plain_returns.into_iter().filter(|(d, _)| there(*d)) {
             if self.returns_plain_tuples(d) != was {
                 let name = name(self, d);
                 return Err(format!(
@@ -481,8 +484,10 @@ impl Cx<'_> {
                             return differs("which fields code writes");
                         }
                     };
-                    let name = self.fn_def(d).name.clone();
-                    return differs(&format!("what `{name}` stores"));
+                    return match self.hir.def(d) {
+                        hir::Def::Fn(f) => differs(&format!("what `{}` stores", f.name)),
+                        _ => differs("what a function stores that is gone"),
+                    };
                 };
                 readers.insert(*f);
             }

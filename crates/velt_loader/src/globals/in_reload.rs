@@ -2,26 +2,20 @@
 //! and the reload, which goes on from its check (velt_sema `KeptCheck::reload_reparsed`), loads them as it does
 //! the std modules the edited code demands.
 
+use std::path::PathBuf;
+
 use velt_common::SourceMap;
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
 use super::{Global, Words};
-use crate::LoadState;
+use crate::{locate::Origin, LoadState};
 
-/// The globals a load left out, by their canonical paths.
+/// The globals a load left out, and std's root. Only a reload asks for their canonical paths.
 #[derive(Default)]
-pub(crate) struct LeftOut(Vec<(String, Global)>);
-
-impl LeftOut {
-    pub(crate) fn of(globals: &[Global], canonical: impl Fn(&std::path::Path) -> String) -> Self {
-        LeftOut(
-            globals
-                .iter()
-                .map(|g| (canonical(&g.file), g.clone()))
-                .collect(),
-        )
-    }
+pub(crate) struct LeftOut {
+    pub(crate) globals: Vec<Global>,
+    pub(crate) std: PathBuf,
 }
 
 impl LoadState {
@@ -52,9 +46,11 @@ impl LoadState {
                         || late && modules.iter().filter(|m| !m.is_std).any(says))
             }
         };
-        (self.left_out.0.iter())
-            .filter(|(path, g)| !has(modules, path) && uses(g))
-            .map(|(path, _)| path.clone())
+        let std = Origin::Std(self.left_out.std.clone());
+        (self.left_out.globals.iter())
+            .filter(|g| uses(g))
+            .map(|g| std.canonical(&g.file))
+            .filter(|path| !has(modules, path))
             .collect()
     }
 }

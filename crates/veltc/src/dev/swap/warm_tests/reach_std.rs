@@ -26,6 +26,8 @@ const MAP_METHOD: &str =
 const ASYNC: &str = "void (async () => { await sleep(1); shown.push(\"late\"); })();";
 const ANY: &str = "const a: any = { n, s }; shown.push(String(a.s));";
 const SORT: &str = "shown.sort((a, b) => a < b ? -1 : 1);";
+/// A hook that is a function of std's in Velt: it goes with its last call.
+const POWER: &str = "shown.push(n ** 2 > 3 ? \"more\" : \"less\");";
 const DATE: &str = "shown.push(new Date(0).toISOString());";
 const REGEXP: &str = "if (/b+/.test(s)) shown.push(s.replace(/b/g, \"c\"));";
 const JSON: &str = "shown.push(JSON.stringify({ n, s }));";
@@ -68,6 +70,21 @@ fn a_part_of_std_that_was_used_before_is_lowered_in_addition() {
         assert_eq!(saved(&mut d, SRC), Ok(None), "{line} taken out");
         assert_eq!(saved(&mut d, &with(line)), Ok(None), "{line} again");
         assert!(d.again.len() < 10, "{:?}", d.again);
+    }
+}
+
+/// The function of std's that goes with its last use has no answer to compare any more.
+#[test]
+fn a_function_of_std_that_goes_with_its_last_use_has_no_answers() {
+    for line in [
+        POWER,
+        "shown.push(Math.pow(n, 2) > 3 ? \"more\" : \"less\");",
+    ] {
+        let mut d = started();
+        for text in [with(line), SRC.into(), with(line), SRC.into()] {
+            let out = saved(&mut d, &text);
+            assert!(out.is_ok(), "{line}: {out:?}");
+        }
     }
 }
 
