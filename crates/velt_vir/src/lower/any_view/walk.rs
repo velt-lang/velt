@@ -124,7 +124,13 @@ impl FnLower<'_, '_> {
             .partition(|s| walked.binary_search(s).is_ok());
         for (of, walks) in [(plain, false), (walked, true)] {
             self.for_view_sources(p, &of, |lw| {
-                let not = lw.literal_members_fit(p, &sources, core).map(|fits| {
+                // The walk converts what these fields hold, one after another, and refuses it there.
+                let seen = match walks {
+                    true => lw.fields_walked(&of, core),
+                    false => vec![],
+                };
+                let fits = lw.literal_members_fit(p, &sources, core, &seen);
+                let not = fits.map(|fits| {
                     let (view, not) = (lw.new_block(), lw.new_block());
                     lw.branch(fits, view, not);
                     lw.switch_to(view);
@@ -146,7 +152,7 @@ impl FnLower<'_, '_> {
 
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
     /// then goes on with the others.
-    pub(super) fn for_view_sources(
+    pub(in crate::lower) fn for_view_sources(
         &mut self,
         p: &Place,
         sources: &[TyId],
@@ -197,6 +203,21 @@ impl FnLower<'_, '_> {
             self.branch(is, hit, next);
             self.switch_to(next);
         }
+    }
+
+    /// The fields that a view at `ty` looks at in an object of whichever of `sources`.
+    fn fields_walked(&mut self, sources: &[TyId], ty: TyId) -> Vec<String> {
+        let mut of = self.cx.walked_fields(ty);
+        of.retain(|(s, _)| sources.contains(s));
+        let Some((_, first)) = of.first() else {
+            return vec![];
+        };
+        let in_all = |name: &String| {
+            of.iter()
+                .all(|(_, fields)| fields.iter().any(|f| f.0 == *name))
+        };
+        let names = first.iter().map(|f| f.0.clone());
+        names.filter(in_all).collect()
     }
 
     /// [`Self::any_view`] by the glue that looks through the object.
@@ -322,7 +343,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let sources = self.view_sources(core);
-        if self.checks_literals(&sources, core, &mut vec![]) {
+        if self.checks_members(&sources, core, false) {
             return;
         }
         let walked = self.cx.walked_sources(core);
