@@ -34,8 +34,7 @@
 //! Only builds without diagnostics get a stamp, so a build that warned warns every time.
 
 mod others;
-use others::compose_header;
-pub(crate) use others::with_others;
+pub(crate) use others::{compose, with_others};
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -478,15 +477,6 @@ pub(crate) fn entry_lines(text: &str) -> Option<Vec<String>> {
         out.push(format!("{head}\t{}", expand(path, &dirs)?));
     }
     None
-}
-
-/// A stamp of `key` with `objects` (a count its maker gives meaning to) and `entries` (lines as
-/// [`render`] writes them), which [`still_valid`] checks like a build's.
-pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
-    let mut s = compose_header(key, objects);
-    let lines: Vec<(&str, &str)> = entries.iter().filter_map(|l| l.split_once('\t')).collect();
-    write_entries(&mut s, &lines);
-    s
 }
 
 /// An entry that never matches, standing for inputs of `what` that aren't known: a stamp

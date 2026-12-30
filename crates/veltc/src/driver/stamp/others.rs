@@ -1,15 +1,25 @@
-//! A stamp's text written for another place (`commands/check_kept/elsewhere.rs`).
+//! A stamp's text made of entries that are known already, and one written for another place
+//! (`commands/check_kept/elsewhere.rs`).
 
 use std::fmt::Write as _;
 
 use velt_build_cache::Key;
 
-use super::{dir_table, expand, HEADER};
+use super::{dir_table, expand, write_entries, HEADER};
 
 /// The first lines of a stamp of `key`, before its directories.
-pub(super) fn compose_header(key: &Key, objects: usize) -> String {
+fn compose_header(key: &Key, objects: usize) -> String {
     let key = key.hex();
     format!("{HEADER}\nkey {key}\nobjects {objects}\noutside -\nc-libs \n")
+}
+
+/// A stamp of `key` with `objects` (a count its maker gives meaning to) and `entries` (lines as
+/// [`super::render`] writes them), which [`super::still_valid`] checks like a build's.
+pub(crate) fn compose(key: &Key, objects: usize, entries: &[String]) -> String {
+    let mut s = compose_header(key, objects);
+    let lines: Vec<(&str, &str)> = entries.iter().filter_map(|l| l.split_once('\t')).collect();
+    write_entries(&mut s, &lines);
+    s
 }
 
 /// Stamp `text` as one of `key`: the entries in a directory that `stays` holds for as they are, unread (most
