@@ -35,6 +35,7 @@ use std::process::ExitCode;
 use crate::cli::{Command, DevMode};
 use crate::style;
 
+pub(crate) use build::names_here;
 pub(crate) use build::{argv_env, ARGV_VAR, SCRIPT_VAR};
 pub use build::{build_options, exit_code, failure_code, report};
 
