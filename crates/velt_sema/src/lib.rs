@@ -281,6 +281,7 @@ mod visit;
 mod visit_ref;
 mod weak_threads;
 mod weak_types;
+mod who_writes;
 mod whole_check;
 mod written_types;
 
