@@ -1,0 +1,29 @@
+{"e":{}}
+{"e":{"code":7,"name":"visible"}}
+{"code":7,"name":"visible"}
+{"e":"custom e"}
+{"tail":1}
+{"value":{"code":7,"name":"visible"},"tail":1}
+hook first
+hook middle
+hook end
+{"n":null,"last":"text"}
+hook 0
+[null,"text"]
+hook h
+{}
+hook h
+{"k":"text"}
+hook one
+hook two
+{}
+hook a
+{"keep":3}
+hook a
+{"keep":3}
+{"keep":4}
+{"k":"text"}
+hook h
+{"h":"back"}
+{"outer":{}}
+failed
