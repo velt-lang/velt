@@ -106,6 +106,11 @@ impl FnLower<'_, '_> {
                 return self.take_part(fp, fty);
             }
         }
+        if mode == UseMode::Copy && !write {
+            if let Some(v) = self.read_through_cast(base, bty, index) {
+                return v;
+            }
+        }
         if mode == UseMode::Copy {
             if let Some(v) = self.any_field_read(base, bty, index) {
                 return v;
