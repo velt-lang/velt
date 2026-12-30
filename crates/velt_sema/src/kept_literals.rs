@@ -163,6 +163,8 @@ pub struct LiteralEdit {
     spans: FxHashMap<Span, Span>,
     /// By where it was and the value it had.
     lits: Vec<(Span, Lit, Lit)>,
+    /// The functions and constants that hold another value.
+    values: Vec<DefId>,
     /// The plain expressions that are others, by function, and the names of its variables, by number.
     plain: Vec<(DefId, Vec<String>, Vec<Changed>)>,
     /// The plain values of optional fields of literals that are others, by function, before and after.
@@ -287,6 +289,7 @@ fn between(
         fns: vec![],
         spans: FxHashMap::default(),
         lits: vec![],
+        values: vec![],
         plain: vec![],
         given: vec![],
         orders: OwnOrders::default(),
@@ -328,6 +331,11 @@ fn between(
         let others = plain_changes(cx, (was, f), (&mut a, &mut b)).map_err(said)?;
         if a.spans != b.spans || a.lits != b.lits || !others.is_empty() || !given.is_empty() {
             changed.push((*d, f.span()));
+        }
+        // (A literal that only stands elsewhere is the same value.)
+        let other = |((_, x), (_, y)): (&(Span, Lit), &(Span, Lit))| x != y;
+        if a.lits.iter().zip(&b.lits).any(other) || !others.is_empty() || !given.is_empty() {
+            edit.values.push(*d);
         }
         if a.lits != b.lits || !others.is_empty() {
             if std_passes(cx, was) != std_passes(cx, f) {
@@ -514,7 +522,7 @@ pub enum Reloaded {
     Program(Box<Program>, velt_common::Diagnostics),
     /// The edit changes literals alone: what it changes of the last version's finished program, and
     /// the program's diagnostics.
-    Literals(LiteralEdit, velt_common::Diagnostics),
+    Literals(Box<LiteralEdit>, velt_common::Diagnostics),
 }
 
 impl LiteralEdit {
@@ -522,6 +530,7 @@ impl LiteralEdit {
     pub(crate) fn number(&mut self, defs: &[DefId]) {
         let of = |d: DefId| defs.get(d.0 as usize).copied().unwrap_or(d);
         self.fns.iter_mut().for_each(|d| *d = of(*d));
+        self.values.iter_mut().for_each(|d| *d = of(*d));
         self.fns.sort_unstable();
         self.at = (self.at.drain()).map(|(d, s)| (of(d), s)).collect();
         for (d, given) in &mut self.given {
@@ -561,6 +570,11 @@ impl LiteralEdit {
             }
         };
         Some(format!("{head}{now}{tail}"))
+    }
+
+    /// The functions and constants of the finished program that hold another value.
+    pub fn values(&self) -> &[DefId] {
+        &self.values
     }
 
     /// The copies `p` has of the edited functions for calls that say which member of a union they pass
