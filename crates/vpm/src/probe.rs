@@ -9,6 +9,10 @@
 //! on the thread that loads the program. The content hashes they carry are also kept for the
 //! process ([`noted_hash`]), for code on other threads that would hash the same files again.
 
+mod listing;
+
+pub use listing::{listing_hash, listing_holds, Output};
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -98,6 +102,8 @@ thread_local! {
     static SEEN: RefCell<Option<Seen>> = const { RefCell::new(None) };
     /// The reads of an earlier recording [`record_reusing`] runs with.
     static KNOWN: RefCell<BTreeMap<OsString, Read>> = const { RefCell::new(BTreeMap::new()) };
+    /// What the build that records writes ([`record_build`]).
+    static OUTPUT: RefCell<Option<Output>> = const { RefCell::new(None) };
 }
 
 /// Run `f`, noting what it looks at through this module.
@@ -119,17 +125,31 @@ pub fn record_reusing<T>(known: BTreeMap<OsString, Read>, f: impl FnOnce() -> T)
     (out, seen.unwrap_or_default())
 }
 
+/// [`record_reusing`] of a build that writes `output`: the directories it lists are noted without that.
+pub fn record_build<T>(
+    output: Output,
+    known: BTreeMap<OsString, Read>,
+    f: impl FnOnce() -> T,
+) -> (T, Seen) {
+    let outer = OUTPUT.with(|o| o.replace(Some(output)));
+    let out = record_reusing(known, f);
+    OUTPUT.with(|o| o.replace(outer));
+    out
+}
+
 /// A recording continued on another thread: a thread the recording one hands work to (the type
 /// checker's, which loads the std modules it demands) records with it ([`Carried::record`]),
 /// and the recording thread [`merge`]s what it noted.
 pub struct Carried {
     known: BTreeMap<OsString, Read>,
+    output: Option<Output>,
 }
 
 /// This thread's recording, to continue on another thread; `None` when it is not recording.
 pub fn carry() -> Option<Carried> {
     recording().then(|| Carried {
         known: KNOWN.with(|k| k.borrow().clone()),
+        output: OUTPUT.with(|o| o.borrow().clone()),
     })
 }
 
@@ -137,10 +157,12 @@ impl Carried {
     /// [`record_reusing`] with the carried recording's earlier reads, on the thread this runs
     /// on: what `f` looks at, for [`merge`] on the recording thread.
     pub fn record<T>(&mut self, f: impl FnOnce() -> T) -> (T, Seen) {
+        let outer = OUTPUT.with(|o| o.replace(self.output.clone()));
         let ((out, known), seen) = record_reusing(std::mem::take(&mut self.known), || {
             let out = f();
             (out, KNOWN.with(|k| k.take()))
         });
+        OUTPUT.with(|o| o.replace(outer));
         self.known = known;
         (out, seen)
     }
@@ -223,7 +245,8 @@ pub fn read_dir(dir: &Path) -> std::io::Result<Vec<DirEntry>> {
         }
     };
     if recording() {
-        let hash = hash_names(entries.iter().map(entry_name).collect());
+        let names = entries.iter().map(listing::entry_name).collect();
+        let hash = OUTPUT.with(|o| listing::noted(dir, names, o.borrow().as_ref()));
         note(dir, |seen, p| {
             seen.listed.entry(p).or_insert(hash);
         });
@@ -372,30 +395,6 @@ fn hash_resolved(real: Option<&Path>) -> String {
 /// can't reuse its stamp reads, was ~11% of a warm build of a small program.
 pub fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
-}
-
-/// The hash a [`Seen::listed`] directory records of its entries (names and whether each is a
-/// directory); `None` when `dir` cannot be listed.
-pub fn listing_hash(dir: &Path) -> Option<String> {
-    let entries = std::fs::read_dir(dir).ok()?;
-    Some(hash_names(
-        entries.flatten().map(|e| entry_name(&e)).collect(),
-    ))
-}
-
-fn entry_name(e: &DirEntry) -> (String, bool) {
-    let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-    (e.file_name().to_string_lossy().into_owned(), is_dir)
-}
-
-fn hash_names(mut names: Vec<(String, bool)>) -> String {
-    names.sort();
-    let mut text = String::new();
-    for (name, is_dir) in names {
-        text.push_str(&name);
-        text.push(if is_dir { '/' } else { '\0' });
-    }
-    content_hash(text.as_bytes())
 }
 
 /// Size and modification time (nanoseconds since 1970) of `path`.
