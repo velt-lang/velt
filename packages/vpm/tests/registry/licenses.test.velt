@@ -78,6 +78,20 @@ describe("the license files of a workspace's member", () => {
       left: ["LICENSE"],
       why: other("../NOTICE"),
     });
+    rmSync(join(root, "vendor/foo/NOTICE"));
+    // A folder of texts too, there or beside the package, but not a package of that name, or another name.
+    makePackage("licenses", "0.1.0", "", join(root, "vendor/foo/licenses"));
+    put(root, "vendor/foo/license-check/x", "");
+    expect(licensesFor(foo).names).toEqual(["LICENSE"]);
+    put(root, "vendor/LICENSES/MIT.txt", "MIT\n");
+    expect(licensesFor(foo).why).toBe(other("../../LICENSES"));
+    put(foo, "LICENSES/MIT.txt", "MIT\n");
+    expect(licensesFor(foo)).toEqual({
+      dir: foo,
+      names: [],
+      left: ["LICENSE"],
+      why: other("LICENSES"),
+    });
     // One beside it whose name isn't one that is sent.
     for (const name of ["UNLICENSE", "MIT-License", "COPYRIGHT", "COPYING.old"]) {
       const a = join(root, "a");
