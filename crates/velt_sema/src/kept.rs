@@ -268,12 +268,12 @@ pub struct Refused {
 /// A check kept by the dev host: the checking context of the running version, before its
 /// finishing steps, with everything it borrows (module docs).
 pub struct KeptCheck {
-    copies: Copies,
+    pub(crate) copies: Copies,
     pub(crate) owned: Owned,
     /// What the last version was made from, for a save that changes literals alone.
     pub(crate) versions: RefCell<Versions>,
     /// What it asks of the kept check, found once.
-    gpu: std::sync::OnceLock<GpuCode>,
+    pub(crate) gpu: std::sync::OnceLock<GpuCode>,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
     /// What the load of the program's files reported (warnings), before the check: the driver's to
@@ -308,31 +308,6 @@ impl KeptCheck {
     /// The files the C constants' values came from ([`Self::keep_c`]).
     pub fn c_inputs(&self) -> &[String] {
         self.c.inputs()
-    }
-
-    /// Makes the copy of the kept context that the next reload checks its edit in, unless there
-    /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
-    /// has answered a reload, when nobody waits for it.
-    /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
-    /// comes meanwhile and sets `waiting`. Then the definitions these read back go again
-    /// (`DefTable::put_away`).
-    pub fn prepare(&self, waiting: &crate::Waiting) {
-        if let Some(before) = self.owned.before() {
-            self.copies.prepare(before);
-            self.copies.find_rules(before, waiting);
-            self.gpu.get_or_init(|| GpuCode::of(before));
-            if self.copies.has_rules() {
-                // SAFETY: the copies are of this kept check, which one thread uses at a time, and
-                // nothing runs in one between two reloads; what is kept of the passes above, which read
-                // every definition back, holds no reference to one.
-                unsafe { before.defs.put_away() };
-            }
-        }
-    }
-
-    /// Is the next reload's copy made ([`Self::prepare`])?
-    pub fn is_prepared(&self) -> bool {
-        self.copies.is_ready()
     }
 
     /// Does the context borrow the source rewrites' copy of the modules (which the kept check
