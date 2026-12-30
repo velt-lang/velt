@@ -80,7 +80,7 @@ pub struct AccessorDef {
 /// A method or accessor of a struct / class / object type, found by name when a member of an
 /// `any` holding such a value is read, called or written (`Program::dyn_members`); or one of
 /// its `readonly` fields, which a write through `any` must not change.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DynMember {
     /// The member's name (`size`, `get`); never an ES private `#name`.
     pub name: String,

@@ -105,3 +105,121 @@ function main() {
         assert_eq!(d.whole, None, "{version}");
     }
 }
+
+/// A closure that captures another variable tells lowering nothing it didn't know (the program has a
+/// closure of that function type there), and still the counted types may be others: `a` then owns itself
+/// through it. Capturing one more value of a type it captured before changes none.
+#[test]
+fn an_edit_of_what_a_closure_captures_counts_again() {
+    // (`Ring`: the program has the cycle collector before.)
+    let main = "class Ring { next: Ring | null = null; }
+class Leaf { n: number = 2; }
+class Node { run: (() => number) | null = null; n: number = 1; }
+function make(): number {
+  const a = new Node();
+  const b = new Leaf();
+  const c = new Leaf();
+  a.run = () => b.n;
+  return (a.run?.() ?? 0) + a.n + b.n + c.n;
+}
+function main() {
+  const r = new Ring();
+  r.next = r;
+  console.log(make(), r.next === r);
+}
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let other = main.replace("() => b.n", "() => c.n");
+    let out = d.reload(&[("main.velt", &other)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    assert_eq!(d.whole, None);
+    let ring = main.replace("() => b.n", "() => a.n");
+    let out = d.reload(&[("main.velt", &ring)]);
+    let said = format!("{out:?} {:?}", d.whole);
+    assert!(said.contains("counts other types"), "{said}");
+    // And from there, where the closure owns nothing that leads back.
+    let out = d.reload(&[("main.velt", main)]);
+    let said = format!("{out:?} {:?}", d.whole);
+    assert!(said.contains("counts other types"), "{said}");
+}
+
+/// `touch` calls a function an object holds, which is known only while no code hands the object on. Which
+/// code does is counted from the edited functions alone: from a version that begins to, one that does
+/// twice, and one that stops, each is the cold build's.
+#[test]
+fn an_edit_that_hands_an_object_of_functions_on() {
+    let util = "export class Box { xs: string[] = [\"a\", \"b\"]; n = 0; }
+type Ops = { next: (b: Box) => number };
+const ops: Ops = { next: (b: Box) => { b.n += 1; return b.n; } };
+export function touch(b: Box): number { return ops.next(b); }
+function given(o: Ops): void { o.next = (b: Box) => { b.xs = [`x${b.n}`, \"y\"]; return 7; }; }
+export function edited(): void { console.log(\"plain\"); }
+";
+    let main = "import { Box, edited, touch } from \"./util\";
+function loop(b: Box): number {
+  let t = 0;
+  for (let i = 0; i < b.xs.length; i++) { t += b.xs[i].length; t += touch(b); }
+  return t;
+}
+function main() {
+  const b = new Box();
+  edited();
+  console.log(loop(b), b.xs.join());
+}
+";
+    let mut d = Differential::start(&[("util.velt", util), ("main.velt", main)])
+        .expect("the program builds");
+    let once = util.replace(
+        "console.log(\"plain\");",
+        "console.log(\"once\"); given(ops);",
+    );
+    let twice = once.replace("given(ops);", "given(ops); given(ops);");
+    for version in [once.as_str(), &twice, &once, util] {
+        let out = d.reload(&[("util.velt", version)]);
+        assert!(matches!(out, Reload::Warm), "{out:?} {:?}", d.whole);
+    }
+}
+
+/// The kind a printed function value shows is found in a table of all of them (`Glue::FnKind`): a
+/// generator that is a value from an edit on is in it.
+#[test]
+fn an_edit_that_makes_a_generator_a_value_prints_its_kind() {
+    let main = "function* count(): Generator<number> { yield 1; }
+function plain(): number { return 1; }
+function show(f: any): void { console.log(f); }
+function main() {
+  let n = 0;
+  for (const k of count()) { n += k; }
+  show(plain);
+  console.log(n);
+}
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let both = main.replace("console.log(n);", "show(count); console.log(n);");
+    for text in [both.as_str(), main] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?} {:?}", d.whole);
+    }
+}
+
+/// An edit by which a closure captures the object that holds it: the program needs the cycle collector from
+/// then on, whose code no part of it had.
+#[test]
+fn an_edit_that_makes_the_first_ring_asks_for_the_collector() {
+    let main = "class Leaf { n: number = 2; }
+class Node { run: (() => number) | null = null; n: number = 1; }
+function main() {
+  const a = new Node();
+  const b = new Leaf();
+  a.run = () => b.n;
+  console.log(a.run?.() ?? 0, a.n, b.n);
+}
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &main.replace("() => b.n", "() => a.n"))]);
+    assert!(
+        matches!(&out, Reload::Refused(why) if why.contains("std code")),
+        "{out:?} {:?}",
+        d.whole
+    );
+}
