@@ -225,17 +225,42 @@ fn calls_in_a_row_wait_for_nothing_else() {
     assert!(slowly > 20, "{slowly} of 41");
 }
 
-/// What C calls may be a signal's handler, or run at the exit: it never waits, nor does what it calls.
+/// A signal's handler and what the exit runs never wait, nor does what they call.
 #[test]
-fn what_c_calls_has_code_first() {
+fn a_handler_has_code_first() {
     let _alone = alone();
     let mut p = sums(3, 0);
-    let main = |f: &&mut Function| f.symbol == "run";
-    p.funcs.iter_mut().find(main).expect("run").stops_unwind = true;
+    let run = p.funcs.iter_mut().find(|f| f.symbol == "run").expect("run");
+    run.symbol = "std_sched_signal".into();
     let mut session = DevSession::new(&stub_symbols());
     let main = (session.load_called(&p, |_| false, &mut vec![])).expect("load");
     assert_eq!(main.main()(), 3);
     assert_eq!(session.make_rest(&p).expect("the rest").functions, 0);
+}
+
+/// Each of them is still a function std gives C by that name.
+#[test]
+fn std_has_the_functions_that_never_wait() {
+    fn texts(dir: &std::path::Path, all: &mut String) {
+        for e in std::fs::read_dir(dir).expect("std") {
+            let path = e.expect("std").path();
+            match path.is_dir() {
+                true => texts(&path, all),
+                false if path.extension().is_some_and(|e| e == "velt") => {
+                    all.push_str(&std::fs::read_to_string(&path).expect("std"));
+                }
+                false => {}
+            }
+        }
+    }
+    let mut std = String::new();
+    texts(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &mut std,
+    );
+    for name in crate::dev::late::NEVER_WAIT {
+        assert!(std.contains(&format!("@cExport(\"{name}\")")), "{name}");
+    }
 }
 
 /// Many functions called for the first time by several threads at once, while their code is made and while a
