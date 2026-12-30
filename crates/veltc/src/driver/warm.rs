@@ -14,8 +14,12 @@ use super::{
     VirFor,
 };
 
+/// The name of a "function" a change detection gives for a file whose code is what it was, where comments or
+/// blank lines between its definitions changed: only its lines are others.
+pub const PLACES: &str = "";
+
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
-/// function with its file, or why the edit needs the cold front end.
+/// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
 type Located<'a> = dyn Fn(&Session) -> Result<Vec<(PathBuf, String)>, String> + 'a;
 
 /// A `velt dev` reload of an edit of function bodies alone (`edited`, named as sema names them),
@@ -191,7 +195,10 @@ fn warm_inner(
                 sess.warm_refused = Some(format!("{} is not a module", file.display()));
                 return Ok(None);
             };
-            named.push((m.path.clone(), name));
+            // (None: only the lines of the file are others.)
+            if name != PLACES {
+                named.push((m.path.clone(), name));
+            }
             if !edited_files.contains(&m.file) {
                 edited_files.push(m.file);
             }
@@ -641,7 +648,10 @@ fn reparsed(
         let Some((id, &m)) = found.and_then(|&id| Some((id, module_of.get(&id)?))) else {
             return Fast::Load;
         };
-        named.push((paths[m].to_string(), name));
+        // (None: only the lines of the file are others.)
+        if name != PLACES {
+            named.push((paths[m].to_string(), name));
+        }
         if !edited_files.contains(&id) {
             edited_files.push(id);
         }
