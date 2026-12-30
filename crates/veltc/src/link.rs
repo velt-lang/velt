@@ -130,14 +130,16 @@ pub fn start<T>(exe: &Path, mut run: impl FnMut() -> std::io::Result<T>) -> std:
         if !ended.as_ref().is_err_and(is_missing) {
             return ended;
         }
-        // The old one is aside until the new one is there. Asked twice: another link may have begun between.
-        let is_aside = || !old(exe).is_empty();
-        if is_aside() {
-            std::thread::sleep(Duration::from_millis(5));
-        } else if exe.is_file() && found < 20 {
-            // There it is, or what it needs to start isn't.
+        if exe.is_file() {
+            // There it is again, or what it needs to start isn't.
             found += 1;
-        } else if !is_aside() {
+            if found > 20 {
+                return ended;
+            }
+        } else if !old(exe).is_empty() {
+            // The old one is aside until the new one is there.
+            std::thread::sleep(Duration::from_millis(5));
+        } else if !exe.is_file() {
             return ended;
         }
     }
@@ -289,10 +291,13 @@ mod tests {
             read()
         });
         assert_eq!((found.unwrap(), asked), (b"new".to_vec(), 3));
-        // There, but something it needs isn't.
-        std::fs::remove_file(&aside).unwrap();
+        // There, but something it needs isn't, whether the old one still runs or not.
         let missing = || Err::<(), _>(std::io::ErrorKind::NotFound.into());
+        let began = Instant::now();
         assert!(start(&exe, missing).is_err());
+        std::fs::remove_file(&aside).unwrap();
+        assert!(start(&exe, missing).is_err());
+        assert!(began.elapsed() < LIMIT / 2);
     }
 
     #[test]
