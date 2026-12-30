@@ -2,6 +2,7 @@
 //! the last reload, until it is taken in.
 
 use crate::kept_literals::Version;
+use crate::kept_rules::CHECKS;
 
 pub(crate) struct Versions {
     /// The one the finished program at hand is of; `None` when that isn't known.
@@ -43,12 +44,25 @@ impl crate::KeptCheck {
     /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
     /// the edited functions and those they change.
     pub fn over_the_whole_program(&self) -> Option<String> {
-        self.versions.borrow().over_all.clone()
+        let over_all = self.versions.borrow().over_all.clone();
+        over_all.filter(|why| !why.starts_with(CHECKS))
+    }
+
+    /// Why a check after the modes went over the whole program in that reload, though the modes
+    /// didn't.
+    pub fn checks_over_the_whole_program(&self) -> Option<String> {
+        let over_all = self.versions.borrow().over_all.clone();
+        over_all.and_then(|why| Some(why.strip_prefix(CHECKS)?.to_string()))
     }
 
     /// What of the last reload's edit was more than literals, when it was asked for one of literals
     /// alone and made the program instead.
     pub fn more_than_literals(&self) -> Option<String> {
         self.versions.borrow().more_than_literals.clone()
+    }
+
+    /// The edit of literals couldn't be made in the finished program, for `why`, and the program is made instead.
+    pub fn not_as_literals(&self, why: String) {
+        self.versions.borrow_mut().more_than_literals = Some(why);
     }
 }

@@ -96,7 +96,14 @@ impl FnCx<'_, '_> {
                     let outer = self.f.callable_writes.replace(pending);
                     self.stmt(s, out);
                     let done = std::mem::replace(&mut self.f.callable_writes, outer);
-                    taken.extend(done.into_iter().flat_map(|p| p.used).map(|k| i + 1 + k));
+                    let used = done.into_iter().flat_map(|p| p.used).map(|k| i + 1 + k);
+                    for k in used {
+                        // Its variable is named there, which nothing checks any more.
+                        if let Some(name) = super::expr::written_object(&stmts[k]) {
+                            self.rec_queried_local(name);
+                        }
+                        taken.push(k);
+                    }
                     continue;
                 }
             }

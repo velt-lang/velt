@@ -99,7 +99,7 @@ pub(super) fn pointer_reads(p: &Place) -> impl Iterator<Item = Place> + '_ {
         .filter(|(_, proj)| matches!(proj, Proj::Deref(_)))
         .map(|(i, _)| Place {
             local: p.local,
-            proj: p.proj[..i].to_vec(),
+            proj: p.proj.part(..i),
         })
 }
 
@@ -143,7 +143,7 @@ pub(super) fn consecutive_fields(
     };
     let parent = Place {
         local: first.local,
-        proj: prefix.to_vec(),
+        proj: prefix.into(),
     };
     let Ty::Agg(id) = place_ty(aggs, func, &parent)? else {
         return None;

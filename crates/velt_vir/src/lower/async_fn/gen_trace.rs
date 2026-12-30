@@ -223,7 +223,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ctx = lw.new_local(Ty::Ptr, Some("ctx".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(Ty::U32, Rvalue::Use(Operand::Copy(tag.clone())));
         // Running, finished, or closing: nothing to trace. Each such tag has the bit or one

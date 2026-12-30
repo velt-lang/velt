@@ -62,7 +62,7 @@ pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use defs::Defs;
 pub(crate) use defs::ABSENT;
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
-pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
+pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit, ReadFirst};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
@@ -77,11 +77,11 @@ pub use numbers::NewNumbers;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
-pub use object_views::ObjectViews;
+pub use object_views::{ObjectViews, METHOD_VIEW};
 pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
-pub use table::{Mentions, TyTable};
+pub use table::{LeftOver, Mentions, TyTable};
 pub use ty_op::TyOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -313,6 +313,8 @@ pub struct Program {
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
+    /// Those of `any_call_names` that a call may have to read before its arguments, and when. Sorted.
+    pub read_first: Vec<(String, ReadFirst)>,
     pub std_noted: Vec<String>, // Additive: the `stdUsed` names live code notes, sorted (velt_vir `starter.rs`).
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
     /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
@@ -448,8 +450,8 @@ pub struct Program {
     /// that each function it builds is one (hir_encodings.md "Unchecked definitions"). `None`
     /// otherwise. Additive.
     pub live: Option<HashSet<DefId>>,
-    /// The functions `(f: any) => T` converting a function held as `any` to the function type
-    /// `T` (their result type) inside a conversion lowering makes (hir_encodings.md). Additive.
+    /// The functions `(f: any) => T` converting a function held as `any` to the function type `T`
+    /// (their result type) inside a conversion lowering makes, or to a method ([`METHOD_VIEW`]).
     pub any_fn_views: Vec<DefId>,
     /// Where an object is converted to an object type of another layout as a view of it. Additive.
     pub object_views: ObjectViews,

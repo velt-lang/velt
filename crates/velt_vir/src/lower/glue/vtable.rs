@@ -622,7 +622,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(p, Ty::Ptr);
         let entry = Place {
             local: pp.local,
-            proj: vec![Proj::Deref(Ty::Ptr)],
+            proj: [Proj::Deref(Ty::Ptr)].into(),
         };
         self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(entry)))
     }
@@ -634,7 +634,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(p, Ty::Ptr);
         let entry = Place {
             local: pp.local,
-            proj: vec![Proj::Deref(Ty::U64)],
+            proj: [Proj::Deref(Ty::U64)].into(),
         };
         self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(entry)))
     }

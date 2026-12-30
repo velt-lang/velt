@@ -24,6 +24,7 @@ use velt_common::{Diagnostics, FileId, SourceMap};
 use crate::manifest::{Dependency, DetailedDependency, Manifest, INHERITED_VERSION, MANIFEST_FILE};
 use crate::npm::workspace::{dirs_with, MAX_DIRS};
 use crate::relpath;
+use crate::rights::not_to_follow;
 
 mod check;
 #[cfg(test)]
@@ -84,12 +85,12 @@ pub struct Workspace {
     pub members: Vec<Member>,
 }
 
-/// The nearest directory at or above `start` (absolute) holding a `velt.workspace.velt`.
+/// The nearest directory at or above `start` (absolute) holding a `velt.workspace.velt`. The search ends
+/// at one above where another user has a say in the file.
 pub fn find_root(start: &Path) -> Option<PathBuf> {
-    start
-        .ancestors()
-        .find(|d| crate::probe::is_file(&d.join(WORKSPACE_FILE)))
-        .map(Path::to_path_buf)
+    let root = (start.ancestors()).find(|d| crate::probe::is_file(&d.join(WORKSPACE_FILE)))?;
+    let ends = root != start && not_to_follow(start, &root.join(WORKSPACE_FILE));
+    (!ends).then(|| root.to_path_buf())
 }
 
 /// The directories of the members `file` lists in the workspace at `root`, sorted.
@@ -116,9 +117,16 @@ pub fn listing(root: &Path) -> Result<Option<WorkspaceFile>, String> {
 /// The package manager finds it by the same rule (packages/vpm/src/workspace/member_version.velt).
 pub fn member_version(dir: &Path) -> Result<String, String> {
     let written = format!("`version` is `\"{INHERITED_VERSION}\"`");
-    let mut why =
-        format!("{written}, but no folder above has a {WORKSPACE_FILE}: write the version here");
     let at = relpath::normalize(&relpath::absolute(dir));
+    // Where there is one all the same, another user has a say in it (`find_root`).
+    let none = match (at.ancestors().map(|d| d.join(WORKSPACE_FILE))).find(|f| f.is_file()) {
+        Some(file) if find_root(&at).is_none() => format!(
+            "{} is not used, as other users of this machine may change it",
+            file.display()
+        ),
+        _ => format!("no folder above has a {WORKSPACE_FILE}"),
+    };
+    let mut why = format!("{written}, but {none}: write the version here");
     // A link (npm's `node_modules/x`) is no member; what it leads to may be.
     let real = std::fs::canonicalize(&at).map(|d| relpath::plain(&d));
     let real = real.ok().filter(|real| *real != at);
