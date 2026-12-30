@@ -24,11 +24,31 @@ impl<'a> Names<'a> {
 
     /// Why `text`, of a file of the program, is of this checkout alone.
     pub fn why_of_here(&mut self, text: &[u8]) -> Option<&'static str> {
-        if (self.spelled.iter()).any(|name| has(text, name.as_bytes())) {
-            return Some("names the checkout");
+        // An absolute path begins with `/`, on Windows with the letter before a `:` too; so do its spellings.
+        let begins = |b: &u8| *b == b'/' || cfg!(windows) && *b == b':';
+        let mut from = 0;
+        while let Some(at) = text[from..].iter().position(begins) {
+            let at = from + at;
+            from = at + 1;
+            let begin = match text[at] {
+                b'/' => at,
+                _ => match at.checked_sub(1) {
+                    Some(letter) => letter,
+                    None => continue,
+                },
+            };
+            let rest = &text[begin..];
+            if (self.spelled.iter()).any(|name| rest.starts_with(name.as_bytes())) {
+                return Some("names the checkout");
+            }
+            let is_first = begin
+                .checked_sub(1)
+                .is_none_or(|before| ends(&text[before]));
+            if is_first && self.leads_here(rest.split(ends).next().unwrap_or_default()) {
+                return Some("names the checkout by another way");
+            }
         }
-        let by_links = words(text).any(|word| self.leads_here(word));
-        by_links.then_some("names the checkout by another way")
+        None
     }
 
     /// Is `word` the path of a place in the checkout, by whichever links?
@@ -51,22 +71,9 @@ impl<'a> Names<'a> {
     }
 }
 
-/// The parts of `text` that may be paths.
-fn words(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let ends = |b: &u8| b.is_ascii_whitespace() || b"\"'`()<>,;".contains(b);
-    text.split(ends)
-}
-
-fn has(text: &[u8], name: &[u8]) -> bool {
-    let first = name.first().copied().unwrap_or_default();
-    let mut from = 0;
-    while let Some(at) = text[from..].iter().position(|b| *b == first) {
-        if text[from + at..].starts_with(name) {
-            return true;
-        }
-        from += at + 1;
-    }
-    false
+/// What is no part of a path written in a text.
+fn ends(b: &u8) -> bool {
+    b.is_ascii_whitespace() || b"\"'`()<>,;".contains(b)
 }
 
 #[cfg(test)]
