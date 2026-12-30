@@ -494,9 +494,17 @@ fn a_version_that_failed_to_compile_never_ran() {
     let b = fb.call(b, Callee::Extern(missing), vec![], Some(Place::local(r)));
     fb.term(b, Terminator::Return(copy_local(r)));
     fails.funcs[answer] = fb.finish();
-    let why = session.reload_changed(&fails, &[helper, answer], &mut vec![]);
+    let why = session.reload_changed(
+        &fails,
+        &velt_vir::Changed::functions_of(&fails, vec![helper, answer]),
+        &mut vec![],
+    );
     assert!(why.unwrap_err().contains("no_library_has_this"));
-    let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
+    let outcome = session.reload_changed(
+        &next,
+        &velt_vir::Changed::functions_of(&next, vec![helper, answer]),
+        &mut vec![],
+    );
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains("201"));
 }
@@ -508,13 +516,21 @@ fn next_save_swaps(session: &mut DevSession, first: &Program, main: extern "C" f
     let answer = (first.funcs.iter()).position(|f| f.symbol == "answer");
     let mut next = first.clone();
     next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 3, ..V1 }, AggId(0), None);
-    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    let outcome = session.reload_changed(
+        &next,
+        &velt_vir::Changed::functions_of(&next, vec![answer.unwrap()]),
+        &mut vec![],
+    );
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains('3'));
     // And the one after it, compared with what the first left.
     next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 5, ..V1 }, AggId(0), None);
     session.keep_running(&next);
-    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    let outcome = session.reload_changed(
+        &next,
+        &velt_vir::Changed::functions_of(&next, vec![answer.unwrap()]),
+        &mut vec![],
+    );
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains('5'));
 }
@@ -558,7 +574,11 @@ fn a_refused_version_leaves_what_is_known_of_the_running_one() {
         // A cold build of the refused one has numbers of its own.
         let refused = other_main(changed);
         let outcome = match changed {
-            true => session.reload_changed(&refused, &[main_at.unwrap()], &mut vec![]),
+            true => session.reload_changed(
+                &refused,
+                &velt_vir::Changed::functions_of(&refused, vec![main_at.unwrap()]),
+                &mut vec![],
+            ),
             false => session.reload(&refused),
         };
         assert!(matches!(outcome, Ok(Reload::Restart(_))), "{outcome:?}");
@@ -606,7 +626,11 @@ fn nothing_is_kept_of_another_program() {
     let next = numbered(&next, true);
     // Told of one change of two: `answer` alone.
     let answer = (next.funcs.iter()).position(|f| f.symbol == "answer");
-    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    let outcome = session.reload_changed(
+        &next,
+        &velt_vir::Changed::functions_of(&next, vec![answer.unwrap()]),
+        &mut vec![],
+    );
     let whole = {
         let mut session = DevSession::new(&stub_symbols());
         session.load(&first).expect("load");
@@ -633,7 +657,11 @@ fn what_a_version_not_taken_in_changed_is_known_by_its_code() {
     let mut save = |edit: &Edit, away: &[usize], changed: Vec<usize>| {
         let mut next = program(edit);
         away.iter().for_each(|&i| next.funcs[i].pack());
-        let outcome = session.reload_changed(&next, &changed, &mut vec![]);
+        let outcome = session.reload_changed(
+            &next,
+            &velt_vir::Changed::functions_of(&next, changed),
+            &mut vec![],
+        );
         (outcome, call_capturing(main).1)
     };
     // `task` is of the version not taken in: lowered again, to what it was.
