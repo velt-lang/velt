@@ -166,6 +166,10 @@ fn build_with_input(
     })?;
     opts.debug_vars = debug_vars;
     if runs_here {
+        opts.names_for = names_here(args).map_err(|msg| {
+            crate::style::error(&msg);
+            ExitCode::from(1)
+        })?;
         opts.cpu = super::cpu::for_running_here(opts.cpu.take(), &opts.target(), opts.release);
     }
     let mut sess = Session::new();
@@ -426,6 +430,19 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         &opts.target(),
     )?;
     Ok(opts)
+}
+
+/// Who reads the file names in a program built by `args` to run here right away: a debug one's, who
+/// runs it; a release one says what `velt build --release` would make it say.
+pub(crate) fn names_here(args: &BuildArgs) -> Result<driver::NamesFor, String> {
+    if args.release {
+        return Ok(driver::NamesFor::Anyone);
+    }
+    Ok(driver::NamesFor::Here {
+        dir: std::env::current_dir()
+            .map_err(|e| format!("cannot read the current directory: {e}"))?,
+        given: args.input.is_some(),
+    })
 }
 
 /// Default output of a package build: `<target dir>/<name>` (`.exe` added on Windows by the

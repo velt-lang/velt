@@ -76,6 +76,8 @@ struct Run<'o> {
     opts: &'o TestOptions,
     /// Where test executables go (`<package or cwd>/target/velt/test`).
     out_dir: PathBuf,
+    /// Where `velt test` was started.
+    cwd: PathBuf,
     packages: Option<vpm::PackageGraph>,
     /// The CPU the harnesses are built for (`super::cpu`).
     cpu: Option<String>,
@@ -216,6 +218,7 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
     let mut run = Run {
         opts,
         out_dir,
+        cwd,
         cpu: super::cpu::for_running_here(cpu, &host, opts.release),
         root: project.as_ref().map(|p| p.root.clone()),
         packages: project.map(|p| p.graph),
@@ -681,6 +684,13 @@ impl Run<'_> {
             output: Some(out_dir.join(format!("{}_{key:016x}", name.replace('.', "_")))),
             release: self.opts.release,
             cpu: self.cpu.clone(),
+            names_for: match self.opts.release {
+                true => driver::NamesFor::Anyone,
+                false => driver::NamesFor::Here {
+                    dir: self.cwd.clone(),
+                    given: false,
+                },
+            },
             // What `--no-run` builds is for a debugger.
             debug_vars: self.opts.no_run,
             // Tests are where a package's `#name` variants are compared, as `velt check` does.
