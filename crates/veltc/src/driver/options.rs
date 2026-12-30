@@ -43,6 +43,8 @@ pub struct BuildOptions {
     /// Describe std's variables too (with `debug_vars`), which are most of a program's;
     /// `VELT_DEBUG_STD=1` does so for any build.
     pub debug_std: bool,
+    /// Who reads the names of the program's files.
+    pub names_for: NamesFor,
     /// `--no-generators`: an instance of a generated function that has no code is an error
     /// naming the generator that would write it, and no generator runs (`crate::generate`).
     pub no_generators: bool,
