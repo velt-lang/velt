@@ -666,7 +666,9 @@ pub(super) fn build_exe(
     sess: &mut Session,
     next: impl FnOnce(&Path) -> PathBuf,
 ) -> Result<Launch, (BuildError, Option<PathBuf>)> {
-    let mut opts = build_options(&args.build).map_err(|e| (BuildError::Failed(e), None))?;
+    let failed = |e| (BuildError::Failed(e), None);
+    let mut opts = build_options(&args.build).map_err(failed)?;
+    opts.names_for = crate::commands::names_here(&args.build).map_err(failed)?;
     let target = opts.target();
     opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
     let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);

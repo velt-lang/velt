@@ -349,6 +349,7 @@ impl Package {
 /// `jsx`, `define`, `nativeThreads` and `native.c`.
 pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.dev_dependencies = manifest.dev_dependencies.keys().cloned().collect();
+    package.version = manifest.package.version.clone();
     package.entry = manifest.package.entry.clone();
     package.paths = manifest.paths.clone();
     package.imports = manifest.imports.clone();
