@@ -130,10 +130,27 @@ pub(crate) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
 pub(crate) fn velt_env() -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| k.starts_with("VELT_") && !IGNORED_ENV.contains(&k.as_str()))
+        .filter(|(k, _)| !CHOOSES_VELT.contains(&k.as_str()))
         .collect();
     env.sort();
     env
 }
+
+/// The `VELT_*` variables that say which velt runs, how it was chosen and from where one is installed:
+/// the launcher's own and those it sets for the velt it runs (packages/velt-launcher
+/// `run_toolchain.velt`). The compiler that runs is in every key, and what it says and makes is the
+/// same however it was started. (`package.velt` asking for another velt is a warning only without a
+/// launcher; every command gives it anew, before it looks at anything kept.)
+pub(crate) const CHOOSES_VELT: &[&str] = &[
+    "VELT_COMPILER",
+    "VELT_INSTALL_BASE_URL",
+    "VELT_INSTALL_PUBLIC_KEY",
+    "VELT_LAUNCHER",
+    "VELT_LAUNCHER_HOPS",
+    "VELT_TOOLCHAIN",
+    "VELT_TOOLCHAIN_AUTO_INSTALL",
+    "VELT_TOOLCHAIN_SELECTED",
+];
 
 /// `VELT_*` variables that do not change what a build produces.
 const IGNORED_ENV: &[&str] = &[
