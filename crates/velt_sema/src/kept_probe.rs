@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use crate::kept_reload::Facts;
+use crate::nested_closures::ClosureGroup;
 use crate::SourceModule;
 
 thread_local! {
@@ -25,6 +26,8 @@ pub(crate) struct Probed {
     pub facts: std::sync::Arc<Facts>,
     /// The modules asked for, rewritten.
     pub modules: Vec<(usize, SourceModule)>,
+    /// The functions that call themselves or each other, with their code; `None`: as they were.
+    pub groups: Option<Vec<ClosureGroup>>,
 }
 
 #[cfg(debug_assertions)]
@@ -55,7 +58,11 @@ impl Probed {
 
 /// Called by `check_timed` once the source rewrites and scans of `modules` are done: when a
 /// reload probes (`probe`), records what they found and stops the check.
-pub(crate) fn probed(facts: Option<&std::sync::Arc<Facts>>, modules: &[SourceModule]) -> bool {
+pub(crate) fn probed(
+    facts: Option<&std::sync::Arc<Facts>>,
+    modules: &[SourceModule],
+    groups: &[ClosureGroup],
+) -> bool {
     let Some(wanted) = PROBE.with(|p| p.borrow().clone()) else {
         return false;
     };
@@ -63,6 +70,7 @@ pub(crate) fn probed(facts: Option<&std::sync::Arc<Facts>>, modules: &[SourceMod
     let found = facts.map(|facts| Probed {
         facts: facts.clone(),
         modules: wanted.into_iter().filter_map(rewritten).collect(),
+        groups: Some(groups.to_vec()),
     });
     PROBED.with(|p| *p.borrow_mut() = found);
     true
