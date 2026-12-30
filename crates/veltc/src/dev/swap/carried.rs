@@ -175,13 +175,20 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
-            Ended::Brought(functions, why, own) => {
+            Ended::Brought(functions, why, whose) => {
                 say(format_args!(
                     "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
                 ));
-                if own {
-                    crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
-                    crate::style::flush();
+                match whose {
+                    Whose::Std => {}
+                    Whose::Ran => {
+                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
+                        crate::style::flush();
+                    }
+                    Whose::Own => {
+                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
+                        crate::style::flush();
+                    }
                 }
             }
             Ended::More(why) => {

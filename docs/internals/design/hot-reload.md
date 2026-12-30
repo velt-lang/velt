@@ -368,8 +368,8 @@ the time of the code alone, not of the front end.
   - *brought to its sources*: where the two differ, the version the sources give, which the check has built, is
     taken in by the swap any save built from nothing goes through, and the next save goes on from it. A kept
     check still has what uses of std needed that were taken out since (classes, cases, an error a function may
-    throw), so such a version is seldom a fault. `main` stays as it already ran. A function of the program's own
-    that differed is said, always, to be reported. A save that has come meanwhile goes first, and is built;
+    throw), so such a version is seldom a fault. `main` stays as it already ran, and a line says so where the
+    sources give another. Another function of the program's own that differed is said, always, to be reported. A save that has come meanwhile goes first, and is built;
   - *runs on*: that swap isn't possible, as values that live would be of two kinds. No function of the program's own
     differs, all types the sources count are counted, types both know are laid out the same (velt_vir
     `CountedSeed::beyond`) and functions both have are called the same (velt_codegen_cl `Whole::is_called_as`). A

@@ -323,9 +323,17 @@ fn the_same_sources_leave_main_as_it_runs() {
     session.same_sources();
     assert_eq!(session.reload(&program(&other)), Ok(swapped(1)));
     assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".into()));
+    let ran = Ok(Reload::Restart("main changed (it already ran)".into()));
     let out = session.reload(&program(&Edit { value: 3, ..V1 }));
-    let ran = Reload::Restart("main changed (it already ran)".into());
-    assert_eq!(out, Ok(ran));
+    assert_eq!(out, ran);
+    // Also after one that wasn't looked at: there is no room for its code.
+    session.same_sources();
+    session.retired_bytes_are(usize::MAX);
+    let out = session.reload(&program(&other));
+    assert!(matches!(&out, Ok(Reload::Restart(why)) if *why != "main changed (it already ran)"));
+    session.retired_bytes_are(0);
+    let out = session.reload(&program(&Edit { value: 3, ..V1 }));
+    assert_eq!(out, ran);
 }
 
 #[test]

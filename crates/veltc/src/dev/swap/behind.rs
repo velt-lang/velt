@@ -136,8 +136,8 @@ pub(super) enum Ended {
     /// The sources are those of the program that runs, and give another: a fault of the compiler's.
     Another(String),
     /// Likewise, and the program they give was taken in by the swap of any version that was built from nothing:
-    /// in how many functions, what differed, and whether a function of the program's own did.
-    Brought(usize, String, bool),
+    /// in how many functions, what differed, and whose code did.
+    Brought(usize, String, Whose),
     /// It couldn't be, but no function of the program's own differs (one that is left as it runs, `main`, apart),
     /// and the program that runs counts all the types they count, and lays out and calls what both have the same
     /// way: its values and its code agree, so it runs on. The next save is built from nothing.
@@ -245,7 +245,7 @@ pub(super) fn check(
         match brought(session, carried, &mut sess, &built) {
             Ok(functions) => {
                 takes(opts, carried, &mut sess, *built);
-                return Ended::Brought(functions, unlike.why, unlike.own);
+                return Ended::Brought(functions, unlike.why, unlike.whose);
             }
             Err(why) => unlike.why = format!("{}; no swap: {why}", unlike.why),
         }
@@ -254,6 +254,17 @@ pub(super) fn check(
         true => Ended::More(unlike.why),
         false => Ended::Another(unlike.why),
     }
+}
+
+/// Whose code differs between the program that runs and what its sources give; of several the last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Whose {
+    /// Std's, or what the compiler makes: left over of a use that was taken out.
+    Std,
+    /// What already ran, `main` and the modules' top level: it stays as it runs.
+    Ran,
+    /// Another function of the program's own.
+    Own,
 }
 
 /// What the check built of the sources.
@@ -268,8 +279,7 @@ struct Unlike {
     why: String,
     /// The one that runs may go on ([`Ended::More`]).
     more: bool,
-    /// A function of the program's own differs, `main` apart: nothing that is left over of std.
-    own: bool,
+    whose: Whose,
     /// Where the two can stand in one process.
     built: Option<Box<Built>>,
 }
@@ -284,7 +294,7 @@ fn compared(
     let otherwise = |why: &str| Unlike {
         why: why.to_string(),
         more: false,
-        own: false,
+        whose: Whose::Std,
         built: None,
     };
     let program = program.ok_or_else(|| otherwise("its sources don't build"))?;
@@ -314,11 +324,12 @@ fn compared(
         });
     }
     let unlike = unlike.unwrap_or_default();
-    // `main` stays whatever becomes of the rest, as it already ran.
-    let left_over = |symbol: &String| {
-        symbol.starts_with("_V3std") || symbol.starts_with("_G") || session.already_ran(symbol)
+    let whose = |symbol: &String| match symbol {
+        s if session.already_ran(s) => Whose::Ran,
+        s if s.starts_with("_V3std") || s.starts_with("_G") => Whose::Std,
+        _ => Whose::Own,
     };
-    let own = !unlike.iter().all(left_over);
+    let whose = unlike.iter().map(whose).max().unwrap_or(Whose::Std);
     let mut why = match unlike.len() {
         0 => "the same code".to_string(),
         1..=5 => format!("other code in {}", unlike.join(", ")),
@@ -328,7 +339,7 @@ fn compared(
             n - 5
         ),
     };
-    let more = !own && counted.is_ok() && running.is_called_as(&Whole::of(&program));
+    let more = whose != Whose::Own && counted.is_ok() && running.is_called_as(&Whole::of(&program));
     match counted {
         Ok(None) => {}
         Ok(Some(what)) => why = format!("{why}; {what}"),
@@ -337,7 +348,7 @@ fn compared(
     Err(Unlike {
         why,
         more,
-        own,
+        whose,
         built: Some(Box::new(Built {
             program,
             seed,
@@ -362,7 +373,8 @@ fn takes(opts: &BuildOptions, carried: &mut Carried, sess: &mut Session, built: 
 
 /// Takes the program the sources give in where another runs, as a save that was built from nothing is
 /// (`super::attempt`): what a kept check still has of uses that were taken out goes, and nobody's values with
-/// it. In how many functions; `Err`, and nothing touched, why only a restart could.
+/// it. In how many functions; `Err`: why only a restart could, and what runs is as it was. (The names retired
+/// for it and the widened parameters stay noted: that asks for a restart sooner, never later.)
 fn brought(
     session: &mut DevSession,
     carried: &mut Carried,

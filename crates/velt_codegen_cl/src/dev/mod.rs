@@ -421,6 +421,8 @@ impl DevSession {
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         let known = std::mem::take(&mut self.known);
+        // Said of this version alone, also where it isn't looked at.
+        let same_sources = std::mem::take(&mut self.same_sources);
         if changed.is_none() {
             velt_vir::verify_tables(program).map_err(invalid)?;
         }
@@ -459,8 +461,7 @@ impl DevSession {
         timings.push(("facts", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
-        let same_sources = std::mem::take(&mut self.same_sources)
-            && (share || !classify::main_has_state(running, facts));
+        let same_sources = same_sources && (share || !classify::main_has_state(running, facts));
         let decision = match same_sources {
             true => classify::classify_same_sources(running, facts),
             false => classify::classify(running, facts),
