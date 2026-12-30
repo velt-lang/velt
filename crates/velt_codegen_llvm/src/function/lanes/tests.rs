@@ -63,7 +63,7 @@ struct Aggs {
 fn at(p: u32, agg: AggId, k: u32) -> Place {
     Place {
         local: Local(p),
-        proj: vec![Proj::Deref(Agg(agg)), Proj::Field(k)],
+        proj: [Proj::Deref(Agg(agg)), Proj::Field(k)].into(),
     }
 }
 
@@ -71,7 +71,7 @@ fn at(p: u32, agg: AggId, k: u32) -> Place {
 fn whole(p: u32, agg: AggId) -> Place {
     Place {
         local: Local(p),
-        proj: vec![Proj::Deref(Agg(agg))],
+        proj: [Proj::Deref(Agg(agg))].into(),
     }
 }
 
@@ -299,11 +299,11 @@ fn copies_of_a_struct_read_by_one_field_stay_scalar() {
     let (on, _) = received(|fb, b, _, w| {
         let out = Place {
             local: Local(2),
-            proj: vec![Proj::Deref(F64)],
+            proj: [Proj::Deref(F64)].into(),
         };
         let last = Place {
             local: w,
-            proj: vec![Proj::Field(7)],
+            proj: [Proj::Field(7)].into(),
         };
         fb.push(b, Stmt::Assign(out, Rvalue::Use(copy_place(last))));
     });
@@ -409,12 +409,13 @@ fn fields_of_several_places_are_not_one_vector() {
     // Field `k` of the `Vec3` the pointer in field `box_` of `Pointers` points at.
     let boxed = |a: Aggs, box_: u32, k: u32| Place {
         local: Local(0),
-        proj: vec![
+        proj: [
             Proj::Deref(Agg(a.pointers)),
             Proj::Field(box_),
             Proj::Deref(Agg(a.vec3)),
             Proj::Field(k),
-        ],
+        ]
+        .into(),
     };
     assert!(mul(&|a| [0, 1, 2].map(|k| boxed(a, 1, k))));
     assert!(!mul(&|a| [boxed(a, 1, 0), boxed(a, 2, 1), boxed(a, 1, 2)]));
@@ -492,7 +493,7 @@ fn added_twice(taken: bool) -> String {
         let x = fb.local(Agg(a.vec3));
         let field = |k| Place {
             local: x,
-            proj: vec![Proj::Field(k)],
+            proj: [Proj::Field(k)].into(),
         };
         if taken {
             let q = fb.local(Ptr);
@@ -561,7 +562,7 @@ fn a_struct_local_is_written_one_lane_at_a_time() {
         for k in 0..3 {
             let field = Place {
                 local: x,
-                proj: vec![Proj::Field(k)],
+                proj: [Proj::Field(k)].into(),
             };
             fb.push(
                 b,
@@ -636,7 +637,7 @@ fn a_taken_local_read_through_its_address_may_alias() {
         for k in 0..3 {
             let dest = Place {
                 local: v,
-                proj: vec![Proj::Field(k)],
+                proj: [Proj::Field(k)].into(),
             };
             let rv = bin(
                 BinOp::Add,
@@ -670,7 +671,7 @@ fn a_lane_writing_a_pointer_other_lanes_read_through_stays_scalar() {
         for k in 0..3 {
             let through = Place {
                 local: boxed,
-                proj: vec![Proj::Field(0), Proj::Deref(Agg(a.vec3)), Proj::Field(k)],
+                proj: [Proj::Field(0), Proj::Deref(Agg(a.vec3)), Proj::Field(k)].into(),
             };
             let rv = bin(
                 BinOp::Add,
@@ -679,7 +680,7 @@ fn a_lane_writing_a_pointer_other_lanes_read_through_stays_scalar() {
             );
             let dest = Place {
                 local: boxed,
-                proj: vec![Proj::Cast(a.vec3), Proj::Field(k)],
+                proj: [Proj::Cast(a.vec3), Proj::Field(k)].into(),
             };
             fb.push(b, Stmt::Assign(dest, rv));
         }

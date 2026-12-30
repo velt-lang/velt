@@ -68,7 +68,7 @@ fn str_value() -> Rvalue {
 fn field(l: Local, n: u32) -> Operand {
     Operand::Copy(Place {
         local: l,
-        proj: vec![Proj::Field(n)],
+        proj: [Proj::Field(n)].into(),
     })
 }
 
@@ -276,7 +276,7 @@ fn a_pointer_returned_by_a_call_is_followed() {
         sum,
         Rvalue::Use(Operand::Copy(Place {
             local: q,
-            proj: vec![Proj::Deref(S), Proj::Field(0)],
+            proj: [Proj::Deref(S), Proj::Field(0)].into(),
         })),
     );
     ret(b1, &mut fb);
@@ -303,7 +303,7 @@ fn an_address_stored_in_memory_escapes() {
         Stmt::Assign(
             Place {
                 local: holder,
-                proj: vec![Proj::Field(0)],
+                proj: [Proj::Field(0)].into(),
             },
             Rvalue::Cast(copy_local(p), Ty::U64),
         ),
@@ -435,6 +435,18 @@ fn an_out_pointer_call_in_a_loop_writes_the_whole_local() {
     let (slots2, count) = slots_of(&f2, &memory(&f2));
     assert_eq!(slots2[2], slots2[u.0 as usize]);
     assert_eq!(count, 1);
+}
+
+/// A caller's temporaries share a slot whether the body of what it calls is put away or not.
+#[test]
+fn a_body_put_away_leaves_its_callers_slots() {
+    let f = call_results(20, MK, true);
+    let slots = |p: &vir::Program| plan(p, &f, &memory(&f), &|_| false).unwrap().slots.len();
+    let whole = program();
+    let mut packed = whole.clone();
+    packed.funcs.iter_mut().for_each(vir::Function::pack);
+    assert!(packed.funcs[0].is_packed());
+    assert_eq!([&whole, &packed].map(slots), [1; 2]);
 }
 
 #[test]
@@ -626,7 +638,7 @@ fn result_after_a_loop(named: bool, calls: bool, around: bool) -> vir::Function 
     let result = |fb: &mut FuncBuilder, b: BlockId| {
         let to = Place {
             local: out,
-            proj: vec![Proj::Deref(Ty::U64)],
+            proj: [Proj::Deref(Ty::U64)].into(),
         };
         fb.push(b, Stmt::Assign(to, Rvalue::Use(int(1, Ty::U64))));
     };

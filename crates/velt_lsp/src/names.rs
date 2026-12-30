@@ -362,12 +362,18 @@ impl<'a> Found<'a> {
         }
     }
 
+    /// The walk visits the types of an implementation, not those of the signatures before it.
+    fn overload(&mut self, sig: &'a ast::FnSig) {
+        self.signature(sig);
+        visit::walk_sig_types(sig, self);
+    }
+
     /// A method: a property that is one function.
     fn method(&mut self, f: &'a ast::FnDecl) {
         self.letters.push(&f.sig.name);
         for sig in &f.overloads {
             self.letters.push(&sig.name);
-            self.signature(sig);
+            self.overload(sig);
         }
         self.signature(&f.sig);
     }
@@ -417,7 +423,7 @@ impl<'a> Visit<'a> for Found<'a> {
                 self.declared.push(&f.sig.name);
                 for sig in &f.overloads {
                     self.declared.push(&sig.name);
-                    self.signature(sig);
+                    self.overload(sig);
                 }
                 self.signature(&f.sig);
             }

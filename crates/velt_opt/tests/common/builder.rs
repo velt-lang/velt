@@ -210,14 +210,14 @@ pub fn float(v: f64, ty: Ty) -> Operand {
 pub fn deref(l: Local, ty: Ty) -> Place {
     Place {
         local: l,
-        proj: vec![Proj::Deref(ty)],
+        proj: [Proj::Deref(ty)].into(),
     }
 }
 /// Field `n` of local `l`.
 pub fn field(l: Local, n: u32) -> Place {
     Place {
         local: l,
-        proj: vec![Proj::Field(n)],
+        proj: [Proj::Field(n)].into(),
     }
 }
 /// Binary rvalue.

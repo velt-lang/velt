@@ -48,6 +48,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
         any_call_names,         // "dynamic members"
+        read_first,             // "dynamic members"
         std_noted: _,           // What a start is chosen by: no code depends on it.
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
@@ -297,7 +298,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let dynamic = finish((
         members,
         array_methods_open,
-        calls,
+        (calls, read_first),
         methods,
         arg_free,
         views,

@@ -69,4 +69,9 @@ impl crate::KeptCheck {
     pub fn more_than_literals(&self) -> Option<String> {
         self.versions.borrow().more_than_literals.clone()
     }
+
+    /// The edit of literals couldn't be made in the finished program, for `why`, and the program is made instead.
+    pub fn not_as_literals(&self, why: String) {
+        self.versions.borrow_mut().more_than_literals = Some(why);
+    }
 }

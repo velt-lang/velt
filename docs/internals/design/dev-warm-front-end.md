@@ -162,6 +162,12 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
   counted than the last build from nothing counted. That second rule only stops growth: what the
   last build from nothing counted itself stays until the 50th.
 
+The first build of a program in another place, a second checkout of its repository say, starts from what its
+last build anywhere counted: the package's name and the file in it say which program it is
+(`last_counted.rs` `Named`). That may be another version, or another program with the same name, so it
+counts as a build from nothing: only what the program itself asks for is left for the next one, and a start
+that names a part of std the program doesn't use is none.
+
 A start numbers definitions that share a name, such as the object literals of one interface
 (`Ctx literal#0`) and the interfaces made for literals of one shape (`boxing/seed/names.rs`), and lists the
 types lowering made in the order it made them. So a debug build that follows a first build of the same
@@ -380,6 +386,30 @@ a call) is code of that function. Any other is written into the code that reads 
 by lowering; the bodies that name it are checked and lowered again with it (above), and its value
 counts where each of them reads the constant as it would a literal that counts.
 
+No body says in which order an object literal writes its fields, and the program lists an object's
+keys by it, so that is compared apart (`kept_orders.rs`).
+
+**Plain expressions** (`kept_plain.rs`). Where more than literals differs, the bodies are compared once
+more without their plain expressions: a number or a truth value made of literals, variables, fields,
+lengths and operators that can't fail (whole numbers are divided by a literal alone; `===` also of what
+may be `null`), in the places where a literal counts and in conditions. Such an expression makes and gives away no object, calls,
+stores and captures nothing, and no pass writes into it, so the finished program gets the new one in
+the place of the old. What the passes do ask is which objects, texts, module variables and captured
+variables a place reads (when a variable is let go, what another thread sees), so those must be the
+same before and after in each expression, and so must the reads that can throw (a proxy's field). A
+condition that is always true or false is none: it says what runs. The finished program must hold the
+old expression as the check left it, or the edit takes the way above, and `velt dev -v` says why.
+The copies a function has for calls that say which member of a union they pass (`call_copies.rs`) get
+the new expressions with it. One that isn't in a copy was cut there with the code around it; an edit in
+which `true` or `false` is written, by which a copy may be cut, takes the way above.
+
+An optional field of an object literal that is given such a value, or is left out, goes the same way (a
+property more in a page's `style`), but for a type whose layout is shared with one that adds fields
+(`layout_merge.rs`), and only where the type's literals still agree on the order of its keys.
+
+A new kind of expression belongs in the list only when no pass over the whole program asks for it: the
+tests (`veltc` `warm_tests/plain.rs`) compare each version with a cold build.
+
 What a reload can do before or after someone waits for it is done then: the clone of the kept
 context is made once the host has answered the reload before (`KeptCheck::prepare`), and the used
 one is dropped there.
@@ -491,6 +521,15 @@ the moment the original and the clone are both alive during the finishing steps;
 original and making the finishing steps leave it intact would save both. A clone of that context
 takes 11–15 ms in a debug compiler. `velt dev -v` reports the kept check's size and the process's
 memory.
+
+A program's lowered functions are held as written bytes, not as lists: in a program of more than
+256 functions each body is encoded in one block as soon as it is lowered (`LowerOptions::packs_after`,
+`vir::Packed`), which takes far less room. What reads a body takes it out for that moment: `Function::whole`
+for a look at one, `Program::whole` for a program that is compared or printed, `with_body` for a
+pass that changes it. The parameters' locals stay beside the block, since a caller's code is made
+from them. A pass that walks `Function::blocks` of a function that `is_packed` sees none, so a new
+pass over a kept program asks for the whole one. The names of the program's types and functions,
+which are only compared between two versions, are kept as hashes (`lower/boxing/seed/known.rs`).
 
 ## Limitations
 
