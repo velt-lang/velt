@@ -576,6 +576,16 @@ impl Cx<'_> {
         }))
     }
 
+    /// Is `d` no code's of this version: what stands there for its number alone (`hir::LeftOver`), or what a warm
+    /// check leaves of a closure that is gone? A build of the same sources has none.
+    pub(in crate::lower) fn is_left_over(&self, d: DefId) -> bool {
+        let gone = |d: DefId| match self.hir.def(d) {
+            velt_sema::hir::Def::Fn(f) => velt_sema::interface::is_gone_closure(&f.name),
+            _ => false,
+        };
+        self.types.left.has_def(d) || gone(d)
+    }
+
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
     /// in an earlier pass around one of its shape placeholders are left out: no value has them. So are those
     /// left over from the version before (`hir::LeftOver`): what that one counted of them is kept by itself
@@ -590,7 +600,7 @@ impl Cx<'_> {
         known.extend(
             (0..self.hir.all_defs(o).len())
                 .map(|i| DefId(i as u32))
-                .filter(|&d| !self.types.left.has_def(d))
+                .filter(|&d| !self.is_left_over(d))
                 .filter_map(|d| self.plain_def_name(d)),
         );
         known
