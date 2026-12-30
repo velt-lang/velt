@@ -1,0 +1,22 @@
+type Has<T> = T extends { run(): void } ? "yes" : "no";
+type Takes<T> = T extends { run(x: number): string } ? "yes" : "no";
+type Call<T> = T extends { run: (x: number) => string } ? "yes" : "no";
+type With<T> = T extends { run(): infer V } ? V : never;
+class Rest { run(...values: number[]): string { return values.join(","); } }
+class Generic { run<V>(v: V): string { return String(v); } }
+class GenericChild<T> extends Generic {}
+class Mixed { static run(): number { return 1; } }
+class Req { run(x?: number): string { return String(x); } }
+class Hidden { private run(): void {} }
+class Self { run(): this { return this; } }
+class Other extends Self { value = "val"; }
+class Inferred { run() { return "x"; } }
+function start(k: With<Inferred>): string { return k; }
+const a: Has<Rest> = "yes";
+const b: Takes<Rest> = "yes";
+const c: Has<Mixed> = "no";
+const d: Takes<Req> = "yes";
+const e: Call<GenericChild<string>> = "yes";
+const f: Has<Hidden> = "no";
+const g: With<Other> = new Other();
+console.log(a, b, c, d, e, f, g.value, start("hello"));
