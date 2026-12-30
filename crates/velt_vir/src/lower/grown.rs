@@ -67,6 +67,11 @@ impl<T: Clone> Grown<T> {
 }
 
 impl<T> New<T> {
+    /// Does `table` have all that was handed over before?
+    pub(in crate::lower) fn fits(&self, table: &[T]) -> bool {
+        table.len() >= self.from
+    }
+
     /// Puts it into `table`, which is as it was handed over the last time, but for entries of others after it.
     pub(in crate::lower) fn put(self, table: &mut Vec<T>) {
         table.truncate(self.from);
@@ -119,6 +124,7 @@ mod tests {
             (&new.changed[..], &new.added[..]),
             (&[(1, 10)][..], &[50][..])
         );
+        assert!(new.fits(&given) && !new.fits(&given[..4]));
         // (An entry somebody else put after them goes.)
         given.push(99);
         new.put(&mut given);

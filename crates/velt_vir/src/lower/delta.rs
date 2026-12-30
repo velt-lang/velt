@@ -21,8 +21,12 @@ pub struct Delta {
 
 impl Delta {
     /// Make `program` (the last version, its functions possibly optimized since) this version:
-    /// the indices of the functions it changed.
-    pub fn apply(self, program: &mut vir::Program) -> Vec<usize> {
+    /// the indices of the functions it changed. Refused, and `program` is as it was, where that isn't the last
+    /// version.
+    pub fn apply(self, program: &mut vir::Program) -> Result<Vec<usize>, String> {
+        if !self.aggs.fits(&program.aggs) || !self.statics.fits(&program.statics) {
+            return Err("the program kept has fewer tables than were handed over".into());
+        }
         let placeholder = |i: usize| {
             vir::Function::new(
                 format!("#{i}"),
@@ -47,7 +51,7 @@ impl Delta {
         program.externs = self.externs;
         program.files = self.files;
         program.debug_types = self.debug_types;
-        changed
+        Ok(changed)
     }
 }
 
