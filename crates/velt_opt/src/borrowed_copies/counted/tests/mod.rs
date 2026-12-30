@@ -152,7 +152,7 @@ fn kit() -> Kit {
 fn field_of(p: Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 
@@ -160,7 +160,7 @@ fn field_of(p: Local, agg: AggId, n: u32) -> Place {
 fn count(q: Local) -> Place {
     Place {
         local: q,
-        proj: vec![Proj::Deref(Ty::U64)],
+        proj: [Proj::Deref(Ty::U64)].into(),
     }
 }
 

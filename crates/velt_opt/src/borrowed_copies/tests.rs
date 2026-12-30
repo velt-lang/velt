@@ -123,7 +123,7 @@ fn reader(
     );
     let text = Place {
         local: a,
-        proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)].into(),
     };
     fb.assign(entry, w0, Rvalue::Use(copy_place(text)));
     fb.assign(entry, dp, Rvalue::Cast(copy_local(w0), Ty::Ptr));
@@ -253,7 +253,7 @@ fn readers(pb: &mut ProgramBuilder, eq: ExternId, other: ExternId) -> Vec<(Betwe
 fn field_of(p: Local, obj: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(n)].into(),
     }
 }
 
@@ -277,7 +277,7 @@ fn program(between: Between, gated: bool) -> Program {
         let (w2, heap) = (fb.local(Ty::I64), fb.local(Ty::Bool));
         let w2_place = Place {
             local: s,
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(2)],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(2)].into(),
         };
         fb.assign(entry, w2, Rvalue::Cast(copy_place(w2_place), Ty::I64));
         fb.assign(entry, heap, bin(BinOp::Gt, copy_local(w2), int(0, Ty::I64)));
@@ -292,7 +292,7 @@ fn program(between: Between, gated: bool) -> Program {
         fb.goto(after, join);
         let from = Place {
             local: s,
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
         };
         fb.assign(plain, m, Rvalue::Use(copy_place(from)));
         fb.goto(plain, join);
@@ -653,7 +653,7 @@ fn text_read_through_the_text_aggregate_is_a_byte_not_a_pointer() {
     for s in f.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
         if let Stmt::Assign(_, Rvalue::Use(Operand::Copy(pl))) = s {
             if pl.proj == [Proj::Deref(Ty::U8)] {
-                pl.proj = vec![Proj::Deref(Ty::Agg(text)), Proj::Field(0)];
+                pl.proj = [Proj::Deref(Ty::Agg(text)), Proj::Field(0)].into();
             }
         }
     }
@@ -729,7 +729,7 @@ fn clone_never_released(dropped_on_one_path: bool) -> Program {
     let w0 = fb.local(Ty::U64);
     let first = Place {
         local: src,
-        proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(0)].into(),
     };
     fb.assign(tail, w0, Rvalue::Use(copy_place(first)));
     let word = |k: u64| int(i128::from(k), Ty::U64);
