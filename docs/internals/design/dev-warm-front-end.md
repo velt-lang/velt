@@ -162,6 +162,12 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
   counted than the last build from nothing counted. That second rule only stops growth: what the
   last build from nothing counted itself stays until the 50th.
 
+The first build of a program in another place, a second checkout of its repository say, starts from what its
+last build anywhere counted: the package's name and the file in it say which program it is
+(`last_counted.rs` `Named`). That may be another version, or another program with the same name, so it
+counts as a build from nothing: only what the program itself asks for is left for the next one, and a start
+that names a part of std the program doesn't use is none.
+
 A start numbers definitions that share a name, such as the object literals of one interface
 (`Ctx literal#0`) and the interfaces made for literals of one shape (`boxing/seed/names.rs`), and lists the
 types lowering made in the order it made them. So a debug build that follows a first build of the same
