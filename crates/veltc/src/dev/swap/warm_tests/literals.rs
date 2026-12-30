@@ -8,7 +8,7 @@ use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
-fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
+pub(super) fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let mut now = src.to_string();
     let mut out = vec![];
@@ -339,7 +339,7 @@ function main() { console.log(tell(new Box(), [1]), tell(null, null)); }
         ("x + n", "x + n + 1"),
         ("\"a longer one\"", "\"\""),
     ];
-    assert_eq!(taken(src, &edits), [true, true, false, true]);
+    assert_eq!(taken(src, &edits), [true; 4]);
 }
 
 /// A constant's value that the check, a pass or lowering reads where the constant is named: the
@@ -385,7 +385,7 @@ function g(): number { return 2; }
         ("3 + 5", "2 + 5"),
         ("x ?? 0", "x ?? 9"),
     ];
-    assert_eq!(taken(src, &edits), [true, false, true, false, true, true]);
+    assert_eq!(taken(src, &edits), [true, true, true, false, true, true]);
 }
 
 /// An error at run time that names a place in the edited body (a closure that changes what it

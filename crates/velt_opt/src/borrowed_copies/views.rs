@@ -105,7 +105,7 @@ pub(super) fn demote(func: &mut Function, bi: usize, m: Local, src: Local) {
     let word = |k| {
         Operand::Copy(Place {
             local: src,
-            proj: vec![Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(k)],
+            proj: [Proj::Deref(Ty::Agg(STR_AGG)), Proj::Field(k)].into(),
         })
     };
     let reg = |l: Local| Operand::Copy(Place::local(l));
@@ -115,7 +115,7 @@ pub(super) fn demote(func: &mut Function, bi: usize, m: Local, src: Local) {
     let view = BlockId(func.blocks.len() as u32);
     let field = |k| Place {
         local: m,
-        proj: vec![Proj::Field(k)],
+        proj: [Proj::Field(k)].into(),
     };
     func.blocks.push(BasicBlock {
         stmts: vec![

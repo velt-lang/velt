@@ -389,7 +389,7 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     let frame = Some(gimli::X86_64::RBP);
     let start = function.decl.unwrap();
     let lines = finished(&function, &program.files, start, &types, frame);
-    let mut unit = unit::Unit::of(&program);
+    let mut unit = unit::Unit::of(&program, false);
     let described = unit::Described {
         id: cranelift_module::FuncId::from_u32(0),
         size: function.size,

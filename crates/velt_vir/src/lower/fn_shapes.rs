@@ -428,7 +428,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(ty);
         let at = Place {
             local: out,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         };
         let table = self.cx.fn_table_of(Glue::ArrowCode(i), ty);
         let which = Place::local(self.temp(Ty::U32));
@@ -507,7 +507,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(st);
         let at = Place {
             local: out,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         };
         for (f, name, _, _) in self.cx.fn_codes() {
             if !name.is_empty() {

@@ -32,6 +32,7 @@ pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
 mod places;
+pub(super) use places::files_of;
 use places::Places;
 
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
@@ -130,9 +131,14 @@ impl KeptLowering {
         if let Some(cx) = cx.as_mut() {
             // What an edit is compared with ([`Cx::relower`]).
             cx.check_can_throw();
-            for (i, f) in p.funcs.iter().enumerate() {
-                places.insert(i as u32, f);
+            for (i, f) in (0u32..).zip(&p.funcs) {
+                match cx.noted.get_mut(&vir::FuncId(i)) {
+                    Some(noted) => places.insert_from(i, std::mem::take(&mut noted.files)),
+                    None => places.insert(i, f),
+                }
             }
+            // A splice hands its few functions over whole.
+            cx.packs_after = None;
         }
         let seed = seeds.version.unwrap_or_default();
         let kept = KeptLowering {
@@ -275,8 +281,8 @@ impl KeptLowering {
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
-            let new = || super::srcloc::LocMap::new(sm, opts.std_root);
-            had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
+            let new = || super::srcloc::LocMap::new(sm, opts);
+            had.map_or_else(new, |l| l.again(sm, opts)).into()
         });
         let holds = self.places.of(files);
         let old = self.replaced.as_deref();
@@ -679,47 +685,32 @@ impl Cx<'_> {
         }
     }
 
-    /// A reload needs only the signatures, attributes and calls of the functions
-    /// already lowered. Other users of the final context keep the bodies too.
+    /// A reload needs only the signatures and attributes of the functions already lowered, and what
+    /// is noted of them (noted.rs). Other users of the final context keep the bodies too.
     pub(super) fn kept_functions(&mut self, hand_over: bool) -> Vec<vir::Function> {
-        if hand_over {
-            self.funcs
-                .iter_mut()
-                .flatten()
-                .map(Self::take_body)
-                .collect()
-        } else {
-            self.funcs.iter().flatten().cloned().collect()
+        match hand_over {
+            true => (0..self.funcs.len())
+                .filter_map(|i| self.take_body(i))
+                .collect(),
+            false => self.funcs.iter().flatten().cloned().collect(),
         }
     }
 
-    /// Move the body to the optimizer. Keep the block ends for the calls
-    /// lowering follows, without copying a single statement.
-    fn take_body(f: &mut vir::Function) -> vir::Function {
-        let locals = std::mem::take(&mut f.locals);
-        let locs = std::mem::take(&mut f.locs);
-        let blocks = std::mem::take(&mut f.blocks);
-        let mut body = f.clone();
-        f.blocks = blocks
-            .iter()
-            .map(|b| vir::BasicBlock {
-                stmts: Vec::new(),
-                term: b.term.clone(),
-            })
-            .collect();
-        body.locals = locals;
-        body.locs = locs;
-        body.blocks = blocks;
-        body
+    /// Function `i` as it was built, for the optimizer. What is left of it here has no body.
+    fn take_body(&mut self, i: usize) -> Option<vir::Function> {
+        let id = vir::FuncId(i as u32);
+        let f = self.funcs.get_mut(i)?.as_mut()?;
+        let whole = f.take_body();
+        if !whole.is_packed() {
+            self.noted.insert(id, super::noted::Noted::of(&whole));
+        }
+        Some(whole)
     }
 
     /// Hand over only the bodies built by a splice.
     fn take_bodies(&mut self, which: impl Iterator<Item = usize>) -> Vec<(u32, vir::Function)> {
         which
-            .filter_map(|i| {
-                let f = self.funcs.get_mut(i)?.as_mut()?;
-                Some((i as u32, Self::take_body(f)))
-            })
+            .filter_map(|i| Some((i as u32, self.take_body(i)?)))
             .collect()
     }
 

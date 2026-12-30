@@ -122,9 +122,14 @@ pub(super) fn modules_of(defs: &Defs) -> BTreeSet<String> {
 impl CountedSeed {
     /// The starter [`CountedSeed::to_text`] wrote.
     pub fn starter_from_text(text: &str) -> Option<CountedSeed> {
-        let mut seed = CountedSeed::from_text(text)?;
-        seed.borrowed = true;
-        Some(seed)
+        Some(CountedSeed::from_text(text)?.of_another())
+    }
+
+    /// These types as a start for another program than the one that left them, or another copy of it: what
+    /// they have too much isn't left for its next build (module docs).
+    pub fn of_another(mut self) -> CountedSeed {
+        self.borrowed = true;
+        self
     }
 
     /// Does it name no part of std that `program` doesn't use (`stdUsed`)? The code of one it names is asked
@@ -132,7 +137,9 @@ impl CountedSeed {
     /// for a `Date` in an `any`). No program starts from one that does, whatever it was asked to start from.
     pub fn names_no_more(&self, program: &hir::Program) -> bool {
         let uses = |name: &str| program.std_noted.iter().any(|n| n == name);
-        let mut names = (self.any_call_keys.iter()).filter_map(|k| k.strip_prefix('\u{1}'));
+        // Not asked of those lowering notes for itself, which a program's own last build hands on as well.
+        let asked = self.any_call_keys.iter().filter(|k| !is_lowerings(k));
+        let mut names = asked.filter_map(|k| k.strip_prefix('\u{1}'));
         names.all(uses)
     }
 

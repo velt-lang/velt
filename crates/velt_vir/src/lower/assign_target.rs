@@ -99,7 +99,7 @@ impl FnLower<'_, '_> {
             if at > 0 {
                 let anc = Place {
                     local: bp.local,
-                    proj: bp.proj[..at].to_vec(),
+                    proj: bp.proj.part(..at),
                 };
                 let anc = self.copy_to_temp(Operand::Copy(anc), Ty::Ptr);
                 let c = self.count_ptr(Operand::Copy(Place::local(anc)), aty);
@@ -313,16 +313,16 @@ impl FnLower<'_, '_> {
         let now = match pin.owner {
             Some((anc, at)) => Place {
                 local: anc,
-                proj: p.proj[at..pin.depth].to_vec(),
+                proj: p.proj.part(at..pin.depth),
             },
             None => Place {
                 local: p.local,
-                proj: p.proj[..pin.depth].to_vec(),
+                proj: p.proj.part(..pin.depth),
             },
         };
         let inside = Place {
             local: pin.object,
-            proj: p.proj[pin.depth..].to_vec(),
+            proj: p.proj.part(pin.depth..),
         };
         if self.dead() {
             return write(self, inside);
