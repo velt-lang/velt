@@ -176,6 +176,34 @@ describe("package.local.velt", () => {
     }
   });
 
+  it("is told shortly where it has many packages, and in full with -v", async () => {
+    const s = await desk();
+    const names = ["b", "c", "d", "e"];
+    const all = ["ui", ...names];
+    for (const name of names) {
+      library(s, `desk/${name}`, name, "0.1.0", name);
+    }
+    const from = (
+      list: string[],
+    ): string => `dependencies: { ${list.map((n) => `${n}: { path: "../desk/${n}" }`).join(", ")} }`;
+    const every = all.map((n) => `dependencies.${n}`).join(", ");
+    const few = all.slice(0, 4);
+    local(s, "app/", from(few));
+    expect((await s.run("app", ["run"])).err).toContain(
+      `note: package.local.velt: ${few.map((n) => `dependencies.${n}`).join(", ")}\n`,
+    );
+    local(s, "app/", from(all));
+    for (const args of [["run"], ["check"], ["build"]]) {
+      expect((await s.run("app", args)).err).toContain(
+        "note: package.local.velt: dependencies.ui and 4 more (-v names them)\n",
+      );
+      expect((await s.run("app", [...args, "-v"])).err).toContain(
+        `note: package.local.velt: ${every}\n`,
+      );
+    }
+    expect(await s.ok("app", ["install"])).toContain(`note: package.local.velt: ${every}\n`);
+  });
+
   it("is in what `velt manifest --json` says", async () => {
     const s = await desk();
     local(s, "app/", UI);
