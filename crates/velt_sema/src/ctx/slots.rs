@@ -184,6 +184,20 @@ impl<T> Slots<T> {
         }
     }
 
+    /// Fills empty slot `i` of shared slots with the value it had before it was put away
+    /// (`DefTable::put_away`): for the copies nothing changes.
+    ///
+    /// # Safety
+    ///
+    /// As [`Slots::set`]'s.
+    pub(crate) unsafe fn read_back(&self, i: usize, x: T) {
+        match &self.packed {
+            // SAFETY: the caller's promise; the slot is empty.
+            Some(p) if !p.filled(i) => unsafe { p.fill(i, x) },
+            _ => unreachable!("ICE: definition {i} read back where it is"),
+        }
+    }
+
     /// Copies of a table share these slots from now on: none is filled or written any more, by the
     /// one way there is without `&mut self` ([`Slots::set`]).
     pub(crate) fn seal(mut self) -> Self {
@@ -328,6 +342,18 @@ impl<T> Slots<T> {
 }
 
 impl<T: Clone> Slots<T> {
+    /// Slots with copies of the values these have, but for those `leave` names, which are empty.
+    pub(crate) fn but_for(&self, leave: impl Fn(usize) -> bool) -> Self {
+        let slots = Slots::empty(self.len);
+        for i in (0..self.len).filter(|&i| !leave(i)) {
+            if let Some(x) = self.get(i) {
+                // SAFETY: a copy of a value of these very slots.
+                unsafe { slots.set(i, x.clone()) };
+            }
+        }
+        slots
+    }
+
     /// Writes to slot `i`, filled or not, the value `x` gives, which many slots have: a unit's table has it
     /// once for all of them. Every call gives an equal one.
     ///
