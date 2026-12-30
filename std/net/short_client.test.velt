@@ -1,0 +1,118 @@
+// velt/net (tests): clients of the burst and accept tests (#7790).
+// A normal close of both sockets leaves a TIME_WAIT entry for each pair of ports.
+// Only reset a connection after receiving its reply.
+import { execSync } from "velt/process/child";
+import { setsockopt } from "#net-calls";
+import { SOL_SOCKET } from "#net-sys";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import { TcpStream } from "velt/net/tcp_stream";
+import { platform } from "velt/os/machine";
+
+/** Close the client, on Windows without leaving the server in TIME_WAIT. */
+export function closeShortClient(c: TcpStream): void {
+  if (platform() != "win32") {
+    c.close();
+    return;
+  }
+  // Winsock SO_LINGER, two u_shorts: on, zero seconds.
+  const linger = m.zeroed(8);
+  m.st32(linger, 1);
+  const s = tb.enter(c.id());
+  let rc: i32 = -1;
+  if (s !== 0) {
+    const fd = m.ld(s + io.S_FD) as i32;
+    // SAFETY: the open socket under its lock, and the four bytes of linger above.
+    rc = unsafe { setsockopt(fd, SOL_SOCKET, 0x0080, m.ptr(linger), 4) };
+    tb.leave(s);
+  }
+  m.release(linger, 8);
+  c.close();
+  if (rc !== 0) {
+    throw new Error("could not set SO_LINGER on the client");
+  }
+}
+
+// Several clients can fail together. Sample once, before the first one returns its error.
+const REPORTED = new Atomic<u32>(0);
+
+/** Report the socket and process counts when Windows runs out of buffer space (#7790). */
+export function reportNoBuffers(error: string): void {
+  if (platform() != "win32" || !error.includes("(os error 10055)") || REPORTED.add(1) !== 0) {
+    return;
+  }
+  try {
+    const tcp = execSync("netstat.exe", ["-anoq", "-p", "tcp"]);
+    console.log("10055: TCP", tcp.ok ? portCounts(tcp.stdout) : tcp.stderr || "netstat failed");
+  } catch (e) {
+    console.log("10055: could not read TCP counts", String(e));
+  }
+  try {
+    const counters = execSync("typeperf.exe", [
+      "\\Process(*)\\ID Process",
+      "\\Process(*)\\Handle Count",
+      "\\Memory\\Pool Nonpaged Bytes",
+      "-sc",
+      "1",
+    ]);
+    console.log(
+      "10055: process",
+      counters.ok ? usage(counters.stdout, process.pid) : counters.stderr || "typeperf failed",
+    );
+  } catch (e) {
+    console.log("10055: could not read counters", String(e));
+  }
+}
+
+function portCounts(text: string): string {
+  const local = new Map<string, bool>();
+  const peers = new Map<string, bool>();
+  const states = new Map<string, number>();
+  for (const row of text.split("\n")) {
+    const cols = row
+      .trim()
+      .split(" ")
+      .filter((word) => word !== "");
+    if (cols.length < 4 || cols[0] !== "TCP") {
+      continue;
+    }
+    const state = cols[3].toUpperCase();
+    states.set(state, (states.get(state) ?? 0) + 1);
+    local.set(cols[1].slice(cols[1].lastIndexOf(":") + 1), true);
+    if (state === "TIME_WAIT" && cols[2].startsWith("127.0.0.1:")) {
+      peers.set(cols[2], true);
+    }
+  }
+  let result = `local ports ${local.size}, loopback peers in TIME_WAIT ${peers.size}`;
+  for (const [state, count] of states) {
+    result += `, ${state} ${count}`;
+  }
+  return result;
+}
+
+// typeperf's CSV names the process by image and instance. Match the ID before taking the count.
+function usage(text: string, pid: number): string {
+  const rows = text.trim().split("\n");
+  if (rows.length < 2) {
+    return "no sample";
+  }
+  const names = rows[0].split('"');
+  const values = rows[1].split('"');
+  const suffix = "\\ID Process";
+  let handles = "unknown";
+  let pool = "unknown";
+  for (let i = 1; i < names.length && i < values.length; i += 2) {
+    if (names[i].endsWith(suffix) && Number(values[i]) === pid) {
+      const field = names[i].slice(0, -(suffix.length as i64)) + "\\Handle Count";
+      const at = names.indexOf(field);
+      if (at >= 0 && (at as usize) < values.length) {
+        handles = values[at];
+      }
+    }
+    if (names[i].endsWith("\\Pool Nonpaged Bytes")) {
+      pool = values[i];
+    }
+  }
+  return `pid ${pid}, handles ${handles}, nonpaged bytes ${pool}`;
+}

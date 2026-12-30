@@ -87,6 +87,8 @@ export type Installed = {
   local: LocalInForce | null;
   /** The line that says so, or that `--locked` left one out. */
   localLine: string | null;
+  /** The line with the changes counted where there are many, for a command that isn't told `-v`. */
+  localShort: string | null;
   /** Where a local file is looked for: one that appears makes the result out of date. */
   localPlaces: string[];
   /** Whether there is a local file, used or not: without one every choice of them gives this result. */
