@@ -62,6 +62,26 @@ fn what_is_still_reached_keeps_its_body() {
     assert_valid(&p);
 }
 
+/// With std's checking allocator, `heap_calls` puts `heapExit` in the place of every call of `endProcess` once
+/// the rounds are done. No call names it before.
+#[test]
+fn the_check_at_exit_keeps_its_body_while_a_program_can_exit() {
+    let left = |main_calls: &[u32]| {
+        let exit = velt_vir::mangle::mangle(velt_common::std_hook!(process_exit));
+        let check = velt_vir::mangle::mangle(velt_common::std_hook!(heap_exit));
+        let mut pb = ProgramBuilder::new();
+        pb.add(func("main", Linkage::Export, main_calls, &[]));
+        pb.add(func(&exit, Linkage::Internal, &[], &[]));
+        pb.add(func(&check, Linkage::Internal, &[3], &[]));
+        pb.add(func("called by the check", Linkage::Internal, &[], &[]));
+        let mut p = pb.finish();
+        drop_bodies(&mut p);
+        p.funcs.iter().map(|f| f.has_body()).collect::<Vec<_>>()
+    };
+    assert_eq!(left(&[1]), [true; 4]);
+    assert_eq!(left(&[]), [true, false, false, false]);
+}
+
 /// A clone of what a dropped function called counts its call too, and a clone of that clone.
 #[test]
 fn a_clone_of_what_a_dropped_function_called_is_not_called_once() {
