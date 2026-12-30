@@ -48,6 +48,14 @@ pub fn execute(cmd: Command) -> ExitCode {
 
 fn execute_command(cmd: Command) -> ExitCode {
     velt_codegen_llvm::set_probe_memo(&crate::build_cache::ClangProbes);
+    style::set_verbose(match &cmd {
+        Command::Build(args) => args.verbose,
+        Command::Run { build, .. } => build.verbose,
+        Command::Check(args) => args.verbose,
+        Command::Test { verbose, .. } => *verbose,
+        Command::Dev(args) => args.build.verbose,
+        _ => false,
+    });
     if !matches!(cmd, Command::Version | Command::Ask(_)) {
         if let Err(msg) = crate::driver::all_std::check_setting() {
             style::error(&msg);
