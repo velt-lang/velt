@@ -1,0 +1,13 @@
+ring ok
+3 shop 2
+bad shop the number written through `any` doesn't fit the type i32
+bad person the number written through `any` doesn't fit the type i32
+bad item the number written through `any` doesn't fit the type i32
+kind of the shop the value is not a "shop" | "stall" (it is a string)
+kind within the value is not a "shop" | "stall" (it is a string)
+list ok
+bad list the number written through `any` doesn't fit the type i32
+long list ok
+null ok
+9 9 true 2998
+shop true 7

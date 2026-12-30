@@ -54,9 +54,14 @@ pub(super) enum Fits {
 impl FnLower<'_, '_> {
     /// Is the `any` at `vp` one a `yield` of type `t` takes ([`Fits::Own`])?
     pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+        self.accepts(vp, t, Fits::Own)
+    }
+
+    /// Does a `t`, asked as `ask` says, take the `any` at `vp`, which is only read?
+    pub(super) fn accepts(&mut self, vp: &Place, t: TyId, ask: Fits) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
         let (yes, done) = (self.new_block(), self.new_block());
-        self.when_fits(vp, t, Fits::Own, yes);
+        self.when_fits(vp, t, ask, yes);
         let no = Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
         self.assign(out.clone(), no);
         self.goto(done);
@@ -237,11 +242,24 @@ impl FnLower<'_, '_> {
     pub(super) fn items_fit_body(&mut self, v: vir::Local, up: vir::Local, e: TyId) {
         let any = self.cx.any_ty();
         let vp = self.deref_param(v, any);
+        self.items_up = Some(self.note_looked_into(&vp, (Glue::AnyItemsFit, e), up));
+        let ok = self.each_item_fits(&vp, e);
+        self.terminate(Terminator::Return(ok));
+    }
+
+    /// Notes the value of the `any` at `vp` as looked into by the function `me`, below the notes at `up`, and
+    /// gives the note's address: returns `true` from this one where it is noted there already.
+    pub(super) fn note_looked_into(
+        &mut self,
+        vp: &Place,
+        me: (Glue, TyId),
+        up: vir::Local,
+    ) -> vir::Local {
         // Three words, as a string's: the value, the function, the note above.
         let note = Ty::Agg(STR_AGG);
-        let held = Operand::Copy(proj(&vp, Proj::Field(0)));
+        let held = Operand::Copy(proj(vp, Proj::Field(0)));
         let held = self.rvalue_temp(Ty::U64, Rvalue::Cast(held, Ty::U64));
-        let me = (self.cx).func_direct(Work::Glue(Glue::AnyItemsFit, e), self.mode);
+        let me = (self.cx).func_direct(Work::Glue(me.0, me.1), self.mode);
         let me = Operand::Const(Const::Func(me), Ty::Ptr);
         let me = self.rvalue_temp(Ty::U64, Rvalue::Cast(me, Ty::U64));
         let at = self.temp(Ty::Ptr);
@@ -288,9 +306,7 @@ impl FnLower<'_, '_> {
         }
         let mine_at = self.temp(Ty::Ptr);
         self.assign(Place::local(mine_at), Rvalue::AddrOf(mine));
-        self.items_up = Some(mine_at);
-        let ok = self.each_item_fits(&vp, e);
-        self.terminate(Terminator::Return(ok));
+        mine_at
     }
 
     /// The body of [`Self::items_fit_body`] once the value is noted.
