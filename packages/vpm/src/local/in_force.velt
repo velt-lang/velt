@@ -22,9 +22,14 @@ export type LocalInForce = {
   files: string[];
   /** `package.local.velt: dependencies.ui, build.cpu`. */
   says: string;
+  /** The same for a command that is about something else: of many changes in one file, the first. */
+  shortly: string;
   /** The text of a `package.velt` with the package's own fields and theirs; null for a whole workspace. */
   manifest: string | null;
 };
+
+/** How many changes of one file every command names. */
+const MAX_SHOWN = 4;
 
 const LISTS: string[] = ["dependencies", "devDependencies"];
 
@@ -71,17 +76,29 @@ export function inForce(
 ): LocalInForce | null {
   const files: string[] = [];
   const parts: string[] = [];
+  const short: string[] = [];
   for (const layer of overrides.layers) {
     const changed = changes(layer, overrides);
     if (changed.length > 0) {
       files.push(layer.path);
-      parts.push(`${shownFile(layer.path, root)}: ${changed.join(", ")}`);
+      const file = shownFile(layer.path, root);
+      parts.push(`${file}: ${changed.join(", ")}`);
+      short.push(
+        changed.length <= MAX_SHOWN
+          ? `${file}: ${changed.join(", ")}`
+          : `${file}: ${changed[0]} and ${changed.length - 1} more (-v names them)`,
+      );
     }
   }
   if (files.length == 0) {
     return null;
   }
-  return { files, says: parts.join("; "), manifest: data == null ? null : manifestText(data) };
+  return {
+    files,
+    says: parts.join("; "),
+    shortly: short.join("; "),
+    manifest: data == null ? null : manifestText(data),
+  };
 }
 
 /** The line for `--locked`, or else `velt update`, which use no local file, when there is one in `root` or above it. */
