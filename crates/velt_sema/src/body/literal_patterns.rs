@@ -70,13 +70,26 @@ fn same_kind_literals(items: &[Expr]) -> bool {
     first.is_some() && items.iter().all(|x| kind(x) == first)
 }
 
-/// Does the element pattern `p` bind its element whole (a name, with or without a default),
-/// rather than take it apart or drop it?
-fn binds_whole(p: &P) -> bool {
-    match p {
-        P::Ident(_) => true,
-        P::Default { pattern, .. } => binds_whole(&pattern.kind),
-        P::Wildcard | P::Object { .. } | P::Array { .. } => false,
+/// The temporary of an element whose variable is assigned later (`FnCx::literal_temps`).
+pub(super) const ASSIGNED_LATER: &str = "#e@";
+
+/// Is `name` a temporary that a pattern takes a value apart from, or the hidden variable that a place
+/// is assigned from (`expr/assign_pattern.rs`)? It keeps what the value is, a group of a match that may
+/// be missing too (`expr/group_locals.rs`).
+pub(super) fn is_pattern_temp(name: &str) -> bool {
+    let prefixes = [ASSIGNED_LATER, "#d", "#e"];
+    let number = prefixes.iter().find_map(|p| name.strip_prefix(p));
+    number.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        || name.starts_with("<destructured ")
+}
+
+/// The name that the element pattern `p` binds its element whole to, with or without a default;
+/// `None` for one that takes it apart or drops it.
+fn bound_name(p: &ast::Pattern) -> Option<&str> {
+    match &p.kind {
+        P::Ident(name) => Some(&name.name),
+        P::Default { pattern, .. } => bound_name(pattern),
+        P::Wildcard | P::Object { .. } | P::Array { .. } => None,
     }
 }
 
@@ -112,8 +125,12 @@ impl FnCx<'_, '_> {
             // `#d` names a temporary a pattern takes apart (`crate::ownership::shares`: it reads
             // parts of a `using` variable, which stays whole); one a name binds whole (`const
             // [n] = [m]`) is `#e`, so it moves its value as `const n = m` does (#3451).
-            let whole = p.is_some_and(|p| binds_whole(&p.kind));
-            let prefix = if whole { "#e" } else { "#d" };
+            let whole = p.and_then(bound_name).is_some();
+            let prefix = match p.and_then(bound_name) {
+                Some(n) if self.f.assign_ends.contains_key(n) => ASSIGNED_LATER,
+                _ if whole => "#e",
+                _ => "#d",
+            };
             let name = ident(&format!("{prefix}{}", self.f.locals.len()), span);
             let d = VarDecl {
                 kind: VarKind::Const,
@@ -132,6 +149,14 @@ impl FnCx<'_, '_> {
                 binds.push((p.clone(), mk(E::Ident(read), p.span)));
             }
         }
+    }
+
+    /// Does the temporary `tmp`, a `string`, hold a group of a match or an `s[i]` that may be missing?
+    fn temp_may_be_missing(&mut self, tmp: &Expr) -> bool {
+        let E::Ident(name) = &tmp.kind else {
+            return false;
+        };
+        (self.lookup_local(&name.name, name.span)).is_some_and(|l| self.f.may_be_undefined(l))
     }
 
     /// `kind [p1, p2] = [e1, e2, …]` without a type annotation, element by element (module
@@ -170,9 +195,10 @@ impl FnCx<'_, '_> {
             // [1, "s"]`), which is then not evaluated.
             let p = match &p.kind {
                 P::Default { pattern, .. }
-                    if self.temp_ty(&t).is_some_and(|ty| {
-                        !self.has_undefined(ty) && self.cx.dynamic(ty).is_none()
-                    }) =>
+                    if !self.temp_may_be_missing(&t)
+                        && self.temp_ty(&t).is_some_and(|ty| {
+                            !self.has_undefined(ty) && self.cx.dynamic(ty).is_none()
+                        }) =>
                 {
                     (**pattern).clone()
                 }
