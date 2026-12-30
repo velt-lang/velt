@@ -31,7 +31,7 @@ pub(super) struct Cx<'h> {
     /// `Cx::nothing_carrier`, once asked.
     pub(super) nothing_carrier: Option<Option<TyId>>,
     /// The conversion function per function type (any_generic_fn.rs), once looked up.
-    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<(TyId, bool), DefId>>,
     /// The fields a view looks at as it is made (any_view/walk.rs), once looked up.
     pub(super) walked: Option<super::any_view::walk::WalkedFields>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
