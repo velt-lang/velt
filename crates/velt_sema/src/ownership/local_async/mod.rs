@@ -67,6 +67,7 @@ mod converts;
 mod dyn_fields;
 mod dynamic_classes;
 pub(crate) use dynamic_classes::dynamic_classes;
+mod elements;
 mod events;
 mod fed;
 mod fn_names;
@@ -199,12 +200,14 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         }
     }
     graph::finish_fn_fields(cx, &mut g, &below);
-    let g = g;
+
     if cx.objects.static_tables.asks() {
         cx.find_static_tables(|cx| dynamic_classes::in_dynamic_values(cx, &g, &below));
     }
     let carries = carries::functions(cx, &g, &below);
     let mut p = Propagation::new(cx, &g, carries);
+    g.elements = elements::find(cx, &g, &below, &mut p.containers);
+
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -227,6 +230,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
         let mut dynamic = types::Dynamic::with_fn_fields();
+        dynamic.by_store = (!g.elements.is_empty()).then_some(&g.elements);
         let roots = &p.roots[rooted..];
         types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();

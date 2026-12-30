@@ -142,3 +142,70 @@ main();
     });
     assert!(missed.is_empty(), "accepted: {missed:?}");
 }
+
+/// A callback in a sent array or map still crosses, however it got there.
+#[test]
+fn the_functions_a_sent_container_holds_cross_with_it() {
+    let dir = test_dir::TestDir::new();
+    let cases = [
+        "p.jobs.push(change);",
+        "const a = p.jobs; a.push(change);",
+        "p.jobs.unshift(change);",
+        "p.jobs.splice(0, 0, change);",
+        "p.jobs = [change];",
+        "p.jobs[0] = change;",
+        "const a = (p.jobs = []); a.push(change);",
+        "p.jobs = [async () => {}]; p.jobs.fill(change);",
+        "const a: any = p; a.jobs.push(change);",
+        "const a = { ...p }; a.jobs.push(change);",
+        "const fn = (dest: Work[]) => { dest.push(change); }; fn(p.jobs);",
+        "const add = () => { p.byName.set(\"key\", change); }; add();",
+        "p.byName.set(\"a\", async () => {}).set(\"b\", change);",
+        "p.more.push([change]);",
+        "p.add(change);",
+        "p = new Child(change);",
+        "p = new WithDefault(); p.jobs.push(change);",
+    ];
+    for put in cases {
+        let src = r#"import { channel } from "velt/sync";
+type Work = () => Promise<void>;
+class Parcel {
+  jobs: Work[] = [];
+  byName = new Map<string, Work>();
+}
+function main() {
+  let n = 0;
+  const change: Work = async () => { n++; };
+  let p = new Parcel();
+  PUT
+  channel<Parcel>(1).trySend(p);
+  console.log(n);
+}
+main();"#
+            .replace("PUT", put);
+        let src = if put.contains("p.more") {
+            src.replace("class Parcel {", "class Parcel { more: Work[][] = [];")
+        } else if put.contains("p.add") {
+            src.replace(
+                "class Parcel {",
+                "class Parcel { add(f: Work) { this.jobs.push(f); }",
+            )
+        } else if put.contains("new Child") {
+            src.replace("function main()", "class Child extends Parcel { constructor(f: Work) { super(); this.jobs.push(f); } }\nfunction main()")
+        } else if put.contains("WithDefault") {
+            src.replace(
+                "function main()",
+                "class WithDefault extends Parcel { jobs: Work[] = []; }\nfunction main()",
+            )
+        } else {
+            src
+        };
+        std::fs::write(dir.path().join("main.velt"), src).unwrap();
+        let check = velt("check", dir.path());
+        assert!(
+            !check.0 && check.1.contains("modifies captured"),
+            "{put}: {check:?}"
+        );
+        assert_eq!(velt("build", dir.path()), check, "{put}");
+    }
+}

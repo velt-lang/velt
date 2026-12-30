@@ -535,3 +535,32 @@ function main() { console.log(make(), total); }
     let by_c = matches!(&told, Reload::Refused(why) if why.contains("may not use module state"));
     assert!(by_c, "{told:?}");
 }
+
+/// The body edited is a method. The closure whose captures change task is in its caller.
+#[test]
+fn the_first_push_into_a_sent_list_rechecks_the_caller() {
+    let src = r#"import { channel } from "velt/sync";
+type Work = () => Promise<void>;
+class Parcel {
+  jobs: Work[] = [];
+  add(job: Work): void {}
+}
+async function main() {
+  let n = 0;
+  const job: Work = async () => { n++; };
+  const local: Work[] = [job];
+  const p = new Parcel();
+  p.add(job);
+  channel<Parcel>(1).trySend(p);
+  await local[0]!();
+  console.log(n);
+}
+"#;
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let edited = src.replace("void {}", "void { this.jobs.push(job); }");
+    let told = d.reload(&[("main.velt", &edited)]);
+    assert!(
+        matches!(&told, Reload::Refused(why) if why.contains("modifies captured")),
+        "{told:?}"
+    );
+}
