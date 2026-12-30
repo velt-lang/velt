@@ -110,7 +110,9 @@ impl Kept {
         if cx.defs.len() < self.definitions {
             return Err("fewer definitions".into());
         }
+        let mut laps = crate::timings::laps();
         let now = before(cx);
+        laps.at("ex: before");
         let (defs, records) = (now.0.len(), now.1.len());
         crate::check_work::add_written(defs, records);
         crate::timings::say(|| {
@@ -146,17 +148,23 @@ impl Kept {
     /// `check_exclusive` of a reload in which `other` are the functions that are other. `Err`, and `cx`
     /// as it was: over the whole program, and why.
     pub(crate) fn check_exclusive(&self, cx: &mut Ctx, other: &[DefId]) -> Result<(), String> {
+        let mut laps = crate::timings::laps();
         let mut reach = self.reach.up(cx, other);
+        laps.at("ex: reach");
         if self.is_unnamed_in(cx, &reach) {
             return Err("the edit reaches a hook or a generator".into());
         }
+        laps.at("ex: unnamed");
         let fns = cx.unit_fns();
         reach.extend(self.exclusive.around.iter().map(|d| outer(cx, *d)));
         let reach: Vec<DefId> = (fns.into_iter())
             .filter(|d| reach.contains(&outer(cx, *d)))
             .collect();
         crate::timings::say(|| format!("kept: {} other, {} asked again", other.len(), reach.len()));
-        (self.exclusive.again(cx, other, &reach)).map_err(String::from)
+        laps.at("ex: reach in order");
+        let done = self.exclusive.again(cx, other, &reach);
+        laps.at("ex: all of again");
+        done.map_err(String::from)
     }
 }
 

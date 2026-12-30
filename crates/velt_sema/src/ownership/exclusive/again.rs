@@ -107,6 +107,7 @@ impl Kept {
     }
 
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
+        let mut laps = crate::timings::laps();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         // A body it changed is put back only over the one it was made of: one that isn't in reach is no
         // other, so it is as it was when the kept check came here.
@@ -116,6 +117,7 @@ impl Kept {
             "ICE: a body `check_exclusive` changes is other, and not in reach"
         );
         cx.hooked_classes = runs_code::hooked_classes(cx);
+        laps.at("ex: hooked classes");
         let same = stores::say_the_same(cx, &self.tables.stores, other) && {
             let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
                 .filter_map(|d| match &cx.defs[d.0 as usize] {
@@ -148,9 +150,11 @@ impl Kept {
                 panic!("ICE: the kept tables of check_exclusive ({how}) are other than a whole check's: {what}");
             }
         }
+        laps.at("ex: stores");
         let was = (&self.tables.again, &self.walks);
         let (captures, closures) = captures_again(cx, was, &tables.stores, (other, &is_reached))?;
         captures.put(cx);
+        laps.at("ex: captures again");
         ASKED.set(Some(format!("{how}, closures: {closures}")));
         let as_before = match how {
             "kept" => {
@@ -159,11 +163,14 @@ impl Kept {
             }
             _ => tables.replaced == self.tables.replaced && tables.written == self.tables.written,
         };
+        laps.at("ex: replaced");
         if !as_before {
             return Err("other places that code not known where it runs may write");
         }
         let two = self.two || captures_two(cx, reach);
         check_fns(cx, reach, tables, two);
+        laps.at("ex: the functions");
+        laps.at("ex: the functions");
         Ok(())
     }
 }
