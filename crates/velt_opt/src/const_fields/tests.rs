@@ -13,7 +13,7 @@ use velt_vir::vir::{
 fn through(p: velt_vir::vir::Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 
@@ -422,7 +422,7 @@ fn optional_closure_program(other: bool) -> Program {
     let (code, env, d) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr), fb.local(Ty::I64));
     let path = |f| Place {
         local: o,
-        proj: vec![Proj::Field(1), Proj::Field(f)],
+        proj: [Proj::Field(1), Proj::Field(f)].into(),
     };
     fb.assign(b3, code, Rvalue::Use(copy_place(path(0))));
     fb.assign(b3, env, Rvalue::Use(copy_place(path(1))));

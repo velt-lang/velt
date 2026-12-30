@@ -656,5 +656,30 @@ pub fn find_package_root(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// [`find_package_root`] for a command, which `start` is the folder of. A `package.velt` of another user
+/// above the current folder is an error: what it says is built and run only where one goes to it. The
+/// package manager has the same rule (`packageAround` in packages/vpm/src/workspace/find.velt).
+pub fn package_around(start: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(root) = find_package_root(start) else {
+        return Ok(None);
+    };
+    // (The current folder is named by its real path; `start` may lead there by a link.)
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let at = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    if cwd != at && cwd.starts_with(&at) {
+        let file = [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]
+            .iter()
+            .map(|name| root.join(name))
+            .find(|file| file.is_file());
+        if let Some(file) = file.filter(|f| crate::rights::is_of_another(&cwd, f)) {
+            return Err(format!(
+                "{} belongs to another user, so it isn't used from here: run the command in its folder",
+                file.display()
+            ));
+        }
+    }
+    Ok(Some(root))
+}
+
 #[cfg(test)]
 mod tests;
