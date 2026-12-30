@@ -95,7 +95,8 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   private seqOff: usize[] | null = null;
   // What a key's hash is multiplied by to scramble it: `FIB`, until the keys pile up and the map draws
   // a secret in its place (`shift` has `SPREAD` then). `lookup` takes a string's hash times `FIB` all the
-  // same, which for a literal key is worked out at compile time, and sees to the secret itself.
+  // same, which is worked out at compile time for a literal key where the method is inlined, and sees to
+  // the secret itself.
   private secret: u64 = FIB;
 
   /**
