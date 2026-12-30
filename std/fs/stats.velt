@@ -8,37 +8,37 @@ export const S_IFLNK: u32 = 0o120000;
 
 /**
  * File metadata, as Node's `fs.Stats`: from `stat` (which follows symlinks) or `lstat` (which
- * describes a symlink itself).
+ * describes a symlink itself). Its fields are Node's, in Node's order, as `console.log` and
+ * `JSON.stringify` show them.
  */
 export struct Stats {
+  /**
+   * What kind of file it is and its permissions (`st_mode`), as Node's `mode`: `0o100644` for a file
+   * its owner may write and all may read, whose permissions are `mode & 0o777`. Windows has one
+   * permission, the read-only attribute: `0o444` with it, else `0o666`. WASI has none: 0.
+   */
+  mode: number;
+  /** The number of the user the file belongs to, as Node's `uid`; 0 on Windows and WASI, which have none. */
+  uid: number;
+  /** The number of the group the file belongs to, as Node's `gid`; 0 on Windows and WASI. */
+  gid: number;
   /** Size in bytes (of a symlink from `lstat`: the length of its target path). */
   size: u64;
   /** Last modification, in milliseconds since the Unix epoch (0 if unavailable). */
   mtimeMs: f64;
-  /** `st_mode`: what kind of file it is and its permissions. */
-  private bits: u32;
-
-  /**
-   * What kind of file it is and its permissions, as Node's `mode`: `0o100644` for a file its owner
-   * may write and all may read, whose permissions are `mode & 0o777`. Windows has one
-   * permission, the read-only attribute: `0o444` with it, else `0o666`. WASI has none: 0.
-   */
-  get mode(): number {
-    return this.bits;
-  }
 
   /** True for a regular file. */
   isFile(): bool {
-    return (this.bits & S_IFMT) == S_IFREG;
+    return ((this.mode as u32) & S_IFMT) == S_IFREG;
   }
 
   /** True for a directory. */
   isDirectory(): bool {
-    return (this.bits & S_IFMT) == S_IFDIR;
+    return ((this.mode as u32) & S_IFMT) == S_IFDIR;
   }
 
   /** True for a symbolic link: only ever from `lstat`, since `stat` follows links. */
   isSymbolicLink(): bool {
-    return (this.bits & S_IFMT) == S_IFLNK;
+    return ((this.mode as u32) & S_IFMT) == S_IFLNK;
   }
 }

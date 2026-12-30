@@ -12,6 +12,8 @@ export struct Stat {
   st_dev: u64;
   st_ino: u64;
   st_mode: u32;
+  st_uid: u32;
+  st_gid: u32;
   st_size: i64;
   st_mtime: i64;
   st_mtime_nsec: i64;

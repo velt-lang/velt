@@ -252,6 +252,7 @@ impl FnLower<'_, '_> {
             .map(|m| m.name.clone())
             .collect();
         let fields = self.member_fields(d);
+        let methods = self.this_methods(d, &fields);
         let vp = self.any_value_place(data, ty);
         // A frozen object's fields are not written (`ST_FROZEN`); its setters still run.
         let frozen = self.frozen_test(&vp, ty);
@@ -271,6 +272,9 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
+                if methods.contains(name) {
+                    self.method_replaced(v, (&vp, ty), i as u32);
+                }
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
                 let outer = std::mem::replace(&mut self.field_write, true);

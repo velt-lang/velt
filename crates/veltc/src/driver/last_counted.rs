@@ -209,12 +209,29 @@ fn starter_of(
 }
 
 /// The starter of the first package `program` uses that has one.
+/// Use the loader's names. A definition named `f::...` can be a closure in `f`,
+/// and a local module can have the same path as an installed package.
 fn starter_for(
     cache: &velt_build_cache::Cache,
     target: &str,
+    files: &std::collections::BTreeMap<velt_common::FileId, String>,
     program: &hir::Program,
 ) -> Option<CountedSeed> {
-    (velt_vir::packages_of(program).iter()).find_map(|p| {
+    if files.is_empty() {
+        return None;
+    }
+    // A package used for a type alias alone must not get ahead of one with code.
+    let used = program.defs.iter().filter_map(|def| {
+        let span = match def {
+            hir::Def::Adt(a) => a.span,
+            hir::Def::Fn(f) => f.span,
+            _ => return None,
+        };
+        files.get(&span.file)
+    });
+    let mut packages = std::collections::BTreeSet::new();
+    packages.extend(used);
+    packages.into_iter().find_map(|p| {
         let mut starters = STARTS
             .iter()
             .filter_map(|s| starter_of(cache, target, p, *s));
@@ -285,7 +302,7 @@ impl LastCounted {
                 let first = !last.is_fit() && !version;
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
                 let build = build.filter(Entry::is_fit).map(|e| e.seed);
-                let package = || starter_for(cache, &target, program);
+                let package = || starter_for(cache, &target, &sess.starter_files, program);
                 let elsewhere = || named.as_ref().filter(|_| is_new)?.start(cache, program);
                 let starter = build
                     .or_else(elsewhere)

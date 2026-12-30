@@ -132,6 +132,20 @@ describe("velt dev", () => {
     }
   });
 
+  it("takes in a change of the one it was told by `--local`", async () => {
+    const s = await desk();
+    local(s, "other/", "../two");
+    const dev = new Session(s, "app", ["--local", "../other/package.local.velt"]);
+    try {
+      expect(await dev.until("local", BUILD)).toContain("dependencies.lib");
+      await dev.until("started");
+      local(s, "other/", "../one");
+      expect(await dev.until("restarted", BUILD)).toContain("the packages changed");
+    } finally {
+      await dev.stop();
+    }
+  });
+
   it("holds them also when it is started by a path through a link", async () => {
     if (platform() == "win32") {
       return;
