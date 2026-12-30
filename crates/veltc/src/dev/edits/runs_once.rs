@@ -141,7 +141,7 @@ impl<'a> Visit<'a> for Ranges {
 mod tests {
     use super::{differ, only_bodies};
 
-    const SERVER: &str = "import { serve } from \"http-server\";
+    const SERVER: &str = "import { serve } from \"velt/net/http/server\";
 function greet(): string { return \"hi\"; }
 async function main() {
   const hits = shared(0);

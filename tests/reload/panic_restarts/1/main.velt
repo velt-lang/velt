@@ -4,7 +4,7 @@
 // counts from 1 again (the harness's probe asks `/`, which counts nothing). A version that ends
 // with 101 right after it started is started again too (step 3); one that ran under 10 s waits a
 // second or more first.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let hits: number = 0;
 

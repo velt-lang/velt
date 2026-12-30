@@ -21,7 +21,7 @@ export struct Template {
   description: string;
   /** Whether the package has no program of its own. */
   library: bool;
-  /** Whether it needs the `http-server` package. */
+  /** Whether it needs the `velt/net/http/server` package. */
   server: bool;
   /** The commands to try after `cd`. */
   next: string[];

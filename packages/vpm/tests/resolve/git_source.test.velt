@@ -96,6 +96,13 @@ describe("a git dependency", () => {
     expect(await fails(() => resolved(up, `other: { git: "${up.url}" }`))).toBe(
       `git dependency \`other\`: the package at \`.\` of ${up.url} is \`lib\``,
     );
+    write(up.dir, "package.velt", manifestOf("velt/net/http/server"));
+    up.commit("renamed");
+    expect(await fails(() => resolved(up, `"http-server": { git: "${up.url}" }`))).toBe(
+      `git dependency \`http-server\`: the package at \`.\` of ${up.url} is \`velt/net/http/server\`, its name now: write \`velt/net/http/server\` for \`http-server\` in package.velt and in the imports`,
+    );
+    write(up.dir, "package.velt", manifestOf("lib"));
+    up.commit("lib again");
     expect(await fails(() => resolved(up, `lib: { git: "${up.url}", branch: "gone" }`))).toBe(
       `git dependency \`lib\`: ${up.url} has no branch \`gone\``,
     );

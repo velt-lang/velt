@@ -1,7 +1,7 @@
 // The HTTP side: each request is routed by the shared `route` and rendered to one string, as
 // Hono's `c.html(<App />)` does.
 
-import { serve, HttpServer } from "http-server";
+import { serve, HttpServer } from "velt/net/http/server";
 import { renderToString } from "hono/jsx";
 import { document, route } from "./shared/pages";
 
