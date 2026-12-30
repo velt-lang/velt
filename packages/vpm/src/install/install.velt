@@ -19,7 +19,7 @@ import { Resolution, ResolvedPackage, Source, Yanked } from "../resolve/resoluti
 import { resolve, resolveMembers } from "../resolve/resolve";
 import { credentialWarning } from "../url/credential_warning";
 import { VpmError } from "../vpm_error";
-import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+import { findWorkspaceRoot, workspaceListing, workspaceNotUsed } from "../workspace/find";
 import { Member } from "../workspace/member";
 import { Workspace } from "../workspace/workspace";
 import { checkNative } from "./allow_native";
@@ -225,6 +225,7 @@ async function finish(
     localLine: localLine([
       local?.says ?? (options.locked || options.update ? leftOut(at, options.locked) : null),
       ...job.files.untrusted.map(notUsed),
+      workspaceNotUsed(at),
     ]),
     localPlaces: job.files.places,
     localFound: job.files.places.some(isFile),
