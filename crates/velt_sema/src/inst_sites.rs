@@ -309,7 +309,7 @@ fn site(tys: &Types, e: &Expr) -> Option<Site> {
         }
         E::Closure(c) => Site::Closure(*c),
         E::New { def, type_args, .. } | E::AdtLit { def, type_args, .. } => {
-            Site::New(*def, type_args.clone())
+            Site::New(*def, type_args.to_vec())
         }
         E::Call {
             callee:
@@ -324,7 +324,7 @@ fn site(tys: &Types, e: &Expr) -> Option<Site> {
             recv: args.first()?.ty,
             iface: *iface,
             slot: *slot,
-            margs: method_type_args.clone(),
+            margs: method_type_args.to_vec(),
         }),
         // A generic method called on an interface value runs the method of each
         // implementation ([`ParamCall::targets`]).
@@ -344,7 +344,7 @@ fn site(tys: &Types, e: &Expr) -> Option<Site> {
                 recv,
                 iface: *iface,
                 slot: *slot,
-                margs: method_type_args.clone(),
+                margs: method_type_args.to_vec(),
             })
         }
         _ => return None,

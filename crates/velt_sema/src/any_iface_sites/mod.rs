@@ -42,7 +42,7 @@ pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
-pub(crate) use said::instances_said;
+pub(crate) use said::{each_instance, Instance};
 pub(crate) use scan::{Key, Scan};
 use scan::{Scanner, Site};
 

@@ -132,7 +132,7 @@ impl FnCx<'_, '_> {
         let one = if self.cx.ty.is_float(lty) {
             hir::Lit::Float(1.0)
         } else {
-            hir::Lit::Int(1)
+            hir::Lit::Int(velt_common::U128::new(1))
         };
         let one = self.mk(H::Lit(one), lty, span);
         let bop = if op == ast::UpdateOp::Inc {

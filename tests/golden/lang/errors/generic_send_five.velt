@@ -1,0 +1,22 @@
+// What reaches the task depends on the type the caller supplies (#7673).
+function send<T>(x: T): void {
+  const box: T[] = [x];
+  const v = box[0];
+  spawn(async () => { const kind = typeof v; });
+}
+
+function step1<T>(x: T): void { send(x); }
+function step2<T>(x: T): void { step1(x); }
+function step3<T>(x: T): void { step2(x); }
+function step4<T>(x: T): void { step3(x); }
+function step5<T>(x: T): void { step4(x); }
+
+async function main() {
+  let n = 0;
+  const jobs: (() => Promise<void>)[] = [async (): Promise<void> => {
+    n++;
+  }];
+  step5(jobs[0]);
+  await jobs[0]();
+  console.log(n);
+}

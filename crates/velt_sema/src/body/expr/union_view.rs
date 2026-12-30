@@ -36,7 +36,7 @@ impl FnCx<'_, '_> {
         let (_, type_args) = self.cx.union_def(target).expect("ICE: union");
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant,
             args: vec![h],
         };
@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
         let (_, type_args) = self.cx.union_def(u)?;
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant,
             args: vec![h],
         };
@@ -187,7 +187,7 @@ impl FnCx<'_, '_> {
         let (_, type_args) = self.cx.union_def(exp)?;
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant,
             args: vec![v],
         };

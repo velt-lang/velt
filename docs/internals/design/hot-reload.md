@@ -355,7 +355,7 @@ the time of the code alone, not of the front end.
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
   its lines, the counted types, the closures' numbers and the
-  hook library. It ends in one of five ways:
+  hook library. It ends in one of six ways:
   - the *same*: the next save goes on from it;
   - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
     watcher was not there yet, which builds them once until the next save. A program that isn't the same
@@ -365,6 +365,13 @@ the time of the code alone, not of the front end.
   - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
     ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
     `-v` says so, and the next save is built;
+  - *more than its sources give*: it counts more types (one that only code taken out by now had stays counted
+    while the program runs), or a function of std's or of the compiler's is called the same and has more code (a
+    case for a class of a std module that is loaded and not used any more). Its values and its code agree, so
+    it runs on. A line says so, with what differs, to be reported; the next save is built from nothing and
+    compared with what runs. Nothing it lacks, nothing laid out, called or counted otherwise, and no other
+    function of the program's own passes for more (velt_vir `CountedSeed::beyond`, velt_codegen_cl
+    `Whole::has_only_more_than`). With `VELT_DEV_VERIFY=1` it is a fault like the next.
   - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
     supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
     then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the

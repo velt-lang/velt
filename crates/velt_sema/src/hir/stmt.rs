@@ -27,29 +27,29 @@ pub enum StmtKind {
     },
     /// M2+ draft: destructuring `let { a, b } = e` / `let [x, y] = e`.
     LetPat {
-        pat: Pat,
-        init: Expr,
+        pat: Box<Pat>,
+        init: Box<Expr>,
     },
     Expr(Expr),
     Return(Option<Expr>),
     If {
-        cond: Expr,
+        cond: Box<Expr>,
         then: Block,
-        els: Option<Block>,
+        els: Option<Box<Block>>,
     },
     /// `step` runs after the body and on `continue` (from desugared C-style `for`).
     While {
         label: Option<String>,
-        cond: Expr,
-        body: Block,
-        step: Option<Expr>,
+        cond: Box<Expr>,
+        body: Box<Block>,
+        step: Option<Box<Expr>>,
     },
     /// `for (const x of iter)` over arrays (elements borrowed, or copied if Copy).
     ForOf {
         label: Option<String>,
-        binding: Pat,
-        iter: Expr,
-        body: Block,
+        binding: Box<Pat>,
+        iter: Box<Expr>,
+        body: Box<Block>,
         /// The loop consumes `iter` (an owned temporary array, see hir_encodings.md): each
         /// element is moved into `binding` (owned bindings, `UseMode::Move`); elements not yet
         /// visited when the loop is left early are dropped, then the buffer is freed.
@@ -69,9 +69,9 @@ pub enum StmtKind {
     /// `try { body } catch (e) { handler } finally { fin }`: the catch local has the union `body`
     /// can throw (`None` / `Never`: nothing is caught; see hir_encodings.md "Errors").
     Try {
-        body: Block,
+        body: Box<Block>,
         catch: Option<(Option<LocalId>, Block)>,
-        finally: Option<Block>,
+        finally: Option<Box<Block>>,
     },
     Break(Option<String>),
     Continue(Option<String>),

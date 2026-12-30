@@ -7,7 +7,7 @@ client agree, and the registry's HTTP API over pluggable storage (`BlobStore`, `
 serve` alike ([#1325](https://github.com/velt-lang/velt/issues/1325)).
 
 ```ts ignore
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import {
   MemoryBlobStore,
   MemoryMetadataDb,

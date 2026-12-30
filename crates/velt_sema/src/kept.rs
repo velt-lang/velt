@@ -40,8 +40,8 @@ use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
-    signature, Code,
+    code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_signature,
+    same_source, signature, Code,
 };
 use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
@@ -490,7 +490,7 @@ impl KeptCheck {
             versions.next = None;
             versions.next_numbers = Default::default();
         }
-        let (mut out, next, why, over_all) = crate::generating::on_sema_thread(|_| {
+        let (mut out, next, why, over_all, calls) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
@@ -634,6 +634,7 @@ impl KeptCheck {
                                 Some(next),
                                 None,
                                 None,
+                                None,
                             ));
                         }
                         Err(what) => why = Some(what),
@@ -651,11 +652,13 @@ impl KeptCheck {
                 next,
                 why,
                 crate::kept_rules::left(),
+                crate::kept_calls::left(),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
+        versions.calls_over_all = calls;
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),
@@ -681,17 +684,6 @@ impl KeptCheck {
         versions.next_numbers = numbers;
         Ok(done)
     }
-}
-
-/// The function named `name` among `cx`'s definitions.
-fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| crate::hir::DefId(i as u32))
-        .find(|&d| {
-            matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
-                && cx.fn_info(d).name == name
-        })
-        .ok_or_else(|| format!("no function `{name}`"))
 }
 
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
@@ -767,6 +759,9 @@ fn finish(
 ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
     let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
     crate::timings::finish();
+    if let Some(why) = crate::kept_rules::mistrusted() {
+        return Err(why.into());
+    }
     r.map(|(program, diags)| (Box::new(program), diags))
         .map_err(|why| format!("the cold check: {why}"))
 }

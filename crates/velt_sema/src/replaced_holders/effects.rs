@@ -150,7 +150,7 @@ impl Effects {
                         let s = ctor.and_then(|c| slot_of(slots, c));
                         self.callbacks(cx, scope, args, s);
                         self.calls
-                            .extend(ctor.map(|c| (c, Frame::Known(type_args.clone()))));
+                            .extend(ctor.map(|c| (c, Frame::Known(type_args.to_vec()))));
                     }
                     _ => {
                         self.callbacks(cx, scope, args, None);

@@ -1,7 +1,7 @@
 // Constants evaluated at each use, one made of another, that `main` itself uses in its loop: an edit
 // of one shows in the next round, and `main` goes on (what `/mark` set stays). Nothing of
 // `main` changes with them. (`--exe` mode restarts.)
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 struct Color {
   readonly r: number;
