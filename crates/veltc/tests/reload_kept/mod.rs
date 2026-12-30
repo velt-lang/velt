@@ -116,8 +116,14 @@ fn says(dev: &Dev, mark: Mark, line: &str) {
 }
 
 fn prints(dev: &Dev, mark: Mark, line: &str) {
-    dev.wait_stdout(mark, line)
-        .unwrap_or_else(|e| panic!("{e}"));
+    if dev.wait_stdout(mark, line).is_err() {
+        let (out, said) = (dev.stdout_since(mark), dev.stderr_since(Mark::default()));
+        let last = &out[out.len().saturating_sub(5)..];
+        panic!(
+            "no `{line}`, last {last:?}; `velt dev`:\n{}",
+            said.join("\n")
+        );
+    }
 }
 
 fn count(dev: &Dev, line: &str) -> usize {
@@ -335,10 +341,14 @@ fn a_version_unlike_its_sources_is_taken_away() {
 /// function that nothing called yet is there when it is called, and a save is taken meanwhile and after it.
 #[test]
 fn code_that_was_not_called_is_made_behind_the_program() {
-    const LATER: &str = "export function part(): string { return performance.now() > 4000 ? other() : \"part1\"; }\nfunction other(): string { return \"other1\"; }\n";
     const MADE: &str = "functions behind the program in";
     let place = Place::new();
-    place.save("part.velt", LATER);
+    // The program calls `other` once the test has written this file.
+    let gate = place.cache.path().join("gate");
+    let later = format!(
+        "import {{ existsSync }} from \"velt/fs\";\nexport function part(): string {{ return existsSync({gate:?}) ? other() : \"part1\"; }}\nfunction other(): string {{ return \"other1\"; }}\n"
+    );
+    place.save("part.velt", &later);
     let dev = place.start(&[]);
     says(&dev, Mark::default(), KEPT);
     let calls = place.list_of_calls(&dev);
@@ -347,17 +357,19 @@ fn code_that_was_not_called_is_made_behind_the_program() {
         let dev = place.start(env);
         assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
         prints(&dev, Mark::default(), "part1");
+        std::fs::write(&gate, "").unwrap();
         prints(&dev, Mark::default(), "other1");
         says(&dev, Mark::default(), CHECKED);
         assert_eq!(count(&dev, MADE), usize::from(env.is_empty()));
         let mark = dev.mark();
-        place.save("part.velt", &LATER.replace("other1", "other2"));
+        place.save("part.velt", &later.replace("other1", "other2"));
         says(&dev, mark, "velt dev: hot-swapped 1 ");
         prints(&dev, mark, "other2");
         says(&dev, mark, KEPT);
         drop(dev);
+        std::fs::remove_file(&gate).unwrap();
         // As it was, and kept as that.
-        place.save("part.velt", LATER);
+        place.save("part.velt", &later);
         let dev = place.start(env);
         says(&dev, Mark::default(), KEPT);
     }
@@ -365,11 +377,11 @@ fn code_that_was_not_called_is_made_behind_the_program() {
     let dev = place.start(&[]);
     assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
     let mark = dev.mark();
-    place.save("part.velt", &LATER.replace("part1", "part2"));
+    place.save("part.velt", &later.replace("part1", "part2"));
     prints(&dev, mark, "part2");
     // A damaged list is none.
     drop(dev);
-    place.save("part.velt", LATER);
+    place.save("part.velt", &later);
     drop(place.start(&[]));
     std::fs::write(&calls, b"no list").unwrap();
     let dev = place.start(&[]);
