@@ -90,19 +90,7 @@ impl FnLower<'_, '_> {
         // through plain reads. Otherwise keep the share made before
         // evaluating arguments: an argument could replace the callee.
         let callee = match shared.as_slice() {
-            [read]
-                if matches!(read.kind, H::Local(l, hir::UseMode::Borrow)
-                if !self.info[l.0 as usize].in_cell)
-                    && args.iter().all(|a| {
-                        matches!(a.kind, H::Local(..) | H::Lit(_))
-                            && matches!(
-                                self.cx.raw_kind(a.ty),
-                                TyKind::Bool | TyKind::Float(_) | TyKind::Int(_)
-                            )
-                    }) =>
-            {
-                read
-            }
+            [read] if self.borrow_bound_local(read, args) => read,
             _ => expr,
         };
         let v = self.call_indirect_in(callee, args, ret, false, true);
@@ -115,6 +103,27 @@ impl FnLower<'_, '_> {
         let out = self.temp(vt);
         self.any_box_into(v, ret, &Place::local(out));
         Some(self.owned_result(Some(out), target))
+    }
+
+    /// Narrowing a local to its present payload changes neither who
+    /// holds it nor how long it lives. Keep the unwrap itself in the
+    /// call, so its usual checks still run.
+    fn borrow_bound_local(&self, read: &Expr, args: &[Expr]) -> bool {
+        let local = match &read.kind {
+            H::UnwrapSome(inner, hir::UseMode::Borrow) => inner.as_ref(),
+            _ => read,
+        };
+        let H::Local(l, hir::UseMode::Borrow) = local.kind else {
+            return false;
+        };
+        !self.info[l.0 as usize].in_cell
+            && args.iter().all(|a| {
+                matches!(a.kind, H::Local(..) | H::Lit(_))
+                    && matches!(
+                        self.cx.raw_kind(a.ty),
+                        TyKind::Bool | TyKind::Float(_) | TyKind::Int(_)
+                    )
+            })
     }
 }
 
