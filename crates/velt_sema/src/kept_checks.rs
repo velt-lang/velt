@@ -30,6 +30,8 @@ pub(crate) struct Kept {
     /// What the passes before had written of the definitions, over what a reload shares with it.
     before: (Written, Written),
     surroundings: [u64; 3],
+    /// How many definitions there were. The passes between the modes and these checks make some too.
+    defs: usize,
     /// How many types there were at first.
     types: usize,
     reach: Reach,
@@ -70,7 +72,7 @@ impl Kept {
     /// Runs `check_exclusive` over the whole program and keeps its answers. `None` where a reload can't
     /// go by them.
     pub(crate) fn of(cx: &mut Ctx, types: usize) -> Option<Kept> {
-        let before = before(cx);
+        let (before, defs) = (before(cx), cx.defs.len());
         let surroundings = surroundings(cx, types);
         let reach = Reach::of(cx);
         let unnamed = unnamed(cx);
@@ -83,6 +85,7 @@ impl Kept {
         Some(Kept {
             before,
             surroundings,
+            defs,
             types,
             reach,
             unnamed,
@@ -94,6 +97,9 @@ impl Kept {
     /// The functions of a reload's `cx`, before the checks, that are other than in the kept check.
     /// `Err`: more than functions is.
     pub(crate) fn other(&self, cx: &Ctx) -> Result<Vec<DefId>, String> {
+        if cx.defs.len() != self.defs {
+            return Err("other definitions".into());
+        }
         let now = before(cx);
         let mut other = differing(&cx.defs, (&self.before.0, &now.0));
         other.extend(differing(&cx.info, (&self.before.1, &now.1)));
@@ -325,5 +331,29 @@ impl Locks {
         cx.lock_free_callbacks = self.lock_free.clone();
         cx.viewless_callbacks = self.viewless.clone();
         cx.state_refused.extend(&self.refused);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program of `defs` definitions, all functions left out.
+    fn program(defs: usize) -> Ctx<'static> {
+        let mut cx = Ctx::new(&[], 0);
+        (0..defs).for_each(|_| cx.defs.push(None));
+        cx
+    }
+
+    /// What the passes after the modes made in the kept check is made again only where the edit still needs it.
+    #[test]
+    fn another_number_of_definitions_asks_the_whole_program() {
+        let mut kept = Kept::of(&mut program(0), 0).expect("the answers");
+        // One more was written, as the pass that makes it does.
+        (kept.defs, _) = (3, kept.before.0.insert(2, 7));
+        let why = kept.other(&program(2));
+        assert_eq!(why.unwrap_err(), "other definitions");
+        let why = kept.other(&program(4));
+        assert_eq!(why.unwrap_err(), "other definitions");
     }
 }

@@ -206,3 +206,22 @@ function main() {{ far(new P()); near(new P(), new Q()); }}"
     assert_eq!(near("p.x = 3;").as_deref(), WRITTEN);
     assert_eq!(far("n += 2;"), None);
 }
+
+/// Tables the mode inference never reads may be others after an edit: a debug compiler, which compares them
+/// all, goes on.
+#[test]
+fn tables_the_modes_do_not_read_are_let_be() {
+    let src = "function seen(a: any): void { console.log(typeof a); }
+function far(s: string): void { let n = s.length; HERE; console.log(n); }
+function main() { far(\"b a\"); seen({ q: 1 }); }";
+    let edits = [
+        // A copy that hides no key (`Ctx::whole`).
+        ("const o = { ...{ n, s }, z: 1 }; n += o.z;", "n += 1;"),
+        // The program's first `catch` (`Ctx::refusal_and_catch`).
+        ("n += 1;", "try { n += 1; } catch { n = 2; }"),
+    ];
+    for (from, to) in edits {
+        let src = src.replace("HERE;", &padded(from));
+        asked_for(&kept(&src), &src, "far", from, to);
+    }
+}
