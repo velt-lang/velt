@@ -71,8 +71,9 @@ fn number(_: &Path, _: &std::fs::Metadata) -> Option<(u64, u64)> {
 }
 
 impl Notifier {
-    /// Watch exactly `dirs`, each where it is now.
-    pub(super) fn watch(&mut self, dirs: &BTreeSet<PathBuf>) -> notify::Result<()> {
+    /// Watch exactly `dirs`, each where it is now. Whether one that was watched is another now.
+    pub(super) fn watch(&mut self, dirs: &BTreeSet<PathBuf>) -> notify::Result<bool> {
+        let mut replaced = false;
         for gone in self.watched.keys().filter(|d| !dirs.contains(*d)) {
             let _ = self.watcher.unwatch(gone);
         }
@@ -85,6 +86,7 @@ impl Notifier {
             if now.is_some() && now == had && !self.lost.contains(dir) {
                 continue;
             }
+            replaced |= self.watched.contains_key(dir);
             // (Of one that is gone the watch may be, too.)
             let _ = self.watcher.unwatch(dir);
             let watching = now.map(|_| self.watcher.watch(dir, RecursiveMode::NonRecursive));
@@ -97,7 +99,7 @@ impl Notifier {
             self.watched.insert(dir.clone(), now);
         }
         self.lost.clear();
-        Ok(())
+        Ok(replaced)
     }
 
     /// Of these paths, which were deleted or renamed, the watched directories are to be watched anew,
@@ -133,7 +135,8 @@ impl Watcher {
         if replaced.is_empty() {
             return false;
         }
-        self.watch_where_they_are();
+        self.resolved = None;
+        self.follow();
         // Another file with the time and the length of the one that was read is compared by its text.
         let here = |file: &Path| replaced.iter().any(|d| super::directory(file) == *d);
         let files: Vec<_> = (self.files.iter())

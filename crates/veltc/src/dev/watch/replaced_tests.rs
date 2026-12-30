@@ -136,3 +136,46 @@ fn a_replaced_directory_with_the_same_files_is_no_change() {
     swapped(&src);
     assert!(!wait(&mut w, replaced::LOOK * 3), "nothing changed");
 }
+
+/// The new directory has a link where the one before had a file, or is one itself: a save where it leads
+/// is seen, with a build in between and without.
+#[cfg(unix)]
+#[test]
+fn links_that_come_with_a_directory_are_followed() {
+    use std::os::unix::fs::symlink;
+    for (whole, builds) in [(false, false), (false, true), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let (src, file) = (at("src"), at("src").join("main.velt"));
+        for d in ["src", "far"] {
+            std::fs::create_dir(at(d)).unwrap();
+            std::fs::write(at(d).join("main.velt"), "text").unwrap();
+            touch(
+                &at(d).join("main.velt"),
+                SystemTime::now() - Duration::from_secs(60),
+            );
+        }
+        let mut w = Watcher::new(true);
+        let build = |w: &mut Watcher| {
+            let snap = w.snapshot();
+            w.set([read_as(&file, "text")], &snap);
+            while wait(w, SETTLE * 3) {}
+        };
+        build(&mut w);
+        std::fs::rename(&src, at("old")).unwrap();
+        if whole {
+            symlink(at("far"), &src).unwrap();
+        } else {
+            std::fs::create_dir(at("new")).unwrap();
+            symlink(at("far/main.velt"), at("new/main.velt")).unwrap();
+            std::fs::rename(at("new"), &src).unwrap();
+        }
+        match builds {
+            true => build(&mut w),
+            // Until the directory was looked for.
+            false => assert!(!wait(&mut w, replaced::LOOK * 3), "the same text"),
+        }
+        std::fs::write(at("far/main.velt"), "saved where it leads").unwrap();
+        assert!(reported(&mut w), "whole {whole}, builds {builds}");
+    }
+}
