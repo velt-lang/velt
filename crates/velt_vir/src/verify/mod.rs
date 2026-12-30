@@ -14,6 +14,7 @@ mod parallel_tests;
 use rustc_hash::FxHashSet;
 
 use crate::vir::*;
+use crate::Changed;
 
 /// A `velt_simd_*` extern has no runtime function: backends emit it inline from what its
 /// symbol names, so it must name an operation and have that operation's signature.
@@ -227,16 +228,12 @@ pub(crate) fn verify_program(p: &Program) -> Result<(), Vec<String>> {
 fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
     let mut errs = vec![];
     check_aggs(p, &mut errs);
-    for (i, e) in p.externs.iter().enumerate() {
-        check_extern_signature(p, i, e, &mut errs);
-        check_simd_extern(i, e, &mut errs);
-        check_atomic_extern(i, e, &mut errs);
-        check_field_extern(i, e, &mut errs);
-        check_math_extern(i, e, &mut errs);
-        check_wasm_extern(i, e, &mut errs);
-    }
+    check_externs(p, &mut errs);
     check_symbols(p, &mut errs);
-    check_statics(p, &mut errs);
+    check_static_symbols(p, &mut errs);
+    for (i, s) in p.statics.iter().enumerate() {
+        check_static(p, i, s, &mut errs);
+    }
     debug::check_debug(p, &mut errs);
     // Each function on its own, on every core for larger programs: its errors are listed
     // after the program's, in the functions' order, whatever the number of threads.
@@ -261,54 +258,39 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
     }
 }
 
-/// Some of the checks of a program, which add what they find.
-type Part<'a> = dyn Fn(&mut Vec<String>) + Sync + 'a;
-
-/// [`verify_program`] of a program whose functions other than `changed` passed it before:
-/// the program-wide checks, and those of the functions `changed`.
-pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<String>> {
-    // The program-wide checks read the program and nothing of each other: side by side, as somebody
-    // waits for this one. Their errors in the order `verify_program` gives them.
-    let externs = |errs: &mut Vec<String>| {
-        check_aggs(p, errs);
-        for (i, e) in p.externs.iter().enumerate() {
-            check_extern_signature(p, i, e, errs);
-            check_simd_extern(i, e, errs);
-            check_atomic_extern(i, e, errs);
-            check_field_extern(i, e, errs);
-            check_math_extern(i, e, errs);
-            check_wasm_extern(i, e, errs);
+/// [`verify_program`] of a program that passed it before but for what is `changed` since. What is not may name only
+/// what was there before, which stays.
+pub(crate) fn verify_changed(p: &Program, changed: &Changed) -> Result<(), Vec<String>> {
+    let mut errs = vec![];
+    for &i in &changed.aggs {
+        check_agg(p, i, &p.aggs[i], &mut errs);
+    }
+    check_externs(p, &mut errs);
+    // (A static has a symbol of its own only where code is compiled to link into a program.)
+    let symbols = changed.symbols
+        || changed
+            .statics
+            .iter()
+            .any(|&i| p.statics[i].symbol.is_some());
+    if symbols {
+        check_symbols(p, &mut errs);
+        check_static_symbols(p, &mut errs);
+    }
+    for &i in &changed.statics {
+        check_static(p, i, &p.statics[i], &mut errs);
+    }
+    debug::check_debug(p, &mut errs);
+    for &i in &changed.functions {
+        if let Some(f) = p.funcs.get(i) {
+            check_function(p, i, f, &mut errs);
         }
-    };
-    let functions = |errs: &mut Vec<String>| {
-        debug::check_debug(p, errs);
-        for &i in changed {
-            if let Some(f) = p.funcs.get(i) {
-                check_function(p, i, f, errs);
-            }
-        }
-    };
-    let parts: [&Part; 4] = [
-        &externs,
-        &|errs| check_symbols(p, errs),
-        &|errs| check_statics(p, errs),
-        &functions,
-    ];
-    let found = |part: &Part| {
-        let mut errs = vec![];
-        part(&mut errs);
-        errs
-    };
-    let errs: Vec<String> = match p.funcs.len() < PARALLEL_MIN_FUNCTIONS {
-        true => parts.iter().flat_map(|part| found(part)).collect(),
-        false => std::thread::scope(|s| {
-            let running = parts.map(|part| s.spawn(move || found(part)));
-            running
-                .into_iter()
-                .flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                .collect()
-        }),
-    };
+    }
+    debug_assert_eq!(
+        errs.is_empty(),
+        verify_program(p).is_ok(),
+        "ICE: the check of what changed finds something else than that of all: {errs:?}, {:?}",
+        verify_program(p)
+    );
     match errs.is_empty() {
         true => Ok(()),
         false => Err(errs),
@@ -347,6 +329,17 @@ fn check_function(p: &Program, i: usize, f: &Function, errs: &mut Vec<String>) {
     .run();
 }
 
+fn check_externs(p: &Program, errs: &mut Vec<String>) {
+    for (i, e) in p.externs.iter().enumerate() {
+        check_extern_signature(p, i, e, errs);
+        check_simd_extern(i, e, errs);
+        check_atomic_extern(i, e, errs);
+        check_field_extern(i, e, errs);
+        check_math_extern(i, e, errs);
+        check_wasm_extern(i, e, errs);
+    }
+}
+
 fn check_aggs(p: &Program, errs: &mut Vec<String>) {
     let str_fields = vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)];
     if !p
@@ -359,26 +352,30 @@ fn check_aggs(p: &Program, errs: &mut Vec<String>) {
         );
     }
     for (i, a) in p.aggs.iter().enumerate() {
-        if !a.align.is_power_of_two() {
-            errs.push(format!("agg#{i} {}: bad alignment {}", a.name, a.align));
-        }
-        for (fi, (fty, off)) in a.fields.iter().enumerate() {
-            // Fields may only reference earlier aggregates, which also rules out cycles.
-            let bad = match fty {
-                Ty::Agg(id) => id.0 as usize >= i,
-                t => *t == Ty::Unit,
-            };
-            if bad {
-                errs.push(format!(
-                    "agg#{i} {}: field {fi} has an invalid type {fty:?}",
-                    a.name
-                ));
-            } else if off + p.size_align(*fty).0 > a.size {
-                errs.push(format!(
-                    "agg#{i} {}: field {fi} exceeds aggregate size",
-                    a.name
-                ));
-            }
+        check_agg(p, i, a, errs);
+    }
+}
+
+fn check_agg(p: &Program, i: usize, a: &crate::vir::AggLayout, errs: &mut Vec<String>) {
+    if !a.align.is_power_of_two() {
+        errs.push(format!("agg#{i} {}: bad alignment {}", a.name, a.align));
+    }
+    for (fi, (fty, off)) in a.fields.iter().enumerate() {
+        // Fields may only reference earlier aggregates, which also rules out cycles.
+        let bad = match fty {
+            Ty::Agg(id) => id.0 as usize >= i,
+            t => *t == Ty::Unit,
+        };
+        if bad {
+            errs.push(format!(
+                "agg#{i} {}: field {fi} has an invalid type {fty:?}",
+                a.name
+            ));
+        } else if off + p.size_align(*fty).0 > a.size {
+            errs.push(format!(
+                "agg#{i} {}: field {fi} exceeds aggregate size",
+                a.name
+            ));
         }
     }
 }
@@ -468,38 +465,41 @@ fn check_symbols(p: &Program, errs: &mut Vec<String>) {
     }
 }
 
-/// Alignment and relocation rules of `StaticData` (see its docs in vir.rs).
-fn check_statics(p: &Program, errs: &mut Vec<String>) {
-    // A static's symbol shares the link's namespace with the functions and externs.
+/// Alignment and relocation rules of `StaticData` (see its docs in vir.rs), for `s`, static `i`.
+fn check_static(p: &Program, i: usize, s: &crate::vir::StaticData, errs: &mut Vec<String>) {
+    if !s.align.is_power_of_two() {
+        errs.push(format!("static#{i}: bad alignment {}", s.align));
+    }
+    if s.mutable.is_some() && !s.relocs.is_empty() {
+        errs.push(format!("static#{i}: writable data with relocations"));
+    }
+    // One word: `velt dev` keeps each in an 8-byte cell (velt_codegen_cl dev/mod.rs).
+    let word = matches!(s.bytes.len(), 1 | 2 | 4 | 8) && s.align as usize == s.bytes.len();
+    if s.mutable.is_some() && !word {
+        errs.push(format!(
+            "static#{i}: writable data that is not one aligned word"
+        ));
+    }
+    let mut offsets: Vec<u32> = s.relocs.iter().map(|(off, _)| *off).collect();
+    offsets.sort_unstable();
+    if offsets.windows(2).any(|w| w[1] - w[0] < 8) {
+        errs.push(format!("static#{i}: overlapping relocations"));
+    }
+    for (off, target) in &s.relocs {
+        if let Err(e) = check_reloc(p, &s.bytes, *off, target) {
+            errs.push(format!("static#{i}: relocation at {off}: {e}"));
+        }
+    }
+}
+
+/// A static's symbol shares the link's namespace with the functions and externs.
+fn check_static_symbols(p: &Program, errs: &mut Vec<String>) {
     let mut symbols: FxHashSet<&str> = FxHashSet::default();
     if p.statics.iter().any(|s| s.symbol.is_some()) {
         symbols.extend(p.funcs.iter().map(|f| f.symbol.as_str()));
         symbols.extend(p.externs.iter().map(|e| e.symbol.as_str()));
     }
     for (i, s) in p.statics.iter().enumerate() {
-        if !s.align.is_power_of_two() {
-            errs.push(format!("static#{i}: bad alignment {}", s.align));
-        }
-        if s.mutable.is_some() && !s.relocs.is_empty() {
-            errs.push(format!("static#{i}: writable data with relocations"));
-        }
-        // One word: `velt dev` keeps each in an 8-byte cell (velt_codegen_cl dev/mod.rs).
-        let word = matches!(s.bytes.len(), 1 | 2 | 4 | 8) && s.align as usize == s.bytes.len();
-        if s.mutable.is_some() && !word {
-            errs.push(format!(
-                "static#{i}: writable data that is not one aligned word"
-            ));
-        }
-        let mut offsets: Vec<u32> = s.relocs.iter().map(|(off, _)| *off).collect();
-        offsets.sort_unstable();
-        if offsets.windows(2).any(|w| w[1] - w[0] < 8) {
-            errs.push(format!("static#{i}: overlapping relocations"));
-        }
-        for (off, target) in &s.relocs {
-            if let Err(e) = check_reloc(p, &s.bytes, *off, target) {
-                errs.push(format!("static#{i}: relocation at {off}: {e}"));
-            }
-        }
         check_static_symbol(p, i, s, &mut symbols, errs);
     }
 }

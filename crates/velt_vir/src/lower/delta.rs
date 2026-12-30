@@ -3,6 +3,16 @@
 use super::grown::New;
 use crate::vir;
 
+/// What of a program is new since the version before ([`Delta::apply`]), by index.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changed {
+    pub functions: Vec<usize>,
+    /// A function or an extern may have another symbol.
+    pub symbols: bool,
+    pub aggs: Vec<usize>,
+    pub statics: Vec<usize>,
+}
+
 /// What a splice changed in the program the kept lowering last gave: the functions it lowered
 /// (again or new), by index, and what is new in the program's tables.
 pub struct Delta {
@@ -20,9 +30,9 @@ pub struct Delta {
 }
 
 impl Delta {
-    /// Make `program` (the last version, its functions possibly optimized since) this version:
-    /// the indices of the functions it changed.
-    pub fn apply(self, program: &mut vir::Program) -> Vec<usize> {
+    /// Make `program` (the last version, its functions possibly optimized since) this version, and say what of it
+    /// is new.
+    pub fn apply(self, program: &mut vir::Program) -> Changed {
         let placeholder = |i: usize| {
             vir::Function::new(
                 format!("#{i}"),
@@ -35,10 +45,18 @@ impl Delta {
             let i = program.funcs.len();
             program.funcs.push(placeholder(i));
         }
-        let changed: Vec<usize> = self.funcs.iter().map(|(i, _)| *i as usize).collect();
-        super::super::keys::put_functions(&mut program.funcs, self.funcs);
-        self.aggs.put(&mut program.aggs);
-        self.statics.put(&mut program.statics);
+        let functions: Vec<usize> = self.funcs.iter().map(|(i, _)| *i as usize).collect();
+        let others = super::super::keys::put_functions(&mut program.funcs, self.funcs);
+        // (The optimizer may have added some after them.)
+        let mut externs = self.externs.iter().zip(&program.externs);
+        let same = self.externs.len() <= program.externs.len()
+            && externs.all(|(now, was)| now.symbol == was.symbol);
+        let changed = Changed {
+            functions,
+            symbols: others || !same,
+            aggs: self.aggs.put(&mut program.aggs),
+            statics: self.statics.put(&mut program.statics),
+        };
         #[cfg(debug_assertions)]
         assert!(
             tables(&program.aggs, &program.statics) == self.whole,

@@ -437,8 +437,8 @@ pub fn lower_with_cycle_sites(
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
-    REFRESH, SLOT_INIT,
+    other_types, AskedProgram, Changed, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
+    RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -554,9 +554,9 @@ fn from_start<T>(
     lower(&cold)
 }
 
-/// [`verify`] of a program whose functions other than `changed` passed it before (`velt dev`'s
+/// [`verify`] of a program that passed it before but for what is `changed` since (`velt dev`'s
 /// spliced versions, `KeptLowering`).
-pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {
+pub fn verify_changed(program: &vir::Program, changed: &Changed) -> Result<(), Vec<String>> {
     verify::verify_changed(program, changed)
 }
 
