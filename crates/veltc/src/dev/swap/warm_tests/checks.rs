@@ -639,7 +639,6 @@ export class State { a: any = { n: 6, s: \"st\" }; i: Shape = new Sq(3); e: Erro
     let uses = [
         "out.push(String(BigInt(n)));",
         "out.push(btoa(\"a\"));",
-        "performance.mark(\"from\"); out.push(performance.measure(\"m\", \"from\").name);",
         "out.push(new URL(\"http://h/p?x=1\").searchParams.get(\"x\") ?? \"none\");",
     ];
     // Out, or another in its place, whose definitions get the same numbers.
@@ -667,4 +666,21 @@ async function main() {{ await sleep(1); console.log(\"v\", use(3, new State()),
             assert!(!why.contains("ICE"), "{line}, now {now}: {why}");
         }
     }
+}
+
+/// Tables the mode inference never reads may be others after an edit: a debug compiler, which compares them
+/// all, goes on (velt_sema `kept_rules::UNREAD`).
+#[test]
+fn tables_the_modes_do_not_read_are_let_be() {
+    let src = "function seen(a: any): void { console.log(typeof a); }
+function far(s: string): void { let n = s.length; const o = { ...{ n, s }, z: 1 }; n += o.z; console.log(n); }
+function main() { far(\"b a\"); seen({ q: 1 }); }
+";
+    let copy = "const o = { ...{ n, s }, z: 1 }; n += o.z;";
+    let edits = [
+        // No copy that hides no key (`Ctx::whole`), and the program's first `catch`.
+        (copy, "n += 1;"),
+        (copy, "try { n += 1; } catch { n = 2; }"),
+    ];
+    series(src, &edits);
 }

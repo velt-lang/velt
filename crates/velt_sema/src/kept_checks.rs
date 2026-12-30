@@ -361,3 +361,25 @@ impl Locks {
         cx.state_refused.extend(&self.refused);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program of `definitions` definitions, all functions left out.
+    fn program(definitions: usize) -> Ctx<'static> {
+        let mut cx = Ctx::new(&[], 0);
+        (0..definitions).for_each(|_| cx.defs.push(None));
+        cx
+    }
+
+    /// What a pass after the modes made in the kept check isn't there where an edit no longer needs it.
+    #[test]
+    fn fewer_definitions_ask_the_whole_program() {
+        let mut kept = Kept::of(&mut program(0), 0).expect("the answers");
+        // One more was written, as the pass that makes it does.
+        (kept.definitions, _) = (3, kept.before.0.insert(2, 7));
+        let why = kept.other(&program(2));
+        assert_eq!(why.unwrap_err(), "fewer definitions");
+    }
+}
