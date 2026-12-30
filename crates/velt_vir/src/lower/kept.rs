@@ -36,7 +36,7 @@ use places::Places;
 
 #[path = "delta.rs"]
 mod delta;
-pub use delta::Delta;
+pub use delta::{Changed, Delta};
 
 #[path = "grown.rs"]
 pub(super) mod grown;
@@ -505,6 +505,9 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
+        // The counted types are made of the facts, of declarations and types, and of what the bodies
+        // capture and hold in variables: where only values changed, the same facts give the same ones.
+        let as_counted = literals && self.told_nothing(&facts);
         if let Some(what) = self.told_since(facts) {
             return Err(format!(
                 "the edit tells lowering something new of the program ({what})"
@@ -512,16 +515,19 @@ impl Cx<'_> {
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        let mut next = self.close_boxing();
-        if next.looks_into_others(&counted) {
-            self.trace_again(&next)?;
-            next = self.close_boxing();
-        }
-        if next != self.boxing {
-            return Err(format!(
-                "the edit counts other types: {}",
-                counted.changes(&next)
-            ));
+        if !as_counted || cfg!(debug_assertions) {
+            let mut next = self.close_boxing();
+            if next.looks_into_others(&counted) {
+                self.trace_again(&next)?;
+                next = self.close_boxing();
+            }
+            if next != self.boxing {
+                let changes = counted.changes(&next);
+                if as_counted {
+                    super::ice(format_args!("the same facts count other types: {changes}"));
+                }
+                return Err(format!("the edit counts other types: {changes}"));
+            }
         }
         self.unfreeze_module_reach();
         self.version_deferred();
