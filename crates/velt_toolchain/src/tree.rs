@@ -285,6 +285,24 @@ mod below {
             true
         }
 
+        /// Is it gone, or waits only for its parent to ask how it ended? One that is ending gives no more
+        /// answer to [`unique`] some time before.
+        fn is_over(&self) -> bool {
+            if let Some(p) = unique(self.pid) {
+                return p.id != self.id;
+            }
+            // SAFETY: a structure of numbers and bytes.
+            let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+            let size = std::mem::size_of_val(&info) as c_int;
+            // SAFETY: it writes no more than `size` bytes to `info`. (With the 1 it answers for one that is
+            // ending as well.)
+            let n = unsafe {
+                let to = (&raw mut info).cast();
+                libc::proc_pidinfo(self.pid, libc::PROC_PIDT_SHORTBSDINFO, 1, to, size)
+            };
+            n != size || info.pbsi_status == libc::SZOMB
+        }
+
         fn saw(&mut self, p: &Unique) {
             if !self.versions.contains(&p.version) {
                 self.versions.push(p.version);
@@ -314,14 +332,14 @@ mod below {
             all[new..].iter().for_each(One::stop)
         });
         find(&mut all, looks, |all, _| {
+            // From the last up, each after all it started: one whose parent is gone is launchd's child, and the
+            // kernel counts for its process group, this process's own, who has a parent in another one. Where
+            // it counts none any more and one is stopped, all in the group get a hangup.
             let since = Instant::now();
-            let mut there = || {
-                all.iter_mut()
-                    .filter_map(|one| one.end().then_some(()))
-                    .count()
-            };
-            while there() > 0 && since.elapsed() < GOES {
-                std::thread::sleep(Duration::from_micros(500));
+            for one in all.iter_mut().rev() {
+                while (one.end() || !one.is_over()) && since.elapsed() < GOES {
+                    std::thread::sleep(Duration::from_micros(500));
+                }
             }
         });
         all
