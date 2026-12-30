@@ -284,7 +284,7 @@ describe("velt publish of a workspace's members", () => {
     expect(said).toContain("`license.key`, not a license file's name, beside velt.workspace.velt");
     expect(said).toContain("License LICENCE-other.txt\n");
     expect(said).toContain(
-      "not published: the workspace's LICENSE-APACHE, LICENSE-MIT, as the package",
+      "not published: the workspace's LICENSE-APACHE, LICENSE-MIT, as the package has a license",
     );
     expect(said).not.toContain(none);
     // A license alone is no new version.
@@ -312,7 +312,7 @@ describe("velt publish of a workspace's members", () => {
     const ui = await s.ok("repo", ["publish", "-p", "ui"]);
     expect(ui).toContain("no license file");
     expect(ui).toContain(
-      "the workspace's LICENSE, as the package has `LICENSE`, a link that leads to",
+      "the workspace's LICENSE, as `LICENSE` isn't sent and may say that another",
     );
     expect(ui).not.toContain("License ");
     const core = await s.ok("repo", ["publish", "-p", "core"]);

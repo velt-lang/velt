@@ -1,17 +1,16 @@
 // vpm: the license files a package is published with: its own, or those of its workspace.
 
-import { ArchiveEntry, compareUtf8 } from "registry-core";
-import { realpathSync } from "velt/fs";
+import { ArchiveEntry, compareUtf8, isLicenseFile } from "registry-core";
+import { readDirSync, realpathSync } from "velt/fs";
 import { join } from "velt/path";
 import { licenseFilesIn, licenseLinksIn, readFiles } from "../cache/contents";
+import { isDirectory } from "../files/kind";
+import { parentOf, relative } from "../files/paths";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
 
-/**
- * License files, by name, in `dir`. `left` are those of the workspace that a package which says something
- * else of its license lacks: with a file of its own, or with the link `link`, which leads elsewhere.
- */
-export type Licenses = { dir: string; names: string[]; left: string[]; link: string | null };
+/** License files, by name, in `dir`, and those of the workspace that aren't among them, with the reason. */
+export type Licenses = { dir: string; names: string[]; left: string[]; why: string | null };
 
 function realPath(path: string): string | null {
   try {
@@ -21,39 +20,89 @@ function realPath(path: string): string | null {
   }
 }
 
-/** The first link in `root` with a license file's name that leads to none of `files`, or null. */
-function linkElsewhere(root: string, files: string[]): string | null throws VpmError {
-  const known = files.map(realPath);
-  const found = licenseLinksIn(root).find((name: string): bool => {
-    const real = realPath(join(root, name));
-    return real == null || !known.includes(real);
-  });
-  return found ?? null;
+/** A name that may be a license's, also where `isLicenseFile` doesn't know it (`UNLICENSE`). */
+function isLikeLicense(name: string): bool {
+  return isLicenseFile(name) || /licen[sc]e|copyright|copying/i.test(name);
+}
+
+/** The files and links in `dir` that may say something of a license, in byte order. */
+function likeLicenses(dir: string): string[] throws VpmError {
+  try {
+    const names = readDirSync(dir).filter(
+      (name: string): bool => isLikeLicense(name) && !isDirectory(join(dir, name)),
+    );
+    names.sort(compareUtf8);
+    return names;
+  } catch (e) {
+    throw new VpmError(`cannot read \`${dir}\`: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * What says that something else than the workspace's licenses may hold for the package at `root`, from
+ * there: a file or link beside its `package.velt` but for `links`, or one in a folder between.
+ */
+function somethingElse(
+  root: string,
+  workspace: string,
+  links: string[],
+): string | null throws VpmError {
+  const beside = likeLicenses(root).find((name: string): bool => !links.includes(name));
+  if (beside != null) {
+    return beside;
+  }
+  for (let at = parentOf(root); at != null && at != workspace; at = parentOf(at)) {
+    const between = likeLicenses(at);
+    if (between.length > 0) {
+      return relative(join(at, between[0]), root);
+    }
+  }
+  return null;
 }
 
 /**
  * The license files that the package at `root` goes out with: those beside its `package.velt`, or for a
- * workspace's member without any, those beside `velt.workspace.velt`. A link to one of these says the same.
- * They are only published: a package
- * taken from a folder or a repository is what is there.
+ * workspace's member without any, those beside `velt.workspace.velt`, unless something says that others
+ * may hold. A link to one of the workspace's asks for that one alone. This is for what is published: a
+ * package taken from a folder or a repository has what is there.
  */
 export function licensesFor(root: string): Licenses throws VpmError {
   const own = licenseFilesIn(root);
   const workspace = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
-  if (workspace == null) {
-    return { dir: root, names: own, left: [], link: null };
+  if (workspace == null || workspace == root) {
+    return { dir: root, names: own, left: [], why: null };
   }
   const shared = licenseFilesIn(workspace);
-  const link = linkElsewhere(root, shared.map((name: string): string => join(workspace, name)));
-  // One text of another maker is enough to be the package's own: what else holds for it isn't guessed.
-  return own.length == 0 && link == null
-    ? { dir: workspace, names: shared, left: [], link }
-    : {
-      dir: root,
-      names: own,
-      left: shared.filter((name: string): bool => !own.includes(name)),
-      link,
-    };
+  const without = (names: string[]): string[] => shared.filter(
+    (name: string): bool => !names.includes(name),
+  );
+  if (own.length > 0) {
+    // One text of another maker is enough: what else holds isn't guessed.
+    const why = "the package has a license file of its own";
+    return { dir: root, names: own, left: without(own), why };
+  }
+  const asked = new Set<string>();
+  const links = licenseLinksIn(root).filter((link: string): bool => {
+    const real = realPath(join(root, link));
+    const to = shared.find(
+      (name: string): bool => real != null && realPath(join(workspace, name)) == real,
+    );
+    if (to != null) {
+      asked.add(to);
+    }
+    return to != null;
+  });
+  const other = somethingElse(root, workspace, links);
+  if (other != null) {
+    const why = `\`${other}\` isn't sent and may say that another license holds for the package`;
+    return { dir: root, names: [], left: shared, why };
+  }
+  if (asked.size > 0) {
+    const names = shared.filter((name: string): bool => asked.has(name));
+    const why = `the package has a link to ${names.join(", ")} alone`;
+    return { dir: workspace, names, left: without(names), why };
+  }
+  return { dir: workspace, names: shared, left: [], why: null };
 }
 
 /** `files` of the package at `root` with the license files of its workspace, when it goes out with those. */

@@ -13,30 +13,36 @@ import { makePackage, put } from "./_packages";
 /** A workspace with the member `a`, and `other`, which it doesn't list. */
 function repo(): string {
   const root = join(tempDir(), "repo");
-  put(root, WORKSPACE_FILE, `export const workspace: Workspace = { members: ["a", "."] };\n`);
+  put(
+    root,
+    WORKSPACE_FILE,
+    `export const workspace: Workspace = { members: ["a", ".", "vendor/*/velt"] };\n`,
+  );
   makePackage("root", "0.1.0", "", root);
   makePackage("a", "0.1.0", "", join(root, "a"));
   makePackage("other", "0.1.0", "", join(root, "other"));
   return root;
 }
 
+const OWN = "the package has a license file of its own";
+
+function other(name: string): string {
+  return `\`${name}\` isn't sent and may say that another license holds for the package`;
+}
+
 describe("the license files of a workspace's member", () => {
   it("are the workspace's when it has none beside its package.velt", () => {
     const root = repo();
     const a = join(root, "a");
-    expect(licensesFor(a)).toEqual({ dir: root, names: [], left: [], link: null });
+    expect(licensesFor(a)).toEqual({ dir: root, names: [], left: [], why: null });
     put(root, "LICENSE-MIT", "MIT\n");
     put(root, "COPYING", "all\n");
     put(root, "license.key", "secret");
     // Below `src/` they are sources.
     put(a, "src/LICENSE", "of a part\n");
     const before = packageChecksum(a);
-    expect(licensesFor(a)).toEqual({
-      dir: root,
-      names: ["COPYING", "LICENSE-MIT"],
-      left: [],
-      link: null,
-    });
+    const names = ["COPYING", "LICENSE-MIT"];
+    expect(licensesFor(a)).toEqual({ dir: root, names, left: [], why: null });
     // A folder's content is its own.
     put(root, "LICENSE-MIT", "changed\n");
     expect(packageChecksum(a)).toBe(before);
@@ -47,34 +53,63 @@ describe("the license files of a workspace's member", () => {
       dir: a,
       names: ["COPYING", "LICENCE-wgpu-native.txt"],
       left: ["LICENSE-MIT"],
-      link: null,
+      why: OWN,
     });
   });
 
   it("aren't those of a workspace that doesn't list it, or its own twice", () => {
     const root = repo();
     put(root, "LICENSE", "MIT\n");
-    const other = join(root, "other");
-    expect(licensesFor(other)).toEqual({ dir: other, names: [], left: [], link: null });
-    expect(licensesFor(root)).toEqual({ dir: root, names: ["LICENSE"], left: [], link: null });
+    const alone = join(root, "other");
+    expect(licensesFor(alone)).toEqual({ dir: alone, names: [], left: [], why: null });
+    expect(licensesFor(root)).toEqual({ dir: root, names: ["LICENSE"], left: [], why: null });
   });
 
-  it("are no links, but one to the workspace's says the same", () => {
+  it("aren't guessed where a file may say another", () => {
+    const root = repo();
+    put(root, "LICENSE", "MIT\n");
+    const foo = makePackage("foo", "0.1.0", "", join(root, "vendor/foo/velt"));
+    expect(licensesFor(foo).names).toEqual(["LICENSE"]);
+    // Another maker's, in a folder between.
+    put(root, "vendor/foo/NOTICE", "Other\n");
+    expect(licensesFor(foo)).toEqual({
+      dir: foo,
+      names: [],
+      left: ["LICENSE"],
+      why: other("../NOTICE"),
+    });
+    // One beside it whose name isn't one that is sent.
+    for (const name of ["UNLICENSE", "MIT-License", "COPYRIGHT", "COPYING.old"]) {
+      const a = join(root, "a");
+      put(a, name, "Other\n");
+      expect(licensesFor(a)).toEqual({ dir: a, names: [], left: ["LICENSE"], why: other(name) });
+      rmSync(join(a, name));
+    }
+  });
+
+  it("are no links, but one to the workspace's asks for that one", () => {
     if (platform() == "win32") {
       return;
     }
     const root = repo();
     const a = join(root, "a");
-    put(root, "LICENSE", "MIT\n");
+    put(root, "LICENSE-MIT", "MIT\n");
     put(root, "secret.txt", "secret\n");
     symlinkSync("secret.txt", join(root, "NOTICE"));
-    symlinkSync("../LICENSE", join(a, "LICENSE"));
-    expect(licensesFor(a)).toEqual({ dir: root, names: ["LICENSE"], left: [], link: null });
+    symlinkSync("../LICENSE-MIT", join(a, "LICENSE"));
+    const why = "the package has a link to LICENSE-MIT alone";
+    const mit = ["LICENSE-MIT"];
+    expect(licensesFor(a)).toEqual({ dir: root, names: mit, left: [], why });
+    put(root, "LICENSE-GPL", "GPL\n");
+    expect(licensesFor(a)).toEqual({ dir: root, names: mit, left: ["LICENSE-GPL"], why });
+    symlinkSync("../LICENSE-GPL", join(a, "COPYING"));
+    expect(licensesFor(a).names).toEqual(["LICENSE-GPL", "LICENSE-MIT"]);
     // One that leads elsewhere, or nowhere, says that something else holds.
     for (const to of ["../secret.txt", "gone"]) {
       rmSync(join(a, "LICENSE"));
       symlinkSync(to, join(a, "LICENSE"));
-      expect(licensesFor(a)).toEqual({ dir: a, names: [], left: ["LICENSE"], link: "LICENSE" });
+      const left = ["LICENSE-GPL", "LICENSE-MIT"];
+      expect(licensesFor(a)).toEqual({ dir: a, names: [], left, why: other("LICENSE") });
     }
   });
 });
