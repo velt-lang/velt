@@ -117,7 +117,7 @@ fn many_short_connections_over_an_accept_loop_on_each_worker_are_all_served() {
 }
 
 const SRC_CHURN: &str = r#"
-import { closeShortClient } from "velt/probe";
+import { closeShortClient, reportNoBuffers } from "velt/probe";
 import { connect, listen, TcpListener, TcpStream } from "velt/net";
 
 const CONNS = 4096;
@@ -130,6 +130,7 @@ async function answer(conn: TcpStream): Promise<void> {
     const got = await conn.readString();
     await conn.write(got.length > 0 ? "y" : "n");
   } catch (e) {
+    reportNoBuffers(String(e));
     // The client gave up: it counts the failure.
   }
   conn.close();
@@ -142,6 +143,7 @@ async function acceptLoop(server: TcpListener): Promise<string> {
       const conn = await server.accept();
       spawn(answer(conn));
     } catch (e) {
+      reportNoBuffers(String(e));
       return "closed";
     }
   }
@@ -160,6 +162,7 @@ async function once(port: number, first: boolean): Promise<bool> {
       console.log("answered with", JSON.stringify(got));
     }
   } catch (e) {
+    reportNoBuffers(String(e));
     // A connection that failed (one reported connected too early: its write finds it is not).
     console.log(c == null ? "not connected:" : "failed once connected:", String(e));
   }
@@ -187,7 +190,10 @@ async function client(port: number, n: number): Promise<number> {
 }
 
 async function main() {
-  const server = await listen("127.0.0.1:0");
+  const server = await listen("127.0.0.1:0").catch((e) => {
+    reportNoBuffers(String(e));
+    throw e;
+  });
   const loops: Promise<string>[] = [];
   for (let w = 0; w < LOOPS; w++) {
     loops.push(spawn(acceptLoop(server), { worker: w }));
