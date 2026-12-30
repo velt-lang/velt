@@ -11,10 +11,10 @@ import { join } from "velt/path";
 import { chdir } from "velt/process";
 import {
   below,
-  findPackageRoot,
   findWorkspaceRoot,
   isFile,
   Member,
+  packageAround,
   VpmError,
   Workspace,
   workspaceNotUsed,
@@ -52,7 +52,7 @@ export async function runOnMembers(
   const root = findWorkspaceRoot(cwd);
   const file = firstFile(command, rest) ?? (command == "run" ? programFile(program) : null);
   if (selectsNothing(selection)) {
-    const pkg = findPackageRoot(cwd);
+    const pkg = packageAround(cwd);
     const inPackage = pkg != null && (root == null || pkg == root || pkg.startsWith(`${root}/`));
     if (root == null || inPackage || file != null) {
       return asGiven;
