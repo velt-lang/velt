@@ -22,7 +22,7 @@
 // any other page the program runs all the same, in worker 0 alone: `workerCount()` is 1 there, and
 // the console says why. So it is in a browser without `Atomics.waitAsync`.
 
-import { VeltExit, clockHost, defaultWrite, envHost, loadVelt } from "./velt_web.mjs";
+import { VeltExit, clockHost, defaultWrite, endNode, envHost, loadVelt } from "./velt_web.mjs";
 
 const node = globalThis.process?.getBuiltinModule;
 const threads = node?.("node:worker_threads");
@@ -42,7 +42,9 @@ const MOST_WORKERS = 256;
  * @param {BufferSource | WebAssembly.Module | Response | Promise<Response>} source
  * @param {{ workers?: number, write?: (stream: number, bytes: Uint8Array) => void,
  *           host?: URL | string, data?: unknown, transfer?: Transferable[],
- *           env?: Record<string, string> }} options `env`: the program's variables at its start
+ *           env?: Record<string, string> }} options `env`: the program's variables at its start; `host`:
+ *        a module of the program's host functions. An `await` at its top can end node 22 with a fault
+ *        of node's own where the run ends while it loads: wait in the function it exports instead.
  * @returns {Promise<number>} the exit code, as velt_web.mjs's `runVelt`
  */
 export async function runVelt(source, options = {}) {
@@ -378,7 +380,5 @@ if (threads && !threads.isMainThread) {
   const workers = Number(process.env.VELT_THREADS) || undefined;
   // What std reads for itself; a JS host passes no other variables (velt_web.mjs `envHost`).
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith("VELT_")));
-  // Not awaited: velt_web.mjs, at its end, says why.
-  process.exitCode = 13;
-  runVelt(node("node:fs").readFileSync(file), { workers, env }).then((code) => process.exit(code));
+  endNode(runVelt(node("node:fs").readFileSync(file), { workers, env }));
 }
