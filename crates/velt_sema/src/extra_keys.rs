@@ -273,9 +273,7 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
 /// adds to them ([`extended`])? The field that holds them comes after all others, a base class of
 /// std's included.
 pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
-    !cx.literal_structs.contains(&d)
-        && !crate::any_iface_sites::std_def(cx, d)
-        && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+    !cx.literal_structs.contains(&d) && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
 }
 
 /// The names of the classes among `types`, which a view adds a field to, and of those that extend

@@ -293,10 +293,11 @@ impl Ctx<'_> {
         // Those that lack a required field, of an object no such cast is of: no view.
         let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut uses = Uses::default();
-        if !sources.is_empty() {
+        if !sources.is_empty() || casting {
             uses = timings::pass("views: uses", || self.view_uses());
         }
         let mut known = Known::of(&uses);
+        sources.extend(self.std_sources(&casts, (&uses, &mut known)));
         let index = timings::pass("views: index", || Index::of(self, &sources, &mut known));
         let all = || (0..sources.len()).collect::<Vec<_>>();
         let began = std::time::Instant::now();
@@ -349,7 +350,7 @@ impl Ctx<'_> {
             false => FxHashSet::default(),
         };
         let converted: FxHashSet<TyId> = sources.iter().copied().collect();
-        pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
+        pairs.retain(|&p| !self.std_refused(p, (&uses, &mut known)));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
         }
@@ -381,6 +382,9 @@ impl Ctx<'_> {
             let i = next;
             next += 1;
             let (s, t) = (self.view_core(s), self.view_core(t));
+            if self.std_refused((s, t), (&uses, &mut known)) {
+                continue;
+            }
             let getter = i < getters.len();
             if s == t || found.contains(&(s, t)) || !getter && self.one_type(s, t) {
                 continue;
@@ -397,7 +401,7 @@ impl Ctx<'_> {
                 || array
                 || self.view_object(s)
                 || self.literal_struct(s)
-                || self.view_class(s);
+                || self.object_class(s);
             // The index names no pair that a cast can't make: asked of those that come here another way.
             let mut unmade = |cx: &mut Self, known: &mut Known| match every {
                 true => unmade.contains(&(s, t)),
@@ -530,7 +534,7 @@ impl Ctx<'_> {
         let (mut parts, mut dynamic) = (vec![], None);
         // Nothing deletes a property of a class instance or of a literal with accessors
         // through `any` yet.
-        let undeletable = array || self.view_class(from) || self.literal_struct(from);
+        let undeletable = array || self.object_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
             let own = undeletable && !matches!(fit, Fit::Missing { .. });
@@ -696,7 +700,7 @@ impl Ctx<'_> {
         if self.literal_structs.contains(&d) {
             return self.literal_fields(d, &args);
         }
-        if self.view_class(t) {
+        if self.object_class(t) {
             return Some(self.class_fields(t));
         }
         if !self.is_object_type(t) {

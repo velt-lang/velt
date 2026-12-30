@@ -68,6 +68,12 @@ impl Cx<'_> {
         if proxies && !self.hir.record_fills() && !extended {
             return None;
         }
+        // An object of a class of std's with such keys: std's code that would pass them over asks
+        // `stdUsed("addedKeys")` (encoding/json/any.velt).
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        if self.is_class(t) && self.adt_def(d).name.starts_with(std) {
+            self.note_std_use("addedKeys");
+        }
         self.extras_ty()
     }
 

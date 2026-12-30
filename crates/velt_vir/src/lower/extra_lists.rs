@@ -198,6 +198,44 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
+    /// Within the braces of the collection at `vp` of type `ty` (std's `Map` or `Set`): the keys its type
+    /// lacks, which a view added, behind its entries: `empty` says that it has none.
+    pub(super) fn format_added(
+        &mut self,
+        buf: &Operand,
+        empty: Operand,
+        (vp, ty): (&Place, TyId),
+        child: &Operand,
+    ) {
+        let (Some(has), Some(ep)) = (self.has_extras(vp, ty), self.extras_place(vp, ty)) else {
+            return;
+        };
+        let (some, done) = (self.new_block(), self.new_block());
+        self.branch(has, some, done);
+        self.switch_to(some);
+        self.push_scope(ScopeKind::Block);
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let entries = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, empty, no));
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        let x = self.as_any(vp, ty);
+        let xa = self.addr(x.clone());
+        hooks::extra_inspect_added(
+            self,
+            Construct::ExtraKeys,
+            ty::Str::arg(buf.clone()),
+            ty::Any::arg(xa),
+            ty::ExtraKeys::arg(e),
+            ty::Bool::arg(entries),
+            ty::U32::arg(child.clone()),
+        )
+        .emit(self);
+        let any = self.cx.any_ty();
+        self.drop_glue(x, any);
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// [`Self::format_extras`] of an object that keeps the keys `e` its type lacks.
     fn inspect_all(
         &mut self,

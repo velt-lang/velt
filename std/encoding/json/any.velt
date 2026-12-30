@@ -111,6 +111,15 @@ function writePresent(w: StringBuilder, v: any, key: string): void {
   } else if (kind == "class" && t.hasHook("toJSON")) {
     writeHooked(w, v, key);
   } else if (kind == "map" || kind == "set") {
+    // Those the program added to it, where it does so (velt_vir `extra_keys.rs`): no other has the test.
+    // (`entryCount` of one without counts its entries.)
+    if (stdUsed("addedKeys") && Object.keys(v).length > 0) {
+      if (enter(w, v)) {
+        writeMembers(w, v, null);
+        endVisit();
+      }
+      return;
+    }
     // No enumerable own properties, as in Node.
     w.append("{}");
   } else if (kind == "object" || kind == "class" || kind == "struct") {

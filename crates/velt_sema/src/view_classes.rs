@@ -216,8 +216,13 @@ impl Ctx<'_> {
 
     /// Is `t` a class of the program's, whose instances an object type may be a view of?
     pub(crate) fn view_class(&self, t: TyId) -> bool {
-        let class = self.class_of(t).map(|c| c.0);
-        class.is_some_and(|d| !std_def(self, d)) && !self.has_type_params(t)
+        self.object_class(t) && !self.declared_by_std(t)
+    }
+
+    /// Likewise, or one of std's, which is seen so for a field alone that the program adds
+    /// (`Ctx::std_refused`).
+    pub(crate) fn object_class(&self, t: TyId) -> bool {
+        self.class_of(t).is_some() && !self.has_type_params(t)
     }
 
     /// The classes from `t` to its last base.
@@ -317,7 +322,7 @@ impl Ctx<'_> {
         // class too (one whose methods use `this`).
         if !self.literal_structs.contains(&d) {
             let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
-            if !self.view_class(t) || self.adt(d).is_some_and(field) {
+            if !self.object_class(t) || self.adt(d).is_some_and(field) {
                 return (false, false);
             }
             let members = self.class_members(t);
@@ -365,7 +370,7 @@ impl Ctx<'_> {
                 _ => false,
             });
         }
-        let chain = match self.view_class(t) {
+        let chain = match self.object_class(t) {
             true => self.class_chain(t),
             false => return false,
         };
@@ -419,7 +424,7 @@ impl Ctx<'_> {
     /// Is `name` a `readonly` field of class `t` or of one of its bases? Node writes it through a
     /// type without `readonly`, where nothing writes it through `any` yet.
     pub(crate) fn readonly_field(&mut self, t: TyId, name: &str) -> bool {
-        if !self.view_class(t) {
+        if !self.object_class(t) {
             return false;
         }
         for c in self.class_chain(t) {

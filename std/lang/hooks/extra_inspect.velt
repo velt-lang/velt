@@ -1,0 +1,95 @@
+// velt/lang/hooks (internal): `console.log` of an object with keys its type lacks (extra_keys.velt), and of
+// a `Map` or `Set` that the program added some to.
+
+import { hookCall, inspectNested, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import type { ExtraKeys } from "velt/lang/hooks/extra_keys";
+import { indexIn } from "velt/lang/hooks/extra_names";
+import { namesSymbol } from "velt/lang/hooks/extra_source";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+/**
+ * `console.log` of the object `x`, which keeps the keys `e` its type, with the fields `own`, lacks:
+ * its members, each at depth `depth`, those keyed by symbols last. `accessors`: the names of the
+ * type's accessors, each followed by what is shown for it (`[Getter]`).
+ */
+export function extraInspect(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  accessors: string[],
+  depth: u32,
+): void {
+  const open = membersInto(buf, x, e, own, accessors, depth, "{ ");
+  hookCall("str_append", buf, open === ", " ? " }" : "{}");
+}
+
+/**
+ * `console.log` of a `Map` or `Set`, `x`, which keeps the keys `e` that the program added to it: those, behind
+ * its entries, of which it has `some`.
+ */
+@cold
+export function extraInspectAdded(buf: string, x: any, e: ExtraKeys, some: bool, depth: u32): void {
+  membersInto(buf, x, e, [], [], depth, some ? ", " : "");
+}
+
+/** The members of `x`, as `extraInspect` writes them, the first after `first`; `", "` where there is one. */
+function membersInto(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  accessors: string[],
+  depth: u32,
+  first: string,
+): string {
+  let open = first;
+  for (const k of Object.keys(x)) {
+    hookCall("str_append", buf, open);
+    open = ", ";
+    hookCall("inspect_key", buf, k);
+    hookCall("str_append", buf, ": ");
+    const at = indexIn(accessors, k);
+    if (at >= 0) {
+      const text = accessors[at as usize + 1];
+      hookCall("str_append", buf, text);
+    } else {
+      inspectNested(buf, x[k], depth);
+    }
+  }
+  const symbols: string[] = [];
+  addSymbols(symbols, own);
+  addSymbols(symbols, e.names);
+  for (const k of symbols) {
+    if (!(k in x)) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    // Made before the call: `buf` is appended to in place.
+    const text = symbolText(k);
+    hookCall("inspect_symbol_key", buf, text);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
+  return open;
+}
+
+/** Adds those of `names` that name a symbol to `to`. */
+function addSymbols(to: string[], names: string[]) {
+  for (const k of names) {
+    if (namesSymbol(k)) {
+      to.push(k);
+    }
+  }
+}
+
+/** The description of the symbol whose key is `key`: `d` of `\u{FFFF}Symbol(d)` or `… #2`. */
+function symbolText(key: string): string {
+  let end = strByteLen(key) as u64;
+  while (end > 0 && strByteAt(key, end - 1) !== 0x29) {
+    end--;
+  }
+  return byteSlice(key, 10, end - 1, UNCOUNTED);
+}
