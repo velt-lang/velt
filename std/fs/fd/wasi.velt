@@ -54,8 +54,9 @@ declare c("c") function closedir$fdw(dir: Ptr<DIR>): i32;
 declare c("c") function strlen$fdw(s: Ptr<u8> | null): usize;
 
 /**
- * wasi-libc's `struct stat`: `st_dev` at 0, `st_ino` at 8, `st_mode` (32 bits) at 24, `st_size`
- * at 48, `st_mtim` at 88 (a 64-bit `tv_sec`, then a 32-bit `tv_nsec`), 144 bytes in all.
+ * wasi-libc's `struct stat`: `st_dev` at 0, `st_ino` at 8, `st_mode`, `st_uid` and `st_gid`
+ * (32 bits) from 24, `st_size` at 48, `st_mtim` at 88 (a 64-bit `tv_sec`, then a 32-bit `tv_nsec`),
+ * 144 bytes in all.
  */
 const STAT_SIZE: usize = 144;
 
@@ -182,16 +183,9 @@ export function readInto(fd: i32, bytes: u8[], start: usize, end: usize, at: i64
   }
   if (r < 0 && lastError() == EBADF) {
     const st = fstatFd(fd);
-    if (st !== null && (st.st_mode & S_IFMT) == S_IFDIR) {
-      // SAFETY: writes this thread's own `errno`, which the failed read left.
-      unsafe {
-        setErrno(EISDIR);
-      }
-    } else {
-      // SAFETY: as above: `fstat` may have changed it.
-      unsafe {
-        setErrno(EBADF);
-      }
+    // SAFETY: writes this thread's own `errno`, which the failed read left and `fstat` may have changed.
+    unsafe {
+      setErrno(st !== null && (st.st_mode & S_IFMT) == S_IFDIR ? EISDIR : EBADF);
     }
   }
   return r;
@@ -229,6 +223,8 @@ function statOfBytes(st: readonly u8[]): Stat {
     st_dev: uintAt(st, 0, 8),
     st_ino: uintAt(st, 8, 8),
     st_mode: uintAt(st, 24, 4) as u32,
+    st_uid: uintAt(st, 28, 4) as u32,
+    st_gid: uintAt(st, 32, 4) as u32,
     st_size: uintAt(st, 48, 8) as i64,
     st_mtime: uintAt(st, 88, 8) as i64,
     st_mtime_nsec: uintAt(st, 96, 4) as i64,

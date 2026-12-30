@@ -1,0 +1,6 @@
+// check: no leaks
+// A module constant nothing reads is made all the same where making it reads a field of an object that
+// an `any` held, in a program without a `Proxy` too: the field may be a getter, which runs as in Node.
+import { widen } from "./_unread_constants_view/kit";
+
+console.log(widen({ width: 1 }));
