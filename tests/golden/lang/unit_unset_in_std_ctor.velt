@@ -1,0 +1,21 @@
+// `new Map(entries)` calls the `set` of the class below it before that class's own fields have a value: the
+// read of `order` is refused at run time, also where std's part of the check is kept from before.
+class Late extends Map<string, number> {
+  order: Set<string> = new Set();
+  override set(key: string, value: number): this {
+    this.order.add(key);
+    return super.set(key, value);
+  }
+}
+
+class Quick extends Late {}
+
+const empty = new Quick();
+empty.set("a", 1);
+console.log(empty.size, empty.order.size);
+
+const file: Blob = new File(["abc"], "a.txt");
+console.log(file.size, file instanceof File);
+
+const filled = new Quick([["b", 2]]);
+console.log("not reached", filled.size);

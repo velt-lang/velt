@@ -150,3 +150,59 @@ fn no_step_reads_every_definition_of_std() {
         );
     }
 }
+
+/// Which classes are below another is asked of the unit's summary, before every module of the program is
+/// known: a class of std whose module only the program's last lines load is among them, and the program's own
+/// have their fields' reads checked where std's constructor calls their methods. The check says what a whole
+/// one does, the build has its code, and the program prints what the golden has.
+#[test]
+fn classes_below_another_include_those_a_program_loads_last() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    for name in ["unit_late_subclass", "unit_unset_in_std_ctor"] {
+        let golden = |ext: &str| {
+            std::fs::read_to_string(goldens.join(name).with_extension(ext))
+                .ok()
+                .map(|t| t.replace('\r', ""))
+        };
+        std::fs::write(dir.join("main.velt"), golden("velt").unwrap()).unwrap();
+        let ran = |args: &[&str], units: &str| {
+            let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+            let out = (cmd.args(args).current_dir(dir))
+                .env("VELT_BUILD_CACHE", "off")
+                .env("VELT_UNITS", units)
+                .env("VELT_UNITS_DISK", dir.join("units"))
+                .env("VELT_UNITS_MAKE", "1")
+                .output()
+                .unwrap();
+            let text = |b: &[u8]| String::from_utf8_lossy(b).replace('\r', "");
+            (out.status.code(), text(&out.stdout), text(&out.stderr))
+        };
+        for args in [
+            &["check", "main.velt"][..],
+            &["build", "main.velt", "--emit", "vir"],
+        ] {
+            let (whole, by_unit) = (ran(args, "off"), ran(args, "2"));
+            assert_eq!(whole.0, Some(0), "{name}: {}", whole.2);
+            // Not printed: the code of a program is thousands of lines.
+            assert!(whole.1 == by_unit.1, "{name}: {args:?} differs by the unit");
+            assert_eq!(
+                (whole.0, whole.2),
+                (by_unit.0, by_unit.2),
+                "{name}: {args:?}"
+            );
+        }
+        let (code, out, said) = ran(&["run", "main.velt"], "2");
+        let want = golden("code").map_or(0, |c| c.trim().parse().unwrap());
+        assert_eq!(
+            (code, Some(out)),
+            (Some(want), golden("out")),
+            "{name}: {said}"
+        );
+        assert!(
+            said.contains(golden("stderr").unwrap_or_default().trim()),
+            "{said}"
+        );
+    }
+}
