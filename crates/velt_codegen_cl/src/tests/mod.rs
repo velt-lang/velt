@@ -128,7 +128,10 @@ pub(crate) fn float(v: f64, ty: Ty) -> Operand {
 }
 /// Place with projections.
 pub(crate) fn place(l: Local, proj: Vec<Proj>) -> Place {
-    Place { local: l, proj }
+    Place {
+        local: l,
+        proj: proj.into(),
+    }
 }
 
 /// `STR_AGG` layout (rt `VeltStr`).
