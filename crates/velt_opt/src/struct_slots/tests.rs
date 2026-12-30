@@ -16,7 +16,7 @@ fn run_main(p: &Program, args: &[u64]) -> u64 {
 fn view(l: Local, agg: AggId, n: u32) -> Place {
     Place {
         local: l,
-        proj: vec![Proj::Cast(agg), Proj::Field(n)],
+        proj: [Proj::Cast(agg), Proj::Field(n)].into(),
     }
 }
 
@@ -24,7 +24,7 @@ fn view(l: Local, agg: AggId, n: u32) -> Place {
 fn through(p: Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 
@@ -64,7 +64,7 @@ fn round_trip(extra: Extra) -> (Program, [Local; 2]) {
     let blk = fb.block();
     let as_pair = Place {
         local: s,
-        proj: vec![Proj::Cast(pair)],
+        proj: [Proj::Cast(pair)].into(),
     };
     fb.assign(blk, p, Rvalue::AddrOf(as_pair.clone()));
     let made = Rvalue::Aggregate(pair, vec![copy_local(x), copy_local(y)]);
@@ -147,7 +147,7 @@ fn a_call_s_result_keeps_its_slot() {
         Stmt::Assign(
             Place {
                 local: s,
-                proj: vec![Proj::Cast(pair)],
+                proj: [Proj::Cast(pair)].into(),
             },
             Rvalue::Aggregate(pair, vec![int(4, Ty::I64), int(5, Ty::I64)]),
         ),
