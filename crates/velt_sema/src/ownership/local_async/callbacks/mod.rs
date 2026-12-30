@@ -93,6 +93,9 @@ pub(super) fn check_crossing_callbacks(
     let mut seen = FxHashMap::default();
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
+    // Those that a field of another function type takes along (a field of that name is read through an `any`):
+    // told so only where nothing else says it.
+    let mut unfit: Vec<(usize, Why)> = vec![];
     loop {
         while let Some((n, w)) = work.pop() {
             // A node keeps its preferred reason (`Why::rank`): one found later may be better (a
@@ -142,7 +145,12 @@ pub(super) fn check_crossing_callbacks(
                 // As by its type below: only what crosses from the program, and is seen to cross.
                 let seen = |n: &usize| flags[*n] & CROSSES != 0 || w.boundary == Boundary::Install;
                 let stored = g.fn_fields.nodes_of(&key).into_iter().filter(seen);
-                work.extend(stored.filter(|_| !w.library).map(|n| (n, w)));
+                for n in stored.filter(|_| !w.library) {
+                    match fits(cx, g.tys[n], ty) {
+                        true => work.push((n, w)),
+                        false => unfit.push((n, w)),
+                    }
+                }
             } else if fns.get(&ty).is_none_or(|old| w.before(old, cx)) {
                 fns.insert(ty, w);
             }
@@ -169,6 +177,9 @@ pub(super) fn check_crossing_callbacks(
             if let Some(w) = found.filter(|w| why[n].is_none_or(|old| w.before(&old, cx))) {
                 work.push((n, w));
             }
+        }
+        if work.is_empty() {
+            work.extend(unfit.drain(..).filter(|(n, _)| why[*n].is_none()));
         }
         if work.is_empty() {
             break;
