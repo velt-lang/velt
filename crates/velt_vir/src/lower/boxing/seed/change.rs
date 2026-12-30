@@ -344,7 +344,7 @@ mod tests {
             let mut seed = CountedSeed::default();
             let passing = passing.iter().map(|(f, how)| ((*f).into(), (*how).into()));
             seed.shapes.1 = passing.collect();
-            seed.known = known.iter().map(|k| k.to_string()).collect();
+            seed.known = super::super::known::Known::of(known.iter().map(|k| k.to_string()));
             seed.types = vec![Default::default(); 2];
             seed
         };

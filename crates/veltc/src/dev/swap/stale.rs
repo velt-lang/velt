@@ -128,6 +128,11 @@ impl Stale {
         self.told = false;
     }
 
+    /// The names of all closures that a swap of this process left.
+    pub fn names(&self) -> Vec<String> {
+        self.left.names()
+    }
+
     /// A save came: the supervisor gave up what it made ready.
     pub fn saved(&mut self) {
         self.told = false;
@@ -197,6 +202,17 @@ mod tests {
             reason: reason.into(),
             program: None,
         })
+    }
+
+    /// Also when none of them lives any more: a later version may lack what was made for them.
+    #[test]
+    fn what_every_swap_left_is_named() {
+        let mut s = stale();
+        assert_eq!(s.names(), ["a", "b"]);
+        assert_eq!(s.look(Instant::now(), |_| 0), None);
+        s.saved();
+        s.swapped(Left(vec![one("c")]), &[]);
+        assert_eq!(s.names(), ["a", "b", "c"]);
     }
 
     #[test]

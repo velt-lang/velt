@@ -626,7 +626,16 @@ fn attempt(
     }
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
-    session.may_leave(left.names());
+    let leaves = left.names();
+    if verbose && !leaves.is_empty() {
+        let names = leaves.join(", ");
+        crate::style::line(format_args!(
+            "velt dev: values made before keep the code of {names}"
+        ));
+    }
+    // Those that earlier saves left too: code made for them (what the cycle collector asks of an environment) is
+    // in the program until all of it is lowered again.
+    session.may_leave([carried.stale.names(), leaves].concat());
     session.widening(carried.params.widened(&sess.dev_params));
     session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {
