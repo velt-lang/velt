@@ -2,20 +2,43 @@
 //! in its turn. Only what is known to be below it is ended; in doubt a process is left alone, as a
 //! process id is given out again once its process is gone.
 
-use std::process::Child;
+use std::process::{Child, Command};
 use std::time::Duration;
 
 /// How long all below a child is looked for: one that can't be stopped (another user's) may start others for good.
 const LOOKS: Duration = Duration::from_secs(5);
 
-/// What ends a child and all below it. Made right after the child was started.
+/// What ends a child and all below it.
 pub(crate) struct Tree {
     #[cfg(windows)]
     job: Option<windows::Job>,
 }
 
 impl Tree {
-    pub(crate) fn of(child: &Child) -> Tree {
+    /// Starts `command` as one that is to be ended with all it starts. It has a session of its own, without the
+    /// terminal: while those below are stopped and killed, the system may send all of their process group a hangup
+    /// (macOS does), and this process is not to be among them. So a terminal's Ctrl-C doesn't reach them: who
+    /// starts one ends it. (Ctrl-\, which nobody catches, ends it no more: it goes on to its end by itself.) And
+    /// what asks something at the terminal, as ssh does for a passphrase or an unknown host, fails at once.
+    pub(crate) fn start(command: &mut Command) -> std::io::Result<(Child, Tree)> {
+        #[cfg(unix)]
+        {
+            let own_session = || {
+                // SAFETY: a plain system call; it fails for none that was just forked.
+                match unsafe { libc::setsid() } {
+                    -1 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
+                }
+            };
+            // SAFETY: `setsid` may be called between fork and exec, and nothing else is.
+            unsafe { std::os::unix::process::CommandExt::pre_exec(command, own_session) };
+        }
+        let child = command.spawn()?;
+        let tree = Tree::of(&child);
+        Ok((child, tree))
+    }
+
+    fn of(child: &Child) -> Tree {
         #[cfg(not(windows))]
         let _ = child;
         Tree {
@@ -404,7 +427,7 @@ mod below {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Command, Stdio};
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
@@ -416,8 +439,7 @@ mod tests {
     /// Starts `command`, whose output all below it hold open, waits until it says `up`, ends it with
     /// all below it, and sees the output close.
     fn all_end(command: &mut Command) {
-        let mut child: Child = command.stdout(Stdio::piped()).spawn().unwrap();
-        let tree = Tree::of(&child);
+        let (mut child, tree) = Tree::start(command.stdout(Stdio::piped())).unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
         assert!(out.any(|line| line.unwrap().ends_with("up")));
         tree.kill(&mut child);
@@ -508,14 +530,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_looks_have_an_end() {
-        let mut child = Command::new("sh")
-            .args(["-c", "sleep 3 & echo up; wait"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut sleeps = Command::new("sh");
+        sleeps.args(["-c", "sleep 3 & echo up; wait"]);
+        let (mut child, tree) = Tree::start(sleeps.stdout(Stdio::piped())).unwrap();
         let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
         assert_eq!(out.next().unwrap().unwrap(), "up");
-        Tree::of(&child).kill_within(&mut child, Duration::ZERO);
+        tree.kill_within(&mut child, Duration::ZERO);
         assert!(child.try_wait().unwrap().is_some());
         let (tell, closed) = channel();
         std::thread::spawn(move || tell.send(out.count()));
