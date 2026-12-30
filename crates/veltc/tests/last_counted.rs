@@ -81,6 +81,33 @@ fn a_second_debug_build_lowers_the_program_once() {
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
 }
 
+/// The version before had no proxy of `Theme`, and left out the constant that reads a field of one: from what
+/// it counted, the next one still finds that the handler is asked.
+#[test]
+fn a_constant_nothing_reads_is_made_once_its_class_has_a_proxy() {
+    let of = |theme: &str| {
+        format!(
+            "class Theme {{ size: number = 1; }}
+class Seen {{ n: number = 1; }}
+function watched<T>(x: any): T {{
+  return new Proxy(x, {{ get(t: any, k: any): any {{ console.log(\"asked for\", String(k)); return t[k]; }} }}) as T;
+}}
+const seen = watched<Seen>(new Seen());
+const theme = {theme};
+const unread = theme.size;
+console.log(seen.n);
+"
+        )
+    };
+    let (plain, proxy) = (of("new Theme()"), of("watched<Theme>(new Theme())"));
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    for _ in 0..2 {
+        assert_eq!(run(dir, &plain).0, "asked for n\n1\n");
+        assert_eq!(run(dir, &proxy).0, "asked for size\nasked for n\n1\n");
+    }
+}
+
 /// Nothing of it is counted, and nothing observes its `await` steps: a first build finds that in a
 /// second pass.
 #[test]
