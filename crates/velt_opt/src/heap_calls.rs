@@ -72,19 +72,31 @@ pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     Some((find(velt_common::std_hook!(process_exit))?, check))
 }
 
-/// Every call of `endProcess` in the functions `of` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
-fn exit_calls(program: &mut Program, of: &[FuncId]) -> bool {
-    let Some((exit, check)) = exit_pair(program) else {
-        return false;
-    };
-    let mut changed = false;
-    for &i in of.iter().filter(|&&i| i != check) {
-        changed |= exit_calls_in(&mut program.funcs[i.0 as usize], (exit, check));
-    }
-    changed
+/// `work` over each of the functions `of` with its body, on every core: whether it changed the
+/// function, and what it says of it. The latter, in no order.
+fn each_of<R: Send>(
+    program: &mut Program,
+    of: &[FuncId],
+    work: impl Fn(FuncId, &mut Function) -> (bool, R) + Sync,
+) -> Vec<R> {
+    let mut wanted = vec![false; program.funcs.len()];
+    of.iter().for_each(|f| wanted[f.0 as usize] = true);
+    let mut funcs: Vec<(FuncId, &mut Function)> = ((0u32..).map(FuncId))
+        .zip(&mut program.funcs)
+        .filter(|(i, f)| wanted[i.0 as usize] && f.has_body())
+        .collect();
+    let said = crate::parallel::for_each(&mut funcs, Vec::new, |out, (i, f)| {
+        f.with_body_read(|f| {
+            let (changed, said) = work(*i, f);
+            out.push(said);
+            changed
+        });
+    });
+    said.into_iter().flatten().collect()
 }
 
-/// [`exit_calls`] in one function that isn't `heapExit`.
+/// Every call of `endProcess` in a function that isn't `heapExit` becomes a call of `heapExit`
+/// ([`exit_pair`]). Whether there were any.
 fn exit_calls_in(func: &mut Function, (exit, check): (FuncId, FuncId)) -> bool {
     let mut changed = false;
     for b in &mut func.blocks {
@@ -130,43 +142,108 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
 /// [`run`] where only the functions `of` may still call an allocator extern: those a reload of
 /// `velt dev` changed, in a program the last run left without such calls.
 pub(crate) fn run_in(program: &mut Program, speed: bool, of: &[FuncId]) -> bool {
-    let exits = exit_calls(program, of);
-    let pairs = pairs(program);
-    if pairs.is_empty() {
-        return (speed && runtime_wrapper(program)) || exits;
+    let turn = Turn::of(program);
+    let mut said = vec![];
+    if turn.exit.is_some() || !turn.pairs.is_empty() {
+        let externs = std::mem::take(&mut program.externs);
+        said = each_of(program, of, |i, f| {
+            let said = turn.take(i, f, &externs);
+            (said.changed, said)
+        });
+        program.externs = externs;
     }
-    let hooks: Vec<FuncId> = pairs.iter().map(|&(_, h)| h).collect();
-    // A hook's own calls stay (it is what they become).
-    let callers: Vec<FuncId> = (of.iter().copied())
-        .filter(|f| !hooks.contains(f))
-        .collect();
-    let before = program.funcs.len() as u32;
-    // The wrappers the calls need, made first (they call the hooks, not the externs).
-    let mut wrappers = Wrappers::default();
-    for f in &callers {
-        for b in &program.funcs[f.0 as usize].blocks {
-            if let Some((e, hook)) = paired(&pairs, &b.term) {
-                match wrapped(&program.externs[e.0 as usize], &b.term) {
-                    Some(ALLOC_WRAPPER) if wrappers.alloc.is_none() => {
-                        wrappers.alloc = Some((e, hook));
-                    }
-                    Some(REALLOC_WRAPPER) if wrappers.realloc.is_none() => {
-                        wrappers.realloc = Some((e, hook));
-                    }
-                    _ => {}
-                }
-            }
+    finish(program, speed, of, turn, said)
+}
+
+/// What becomes of the calls in one function: the first part of [`run`], for a caller that has the
+/// functions' bodies out for passes of its own ([`finish`] is the rest).
+pub(crate) struct Turn {
+    exit: Option<(FuncId, FuncId)>,
+    pairs: Vec<(ExternId, FuncId)>,
+}
+
+/// What [`Turn::take`] did with function `at`.
+pub(crate) struct Taken {
+    at: FuncId,
+    changed: bool,
+    /// The wrappers its calls need, which are still to be rewritten.
+    wrappers: Option<Wrappers>,
+}
+
+impl Taken {
+    /// Is the function as the program will have it?
+    pub(crate) fn is_done(&self) -> bool {
+        self.wrappers.is_none()
+    }
+}
+
+impl Turn {
+    /// Is function `at` one [`finish`] still changes, whatever it calls?
+    pub(crate) fn is_hook(&self, at: FuncId) -> bool {
+        self.pairs.iter().any(|&(_, h)| h == at)
+    }
+
+    pub(crate) fn of(program: &Program) -> Turn {
+        Turn {
+            exit: exit_pair(program),
+            pairs: pairs(program),
         }
+    }
+
+    /// Rewrites the calls of `func`, function `at`, unless some need a wrapper: those are made once
+    /// it is known which. (A hook's own calls stay: it is what the others become.)
+    pub(crate) fn take(&self, at: FuncId, func: &mut Function, externs: &[ExternFn]) -> Taken {
+        let mut changed = (self.exit).is_some_and(|e| at != e.1 && exit_calls_in(func, e));
+        let mut wrappers = match self.is_hook(at) {
+            true => None,
+            false => wrappers_of(func, externs, &self.pairs),
+        };
+        if wrappers.as_ref().is_some_and(Wrappers::is_empty) {
+            changed |= hook_calls_in(func, externs, &self.pairs, (None, None));
+            wrappers = None;
+        }
+        Taken {
+            at,
+            changed,
+            wrappers,
+        }
+    }
+}
+
+/// The rest of [`run_in`], after a [`Turn`] over each of the functions `of`: makes the wrappers the
+/// calls left need (they call the hooks, not the externs), and rewrites those calls.
+pub(crate) fn finish(
+    program: &mut Program,
+    speed: bool,
+    of: &[FuncId],
+    Turn { pairs, .. }: Turn,
+    said: Vec<Taken>,
+) -> bool {
+    let hooks: Vec<FuncId> = pairs.iter().map(|&(_, h)| h).collect();
+    let before = program.funcs.len() as u32;
+    let done = said.iter().any(|s| s.changed);
+    if pairs.is_empty() {
+        return (speed && runtime_wrapper(program)) || done;
+    }
+    let (callers, found): (Vec<_>, Vec<_>) = (said.into_iter())
+        .filter_map(|s| Some((s.at, s.wrappers?)))
+        .unzip();
+    let mut wrappers = Wrappers::default();
+    for found in found {
+        wrappers.alloc = wrappers.alloc.or(found.alloc);
+        wrappers.realloc = wrappers.realloc.or(found.realloc);
     }
     let alloc = wrappers
         .alloc
         .map(|(e, h)| wrapper_of(program, e, h, ALLOC_WRAPPER));
     let realloc = (wrappers.realloc).map(|(e, h)| wrapper_of(program, e, h, REALLOC_WRAPPER));
-    let mut changed = false;
-    for f in &callers {
-        let func = &mut program.funcs[f.0 as usize];
-        changed |= hook_calls_in(func, &program.externs, &pairs, (alloc, realloc));
-    }
+    let externs = std::mem::take(&mut program.externs);
+    let changed = each_of(program, &callers, |_, f| {
+        let changed = hook_calls_in(f, &externs, &pairs, (alloc, realloc));
+        (changed, changed)
+    })
+    .contains(&true);
+    program.externs = externs;
     if !speed {
         let own = (hooks.iter().copied().chain(alloc).chain(realloc))
             .filter(|f| f.0 >= before || of.contains(f));
@@ -174,7 +251,28 @@ pub(crate) fn run_in(program: &mut Program, speed: bool, of: &[FuncId]) -> bool 
             flatten(program, f);
         }
     }
-    changed || exits
+    changed || done
+}
+
+/// The wrappers `func` needs for its calls of the allocator externs, if it has any such calls.
+fn wrappers_of(
+    func: &Function,
+    externs: &[ExternFn],
+    pairs: &[(ExternId, FuncId)],
+) -> Option<Wrappers> {
+    let mut found = None;
+    for b in &func.blocks {
+        let Some((e, hook)) = paired(pairs, &b.term) else {
+            continue;
+        };
+        let found = found.get_or_insert_with(Wrappers::default);
+        match wrapped(&externs[e.0 as usize], &b.term) {
+            Some(ALLOC_WRAPPER) => found.alloc = Some((e, hook)),
+            Some(REALLOC_WRAPPER) => found.realloc = Some((e, hook)),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// The calls of the allocator externs in `func`, which isn't one of their hooks, made calls of
@@ -298,6 +396,7 @@ const FLATTEN_LEVELS: usize = 8;
 /// function std splits the hook into.
 fn flatten(program: &mut Program, f: FuncId) {
     let at = f.0 as usize;
+    program.funcs[at].unpack();
     let mut changed = false;
     for _ in 0..FLATTEN_LEVELS {
         let bodies: FxHashMap<usize, Function> = (program.funcs[at].blocks.iter())
@@ -309,7 +408,7 @@ fn flatten(program: &mut Program, f: FuncId) {
                 _ => None,
             })
             .filter(|&c| c != at && program.funcs[c].inline == Inline::Always)
-            .map(|c| (c, program.funcs[c].clone()))
+            .map(|c| (c, program.funcs[c].whole().into_owned()))
             .collect();
         if bodies.values().all(|g| g.blocks.is_empty()) {
             break;
@@ -428,6 +527,12 @@ fn calling(ext: &ExternFn, e: ExternId, symbol: &str) -> Function {
 struct Wrappers {
     alloc: Option<(ExternId, FuncId)>,
     realloc: Option<(ExternId, FuncId)>,
+}
+
+impl Wrappers {
+    fn is_empty(&self) -> bool {
+        self.alloc.is_none() && self.realloc.is_none()
+    }
 }
 
 /// The allocator extern `term` calls and its hook, if it calls one that has a hook.

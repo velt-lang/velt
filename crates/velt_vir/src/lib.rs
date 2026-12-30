@@ -328,6 +328,10 @@ pub struct LowerOptions<'a> {
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,
+    /// Once a pass has built so many functions, the bodies of further ones are put away as soon as they
+    /// are built (`vir::Packed`), and the program has them so. `None`: every body is there, for a
+    /// caller that reads `Function::blocks` as they are.
+    pub packs_after: Option<usize>,
     /// The most threads each C library's pool runs as the manifests set it (the root's
     /// `nativeThreads`, else the package's `native.c.<lib>.threads`), by library name: what
     /// `Intrinsic::NativeThreads` folds to (0 for a library not listed). Empty: none set.
