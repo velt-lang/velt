@@ -113,6 +113,8 @@ pub(super) type Site = Option<(Span, Home)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    /// A growing recursive instantiation made the check fall back to the generic type.
+    pub recursive_limit: std::cell::Cell<Option<DefId>>,
     /// The program's named functions used as values in its function bodies, each with
     /// where it goes ([`super::module_installs`]).
     pub named: Vec<(DefId, To)>,
@@ -325,6 +327,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
     let dead = super::rest_branches::dead_closures(cx);
     let twins = twins::only_for_twins(cx);
     for i in 0..cx.defs.len() {
+        velt_common::give_up::point();
         let d = DefId(i as u32);
         if dead.contains(&d) {
             g.skipped.push(d);

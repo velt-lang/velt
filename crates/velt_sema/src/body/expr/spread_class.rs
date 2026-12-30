@@ -137,7 +137,9 @@ impl Ctx<'_> {
             if added.is_empty() {
                 continue;
             }
-            match of.generics.names.is_empty() && a.generics.names.is_empty() {
+            // An instance test identifies a concrete subclass in full even
+            // when the class it extends takes type arguments.
+            match a.generics.names.is_empty() {
                 true => out.push((s, added)),
                 false => open = true,
             }
@@ -252,7 +254,7 @@ impl FnCx<'_, '_> {
         };
         let of = self.cx.adt(d).map_or(vec![], |a| a.fields.clone());
         let (mut fields, mut values) = (vec![], vec![]);
-        for (i, f) in of.iter().enumerate() {
+        for (i, f) in of.iter().enumerate().skip(self.cx.collection_fields(d)) {
             if f.name.starts_with(ast::PRIVATE_NAME_PREFIX) || f.declared_only {
                 continue;
             }

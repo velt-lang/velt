@@ -4,7 +4,7 @@
 //
 // Env: PORT (default 3000), HOST (default 127.0.0.1), CLIENT_DIR (default dist/client).
 import { readFile } from "velt/fs";
-import { resolveUnder, serve, serveFile } from "http-server";
+import { resolveUnder, serve, serveFile } from "velt/net/http/server";
 import { createHandler } from "../src/server/app";
 
 const IMMUTABLE: [string, string][] = [["cache-control", "public, max-age=31536000, immutable"]];
