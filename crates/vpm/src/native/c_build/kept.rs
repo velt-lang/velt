@@ -8,10 +8,11 @@ use std::path::{Component, Path};
 
 use sha2::{Digest, Sha256};
 
-use super::{clean, contents_key, CBuildRequest};
+use super::{clean, contents_key, CBuildRequest, ZIG_LIB_DIR};
 use crate::native::{bundle, NativeLib};
 
-/// Where bundles are kept: veltc's build cache.
+/// Where bundles are kept: veltc's build cache, for this velt alone. The key doesn't say how a library is
+/// built, what is linked how and for which version of the system: another velt may do that otherwise.
 pub trait Kept {
     fn get(&self, key: &str) -> Option<Vec<u8>>;
     fn put(&self, key: &str, packed: &[u8]);
@@ -51,7 +52,9 @@ pub(super) fn keep(req: &CBuildRequest, key: &str, dir: &Path) {
 fn store<'a>(req: &CBuildRequest<'a>) -> Option<&'a dyn Kept> {
     let mut libraries = req.manifest.c_source_libraries();
     let crates = libraries.any(|(_, l)| l.for_target(req.target).crate_dir.is_some());
-    req.kept.filter(|_| !crates)
+    // Another library directory of zig's has another C library.
+    let own_zig = std::env::var_os(ZIG_LIB_DIR).is_none();
+    req.kept.filter(|_| !crates && own_zig)
 }
 
 /// [`HEADER`], the SHA-256 of what follows, and each file: the lengths of its name and its contents, and

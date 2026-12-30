@@ -173,9 +173,11 @@ fn another_checkout_builds_no_library_again() {
     let cache = dir.path().join("cache").to_string_lossy().into_owned();
     let own = [("VELT_BUILD_CACHE", cache.as_str())];
     let no_zig = [own[0], ("VELT_ZIG", "/velt-test/no-such-zig")];
+    // Whatever the first one's environment asks clang for isn't in the library that others take.
+    let steered = [own[0], ("CCC_OVERRIDE_OPTIONS", "# +-UANSWER +-DANSWER=1")];
     let (first, second) = (checkout("first"), checkout("second"));
     let says = "7042\n4\n9\n";
-    assert_eq!(run_host(&first.join("app"), &home, &own, false), says);
+    assert_eq!(run_host(&first.join("app"), &home, &steered, false), says);
     assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
     std::fs::write(second.join("tiny/native/tiny.c"), source(8000)).unwrap();
     let app = second.join("app");

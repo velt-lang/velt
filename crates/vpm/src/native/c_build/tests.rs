@@ -557,3 +557,28 @@ fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
     });
     assert_eq!(store.0.borrow().len(), 1, "one bundle was kept");
 }
+
+#[test]
+fn what_steers_zig_is_kept_from_it() {
+    let steers = |name: &str| super::steers(name.as_ref());
+    for name in [
+        "CPATH",
+        "Include",
+        "CCC_OVERRIDE_OPTIONS",
+        "ZIG_LIBC",
+        "SDKROOT",
+    ] {
+        assert!(steers(name), "{name}");
+    }
+    for name in [
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "SystemRoot",
+        "ZIG_LIB_DIR",
+        "LIBRARY",
+        "CLASS",
+    ] {
+        assert!(!steers(name), "{name}");
+    }
+}

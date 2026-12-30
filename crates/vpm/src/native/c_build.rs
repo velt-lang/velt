@@ -356,18 +356,15 @@ impl Tool<'_> {
 
     /// What [`Tool::run`] prints on stderr when it succeeds.
     pub(super) fn output(&self, dir: &Path, args: &[String]) -> Result<String, String> {
-        // `CPATH` and `C_INCLUDE_PATH` would add this machine's directories to every include.
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
         // read as a separator.
         let mut command = Command::new(self.zig);
-        command
-            .args(args)
-            .current_dir(crate::relpath::plain(dir))
-            .env_remove("CPATH")
-            .env_remove("C_INCLUDE_PATH")
-            .envs(self.caches())
-            .env("SOURCE_DATE_EPOCH", "0");
+        command.args(args).current_dir(crate::relpath::plain(dir));
+        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
+            command.env_remove(name);
+        }
+        command.envs(self.caches()).env("SOURCE_DATE_EPOCH", "0");
         let (done, stderr) = runs::run(&mut command, self.stop)
             .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
         if done {
@@ -380,6 +377,41 @@ impl Tool<'_> {
         ))
     }
 }
+
+/// Does the variable `name` change what zig, clang or lld make of the same arguments? They add this
+/// machine's directories to every include (`CPATH`), options to every compile (`CCC_OVERRIDE_OPTIONS`),
+/// another C library (`ZIG_LIBC`). None is in a bundle's key, so none reaches them. (`ZIG_LIB_DIR` says where
+/// zig is installed: [`kept`].)
+fn steers(name: &std::ffi::OsStr) -> bool {
+    const NAMES: [&str; 17] = [
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        "OBJCPLUS_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "COMPILER_PATH",
+        "GCC_EXEC_PREFIX",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "DEPENDENCIES_OUTPUT",
+        "SUNPRO_DEPENDENCIES",
+        "INCLUDE",
+        "LIB",
+        "LIBPATH",
+        "CL",
+        "_CL_",
+    ];
+    let name = name.to_string_lossy().to_uppercase();
+    let starts = |with: &str| name.starts_with(with);
+    NAMES.contains(&name.as_str())
+        || ["CCC_", "CLANG_", "RC_DEBUG_", "LLD_"]
+            .into_iter()
+            .any(starts)
+        || starts("ZIG_") && name != ZIG_LIB_DIR
+}
+
+const ZIG_LIB_DIR: &str = "ZIG_LIB_DIR";
 
 /// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
 /// the crates built, and each C library is linked after the libraries of the package it calls

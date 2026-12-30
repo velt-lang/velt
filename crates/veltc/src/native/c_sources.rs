@@ -114,14 +114,19 @@ struct InCache;
 
 impl c_build::Kept for InCache {
     fn get(&self, key: &str) -> Option<Vec<u8>> {
-        crate::build_cache::cache()?.get(KIND, key.as_bytes())
+        crate::build_cache::cache()?.get_key(KIND, &of_this_velt(key))
     }
 
     fn put(&self, key: &str, packed: &[u8]) {
         if let Some(cache) = crate::build_cache::cache() {
-            cache.put(KIND, key.as_bytes(), packed);
+            cache.put_key(KIND, &of_this_velt(key), packed);
         }
     }
+}
+
+fn of_this_velt(key: &str) -> velt_build_cache::Key {
+    let velt = crate::build_cache::compiler_identity();
+    velt_build_cache::Key::of(&[&velt.0, key.as_bytes()])
 }
 
 /// The build cache's kind of entry.
