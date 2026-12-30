@@ -20,7 +20,7 @@
 // so it imports little (its own words and C allocation, below): that is such a program's compile
 // time.
 
-import { addressLoad, addressStore, inline, noInline } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, atomicFence, inline, noInline } from "velt/lang/intrinsics";
 // `init`, `rest` and `drop` take the block and return nothing: called as `stateDrop` calls (a
 // pointer in, nothing out), which is their signature on every target (wasm32 checks it).
 import { stateDrop } from "velt/lang/intrinsics/future";
@@ -124,7 +124,8 @@ const DESC_REFRESH: usize = 48;
  * descriptor): the record before it, the new version's descriptor and the one whose block it takes
  * over, whether its initializers run now, whether the one that ran threw (the initializer says so:
  * velt_vir `module_state.rs` `exit_initializer`), and the initializers to run: how many, then for
- * each its slot, its function, and what became of it (0: not run yet).
+ * each its slot, its function, and what became of it (0: not run yet). Before them, the
+ * function that waits until all of the version's are in place, and a word of its own.
  */
 const R_PREV: usize = 0;
 const R_DESC: usize = 8;
@@ -132,7 +133,8 @@ const R_FROM: usize = 16;
 const R_RUNNING: usize = 24;
 const R_THREW: usize = 32;
 const R_COUNT: usize = 40;
-const R_RUNS: usize = 48;
+const R_WAIT: usize = 48;
+const R_RUNS: usize = 64;
 const RUN: usize = 24;
 const RAN: usize = 1;
 const THREW: usize = 2;
@@ -212,10 +214,7 @@ function block(desc: usize): usize {
     return BLOCK.load("relaxed") as usize;
   }
   const at = entryOf(desc);
-  if (at !== 0) {
-    return use(at);
-  }
-  return newBlock(desc);
+  return at !== 0 ? use(at) : newBlock(desc);
 }
 
 /** The slots of block `state` below `n` are initialized. */
@@ -361,16 +360,10 @@ function slow(desc: usize, slot: u64): usize {
   return use(at);
 }
 
-/** The bytes of `desc`'s block (at least 1, as the runtime's layout). */
-function bytesOf(desc: usize): usize {
-  const size = ld(desc + DESC_SIZE);
-  return size === 0 ? 1 : size;
-}
-
-/** The alignment of `desc`'s block (at least 1). */
-function alignOf(desc: usize): usize {
-  const align = ld(desc + DESC_ALIGN);
-  return align === 0 ? 1 : align;
+/** The size (`DESC_SIZE`) or alignment (`DESC_ALIGN`) of `desc`'s block: at least 1, as the runtime's layout. */
+function layoutOf(desc: usize, field: usize): usize {
+  const n = ld(desc + field);
+  return n === 0 ? 1 : n;
 }
 
 /**
@@ -383,11 +376,11 @@ function alignOf(desc: usize): usize {
  * in a larger one, whose address is kept in the word before the count for `freeBlock`.
  */
 function allocBlock(desc: usize): usize {
-  const align = alignOf(desc);
+  const align = layoutOf(desc, DESC_ALIGN);
   if (align <= C_ALIGN) {
-    return zeroed(bytesOf(desc) + C_ALIGN) + C_ALIGN;
+    return zeroed(layoutOf(desc, DESC_SIZE) + C_ALIGN) + C_ALIGN;
   }
-  const raw = zeroed(bytesOf(desc) + align);
+  const raw = zeroed(layoutOf(desc, DESC_SIZE) + align);
   const p = alignedBlock(raw, align);
   st(p - C_ALIGN, raw);
   return p;
@@ -404,7 +397,7 @@ export function alignedBlock(raw: usize, align: usize): usize {
 
 /** Gives back block `p` of `desc`, which `allocBlock` made and nothing uses any more. */
 function freeBlock(desc: usize, p: usize): void {
-  release(alignOf(desc) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
+  release(layoutOf(desc, DESC_ALIGN) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
 }
 
 /** The alignment of the C library's blocks (`calloc`). */
@@ -414,13 +407,24 @@ const C_ALIGN: usize = 16;
  * The block of `desc`, which no thread made yet, made as the runtime made it (module docs): zeroed,
  * with the descriptor's size and alignment, its entry added before the initializers run, then
  * `init`, and `rest` too when it is not the program's first block. Its address.
+ *
+ * A reload puts its functions in place one after the other, and running code may reach the new
+ * descriptor through the first before the last is there. An initializer run then would call an old
+ * one, and the value it made of it would stay: so the last version's record is waited for.
+ * (The fence: code entered through a function's slot sees the word that was stored before it.)
  */
 function newBlock(desc: usize): usize {
   const word = ld(desc + DESC_REFRESH);
-  if (word !== 0) {
-    const r = recordOf(ld(word), desc);
+  atomicFence(1);
+  if (word !== 0 && ld(word) !== 0) {
+    const newest = ld(word);
+    // SAFETY: the host's function, which takes the record and returns once they are in place.
+    unsafe {
+      stateDrop(ld(newest + R_WAIT), newest);
+    }
+    const r = recordOf(newest, desc);
     if (r !== 0) {
-      return takeOver(desc, r, newerEntry(ld(word), r));
+      return takeOver(desc, r, newerEntry(newest, r));
     }
   }
   const p = allocBlock(desc);
