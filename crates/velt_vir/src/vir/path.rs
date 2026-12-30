@@ -34,7 +34,12 @@ struct More(NonNull<Proj>);
 const _: () = assert!(size_of::<ProjPath>() == 12 && size_of::<super::Place>() == 16);
 const _: () = assert!(size_of::<Option<ProjPath>>() == size_of::<ProjPath>());
 
-// SAFETY: a path owns its steps, as a boxed slice does, and gives them out only by a borrow of itself.
+const _: () = {
+    const fn both<T: Send + Sync>() {}
+    both::<Proj>()
+};
+// SAFETY: a path owns its steps, as a boxed slice does, and gives them out only by a borrow of itself;
+// they may go to other threads and be read by them (above).
 unsafe impl Send for ProjPath {}
 // SAFETY: as above.
 unsafe impl Sync for ProjPath {}
@@ -281,52 +286,4 @@ impl PartialEq<ProjPath> for Vec<Proj> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vir::{AggId, Ty};
-
-    fn step(i: usize) -> Proj {
-        match i % 3 {
-            0 => Proj::Field(i as u32),
-            1 => Proj::Deref(Ty::Agg(AggId(i as u32))),
-            _ => Proj::Cast(AggId(i as u32)),
-        }
-    }
-
-    /// A path is the list it was made of, whatever is done to it.
-    #[test]
-    fn a_path_is_the_list_of_its_steps() {
-        for n in 0..6 {
-            let list: Vec<Proj> = (0..n).map(step).collect();
-            let path: ProjPath = list.clone().into();
-            assert_eq!((path.len(), path.is_empty()), (n, n == 0));
-            assert_eq!(path, list);
-            assert_eq!(path, ProjPath::from(&list[..]));
-            assert_eq!(path, (0..n).map(step).collect::<ProjPath>());
-            assert_eq!(format!("{path:?}"), format!("{list:?}"));
-            assert_eq!(path.clone().into_vec(), list);
-            assert_eq!(Some(path.clone()).as_deref(), Some(&list[..]));
-
-            let (mut longer, mut other) = (path.clone(), list.clone());
-            longer.push(step(7));
-            other.push(step(7));
-            assert_eq!(longer, other);
-            longer.extend((0..n).map(step));
-            other.extend((0..n).map(step));
-            assert_eq!(longer, other);
-            longer[n] = step(8);
-            other[n] = step(8);
-            assert_eq!(longer, other);
-            assert_eq!((longer.pop(), &longer[..]), (other.pop(), &other[..]));
-
-            for at in 0..=n {
-                let (mut front, mut rest) = (path.clone(), list.clone());
-                assert_eq!(front.split_off(at), rest.split_off(at));
-                assert_eq!(front, rest);
-            }
-            // What was copied from it is as it was.
-            assert_eq!(path, list);
-        }
-        assert_eq!(ProjPath::new().pop(), None);
-    }
-}
+mod tests;
