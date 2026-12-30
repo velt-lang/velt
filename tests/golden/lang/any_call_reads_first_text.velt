@@ -1,0 +1,8 @@
+// `any_call_reads_first_hooks` for the `toString` of an object literal, the only one of the program.
+const o: any = { m: (k: any) => "a" + k, n: 0 };
+function swap(): number { o.m = (k: any) => "b" + k; return 1; }
+function back(): void { o.m = (k: any) => "a" + k; }
+function say(what: string, x: any): void { console.log(what, x, o.m(0)); back(); }
+const lit: any = { toString(): string { swap(); return "l"; } };
+say("literal toString", o.m(`${lit}`));
+say("concat", o.m("" + lit));
