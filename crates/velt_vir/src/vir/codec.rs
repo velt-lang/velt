@@ -5,7 +5,9 @@
 //! - Integers as LEB128 varints, strings as their length and bytes, an enum as a tag byte and its
 //!   fields, `Vec` as its length and elements. Every type is written out field by field (the macros
 //!   destructure each value), so a field added to VIR fails to compile until it is encoded too.
-//! - A source location that is the one written before it is one byte.
+//! - A source location that is the one written before it is one byte. A function's (`Function::locs`) are
+//!   written as runs of the same one: most statements are of the line of the one before.
+//! - A place without a path is one number.
 //! - Cut or damaged bytes decode to `None`, never a panic, and take no more memory than bytes that are
 //!   whole: the first problem empties the [`Reader`], and everything after it decodes as zeros. Damage can
 //!   still give another program (a bit of a number): the caller keeps a checksum.
@@ -35,11 +37,7 @@ pub fn encode(program: &Program) -> Vec<u8> {
 
 /// The program [`encode`] made `bytes` of; `None` when they are not a whole one.
 pub fn decode(bytes: &[u8]) -> Option<Program> {
-    let mut r = Reader {
-        bytes,
-        last: None,
-        failed: false,
-    };
+    let mut r = Reader::new(bytes);
     let program = Program::dec(&mut r);
     (!r.failed && r.bytes.is_empty()).then_some(program)
 }
@@ -52,22 +50,82 @@ pub(super) fn encode_body(f: &Function) -> Packed {
     };
     f.locals.enc(&mut w);
     f.blocks.enc(&mut w);
-    f.locs.enc(&mut w);
-    Packed::of(&w.out)
+    enc_locs(&f.locs, &mut w);
+    Packed::of(&w.out, f.blocks.len())
 }
 
 /// What [`encode_body`] wrote.
 pub(super) fn decode_body(packed: &Packed) -> Option<Body> {
-    let mut r = Reader {
-        bytes: packed.bytes(),
-        last: None,
-        failed: false,
-    };
-    let body = (Codec::dec(&mut r), Codec::dec(&mut r), Codec::dec(&mut r));
+    let mut r = Reader::new(packed.bytes());
+    let body = (Codec::dec(&mut r), Codec::dec(&mut r), dec_locs(&mut r));
     (!r.failed && r.bytes.is_empty()).then_some(body)
 }
 
 type Body = (Vec<LocalDecl>, Vec<BasicBlock>, Vec<Vec<Option<SrcLoc>>>);
+
+/// [`Function::locs`]: each block's number of them, and before the first of a run how long it is, over
+/// the ends of blocks too, and which.
+fn enc_locs(locs: &[Vec<Option<SrcLoc>>], w: &mut Writer) {
+    w.int(locs.len() as u64);
+    let mut left = 0;
+    for (b, block) in locs.iter().enumerate() {
+        w.int(block.len() as u64);
+        let mut at = 0;
+        while let Some(loc) = block.get(at) {
+            if left == 0 {
+                left = run_of(locs, b, at);
+                w.int(left as u64);
+                loc.enc(w);
+            }
+            let here = left.min(block.len() - at);
+            (at, left) = (at + here, left - here);
+        }
+    }
+}
+
+/// How many in a row are the one block `b` has at `at`.
+fn run_of(locs: &[Vec<Option<SrcLoc>>], b: usize, at: usize) -> usize {
+    let loc = locs[b][at];
+    let mut n = 0;
+    let mut rest = &locs[b][at..];
+    for next in &locs[b + 1..] {
+        match rest.iter().position(|l| *l != loc) {
+            Some(end) => return n + end,
+            None => n += rest.len(),
+        }
+        rest = next;
+    }
+    n + rest.iter().position(|l| *l != loc).unwrap_or(rest.len())
+}
+
+/// What [`enc_locs`] wrote. There is one for each statement and each block's end, which take a byte each
+/// at least: more of them than there were bytes can't be true.
+fn dec_locs(r: &mut Reader) -> Vec<Vec<Option<SrcLoc>>> {
+    let blocks = r.length();
+    let mut out = Vec::with_capacity(blocks.min(RESERVE / size_of::<Vec<Option<SrcLoc>>>()));
+    let (mut left, mut loc) = (0, None);
+    for _ in 0..blocks {
+        let n = r.counted();
+        let mut block = Vec::with_capacity(n);
+        while block.len() < n {
+            if left == 0 {
+                (left, loc) = (usize::try_from(r.int()).unwrap_or(0), Codec::dec(r));
+                if left == 0 || r.failed {
+                    r.fail();
+                    return vec![];
+                }
+            }
+            let here = left.min(n - block.len());
+            block.resize(block.len() + here, loc);
+            left -= here;
+        }
+        out.push(block);
+    }
+    if left > 0 {
+        r.fail();
+    }
+    out
+}
 
 struct Writer {
     out: Vec<u8>,
@@ -76,6 +134,8 @@ struct Writer {
 
 struct Reader<'a> {
     bytes: &'a [u8],
+    /// How many more things that are no bytes of their own may come ([`Reader::counted`]).
+    uncounted: usize,
     last: Option<SrcLoc>,
     failed: bool,
 }
@@ -91,6 +151,14 @@ impl Writer {
 }
 
 impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader {
+            bytes,
+            uncounted: bytes.len(),
+            last: None,
+            failed: false,
+        }
+    }
     fn fail(&mut self) {
         self.failed = true;
         self.bytes = &[];
@@ -136,6 +204,21 @@ impl<'a> Reader<'a> {
         match usize::try_from(n) {
             Ok(n) if n <= self.bytes.len() => n,
             _ => {
+                self.fail();
+                0
+            }
+        }
+    }
+    /// A number of things each of which stands for a byte read already: all of them together are no more
+    /// than there were bytes.
+    fn counted(&mut self) -> usize {
+        let n = usize::try_from(self.int()).unwrap_or(usize::MAX);
+        match self.uncounted.checked_sub(n) {
+            Some(left) => {
+                self.uncounted = left;
+                n
+            }
+            None => {
                 self.fail();
                 0
             }
@@ -313,6 +396,33 @@ impl<T: Codec> Codec for Vec<T> {
     }
 }
 
+/// Its local's number twice, and one more where a path follows.
+impl Codec for Place {
+    #[inline]
+    fn enc(&self, w: &mut Writer) {
+        let Place { local, proj } = self;
+        w.int(u64::from(local.0) << 1 | u64::from(!proj.is_empty()));
+        if !proj.is_empty() {
+            proj.enc(w);
+        }
+    }
+    #[inline]
+    fn dec(r: &mut Reader) -> Self {
+        let n = r.int();
+        let local = u32::try_from(n >> 1).unwrap_or_else(|_| {
+            r.fail();
+            0
+        });
+        Place {
+            local: Local(local),
+            proj: match n & 1 {
+                0 => ProjPath::new(),
+                _ => ProjPath::dec(r),
+            },
+        }
+    }
+}
+
 /// As the list of its steps.
 impl Codec for ProjPath {
     fn enc(&self, w: &mut Writer) {
@@ -326,9 +436,13 @@ impl Codec for ProjPath {
         match r.length() {
             0 => ProjPath::new(),
             1 => ProjPath::one(Proj::dec(r)),
-            n => (0..n)
-                .map_while(|_| (!r.failed).then(|| Proj::dec(r)))
-                .collect(),
+            n => {
+                let mut steps = Vec::with_capacity(n.min(RESERVE / size_of::<Proj>()));
+                while steps.len() < n && !r.failed {
+                    steps.push(Proj::dec(r));
+                }
+                steps.into()
+            }
         }
     }
 }
@@ -490,7 +604,6 @@ structs! {
     ParamAttrs { noalias, readonly, frozen, nonnull, dereferenceable }
     LocalDecl { ty, name, debug, lent, counts_live }
     BasicBlock { stmts, term }
-    Place { local, proj }
     PtrCallee { target, params, ret }
     ExternFn { symbol, params, ret, noreturn, host, c_decl, variadic, c_abi }
     CAbi { params, ret, fixed }
@@ -507,19 +620,20 @@ macro_rules! function {
         impl Codec for Function {
             fn enc(&self, w: &mut Writer) {
                 let whole = self.whole();
-                let Function { $($f,)* packed: _ } = &*whole;
+                let Function { $($f,)* locs, packed: _ } = &*whole;
                 $($f.enc(w);)*
+                enc_locs(locs, w);
             }
             fn dec(r: &mut Reader) -> Self {
                 $(let $f = Codec::dec(r);)*
-                Function { $($f,)* packed: Packed::default() }
+                Function { $($f,)* locs: dec_locs(r), packed: Packed::default() }
             }
         }
     };
 }
 
 function! {
-    symbol, params, ret, locals, blocks, linkage, locs, param_attrs, is_poll, target, baseline,
+    symbol, params, ret, locals, blocks, linkage, param_attrs, is_poll, target, baseline,
     cold, rare, keeps_registers, inline, inline_calls, stops_unwind, called_by_name, c_abi
 }
 

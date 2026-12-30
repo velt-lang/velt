@@ -79,6 +79,14 @@ pub fn serve_reloads(
                 );
                 ran = start(&carried);
             }
+            // Before the bodies are put away, which it reads.
+            let keep = |session: &mut DevSession, carried: &Carried| {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+                    session.keep_running(running);
+                }
+            };
+            keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
             while let Some(changed) = requests.wait() {
                 step(Step::Started);
@@ -136,10 +144,7 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
+                keep(&mut session, &carried);
                 requests.next();
                 carried.prepare(&requests.waiting);
             }
@@ -599,6 +604,7 @@ fn attempt(
     session.retired_bytes_are(carried.retired.retired_bytes());
     session.edited_are(changes.edited.clone());
     session.widening(carried.params.widened(&sess.dev_params));
+    session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),

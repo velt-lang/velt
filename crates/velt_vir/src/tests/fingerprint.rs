@@ -671,6 +671,35 @@ fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key()
     );
 }
 
+/// Each word that names a hook's function is its entry point, wherever it stands; no other word is, nor
+/// one the name is a part of.
+#[test]
+fn a_hook_is_spelled_as_its_entry_in_any_place() {
+    use crate::fingerprint::{fingerprint, hooks_as_entries};
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    let mut hooks = HOOKS.iter().filter(|h| h.prebuilt);
+    let mut next = || {
+        let h = hooks.next().expect("two prebuilt hooks");
+        (crate::mangle::mangle(h.qualified()), prebuilt::symbol(h))
+    };
+    let ((a, to_a), (b, to_b)) = (next(), next());
+    let same = |text: String, spelled: String| {
+        assert_eq!(hooks_as_entries(&text), fingerprint(&spelled), "{text}");
+    };
+    same(format!("F{a}"), format!("E{to_a}"));
+    same(
+        format!("fn F{a} F{b}\nF{b}\n F{a} Fé\n"),
+        format!("fn E{to_a} E{to_b}\nE{to_b}\n E{to_a} Fé\n"),
+    );
+    for text in [
+        "".into(),
+        "F".into(),
+        format!("F{a}x xF{a} {a} F_{b}\nFF{a}"),
+    ] {
+        same(text.clone(), text);
+    }
+}
+
 /// A static counts by its bytes, however alike two look written out, by their number and by its
 /// alignment; the same one twice is one.
 #[test]
