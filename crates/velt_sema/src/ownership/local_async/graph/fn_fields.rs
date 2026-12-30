@@ -40,6 +40,9 @@ pub(in crate::ownership::local_async) struct FnFields {
     /// The fields that may hold one, whatever the nodes say: those of an object made from a
     /// dynamic value, and those an initializer outside every function body stores in.
     open_keys: FxHashSet<FieldKey>,
+    /// Literal stores with a generic field type. These have no function node
+    /// in the body that makes the object, even for a function at the call.
+    generic_literals: FxHashSet<FieldKey>,
     /// The program stores functions where the graph can't tell the field (`o[k] = f` in a generic
     /// function): every field is open.
     all_open: bool,
@@ -146,6 +149,9 @@ impl FnFields {
     /// May the field hold a function the graph can't trace?
     pub(in crate::ownership::local_async) fn is_open(&self, key: &FieldKey) -> bool {
         self.all_open
+            // With no field graph, keep the type rule for fields a generic
+            // literal can fill. An unrelated empty field still holds nothing.
+            || (self.nodes.is_empty() && self.generic_literals.contains(key))
             || self.is_open_key(key)
             || self.nodes_of(key).iter().any(|&n| self.open_node(n))
     }
@@ -218,6 +224,23 @@ impl Walk<'_, '_> {
         self.g.seeds.push((n, STORED, None));
         self.g.fn_fields.nodes.insert(key, n);
         Some(n)
+    }
+
+    /// A caller may see a function field for `{ v: x }` with `x: T` or
+    /// `x: (s: T) => void`, where the literal has no node for `v`.
+    pub(super) fn untraced_literal_field(&mut self, def: DefId, index: u32) {
+        let Some(a) = self.cx.adt(def) else { return };
+        let Some(f) = a.fields.get(index as usize) else {
+            return;
+        };
+        let t = self.cx.ty.opt_payload(f.ty).unwrap_or(f.ty);
+        if matches!(self.cx.ty.kind(t), TyKind::Param(_))
+            || (types::fn_like(self.cx, t) && types::mentions_param(self.cx, t))
+        {
+            if let Some(key) = field_key(self.cx, def, index) {
+                self.g.fn_fields.generic_literals.insert(key);
+            }
+        }
     }
 
     /// The class or object type, and the index, of the field `place` is.
