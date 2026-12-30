@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn a_short_entry_is_never_nested_too_deep() {
         for level in [in_cast as fn(Expr) -> ExprKind, in_block] {
-            let mut e = expr(ExprKind::Lit(Lit::Int(1)));
+            let mut e = expr(ExprKind::Lit(Lit::Int(velt_common::U128::new(1))));
             let mut levels = 0;
             loop {
                 let next = expr(level(e.clone()));

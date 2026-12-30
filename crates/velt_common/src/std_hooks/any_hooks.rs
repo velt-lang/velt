@@ -19,6 +19,10 @@ macro_rules! with_any_hooks {
             /// What was built from `(src, type id)` by the conversion whose memo's word is at
             /// `memo`, else 0 with the new object `made` recorded.
             any_memo_take => lang_hooks_any_memo, "anyMemoTake", sig((usize, usize, u64, usize) -> usize), lowered, constructs(Dynamic);
+            /// How many objects the conversion whose memo's word is at `memo` has built.
+            any_memo_built => lang_hooks_any_memo, "anyMemoBuilt", sig((usize) -> usize), lowered, constructs(Dynamic);
+            /// Forgets the objects it built after so many: they were dropped.
+            any_memo_forget => lang_hooks_any_memo, "anyMemoForget", sig((usize, usize) -> void), lowered, constructs(Dynamic);
             /// Gives back the table of the memo whose word is at `memo`, if it made one.
             any_memo_free => lang_hooks_any_memo, "anyMemoFree", sig((usize) -> void), lowered, constructs(Dynamic);
             // any_text.velt: the text of an `any` (`velt_sema` `any_text.rs`); lowering keeps one

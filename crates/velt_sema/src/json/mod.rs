@@ -531,7 +531,7 @@ impl Walk<'_> {
             u.guards.push(guard);
         }
         if let E::New { def, type_args, .. } = &e.kind {
-            news.push((*def, type_args.clone(), e.span, guard));
+            news.push((*def, type_args.to_vec(), e.span, guard));
         }
         match &e.kind {
             E::ToDyn { expr, impl_index } => match Some(*impl_index) == self.ids.any_impl {

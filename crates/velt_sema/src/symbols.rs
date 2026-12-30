@@ -248,7 +248,7 @@ impl Ctx<'_> {
             span,
         };
         let args = vec![
-            lit(hir::Lit::Int(id), self.ty.i64),
+            lit(hir::Lit::Int(velt_common::U128::new(id)), self.ty.i64),
             lit(
                 hir::Lit::Str(desc.clone().unwrap_or_default()),
                 self.ty.str_,

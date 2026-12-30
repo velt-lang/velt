@@ -76,7 +76,9 @@ impl FnCx<'_, '_> {
                     let (ty, b) = (h.ty, self.cx.ty.bool_);
                     let at = self.temp_ident("#found", h, &mut stmts);
                     let [found, first] = [(); 2].map(|()| self.expr(&at, None, Want::Borrow));
-                    let [zero, one] = [0, 1].map(|n| self.mk(H::Lit(hir::Lit::Int(n)), ty, span));
+                    let [zero, one] = [0, 1].map(|n| {
+                        self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(n))), ty, span)
+                    });
                     let none = H::Unary {
                         op: hir::UnOp::Neg,
                         expr: Box::new(one),

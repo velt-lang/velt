@@ -121,10 +121,10 @@ impl FnCx<'_, '_> {
             return;
         };
         let (ty, span) = (init.ty, init.span);
-        let place = std::mem::replace(init, self.error_expr(span));
+        let place = std::mem::replace(init, Box::new(self.error_expr(span)));
         let kind = H::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
-            args: vec![place],
+            args: vec![*place],
         };
         let init = self.mk(kind, ty, span);
         s.kind = hir::StmtKind::Let {

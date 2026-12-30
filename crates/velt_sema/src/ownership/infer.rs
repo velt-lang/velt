@@ -80,6 +80,7 @@ pub(super) fn settle_kept_fns(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mut
 
 /// What is done of `d`'s body once every mode is settled.
 pub(super) fn finish_body(cx: &mut Ctx, d: DefId) {
+    velt_common::give_up::point();
     with_body(cx, d, |cx, f| {
         super::finish::reassigned_fixed_params(cx, d, f);
         super::finish::soft_args(cx, d, f);
@@ -131,6 +132,7 @@ fn fixpoint(
     // after a few visits per body; the cap only stops a runaway loop (an ICE).
     let (mut visits, cap) = (0, 64 * fns.len() + 10_000);
     while let Some(d) = work.next_body() {
+        velt_common::give_up::point();
         visits += 1;
         if visits > cap {
             // Reported in every build: bodies not visited again keep modes that are too weak,

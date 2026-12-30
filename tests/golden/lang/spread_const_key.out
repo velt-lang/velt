@@ -1,0 +1,27 @@
+after {"a":1,"x-y":2,"z":3}
+before {"x-y":9,"a":1,"z":3}
+between {"a":1,"k":"z","x-y":"str"}
+str
+imported {"a":1,"x-y":9,"z":3,"im-p":2}
+namespace {"a":1,"x-y":9,"z":3,"im-p":2}
+template {"a":1,"x-y":9,"z":3,"t-t":2}
+copy {"a":1,"x-y":2,"z":3}
+number {"5":2,"a":1,"x-y":9,"z":3}
+let {"a":1,"x-y":9,"z":3,"le-t":2}
+let {"a":1,"x-y":9,"z":3,"other":2}
+call {"a":1,"x-y":9,"z":3,"ca-ll":2}
+quoted {"a":1,"k":"s","[KEY]":2}
+7 7 true a,k,x-y
+a 1
+k s
+x-y 1
+a,k,x-y 7 7
+8
+5 6 a,k,t-t {"a":1,"k":"s","t-t":6}
+nested {"a":1,"k":"s","inner":{"a":1,"k":"s","x-y":{"a":1,"k":"s","im-p":1}}}
+1
+1 {"a":1,"k":"s","x-y":1}
+declared {"a":1,"k":"s","x-y":3}
+local {"a":1,"he-re":4,"x-y":5}
+generic {"q":1,"x-y":1,"im-p":2}
+generic {"x-y":1,"z":1,"im-p":2}

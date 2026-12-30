@@ -122,7 +122,7 @@ impl FnLower<'_, '_> {
         hir::Expr {
             kind: hir::ExprKind::New {
                 def,
-                type_args: vec![],
+                type_args: vec![].into(),
                 args,
             },
             ty: te,
