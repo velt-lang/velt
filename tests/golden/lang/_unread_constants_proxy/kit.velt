@@ -1,0 +1,47 @@
+export class Theme {
+  size: number = 1;
+}
+
+export class Seen {
+  size: number = 2;
+}
+
+interface Sized {
+  size: number;
+}
+
+function ofTheme(t: Theme): () => number {
+  return () => t.size;
+}
+
+function ofSeen(s: Seen): () => number {
+  const size = s.size;
+  return () => size;
+}
+
+function ofSized<T extends Sized>(t: T): () => number {
+  const size = t.size;
+  return () => size;
+}
+
+function watched(name: string): Seen {
+  return new Proxy(new Seen() as any, {
+    get(t: any, k: any): any {
+      console.log(name, "is asked for", String(k));
+      return t[k];
+    },
+  }) as Seen;
+}
+
+const theme = new Theme();
+const first = watched("first");
+const second = watched("second");
+
+// Nothing reads these. Making the first does nothing; each of the others asks a handler.
+export const quiet = ofTheme(theme);
+export const asks = ofSeen(first);
+export const asksToo = ofSized(second);
+
+export function used(): string {
+  return "used";
+}
