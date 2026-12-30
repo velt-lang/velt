@@ -12,6 +12,7 @@ use super::array_views::ArrayTraps;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::traps::Makes;
+use super::trial::{narrow, Below};
 use super::types::{alike, fill, Binds};
 pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
 use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
@@ -93,8 +94,9 @@ pub(super) struct Solver<'p, 't> {
     /// Does std run accessors on another object than their own (`Intrinsic::AnyAccessor`)?
     pub(super) asks_accessors: bool,
     pub(super) makers: Makers,
+    pub(super) below: Below,
     /// Who throws when the node does.
-    then: FxHashMap<Node, Vec<Node>>,
+    pub(super) then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
     values: FxHashSet<TyId>,
     pub(super) yes: FxHashSet<Node>,
@@ -118,6 +120,7 @@ impl<'p, 't> Solver<'p, 't> {
             missed: BTreeSet::new(),
             awaits: vec![],
             sources: vec![],
+            below: Below::default(),
             fixed: FxHashSet::default(),
             by: FxHashMap::default(),
             made: vec![],
@@ -191,18 +194,6 @@ impl<'p, 't> Solver<'p, 't> {
         self.trap_flags();
         self.read_bodies((0..p.defs.len() as u32).map(DefId), missed);
         self.read_tables();
-    }
-
-    fn trial_fields(&self) -> bool {
-        !std::env::var_os("VELT_TRIAL_VIEWS").is_some_and(|v| v == "arrays")
-    }
-
-    /// Trial for #8084: a read of what may be a view may throw the error of its conversion.
-    pub(super) fn trial(&self) -> bool {
-        let views = !self.p.object_views.pairs.is_empty()
-            || !self.viewed.is_empty()
-            || !self.records.is_empty();
-        views && std::env::var_os("VELT_TRIAL_VIEWS").is_some()
     }
 
     pub(super) fn trap_flags(&mut self) {
@@ -429,6 +420,7 @@ impl<'p, 't> Solver<'p, 't> {
             self.makes = self.makes.with(w.makes);
         }
         let (made, closures, found) = (w.made, w.closures, w.found);
+        self.below.under.extend(w.under);
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
         for (d, targs, t) in made {
@@ -493,7 +485,7 @@ impl<'p, 't> Solver<'p, 't> {
 
     /// The function types a source throws by where the callee does by its type parameters', in
     /// the terms of the body it is in.
-    fn values_of(&mut self, s: &Source) -> Vec<TyId> {
+    pub(super) fn values_of(&mut self, s: &Source) -> Vec<TyId> {
         let (n, targs) = match s {
             Source::Value(t) | Source::Viewed(t) => return vec![*t],
             // Asked for as a pointer to it, which is no value that throws.
@@ -669,10 +661,15 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                     let t = fill(self.types, t, &vec![]);
                     self.value(t, 0);
+                    if narrow() && matches!(self.types.kind(t), TyKind::Array(_)) {
+                        self.below.reads.push((t, n));
+                        continue;
+                    }
                     self.edge(Node::Value(t), n);
                 }
             }
         }
+        self.reads_below_a_try();
     }
 
     /// Finds what makes a value of the function type `t` throw.

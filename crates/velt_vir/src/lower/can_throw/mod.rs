@@ -45,6 +45,7 @@ mod stored_lists;
 mod tables;
 mod texts;
 mod traps;
+mod trial;
 mod types;
 mod which;
 

@@ -100,6 +100,9 @@ pub(super) struct Scan<'p, 'v> {
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
+    /// Trial (#8084): in how many `try`s with a `finally`, and what may throw in any `try`.
+    finals: u32,
+    pub under: Vec<Source>,
     /// The variables that hold a generator a call has just made, with its function.
     pub(super) made_here: FxHashMap<LocalId, (DefId, Vec<TyId>)>,
     /// The list literals that are only stored ([`Scan::stored`]), by their place.
@@ -143,6 +146,8 @@ impl<'p> Scan<'p, '_> {
             raw: vec![],
             walked: None,
             caught: 0,
+            finals: 0,
+            under: vec![],
             made_here: FxHashMap::default(),
             fresh: FxHashSet::default(),
             finally_throws: false,
@@ -150,6 +155,9 @@ impl<'p> Scan<'p, '_> {
     }
 
     pub(super) fn source(&mut self, s: Source) {
+        if self.caught + self.finals > 0 && !self.under.contains(&s) {
+            self.under.push(s.clone());
+        }
         if self.caught == 0 && !self.found.contains(&s) {
             self.found.push(s);
         }
@@ -289,7 +297,9 @@ impl<'p> Scan<'p, '_> {
                 // Without a local nothing was found to catch: what throws there is no error.
                 let takes = matches!(catch, Some((Some(_), _)));
                 self.caught += u32::from(takes);
+                self.finals += u32::from(finally.is_some());
                 self.block(body);
+                self.finals -= u32::from(finally.is_some());
                 self.caught -= u32::from(takes);
                 if let Some((_, b)) = catch {
                     self.block(b);
