@@ -4,7 +4,7 @@
 // that response only (its connection is cut, #2008): the server keeps serving.
 import { utf8Encode } from "velt/encoding";
 import { BodyStream } from "velt/net/http";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 // Reads `req` while the response is sent, after its handler returned.
 async function* late(req: Request): AsyncGenerator<u8[]> {
