@@ -27,6 +27,7 @@ mod calm;
 mod edits;
 mod generated;
 mod held;
+mod made;
 #[cfg(test)]
 mod missing;
 mod promises;
@@ -61,6 +62,9 @@ use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
 pub(super) use calm::Calm;
+use made::Made;
+#[cfg(test)]
+pub(crate) use made::MADE_COMPARED;
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses, solved_in};
 pub(super) use scan::finally_may_throw;
@@ -121,18 +125,6 @@ impl Closures<'_> {
     fn callee(&self, f: &Expr) -> Option<DefId> {
         self.known.closure(self.hir, f)
     }
-}
-
-/// A function made a value, or the generator a generator function's call gives.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Made {
-    ty: TyId,
-    of: DefId,
-    generator: bool,
-    /// It throws whatever its type arguments are.
-    throws: bool,
-    /// The function types it throws by, in the type parameters `ty` is written with.
-    by: Vec<TyId>,
 }
 
 /// The answers of a program.
