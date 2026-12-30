@@ -24,7 +24,8 @@
 //! names the prelude's; a user type of that name only loses the hoist).
 
 use velt_vir::vir::{
-    AggLayout, Function, Local, LocalDecl, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggLayout, Function, Local, LocalDecl, Operand, Place, Proj, ProjPath, Rvalue, Stmt,
+    Terminator, Ty,
 };
 
 use crate::noalias::fresh_entry;
@@ -73,7 +74,7 @@ struct Field {
 /// way, and lowering passes an array field to a function by its address, so those reads count as
 /// `p`'s. Computed as the largest such set: start from every candidate and drop the ones with an
 /// assignment of another kind until nothing changes.
-fn copies(func: &Function, p: Local) -> Vec<Option<Vec<Proj>>> {
+fn copies(func: &Function, p: Local) -> Vec<Option<ProjPath>> {
     let n = func.locals.len();
     let params = func.params.len();
     let mut cand: Vec<bool> = (0..n)
@@ -94,7 +95,7 @@ fn copies(func: &Function, p: Local) -> Vec<Option<Vec<Proj>>> {
             if place.proj.is_empty() {
                 let from = match rv {
                     Rvalue::Use(Operand::Copy(src)) if src.proj.is_empty() => {
-                        Some((src.local.0 as usize, vec![]))
+                        Some((src.local.0 as usize, ProjPath::new()))
                     }
                     Rvalue::AddrOf(src)
                         if matches!(src.proj.first(), Some(Proj::Deref(_)))
@@ -122,9 +123,9 @@ fn copies(func: &Function, p: Local) -> Vec<Option<Vec<Proj>>> {
     // Each candidate's prefix: every assignment of it must give the same one. A copy of a
     // candidate not yet resolved waits for it (definitions are in block order, not dataflow
     // order); once nothing changes, every name is checked against all its assignments again.
-    let mut names: Vec<Option<Vec<Proj>>> = vec![None; n];
-    names[p.0 as usize] = Some(vec![]);
-    let prefix_of = |names: &[Option<Vec<Proj>>], from: &Option<Source>| {
+    let mut names: Vec<Option<ProjPath>> = vec![None; n];
+    names[p.0 as usize] = Some(ProjPath::new());
+    let prefix_of = |names: &[Option<ProjPath>], from: &Option<Source>| {
         from.as_ref().and_then(|(src, proj)| {
             let base = names[*src].as_ref()?;
             if proj.is_empty() {
@@ -180,11 +181,11 @@ fn copies(func: &Function, p: Local) -> Vec<Option<Vec<Proj>>> {
 
 /// A name's source: the local it copies or takes an address in, and the projections of that
 /// address (empty for a copy).
-type Source = (usize, Vec<Proj>);
+type Source = (usize, ProjPath);
 
 /// The place `pl` (of a name of `p`) as a place of `p` itself: `(*q as U).rest` with
 /// `q = &(*p as T).f.g` is `(*p as T).f.g.rest` when `U` is the type at `T.f.g`.
-fn canon(aggs: &[AggLayout], names: &[Option<Vec<Proj>>], p: Local, pl: &Place) -> Option<Place> {
+fn canon(aggs: &[AggLayout], names: &[Option<ProjPath>], p: Local, pl: &Place) -> Option<Place> {
     let prefix = names.get(pl.local.0 as usize)?.as_ref()?;
     if prefix.is_empty() {
         return Some(Place {
@@ -219,7 +220,7 @@ fn canon(aggs: &[AggLayout], names: &[Option<Vec<Proj>>], p: Local, pl: &Place) 
 fn scan(
     aggs: &[AggLayout],
     func: &Function,
-    names: &[Option<Vec<Proj>>],
+    names: &[Option<ProjPath>],
     p: Local,
     valid: u64,
 ) -> Vec<Field> {
@@ -358,7 +359,7 @@ fn walk(aggs: &[AggLayout], pl: &Place) -> Option<Walk> {
 fn promote(
     aggs: &[AggLayout],
     func: &mut Function,
-    names: &[Option<Vec<Proj>>],
+    names: &[Option<ProjPath>],
     p: Local,
     fields: Vec<Field>,
 ) {
@@ -426,7 +427,10 @@ fn promote(
         .map(|(f, &l)| {
             let mut proj = vec![Proj::Deref(f.pointee)];
             proj.extend(f.path.iter().map(|n| Proj::Field(*n)));
-            let from = Place { local: p, proj };
+            let from = Place {
+                local: p,
+                proj: proj.into(),
+            };
             Stmt::Assign(Place::local(l), Rvalue::Use(Operand::Copy(from)))
         })
         .collect();

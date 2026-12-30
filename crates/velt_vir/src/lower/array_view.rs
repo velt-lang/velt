@@ -614,7 +614,7 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(t);
         let arr = Place {
             local: p,
-            proj: vec![Proj::Deref(payload)],
+            proj: [Proj::Deref(payload)].into(),
         };
         let (_, v) = self.array_view_of_hdr(&arr);
         self.view_unlist(e, &v);
