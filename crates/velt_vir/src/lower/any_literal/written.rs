@@ -217,6 +217,7 @@ impl FnLower<'_, '_> {
             true => {
                 let mut all = self.view_sources(core);
                 all.extend(from);
+                super::once_each(&mut all);
                 all
             }
             false => from,

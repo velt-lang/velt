@@ -10,6 +10,9 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
+/// How many types [`FnLower::checks_members`] looks at for one answer.
+const ROUNDS: usize = 10_000;
+
 impl FnLower<'_, '_> {
     /// [`Self::any_holds_literal`] for the member `l` of a union (`1 | 2`): no for a number in a
     /// member of an object that is copied (`FnLower::copied_members`).
@@ -136,11 +139,18 @@ impl FnLower<'_, '_> {
     }
 
     /// Has `ty`, or an object type it holds, a member [`Self::literal_members_fit`] checks? With `numbers`,
-    /// one of an integer type alone. Each type is looked at once, however many name it.
+    /// one of an integer type alone. Each type is looked at once for the same types of the object's members,
+    /// each named once ([`once_each`]): a type that holds itself comes back with the same ones. After
+    /// [`ROUNDS`] of them the answer is yes: the program looks, where it might not have to.
     pub(super) fn checks_members(&mut self, sources: &[TyId], ty: TyId, numbers: bool) -> bool {
         let mut work = vec![(sources.to_vec(), ty)];
         let mut seen = FxHashSet::from_iter(work.clone());
+        let mut rounds = 0;
         while let Some((sources, ty)) = work.pop() {
+            rounds += 1;
+            if rounds > ROUNDS {
+                return true;
+            }
             for (_, from, to) in self.shared_members(&sources, ty) {
                 let core = self.option_core(to);
                 let from = self.member_sources(from, core);
@@ -194,6 +204,7 @@ impl FnLower<'_, '_> {
                     from.push(self.option_core(t));
                 }
             }
+            once_each(&mut from);
             if !from.is_empty() {
                 out.push((name, from, to));
             }
@@ -216,4 +227,10 @@ impl FnLower<'_, '_> {
             false => matches!(self.cx.kind(t), TyKind::Literal(_)),
         }
     }
+}
+
+/// `types` without repeats, in the order they came in.
+fn once_each(types: &mut Vec<TyId>) {
+    let mut seen = FxHashSet::default();
+    types.retain(|&t| seen.insert(t));
 }
