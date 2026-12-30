@@ -277,7 +277,8 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
 
 /// The passes from `demote_local_closures` on: the ones whose errors may come from a held
 /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
-/// how many definitions there were then; `None` when the program is checked again anyway.
+/// how many definitions there were then; `None` when the program is checked again anyway, or they were not
+/// asked for ([`kept_calls`]).
 fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
@@ -312,19 +313,22 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
+    let mut calls = kept_calls::Way::of(cx);
     let uses = timings::pass("record_keys::check_instantiations", || {
-        record_keys::check_instantiations(cx)
+        calls.first(cx, record_keys::check_instantiations)
     });
     let defs = cx.defs.len();
     timings::pass("json::check_json_types", || json::check_json_types(cx));
-    timings::pass("struct_tuples::check_instantiations", || {
-        struct_tuples::check_instantiations(cx);
-        struct_tuples::check_generic_bodies(cx, &uses);
-        struct_tuples::check_field_writes(cx, &uses);
-        struct_tuples::check_proxy_targets(cx, &uses)
-    });
-    timings::pass("undefined_args::check_instantiations", || {
-        undefined_args::check_instantiations(cx)
+    calls.second(cx, uses.as_deref(), |cx, uses| {
+        timings::pass("struct_tuples::check_instantiations", || {
+            struct_tuples::check_instantiations(cx);
+            struct_tuples::check_generic_bodies(cx, uses);
+            struct_tuples::check_field_writes(cx, uses);
+            struct_tuples::check_proxy_targets(cx, uses)
+        });
+        timings::pass("undefined_args::check_instantiations", || {
+            undefined_args::check_instantiations(cx)
+        });
     });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
@@ -370,5 +374,5 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("weak_threads::check", || {
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
-    Some((uses, defs))
+    Some((uses?, defs))
 }

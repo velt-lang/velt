@@ -166,6 +166,7 @@ mod js_api;
 mod json;
 mod kept;
 mod kept_c;
+mod kept_calls;
 mod kept_checks;
 mod kept_const_reads;
 mod kept_consts;

@@ -5,67 +5,21 @@
 
 mod common;
 
+use common::kept::{each_of, kept, padded};
 use common::programs::load_src;
-use velt_sema::generated::GenInput;
-use velt_sema::{check_generating_kept, CheckOptions, Checked, KeptCheck};
+use velt_sema::{CheckOptions, KeptCheck};
 
-fn kept(src: &str) -> KeptCheck {
-    let l = load_src(src);
-    let modules = l.modules;
-    let input = GenInput::default();
-    let options = CheckOptions::default();
-    let ((out, diags), pending) =
-        check_generating_kept(&modules, l.root, options, &input, &[], None, None);
-    assert!(
-        matches!(out, Some(Checked::Program(_))),
-        "the program checks: {diags:?}"
-    );
-    let pending = pending.expect("a kept check");
-    // SAFETY: `modules` is the vector the check was given, alive and unchanged since.
-    let kept = unsafe { pending.adopt(modules, vec![], None) };
-    let kept = kept.ok().expect("the same modules");
-    kept.prepare(&Default::default());
-    kept
-}
-
-/// `code` as long as any other here: an edit that moves the definitions after it is shifted by the driver,
-/// which these tests go without.
-fn padded(code: &str) -> String {
-    assert!(code.len() <= 48, "{code}");
-    format!("{code:<48}")
-}
-
-/// Why a reload of `src` with `from` ([`padded`]) replaced in function `f` asks the lock checks of the whole program;
+/// Why a reload of `src` with `from` replaced in function `f` asks the lock checks of the whole program;
 /// `None`: it doesn't.
 fn asked_for(kept: &KeptCheck, src: &str, f: &str, from: &str, to: &str) -> Option<String> {
-    let from = padded(from);
-    assert_eq!(src.matches(&from).count(), 1, "{from}");
-    let l = load_src(&src.replacen(&from, &padded(to), 1));
-    let names = [("main".to_string(), f.to_string())];
-    kept.prepare(&Default::default());
-    let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
-    r.unwrap_or_else(|e| panic!("{to}: {e}"));
-    assert_eq!(kept.over_the_whole_program(), None, "{to}: the modes");
-    kept.checks_over_the_whole_program()
+    common::kept::asked_for(kept, src, f, (from, to), |k| {
+        k.checks_over_the_whole_program()
+    })
 }
 
-/// Each of `edits` of function `far`: what replaces `HERE;`, and why it asks, all of one kept check; and taken
-/// out again, from a kept check that has it.
+/// Each of `edits` of function `far`, put in and taken out again: what replaces `HERE;`, and why it asks.
 fn each(src: &str, edits: &[(&str, Option<&str>)]) {
-    let src = src.replace("HERE;", &padded("n += 1;"));
-    let kept = kept(&src);
-    let told: Vec<_> = (edits.iter())
-        .map(|(to, _)| asked_for(&kept, &src, "far", "n += 1;", to))
-        .collect();
-    let expected: Vec<_> = (edits.iter())
-        .map(|(_, why)| why.map(str::to_string))
-        .collect();
-    assert_eq!(told, expected);
-    for (to, why) in edits {
-        let with = src.replacen(&padded("n += 1;"), &padded(to), 1);
-        let back = asked_for(&self::kept(&with), &with, "far", to, "n += 1;");
-        assert_eq!(back.as_deref(), *why, "{to} taken out");
-    }
+    each_of(src, edits, |k| k.checks_over_the_whole_program());
 }
 
 const MADE: Option<&str> = Some("the functions it makes or gives to others");
