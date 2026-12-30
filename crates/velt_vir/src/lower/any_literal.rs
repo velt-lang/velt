@@ -62,12 +62,14 @@ impl FnLower<'_, '_> {
     /// (`{ mode: string }` seen as a `{ mode: "on" | "off" }`)? `None` where there is no such
     /// member. Asked before a view is made: a value that doesn't fit is the conversion's
     /// `TypeError`, where a `catch` around it takes it, not that of a later read. So is a number that an
-    /// integer field doesn't hold, in what a write or an argument passes (any_literal/written.rs).
+    /// integer field doesn't hold, in what a write or an argument passes (any_literal/written.rs), but in the
+    /// objects of the fields `seen`, which the conversion looks through by itself.
     pub(super) fn literal_members_fit(
         &mut self,
         p: &Place,
         sources: &[TyId],
         ty: TyId,
+        seen: &[String],
     ) -> Option<Operand> {
         let numbers = self.keeps_members && self.checks_members(sources, ty, true);
         let kept = std::mem::take(&mut self.keeps_members);
@@ -82,7 +84,7 @@ impl FnLower<'_, '_> {
         }
         self.keeps_members = kept;
         if let Some(fits) = fits.as_ref().filter(|_| numbers) {
-            self.and_written_members(p, sources, ty, fits);
+            self.and_written_members(p, sources, (ty, fits), seen);
         }
         fits.map(Operand::Copy)
     }

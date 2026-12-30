@@ -314,9 +314,11 @@ pub(crate) enum Glue {
     /// `(any, depth) -> ok`: does the object or tuple the `any` at `any` holds have what the type
     /// requires, `depth` objects in objects looked into (any_union_object.rs)?
     AnyMembersFit,
-    /// `(any, up, left) -> ok`: do the members of the object the `any` at `any` holds fit, passed by a
-    /// write? `up`: the calls it is asked from; `left`: a count (any_literal/written.rs).
+    /// `(any, left) -> ok`: do the members of the object the `any` at `any` holds fit, passed by a
+    /// write? `left`: a count (any_literal/written.rs).
     AnyWritten,
+    /// `(any, note, left) -> ok`: as it, for each object within. `note`: where this one is noted.
+    AnyWrittenIn,
     /// `(value)`: the array, tuple and record views in the value keep their numbers, or stop with
     /// the `TypeError` where a read reaches one the integer type can't hold (any_kept.rs).
     AnyNumbersKept,
@@ -461,7 +463,8 @@ impl Glue {
             Glue::AnyWalk(of) | Glue::AnyFill(of) => of.glue().sig(),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
-            Glue::AnyWritten => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::AnyWritten => (vec![Ptr, Ptr], Bool),
+            Glue::AnyWrittenIn => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught | Glue::ReportMain | Glue::CallPlain => {
                 (vec![Ptr], Unit)
@@ -616,7 +619,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyWalk(of) | Glue::AnyFill(of) => lw.any_part_body(&args, (g, of), ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
-            Glue::AnyWritten => {
+            Glue::AnyWritten => lw.written_start_body(args[0], args[1], ty),
+            Glue::AnyWrittenIn => {
                 lw.keeps_members = true;
                 lw.written_body([args[0], args[1], args[2]], ty);
             }

@@ -794,7 +794,7 @@ fn what_a_write_looks_at_grows_with_the_types_not_with_the_ways_through_them() {
     let mut lines = vec![];
     for n in [4, 6, 8] {
         let vir = vir_with("ring", &program(n), &[]);
-        let looks = |l: &&str| l.starts_with("fn#") && l.contains("_Ganywritten_");
+        let looks = |l: &&str| l.starts_with("fn#") && l.contains("_Ganywrittenin_");
         assert_eq!(vir.lines().filter(looks).count(), n, "of {n} types");
         lines.push(vir.lines().count());
         // (Before a program of more types, which has no end where this one is too long.)
@@ -802,4 +802,39 @@ fn what_a_write_looks_at_grows_with_the_types_not_with_the_ways_through_them() {
     }
     let (first, second) = (lines[1] - lines[0], lines[2] - lines[1]);
     assert!(second < 2 * first, "two types more: {lines:?}");
+}
+
+/// A write in a function that is passed to one with a `catch`, of a list: its view looks through each
+/// object as it is made. The look that a write starts with leaves those to it: where each of them started
+/// one of its own, of 100 objects, the write of a long list took 300 times as long.
+#[test]
+fn a_view_that_looks_through_its_object_leaves_what_it_looks_at_to_it() {
+    const LIST: &str = "type List = { v: i32; next: List | null };
+class H { list: List | null = null }
+const h = new H();
+const w: any = h;
+function attempt(f: () => void): void {
+  try { f(); } catch (e) { console.log((e as Error).message); }
+}
+function listOf(n: number, last: number): any {
+  let l: any = { v: last, next: null };
+  for (let i = 1; i < n; i++) l = { v: i, next: l };
+  return l;
+}
+const l = listOf(3, 5);
+attempt(() => { w.list = l; });
+console.log(h.list!.next!.v);
+";
+    let vir = vir_with("list", LIST, &[]);
+    let (mut of, mut walks, mut asks) = (String::new(), 0, vec![]);
+    for line in vir.lines() {
+        if line.starts_with("fn#") {
+            of = line.to_string();
+            walks += usize::from(of.contains("_Ganywalk"));
+        } else if of.contains("_Ganywalk") && line.contains("_Ganywritten") {
+            asks.push(line);
+        }
+    }
+    assert!(walks > 0, "no view looks through its object:\n{vir}");
+    assert!(asks.is_empty(), "{asks:?}");
 }

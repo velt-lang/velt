@@ -272,7 +272,7 @@ impl FnLower<'_, '_> {
         self.for_view_sources(p, &sources, |lw| {
             // A write's number that doesn't fit stops the write, with a view there or not.
             let fits = match lw.keeps_members {
-                true => lw.literal_members_fit(p, &sources, ty),
+                true => lw.literal_members_fit(p, &sources, ty, &[]),
                 false => None,
             };
             let not = fits.map(|fits| {

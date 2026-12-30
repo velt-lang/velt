@@ -115,6 +115,7 @@ impl Glue {
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
             Glue::AnyWritten => "anywritten",
+            Glue::AnyWrittenIn => "anywrittenin",
             Glue::AnyNumbersKept => "anynumberskept",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
