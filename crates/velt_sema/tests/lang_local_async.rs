@@ -509,3 +509,38 @@ fn guarded_growth_names_the_function_when_the_check_stops_expanding_it() {
         "{errors}"
     );
 }
+
+#[test]
+fn swapping_parameters_does_not_limit_the_other_callers_of_a_recursive_function() {
+    let calls = (0..20)
+        .map(|i| {
+            format!(
+                "relay<[T, {i}], [T, {}]>([x, {i}], [x, {}], true);",
+                i + 20,
+                i + 20
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    ok_src(
+        &r#"
+        function send<T>(x: T): void {
+            const box: T[] = [x];
+            const v: any = box[0];
+            spawn(async () => { const kind = typeof v; });
+        }
+        function relay<A, B>(x: A, y: B, first: boolean): void {
+            send(x);
+            if (first) relay(y, x, false);
+        }
+        function fan<T>(x: T): void { CALLS }
+        async function main() {
+            let n = 0;
+            const jobs: (() => Promise<void>)[] = [async (): Promise<void> => { n++; }];
+            fan(1);
+            await jobs[0]();
+        }
+    "#
+        .replace("CALLS", &calls),
+    );
+}

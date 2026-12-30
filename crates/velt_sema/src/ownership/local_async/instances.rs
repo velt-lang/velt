@@ -49,15 +49,15 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
     }
     let owner = instance_owner(cx, g, c);
     let mut out = vec![];
-    let mut work = vec![(owner, ty, 0)];
+    let mut work = vec![(owner, ty, 0, 0)];
     let mut path = vec![];
     let mut expanded = FxHashMap::<DefId, usize>::default();
     // A function that calls itself, or is reached on two ways, with the same type gives the same.
     let mut seen = FxHashSet::default();
     seen.insert((owner, ty));
-    while let Some((f, t, depth)) = work.pop() {
+    while let Some((f, t, depth, growth)) = work.pop() {
         path.truncate(depth);
-        path.push(f);
+        path.push((f, growth));
         // A method of an object type that goes into `any` or is converted: a dynamic call may
         // reach it with any type arguments, whatever its calls by name give (#2860).
         let escaped_self = matches!(&cx.defs[f.0 as usize], Some(Def::Fn(fd))
@@ -96,21 +96,30 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
             if !seen.insert((owner, s)) {
                 continue;
             }
-            // Multiple growing calls on the same cycle can fork. Count their
-            // distinct results together, even on different branches of the walk.
-            if targs.iter().any(|a| {
+            // Count a substitution only where it closes a cycle on which a
+            // parameter was wrapped. In particular, a recursive call swapping
+            // T and U can have any number of ordinary callers supplying T[].
+            let wraps = targs.iter().any(|a| {
                 !matches!(cx.ty.kind(*a), TyKind::Param(_)) && types::mentions_param(cx, *a)
-            }) && path[..depth].contains(&f)
+            });
+            let next = growth + usize::from(wraps);
+            if next != 0
+                && path
+                    .iter()
+                    .rev()
+                    .find(|(d, _)| *d == owner)
+                    .is_some_and(|(_, prev)| *prev != next)
             {
-                let count = expanded.entry(f).or_default();
+                // Growing calls can fork. Bound the distinct results across branches.
+                let count = expanded.entry(owner).or_default();
                 if *count == RECURSIVE_LIMIT {
-                    g.recursive_limit.set(Some(f));
+                    g.recursive_limit.set(Some(owner));
                     out.push(t);
                     break;
                 }
                 *count += 1;
             }
-            work.push((owner, s, depth + 1));
+            work.push((owner, s, depth + 1, next));
         }
     }
     out.sort_unstable_by_key(|t| t.0);
