@@ -301,7 +301,7 @@ impl Ctx<'_> {
         sources.extend(self.std_sources(&casts, (&uses, &mut known)));
         let index = timings::pass("views: index", || Index::of(self, &sources, &mut known));
         let all = || (0..sources.len()).collect::<Vec<_>>();
-        let began = std::time::Instant::now();
+        let began = crate::timings::now();
         // What the program's casts to each type are of.
         let mut casts_of: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
         let mut made = FxHashMap::default();
@@ -375,7 +375,7 @@ impl Ctx<'_> {
         });
         given.retain(|&(s, t)| !self.copied_as_before(s, t));
         pairs.extend(given);
-        let began = std::time::Instant::now();
+        let began = crate::timings::now();
         let mut known = known.into_inner();
         known.walked.asked = self.newly_asked(&pairs);
         crate::check_work::add_view_pairs(pairs.len());
