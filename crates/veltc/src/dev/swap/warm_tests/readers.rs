@@ -144,10 +144,11 @@ function main() {
     let out = d.reload(&[("main.velt", &ring)]);
     let said = format!("{out:?} {:?}", d.whole);
     assert!(said.contains("counts other types"), "{said}");
-    // And from there, where the closure owns nothing that leads back.
+    // And from there, where the closure owns nothing that leads back. (It shares a Leaf again, which is seen
+    // before the types are counted.)
     let out = d.reload(&[("main.velt", main)]);
-    let said = format!("{out:?} {:?}", d.whole);
-    assert!(said.contains("counts other types"), "{said}");
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    assert!(d.whole.is_some(), "every function is lowered again");
 }
 
 /// `touch` calls a function an object holds, which is known only while no code hands the object on. Which
