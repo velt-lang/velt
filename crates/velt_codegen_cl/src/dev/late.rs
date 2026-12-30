@@ -35,10 +35,28 @@ const PIECE: usize = 40_000;
 /// The most functions made at once for one that is waited for: it calls on, but not all it could.
 const AHEAD: usize = 256;
 
+/// So long after a piece that was waited for no other is begun. What a program does for the first time (it answers
+/// a click) calls hundreds of new functions one after the other. Each is made in a few milliseconds, but behind a
+/// piece nobody waits for it would take a hundred.
+const NEXT: Duration = Duration::from_millis(50);
+
 /// The slots of the functions that are waited for.
 static WAITED_FOR: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// A piece is done.
 static MADE: Condvar = Condvar::new();
+/// A function is waited for.
+static ASKED: Condvar = Condvar::new();
+
+/// Takes the slots that are waited for. `more`: some were just now, so where there are none, some may follow
+/// within [`NEXT`].
+fn asked(more: bool) -> Vec<usize> {
+    let mut slots = waited_for();
+    if more {
+        let waited = ASKED.wait_timeout_while(slots, NEXT, |slots| slots.is_empty());
+        slots = waited.unwrap_or_else(PoisonError::into_inner).0;
+    }
+    std::mem::take(&mut *slots)
+}
 
 fn waited_for() -> std::sync::MutexGuard<'static, Vec<usize>> {
     WAITED_FOR.lock().unwrap_or_else(PoisonError::into_inner)
@@ -64,6 +82,7 @@ pub(super) fn wait(slot: &Words) {
     slot.called.store(1, Ordering::Release);
     let mut slots = waited_for();
     slots.push(std::ptr::from_ref(slot) as usize);
+    ASKED.notify_one();
     while slot.code.load(Ordering::Acquire) == 0 {
         slots = MADE.wait(slots).unwrap_or_else(PoisonError::into_inner);
     }
@@ -197,13 +216,14 @@ impl DevSession {
             .filter(|&(i, _)| rest.left[i])
             .filter_map(|(i, f)| Some((self.slots.get(&f.symbol)?.0.address(), i)))
             .collect();
-        let mut next = 0;
+        let (mut next, mut more) = (0, false);
         loop {
-            let asked = std::mem::take(&mut *waited_for());
+            let asked = asked(more);
             let asked = asked.iter().filter_map(|slot| index.get(slot).copied());
             let asked: Vec<usize> = asked.collect();
             let mut piece = with_callees(program, &rest.left, &asked);
             waited += asked.iter().filter(|&&i| rest.left[i]).count();
+            more = !piece.is_empty();
             if piece.is_empty() {
                 let mut size = 0;
                 while size < PIECE && next < rest.left.len() {
@@ -347,7 +367,8 @@ fn check<R: Send>(
     Ok(all.map_err(invalid)?.into_iter().flatten().collect())
 }
 
-/// The functions `asked` that are `left`, and those they call and these call, up to [`AHEAD`].
+/// The functions `asked` that are `left`, and those they name (they call them, or make closures of them)
+/// and these name, up to [`AHEAD`].
 fn with_callees(program: &vir::Program, left: &[bool], asked: &[usize]) -> Vec<usize> {
     let mut seen = FxHashSet::default();
     let mut all: Vec<usize> = (asked.iter().copied())
@@ -355,9 +376,9 @@ fn with_callees(program: &vir::Program, left: &[bool], asked: &[usize]) -> Vec<u
         .collect();
     let mut at = 0;
     while at < all.len() && all.len() < AHEAD {
-        for (f, address) in facts::references(&program.funcs[all[at]].whole()) {
+        for (f, _) in facts::references(&program.funcs[all[at]].whole()) {
             let f = f as usize;
-            if !address && left[f] && seen.insert(f) {
+            if left[f] && seen.insert(f) {
                 all.push(f);
             }
         }

@@ -9,6 +9,12 @@ use super::jit::{call_capturing, stub_symbols};
 use super::*;
 use crate::{called_as, DevSession, Reload};
 
+/// A process has one session, and one queue of what is waited for: here one test at a time has it.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Runs `program`, of which only the functions `first` have code as it starts, and makes the rest once it waits
 /// for one that has none. The session, `velt_main`, and what it returned and printed.
 fn run(program: &Program, first: &[&str]) -> (DevSession, extern "C" fn() -> i32, (i32, String)) {
@@ -31,6 +37,7 @@ fn run(program: &Program, first: &[&str]) -> (DevSession, extern "C" fn() -> i32
 
 #[test]
 fn a_call_waits_for_the_code_it_needs() {
+    let _alone = alone();
     let said = "1\n1\n7\n".to_string();
     for first in [&[][..], &["main"], &["main", "answer"], &["answer", "task"]] {
         for packed in [false, true] {
@@ -59,6 +66,7 @@ fn a_call_waits_for_the_code_it_needs() {
 /// What a start says it called is what the next one makes first, and that one waits for nothing.
 #[test]
 fn a_start_says_what_it_called() {
+    let _alone = alone();
     let p = program(&V1);
     let mut session = DevSession::new(&stub_symbols());
     let main = session.load(&p).expect("load").main();
@@ -80,6 +88,7 @@ fn a_start_says_what_it_called() {
 /// A type's table has one address, whichever piece the code that names it is in.
 #[test]
 fn a_table_is_the_same_in_every_piece() {
+    let _alone = alone();
     let p = hot_swap_tables::program(0, 0, 2);
     let whole = DevSession::new(&stub_symbols()).load(&p).expect("load");
     let same = whole.main()();
@@ -131,6 +140,7 @@ fn takes_many() -> Program {
 
 #[test]
 fn a_first_call_keeps_its_arguments() {
+    let _alone = alone();
     let p = takes_many();
     let ints = (1..=8).map(|i| format!("{i}\n"));
     let floats = (0..9).map(|i| format!("{i}.5\n"));
@@ -176,10 +186,46 @@ fn sums(n: i64, more: i64) -> Program {
     pb.p
 }
 
+/// What is called next goes next too: a program that calls one new function after the other waits for each alone,
+/// not for all that nobody waits for in between.
+#[test]
+fn calls_in_a_row_wait_for_nothing_else() {
+    let _alone = alone();
+    const N: usize = 60;
+    let p = sums(N as i64, 0);
+    let waited_for = || {
+        let mut session = DevSession::new(&stub_symbols());
+        (session.load_called(&p, |_| false, &mut vec![])).expect("load");
+        let entries: Vec<_> = (0..N)
+            .map(|i| session.entry(&format!("value_{i}")).expect("a trampoline") as usize)
+            .collect();
+        let called = session.called();
+        let runs = std::thread::spawn(move || {
+            let call = |entry: usize| {
+                // SAFETY: the trampoline of a function that takes nothing and returns an `i64`.
+                let f: extern "C" fn() -> i64 = unsafe { std::mem::transmute(entry) };
+                f()
+            };
+            entries.into_iter().map(call).sum::<i64>()
+        });
+        while called.now().is_empty() {
+            std::thread::yield_now();
+        }
+        let rest = session.make_rest(&p).expect("the rest");
+        let sum = runs.join().expect("the program");
+        assert_eq!(sum, (N * (N - 1) / 2) as i64);
+        rest.waited_for
+    };
+    // (Most times: a busy machine may make all before the first call waits, or hold up the thread that makes it.)
+    let slowly = (0..41).filter(|_| waited_for() > N / 2).count();
+    assert!(slowly > 20, "{slowly} of 41");
+}
+
 /// Many functions called for the first time by several threads at once, while their code is made and while a
 /// save is swapped in: each call runs what its function had before the save or after it.
 #[test]
 fn first_calls_from_several_threads_and_a_save() {
+    let _alone = alone();
     const N: i64 = 300;
     let sum = N * (N - 1) / 2;
     let (was, edited) = (sums(N, 0), sums(N, 5));
@@ -216,6 +262,7 @@ fn first_calls_from_several_threads_and_a_save() {
 /// A first call and a swap at one moment, again and again: the swap stays, whichever comes first.
 #[test]
 fn a_swap_is_not_undone_by_a_first_call() {
+    let _alone = alone();
     use std::sync::atomic::{AtomicUsize, Ordering::*};
     extern "C" fn swapped_in() -> i64 {
         2
