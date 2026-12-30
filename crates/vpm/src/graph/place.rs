@@ -20,6 +20,25 @@ fn slashed(path: &Path) -> String {
     parts.collect::<Vec<_>>().join("/")
 }
 
+impl Placed<'_> {
+    /// What the file at `rest` in it is called ([`PackageGraph::name_of`]).
+    pub fn name(&self, rest: &str) -> String {
+        match self {
+            Placed::Package(p) if p.fetched => format!("{}-{}/{rest}", p.name, p.version),
+            Placed::Package(p) => format!("{}/{rest}", p.name),
+            Placed::Npm(name) => format!("{name}/{rest}"),
+        }
+    }
+
+    /// Is it one that was fetched, so in the user's cache and the same for each checkout?
+    pub fn is_fetched(&self) -> bool {
+        match self {
+            Placed::Package(p) => p.fetched,
+            Placed::Npm(_) => true,
+        }
+    }
+}
+
 impl PackageGraph {
     /// The package `file` is in, and the file's path in it with `/` on every system
     /// (`src/lib.velt`). One in an npm package that a package's git dependencies provide has that
@@ -29,6 +48,13 @@ impl PackageGraph {
         // of the disk then.
         let found = self.place_below(file);
         found.or_else(|| self.place_below(&canonical(file)))
+    }
+
+    /// What a file is called wherever its packages are on disk: `picky-0.1.0/src/lib.velt` in a fetched
+    /// package, `levels/src/lib.velt` in another, the program's own too. `None`: it is in no package.
+    pub fn name_of(&self, file: &Path) -> Option<String> {
+        let (at, rest) = self.place_of(file)?;
+        Some(at.name(&rest))
     }
 
     fn place_below(&self, file: &Path) -> Option<(Placed<'_>, String)> {
@@ -79,6 +105,14 @@ mod tests {
         );
         assert_eq!(at(&npm.join("src/i.ts")).unwrap(), "@a/x: src/i.ts");
         assert_eq!(at(&tmp.path().join("other.velt")), None);
+        let name = graph.name_of(&inner.join("src/lib.velt"));
+        assert_eq!(name.unwrap(), "inner/src/lib.velt");
+        let mut fetched = graph.clone();
+        let package = fetched.packages.iter_mut().find(|p| p.name == "inner");
+        let package = package.unwrap();
+        (package.fetched, package.version) = (true, "0.1.0".into());
+        let name = fetched.name_of(&inner.join("src/lib.velt"));
+        assert_eq!(name.unwrap(), "inner-0.1.0/src/lib.velt");
         // Spelled another way than the package's root, it is found by where it is.
         let spelled = app.join("src").join("..").join("libs").join("inner/a.velt");
         assert_eq!(at(&inner.join("a.velt")).unwrap(), "inner: a.velt");

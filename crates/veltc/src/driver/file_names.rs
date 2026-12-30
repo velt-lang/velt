@@ -62,24 +62,19 @@ impl<'a> FileNames<'a> {
         }
         let file = vpm::relpath::absolute(path);
         let placed = self.packages.and_then(|p| p.place_of(&file));
-        let from_here = || from(&self.here, &file);
-        let (short, fetched) = match placed {
-            Some((Placed::Package(p), rest)) if p.root != self.own => match p.fetched {
-                true => (format!("{}-{}/{rest}", p.name, p.version), true),
-                false => (format!("{}/{rest}", p.name), false),
-            },
-            Some((Placed::Package(_), rest)) => return Some(self.own_file(path, rest)),
-            Some((Placed::Npm(name), rest)) => (format!("{name}/{rest}"), true),
+        let (at, rest) = match placed {
+            Some((at, rest)) if !self.is_own(at) => (at, rest),
+            Some((_, rest)) => return Some(self.own_file(path, rest)),
             None => return Some(self.own_file(path, beside(&self.own, &file))),
         };
         // A fetched file is where it is for every checkout; another is found from here.
-        let found = match fetched {
+        let found = match at.is_fetched() {
             true => slashed(&file),
-            false => from_here(),
+            false => from(&self.here, &file),
         };
         Some(match self.names_for {
             NamesFor::Anyone => FileName {
-                shown: short,
+                shown: at.name(&rest),
                 debug: Some(found),
             },
             NamesFor::Here { .. } => FileName {
@@ -87,6 +82,10 @@ impl<'a> FileNames<'a> {
                 debug: None,
             },
         })
+    }
+
+    fn is_own(&self, at: Placed) -> bool {
+        matches!(at, Placed::Package(p) if p.root == self.own)
     }
 
     /// The name of one of the program's own files, `short` from its package's root.

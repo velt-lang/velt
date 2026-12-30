@@ -124,6 +124,10 @@ fn a_built_program_names_no_folder_of_the_machine() {
         // The name of the test's own directory, whatever way a path to it is written.
         let folder = dir.path().file_name().unwrap().to_str().unwrap();
         assert_eq!(times(&a, folder), 0, "{flags:?}");
+        #[cfg(windows)]
+        if flags.contains(&"-g") && !flags.contains(&"cranelift") {
+            pdb::is_found(&apps[0].join("out.exe"), &a);
+        }
         // (A PE file has the time or a hash of its link.)
         if cfg!(target_os = "linux") {
             assert!(a == b, "{flags:?}: two checkouts, two programs");
@@ -153,4 +157,61 @@ fn a_program_run_here_names_paths_that_open() {
         thrown(&["run", "--", "a", "b"], &app.join("src")),
         format!("{uncaught} own at main.velt:8:3")
     );
+}
+
+/// The debug information of a program on Windows, in a file beside it.
+#[cfg(windows)]
+mod pdb {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SymCleanup, SymGetModuleInfoW64, SymInitializeW, SymLoadModuleExW, SymPdb,
+        IMAGEHLP_MODULEW64,
+    };
+
+    /// `exe`, whose bytes are `program`, names its PDB without a directory, and Windows' symbol
+    /// handler, which reads stacks, finds it there.
+    pub fn is_found(exe: &Path, program: &[u8]) {
+        assert!(
+            program.windows(8).any(|w| w == b"out.pdb\0"),
+            "no PDB is named"
+        );
+        let wide: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+        // Any number but another user's of the handler stands for a process that isn't running.
+        let process = 0x7636 as HANDLE;
+        let mut info = IMAGEHLP_MODULEW64 {
+            SizeOfStruct: size_of::<IMAGEHLP_MODULEW64>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the texts end with a zero and, like the structure, outlive the calls; this is the
+        // only thread that uses the symbol handler.
+        let known = unsafe {
+            assert_ne!(
+                SymInitializeW(process, std::ptr::null(), 0),
+                0,
+                "SymInitializeW"
+            );
+            let base = SymLoadModuleExW(
+                process,
+                std::ptr::null_mut(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                0x1_4000_0000,
+                0,
+                std::ptr::null(),
+                0,
+            );
+            assert_ne!(base, 0, "SymLoadModuleExW");
+            let known = SymGetModuleInfoW64(process, base, &raw mut info);
+            SymCleanup(process);
+            known
+        };
+        assert_ne!(known, 0, "SymGetModuleInfoW64");
+        let end = info.LoadedPdbName.iter().position(|c| *c == 0).unwrap_or(0);
+        let found = String::from_utf16_lossy(&info.LoadedPdbName[..end]);
+        assert_eq!(info.SymType, SymPdb, "found {found:?}");
+        assert!(found.ends_with("out.pdb"), "found {found:?}");
+    }
 }
