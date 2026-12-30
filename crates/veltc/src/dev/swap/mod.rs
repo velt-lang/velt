@@ -400,7 +400,9 @@ fn attempt(
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
-            crate::style::line(format_args!("velt dev: only literals changed"));
+            crate::style::line(format_args!(
+                "velt dev: only literals and plain expressions changed"
+            ));
         } else if let Some(why) = (carried.kept.as_ref().filter(|_| verbose))
             .and_then(velt_sema::KeptCheck::more_than_literals)
         {
