@@ -22,7 +22,8 @@ impl Ctx<'_> {
     }
 
     /// The classes of std's whose instances the program holds as `any`, itself or in what it does, and that get
-    /// a field through a view at one of `casts` ([`Self::std_refused`]).
+    /// a field through a view at one of `casts`, at what the elements of an array or the members of a union
+    /// are cast to, or at an object type within one of those ([`Self::std_refused`]).
     pub(super) fn std_sources(
         &mut self,
         casts: &[TyId],
@@ -33,7 +34,11 @@ impl Ctx<'_> {
             let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
             known.written(cx, t, &names, uses)
         };
-        if !casts.iter().any(|&t| writes(self, known, t)) {
+        let views = &self.object_impls.views;
+        let casts = [casts, &views.members, &views.elements].concat();
+        let mut casts = self.objects_within(casts, known);
+        casts.retain(|&t| writes(self, known, t));
+        if casts.is_empty() {
             return vec![];
         }
         let mut todo = crate::any_iface_sites::held_types(self);
@@ -72,6 +77,33 @@ impl Ctx<'_> {
         }
         out.retain(|&s| (casts.iter()).any(|&t| !self.std_refused((s, t), (uses, &mut *known))));
         out.sort_unstable_by_key(|t| t.0);
+        out
+    }
+
+    /// The program's object types among `todo` and within their fields.
+    fn objects_within(&mut self, mut todo: Vec<TyId>, known: &mut Known) -> Vec<TyId> {
+        let (mut seen, mut out) = (FxHashSet::default(), vec![]);
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) || self.declared_by_std(t) {
+                continue;
+            }
+            if let Some(members) = self.union_members(t) {
+                todo.extend(members);
+                continue;
+            }
+            match self.ty.kind(t).clone() {
+                TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
+                TyKind::Tuple(es) => todo.extend(es),
+                TyKind::Map(_, v) => todo.push(v),
+                TyKind::Adt(d, ref args) if self.grows_without_end(d, args) => out.push(t),
+                _ if self.view_object(t) => {
+                    out.push(t);
+                    let fields = known.fields_of(self, t).unwrap_or_default();
+                    todo.extend(fields.iter().map(|f| f.1));
+                }
+                _ => {}
+            }
+        }
         out
     }
 

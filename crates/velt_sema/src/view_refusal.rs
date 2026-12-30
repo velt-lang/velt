@@ -499,7 +499,8 @@ impl Ctx<'_> {
         if known.unfit.contains(&asked) {
             return false;
         }
-        let fits = self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
+        let fits = !self.std_refused((from, to), (uses, &mut *known))
+            && self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
         if !fits {
             known.unfit.insert(asked);
         }

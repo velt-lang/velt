@@ -293,5 +293,6 @@ fn what_std_holds_as_any_is_the_program_s_by_units() {
         "lang/class_std_added_field",
         "lang/class_std_added_field_sent",
         "lang/class_std_added_field_thrown",
+        "lang/class_std_added_field_within",
     ]);
 }
