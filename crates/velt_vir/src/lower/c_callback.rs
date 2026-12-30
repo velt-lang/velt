@@ -401,7 +401,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let place = Place {
             local: p.local,
-            proj: vec![Proj::Deref(t)],
+            proj: [Proj::Deref(t)].into(),
         };
         self.store(place, v);
     }

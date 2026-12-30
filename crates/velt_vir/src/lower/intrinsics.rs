@@ -255,7 +255,7 @@ impl FnLower<'_, '_> {
                 };
                 let src = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(Ty::Agg(STR_AGG))],
+                    proj: [Proj::Deref(Ty::Agg(STR_AGG))].into(),
                 };
                 let out = self.temp(Ty::Agg(STR_AGG));
                 self.str_share(src, Place::local(out));
@@ -291,7 +291,7 @@ impl FnLower<'_, '_> {
                 let t = self.vty(ty);
                 let place = Place {
                     local: at.local,
-                    proj: vec![Proj::Deref(t)],
+                    proj: [Proj::Deref(t)].into(),
                 };
                 self.rvalue_temp(t, Rvalue::Use(Operand::Copy(place)))
             }

@@ -569,6 +569,7 @@ impl PB {
             any_impl: None,
             array_methods_open: false,
             any_call_names: vec![],
+            read_first: vec![],
             std_noted: vec![],
             dyn_members: None,
             generator_throw: false,

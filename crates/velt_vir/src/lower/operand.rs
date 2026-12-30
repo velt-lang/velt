@@ -5,7 +5,7 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::strings::str_w1;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{Const, Operand, Place, Proj, ProjPath, Rvalue, Ty, STR_AGG};
 
 /// Wrap an integer constant to the width/signedness of `ty`.
 pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
@@ -21,10 +21,16 @@ pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
 
 /// `place` extended by one projection.
 pub(super) fn proj(place: &Place, p: Proj) -> Place {
-    // Made at its length: a clone is full, so pushing to it allocates a second time.
-    let mut proj = Vec::with_capacity(place.proj.len() + 1);
-    proj.extend_from_slice(&place.proj);
-    proj.push(p);
+    let proj = match place.proj.is_empty() {
+        true => ProjPath::one(p),
+        // Made at its length: a clone is full, so pushing to it allocates a second time.
+        false => {
+            let mut proj = Vec::with_capacity(place.proj.len() + 1);
+            proj.extend_from_slice(&place.proj);
+            proj.push(p);
+            proj.into()
+        }
+    };
     Place { proj, ..*place }
 }
 
@@ -40,7 +46,7 @@ impl FnLower<'_, '_> {
             let t = self.cx.ty(ty);
             Place {
                 local: l,
-                proj: vec![Proj::Deref(t)],
+                proj: [Proj::Deref(t)].into(),
             }
         } else {
             Place::local(l)

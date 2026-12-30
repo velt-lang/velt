@@ -13,7 +13,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(ty);
         Place {
             local: p,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         }
     }
 
