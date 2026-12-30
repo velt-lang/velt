@@ -75,6 +75,9 @@ pub fn native_build(target: Option<String>) -> Result<(), String> {
         velt_h: crate::native::velt_h_dir().as_deref(),
         compiling: &|| {},
         first_for_target: &|| crate::native::first_for_target(&target),
+        needs_redistributable: &|library, dlls| {
+            crate::native::needs_redistributable(&manifest.package.name, library, dlls);
+        },
         stop: &Default::default(),
         kept: None,
     })?;

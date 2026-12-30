@@ -36,6 +36,15 @@ pub fn first_for_target(target: &str) {
     );
 }
 
+/// Says that a program with the C library `library` of `package` runs only where Visual C++'s
+/// redistributable is, as its DLL needs `dlls` of that.
+pub fn needs_redistributable(package: &str, library: &str, dlls: &[String]) {
+    crate::style::warning(&format!(
+        "the DLL of `{package}`'s C library `{library}` needs {}: programs with it start only where the Visual C++ redistributable is installed (its crate asks for that runtime, or links a library that does)",
+        dlls.join(" and ")
+    ));
+}
+
 /// Is a library of `c_libs` built from `sources`?
 pub fn are_built(c_libs: &[String]) -> bool {
     c_libs.iter().any(|l| l.starts_with(BUNDLED))
@@ -104,6 +113,9 @@ fn build(
             }
         },
         first_for_target: &|| first_for_target(target),
+        needs_redistributable: &|library, dlls| {
+            needs_redistributable(&manifest.package.name, library, dlls);
+        },
         stop,
         kept: Some(&InCache),
     })
