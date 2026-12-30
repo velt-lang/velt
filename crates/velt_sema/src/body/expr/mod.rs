@@ -483,7 +483,7 @@ pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{callable_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, written_object, PendingWrites};
 pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
