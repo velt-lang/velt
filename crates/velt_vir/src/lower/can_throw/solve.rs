@@ -193,6 +193,10 @@ impl<'p, 't> Solver<'p, 't> {
         self.read_tables();
     }
 
+    fn trial_fields(&self) -> bool {
+        !std::env::var_os("VELT_TRIAL_VIEWS").is_some_and(|v| v == "arrays")
+    }
+
     /// Trial for #8084: a read of what may be a view may throw the error of its conversion.
     pub(super) fn trial(&self) -> bool {
         let views = !self.p.object_views.pairs.is_empty()
@@ -614,7 +618,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
-        if self.trial() {
+        if self.trial() && self.trial_fields() {
             self.yes(Node::Getter);
         }
         self.run_by_std();
@@ -746,7 +750,7 @@ impl<'p, 't> Solver<'p, 't> {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
         }
         if self.trial() {
-            self.out.traps = true;
+            self.out.traps |= self.trial_fields();
             self.out.arrays = ArrayTraps {
                 any: true,
                 of_objects: true,
