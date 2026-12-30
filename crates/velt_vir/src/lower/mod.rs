@@ -146,7 +146,7 @@ mod callers_own;
 mod can_throw;
 pub(crate) use boxing::not_counted;
 #[cfg(test)]
-pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in};
+pub(crate) use can_throw::{ignoring_errors_of, lost_misses, solved_in, MADE_COMPARED};
 mod cell_fields;
 mod cells;
 mod cfg;
