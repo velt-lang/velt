@@ -1,1 +1,0 @@
-TypeError: the value is not a (arg0: { n: number; add(k: number): number }, arg1: number) => number
