@@ -47,23 +47,42 @@ use held::{homes, root};
 use message::{call_site, declaration, report, stored_in_any};
 
 /// Report the sync closures that what crosses to another thread reaches, which assign a
-/// variable they captured (module docs); returns the closures reported. `flags` are the
-/// propagated node flags of [`super`] (`STORED` is used). A closure that crosses itself (one of
+/// variable they captured (module docs); returns the closures reported. `p` holds the
+/// flags and reasons found by [`super`]. A closure that crosses itself (one of
 /// the seeds) has its own assignments reported by [`super`], and only those of the closures it
 /// makes here. `carries`: whether a value of a node's type can hold a function; one that can't (a text)
 /// takes nothing across, as in [`super`], whatever else goes through the library's functions it does.
 pub(super) fn check_crossing_callbacks(
     cx: &mut Ctx,
     g: &Graph,
-    flags: &[u8],
-    carries: &[bool],
+    p: &super::Propagation,
 ) -> FxHashSet<DefId> {
+    let (flags, carries) = (&p.flags, &p.carries);
     let mut work: Vec<(usize, Why)> = g
         .seeds
         .iter()
         .filter(|(_, f, _)| *f == CROSSES)
         .filter_map(|&(n, _, w)| w.map(|w| (n, w)))
         .collect();
+    // Propagation connects calls through an interface, an any or a function value to
+    // their parameters even when srcs has no edge. A callback such a call puts in a
+    // sent object has the same reason whether or not its field is also reached by type.
+    let dispatched = g
+        .dispatched_calls
+        .iter()
+        .flat_map(|(_, args, ..)| args.iter().flatten());
+    let untyped = g.untyped_calls.iter().flat_map(|call| &call.args);
+    let indirect = g.indirect.iter().flat_map(|call| &call.args);
+    for &n in dispatched.chain(untyped).chain(indirect) {
+        if flags[n] & CROSSES == 0 {
+            continue;
+        }
+        if let Some(w) =
+            p.why[n].filter(|w| !w.library && w.boundary == Boundary::Channel && w.via.is_some())
+        {
+            work.push((n, w));
+        }
+    }
     let mut roots: Vec<(TyId, Why)> = g.roots.clone();
     // The closures that cross themselves: a seed, or what a seed holds directly.
     let crossing: FxHashSet<DefId> = (g.seeds.iter())
@@ -92,6 +111,9 @@ pub(super) fn check_crossing_callbacks(
     let below = types::subclass_map(cx);
     let mut seen = FxHashMap::default();
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
+    // Several object types can share one field node (by name). Keep the possible
+    // holders at a boundary until we know the type of the value stored there.
+    let mut holders: FxHashMap<(usize, Span), Vec<(TyId, Why)>> = FxHashMap::default();
     let mut rooted = 0;
     loop {
         while let Some((n, w)) = work.pop() {
@@ -104,6 +126,21 @@ pub(super) fn check_crossing_callbacks(
             why[n] = Some(w);
             for &(m, site) in &g.srcs[n] {
                 if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
+                    let mut w = w;
+                    // The node's type comes from the first declaration, not the
+                    // particular store. Keep every edge, choose only the label here.
+                    if matches!(g.nodes[n], Node::FnField(_))
+                        && matches!(cx.ty.kind(g.tys[m]), TyKind::FnPtr { .. })
+                    {
+                        if let Some(fields) = holders.get(&(n, w.span)) {
+                            w.via = fields
+                                .iter()
+                                .filter(|(t, h)| h.boundary == w.boundary && fits(cx, g.tys[m], *t))
+                                .map(|(_, h)| *h)
+                                .reduce(|a, b| if b.before(&a, cx) { b } else { a })
+                                .and_then(|h| h.via);
+                        }
+                    }
                     work.push((m, w));
                 }
             }
@@ -142,7 +179,12 @@ pub(super) fn check_crossing_callbacks(
                 // As by its type below: only what crosses from the program, and is seen to cross.
                 let seen = |n: &usize| flags[*n] & CROSSES != 0 || w.boundary == Boundary::Install;
                 let stored = g.fn_fields.nodes_of(&key).into_iter().filter(seen);
-                work.extend(stored.filter(|_| !w.library).map(|n| (n, w)));
+                for n in stored.filter(|_| !w.library) {
+                    if matches!(g.nodes[n], Node::FnField(_)) && w.via.is_some() {
+                        holders.entry((n, w.span)).or_default().push((ty, w));
+                    }
+                    work.push((n, w));
+                }
             } else if fns.get(&ty).is_none_or(|old| w.before(old, cx)) {
                 fns.insert(ty, w);
             }
