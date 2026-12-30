@@ -54,6 +54,8 @@ pub struct Names {
     /// The final name of a type path, such as `T` in `N.T`. Only this part can
     /// be resolved to a type by the check, even where syntax has just the letters.
     pub type_ends: BTreeMap<(u32, Role), Span>,
+    /// Keys and type queries may be folded away before the check records their use.
+    pub values: Vec<Span>,
     /// The names that are given twice: in one scope, at the top of the module, or among its exports.
     pub twice: Vec<String>,
     /// What it exports, by name.
@@ -216,10 +218,23 @@ impl<'a> Program<'a> {
             };
             out.at.insert((id.span.lo, Role::Own), what);
         }
-        // (`[KEY]` is a constant's name in a scope, and which one isn't said here: no letters.)
-        let is_letters = |id: &&&Ident| velt_syntax::computed_key_name(id).is_none();
-        for id in found.letters.iter().filter(is_letters) {
-            out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
+        out.values = found.values;
+        for id in found.letters {
+            if let Some(key) = velt_syntax::computed_key_name(id) {
+                // In an object literal the key has a lexical scope. In a class
+                // or an interface it names a module constant. For an enum key
+                // such as [Key.Size], only Key names the enum. The parser
+                // omits whitespace from the path, so use only its first span.
+                let first = key.split('.').next().unwrap_or(key);
+                let mut span = id.span;
+                span.hi = span.lo + first.len() as u32;
+                out.at
+                    .entry((span.lo, Role::Own))
+                    .or_insert_with(|| own(first));
+                out.values.push(span);
+            } else {
+                out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
+            }
         }
         for path in &found.types {
             let Some(last) = path.last() else { continue };
@@ -330,6 +345,7 @@ struct Found<'a> {
     letters: Vec<&'a Ident>,
     /// `a.b`: a name before the point, if that is all there is, and the one after it.
     members: Vec<(Option<&'a Ident>, &'a Ident)>,
+    values: Vec<Span>,
     types: Vec<&'a [Ident]>,
     /// A parameter or return type spelled as a type parameter of its own signature.
     signature_types: HashMap<u32, u32>,
@@ -564,6 +580,7 @@ impl<'a> Visit<'a> for Found<'a> {
             T::Named { path, .. } => self.types.push(path),
             // `typeof a.b`: `a` is a value (`velt_syntax::scope::uses`).
             T::Query(path) => {
+                self.values.extend(path.first().map(|id| id.span));
                 for (i, id) in path.iter().enumerate().skip(1) {
                     self.members.push(((i == 1).then(|| &path[0]), id));
                 }
@@ -607,6 +624,22 @@ impl<'a> Visit<'a> for Found<'a> {
                     _ => None,
                 };
                 self.members.push((object, prop));
+            }
+            E::Index { index, .. }
+            | E::Binary {
+                op: ast::BinaryOp::In,
+                lhs: index,
+                ..
+            } => {
+                // A folded index need not leave a reference, for instance
+                // when the call in o[Kind.Name]() is through an any.
+                let mut first = &**index;
+                while let E::Member { object, .. } = &first.kind {
+                    first = object;
+                }
+                if let E::Ident(id) = &first.kind {
+                    self.values.push(id.span);
+                }
             }
             E::Object(props) | E::StructLit { props, .. } => {
                 for p in props {
@@ -655,7 +688,6 @@ impl<'a> Visit<'a> for Found<'a> {
             | E::Update { .. }
             | E::Cond { .. }
             | E::Call { .. }
-            | E::Index { .. }
             | E::Array(_)
             | E::NumArray(_)
             | E::Spread(_)
