@@ -133,7 +133,23 @@ impl Plain<'_, '_> {
             }
             // A length is a whole number, read as a `number`.
             E::Cast(x) => length_of(x).is_some() && self.read(x),
+            _ if sides(e).is_some() => sides(e).is_some_and(|s| s.iter().all(|x| self.side(x))),
             _ => is_read(e) && self.read(e),
+        }
+    }
+
+    /// Is `e`, compared by `===`, a plain expression, or `null` or a read of one that may be none?
+    fn side(&self, e: &Expr) -> bool {
+        let option = matches!(self.cx.ty.kind(e.ty), TyKind::Option(x, _) if self.value(*x));
+        match &e.kind {
+            _ if !option => self.part(e),
+            E::Lit(Lit::Null) => true,
+            E::WrapSome(x) => self.part(x),
+            E::Local(l, m) => *m != UseMode::Move && self.declared(*l) == Some(e.ty),
+            E::Field { base, mode, .. } => {
+                matches!(mode, UseMode::Copy | UseMode::Borrow) && self.holder(base)
+            }
+            _ => false,
         }
     }
 
@@ -211,6 +227,17 @@ fn length_of(e: &Expr) -> Option<&Expr> {
     }
 }
 
+/// What `e` compares by `===`, where that is no operator: of texts, and of values that may be none.
+fn sides(e: &Expr) -> Option<&[Expr]> {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Same),
+            args,
+        } if args.len() == 2 => Some(args),
+        _ => None,
+    }
+}
+
 /// Does `e` read a variable, a field or a length?
 fn is_read(e: &Expr) -> bool {
     matches!(e.kind, E::Local(..) | E::Field { .. } | E::Global(_)) || length_of(e).is_some()
@@ -220,7 +247,8 @@ fn is_read(e: &Expr) -> bool {
 pub(crate) fn each_read<'e>(e: &'e Expr, f: &mut impl FnMut(&'e Expr)) {
     match &e.kind {
         _ if is_read(e) => f(e),
-        E::Unary { expr, .. } | E::Cast(expr) => each_read(expr, f),
+        E::Unary { expr, .. } | E::Cast(expr) | E::WrapSome(expr) => each_read(expr, f),
+        E::Call { .. } => (sides(e).into_iter().flatten()).for_each(|x| each_read(x, f)),
         E::Binary { lhs, rhs, .. } | E::Logical { lhs, rhs, .. } => {
             each_read(lhs, f);
             each_read(rhs, f);
@@ -235,7 +263,11 @@ fn each_read_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         return f(e);
     }
     match &mut e.kind {
-        E::Unary { expr, .. } | E::Cast(expr) => each_read_mut(expr, f),
+        E::Unary { expr, .. } | E::Cast(expr) | E::WrapSome(expr) => each_read_mut(expr, f),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Same),
+            args,
+        } => args.iter_mut().for_each(|x| each_read_mut(x, f)),
         E::Binary { lhs, rhs, .. } | E::Logical { lhs, rhs, .. } => {
             each_read_mut(lhs, f);
             each_read_mut(rhs, f);
@@ -275,18 +307,33 @@ pub(crate) enum Root {
 }
 
 /// The variables of a function that closures capture, and those it captured itself.
-pub(crate) struct Captured(FxHashSet<LocalId>);
+pub(crate) struct Captured {
+    locals: FxHashSet<LocalId>,
+    /// The body starts a task: what the arguments of its call name is held meanwhile (`moves/going.rs`).
+    spawns: bool,
+}
 
 impl Captured {
     pub fn of(cx: &Ctx, body: &FnDef) -> Captured {
         let mut out: FxHashSet<LocalId> = body.captures.iter().map(|c| c.inner).collect();
+        let mut spawns = false;
         crate::visit_ref::exprs(&body.body.block, &mut |e| {
+            spawns |= matches!(
+                e.kind,
+                E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
+                    ..
+                }
+            );
             let E::Closure(c) = e.kind else { return };
             if let Some(Some(crate::hir::Def::Fn(f))) = cx.defs.get(c.0 as usize) {
                 out.extend(f.captures.iter().map(|c| c.outer));
             }
         });
-        Captured(out)
+        Captured {
+            locals: out,
+            spawns,
+        }
     }
 
     /// May `was` become `now`: does `now` read what `was` does, but for numbers and truth values in variables that
@@ -297,9 +344,16 @@ impl Captured {
             let Some(e) = e else { return out };
             each_read(e, &mut |r| {
                 let (root, fields) = path(r);
-                let own = matches!(root, Root::Local(l) if !self.0.contains(&l));
-                let text = matches!(cx.ty.kind(r.ty), TyKind::Str);
-                if !own || text || !fields.is_empty() {
+                let own = matches!(root, Root::Local(l) if !self.locals.contains(&l));
+                let bare = |t: TyId| {
+                    matches!(
+                        cx.ty.kind(t),
+                        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
+                    )
+                };
+                let bare =
+                    bare(r.ty) || matches!(cx.ty.kind(r.ty), TyKind::Option(x, _) if bare(*x));
+                if !own || !bare || !fields.is_empty() {
                     out.insert((root, fields));
                 }
             });
@@ -309,7 +363,8 @@ impl Captured {
         let worked_out =
             |e: Option<&Expr>| e.is_some_and(|e| matches!(e.kind, E::Lit(_) | E::Binary { .. }));
         let (was_said, now_said) = (said(was), said(now));
-        was_said == now_said && (was_said.is_empty() || worked_out(was) == worked_out(now))
+        was_said == now_said
+            && (!self.spawns || was_said.is_empty() || worked_out(was) == worked_out(now))
     }
 }
 
@@ -320,12 +375,15 @@ pub(crate) fn untouched(checked: &Expr, finished: &Expr) -> bool {
         (E::Lit(a), E::Lit(b)) => a == b,
         (E::Local(a, m), E::Local(b, n)) => a == b && m == n,
         (E::Global(a), E::Global(b)) => a == b,
-        (E::Cast(a), E::Cast(b)) => same(a, b),
+        (E::Cast(a), E::Cast(b)) | (E::WrapSome(a), E::WrapSome(b)) => same(a, b),
         (E::Call { callee: a, .. }, E::Call { callee: b, .. }) => {
             let of = |c: &Callee| match c {
                 Callee::Intrinsic(i) => Some(*i),
                 _ => None,
             };
+            if let (Some(xs), Some(ys)) = (sides(checked), sides(finished)) {
+                return xs.iter().zip(ys).all(|(x, y)| same(x, y));
+            }
             match (length_of(checked), length_of(finished)) {
                 (Some(x), Some(y)) => of(a) == of(b) && same(x, y),
                 _ => false,

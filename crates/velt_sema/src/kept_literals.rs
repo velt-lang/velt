@@ -619,6 +619,7 @@ impl LiteralEdit {
                     put.span(&mut l.span);
                     l.name = (self.renamed(&l.name, was)).ok_or("a hidden name was left")?;
                 }
+                (f.let_go.iter_mut()).for_each(|(at, _)| put.span(at));
             }
             f.visit(&mut put);
             f.visit(&mut plain::Unmark(&new_plain));
