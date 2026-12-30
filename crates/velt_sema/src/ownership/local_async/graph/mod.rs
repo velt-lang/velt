@@ -642,7 +642,7 @@ impl Walk<'_, '_> {
             } => {
                 // Every object of a generic class is made here: its instantiations.
                 if !type_args.is_empty() {
-                    let site = (self.d, type_args.clone());
+                    let site = (self.d, type_args.to_vec());
                     self.g.news.entry(*def).or_default().push(site);
                 }
                 let ctor = match &self.cx.info[def.0 as usize] {
@@ -659,7 +659,7 @@ impl Walk<'_, '_> {
                 ..
             } => {
                 if !type_args.is_empty() {
-                    let site = (self.d, type_args.clone());
+                    let site = (self.d, type_args.to_vec());
                     self.g.news.entry(*def).or_default().push(site);
                 }
                 for (i, x) in xs.iter().enumerate() {

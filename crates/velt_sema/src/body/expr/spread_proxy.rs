@@ -387,7 +387,7 @@ impl FnCx<'_, '_> {
         let u64_ = self.cx.ty.u64;
         let word = hooks::proxy_spread_order(ty::Array::of(entries), ty::Array::of(list))
             .emit(self, u64_, span);
-        let none = self.mk(H::Lit(hir::Lit::Int(0)), u64_, span);
+        let none = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), u64_, span);
         let word = self.spread_if(p.proxy.clone(), word, none, span);
         let word = self.temp("<order>", word, lets);
         if let (H::Local(proxy, _), H::Local(word, _)) = (&p.proxy.kind, &word.kind) {

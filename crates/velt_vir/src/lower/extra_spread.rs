@@ -483,7 +483,7 @@ impl FnLower<'_, '_> {
         let at = self.place_expr(x);
         let claimed: Vec<u32> = (fields.iter())
             .filter_map(|f| match f.kind {
-                hir::ExprKind::Lit(hir::Lit::Int(i)) => u32::try_from(i).ok(),
+                hir::ExprKind::Lit(hir::Lit::Int(i)) => u32::try_from(i.get()).ok(),
                 _ => None,
             })
             .collect();

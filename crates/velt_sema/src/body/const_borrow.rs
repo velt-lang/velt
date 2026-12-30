@@ -85,7 +85,14 @@ impl FnCx<'_, '_> {
             Some(&h),
         );
         let pat = self.pat(P::Binding(local, UseMode::Borrow), ty, name.span);
-        Self::push(out, S::LetPat { pat, init: h }, span);
+        Self::push(
+            out,
+            S::LetPat {
+                pat: Box::new(pat),
+                init: Box::new(h),
+            },
+            span,
+        );
         Ok(())
     }
 
@@ -134,7 +141,14 @@ impl FnCx<'_, '_> {
         self.f.const_refs.insert(local);
         self.note_checked_copy(local, ann.is_none(), Some(e));
         let pat = self.pat(P::Binding(local, UseMode::Borrow), ty, name.span);
-        Self::push(out, S::LetPat { pat, init: h }, span);
+        Self::push(
+            out,
+            S::LetPat {
+                pat: Box::new(pat),
+                init: Box::new(h),
+            },
+            span,
+        );
         Ok(())
     }
 

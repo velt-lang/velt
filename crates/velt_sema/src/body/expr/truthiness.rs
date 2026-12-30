@@ -75,7 +75,7 @@ impl FnCx<'_, '_> {
             Test::Bool => self.coerce(h, b),
             Test::Int => {
                 let h = self.unbrand(h);
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), h.ty, span);
+                let zero = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), h.ty, span);
                 self.compare(BinOp::NotEq, h, zero)
             }
             // An `f16`/`bf16` tests the `f32` it widens to (#2049).
@@ -87,7 +87,11 @@ impl FnCx<'_, '_> {
                 let h = self.unbrand(h);
                 let usize_ = self.cx.ty.usize;
                 let len = self.intrinsic(Intrinsic::StrLen, vec![h], usize_, span);
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), usize_, span);
+                let zero = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+                    usize_,
+                    span,
+                );
                 self.compare(BinOp::NotEq, len, zero)
             }
             Test::Option(p) => self.option_truthy(h, p),
