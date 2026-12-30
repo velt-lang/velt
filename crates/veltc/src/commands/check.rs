@@ -56,7 +56,9 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
         let (result, lint) = check_resolved(sess, args, resolved, &package, false);
         return report_and_exit(sess, args, result, &lint, None);
     };
-    if let Some(answer) = asked.kept() {
+    let kept = asked.kept();
+    let compared = kept.clone().filter(|_| check_kept::compares());
+    if let Some(answer) = kept.filter(|_| compared.is_none()) {
         check_kept::say_used();
         answer.print();
         return ExitCode::from(answer.code);
@@ -72,6 +74,13 @@ fn check_or_kept(sess: &mut Session, args: &CheckArgs) -> ExitCode {
     };
     let answer = answer(sess, args, &result, &[], None, code);
     answer.print();
+    if let Some(kept) = compared {
+        check_kept::say_used();
+        assert!(
+            kept == answer,
+            "ICE: the kept answer is another: {kept:?}, not {answer:?}"
+        );
+    }
     if sess.checked_twice {
         return ExitCode::from(code);
     }
