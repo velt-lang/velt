@@ -1,0 +1,48 @@
+// An object whose getter returns nothing (it always throws, or gives `undefined`), written through `any` or
+// cast to a type with a field of that name, isn't read there: its getter runs where the field is read, and
+// a `catch` there takes its error (#8084).
+class H {
+  row: { n: number } = { n: 0 };
+}
+const h: any = new H();
+const o: any = {
+  get n() {
+    console.log("ran");
+    throw new Error("mine");
+  },
+};
+try {
+  h.row = o;
+  console.log("written");
+} catch (e) {
+  console.log("caught at the write");
+}
+try {
+  console.log(h.row.n);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+console.log(h.row === o);
+
+try {
+  const r = o as { n: number };
+  console.log("cast");
+  console.log(r.n);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+const typed: any = {
+  label: "one",
+  get n(): number {
+    console.log("ran typed");
+    throw new Error("typed");
+  },
+};
+const v = typed as { label: string; n: number };
+console.log(v.label);
+try {
+  console.log(v.n);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

@@ -1,0 +1,14 @@
+a,b,c d,e,f0 14 true {"a":1,"b":2,"c d":3,"e":4,"f0":5}
+a,b,c d,f0 true
+a,b 7
+x s
+in { y: 1 }
+y [ 1, 2 ]
+z1 { deep: 'text of its own, longer than one inline' }
+{"x":"s","in":{"y":1},"y":[1,2],"z1":{"deep":"text of its own, longer than one inline"}}{"m":1,"n":[1,2]}
+x s
+in { y: 1 }
+y [ 2, 2 ]
+z2 { deep: 'text of its own, longer than one inline' }
+{"x":"s","in":{"y":1},"y":[2,2],"z2":{"deep":"text of its own, longer than one inline"}}{"m":2,"n":[2,2]}
+caught nothing { first: 'caught nothing' }

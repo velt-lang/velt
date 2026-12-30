@@ -1,0 +1,43 @@
+// A constant made of an object where it is declared, seen as `any` or as a record of its entries, gives the
+// object keys its type lacks, as in Node (#8084).
+const o: any = { a: 1 };
+o.b = 2;
+o["c d"] = 3;
+const c = o as { [k: string]: number };
+c["e"] = 4;
+const k = "f" + process.argv.length * 0;
+c[k] = 5;
+console.log(Object.keys(o).join(), o.b + o["c d"] + c["e"] + o[k], "e" in o, JSON.stringify(o));
+delete c["e"];
+console.log(Object.keys(c).join(), c["zz"] === undefined);
+
+type T = { a: number };
+const t: T = { a: 1 };
+const u = t as unknown as Record<string, number>;
+u["b"] = 2;
+u["a"] = 7;
+console.log(Object.keys(t).join(), t.a);
+
+function local(n: number): string {
+  const q: any = { x: "s", in: { y: 1 } };
+  const r = q as Record<string, any>;
+  r.y = [n, 2];
+  r["z" + n] = { deep: "text of its own, longer than one inline" };
+  for (const k in r) console.log(k, r[k]);
+  const add = () => {
+    const own: any = { m: n };
+    own.n = q.y;
+    return own;
+  };
+  return JSON.stringify(q) + JSON.stringify(add());
+}
+console.log(local(1));
+console.log(local(2));
+
+try {
+  const e: any = {};
+  e.first = "caught nothing";
+  console.log(e.first, { ...e });
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

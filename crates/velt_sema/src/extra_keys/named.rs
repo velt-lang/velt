@@ -13,7 +13,7 @@ use crate::any_iface_sites::instantiated_types;
 use crate::body::lazy_std::Assumed;
 use crate::callables::CALL_FIELD;
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
 
 /// What a check noted of the writes, in the program's own code, and of the casts that add a field.
 #[derive(Clone, Default)]
@@ -28,6 +28,32 @@ pub(crate) struct AddedKeys {
     /// The casts whose value a member is assigned to (`(x as J).k = v`), with the type of the value
     /// cast once it is checked.
     casts: FxHashMap<Span, Option<TyId>>,
+    /// The constants made of an object where they are declared, seen as `any` or as a record of its
+    /// entries (`const o: any = { a: 1 }`, `const r = o as Record<string, number>`), with its type: a
+    /// write through one names the object.
+    made_of: FxHashMap<Constant, TyId>,
+    /// The constants that such a constant is cast into, as an object type (`const x = o as T`).
+    pub cast_from: Vec<CastFrom>,
+    /// The program makes proxies: every such cast is a view of the object.
+    pub proxies: bool,
+}
+
+/// `const x = o as T`, of a constant `o` that is seen as `any`.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct CastFrom {
+    /// `x`, of type `to`.
+    pub made: Constant,
+    pub to: TyId,
+    /// `o`, made of an object of type `from`.
+    pub of: Constant,
+    pub from: TyId,
+}
+
+/// A constant: a module's, or a local with the body it is in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Constant {
+    Global(DefId),
+    Local(Option<DefId>, LocalId),
 }
 
 /// The casts `(o as unknown as any)` is made of, the innermost last.
@@ -75,18 +101,87 @@ impl AddedKeys {
     }
 }
 
-/// The type of the value that `any`, a dynamic value, is made of on the spot, if it is.
-fn converted(cx: &Ctx, mut any: &Expr) -> Option<TyId> {
-    while cx.dynamic(any.ty).is_some() {
-        any = match &any.kind {
+/// The type of the object that `seen`, a dynamic value or a record of one's entries in the code of
+/// `body`, is made of on the spot, or in the declaration of a constant it names.
+fn converted(cx: &Ctx, mut seen: &Expr, body: Option<DefId>) -> Option<TyId> {
+    loop {
+        let record = cx.view_record(seen.ty).is_some();
+        if !record && cx.dynamic(seen.ty).is_none() {
+            return Some(seen.ty);
+        }
+        seen = match &seen.kind {
             E::ToDyn { expr, .. } | E::Upcast(expr) | E::Cast(expr) => expr,
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::Share),
+                args,
+                ..
+            } => args.first()?,
+            E::Local(l, _) => {
+                let of = Constant::Local(body, *l);
+                return cx.added_keys.made_of.get(&of).copied();
+            }
+            E::Global(d) => return cx.added_keys.made_of.get(&Constant::Global(*d)).copied(),
             _ => return None,
         };
     }
-    Some(any.ty)
+}
+
+/// What `init`, the value of the constant `made`, is a cast of, where that is a constant made of an object.
+fn cast_from(cx: &Ctx, made: Constant, init: &Expr, body: Option<DefId>) -> Option<CastFrom> {
+    let E::Call {
+        callee: Callee::Intrinsic(Intrinsic::AnyTo),
+        args,
+    } = &init.kind
+    else {
+        return None;
+    };
+    let mut any = args.first()?;
+    loop {
+        any = match &any.kind {
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } => args.first()?,
+            _ => break,
+        };
+    }
+    let of = match any.kind {
+        E::Local(l, _) => Constant::Local(body, l),
+        E::Global(d) => Constant::Global(d),
+        _ => return None,
+    };
+    let from = *cx.added_keys.made_of.get(&of)?;
+    Some(CastFrom {
+        made,
+        to: init.ty,
+        of,
+        from,
+    })
 }
 
 impl Ctx<'_> {
+    /// Notes what object the constant `of`, declared with the value `init` in the code of `body`, is made
+    /// of, where it sees it as `any` or as a record.
+    pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, body: Option<DefId>) {
+        let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
+        if let Some(t) = converted(self, init, body).filter(|&t| seen && t != init.ty) {
+            self.added_keys.made_of.insert(of, t);
+        }
+        if let Some(cast) = cast_from(self, of, init, body).filter(|_| !seen) {
+            if !self.added_keys.cast_from.contains(&cast) {
+                self.added_keys.cast_from.push(cast);
+            }
+        }
+    }
+
+    /// Notes the write of `key` (empty: one known when the program runs) to the record `obj` in the code of
+    /// `body`, where it is one of an object's entries.
+    pub(crate) fn note_record_write(&mut self, obj: &Expr, key: &str, body: Option<DefId>) {
+        if let Some(t) = converted(self, obj, body).filter(|&t| t != obj.ty) {
+            self.note_key_given(t, key, body);
+        }
+    }
+
     /// Notes the write of `key` to `object`, the `any` `obj`, in the code of `body`.
     pub(crate) fn note_named_write(
         &mut self,
@@ -98,9 +193,13 @@ impl Ctx<'_> {
         let cast = casts(object)
             .last()
             .and_then(|at| *self.added_keys.casts.get(at)?);
-        let Some(t) = converted(self, obj).or(cast) else {
-            return;
-        };
+        if let Some(t) = converted(self, obj, body).or(cast) {
+            self.note_key_given(t, key, body);
+        }
+    }
+
+    /// An object of type `t` is given `key` in the code of `body`.
+    fn note_key_given(&mut self, t: TyId, key: &str, body: Option<DefId>) {
         for t in parts(self, t) {
             if self.has_type_params(t) && !matches!(self.ty.kind(t), TyKind::Adt(..)) {
                 if let Some(d) = body {

@@ -61,6 +61,7 @@ mod call_local;
 mod call_results;
 mod kin;
 mod literal_flow;
+pub(crate) mod lost_writes;
 mod read_at_once;
 mod sees;
 mod verdict;
@@ -324,6 +325,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
+    cx.added_keys.proxies = proxies;
     note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
