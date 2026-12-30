@@ -349,7 +349,8 @@ impl Bodies<'_, '_> {
                         }
                     }
                 }
-                S::Expr(e) | S::LetPat { init: e, .. } => self.awaits(e, true, &mut live),
+                S::Expr(e) => self.awaits(e, true, &mut live),
+                S::LetPat { init, .. } => self.awaits(init, true, &mut live),
                 // The other statements' blocks are looked at on their own; what they await
                 // may not run.
                 _ => {

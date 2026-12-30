@@ -352,9 +352,8 @@ impl ThisUses<'_, '_, '_> {
         use hir::StmtKind as S;
         for st in &b.stmts {
             match &st.kind {
-                S::Let { init: Some(e), .. } | S::LetPat { init: e, .. } | S::Expr(e) => {
-                    self.expr(e)
-                }
+                S::Let { init: Some(e), .. } | S::Expr(e) => self.expr(e),
+                S::LetPat { init, .. } => self.expr(init),
                 S::Return(Some(e)) => self.expr(e),
                 S::Let { init: None, .. } | S::Return(None) | S::Break(_) | S::Continue(_) => {}
                 S::If { cond, then, els } => {

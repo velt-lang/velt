@@ -250,12 +250,12 @@ impl FnCx<'_, '_> {
         };
         let lp = hir::StmtKind::While {
             label: None,
-            cond: again,
-            body: block(vec![]),
+            cond: Box::new(again),
+            body: Box::new(block(vec![])),
             step: None,
         };
         let delegate = stmt(hir::StmtKind::If {
-            cond: first,
+            cond: Box::new(first),
             then: block(vec![stmt(lp)]),
             els: None,
         });
@@ -388,9 +388,9 @@ impl FnCx<'_, '_> {
             span: b.span,
         };
         let kind = hir::StmtKind::If {
-            cond,
+            cond: Box::new(cond),
             then: block(vec![]),
-            els: Some(hb),
+            els: Some(Box::new(hb)),
         };
         block(vec![hir::Stmt { kind, span: b.span }])
     }

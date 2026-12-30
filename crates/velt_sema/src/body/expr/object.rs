@@ -476,7 +476,7 @@ impl FnCx<'_, '_> {
         }
         let kind = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,
@@ -741,7 +741,7 @@ impl FnCx<'_, '_> {
         let ty = self.cx.ty.intern(TyKind::Adt(d, type_args.clone()));
         let kind = H::AdtLit {
             def: d,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,

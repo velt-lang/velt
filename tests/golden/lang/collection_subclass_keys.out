@@ -1,0 +1,21 @@
+last,tag
+last,tag
+last
+tag
+last,tag
+last
+tag
+last,tag,extra last,tag,extra
+last
+tag
+extra
+last
+tag
+extra
+{ last: 5, tag: 's', extra: 8 } { last: 'last', tag: 'm', extra: 'after' }
+{"last":5,"tag":"s","extra":8} {"last":"last","tag":"m","extra":"after"}
+[ 'last', 'm', 'after' ] [ [ 'last', 5 ], [ 'tag', 's' ], [ 'extra', 8 ] ]
+Sub(1) [Set] { 4, last: 5, tag: 's', extra: 8 }
+Words(1) [Map] { 'k' => 'v', last: 'last', tag: 'm', extra: 'after' }
+last,tag,extra last,tag,extra
+last,tag,extra last,tag,extra

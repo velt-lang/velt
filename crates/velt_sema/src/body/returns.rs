@@ -340,7 +340,7 @@ impl FnCx<'_, '_> {
         }
         if falls_off {
             let place = self.mk(H::Local(which, hir::UseMode::BorrowMut), i32_, span);
-            let zero = self.mk(H::Lit(hir::Lit::Int(0)), i32_, span);
+            let zero = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), i32_, span);
             let reset = self.mk(
                 H::Assign {
                     place: Box::new(place),
@@ -361,7 +361,7 @@ impl FnCx<'_, '_> {
                 init: Some(null),
             }));
         }
-        let zero = self.mk(H::Lit(hir::Lit::Int(0)), i32_, span);
+        let zero = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(0))), i32_, span);
         stmts.push(stmt(S::Let {
             local: which,
             init: Some(zero),
@@ -369,12 +369,12 @@ impl FnCx<'_, '_> {
         let cond = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
         stmts.push(stmt(S::While {
             label: Some(label),
-            cond,
-            body: hir::Block {
+            cond: Box::new(cond),
+            body: Box::new(hir::Block {
                 stmts: body,
                 value: None,
                 span,
-            },
+            }),
             step: None,
         }));
         let last = adopted.len() - 1;
@@ -400,7 +400,7 @@ impl FnCx<'_, '_> {
             let pat = if i == last && !falls_off {
                 hir::PatKind::Wildcard
             } else {
-                hir::PatKind::Lit(hir::Lit::Int(i as u128 + 1))
+                hir::PatKind::Lit(hir::Lit::Int(velt_common::U128::new(i as u128 + 1)))
             };
             arms.push(hir::Arm {
                 pat: self.pat(pat, i32_, span),

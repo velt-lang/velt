@@ -270,7 +270,7 @@ impl VisitMut for Renumber<'_> {
                     .collect();
                 if r.retarget {
                     *def = r.layout;
-                    type_args.clear();
+                    *type_args = Default::default();
                 }
             }
             _ => {}

@@ -24,20 +24,56 @@ use super::facts::unused;
 use super::running::Running;
 use super::DevSession;
 
-/// A program by content: per function that something reaches a hash of its code, of what that uses and
-/// of its lines.
+/// A program by content: its functions that something reaches.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Whole(FxHashMap<String, u64>);
+pub struct Whole(FxHashMap<String, One>);
+
+/// A function by content.
+#[derive(Debug, PartialEq, Eq)]
+struct One {
+    /// A hash of its code, of what that uses and of its lines.
+    code: u64,
+    /// How it is called.
+    signature: velt_vir::fingerprint::Fingerprint,
+    /// How many statements it has.
+    size: usize,
+}
 
 impl Whole {
     pub fn of(program: &Program) -> Whole {
         let canon = Canon::new(program, Mode::Link);
         let unused = unused(program);
         let of = crate::bodies::each(&program.funcs, |f| {
-            let used = !unused.contains(&f.symbol);
-            used.then(|| (f.symbol.clone(), whole(program, &canon, &f.whole())))
+            if unused.contains(&f.symbol) {
+                return None;
+            }
+            let f = f.whole();
+            let one = One {
+                code: whole(program, &canon, &f),
+                signature: canon.signature(&f),
+                size: f.blocks.iter().map(|b| b.stmts.len() + 1).sum(),
+            };
+            Some((f.symbol.clone(), one))
         });
         Whole(of.into_iter().flatten().collect())
+    }
+
+    /// Has this program, where it isn't `sources`, only more than that one: functions `sources` lacks, and
+    /// functions of std's or that the compiler made which are called the same and have more code (one that looks
+    /// at each class an `any` may hold has a case for one more class)? Not where a function of the program's
+    /// own differs, or one is missing.
+    pub fn has_only_more_than(&self, sources: &Whole) -> bool {
+        let of_std = |symbol: &str| symbol.starts_with("_V3std") || symbol.starts_with("_G");
+        sources
+            .0
+            .iter()
+            .all(|(symbol, one)| match self.0.get(symbol) {
+                Some(runs) if runs == one => true,
+                Some(runs) => {
+                    of_std(symbol) && runs.signature == one.signature && runs.size > one.size
+                }
+                None => false,
+            })
     }
 
     /// The functions, by symbol, that differ in `other` or that only one of the two has; in order.

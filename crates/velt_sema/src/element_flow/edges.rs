@@ -641,14 +641,13 @@ impl Visit for Edges<'_, '_> {
                     self.followed.insert(peel(e));
                 }
             }
-            S::LetPat { pat, init: e }
-            | S::ForOf {
-                binding: pat,
-                iter: e,
-                ..
-            } => {
-                let from = self.of(e);
+            S::LetPat { pat, init } => {
+                let from = self.of(init);
                 self.bind(pat, &from);
+            }
+            S::ForOf { binding, iter, .. } => {
+                let from = self.of(iter);
+                self.bind(binding, &from);
             }
             S::Return(Some(e)) => self.flow(e, Place::Ret(f)),
             S::Try {

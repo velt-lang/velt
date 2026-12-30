@@ -408,7 +408,8 @@ impl FnCx<'_, '_> {
                 let it = *it;
                 let Num::Int(n) = n else {
                     // `-0` and `0.0` are the integer `0`.
-                    return matches!(n, Num::Float(f) if f == 0.0).then_some(hir::Lit::Int(0));
+                    return matches!(n, Num::Float(f) if f == 0.0)
+                        .then_some(hir::Lit::Int(velt_common::U128::new(0)));
                 };
                 let bits = it.bits();
                 let (lo, hi) = if it.is_signed() {
@@ -419,7 +420,7 @@ impl FnCx<'_, '_> {
                 let mask = (1u128 << bits) - 1;
                 (lo..=hi)
                     .contains(&n)
-                    .then_some(hir::Lit::Int(n as u128 & mask))
+                    .then_some(hir::Lit::Int(velt_common::U128::new(n as u128 & mask)))
             }
             TyKind::Float(ft) => {
                 let ft = *ft;

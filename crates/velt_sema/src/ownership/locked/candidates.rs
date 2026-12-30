@@ -318,7 +318,7 @@ pub(super) fn would_cross(
     let mut after = transfers(&mut bodies);
     crate::body::lazy_std::put_bodies_back(cx, originals);
     if let Some(m) = found.made.first() {
-        return Some(Crossing::Promise(super::made_span(m)));
+        return Some(Crossing::Promise(m.span()));
     }
     for span in before {
         if let Some(i) = after.iter().position(|x| *x == span) {

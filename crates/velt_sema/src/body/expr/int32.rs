@@ -266,7 +266,11 @@ impl FnCx<'_, '_> {
         if let Some(v) = literal_value(&h) {
             let bits = js_to_int32(v) as u32;
             let u32_ = self.cx.ty.intern(TyKind::Int(IntTy::U32));
-            let lit = self.mk(H::Lit(hir::Lit::Int(bits.into())), u32_, span);
+            let lit = self.mk(
+                H::Lit(hir::Lit::Int(velt_common::U128::new(bits.into()))),
+                u32_,
+                span,
+            );
             return self.int_as(lit, i32_);
         }
         let x = if h.ty == f64_ {

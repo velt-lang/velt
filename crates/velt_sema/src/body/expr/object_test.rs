@@ -116,7 +116,11 @@ impl FnCx<'_, '_> {
     fn object_tag(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let (i64_, b) = (self.cx.ty.i64, self.cx.ty.bool_);
         let tag = self.intrinsic(hir::Intrinsic::AnyTag, vec![s], i64_, span);
-        let first = self.mk(H::Lit(hir::Lit::Int(FIRST_OBJECT_TAG)), i64_, span);
+        let first = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(FIRST_OBJECT_TAG))),
+            i64_,
+            span,
+        );
         let kind = H::Binary {
             op: hir::BinOp::GtEq,
             lhs: Box::new(tag),
