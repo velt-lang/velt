@@ -208,6 +208,7 @@ fn what_is_said_beside_a_definition_counts() {
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::New(ret))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Hidden(other))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Entry(other))),
+            Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Method(hir::LocalId(0)))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Fn(other, vec![ty]))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Fn(other, vec![ret]))),
             Box::new(move |p| {

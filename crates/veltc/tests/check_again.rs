@@ -340,6 +340,44 @@ fn a_changed_manifest_lockfile_or_setting_is_checked() {
     }
 }
 
+/// The variables the launcher sets for the velt it runs, as its source has them: one it sets newly is
+/// here too, and has to be known to `stamp::CHOOSES_VELT` or to be asked for.
+fn set_by_the_launcher() -> Vec<&'static str> {
+    const RUNS: &str = include_str!("../../../packages/velt-launcher/src/run_toolchain.velt");
+    const CONTEXT: &str = include_str!("../../../packages/velt-launcher/src/context.velt");
+    let of = |constant: &str| -> &'static str {
+        let line = (RUNS.lines().chain(CONTEXT.lines()))
+            .find(|l| l.contains("const ") && l.contains(constant) && l.contains('='));
+        let value = line.and_then(|l| l.split('"').nth(1));
+        value.unwrap_or_else(|| panic!("no value of {constant}"))
+    };
+    let calls = RUNS.split("setEnv(").skip(1);
+    let names = calls.map(|c| c.split([',', ')']).next().unwrap_or_default().trim());
+    names
+        .map(|n| {
+            n.strip_prefix('"')
+                .map_or_else(|| of(n), |n| n.trim_end_matches('"'))
+        })
+        .collect()
+}
+
+/// `tests/launcher_answers.rs` asks through the launcher itself.
+#[test]
+fn how_velt_was_started_is_no_part_of_the_question() {
+    let names = set_by_the_launcher();
+    assert!(names.contains(&"VELT_TOOLCHAIN_SELECTED"), "{names:?}");
+    for name in &names {
+        let t = Tree::package();
+        let plain = ask(&[]);
+        let started = plain.clone().with(name, "0.6.0 (the default)");
+        t.kept(&started);
+        // The same answer for every value, and for a velt started directly.
+        let other = plain.clone().with(name, "0.6.0 (+0.6.0)");
+        assert!(t.ask("cache", &other).again, "{name}");
+        assert!(t.ask("cache", &plain).again, "{name}");
+    }
+}
+
 /// std copied to `rel`, its files an hour old.
 fn std_at(t: &Tree, rel: &str) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");

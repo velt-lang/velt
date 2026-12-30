@@ -243,7 +243,7 @@ impl Differential {
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
         let (warm_lines, cold_lines) = (lines(&program), lines(&built));
-        let (warm, cold) = (comparable(program), comparable(built));
+        let (warm, cold) = comparable(program, built);
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);

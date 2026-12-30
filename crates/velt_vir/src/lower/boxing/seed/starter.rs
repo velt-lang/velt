@@ -65,7 +65,10 @@ fn shared_type(ty: &str, package: &str) -> bool {
                 || w.bytes().all(|b| b.is_ascii_digit())
         }
     };
-    !ty.contains('{') && ty.split(BETWEEN).filter(|w| !w.is_empty()).all(word)
+    // Keep the leading @ of a scoped package. A cycle's @ followed by a hash
+    // (type_spelling.rs) is not a shared name.
+    let between = |c| c != '@' && BETWEEN.contains(&c);
+    !ty.contains('{') && ty.split(between).filter(|w| !w.is_empty()).all(word)
 }
 
 /// Is `def` (`adt Node`) a definition of std or of `package`?
@@ -114,13 +117,6 @@ pub(super) fn modules_of(defs: &Defs) -> BTreeSet<String> {
         new.then(|| module.to_string())
     });
     modules.collect()
-}
-
-/// The packages `program` has modules of, std left out: whose starter it may have use for.
-pub fn packages_of(program: &hir::Program) -> BTreeSet<String> {
-    let modules = modules_of(&program.defs).into_iter();
-    let packages = modules.map(|m| m.split_once('/').map_or(m.clone(), |(p, _)| p.to_string()));
-    packages.collect()
 }
 
 impl CountedSeed {
@@ -378,5 +374,12 @@ mod tests {
         }
         assert!(shared_def("adt web/x::Conn", "web") && shared_def("iface std/a::B", "web"));
         assert!(!shared_def("adt Mine", "web") && !shared_def("adt Map", "web"));
+        assert!(shared_type("Option<@shop/bin::Item>", "@shop/bin"));
+        assert!(!shared_type("Option<shop/bin::Item>", "@shop/bin"));
+        assert!(!shared_type("@shop/bin::Item", "shop"));
+        assert!(!shared_type(
+            "(@shop/bin::Item)@1234567890123456",
+            "@shop/bin"
+        ));
     }
 }
