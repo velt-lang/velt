@@ -232,8 +232,8 @@ fn an_edit_of_a_lasting_module_restarts() {
     assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
-/// What the C library runs at the exit is in the library: what was printed last is written out, by an `exit` in a task
-/// and at the end of `main`; and a panic says where.
+/// The writer is in the library: what was printed last is written out, by an `exit` in a task, by a panic (which
+/// says where) and at the end of `main`.
 #[test]
 fn a_program_ends_as_without_it() {
     let ends = |end: &str| {
@@ -263,16 +263,36 @@ fn a_program_ends_as_without_it() {
     }
 }
 
-/// A stop request reaches the program, whose handler is in the library.
+/// An interrupt ends the program and `velt dev` with it. One that joins the stop hears SIGTERM first, by the
+/// library's handler, and ends its work.
 #[cfg(unix)]
 #[test]
 fn an_interrupt_ends_it() {
+    let joins = r#"import { drained, joinStop } from "velt/dev";
+async function main() {
+  const stop = joinStop();
+  console.log("ready");
+  if (stop !== null) { await stop.whenAborted(); }
+  console.log("stopping");
+  drained();
+}
+"#;
     let place = Place::linked(TASKS);
-    for signal in [libc::SIGINT, libc::SIGTERM] {
+    for (main, ready, signal) in [
+        (TASKS, "TAG1 5 6", libc::SIGINT),
+        (joins, "ready", libc::SIGTERM),
+    ] {
+        place.save(main);
         let mut dev = place.start();
-        ticks(&dev, "TAG1");
+        dev.wait_stdout(Mark::default(), ready)
+            .unwrap_or_else(|e| panic!("{e}"));
         dev.signal(signal);
         let ended = dev.wait_exit(Duration::from_secs(30));
         assert_eq!(ended, Some(128 + signal), "{}", dev.transcript());
+        assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+        if main == joins {
+            let out = dev.stdout_since(Mark::default());
+            assert_eq!(out, ["ready", "stopping"], "{}", dev.transcript());
+        }
     }
 }
