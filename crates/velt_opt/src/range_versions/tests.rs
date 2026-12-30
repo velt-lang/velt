@@ -201,7 +201,7 @@ impl Shape {
             Twist::StoreLength => {
                 let len = Place {
                     local: pa,
-                    proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(1)],
+                    proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(1)].into(),
                 };
                 fb.push(cur, Stmt::Assign(len, Rvalue::Use(copy_local(la))));
             }
