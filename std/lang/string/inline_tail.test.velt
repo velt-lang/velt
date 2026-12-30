@@ -1,0 +1,92 @@
+// velt/lang/string (internal): the bytes after the text of an inline string are 0, whoever made it
+// (rt_abi.md "Strings"), run by `velt test std/`: an append to an inline string mixes its text into
+// them (velt_vir `inline_append_words`, builder_push.velt `pushByte`), so any other byte there comes out
+// as a wrong character of the next text, far from who left it.
+import { describe, expect, it } from "velt/test";
+import { strByteLen, strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
+import { INLINE, INLINE_WIDE } from "velt/lang/string/value_bits";
+
+/** The first byte after the text of `s` that is not 0, or -1: of an inline string only. */
+function leftOver(s: string): i64 {
+  const words = [strWord0(s), strWord1(s), strWord2(s)];
+  if ((words[2] & INLINE) == 0) {
+    return -1;
+  }
+  // Byte 22 of text that is not ASCII is its length in code units, byte 23 the tag.
+  const end: usize = (words[2] & INLINE_WIDE) != 0 ? 22 : 23;
+  for (let i = strByteLen(s); i < end; i++) {
+    if (((words[i / 8] >> (((i % 8) * 8) as u64)) & 0xff) != 0) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+function fills(): string[] {
+  return ["-", "\x7f", "é", "日", "😀", "ab", "a-é"];
+}
+
+function texts(): string[] {
+  return ["", "X", " ab ", "É日", "😀z", "abcdefg", "0123456789abcdef", "a text of 25 letters, all"];
+}
+
+/** What each maker gives for `s`, `t` and `n`, with its name. */
+function made(s: string, t: string, n: i64): [string, string][] {
+  const out: [string, string][] = [
+    ["padStart", s.padStart(n, t)],
+    ["padEnd", s.padEnd(n, t)],
+    ["repeat", t.repeat(n)],
+    ["+", s + t],
+    ["template", `${s}${n}${t}${1.5}`],
+    ["slice", (s + t).slice(1, n)],
+    ["slice from the end", (s + t).slice(-n)],
+    ["substring", (t + s).substring(0, n)],
+    ["at", (t + s).charAt(n)],
+    ["toUpperCase", (s + t).toUpperCase()],
+    ["toLowerCase", (s + t).toLowerCase()],
+    ["trim", ` ${s}${t} `.trim()],
+    ["trimStart", ` ${s}`.trimStart()],
+    ["trimEnd", `${s} `.trimEnd()],
+    ["replace", (s + "--" + t).replace("-", t)],
+    ["replaceAll", (s + "--" + t).replaceAll("-", s)],
+    ["join", [s, t, s].join(t)],
+    ["split", (s + "," + t).split(",")[1]],
+    ["JSON.stringify", JSON.stringify(s)],
+    ["JSON.parse", JSON.parse(JSON.stringify(t)) as string],
+    ["fromCharCode", String.fromCharCode((0x40 + n) as number, 0xe9)],
+    ["fromCodePoint", String.fromCodePoint(0x1f600)],
+    ["toString", (n * 1234567).toString()],
+    ["toString(16)", (n * 1234567).toString(16)],
+    ["a number's text", String(-1 / (n as f64))],
+  ];
+  let a = s.padStart(n, t);
+  a += t;
+  out.push(["+= a text", a]);
+  a = s.padEnd(n, "-");
+  a += "c";
+  a += n;
+  out.push(["+= a character and a number", a]);
+  return out;
+}
+
+describe("an inline string", () => {
+  it("has only 0 after its text, whoever made it", () => {
+    const wrong: string[] = [];
+    let inline = 0;
+    for (const s of texts()) {
+      for (const t of fills()) {
+        for (let n: i64 = 0; n <= 26; n++) {
+          for (const [name, text] of made(s, t, n)) {
+            inline += (strWord2(text) & INLINE) != 0 ? 1 : 0;
+            const at = leftOver(text);
+            if (at >= 0) {
+              wrong.push(`${name} of ${s}, ${t}, ${n}: byte ${at}`);
+            }
+          }
+        }
+      }
+    }
+    expect(wrong.slice(0, 5)).toEqual([]);
+    expect(inline > 20000).toBe(true);
+  });
+});
