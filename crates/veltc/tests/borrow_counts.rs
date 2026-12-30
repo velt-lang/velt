@@ -20,6 +20,10 @@ fn vir(name: &str) -> String {
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/borrow_counts")
         .join(format!("{name}.velt"));
+    debug_vir(input)
+}
+
+fn debug_vir(input: std::path::PathBuf) -> String {
     let opts = BuildOptions {
         input,
         release: false,
@@ -232,4 +236,19 @@ fn a_function_called_with_its_owner_is_kept_only_where_a_function_value_may_repl
         text.contains("add ") && text.contains("sub ") && text.contains("-8_i64"),
         "{text}"
     );
+}
+
+/// A checked numeric field read never transfers ownership of the object.
+/// The same cast saved across a callback still needs its own reference.
+#[test]
+fn an_immediate_read_borrows_through_the_class_check() {
+    let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/lang/cast_field_borrow.velt");
+    let vir = debug_vir(input);
+    let read = function(&vir, "_V5width(");
+    let saved = function(&vir, "_V6around(");
+    let share = ": fn(ptr) -> ptr)";
+    assert!(!read.contains(share), "{read}");
+    assert!(read.contains("branch "), "{read}");
+    assert!(saved.contains(share), "{saved}");
 }
