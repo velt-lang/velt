@@ -5,6 +5,7 @@
 
 use velt_common::Span;
 
+use super::members::Pattern;
 use super::{INFER_BASE, UNKNOWN, WILDCARD};
 use crate::anon::ShapeField;
 use crate::any::Dynamic;
@@ -81,6 +82,16 @@ impl Ctx<'_> {
     /// Is `s` assignable to `p` (TypeScript's relation, structural for object types), binding
     /// the `infer` placeholders `p` holds into `slots`?
     pub(super) fn relate(&mut self, s: TyId, p: TyId, slots: &mut Slots) -> bool {
+        self.relate_at(s, p, slots, Pattern::default())
+    }
+
+    pub(super) fn relate_at(
+        &mut self,
+        s: TyId,
+        p: TyId,
+        slots: &mut Slots,
+        pattern: Pattern<'_>,
+    ) -> bool {
         if s == p {
             return true;
         }
@@ -125,7 +136,8 @@ impl Ctx<'_> {
             TyKind::Bool if !matches!(pk, TyKind::Bool) => {
                 let t = self.lit_type(LitValue::Bool(true));
                 let f = self.lit_type(LitValue::Bool(false));
-                return self.relate(t, p, slots) && self.relate(f, p, slots);
+                return self.relate_at(t, p, slots, pattern)
+                    && self.relate_at(f, p, slots, pattern);
             }
             _ => {}
         }
@@ -138,18 +150,18 @@ impl Ctx<'_> {
             return nothings
                 .iter()
                 .all(|n| self.relate_nothing(*n, p) || self.binds_nothing(p))
-                && self.relate(sp, p, slots);
+                && self.relate_at(sp, p, slots, pattern);
         }
         if let Some(ms) = self.union_members(s) {
-            return ms.into_iter().all(|m| self.relate(m, p, slots));
+            return ms.into_iter().all(|m| self.relate_at(m, p, slots, pattern));
         }
         if let TyKind::Option(pp, _) = pk {
-            return self.relate(s, pp, slots);
+            return self.relate_at(s, pp, slots, pattern);
         }
         if let Some(ms) = self.union_members(p) {
             for m in ms {
                 let saved = slots.clone();
-                if self.relate(s, m, slots) {
+                if self.relate_at(s, m, slots, pattern) {
                     return true;
                 }
                 *slots = saved;
@@ -166,7 +178,7 @@ impl Ctx<'_> {
                 true
             }
             (_, TyKind::Adt(pd, _)) if self.is_structural_object(pd) => {
-                self.relate_fields(s, p, slots)
+                self.relate_fields(s, p, slots, pattern)
             }
             // A number literal is a `number` (Velt's integer literal types included).
             (TyKind::Literal(LitValue::Int(..)), TyKind::Float(_) | TyKind::Int(_))
@@ -182,7 +194,7 @@ impl Ctx<'_> {
             // A read-only array is no mutable one (#3061); a mutable one is a read-only one.
             (TyKind::Array(a), TyKind::Array(b)) => {
                 (!self.ty.is_readonly_array(s) || self.ty.is_readonly_array(p))
-                    && self.relate(a, b, slots)
+                    && self.relate_at(a, b, slots, pattern.element())
             }
             (TyKind::Tuple(a), TyKind::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| self.relate(*x, *y, slots))
@@ -208,9 +220,10 @@ impl Ctx<'_> {
                     ..
                 },
             ) => {
+                let method = pattern.method;
                 let ok = match (s_rest, p_rest) {
-                    (false, true) => self.relate_to_rest(&sp, &pp, slots),
-                    (true, _) => self.relate_from_rest(&sp, &pp, p_rest, slots),
+                    (false, true) => self.relate_to_rest(&sp, &pp, slots, method),
+                    (true, _) => self.relate_from_rest(&sp, &pp, p_rest, slots, method),
                     // More than the pattern has where a call may leave them out (`b?: string`).
                     (false, false) => {
                         let may_miss = |x: &TyId| slots.types_only && self.may_be_left_out(*x);
@@ -218,7 +231,7 @@ impl Ctx<'_> {
                             && sp
                                 .iter()
                                 .zip(&pp)
-                                .all(|(x, y)| self.relate_param(*x, *y, slots))
+                                .all(|(x, y)| self.relate_param(*x, *y, slots, method))
                     }
                 };
                 let untaken = slots.types_only && pr == self.ty.unit;
@@ -226,7 +239,7 @@ impl Ctx<'_> {
             }
             // A function with members is its function (`crate::callables`).
             (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
-                Some(f) => self.relate(f, p, slots),
+                Some(f) => self.relate_at(f, p, slots, pattern),
                 None => false,
             },
             (_, TyKind::Adt(..)) if self.record_type_args(p).is_some() => {
@@ -252,6 +265,9 @@ impl Ctx<'_> {
                     Some((_, sa, _)) => sa.iter().zip(&pa).all(|(x, y)| self.relate(*x, *y, slots)),
                     None => false,
                 }
+            }
+            (_, TyKind::Dyn(i, _)) if slots.types_only && self.is_conditional_interface(p, i) => {
+                self.relate_fields(s, p, slots, pattern)
             }
             _ => false,
         }
@@ -303,7 +319,7 @@ impl Ctx<'_> {
     /// Parameters relate contravariantly (`--strict`'s strictFunctionTypes): the pattern's
     /// parameter `p` must be assignable to the subject's `s`. What an `infer X` in the pattern's
     /// parameter finds is a contravariant candidate.
-    fn relate_param(&mut self, s: TyId, p: TyId, slots: &mut Slots) -> bool {
+    fn relate_param(&mut self, s: TyId, p: TyId, slots: &mut Slots, method: bool) -> bool {
         // A pattern's `any` parameter, or `any` / `unknown` rest element, takes any argument.
         let any = |cx: &Self, t: TyId| {
             matches!(cx.dynamic(t), Some(Dynamic::Any))
@@ -324,10 +340,13 @@ impl Ctx<'_> {
             ok
         } else {
             let mut within = Slots {
+                relating: slots.relating.clone(),
                 types_only: slots.types_only,
                 ..Slots::default()
             };
-            self.relate(p, s, &mut within)
+            // A method declaration admits either parameter direction. A property
+            // of function type still has to take every argument of the pattern.
+            self.relate(p, s, &mut within) || (method && self.relate(s, p, &mut within))
         }
     }
 
@@ -335,7 +354,13 @@ impl Ctx<'_> {
     /// `pp` ending in one (`(...args: any[]) => any`, `(e: E, ...args: infer A) => void`): the
     /// subject's parameters from the rest parameter's position on are its elements, or the
     /// tuple an `infer` there finds (TypeScript's `Parameters<F>`).
-    fn relate_to_rest(&mut self, sp: &[TyId], pp: &[TyId], slots: &mut Slots) -> bool {
+    fn relate_to_rest(
+        &mut self,
+        sp: &[TyId],
+        pp: &[TyId],
+        slots: &mut Slots,
+        method: bool,
+    ) -> bool {
         let Some((&last, fixed)) = pp.split_last() else {
             return false;
         };
@@ -343,16 +368,16 @@ impl Ctx<'_> {
         if !head
             .iter()
             .zip(fixed)
-            .all(|(x, y)| self.relate_param(*x, *y, slots))
+            .all(|(x, y)| self.relate_param(*x, *y, slots, method))
         {
             return false;
         }
         if self.has_infer(last) {
             let tail = self.ty.intern(TyKind::Tuple(tail.to_vec()));
-            return self.relate_param(tail, last, slots);
+            return self.relate_param(tail, last, slots, method);
         }
         match self.ty.array_elem(last) {
-            Some(e) => tail.iter().all(|x| self.relate_param(*x, e, slots)),
+            Some(e) => tail.iter().all(|x| self.relate_param(*x, e, slots, method)),
             None => false,
         }
     }
@@ -370,6 +395,7 @@ impl Ctx<'_> {
         pp: &[TyId],
         p_rest: bool,
         slots: &mut Slots,
+        method: bool,
     ) -> bool {
         let Some((&s_last, s_fixed)) = sp.split_last() else {
             return false;
@@ -395,7 +421,7 @@ impl Ctx<'_> {
         // Each pattern fixed parameter against the subject's at its position, or its element.
         for (i, &y) in p_fixed.iter().enumerate() {
             let x = s_fixed.get(i).copied().unwrap_or(s_elem);
-            if !self.relate_param(x, y, slots) {
+            if !self.relate_param(x, y, slots, method) {
                 return false;
             }
         }
@@ -404,13 +430,15 @@ impl Ctx<'_> {
         };
         let extra = s_fixed.get(p_fixed.len()..).unwrap_or_default();
         if self.has_infer(p_last) {
-            return extra.is_empty() && self.relate_param(s_last, p_last, slots);
+            return extra.is_empty() && self.relate_param(s_last, p_last, slots, method);
         }
         let Some(p_elem) = self.ty.array_elem(p_last) else {
             return false;
         };
-        extra.iter().all(|x| self.relate_param(*x, p_elem, slots))
-            && self.relate_param(s_last, p_last, slots)
+        extra
+            .iter()
+            .all(|x| self.relate_param(*x, p_elem, slots, method))
+            && self.relate_param(s_last, p_last, slots, method)
     }
 
     fn has_infer(&self, t: TyId) -> bool {
@@ -461,214 +489,73 @@ impl Ctx<'_> {
 
     /// `s` has every field object type `p` requires, each assignable to `p`'s. The empty
     /// object type (`{}`) takes any value but `null` and `undefined` (related before).
-    fn relate_fields(&mut self, s: TyId, p: TyId, slots: &mut Slots) -> bool {
-        let Some(pf) = self.plain_fields(p) else {
+    fn relate_fields(&mut self, s: TyId, p: TyId, slots: &mut Slots, pattern: Pattern<'_>) -> bool {
+        if slots.relating.contains(&(s, p)) {
+            return true;
+        }
+        let Some(pf) = self.conditional_fields(p, slots.types_only) else {
             return false;
         };
         if pf.is_empty() {
             return true;
         }
-        let Some(mut sf) = self.relatable_fields(s) else {
+        let Some(mut sf) = self.conditional_fields(s, slots.types_only) else {
             return false;
         };
-        // At a value conversion a method isn't a stored field. A conditional type
-        // only asks for its signature. Look up just the names in the pattern.
-        if slots.types_only {
-            if let Some((d, args)) = self.class_of(s) {
-                for f in &pf {
-                    if sf.iter().any(|g| g.name == f.name) {
-                        continue;
-                    }
-                    let ty = if !self.bodies_ok {
-                        // This answer must not be cached for a later use of the alias.
-                        self.type_level.expanded.unsettled += 1;
-                        if self.sigq.sig_fill {
-                            // Collect the free function again after all methods are known.
-                            self.sigq.sig_deferred = true;
-                            return false;
-                        }
-                        self.written_member(s, d, &args, f)
-                    } else {
-                        crate::collect::lookup_method(self, d, &args, &f.name)
-                            .and_then(|m| self.conditional_method(s, m))
-                    };
-                    if let Some(ty) = ty {
-                        sf.push(ShapeField::plain(&f.name, ty));
-                    }
-                }
-                if sf.is_empty()
-                    && pf.iter().all(|f| f.optional)
-                    && self
-                        .nearest_class(d, |_, a| {
-                            a.methods.iter().any(|m| !m.is_static).then_some(())
-                        })
-                        .is_some()
-                {
-                    return false;
-                }
-            }
+        if slots.types_only && !self.class_signatures(s, &pf, &mut sf) {
+            return false;
         }
-        // A weak type (all fields optional) takes only a source with no properties or one that
-        // shares a property with it (TypeScript's weak type detection).
         if pf.iter().all(|f| f.optional)
             && !sf.is_empty()
             && !sf.iter().any(|g| pf.iter().any(|f| f.name == g.name))
         {
             return false;
         }
-        if slots.relating.contains(&(s, p)) {
-            return true;
-        }
         slots.relating.push((s, p));
-        let ok = self.relate_field_types(&pf, &sf, slots);
+        let ok = self.relate_field_types(p, &pf, &sf, slots, pattern);
         slots.relating.pop();
         ok
     }
 
-    /// Fields and method signatures are collected before the class's method
-    /// table exists. At these sites use the written types, as for `typeof f`.
-    fn written_member(
-        &mut self,
-        s: TyId,
-        d: crate::hir::DefId,
-        args: &[TyId],
-        field: &ShapeField,
-    ) -> Option<TyId> {
-        let name = &field.name;
-        for (owner, args) in crate::dispatch::class_chain(self, d, args.to_vec()) {
-            let a = self.adt(owner)?;
-            let Some(m) = a
-                .decl
-                .get()?
-                .methods
-                .iter()
-                .find(|m| !m.is_static && !m.is_setter && m.decl.sig.name.name == *name)
-            else {
-                continue;
-            };
-            let sig = &m.decl.sig;
-            if m.is_private
-                || m.is_protected
-                || !sig.generics.is_empty()
-                || self
-                    .sigq
-                    .filling_sigs
-                    .iter()
-                    .any(|(c, n)| *c == owner && n == name)
-            {
-                return None;
-            }
-            let mut env = crate::resolve::TyEnv::new(a.module, &a.generics.names);
-            env.this_ty = Some(s);
-            // No body can be checked here. A void pattern discards the result anyway.
-            let discard = !m.is_getter
-                && matches!(self.ty.kind(field.ty), TyKind::FnPtr { ret, .. } if *ret == self.ty.unit);
-            if sig.ret.is_none() && !discard {
-                return None;
-            }
-            self.sigq.filling_sigs.push((owner, name.to_owned()));
-            let ret = match &sig.ret {
-                Some(t) => self.resolve_type(t, &env),
-                None => self.ty.unit,
-            };
-            let ty = if m.is_getter {
-                ret
-            } else {
-                let params = sig
-                    .params
-                    .iter()
-                    .map(|p| {
-                        let t = self.resolve_type(&p.ty, &env);
-                        if p.default.is_some() && !p.rest {
-                            self.union_with(&[t], Some(Nothing::Undefined), p.span)
-                        } else {
-                            t
-                        }
-                    })
-                    .collect();
-                self.ty.intern(TyKind::FnPtr {
-                    params,
-                    ret,
-                    throws: self.ty.never,
-                    rest: sig.params.last().is_some_and(|p| p.rest),
-                })
-            };
-            self.sigq.filling_sigs.pop();
-            return Some(self.subst(ty, &args));
-        }
-        None
-    }
-
-    /// The public member read on `s`, with the declaring class's arguments
-    /// (which can differ from `s`'s for an inherited method). A getter gives
-    /// the property its result type, not its own function type.
-    fn conditional_method(&mut self, s: TyId, m: crate::collect::Found) -> Option<TyId> {
-        let d = m.def();
-        let f = self.fn_info(d);
-        if m.is_static() || f.is_private || self.protected_fn(d).is_some() {
-            return None;
-        }
-        let (getter, rest, n, at) = (f.is_getter, f.rest, f.generics.len(), f.name_span);
-        let params: Vec<_> = f
-            .params
-            .iter()
-            .map(|p| (p.ty, self.sigq.defaulted_params.contains(&p.span)))
-            .collect();
-        let this = f.returns_this();
-        let ret = match f.ret_source {
-            crate::defs::RetSource::Known => f.ret,
-            _ => crate::body::returns::ret_of(self, d, at),
-        };
-        let mut args = m.owner_args();
-        if args.len() < n {
-            args.extend_from_slice(&self.erased_type_args(d)[args.len()..]);
-        }
-        let ret = if this { s } else { self.subst(ret, &args) };
-        if getter {
-            return Some(ret);
-        }
-        let params = params
-            .into_iter()
-            .map(|(t, default)| {
-                let t = self.subst(t, &args);
-                if default {
-                    self.union_with(&[t], Some(Nothing::Undefined), at)
-                } else {
-                    t
-                }
-            })
-            .collect();
-        Some(self.ty.intern(TyKind::FnPtr {
-            params,
-            ret,
-            throws: self.ty.never,
-            rest,
-        }))
-    }
-
-    /// Each of `p`'s fields `pf` against the source's `sf` ([`Self::relate_fields`]).
+    /// Try the signatures of an overload separately. A failed candidate must
+    /// leave no `infer` bindings for the one that follows.
     fn relate_field_types(
         &mut self,
+        p: TyId,
         pf: &[ShapeField],
         sf: &[ShapeField],
         slots: &mut Slots,
+        pattern: Pattern<'_>,
     ) -> bool {
         for f in pf {
-            match sf.iter().find(|g| g.name == f.name) {
-                // An optional field does not fill a required one, even one that takes
-                // `undefined`; an optional one takes `undefined` (no exactOptionalPropertyTypes).
-                Some(g) if g.optional && !f.optional => return false,
-                Some(g) => {
-                    let pt = match f.optional {
-                        true => self.union_with(&[f.ty], Some(Nothing::Undefined), Span::DUMMY),
-                        false => f.ty,
-                    };
-                    if !self.relate(g.ty, pt, slots) {
-                        return false;
-                    }
+            let mut candidates = sf.iter().filter(|g| g.name == f.name).peekable();
+            if candidates.peek().is_none() {
+                if f.optional {
+                    continue;
                 }
-                None if f.optional => {}
-                None => return false,
+                return false;
+            }
+            let pt = if f.optional {
+                self.union_with(&[f.ty], Some(Nothing::Undefined), Span::DUMMY)
+            } else {
+                f.ty
+            };
+            let field = pattern.member(self, p, &f.name);
+            loop {
+                let Some(g) = candidates.next() else {
+                    return false;
+                };
+                if g.optional && !f.optional {
+                    return false;
+                }
+                let saved = candidates.peek().is_some().then(|| slots.clone());
+                if self.relate_at(g.ty, pt, slots, field) {
+                    break;
+                }
+                let Some(saved) = saved else {
+                    return false;
+                };
+                *slots = saved;
             }
         }
         true

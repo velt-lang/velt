@@ -35,6 +35,7 @@ pub(crate) mod kept;
 pub(crate) mod key_kinds;
 mod mapped;
 mod mapped_keys;
+mod members;
 mod relate;
 mod template;
 
@@ -509,10 +510,18 @@ impl Ctx<'_> {
         };
         let mut slots = Slots::new(names.len());
         slots.types_only = true;
+        let before = self.diags.len();
         let ok = match s {
-            Subject::Ty(t) => self.relate(t, p, &mut slots),
+            Subject::Ty(t) => {
+                self.relate_at(t, p, &mut slots, members::Pattern::new(env.module, pat))
+            }
             Subject::Nothing(n) => self.relate_nothing(n, p),
         };
+        // A signature that could not be collected isn't a negative
+        // answer. Don't use the false arm and report spurious mismatches.
+        if self.diags.len() != before {
+            return Err(());
+        }
         if !ok {
             return Ok(None);
         }
