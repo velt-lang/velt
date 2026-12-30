@@ -352,6 +352,47 @@ fn a_crossing_resolve_is_one_of_its_promises_type() {
     }
 }
 
+/// Past either limit of the search for instantiations, the resolver of a promise of text
+/// still cannot be the call that takes a job. A resolver of a job must still count.
+#[test]
+fn a_resolver_with_many_callers_only_takes_what_it_can_settle() {
+    for deep in [true, false] {
+        let mut calls = String::new();
+        for i in 0..if deep { 17 } else { 66 } {
+            let make = if deep && i > 0 {
+                format!("make{}<T>()", i - 1)
+            } else {
+                "Promise.withResolvers<T>()".into()
+            };
+            calls.push_str(&format!("function make{i}<T>() {{ return {make}; }}\n"));
+            if !deep || i == 16 {
+                calls.push_str(&format!("make{i}<string>();\n"));
+            }
+        }
+        let program = |ty: &str| {
+            format!(
+                r#"import {{ channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                type Sink = {{ put: (job: Work) => void }};
+                function sink(): Sink {{ return {{ put: (job) => {{ const jobs: Work[] = [job]; }} }}; }}
+                {calls}
+                async function test() {{
+                    const tx = channel<(v: {ty}) => void>(1);
+                    const pair = Promise.withResolvers<{ty}>();
+                    await tx.send(pair.resolve);
+                    let n = 0;
+                    sink().put(async (): Promise<void> => {{ n++; }});
+                    console.log(n);
+                }}
+                await test();"#
+            )
+        };
+        ok_src(&program("string"));
+        let e = err_src(&program("Work"));
+        assert!(e.contains("modifies captured `n`"), "{e}");
+    }
+}
+
 /// The table std shares for open files holds the functions that wake its readers, each a
 /// `() => void`. It says nothing of a package's closures of that shape, nor of the program's: they
 /// cross where the package itself hands std the value that holds them.
@@ -475,4 +516,114 @@ fn a_value_that_holds_no_function_takes_nothing_across() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A resolver may be only one of the ways a parameter crosses. The channel takes
+/// the argument independently of which type of resolver another task holds.
+#[test]
+fn a_parameter_both_sent_and_used_to_settle_still_crosses() {
+    for deep in [true, false] {
+        let mut wrappers = String::new();
+        for i in 0..if deep { 17 } else { 66 } {
+            let from = if deep && i > 0 {
+                format!("wrap{}", i - 1)
+            } else {
+                "make".into()
+            };
+            wrappers.push_str(&format!(
+                "function wrap{i}<T>(box: Channel<T>) {{ return {from}<T>(box); }}\n"
+            ));
+            if !deep {
+                wrappers.push_str(&format!("wrap{i}<string>(channel<string>(1));\n"));
+            }
+        }
+        for order in [
+            "p.resolve(v); box.trySend(v);",
+            "box.trySend(v); p.resolve(v);",
+        ] {
+            let src = format!(
+                r#"import {{ channel, Channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                function make<T>(box: Channel<T>) {{
+                    const p = Promise.withResolvers<T>();
+                    return {{ put: (v: T) => {{ {order} }} }};
+                }}
+                {wrappers}
+                const text = wrap16<string>(channel<string>(1));
+                channel<(s: string) => void>(1).trySend(text.put);
+                function give() {{
+                    const jobs = wrap16<Work>(channel<Work>(1));
+                    let n = 0;
+                    jobs.put(async (): Promise<void> => {{ n++; }});
+                    console.log(n);
+                }}
+                give();"#
+            );
+            let e = err_src(&src);
+            assert!(e.contains("modifies captured `n`"), "{deep} {order}: {e}");
+        }
+    }
+}
+
+/// The same call through an any can pass a closure, even at the limit of the
+/// search for instances. A primitive instance beside it doesn't change that.
+#[test]
+fn dynamic_call_to_a_resolver_that_takes_a_job() {
+    let mut wrappers = String::new();
+    for i in 0..17 {
+        let from = if i == 0 {
+            "Promise.withResolvers".into()
+        } else {
+            format!("wrap{}", i - 1)
+        };
+        wrappers.push_str(&format!(
+            "function wrap{i}<T>() {{ return {from}<T>(); }}\n"
+        ));
+    }
+    for (ty, value) in [
+        ("Work", "job"),
+        ("Box", "{ job }"),
+        ("any", "job"),
+        ("unknown", "job"),
+        ("Work | string", "job"),
+    ] {
+        for make in ["Promise.withResolvers", "wrap16"] {
+            let src = format!(
+                r#"import {{ channel }} from "velt/sync";
+                type Work = () => Promise<void>;
+                type Box = {{ job: Work }};
+                {wrappers}
+                function give() {{
+                    let n = 0;
+                    const job = async (): Promise<void> => {{ n++; }};
+                    const text = Promise.withResolvers<string>();
+                    const p = {make}<{ty}>();
+                    channel<(v: {ty}) => void>(1).trySend(p.resolve);
+                    const f: any = {{ put: p.resolve, text: text.resolve }};
+                    f.put({value});
+                    console.log(n);
+                }}
+                give();"#
+            );
+            let e = err_src(&src);
+            assert!(e.contains("modifies captured `n`"), "{ty} {make}: {e}");
+        }
+    }
+}
+
+#[test]
+fn an_any_call_can_pass_a_job_to_a_generic_function() {
+    let e = err_src(
+        r#"import { channel } from "velt/sync";
+        type Work = () => Promise<void>;
+        function send<T>(v: T): void { channel<T>(1).trySend(v); }
+        function give() {
+            let n = 0;
+            const put: (v: Work) => void = send;
+            const f: any = put;
+            f(async (): Promise<void> => { n++; });
+        }
+        give();"#,
+    );
+    assert!(e.contains("modifies captured `n`"), "{e}");
 }
