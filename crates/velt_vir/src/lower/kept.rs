@@ -261,8 +261,9 @@ impl KeptLowering {
             let new = || super::srcloc::LocMap::new(sm, opts.std_root);
             had.map_or_else(new, |l| l.again(sm, opts.std_root)).into()
         });
+        // (Where values are made is said of all functions of a file: that report has them all lowered.)
         let only = match (values, &cx.locs, before, self.hir.as_deref()) {
-            (Some(values), Some(now), Some(before), Some(program)) => {
+            (Some(values), Some(now), Some(before), Some(program)) if !cx.report_sites => {
                 edited::only(program, files, (&before, now), values)
             }
             _ => None,
