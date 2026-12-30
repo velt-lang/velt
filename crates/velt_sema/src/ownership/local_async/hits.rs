@@ -25,7 +25,7 @@ pub(super) fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &
         if g.dispatched.binary_search_by_key(&owner.0, |d| d.0).is_ok() {
             let insts = match method_class(cx, owner) {
                 Some((_, own)) if types::mentions_param_from(cx, ty, own) => None,
-                Some((class, _)) => class_insts(cx, g, class, 0),
+                Some((class, _)) => class_insts(cx, g, class),
                 None => None,
             };
             match insts {
