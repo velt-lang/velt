@@ -2,7 +2,7 @@
 //! a rename that is given leaves the program without an error and with the same output, whatever it is
 //! that is renamed, and a new name is never refused without a reason that is written here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -82,11 +82,14 @@ fn programs() -> Vec<PathBuf> {
 
 /// Only declarations: a search for angle brackets would also try to rename type arguments.
 #[derive(Default)]
-struct TypeParameters(BTreeSet<usize>);
+struct TypeParameters {
+    places: BTreeSet<usize>,
+    overloads: BTreeMap<usize, String>,
+}
 
 impl TypeParameters {
     fn add(&mut self, params: &[ast::GenericParam]) {
-        self.0
+        self.places
             .extend(params.iter().map(|p| p.name.span.lo as usize));
     }
 
@@ -101,6 +104,10 @@ impl TypeParameters {
     fn overloads(&mut self, f: &ast::FnDecl) {
         for sig in &f.overloads {
             self.add(&sig.generics);
+            for p in &sig.generics {
+                self.overloads
+                    .insert(p.name.span.lo as usize, sig.name.name.clone());
+            }
             visit::walk_sig_types(sig, self);
         }
     }
@@ -166,6 +173,7 @@ impl<'a> visit::Visit<'a> for TypeParameters {
 struct Names {
     declared: Vec<(usize, String)>,
     parameters: Vec<(usize, String)>,
+    overloads: BTreeMap<usize, String>,
     words: Vec<String>,
 }
 
@@ -234,17 +242,19 @@ fn names(text: &str) -> Names {
         (lo, text[lo..lo + end].to_string())
     };
     let declared = declared
-        .difference(&parameters.0)
+        .difference(&parameters.places)
         .copied()
         .map(name)
         .filter(|n| !n.1.is_empty())
         .collect();
     words.sort();
     words.dedup();
-    let parameters = parameters.0.into_iter().map(name).collect();
+    let overloads = parameters.overloads;
+    let parameters = parameters.places.into_iter().map(name).collect();
     Names {
         declared,
         parameters,
+        overloads,
         words,
     }
 }
@@ -308,6 +318,7 @@ fn outputs_are_compared_by_words() {
 struct Count {
     ordinary: Replies,
     parameters: Replies,
+    overload_refusals: AtomicUsize,
     wrong: Mutex<Vec<String>>,
 }
 
@@ -330,6 +341,7 @@ fn go_through(path: &Path, count: &Count) {
     let Names {
         declared,
         parameters,
+        overloads,
         words,
     } = names(&text);
     let opened = tempfile::tempdir().expect("temp dir");
@@ -384,6 +396,14 @@ fn go_through(path: &Path, count: &Count) {
                 }
                 // Type parameters have no symbol of their own in the editor yet (#8081).
                 if parameter && why == "there is no symbol to rename here" {
+                    continue;
+                }
+                // An overload signature as a whole can name its implementation. Count that
+                // misleading reply only at its own type parameters (#8081).
+                if overloads.get(lo).is_some_and(|f| {
+                    why == format!("this is another name of `{f}`: rename it where it is exported")
+                }) {
+                    count.overload_refusals.fetch_add(1, Relaxed);
                     continue;
                 }
                 if new == fresh && why.contains(UNCLEAR) {
@@ -467,6 +487,16 @@ fn the_scan_includes_type_parameters_but_not_type_arguments() {
 }
 
 #[test]
+fn the_same_parameter_name_in_an_overload_and_its_body_is_tried_twice() {
+    let text = "function pick<T>(v: T): T;\nfunction pick<T>(v: T): T { return v; }\n";
+    let names = names(text);
+    let at = text.find("<T>").unwrap() + 1;
+    let body = text.rfind("<T>").unwrap() + 1;
+    assert_eq!(names.parameters, [(at, "T".into()), (body, "T".into())]);
+    assert_eq!(names.overloads, BTreeMap::from([(at, "pick".into())]));
+}
+
+#[test]
 fn a_rename_that_is_given_is_right() {
     let programs = programs();
     let (next, count) = (AtomicUsize::new(0), Count::default());
@@ -490,10 +520,11 @@ fn a_rename_that_is_given_is_right() {
     let unclear = count.ordinary.unclear.into_inner();
     eprintln!("{unclear} of them a new name for something not understood");
     eprintln!(
-        "type parameters: {} renames given, {} refused ({} unclear)",
+        "type parameters: {} renames given, {} refused ({} unclear, {} named the overload)",
         count.parameters.given.into_inner(),
         count.parameters.refused.into_inner(),
-        count.parameters.unclear.into_inner()
+        count.parameters.unclear.into_inner(),
+        count.overload_refusals.into_inner()
     );
     assert!(unclear * 8 < given, "{unclear} unclear, {given} given");
     let wrong = count.wrong.into_inner().unwrap();
