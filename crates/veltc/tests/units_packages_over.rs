@@ -290,7 +290,7 @@ fn the_server_s_unit_is_made_so() {
     let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/http-server");
     let server = server.canonicalize().unwrap().display().to_string();
     let server = server.trim_start_matches(r"\\?\").replace('\\', "/");
-    let app = format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"app\", version: \"0.1.0\", dependencies: {{ \"http-server\": {{ path: \"{server}\" }} }} }};\n");
+    let app = format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"app\", version: \"0.1.0\", dependencies: {{ \"velt/net/http/server\": {{ path: \"{server}\" }} }} }};\n");
     std::fs::write(dir.join("app/package.velt"), app).unwrap();
     let units = dir.join("units");
     let velt = |args: &[&str]| {
@@ -314,7 +314,14 @@ fn the_server_s_unit_is_made_so() {
     velt(&["check", "main.velt"]);
     std::fs::create_dir_all(dir.join("made")).unwrap();
     let at = dir.join("made").display().to_string();
-    let said = velt(&["cache", "warm-package", ".", "http-server", &at, "unit"]);
+    let said = velt(&[
+        "cache",
+        "warm-package",
+        ".",
+        "velt/net/http/server",
+        &at,
+        "unit",
+    ]);
     assert!(said.contains("made over std's unit"), "{said}");
     assert!(!said.contains("made whole"), "{said}");
 }
