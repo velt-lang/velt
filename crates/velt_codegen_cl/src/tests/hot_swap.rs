@@ -11,22 +11,22 @@ use crate::{DevSession, Reload};
 
 /// One version of the test program.
 #[derive(Clone)]
-struct Edit {
+pub(super) struct Edit {
     /// What `answer` returns (plus `helper()`'s 100 when there is a helper).
-    value: i64,
+    pub value: i64,
     /// `answer` takes an (unused) parameter: a signature change.
-    param: bool,
+    pub param: bool,
     /// Fields of the `Point` layout `answer` uses.
-    point_fields: u32,
+    pub point_fields: u32,
     /// `velt_main` prints one more line: an edit of `main`.
-    main_extra: bool,
+    pub main_extra: bool,
     /// A new function `helper` that `answer` calls, inserted first (shifting every `FuncId`).
-    helper: bool,
+    pub helper: bool,
     /// What the pinned `task$poll` returns.
-    poll: i64,
+    pub poll: i64,
 }
 
-const V1: Edit = Edit {
+pub(super) const V1: Edit = Edit {
     value: 1,
     param: false,
     point_fields: 1,
@@ -38,7 +38,7 @@ const V1: Edit = Edit {
 /// `answer`, `task` (returns `task$poll`'s address, like an async entry storing it in a future
 /// header), `main`, which prints `answer()`, `(&answer)()` and `task()(0, 0)`, and
 /// `velt_main`.
-fn program(e: &Edit) -> Program {
+pub(super) fn program(e: &Edit) -> Program {
     numbered(e, false)
 }
 
@@ -149,7 +149,7 @@ fn main_fn(e: &Edit, rt: &Rt, answer: FuncId, task: FuncId) -> Function {
 }
 
 /// `velt_main`: calls the user `main`.
-fn entry_fn(main: FuncId) -> Function {
+pub(super) fn entry_fn(main: FuncId) -> Function {
     let (mut fb, b) = main_fb();
     let cur = fb.call(b, Callee::Func(main), vec![], None);
     finish_main(fb, cur, 0)
@@ -307,6 +307,32 @@ fn restarts_say_why() {
             "a restart decision leaves the code alone"
         );
     }
+}
+
+/// A version that is no edit, but what the running one's sources give: `main` stays as it runs, all else is
+/// swapped in. The next one is an edit again.
+#[test]
+fn the_same_sources_leave_main_as_it_runs() {
+    let mut session = DevSession::new(&stub_symbols());
+    let loaded = session.load(&program(&V1)).expect("load v1");
+    let other = Edit {
+        value: 2,
+        main_extra: true,
+        ..V1
+    };
+    session.same_sources();
+    assert_eq!(session.reload(&program(&other)), Ok(swapped(1)));
+    assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".into()));
+    let ran = Ok(Reload::Restart("main changed (it already ran)".into()));
+    let out = session.reload(&program(&Edit { value: 3, ..V1 }));
+    assert_eq!(out, ran);
+    // Also after one that wasn't looked at: two of its functions have one symbol.
+    let mut invalid = program(&other);
+    invalid.funcs.push(invalid.funcs[0].clone());
+    session.same_sources();
+    assert!(session.reload(&invalid).is_err());
+    let out = session.reload(&program(&Edit { value: 3, ..V1 }));
+    assert_eq!(out, ran);
 }
 
 #[test]

@@ -23,8 +23,10 @@
 
 mod alike;
 mod classify;
+pub(crate) mod entry_stubs;
 mod facts;
 mod kept;
+pub(crate) mod late;
 pub(crate) mod notes;
 mod old_code;
 mod part;
@@ -37,9 +39,11 @@ mod told;
 mod trampoline;
 mod version;
 mod widening;
+mod words;
 
 pub use alike::Whole;
 pub use facts::{reader, FunctionRead};
+pub use late::{called_as, Called, Rest};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
@@ -80,6 +84,8 @@ pub struct DevSession {
     /// Pinned functions by key: their newest code.
     pinned: FxHashMap<String, usize>,
     running: Option<Running>,
+    /// What of the running version is still to be compiled ([`late`]).
+    rest: Option<late::Left>,
     /// Indexes over the running version, to compare the next with by its changed functions alone
     /// ([`Self::keep_running`]).
     kept: Option<kept::Kept>,
@@ -119,6 +125,8 @@ pub struct DevSession {
     memory: Option<usize>,
     /// The functions whose own text the next version changes ([`Self::edited_are`]).
     edited: Vec<String>,
+    /// The next reload is no edit ([`Self::same_sources`]).
+    same_sources: bool,
     /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
     pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
@@ -202,6 +210,7 @@ impl DevSession {
             widening: FxHashSet::default(),
             pinned: FxHashMap::default(),
             running: None,
+            rest: None,
             kept: None,
             known: vec![],
             adrift: false,
@@ -217,6 +226,7 @@ impl DevSession {
             replaced_from: None,
             memory: None,
             edited: vec![],
+            same_sources: false,
             pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
@@ -420,6 +430,8 @@ impl DevSession {
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         let known = std::mem::take(&mut self.known);
+        // Said of this version alone, also where it isn't looked at.
+        let same_sources = std::mem::take(&mut self.same_sources);
         if changed.is_none() {
             velt_vir::verify_tables(program).map_err(invalid)?;
         }
@@ -458,7 +470,12 @@ impl DevSession {
         timings.push(("facts", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
-        match classify::classify(running, facts) {
+        let same_sources = same_sources && (share || !classify::main_has_state(running, facts));
+        let decision = match same_sources {
+            true => classify::classify_same_sources(running, facts),
+            false => classify::classify(running, facts),
+        };
+        match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
                 let state = match share {
@@ -473,6 +490,7 @@ impl DevSession {
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },
                 };
+                keys.retain(|k| !(same_sources && facts.main.contains(k)));
                 // State::New also covers programs without any module state.
                 let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
                 // Nothing compiled (e.g. only comments changed): no new module either.
@@ -569,16 +587,13 @@ impl DevSession {
             .chain(own_tables.iter().map(|t| t.1))
             .chain(named.iter().flat_map(|(_, ids)| ids.iter().copied()))
             .collect();
-        let notes = match &mut self.notes {
-            Some(notes) => notes,
-            none => none.insert(notes::Notes::new()?),
-        };
-        let notes = notes.code(program);
+        let notes = self.notes()?.code(program);
         let inputs = version::Inputs {
             names: &names,
             imports: &imports,
             runtime: &self.runtime,
             first,
+            jobs: velt_vir::parallel::jobs(),
             debug_info: self.debug_info,
             shared_statics: &shared,
             wanted_statics: &wanted,
@@ -602,21 +617,7 @@ impl DevSession {
                 self.tables.insert(print, address);
             }
         }
-        for (i, func) in program.funcs.iter().enumerate() {
-            let Some(code) = version.code[i] else {
-                continue;
-            };
-            if roles::is_pinned(&func.symbol) {
-                self.pinned.insert(func.symbol.clone(), code);
-            }
-        }
-        let mut new_slots = new_slots.into_iter();
-        for (func, trampoline) in program.funcs.iter().zip(&version.trampolines) {
-            if let Some(trampoline) = trampoline {
-                let slot = new_slots.next().ok_or("ICE: a trampoline without a slot")?;
-                self.slots.insert(func.symbol.clone(), (slot, *trampoline));
-            }
-        }
+        self.take_in(program, &version, new_slots)?;
         // The program finds what to run again before it reaches the new descriptor.
         let told = match (state, before, self.module_desc) {
             (State::Over(again), Some(before), Some(desc)) => {
@@ -648,6 +649,36 @@ impl DevSession {
         Ok(code)
     }
 
+    /// Takes in the entries of `version`, compiled of `program`: the code of its pinned functions, and the slots
+    /// it made, with their trampolines.
+    fn take_in(
+        &mut self,
+        program: &vir::Program,
+        version: &version::Version,
+        new_slots: Vec<Slot>,
+    ) -> Result<(), String> {
+        for (func, code) in program.funcs.iter().zip(&version.code) {
+            if let (Some(code), true) = (code, roles::is_pinned(&func.symbol)) {
+                self.pinned.insert(func.symbol.clone(), *code);
+            }
+        }
+        let mut new_slots = new_slots.into_iter();
+        for (func, trampoline) in program.funcs.iter().zip(&version.trampolines) {
+            if let Some(trampoline) = trampoline {
+                let slot = new_slots.next().ok_or("ICE: a trampoline without a slot")?;
+                self.slots.insert(func.symbol.clone(), (slot, *trampoline));
+            }
+        }
+        Ok(())
+    }
+
+    fn notes(&mut self) -> Result<&mut notes::Notes, String> {
+        Ok(match &mut self.notes {
+            Some(notes) => notes,
+            none => none.insert(notes::Notes::new()?),
+        })
+    }
+
     /// How the version declares each function, plus the slots of the trampolines it defines
     /// (in function order).
     fn names(
@@ -662,11 +693,12 @@ impl DevSession {
             .map(|func| {
                 let key = &func.symbol;
                 let defined = define.contains(key.as_str());
-                if roles::is_pinned(key) {
+                let library = crate::hook_libraries::defines(func).is_some();
+                if library || roles::is_pinned(key) {
                     return DevFunction {
                         reference: key.clone(),
                         trampoline: None,
-                        code: defined.then(|| key.clone()),
+                        code: (defined && !library).then(|| key.clone()),
                     };
                 }
                 let trampoline = (!self.slots.contains_key(key)).then(|| {
@@ -685,53 +717,6 @@ impl DevSession {
         (names, slots)
     }
 
-    /// The session's key slot of each `ThreadLocal` the program uses, made on first sight.
-    fn tls_key_slots(&mut self, program: &vir::Program) -> Vec<(String, usize)> {
-        let mut out = vec![];
-        for e in &program.externs {
-            let Some(call) = velt_vir::tls::TlsCall::of_symbol(&e.symbol) else {
-                continue;
-            };
-            let slot = *self.tls_keys.entry(call.id()).or_insert_with(|| leaked(0));
-            let address = slot as *const std::sync::atomic::AtomicU64 as usize;
-            let name = velt_vir::tls::key_symbol(call.id());
-            if !out.iter().any(|(n, _)| *n == name) {
-                out.push((name, address));
-            }
-        }
-        out
-    }
-
-    /// The session's word of each static atomic the program uses, made on first sight. A named
-    /// one the host's symbol table defines (std's process statics, `velt_process_*`: the host's
-    /// words, which std's hook libraries import too) is the host's word, set to the program's
-    /// starting value on first sight.
-    fn static_atomic_words(&mut self, program: &vir::Program) -> Vec<(String, usize)> {
-        let mut out = vec![];
-        for s in &program.statics {
-            let Some(id) = s.mutable else {
-                continue;
-            };
-            let runtime = &self.runtime;
-            let word = *self.static_atomics.entry(id).or_insert_with(|| {
-                let mut start = [0u8; 8];
-                let n = s.bytes.len().min(8);
-                start[..n].copy_from_slice(&s.bytes[..n]);
-                let start = u64::from_le_bytes(start);
-                let host = (s.symbol.as_deref())
-                    .and_then(|sym| runtime.iter().find(|(n, _)| n == sym))
-                    .map(|(_, address)| *address);
-                match host {
-                    Some(address) => hosted(address, start),
-                    None => leaked(start),
-                }
-            });
-            let address = word as *const std::sync::atomic::AtomicU64 as usize;
-            out.push((velt_vir::atomic::static_symbol(id), address));
-        }
-        out
-    }
-
     /// Addresses of the references a version does not define: trampolines of existing keys and
     /// the newest code of pinned functions.
     fn imports(
@@ -745,7 +730,9 @@ impl DevSession {
             if local {
                 continue;
             }
-            let address = if roles::is_pinned(&func.symbol) {
+            let address = if let Some(at) = crate::hook_libraries::defines(func) {
+                Some(at)
+            } else if roles::is_pinned(&func.symbol) {
                 self.pinned.get(&func.symbol).copied()
             } else {
                 self.slots.get(&func.symbol).map(|(_, t)| *t)

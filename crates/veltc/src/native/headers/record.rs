@@ -211,7 +211,7 @@ pub(super) fn package_headers(root: &Path, read: &[(PathBuf, String)]) -> BTreeM
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let package = canonical(root);
     let mut headers = BTreeMap::new();
-    for (file, digest) in read {
+    for (file, digest) in read.iter().filter(|(_, d)| d != super::sought::ABSENT) {
         let file = canonical(file);
         if let Ok(path) = file.strip_prefix(&package) {
             let parts: Vec<_> = path

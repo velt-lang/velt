@@ -24,9 +24,11 @@ mod reload_ahead;
 mod reload_bench;
 mod reload_elsewhere;
 mod reload_handed;
+mod reload_kept;
 mod reload_report;
 mod reload_support;
 mod test_dir;
+mod velt_cli;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
