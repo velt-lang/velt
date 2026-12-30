@@ -493,12 +493,21 @@ pub(crate) fn number(e: &mut Expr, of: &impl Fn(DefId) -> DefId) {
     each_read_mut(e, &mut |r| root(r, of));
 }
 
+/// Is `true` or `false` written in `e`? What runs may have been decided by it.
+pub(crate) fn says_truth(e: &Expr) -> bool {
+    let mut says = false;
+    crate::visit_ref::exprs_in(e, &mut |e| says |= matches!(e.kind, E::Lit(Lit::Bool(_))));
+    says
+}
+
 /// Puts a mark in the place of each of `changed` in the finished body `f`, whose variables the check called `names`,
-/// and what belongs there into `now`, by the mark's number ([`Unmark`]). `Err`: a pass wrote into one, or it isn't there.
+/// and what belongs there into `now`, by the mark's number ([`Unmark`]). `Err`: a pass wrote into one, or it isn't there; a
+/// `copy` for some calls (`crate::call_copies`) has none of what was cut out of it.
 pub(crate) fn mark(
     f: &mut FnDef,
     names: &[String],
     changed: &[Changed],
+    copy: bool,
     now: &mut Vec<Expr>,
 ) -> Result<(), String> {
     let same_names = f.body.locals.len() >= names.len()
@@ -513,7 +522,9 @@ pub(crate) fn mark(
         other: false,
     };
     crate::visit::block(&mut f.body.block, &mut marks);
-    let all: Option<Vec<Expr>> = marks.now.into_iter().collect();
+    let all: Option<Vec<Expr>> = (marks.now.into_iter().zip(changed))
+        .map(|(found, c)| found.or_else(|| copy.then(|| c.now.clone())))
+        .collect();
     match all {
         Some(all) if !marks.other => {
             now.extend(all);
@@ -564,10 +575,12 @@ impl crate::visit::VisitMut for Unmark<'_> {
 }
 
 /// Puts a mark in the place of each of the values `changed` gives a field of a literal in the finished body `f`, before
-/// and after, and the values after into `now` ([`mark`]). `Err`: a literal isn't there as the check left it.
+/// and after, and the values after into `now` ([`mark`]). `Err`: a literal isn't there as the check left it (in
+/// a `copy` it may be gone, as in [`mark`]).
 pub(crate) fn give(
     f: &mut FnDef,
     changed: &[(Given, Given)],
+    copy: bool,
     now: &mut Vec<Expr>,
 ) -> Result<(), String> {
     let mut give = Give {
@@ -577,7 +590,8 @@ pub(crate) fn give(
         now,
     };
     crate::visit::block(&mut f.body.block, &mut give);
-    match give.other || give.found.iter().any(|n| *n != 1) {
+    let there = |n: &usize| *n == 1 || copy && *n == 0;
+    match give.other || !give.found.iter().all(there) {
         true => Err("a literal is not in the finished program as it was".into()),
         false => Ok(()),
     }
