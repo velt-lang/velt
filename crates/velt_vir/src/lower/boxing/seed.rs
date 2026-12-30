@@ -82,7 +82,6 @@ use crate::lower::record;
 use crate::lower::Cx;
 pub(in crate::lower) use names::Names;
 use starter::modules_of;
-pub use starter::packages_of;
 use tables::TableName;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share
@@ -576,16 +575,32 @@ impl Cx<'_> {
         }))
     }
 
+    /// Is `d` no code's of this version: what stands there for its number alone (`hir::LeftOver`), or what a warm
+    /// check leaves of a closure that is gone? A build of the same sources has none.
+    pub(in crate::lower) fn is_left_over(&self, d: DefId) -> bool {
+        let gone = |d: DefId| match self.hir.def(d) {
+            velt_sema::hir::Def::Fn(f) => velt_sema::interface::is_gone_closure(&f.name),
+            _ => false,
+        };
+        self.types.left.has_def(d) || gone(d)
+    }
+
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
-    /// in an earlier pass around one of its shape placeholders are left out: no value has them.
+    /// in an earlier pass around one of its shape placeholders are left out: no value has them. So are those
+    /// left over from the version before (`hir::LeftOver`): what that one counted of them is kept by itself
+    /// (`CountedSeed::representation_change`), for the day they return.
     fn known_names(&self) -> FxHashSet<String> {
         let (stale, o) = (self.stale_ph_types(), record::between());
         let mut known: FxHashSet<String> = (0..self.types.len())
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
+            .filter(|&i| !self.types.left.has_type(TyId(i as u32)))
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
         known.extend(
-            (0..self.hir.all_defs(o).len()).filter_map(|i| self.plain_def_name(DefId(i as u32))),
+            (0..self.hir.all_defs(o).len())
+                .map(|i| DefId(i as u32))
+                .filter(|&d| !self.is_left_over(d))
+                .filter_map(|d| self.plain_def_name(d)),
         );
         known
     }
@@ -603,7 +618,7 @@ impl Cx<'_> {
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
         let mentioned = self.mentioned(seed.def_names());
         for d in (0..self.hir.all_defs(record::between()).len()).map(|i| DefId(i as u32)) {
-            if !mentioned.has(d) {
+            if !mentioned.has(d) || self.types.left.has_def(d) {
                 continue;
             }
             if let Some(name) = self.seed_def_name(d, &names) {

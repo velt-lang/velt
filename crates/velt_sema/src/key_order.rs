@@ -52,6 +52,16 @@ impl KeyOrders {
     pub fn per_object(&self, d: DefId) -> bool {
         self.per_object.contains(&d)
     }
+
+    /// Every type with an order other than its declaration's ([`Self::of`]).
+    pub(crate) fn orders(&self) -> impl Iterator<Item = (DefId, &[u32])> {
+        self.orders.iter().map(|(d, o)| (*d, o.as_slice()))
+    }
+
+    /// The types whose objects each have their own ([`Self::per_object`]).
+    pub(crate) fn each_its_own(&self) -> impl Iterator<Item = DefId> + '_ {
+        self.per_object.iter().copied()
+    }
 }
 
 /// The entry sema notes for an assignment of an optional field (module docs).
@@ -328,6 +338,20 @@ pub fn key_orders(
     eligible: impl Fn(DefId) -> bool,
 ) -> KeyOrders {
     key_orders_with(entries, fields, eligible, &FxHashSet::default())
+}
+
+/// The orders of the finished program `hir`, whose literals write their keys as `entries` say.
+pub(crate) fn of_program(hir: &crate::hir::Program, entries: &[(DefId, Vec<u32>)]) -> KeyOrders {
+    let adt = |d: DefId| match hir.def(d) {
+        crate::hir::Def::Adt(a) => Some(a),
+        _ => None,
+    };
+    key_orders_with(
+        entries,
+        |d| adt(d).map_or(0, |a| a.fields.len()),
+        |d| adt(d).is_some_and(may_carry_order),
+        &ordered_classes(hir),
+    )
 }
 
 /// [`key_orders_with`] the program's classes whose objects carry their own order: the ones the

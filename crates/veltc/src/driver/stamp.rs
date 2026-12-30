@@ -198,6 +198,12 @@ pub(super) fn note_project(opts: &BuildOptions) {
     for dir in package.iter().flat_map(|p| p.root.ancestors()) {
         let _ = probe::read_to_string(&dir.join(vpm::manifest::LOCAL_FILE));
     }
+    // One that was asked for by its path is in none of these places.
+    if let Some(file) =
+        (opts.packages.as_ref()).and_then(|g| vpm::record::named_file(g.local_choice()))
+    {
+        let _ = probe::read_to_string(file);
+    }
     // The workspace around the input: whether there is one (a workspace file appearing above a
     // package changes its lock and its graph), its file, what its member globs list, its members'
     // manifests and its lockfile.
