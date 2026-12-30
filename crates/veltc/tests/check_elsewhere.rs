@@ -26,6 +26,7 @@ fn said(cmd: &mut Command) -> (Said, bool) {
     let out = cmd.output().expect("velt check");
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let all = text(&out.stderr);
+    eprintln!("SAID {:?}\n{all}", cmd.get_current_dir());
     let lines = all.lines().filter(|l| !l.starts_with("velt-units: "));
     let err = lines.map(|l| format!("{l}\n")).collect();
     let said = (out.status.code(), text(&out.stdout), err);
