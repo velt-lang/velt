@@ -154,7 +154,9 @@ impl DevSession {
         Ok(Told { word, words })
     }
 
-    /// The version with the descriptor at `desc` makes a block of its own.
+    /// The version with the descriptor at `desc` makes a block of its own. The records end there:
+    /// code of an earlier version that never reached module state gets a block of its own version, whose
+    /// layout is its own, and not the one of the version before it.
     pub(super) fn own_block(&mut self, desc: usize) -> Option<Told> {
         let words = Record::new(None, desc, 0, &[]).words;
         Some(Told {

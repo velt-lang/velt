@@ -20,7 +20,7 @@
 // so it imports little (its own words and C allocation, below): that is such a program's compile
 // time.
 
-import { addressLoad, addressStore, inline, noInline } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, atomicFence, inline, noInline } from "velt/lang/intrinsics";
 // `init`, `rest` and `drop` take the block and return nothing: called as `stateDrop` calls (a
 // pointer in, nothing out), which is their signature on every target (wasm32 checks it).
 import { stateDrop } from "velt/lang/intrinsics/future";
@@ -411,9 +411,11 @@ const C_ALIGN: usize = 16;
  * A reload puts its functions in place one after the other, and running code may reach the new
  * descriptor through the first before the last is there. An initializer run then would call an old
  * one, and the value it made of it would stay: so the last version's record is waited for.
+ * (The fence: code entered through a function's slot sees the word that was stored before it.)
  */
 function newBlock(desc: usize): usize {
   const word = ld(desc + DESC_REFRESH);
+  atomicFence(1);
   if (word !== 0 && ld(word) !== 0) {
     const newest = ld(word);
     // SAFETY: the host's function, which takes the record and returns once they are in place.
