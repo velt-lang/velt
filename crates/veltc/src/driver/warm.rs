@@ -117,18 +117,22 @@ fn warm_inner(
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
                 .and_then(|l| l.edited(|p| edit.apply(p)));
-            if let Ok(program) = program {
-                sess.record("sema (warm)", t);
-                sess.literals_only = true;
-                // No interface changed with the literals.
-                if sess.interfaces.is_some() && sess.running.is_some() {
-                    sess.interfaces = sess.running.clone();
+            let why = match program {
+                Ok(program) => {
+                    sess.record("sema (warm)", t);
+                    sess.literals_only = true;
+                    // No interface changed with the literals.
+                    if sess.interfaces.is_some() && sess.running.is_some() {
+                        sess.interfaces = sess.running.clone();
+                    }
+                    return lower_warm(sess, opts, kept, *program, (files.clone(), None));
                 }
-                return lower_warm(sess, opts, kept, *program, (files.clone(), None));
-            }
+                Err(why) => why,
+            };
             // The finished program holds a literal otherwise: made again.
             sess.diagnostics.truncate(said);
             found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
+            kept.not_as_literals(why);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
