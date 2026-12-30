@@ -71,21 +71,21 @@ export function lockRange(fd: i32, mode: i32, start: i64, len: i64): i32 {
 
 /**
  * `fstat(fd)`'s fields, or `null` (the error for `lastError()`): `st_mode` at 24 on x86-64 and 16
- * on arm64 (the generic layout), `st_size` at 48 and the times from 72 on both.
+ * on arm64 (the generic layout), `st_uid` at 28 and 24, `st_size` at 48 and the times from 72 on both.
  */
 export function fstatFd(fd: i32): Stat | null {
   if (arch() == "x64") {
-    return posixFstatAt(fd, 24, false, 48, 88, false);
+    return posixFstatAt(fd, 24, false, 28, 48, 88, false);
   }
-  return posixFstatAt(fd, 16, false, 48, 88, false);
+  return posixFstatAt(fd, 16, false, 24, 48, 88, false);
 }
 
 /** `stat(path)` (`follow`) or `lstat(path)`'s fields, at `fstatFd`'s offsets, or `null`. */
 export function statPath(path: readonly u8[], follow: bool): Stat | null {
   if (arch() == "x64") {
-    return posixStatAt(path, follow, 24, false, 48, 88, false);
+    return posixStatAt(path, follow, 24, false, 28, 48, 88, false);
   }
-  return posixStatAt(path, follow, 16, false, 48, 88, false);
+  return posixStatAt(path, follow, 16, false, 24, 48, 88, false);
 }
 
 // The functions both POSIX variants share, from posix.velt (a variant defines what it exports:
