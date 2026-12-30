@@ -125,6 +125,7 @@ fn warm_inner(
                     if sess.interfaces.is_some() && sess.running.is_some() {
                         sess.interfaces = sess.running.clone();
                     }
+                    sess.splice_values = Some(edit.values().to_vec());
                     return lower_warm(sess, opts, kept, *program, (files.clone(), None));
                 }
                 Err(why) => why,
@@ -450,9 +451,15 @@ pub(super) fn lower_kept(
     seeded: bool,
 ) -> Result<Option<(vir::Program, DevOpt)>, Vec<velt_common::Diagnostic>> {
     let ready = sess.dev_program.is_some() && sess.debug_kept.is_some();
+    let values = sess.splice_values.take();
     if let Some((files, kept)) = (sess.splice_files.take()).zip(sess.kept_lowering.take()) {
         if let Some(program) = hir.take_if(|_| ready) {
-            match kept.splice(program, sess.interfaces.clone(), &files, lower_opts) {
+            match kept.splice(
+                program,
+                sess.interfaces.clone(),
+                (&files, values.as_deref()),
+                lower_opts,
+            ) {
                 Ok((delta, kept)) => match apply(sess, delta) {
                     Ok((p, changed)) => {
                         sess.counted_seed = Some(kept.seed().clone());
@@ -570,7 +577,7 @@ enum Fast {
         Vec<(String, String)>,
     ),
     /// An edit of literals alone, and the files it is in.
-    Literals(velt_sema::LiteralEdit, Vec<velt_common::FileId>),
+    Literals(Box<velt_sema::LiteralEdit>, Vec<velt_common::FileId>),
     /// Not a reload the kept check takes: why.
     Refused(String),
     /// The program is to be loaded again (a file this way cannot parse as the load would).
