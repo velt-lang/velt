@@ -125,8 +125,9 @@ pub(super) fn disambiguate(funcs: &mut [Function]) {
 const DUPLICATE: &str = "$dup";
 
 /// Puts the functions `new`, by index, into the program `funcs`, whose symbols are unique, and keeps them so
-/// ([`disambiguate`]): one that has the symbol it had, but for a repeated one's suffix, keeps it.
-pub(super) fn put_functions(funcs: &mut [Function], new: Vec<(u32, Function)>) {
+/// ([`disambiguate`]): one that has the symbol it had, but for a repeated one's suffix, keeps it. Whether there
+/// are other symbols now.
+pub(super) fn put_functions(funcs: &mut [Function], new: Vec<(u32, Function)>) -> bool {
     let mut others = false;
     for (i, mut f) in new {
         let was = &mut funcs[i as usize];
@@ -142,6 +143,7 @@ pub(super) fn put_functions(funcs: &mut [Function], new: Vec<(u32, Function)>) {
     if others {
         disambiguate(funcs);
     }
+    others
 }
 
 pub(super) fn int_key(i: IntTy) -> &'static str {
@@ -215,11 +217,12 @@ mod tests {
             funcs.iter().map(|f| f.symbol.clone()).collect()
         };
         assert_eq!(symbols(&funcs), ["a", "b", "a$dup2", "a$dup3"]);
-        put_functions(&mut funcs, vec![(3, f("a")), (0, f("a"))]);
+        assert!(!put_functions(&mut funcs, vec![(3, f("a")), (0, f("a"))]));
         assert_eq!(symbols(&funcs), ["a", "b", "a$dup2", "a$dup3"]);
         // Another symbol, and new functions, whose places are made before (`Delta::apply`).
         funcs.extend([f("#4"), f("#5")]);
-        put_functions(&mut funcs, vec![(1, f("c")), (4, f("a")), (5, f("b"))]);
+        let new = vec![(1, f("c")), (4, f("a")), (5, f("b"))];
+        assert!(put_functions(&mut funcs, new));
         assert_eq!(
             symbols(&funcs),
             ["a", "c", "a$dup2", "a$dup3", "a$dup4", "b"]
