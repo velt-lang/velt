@@ -427,7 +427,9 @@ pub fn between_saves(
             kept.pack(program, waiting);
         }
         // What the reload and the making of these freed: the process keeps running.
-        super::memory::give_back();
+        if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            super::memory::give_back();
+        }
     };
     // Without a thread the next reload does it.
     let _ = std::thread::scope(|s| {

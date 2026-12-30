@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::ctx::Ctx;
 use crate::kept_rules::{Rules, Waiting};
 use crate::SourceModule;
+use velt_common::give_up::{until, Token};
 
 type Slot = RefCell<Option<Box<Ctx<'static>>>>;
 
@@ -53,9 +54,9 @@ impl Copies {
     }
 
     /// Looks for the answers of the passes over `kept`, unless that is done: as long as a reload
-    /// without them takes, so when nobody waits: they are left for the next time once somebody does. On
-    /// sema's thread, for which this one does.
-    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting) {
+    /// without them takes, so when nobody waits: they are left for the next time once somebody does
+    /// (`waiting`), or once `token` says so. On sema's thread, for which this one does.
+    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting, token: &Token) {
         struct Shared<'a>(&'a Copies, &'a Ctx<'static>, &'a Waiting);
         // SAFETY: both are used on sema's thread alone while this thread waits for it, so the `Rc`s
         // in them are never touched from two threads at once.
@@ -68,7 +69,10 @@ impl Copies {
         }
         if self.rules.borrow().is_none() {
             let shared = Shared(self, kept, waiting);
-            crate::generating::on_sema_thread(|_| shared.find());
+            // `None`: it left at a pass, and what it worked on was a copy.
+            let _ = until(token, || {
+                crate::generating::on_sema_thread(|_| shared.find())
+            });
         }
     }
 

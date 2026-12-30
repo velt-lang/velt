@@ -46,6 +46,7 @@ use crate::kept_reload::{
 use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
 use crate::SourceModule;
+use velt_common::give_up::Token;
 
 /// The heap address and length of a module slice: what a kept check checks the driver's
 /// modules against.
@@ -314,12 +315,17 @@ impl KeptCheck {
     /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
     /// has answered a reload, when nobody waits for it.
     /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
-    /// comes meanwhile and sets `waiting`. Then the definitions these read back go again
-    /// (`DefTable::put_away`).
+    /// comes meanwhile and sets `waiting`: it is asked before every pass, as a save waits for this.
+    /// Then the definitions these read back go again (`DefTable::put_away`).
     pub fn prepare(&self, waiting: &crate::Waiting) {
+        self.prepare_until(waiting, &Token::watching(waiting.clone()));
+    }
+
+    /// [`Self::prepare`], left where `token` says so.
+    pub fn prepare_until(&self, waiting: &crate::Waiting, token: &Token) {
         if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
-            self.copies.find_rules(before, waiting);
+            self.copies.find_rules(before, waiting, token);
             self.gpu.get_or_init(|| GpuCode::of(before));
             if self.copies.has_rules() {
                 // SAFETY: the copies are of this kept check, which one thread uses at a time, and
@@ -328,6 +334,11 @@ impl KeptCheck {
                 unsafe { before.defs.put_away() };
             }
         }
+    }
+
+    /// Were the answers of the passes found ([`Self::prepare`]), for the next reload to go by?
+    pub fn has_answers(&self) -> bool {
+        self.copies.has_rules()
     }
 
     /// Is the next reload's copy made ([`Self::prepare`])?
