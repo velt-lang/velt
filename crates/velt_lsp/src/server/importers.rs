@@ -16,7 +16,7 @@ use crate::{analysis, ProgramLoader};
 /// At most this many files are named in the refusal.
 const NAMED: usize = 3;
 /// A folder with more source files isn't looked through: the rename is refused.
-const MAX_FILES: usize = if cfg!(test) { 40 } else { 20_000 };
+const MAX_FILES: usize = if cfg!(test) { 40 } else { 50_000 };
 
 /// The imports of files, by path.
 type Files = BTreeMap<PathBuf, Vec<ast::Import>>;
@@ -115,7 +115,7 @@ impl Server<'_> {
         }
         let imports = |path: PathBuf| {
             let text = std::fs::read_to_string(&path).ok()?;
-            let may = text.contains('*') || names.iter().any(|n| text.contains(n));
+            let may = takes_all(&text) || names.iter().any(|n| text.contains(n));
             may.then(|| {
                 let parsed = analysis::parsed(&path, &text);
                 (path, imports_of(&parsed.modules[0].ast))
@@ -123,6 +123,31 @@ impl Server<'_> {
         };
         Some(paths.into_iter().filter_map(imports).collect())
     }
+}
+
+/// May the relative `spec` name the module at `module`, by its last part alone? Most don't, and are told
+/// without a look at the disk.
+fn may_end_so(spec: &str, module: &Path) -> bool {
+    let last = spec.rsplit('/').next().unwrap_or(spec);
+    let is = |name: Option<&std::ffi::OsStr>| {
+        let name = name.unwrap_or_default().to_string_lossy().to_lowercase();
+        // (On some systems `./Names` finds `names.velt`.) Any extension: that is the loader's to say.
+        let last = last.to_lowercase();
+        let rest = last.strip_prefix(&name);
+        rest.is_some_and(|r| r.is_empty() || r.starts_with('.'))
+    };
+    let index = module.file_stem().is_some_and(|s| s == "index");
+    is(module.file_stem())
+        || index
+            && (["", ".", ".."].contains(&last) || is(module.parent().and_then(Path::file_name)))
+}
+
+/// May `text` have an `import * as` or an `export * from`? Most files have a `*` for something else.
+fn takes_all(text: &str) -> bool {
+    text.split('*').skip(1).any(|after| {
+        let after = after.trim_start();
+        ["as", "from", "//"].iter().any(|w| after.starts_with(w)) || after == "/"
+    })
 }
 
 /// Adds the source files in `dir`, and `below` it, to `out`; whether that is all of them.
@@ -149,6 +174,9 @@ fn sources(dir: &Path, below: bool, out: &mut Vec<PathBuf>) -> bool {
 /// Is the module at `module` what `spec` in the file at `from` names? Where the loader doesn't find any, as
 /// for a package that isn't installed here, whatever it may be is.
 fn may_name(loader: &dyn ProgramLoader, from: &Path, spec: &str, module: &Path) -> bool {
+    if spec.starts_with('.') && !may_end_so(spec, module) {
+        return false;
+    }
     if let Some(file) = loader.resolve_module(spec, from) {
         return same_file(&file, module);
     }
@@ -171,4 +199,32 @@ fn may_name(loader: &dyn ProgramLoader, from: &Path, spec: &str, module: &Path) 
         let rest = spec.strip_prefix(m.package.name.as_str());
         rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
     })
+}
+
+#[test]
+fn a_relative_import_is_told_by_its_last_part() {
+    let names = Path::new("src/names.velt");
+    for spec in ["./names", "../src/names", "./names.js", "./Names"] {
+        assert!(may_end_so(spec, names), "{spec}");
+    }
+    for spec in ["./name", "./names/index", "..", "./names2"] {
+        assert!(!may_end_so(spec, names), "{spec}");
+    }
+    let index = Path::new("src/ui/index.velt");
+    for spec in ["./ui", "./ui/index", ".", "..", "./"] {
+        assert!(may_end_so(spec, index), "{spec}");
+    }
+}
+
+#[test]
+fn a_file_that_may_take_all_of_a_module_is_parsed() {
+    for text in [
+        "import * as a from \"./a\"",
+        "export *\n  from \"./a\"",
+        "export * /* all */ from \"./a\"",
+        "export * // all\n from \"./a\"",
+    ] {
+        assert!(takes_all(text), "{text}");
+    }
+    assert!(!takes_all("/** Twice. */\nconst b = a * 2; // 2 * a"));
 }
