@@ -39,8 +39,14 @@ const V1: Edit = Edit {
 /// header), `main`, which prints `answer()`, `(&answer)()` and `task()(0, 0)`, and
 /// `velt_main`.
 fn program(e: &Edit) -> Program {
+    numbered(e, false)
+}
+
+/// The same, where `poll_first` with other numbers: another build of the same sources has them.
+fn numbered(e: &Edit, poll_first: bool) -> Program {
     let (mut pb, rt) = ProgramBuilder::new();
     let helper = e.helper.then(|| pb.add(constant_fn("helper", 100)));
+    let early = poll_first.then(|| pb.add(poll_fn(e.poll)));
     let point = pb.agg(AggLayout {
         name: "Point".into(),
         size: 8 * e.point_fields,
@@ -48,7 +54,7 @@ fn program(e: &Edit) -> Program {
         fields: (0..e.point_fields).map(|i| (I64, 8 * i)).collect(),
     });
     let answer = pb.add(answer_fn(e, point, helper));
-    let poll = pb.add(poll_fn(e.poll));
+    let poll = early.unwrap_or_else(|| pb.add(poll_fn(e.poll)));
     let task = pb.add(task_fn(poll));
     let main = pb.add(main_fn(e, &rt, answer, task));
     pb.add(entry_fn(main));
@@ -168,6 +174,90 @@ fn swapped(functions: usize) -> Reload {
 fn a_body_edit_swaps_for_calls_and_function_values() {
     let edit = Edit { value: 2, ..V1 };
     assert_eq!(reload(edit), (swapped(1), "2\n2\n7\n".into()));
+}
+
+/// The first version is made of bodies put away as of others, and its functions are checked as they
+/// are read: every one with a fault is named, and nothing is made.
+#[test]
+fn a_start_from_bodies_put_away_runs_and_checks_them() {
+    let load = |edit: &dyn Fn(&mut Program), packed: bool| {
+        let mut p = program(&V1);
+        edit(&mut p);
+        if packed {
+            p.funcs.iter_mut().for_each(Function::pack);
+        }
+        let mut session = DevSession::new(&stub_symbols());
+        let loaded = session.load(&p)?;
+        Ok(call_capturing(loaded.main()))
+    };
+    let faults = |p: &mut Program| {
+        for f in
+            (p.funcs.iter_mut()).filter(|f| f.symbol.starts_with("task$") || f.symbol == "answer")
+        {
+            f.blocks[0].term = Terminator::Return(Operand::Const(Const::Unit, Unit));
+        }
+    };
+    for packed in [false, true] {
+        assert_eq!(load(&|_| (), packed), Ok((0, "1\n1\n7\n".to_string())));
+        let said: String = load(&faults, packed).expect_err("two faults");
+        assert!(said.starts_with("invalid VIR:"), "{said}");
+        assert!(
+            said.contains("answer") && said.contains("task$poll"),
+            "{said}"
+        );
+    }
+}
+
+/// Reads the functions of `p` as the passes do that have them out ([`crate::reader`]).
+fn read_ahead(p: &Program) -> Vec<Option<crate::FunctionRead>> {
+    let read = crate::reader(p);
+    let funcs = p.funcs.iter().enumerate();
+    funcs.map(|(i, f)| Some(read(i, &f.whole()))).collect()
+}
+
+/// A start whose functions were read ahead, all of them or some, and the save after it.
+#[test]
+fn functions_read_ahead_start_and_swap_as_others() {
+    for all in [true, false] {
+        let mut p = program(&V1);
+        p.funcs.iter_mut().for_each(Function::pack);
+        let mut read = read_ahead(&p);
+        if !all {
+            read.iter_mut().step_by(2).for_each(|r| *r = None);
+        }
+        let mut session = DevSession::new(&stub_symbols());
+        session.knows(read);
+        let loaded = session.load(&p).expect("load");
+        assert_eq!(call_capturing(loaded.main()), (0, "1\n1\n7\n".to_string()));
+        let next = program(&Edit { value: 2, ..V1 });
+        assert_eq!(session.reload(&next), Ok(swapped(1)));
+        assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".to_string()));
+    }
+}
+
+/// What was wrong with a function read ahead is the start's answer.
+#[test]
+fn a_fault_read_ahead_is_named() {
+    let mut p = program(&V1);
+    let answer = p.funcs.iter_mut().find(|f| f.symbol == "answer").unwrap();
+    answer.blocks[0].term = Terminator::Return(Operand::Const(Const::Unit, Unit));
+    let mut session = DevSession::new(&stub_symbols());
+    session.knows(read_ahead(&p));
+    let Err(said) = session.load(&p) else {
+        panic!("a fault")
+    };
+    assert!(said.contains("answer"), "{said}");
+}
+
+/// A function changed after it was read is a fault of the compiler's, which one with debug assertions sees.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "`answer` was changed after it was read")]
+fn a_function_changed_after_it_was_read_is_noticed() {
+    let read = read_ahead(&program(&V1));
+    let mut session = DevSession::new(&stub_symbols());
+    session.knows(read);
+    let _ = session.load(&program(&Edit { value: 2, ..V1 }));
 }
 
 #[test]
@@ -409,4 +499,152 @@ fn a_version_that_failed_to_compile_never_ran() {
     let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains("201"));
+}
+
+/// A save of `first`'s `answer`, which called `helper` and no longer does, once `first` was kept as the
+/// running version: what refers to what is told by the numbers `first` has.
+fn next_save_swaps(session: &mut DevSession, first: &Program, main: extern "C" fn() -> i32) {
+    session.keep_running(first);
+    let answer = (first.funcs.iter()).position(|f| f.symbol == "answer");
+    let mut next = first.clone();
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 3, ..V1 }, AggId(0), None);
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    assert_eq!(outcome, Ok(swapped(1)));
+    assert!(call_capturing(main).1.contains('3'));
+    // And the one after it, compared with what the first left.
+    next.funcs[answer.unwrap()] = answer_fn(&Edit { value: 5, ..V1 }, AggId(0), None);
+    session.keep_running(&next);
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    assert_eq!(outcome, Ok(swapped(1)));
+    assert!(call_capturing(main).1.contains('5'));
+}
+
+/// A process that was handed its version builds that version again once it runs, and goes on from what it
+/// built: the same code, with other numbers.
+#[test]
+fn a_version_built_again_is_known_by_its_new_numbers() {
+    let sources = Edit { helper: true, ..V1 };
+    let (handed, built) = (numbered(&sources, false), numbered(&sources, true));
+    let symbols = |p: &Program| p.funcs.iter().map(|f| f.symbol.clone()).collect::<Vec<_>>();
+    assert_ne!(symbols(&handed), symbols(&built));
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&handed).expect("load").main();
+    let same = session.is_running(&built, &crate::Whole::of(&handed));
+    assert_eq!(same, Ok(()));
+    next_save_swaps(&mut session, &built, main);
+}
+
+/// A version the session refuses leaves what it knows of the running one, however it was compared: whole
+/// or by its changed functions, before or after something was kept of the running one.
+#[test]
+fn a_refused_version_leaves_what_is_known_of_the_running_one() {
+    let sources = Edit { helper: true, ..V1 };
+    let first = numbered(&sources, true);
+    let other_main = |poll_first| {
+        let main_extra = true;
+        let of = Edit {
+            main_extra,
+            ..sources.clone()
+        };
+        numbered(&of, poll_first)
+    };
+    let main_at = (first.funcs.iter()).position(|f| f.symbol == "main");
+    for (kept, changed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut session = DevSession::new(&stub_symbols());
+        let main = session.load(&first).expect("load").main();
+        if kept {
+            session.keep_running(&first);
+        }
+        // A cold build of the refused one has numbers of its own.
+        let refused = other_main(changed);
+        let outcome = match changed {
+            true => session.reload_changed(&refused, &[main_at.unwrap()], &mut vec![]),
+            false => session.reload(&refused),
+        };
+        assert!(matches!(outcome, Ok(Reload::Restart(_))), "{outcome:?}");
+        next_save_swaps(&mut session, &first, main);
+    }
+}
+
+/// A version that was checked cold and taken in is the one the next save is compared with, with its own
+/// numbers.
+#[test]
+fn a_cold_version_brings_its_own_numbers() {
+    let sources = Edit { helper: true, ..V1 };
+    for kept in [false, true] {
+        let first = numbered(&sources, false);
+        let mut session = DevSession::new(&stub_symbols());
+        let main = session.load(&first).expect("load").main();
+        if kept {
+            session.keep_running(&first);
+        }
+        let cold = Edit {
+            poll: 8,
+            ..sources.clone()
+        };
+        let cold = numbered(&cold, true);
+        assert!(matches!(session.reload(&cold), Ok(Reload::Swapped { .. })));
+        next_save_swaps(&mut session, &cold, main);
+    }
+}
+
+/// Given a program that isn't the running version, the session keeps nothing of it, and compares the next
+/// version whole, whatever functions it is told changed.
+#[test]
+fn nothing_is_kept_of_another_program() {
+    let sources = Edit { helper: true, ..V1 };
+    let first = numbered(&sources, false);
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&first).expect("load").main();
+    let other = numbered(&sources, true);
+    session.keep_running(&other);
+    let next = Edit {
+        value: 3,
+        poll: 8,
+        ..sources
+    };
+    let next = numbered(&next, true);
+    // Told of one change of two: `answer` alone.
+    let answer = (next.funcs.iter()).position(|f| f.symbol == "answer");
+    let outcome = session.reload_changed(&next, &[answer.unwrap()], &mut vec![]);
+    let whole = {
+        let mut session = DevSession::new(&stub_symbols());
+        session.load(&first).expect("load");
+        session.reload(&next)
+    };
+    assert_eq!(outcome, whole);
+    assert_ne!(outcome, Ok(swapped(1)));
+    let out = call_capturing(main).1;
+    assert!(out.contains("103") && out.contains('8'), "{out}");
+}
+
+/// A save that is built and not taken in (its C library can't be loaded, say) may be put away before the next
+/// one (`vir::Packed`), whose changes have those of both. What its functions refer to is known by their code
+/// all the same: `task`, an async function that such a save lowered, awaits one of another file. A later save
+/// changes that one alone, and the program prints what the new one gives, as `task` is compiled with it.
+#[test]
+fn what_a_version_not_taken_in_changed_is_known_by_its_code() {
+    let first = program(&V1);
+    let at = |symbol: &str| (first.funcs.iter()).position(|f| f.symbol == symbol);
+    let [task, answer, poll] = ["task", "answer", "task$poll"].map(|s| at(s).unwrap());
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&first).expect("load").main();
+    session.keep_running(&first);
+    let mut save = |edit: &Edit, away: &[usize], changed: Vec<usize>| {
+        let mut next = program(edit);
+        away.iter().for_each(|&i| next.funcs[i].pack());
+        let outcome = session.reload_changed(&next, &changed, &mut vec![]);
+        (outcome, call_capturing(main).1)
+    };
+    // `task` is of the version not taken in: lowered again, to what it was.
+    let both = save(&Edit { value: 2, ..V1 }, &[task], vec![task, answer]);
+    let polls = Edit {
+        value: 2,
+        poll: 8,
+        ..V1
+    };
+    let polled = save(&polls, &[], vec![poll]);
+    // What the program prints, and then that no more than needed was compiled.
+    assert_eq!([both.1, polled.1], ["2\n2\n7\n", "2\n2\n8\n"]);
+    assert_eq!([both.0, polled.0], [Ok(swapped(1)), Ok(swapped(2))]);
 }

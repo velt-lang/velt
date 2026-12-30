@@ -132,6 +132,7 @@ fn freeing_the_program_on_the_way_gives_the_same_object() {
                 cache: None,
                 kept: None,
                 ready: None,
+                used: None,
                 jobs,
             };
             let emitted = emit_object_from(whole, &opts, how, &mut Vec::new()).unwrap();
