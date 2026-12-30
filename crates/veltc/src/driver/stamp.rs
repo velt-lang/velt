@@ -106,6 +106,7 @@ pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) ->
         report_numbers,
         debug_vars,
         debug_std,
+        names_for,
         no_generators: _, // A build or a check with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
@@ -114,7 +115,7 @@ pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) ->
     h.part(format!("{root_source:?} {test_harness}").as_bytes());
     let settings = format!(
         "{output:?} {release} {debug_info} {} {host:?} {cpu:?} {emit:?} {backend:?} \
-         {report_numbers} {debug_vars} {debug_std} {check_variants} {}",
+         {report_numbers} {debug_vars} {debug_std} {check_variants} {names_for:?} {}",
         opts.target(),
         opts.has_line_info()
     );

@@ -607,7 +607,7 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(t);
         let hdr = Place {
             local: p,
-            proj: vec![Proj::Deref(payload)],
+            proj: [Proj::Deref(payload)].into(),
         };
         let (_, v) = self.tuple_view_word(&hdr);
         let target = self.tuple_view_target(&v);

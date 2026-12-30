@@ -58,6 +58,10 @@ pub(super) fn run(
     (input, verbose): (&str, bool),
 ) -> Result<(Vec<u8>, Vec<String>), process::RunError> {
     crate::dev::ahead::refuse("run a generator").map_err(process::RunError::Failed)?;
+    // The host of std's generators, which import std alone, serves every project of the build cache:
+    // built with one's packages, it would be out of date once that one's `package.velt` is edited.
+    let of_std = velt_loader::std_root().is_some_and(|std| root.parent() == Some(&std));
+    let packages = packages.filter(|_| !of_std);
     let own = SHIPPED_FAILED.load(Ordering::Relaxed)
         || home(root, src).is_some_and(|h| h.join(super::shipped::EXE).is_file());
     let shipped = (!own).then(|| super::shipped::find(root, serves)).flatten();

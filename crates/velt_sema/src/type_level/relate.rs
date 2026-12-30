@@ -21,6 +21,10 @@ pub(super) struct Slots {
     flipped: bool,
     /// The object types being related: a recursive type meets its pair again, and holds there.
     relating: Vec<(TyId, TyId)>,
+    /// Only types are related, no value is taken as the other type: a function type whose result nobody
+    /// takes, or with more parameters that a call may leave out, extends one that says so. A function of
+    /// the one type can't be called as one of the other without a conversion.
+    pub(super) types_only: bool,
 }
 
 impl Slots {
@@ -30,6 +34,7 @@ impl Slots {
             contra: vec![vec![]; n],
             flipped: false,
             relating: vec![],
+            types_only: false,
         }
     }
 }
@@ -206,15 +211,18 @@ impl Ctx<'_> {
                 let ok = match (s_rest, p_rest) {
                     (false, true) => self.relate_to_rest(&sp, &pp, slots),
                     (true, _) => self.relate_from_rest(&sp, &pp, p_rest, slots),
+                    // More than the pattern has where a call may leave them out (`b?: string`).
                     (false, false) => {
-                        sp.len() <= pp.len()
+                        let may_miss = |x: &TyId| slots.types_only && self.may_be_left_out(*x);
+                        sp.iter().skip(pp.len()).all(may_miss)
                             && sp
                                 .iter()
                                 .zip(&pp)
                                 .all(|(x, y)| self.relate_param(*x, *y, slots))
                     }
                 };
-                ok && self.relate(sr, pr, slots)
+                let untaken = slots.types_only && pr == self.ty.unit;
+                ok && (untaken || self.relate(sr, pr, slots))
             }
             // A function with members is its function (`crate::callables`).
             (TyKind::Adt(..), TyKind::FnPtr { .. }) => match self.call_type(s) {
@@ -270,8 +278,7 @@ impl Ctx<'_> {
             return None;
         };
         let more = params.get(want.len()..).filter(|m| !m.is_empty())?;
-        let may_miss = |t: &TyId| self.ty.nothing_of(*t).is_some_and(|n| n.has_undefined());
-        if !more.iter().all(may_miss) {
+        if !more.iter().all(|t| self.may_be_left_out(*t)) {
             return None;
         }
         let n = want.len();
@@ -280,6 +287,12 @@ impl Ctx<'_> {
             params.truncate(n);
         }
         Some(self.ty.intern(kind))
+    }
+
+    /// May a call leave out a parameter of type `t`? An optional one's type has `undefined`, as that of
+    /// a required one written so, which a function type doesn't tell apart.
+    fn may_be_left_out(&self, t: TyId) -> bool {
+        self.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
     }
 
     /// Is `p` an `infer` placeholder or a wildcard (which take `null` and `undefined` too)?
@@ -310,7 +323,11 @@ impl Ctx<'_> {
             slots.flipped = !slots.flipped;
             ok
         } else {
-            self.relate(p, s, &mut Slots::default())
+            let mut within = Slots {
+                types_only: slots.types_only,
+                ..Slots::default()
+            };
+            self.relate(p, s, &mut within)
         }
     }
 

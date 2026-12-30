@@ -219,6 +219,10 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
 /// recurses as deep on every platform.
 const WINDOWS_STACK: &str = "/STACK:8388608";
 
+/// The program names its PDB without the directory it was built in: a debugger looks beside the
+/// program for it.
+const WINDOWS_PDB_NAME: &str = "/PDBALTPATH:%_PDB%";
+
 /// How the error starts when the linker program cannot be started (see [`with_bundled_reason`]).
 const LINKER_NOT_RUN: &str = "failed to run linker";
 
