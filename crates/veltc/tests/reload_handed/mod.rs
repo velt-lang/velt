@@ -308,6 +308,9 @@ fn a_version_that_is_another_program_is_said_and_replaced() {
             let printed = case.dev.stdout_since(mark);
             printed.iter().filter(|l| *l == "two").count()
         };
+        // Both say so. (It is ready before its first line is here.)
+        let twice = case.dev.wait_stdout_times(mark, "two", 2);
+        twice.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(starts(mark), 2);
         let own = program("", "two", "").replace("own1", "own2");
         let next = case.save("main.velt", &own);
