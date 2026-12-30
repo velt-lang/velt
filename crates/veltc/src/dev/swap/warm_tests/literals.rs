@@ -3,7 +3,7 @@
 //! build.
 
 use super::bodies::{gallery, gallery_with};
-use super::differential::{refused, Differential, Reload};
+use super::differential::{refused, reloads, Differential, Reload};
 use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
@@ -684,4 +684,26 @@ fn a_literal_beside_gpu_code_is_a_literal_edit() {
         ("), 10,", "), 2000,"),
     ];
     assert_eq!(taken(SHADED, &edits), [true, false, true, true]);
+}
+
+/// What is live of std goes by some texts too: a format's `%o`, the name of a member given to an `any`. A save of
+/// another text asks what the code reaches only where one may be such a text (velt_sema `kept_again.rs`).
+#[test]
+fn a_text_that_std_is_live_for_is_found_in_an_edit() {
+    let src = "const deep = { a: { b: { c: { d: 1 } } } };
+const given: any = {};
+function show(): void { console.log(\"it is %s\", deep); }
+function give(): void { given[\"other\"] = () => \"as text\"; console.log(JSON.stringify(given)); }
+show();
+give();
+";
+    for (from, to) in [
+        ("it is %s", "it is %o"),
+        ("it is %s", "it is not"),
+        ("\"other\"", "\"toJSON\""),
+        ("as text", "as another text"),
+    ] {
+        let out = reloads(src, &[src.replace(from, to), src.to_string()]);
+        assert_eq!(out.len(), 2, "{to}: {out:?}");
+    }
 }

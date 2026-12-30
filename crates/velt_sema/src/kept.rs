@@ -34,14 +34,14 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
 use crate::generated::Slots;
 use crate::hir::DefId;
+use crate::kept_again::{check_again, reaches_as_before};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version};
 use crate::kept_owned::{Ends, Owned};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_signature,
-    same_source, signature, Code,
+    code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
 };
 use crate::kept_versions::Versions;
 use crate::std_load::StdLoads;
@@ -374,6 +374,7 @@ impl KeptCheck {
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
+            reaches_as_before(&mut cx, &defs)?;
             finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
         })
     }
@@ -626,6 +627,15 @@ impl KeptCheck {
                     });
                     match edit {
                         Ok(edit) => {
+                            let names = edit.may_name();
+                            if names || cfg!(debug_assertions) {
+                                let reached = reaches_as_before(&mut cx, &ids);
+                                assert!(
+                                    names || reached.is_ok(),
+                                    "ICE: a value reaches something new"
+                                );
+                                reached?;
+                            }
                             crate::timings::finish();
                             let next = Version::of(&cx, next.clone(), said);
                             copies.drop_later(cx);
@@ -641,6 +651,7 @@ impl KeptCheck {
                     }
                 }
             }
+            reaches_as_before(&mut cx, &ids)?;
             if let Some(rules) = copies.rules() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
@@ -684,69 +695,6 @@ impl KeptCheck {
         versions.next_numbers = numbers;
         Ok(done)
     }
-}
-
-/// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
-/// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
-/// order of the first checks, and what they now reach of std walked. `Err` when an edit changes
-/// what other bodies' checks read of its function (`signature`), or makes std code live that wasn't
-/// checked or loaded. `Ok`: how many diagnostics there were before the bodies were checked again.
-fn check_again(
-    cx: &mut Ctx<'static>,
-    defs: &[DefId],
-    mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
-) -> Result<usize, String> {
-    // The clone checks on this thread: how deep its checks nest is measured from here.
-    cx.stack_base = crate::stack_address();
-    let name = |cx: &Ctx, d: DefId| match cx.global(d) {
-        Some(g) => g.name.clone(),
-        None => cx.fn_info(d).name.clone(),
-    };
-    let mut order: Vec<(usize, DefId)> = vec![];
-    for &d in defs {
-        let at = crate::body::recheck::recorded_at(cx, d);
-        order.push((
-            at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
-            d,
-        ));
-    }
-    order.sort_by_key(|&(at, d)| (at, d.0));
-    let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
-    let pure = crate::body::pure_init::asked(cx, defs);
-    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
-        return Err(format!("`{}` was not recorded", name(cx, d)));
-    }
-    let from = cx.diags.len();
-    for &(_, d) in &order {
-        swap(cx, d)?;
-    }
-    for &(_, d) in &order {
-        match cx.global(d).is_some() {
-            true => crate::body::ensure_global(cx, d),
-            false => crate::body::ensure_body(cx, d),
-        }
-    }
-    crate::body::recheck::put_back(cx);
-    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
-        return Err(why);
-    }
-    for (d, sig) in before {
-        if !same_signature(cx, d, &sig) {
-            return Err(format!(
-                "the edit changes what other code sees of `{}`: its type, what it returns or throws",
-                name(cx, d)
-            ));
-        }
-    }
-    crate::body::pure_init::as_asked(cx, &pure)?;
-    let reached = crate::body::lazy_std::reach_again(cx, defs);
-    if let Some(why) = cx.recheck_refused() {
-        return Err(why);
-    }
-    if reached {
-        return Err("the edit reaches std code the kept check did not check or load".into());
-    }
-    Ok(from)
 }
 
 /// The passes after the bodies' check, on a context whose edited bodies were checked again;
