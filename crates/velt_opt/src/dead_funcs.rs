@@ -11,6 +11,8 @@ use crate::visit::{stmt_operands_mut, term_operands_mut};
 
 /// Remove unreachable internal functions; returns whether any were removed.
 pub(crate) fn run(program: &mut Program) -> bool {
+    // Every body names functions by numbers, which change.
+    program.unpack();
     let live = live_functions(program);
     remove(program, live).is_some()
 }
