@@ -12,6 +12,8 @@
 //!   the next request (quietly: the running host reports the build), so a restart doesn't wait
 //!   for two front-end runs one after the other; it is ended unused after a swap. Not on
 //!   Windows, where the second host costs more than it saves.
+//!   A swap that leaves old code in use is followed by a restart made ready beside the program
+//!   (`restart_behind`).
 //! - `--exe` mode: the supervisor links an executable per version (`versions`), then swaps the
 //!   processes.
 //!
@@ -37,13 +39,15 @@ use crate::dev::handover::{ReadFile, Stream};
 use super::ahead::Word;
 use super::asks::ask;
 use super::child::{Launch, Running};
-use super::handed::{self, HANDED_ENV, HANDS_ENV, TAKES_ENV};
+use super::first_watch::first_watcher;
+use super::handed::{self, BEHIND_ENV, HANDED_ENV, HANDS_ENV, TAKES_ENV};
 use super::handover::TELLS_WHO;
 use super::host::QUIET_ENV;
 use super::interrupt;
 use super::listeners::{Built, Handover, Report};
 use super::local_files::{later, LocalFiles};
 use super::packages::manifest_files;
+use super::restart_behind::Behind;
 use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
@@ -56,15 +60,15 @@ use panics::{after_panic, lost_host_message};
 pub struct Supervisor {
     args: DevArgs,
     watcher: Watcher,
-    running: Option<Running>,
+    pub(super) running: Option<Running>,
     /// JIT mode: the running host's reload channel.
-    channel: Option<Arc<Stream>>,
+    pub(super) channel: Option<Arc<Stream>>,
     /// Environment every program version gets (the dev channel).
     env: Vec<(OsString, OsString)>,
     /// `--exe` mode: the version executables (set up by the first build).
     versions: Option<Versions>,
     /// The dev channel server (listener handover, build reports, stop channels).
-    dev_socket: Handover,
+    pub(super) dev_socket: Handover,
     /// Build reports from JIT hosts.
     reports: Receiver<Built>,
     /// Whether the last reload ended in a restart: the next one likely does too (the same
@@ -76,13 +80,13 @@ pub struct Supervisor {
     local: LocalFiles,
     /// When the running version started (how long it ran picks the delay of a restart after a
     /// panic).
-    started: Option<Instant>,
+    pub(super) started: Option<Instant>,
     /// Versions in a row that ended with [`PANIC_EXIT`] before [`STABLE_RUN`]: each waits twice
     /// as long before it starts again ([`after_panic`]).
     quick_panics: u32,
     /// The version that runs, as the process before it built it (`dev/handed.rs`): what a restart runs
     /// until the next save.
-    handed: Option<Arc<Vec<u8>>>,
+    pub(super) handed: Option<Arc<Vec<u8>>>,
     /// What a host found of the version it was handed.
     last_word: LastWord,
     answers: Answers,
@@ -91,6 +95,8 @@ pub struct Supervisor {
     /// Why the next rebuild runs without a change: the running version ended with this exit
     /// code (a panic, [`PANIC_EXIT`]), so the same sources start again.
     restart_after: Option<i32>,
+    /// A process made ready to take the running one's place without a save.
+    pub(super) behind: Option<Behind>,
 }
 
 /// What a version ends with when it panics (uncaught, or a handler's under the executor in Velt,
@@ -169,6 +175,7 @@ impl Supervisor {
             last_word,
             answers: Answers::default(),
             unlike: false,
+            behind: None,
         })
     }
 
@@ -187,6 +194,7 @@ impl Supervisor {
                     Instant::now()
                 }
             };
+            self.give_up_behind();
         }
     }
 
@@ -367,9 +375,10 @@ impl Supervisor {
     /// Start a JIT host (`quiet`: one that prints nothing about its build).
     ///
     /// One that isn't quiet runs the version the last process built, where that is this one.
-    fn start_host(&self, quiet: bool) -> Result<Running, String> {
+    pub(super) fn start_host(&self, quiet: bool) -> Result<Running, String> {
         let mut launch = host_launch(&self.args, &self.env)?;
         launch.env.push((TAKES_ENV.into(), "1".into()));
+        launch.env.push((BEHIND_ENV.into(), "1".into()));
         if quiet {
             launch.env.push((QUIET_ENV.into(), "1".into()));
             return Running::start(&launch);
@@ -517,7 +526,7 @@ impl Supervisor {
         }
     }
 
-    fn stop_running(&mut self) {
+    pub(super) fn stop_running(&mut self) {
         self.channel = None;
         if let Some(old) = self.running.take() {
             let output = old.stop(&self.dev_socket);
@@ -561,8 +570,11 @@ impl Supervisor {
             if let Some(versions) = self.versions.as_mut().filter(|v| v.pending()) {
                 versions.sweep();
             }
-            // No host is starting now: a report is from one given up on (drop its connection).
-            while self.reports.try_recv().is_ok() {}
+            // Any other host that reports was given up on (its connection is dropped).
+            while let Ok(built) = self.reports.try_recv() {
+                self.behind_built(built);
+            }
+            self.look_after_behind();
             if let Some(code) = self.running.as_mut().and_then(Running::exited) {
                 self.channel = None;
                 if let Some(done) = self.running.take() {
@@ -598,6 +610,17 @@ impl Supervisor {
         };
         let runs = self.running.as_ref().is_some_and(|r| r.id() == host);
         let rebuilds = self.answers.rebuilds(&told, runs);
+        let told = match told {
+            Told::Stale { reason, program } if runs => {
+                self.restart_behind(reason, program);
+                return false;
+            }
+            Told::NoneLeft if runs => {
+                self.none_left();
+                return false;
+            }
+            told => told,
+        };
         if let Told::Unlike(why) = told {
             // Neither this version nor another runs without a build from here on.
             self.handed = None;
@@ -627,6 +650,7 @@ impl Supervisor {
     /// Stop the program (a stop request, then a kill after the grace period), wait for it,
     /// delete the version executables and exit with `code`.
     fn exit(&mut self, code: i32) -> ! {
+        self.give_up_behind();
         self.stop_running();
         for _ in 0..50 {
             match self.versions.as_mut() {
@@ -751,35 +775,6 @@ fn watched_input(args: &DevArgs) -> Option<PathBuf> {
         // (Where that can't be told the host says so.)
         DevMode::Jit | DevMode::Host => super::host::place(input).unwrap_or(input.to_path_buf()),
     })
-}
-
-/// `watcher` before the first build of `input`: it covers the program's directories, manifest
-/// and lockfile, so the first build is compared with what they held when it started. Files in
-/// the package `cache` are written once (`velt add`, `velt install`: checksum-verified registry
-/// packages) and compared from when the first build reports them, so a package fetched just
-/// before `velt dev` started doesn't count as saved during the build.
-fn first_watcher(mut watcher: Watcher, input: Option<&Path>, cache: Option<&Path>) -> Watcher {
-    watcher.seed(program_dirs(input));
-    watcher.seed_files(manifest_files(input));
-    if let Some(cache) = cache {
-        watcher.written_once(cache);
-    }
-    watcher
-}
-
-/// The directories the program's own sources are in, watched from the first build on: the
-/// entry file's directory, and in a package its root (with the manifest) and `src/`.
-fn program_dirs(input: Option<&Path>) -> Vec<PathBuf> {
-    let start = input
-        .and_then(Path::parent)
-        .filter(|d| !d.as_os_str().is_empty())
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let mut dirs = vec![start.clone()];
-    if let Some(root) = vpm::manifest::find_package_root(&start) {
-        dirs.push(root.join("src"));
-        dirs.push(root);
-    }
-    dirs
 }
 
 #[cfg(test)]

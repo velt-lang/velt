@@ -27,6 +27,9 @@ pub const HANDS_ENV: &str = "VELT_DEV_HANDS";
 /// Set for a host whose supervisor takes a version with an answer that restarts: `velt` may be replaced while
 /// `velt dev` runs, and a supervisor that knows of none would read it as the next line.
 pub const TAKES_ENV: &str = "VELT_DEV_TAKES";
+/// Set for a host whose supervisor restarts the program behind a swap that leaves old code in use
+/// (`dev/restart_behind.rs`). Without it such a save restarts at once.
+pub const BEHIND_ENV: &str = "VELT_DEV_BEHIND";
 /// Set for a process the supervisor has a version for.
 pub const HANDED_ENV: &str = "VELT_DEV_HANDED";
 

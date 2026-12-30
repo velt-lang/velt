@@ -190,10 +190,16 @@ fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 /// What is said where a function whose address `old` takes is `gone` from the version after it: of
-/// one of the program's rather than of one made for it.
+/// one of the program's rather than of one made for it. A closure that captures something else now is
+/// another one from then on: a value of the one before runs its old code, which knows its environment
+/// (`Facts::leaving`).
 pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
     let key = (old.address_taken.iter().map(String::as_str))
         .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+        .filter(|k| {
+            let name = roles::display(roles::within(k));
+            !old.leaving.iter().any(|of| name.starts_with(of.as_str()))
+        })
         .min_by_key(|k| (k.starts_with("_G"), *k))?;
     let name = roles::display(roles::within(key));
     Some(format!(

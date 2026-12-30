@@ -291,7 +291,7 @@ pub use body::expr::made_up::program_is_made_up;
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
-pub use closure_names::ClosureNames;
+pub use closure_names::{ClosureNames, LeftClosure};
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use error_message::may_have_getters as may_have_error_message_getters;

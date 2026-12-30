@@ -611,6 +611,11 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
+            // What was lowered of one that is gone stays, as values of it do.
+            let gone = |d| matches!(self.hir.def(d), hir::Def::Absent);
+            if self.built_of(work).is_some_and(gone) {
+                continue;
+            }
             let glue = matches!(work, Work::Glue(..) | Work::EnvTrace(..));
             if !glue && !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
