@@ -100,6 +100,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     let mut reported = FxHashSet::default();
     let mut weak = vec![];
     for (c, direct) in callbacks {
+        velt_common::give_up::point();
         if !done.insert(c) {
             continue;
         }
