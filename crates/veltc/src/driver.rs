@@ -61,7 +61,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -582,7 +582,8 @@ fn lower_checked(
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     if sess.ends {
         std::mem::forget(hir.take());
-    } else {
+    } else if !matches!(dev_opt, Some(warm::DevOpt::Done(_))) {
+        // (A save frees little, and gives that back once the new code runs: `warm::between_saves`.)
         drop(hir);
         memory::give_back();
     }
@@ -603,7 +604,12 @@ fn lower_checked(
 
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
-    velt_vir::start_up::mark_baseline(&mut program);
+    match &dev_opt {
+        Some(warm::DevOpt::Done(changed)) => {
+            velt_vir::start_up::mark_baseline_changed(&mut program, changed)
+        }
+        _ => velt_vir::start_up::mark_baseline(&mut program),
+    }
     // On WebAssembly too: only the executor's object on a JS host keeps its own writer and panic
     // end (`prebuilt_object::build`); every other object calls the program's.
     if dest == VirFor::Link {
@@ -620,6 +626,7 @@ fn lower_checked(
         true => std_cache::wanted(opts),
         false => std_cache::Use::Off,
     };
+    sess.dev_changed = None;
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
             velt_opt::debug_delta_heap_calls(&mut program, &changed.functions);
@@ -636,7 +643,10 @@ fn lower_checked(
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as
     // a warm reload's, whose kept functions call the hooks already, is.
     if dest == VirFor::Jit {
-        velt_vir::start_up::mark_baseline(&mut program);
+        match &sess.dev_changed {
+            Some(changed) => velt_vir::start_up::mark_baseline_changed(&mut program, changed),
+            None => velt_vir::start_up::mark_baseline(&mut program),
+        }
     }
     if dest == VirFor::Link {
         std_cache::prebuilt_link(sess, opts, &target, &mut program)?;

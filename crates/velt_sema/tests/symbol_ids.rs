@@ -18,7 +18,7 @@ fn symbol_id(p: &Program, name: &str) -> i128 {
         .unwrap_or_else(|| panic!("no constant {name}"));
     match &g.init.kind {
         ExprKind::Call { args, .. } => match &args[0].kind {
-            ExprKind::Lit(Lit::Int(id)) => *id as i128,
+            ExprKind::Lit(Lit::Int(id)) => id.get() as i128,
             other => panic!("not an id: {other:?}"),
         },
         other => panic!("not a symbol's record: {other:?}"),

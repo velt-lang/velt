@@ -77,7 +77,11 @@ impl FnCx<'_, '_> {
                 // Counted as an integer and passed as a `number`, as JavaScript gives the
                 // position (and `Array`'s callbacks get it): a double counter is a local the
                 // program never wrote that `velt check --perf` would report.
-                let zero = self.mk(H::Lit(hir::Lit::Int(0)), self.cx.ty.i64, span);
+                let zero = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+                    self.cx.ty.i64,
+                    span,
+                );
                 self.hidden_local(syn.ident(&i), zero, true, &mut stmts);
                 let next = syn.expr(E::Update {
                     op: ast::UpdateOp::Inc,

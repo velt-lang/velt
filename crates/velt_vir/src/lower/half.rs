@@ -216,7 +216,7 @@ impl FnLower<'_, '_> {
         };
         Some(match &e.kind {
             hir::ExprKind::Lit(hir::Lit::Float(f)) => narrow(*f),
-            hir::ExprKind::Lit(hir::Lit::Int(n)) => narrow(*n as f64),
+            hir::ExprKind::Lit(hir::Lit::Int(n)) => narrow(n.get() as f64),
             hir::ExprKind::Unary {
                 op: hir::UnOp::Neg,
                 expr,
@@ -333,7 +333,7 @@ pub(super) fn half_lit(f: f64, h: FloatTy) -> Operand {
 fn literal_value(e: &hir::Expr) -> Option<f64> {
     match &e.kind {
         hir::ExprKind::Lit(hir::Lit::Float(f)) => Some(*f),
-        hir::ExprKind::Lit(hir::Lit::Int(n)) => Some(*n as f64),
+        hir::ExprKind::Lit(hir::Lit::Int(n)) => Some(n.get() as f64),
         hir::ExprKind::Unary {
             op: hir::UnOp::Neg,
             expr,

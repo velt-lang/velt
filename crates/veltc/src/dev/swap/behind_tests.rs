@@ -122,7 +122,7 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
     // In a function of the program's own: said, and what its sources give runs from then on.
     let (ended, carried) = checked(turned, |_| ());
     match &ended {
-        Ended::Brought(1, why, true) => assert!(why.contains("told"), "{why}"),
+        Ended::Brought(1, why, Whose::Own) => assert!(why.contains("told"), "{why}"),
         other => panic!("{other:?}"),
     }
     assert!(carried.kept.is_some() && carried.own.is_some() && carried.dev_program.is_some());
@@ -132,7 +132,7 @@ fn the_check_behind_finds_the_version_or_says_what_differs() {
     if BuildOptions::default().has_line_info() {
         let (ended, _) = checked(moved, |_| ());
         match &ended {
-            Ended::Brought(_, why, true) => assert!(why.contains("told"), "{why}"),
+            Ended::Brought(_, why, Whose::Own) => assert!(why.contains("told"), "{why}"),
             other => panic!("{other:?}"),
         }
     }
@@ -170,7 +170,10 @@ fn a_version_is_brought_to_what_its_sources_give() {
         }
     };
     let (ended, carried) = checked(|p| twice(of_std(p)), |_| ());
-    assert!(matches!(ended, Ended::Brought(1, _, false)), "{ended:?}");
+    assert!(
+        matches!(ended, Ended::Brought(1, _, Whose::Std)),
+        "{ended:?}"
+    );
     assert!(carried.known && carried.kept.is_some() && carried.dev_program.is_some());
 
     let dir = tempfile::tempdir().unwrap();
@@ -183,7 +186,7 @@ fn a_version_is_brought_to_what_its_sources_give() {
     let (sources, called) = (Whole::of(&plain.program), Whole::of(&called));
     assert!(sources.is_called_as(&sources) && !called.is_called_as(&sources));
 
-    // `main` stays as it already ran, and nothing is said of it: that is no fault in what runs from then on.
+    // `main` stays as it already ran, which is said.
     let main = |p: &mut Program| {
         let mut funcs = p.funcs.iter_mut();
         let ran = funcs.find(|f| f.symbol.starts_with("_V4main$poll"));
@@ -191,7 +194,7 @@ fn a_version_is_brought_to_what_its_sources_give() {
     };
     let (ended, carried) = checked(main, |_| ());
     match &ended {
-        Ended::Brought(0, why, false) => assert!(why.contains("main"), "{why}"),
+        Ended::Brought(0, why, Whose::Ran) => assert!(why.contains("main"), "{why}"),
         other => panic!("{other:?}"),
     }
     assert!(carried.known && carried.kept.is_some());

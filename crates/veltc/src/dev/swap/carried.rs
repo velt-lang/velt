@@ -5,7 +5,7 @@ use std::time::Instant;
 use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
-use super::behind::{Behind, Ended};
+use super::behind::{Behind, Ended, Whose};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
 use crate::dev::told::Told;
@@ -57,6 +57,9 @@ pub struct Carried {
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
     pub c_libs: Vec<String>,
+    /// The C libraries the last version called, which are built and open. Their sources are what they were
+    /// at the start, or a save restarts the program before it is built (`serve_reloads`).
+    pub open_libs: Option<Vec<String>>,
     /// The C headers its constants came from, likewise.
     pub c_inputs: Vec<String>,
     /// Is anything known of the running program but its code? Not of one this process was handed, until
@@ -111,6 +114,7 @@ impl Carried {
             library: handed.and_then(|h| h.library.clone()),
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: handed.is_none(),
             unlike: false,
@@ -119,6 +123,8 @@ impl Carried {
         let Some((sess, own)) = built else {
             return carried;
         };
+        // (`own`: it was loaded.)
+        carried.open_libs = own.is_some().then(|| sess.c_libs.clone());
         carried.seed = sess.counted_seed.take();
         carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
@@ -175,13 +181,20 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
-            Ended::Brought(functions, why, own) => {
+            Ended::Brought(functions, why, whose) => {
                 say(format_args!(
                     "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
                 ));
-                if own {
-                    crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
-                    crate::style::flush();
+                match whose {
+                    Whose::Std => {}
+                    Whose::Ran => {
+                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
+                        crate::style::flush();
+                    }
+                    Whose::Own => {
+                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
+                        crate::style::flush();
+                    }
                 }
             }
             Ended::More(why) => {

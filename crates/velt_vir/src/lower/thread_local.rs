@@ -113,7 +113,7 @@ pub(super) fn literal_word(
         // An `f16`/`bf16`: the bits of the value rounded once (#2049).
         K::Lit(Lit::Int(_) | Lit::Float(_)) if half.is_some() => {
             let f = match lit {
-                K::Lit(Lit::Int(n)) => *n as f64,
+                K::Lit(Lit::Int(n)) => n.get() as f64,
                 K::Lit(Lit::Float(f)) => *f,
                 _ => 0.0,
             };
@@ -127,10 +127,10 @@ pub(super) fn literal_word(
         K::Lit(Lit::Bool(b)) => u64::from(*b),
         // A static atomic's reference word that starts empty.
         K::Lit(Lit::Null) => 0,
-        K::Lit(Lit::Int(n)) if vt.is_float() => float_bits(*n as f64, neg, vt),
+        K::Lit(Lit::Int(n)) if vt.is_float() => float_bits(n.get() as f64, neg, vt),
         K::Lit(Lit::Float(f)) if vt.is_float() => float_bits(*f, neg, vt),
         K::Lit(Lit::Int(n)) => {
-            let n = *n as u64;
+            let n = n.get() as u64;
             if neg {
                 n.wrapping_neg()
             } else {

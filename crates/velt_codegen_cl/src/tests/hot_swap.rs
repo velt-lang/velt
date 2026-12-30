@@ -323,9 +323,16 @@ fn the_same_sources_leave_main_as_it_runs() {
     session.same_sources();
     assert_eq!(session.reload(&program(&other)), Ok(swapped(1)));
     assert_eq!(call_capturing(loaded.main()), (0, "2\n2\n7\n".into()));
+    let ran = Ok(Reload::Restart("main changed (it already ran)".into()));
     let out = session.reload(&program(&Edit { value: 3, ..V1 }));
-    let ran = Reload::Restart("main changed (it already ran)".into());
-    assert_eq!(out, Ok(ran));
+    assert_eq!(out, ran);
+    // Also after one that wasn't looked at: two of its functions have one symbol.
+    let mut invalid = program(&other);
+    invalid.funcs.push(invalid.funcs[0].clone());
+    session.same_sources();
+    assert!(session.reload(&invalid).is_err());
+    let out = session.reload(&program(&Edit { value: 3, ..V1 }));
+    assert_eq!(out, ran);
 }
 
 #[test]
