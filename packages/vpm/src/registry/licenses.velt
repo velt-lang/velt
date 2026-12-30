@@ -1,10 +1,10 @@
 // vpm: the license files a package is published with: its own, or those of its workspace.
 
-import { ArchiveEntry, compareUtf8, isLicenseFile } from "registry-core";
+import { ArchiveEntry, compareUtf8, isLicenseFile, MANIFEST_FILE } from "registry-core";
 import { readDirSync, realpathSync } from "velt/fs";
 import { join } from "velt/path";
 import { licenseFilesIn, licenseLinksIn, readFiles } from "../cache/contents";
-import { isDirectory } from "../files/kind";
+import { isDirectory, isFile } from "../files/kind";
 import { parentOf, relative } from "../files/paths";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
@@ -25,11 +25,17 @@ function isLikeLicense(name: string): bool {
   return isLicenseFile(name) || /licen[sc]e|copyright|copying/i.test(name);
 }
 
-/** The files and links in `dir` that may say something of a license, in byte order. */
+/** Whether the folder `name` in `dir` is one of license texts (`LICENSES`, as REUSE has it), and no package. */
+function isLicenseFolder(dir: string, name: string): bool {
+  return /^licen[sc]es?$/i.test(name) && !isFile(join(join(dir, name), MANIFEST_FILE));
+}
+
+/** The files, links and folders in `dir` that may say something of a license, in byte order. */
 function likeLicenses(dir: string): string[] throws VpmError {
   try {
     const names = readDirSync(dir).filter(
-      (name: string): bool => isLikeLicense(name) && !isDirectory(join(dir, name)),
+      (name: string): bool =>
+        isDirectory(join(dir, name)) ? isLicenseFolder(dir, name) : isLikeLicense(name),
     );
     names.sort(compareUtf8);
     return names;
@@ -40,7 +46,7 @@ function likeLicenses(dir: string): string[] throws VpmError {
 
 /**
  * What says that something else than the workspace's licenses may hold for the package at `root`, from
- * there: a file or link beside its `package.velt` but for `links`, or one in a folder between.
+ * there: a file, link or folder beside its `package.velt` but for `links`, or one in a folder between.
  */
 function somethingElse(
   root: string,
