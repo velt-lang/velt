@@ -504,7 +504,7 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
     else {
         return Err("no program kept".into());
     };
-    let changed = delta.apply(&mut program);
+    let changed = delta.apply(&mut program)?;
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
     velt_opt::optimize_debug_delta(

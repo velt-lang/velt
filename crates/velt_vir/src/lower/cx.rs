@@ -1,6 +1,7 @@
 //! The program-level lowering state (`Cx`), shared by every function's lowering
 //! (`FnLower::cx`); its methods are in the modules of the concerns they serve.
 
+use super::kept::grown::Grown;
 use super::*;
 
 /// Program-level lowering state.
@@ -145,7 +146,7 @@ pub(super) struct Cx<'h> {
     pub(super) versioned: usize,
     /// Copy of the HIR type table, extended with substituted (monomorphic) types.
     pub(super) types: TyTable,
-    pub(super) aggs: Vec<AggLayout>,
+    pub(super) aggs: Grown<AggLayout>,
     pub(super) externs: Vec<ExternFn>,
     pub(super) extern_map: FxHashMap<String, ExternId>,
     /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
@@ -154,7 +155,7 @@ pub(super) struct Cx<'h> {
     /// parameters it only reads (boxing/tuples.rs).
     pub(super) cur_tuple_writes: Vec<TyId>,
     pub(super) cur_read_params: Vec<TyId>,
-    pub(super) statics: Vec<StaticData>,
+    pub(super) statics: Grown<StaticData>,
     /// The module state's descriptor, once a slot is used (module_state.rs).
     pub(super) module_desc: Option<StaticId>,
     /// The module state slots some code assigns as a whole, once asked (module_state.rs).
