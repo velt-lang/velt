@@ -356,8 +356,7 @@ pub(in crate::ownership::local_async) fn finish(
     g: &mut Graph,
     below: &FxHashMap<DefId, Vec<DefId>>,
 ) {
-    if g.fn_fields.nodes.is_empty() || g.fn_fields.all_open {
-        g.fn_fields.all_open = true;
+    if g.fn_fields.all_open {
         return;
     }
     outside_bodies(cx, g);
