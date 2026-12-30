@@ -11,7 +11,7 @@
 
 mod listing;
 
-pub use listing::{listing_hash, listing_holds, Output};
+pub use listing::{is_velts_output, listing_before_velt, listing_hash, listing_holds, Output};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

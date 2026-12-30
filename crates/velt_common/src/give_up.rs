@@ -9,12 +9,16 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Tells work to stop. Its copies tell the same work.
 #[derive(Clone, Debug)]
-pub struct Token(Arc<AtomicUsize>);
+pub struct Token {
+    points: Arc<AtomicUsize>,
+    /// Set by somebody the work gives way to, who may take it back once this work has left.
+    flag: Option<Arc<AtomicBool>>,
+}
 
 /// [`Token`]: no one told the work to stop.
 const GOES_ON: usize = usize::MAX;
@@ -28,28 +32,46 @@ impl Default for Token {
 impl Token {
     /// For tests: a token that stops the work at its point number `points`, the first being 0.
     pub fn after(points: usize) -> Token {
-        Token(Arc::new(AtomicUsize::new(points)))
+        Token {
+            points: Arc::new(AtomicUsize::new(points)),
+            flag: None,
+        }
+    }
+
+    /// A token that stops the work as long as `flag` is set.
+    pub fn watching(flag: Arc<AtomicBool>) -> Token {
+        Token {
+            flag: Some(flag),
+            ..Token::default()
+        }
     }
 
     /// Stop the work at its next point.
     pub fn give_up(&self) {
-        self.0.store(0, Ordering::Relaxed);
+        self.points.store(0, Ordering::Relaxed);
     }
 
     /// Was the work told to stop?
     pub fn is_given_up(&self) -> bool {
-        self.left() == 0
+        self.left() == 0 || self.is_flagged()
+    }
+
+    fn is_flagged(&self) -> bool {
+        (self.flag.as_ref()).is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     /// How many points are left before the work stops.
     pub fn left(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
+        self.points.load(Ordering::Relaxed)
     }
 
     /// One more point: is the work to stop there?
     fn stops(&self) -> bool {
+        if self.is_flagged() {
+            return true;
+        }
         let left = self
-            .0
+            .points
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n != GOES_ON && n != 0).then(|| n - 1)
             });
@@ -146,6 +168,18 @@ mod tests {
         // Nothing tells the thread's work any more.
         point();
         assert!(!stopping());
+    }
+
+    #[test]
+    fn work_leaves_as_long_as_the_flag_it_watches_is_set() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let token = Token::watching(flag.clone());
+        assert_eq!(passed(&token), (Some(()), 10));
+        flag.store(true, Ordering::Relaxed);
+        assert!(token.is_given_up());
+        assert_eq!(passed(&token), (None, 0));
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(passed(&token), (Some(()), 10));
     }
 
     #[test]

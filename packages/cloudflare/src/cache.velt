@@ -7,7 +7,7 @@
 
 import { IoError } from "velt/io";
 import { Request, Response } from "velt/net/http";
-import { cacheDelete, cacheMatch, cachePut } from "./host";
+import { cacheDelete, cacheMatch, cachePut } from "./host_functions";
 import { receivedResponse, requestWire, responseWire } from "./http";
 
 /** A cache of the zone: `caches.default`, or one of `caches.open(name)`. */

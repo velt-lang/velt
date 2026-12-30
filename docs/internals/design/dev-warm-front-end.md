@@ -20,7 +20,7 @@ The goal is that a save that edits the program's own code reaches the running pr
 
 The cold front end is a pure function of the sources, run from scratch per save. Nearly all of
 its work is std and the packages, which do not change during a session: on
-`examples/http_hello.velt` (about 20 lines of program code over std and the `http-server`
+`examples/http_hello.velt` (about 20 lines of program code over std and the `velt/net/http/server`
 package), sema's whole-program passes, `check_bodies` and lowering together take several hundred
 milliseconds per save, while the program's own code is a few functions. `VELT_SEMA_TIMINGS`
 prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload, and which
@@ -221,8 +221,9 @@ all bodies that name it or a constant computed of it, as if edited too (`edits/u
 wrote the value into them or decided by it (`case GAP:`), and lowering stored it with them. They are
 found by name in the text, so one with a variable of its own of that name is checked for nothing and
 none is missed; named outside a body, the constant's edit takes the cold front end. Comparing source text is
-conservative: a comment inside a body counts as a body edit, and one between definitions as
-another change. A reload checks again the bodies changed since the kept check and those changed
+conservative: a comment inside a body counts as a body edit, and one inside a type or a parameter list
+as another change. A comment or a blank line between two definitions changes no code: the file's functions
+get their new lines (below), and no body is checked again. A reload checks again the bodies changed since the kept check and those changed
 since the running version (`located_since`): a body edited and then undone is the kept check's
 text again, but the running version has the edit. `velt dev -v` reports what a save changed.
 
@@ -230,16 +231,16 @@ text again, but the running version has the edit. `velt dev -v` reports what a s
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like). The source map holds the text with the
+is a literal or the like), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
-blanks shrink or grow by the edit's change in length, so what follows keeps its offset, and no kept
+blanks shrink or grow by the edit's change in length, those before a definition by that of the comments above it, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
 `LocMap`): there is no line break in them, and they count for nothing on their line, so panics, line
 tables and diagnostics show the text as written. Lines are resolved from the new text when the
 edited file's functions are lowered again, so those after the edit get the lines they have now, and
 so are the functions of other files whose code has places of the edited one (a constant evaluated
 where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
-left out when definitions are compared. A body that outgrows its room takes the cold front end,
+left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other

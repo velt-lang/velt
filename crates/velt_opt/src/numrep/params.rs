@@ -167,6 +167,34 @@ pub(crate) fn merge_rounded(
     out
 }
 
+/// Do the facts `params` hold for these calls of functions of `funcs` too? `Err`: a function of which
+/// one doesn't. Where they do, no other caller has to be asked: the facts held for all of them, and
+/// one that holds for every call may be used, also where an edit left calls that would give a
+/// narrower one.
+pub(crate) fn hold(params: &ParamFacts, funcs: &[Function], new: &Calls) -> Result<(), u32> {
+    let known = |id: u32| {
+        let f = funcs.get(id as usize)?;
+        Some((f, params.get(&f.symbol)?))
+    };
+    if let Some(&id) = new.taken.iter().find(|&&id| known(id).is_some()) {
+        return Err(id);
+    }
+    for (id, args) in &new.calls {
+        let Some((f, facts)) = known(*id) else {
+            continue;
+        };
+        let holds = |(k, fact): (usize, &Option<Fact>)| {
+            fact.is_none_or(|fact| {
+                (args.get(k).copied().flatten()).is_some_and(|new| fact.join(new) == fact)
+            })
+        };
+        if facts.len() != f.params.len() || !facts.iter().enumerate().all(holds) {
+            return Err(*id);
+        }
+    }
+    Ok(())
+}
+
 /// The fact of [`merge_rounded`] for `fact` of a parameter of type `ty`.
 fn rounded(fact: Fact, ty: Ty) -> Option<Fact> {
     if ty == Ty::Bool {
@@ -191,6 +219,45 @@ fn rounded(fact: Fact, ty: Ty) -> Option<Fact> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// New calls may use what a function was found to take where each passes it such a value: not
+    /// another number, not one that isn't known, and not its address.
+    #[test]
+    fn facts_hold_for_calls_that_pass_what_they_say() {
+        use velt_vir::vir::Linkage;
+        let f = |name: &str| {
+            Function::new(
+                name.into(),
+                vec![Ty::I64, Ty::Bool],
+                Ty::Unit,
+                Linkage::Internal,
+            )
+        };
+        let funcs = [f("known"), f("other")];
+        let small = rounded(Fact::int(3, 3), Ty::I64);
+        let params = ParamFacts::from_iter([("known".to_string(), vec![small, None])]);
+        let call = |id: u32, args: Vec<Option<Fact>>| Calls {
+            taken: vec![],
+            calls: vec![(id, args)],
+        };
+        let int = |v: i128| Some(Fact::int(v, v));
+        let ok = |c: &Calls| hold(&params, &funcs, c);
+        assert_eq!(ok(&call(0, vec![int(8), None])), Ok(()));
+        assert_eq!(ok(&call(0, vec![int(-8), None])), Err(0));
+        assert_eq!(ok(&call(0, vec![int(5_000_000_000), None])), Err(0));
+        assert_eq!(ok(&call(0, vec![None, int(1)])), Err(0));
+        assert_eq!(
+            ok(&call(0, vec![])),
+            Err(0),
+            "none of its arguments is known"
+        );
+        assert_eq!(ok(&call(1, vec![])), Ok(()), "nothing is said of it");
+        let taken = |id: u32| Calls {
+            taken: vec![id],
+            calls: vec![],
+        };
+        assert_eq!((ok(&taken(0)), ok(&taken(1))), (Err(0), Ok(())));
+    }
 
     /// Another number of the same sign and size gives the same fact, which holds both.
     #[test]

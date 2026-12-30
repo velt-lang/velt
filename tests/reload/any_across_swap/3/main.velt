@@ -3,7 +3,7 @@
 // goes through the code of the request, still the first version's. Both tell what a value is by
 // its type's table.
 import { channel } from "velt/sync";
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Point {
   x: number;

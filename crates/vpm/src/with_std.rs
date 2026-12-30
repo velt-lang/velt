@@ -16,6 +16,7 @@
 use std::sync::OnceLock;
 
 use crate::locations::DEFAULT_REGISTRY;
+use crate::manifest::{directory_of, renamed_package};
 
 /// Where our packages are released, each at the tag of the velt it was released with.
 const REPOSITORY: &str = "https://github.com/velt-lang/velt";
@@ -52,20 +53,11 @@ struct Tested {
 /// An entry changes only together with the tests both ways: every program that uses the package,
 /// checked and run whole and with the package in the unit, has the same output and errors.
 /// Another version is checked with the program, as every package that isn't listed is.
-const TESTED: &[Tested] = &[
-    Tested {
-        name: "velt/net/http/server",
-        version: "0.1.0",
-        repository: REPOSITORY,
-    },
-    // What it is called until it has that name (#6365): `velt new --template api` depends on it from
-    // the repository, at the toolchain's release.
-    Tested {
-        name: "http-server",
-        version: "0.1.0",
-        repository: REPOSITORY,
-    },
-];
+const TESTED: &[Tested] = &[Tested {
+    name: "velt/net/http/server",
+    version: "0.1.0",
+    repository: REPOSITORY,
+}];
 
 /// Is a package one of them?
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,6 +167,8 @@ pub struct OtherRelease {
 pub enum Now {
     /// At its own tag.
     Released,
+    /// At its own tag, under this name.
+    Renamed(&'static str),
     /// In [`DATABASES`], under this name.
     Moved(&'static str),
     /// Nowhere.
@@ -192,12 +186,15 @@ pub(crate) fn other_release(name: &str, source: Option<&str>) -> Option<OtherRel
 fn other_release_than(name: &str, source: &str, release: &str) -> Option<OtherRelease> {
     let (url, tag, path) = parts(source.strip_prefix("git+")?);
     let tag = tag.filter(|t| url == plain(REPOSITORY) && !release.is_empty() && *t != release)?;
-    let directory = path.map_or(name, |p| p.strip_prefix("packages/").unwrap_or(p));
+    let of_name = directory_of(name);
+    let directory = path.map_or(of_name, |p| p.strip_prefix("packages/").unwrap_or(p));
     let moved = MOVED.iter().find(|(d, _)| *d == directory);
-    let now = match moved {
+    let renamed = renamed_package(name).filter(|to| directory_of(to) == directory);
+    let now = match (moved, renamed) {
+        (None, Some(to)) => Now::Renamed(to),
         _ if RELEASED.contains(&directory) => Now::Released,
-        Some((_, name)) => Now::Moved(name),
-        None => Now::Gone,
+        (Some((_, name)), _) => Now::Moved(name),
+        (None, None) => Now::Gone,
     };
     Some(OtherRelease {
         tag: tag.to_string(),
@@ -245,7 +242,7 @@ mod tests {
     #[test]
     fn a_package_of_ours_at_another_tag_is_of_another_release() {
         let of = |source: &str, release: &str| {
-            other_release_than("http-server", source, release).map(|o| (o.tag, o.velt))
+            other_release_than("velt/net/http/server", source, release).map(|o| (o.tag, o.velt))
         };
         let ours = "git+https://github.com/velt-lang/velt";
         let two = Some(("v0.6.0".to_string(), "v0.7.0".to_string()));
@@ -272,7 +269,11 @@ mod tests {
             other_release_than(name, &source, "v0.7.0").unwrap().now
         };
         assert_eq!(now("server", "&path=packages/http-server"), Now::Released);
-        assert_eq!(now("http-server", ""), Now::Released);
+        assert_eq!(now("velt/net/http/server", ""), Now::Released);
+        for path in ["", "&path=packages/http-server"] {
+            let renamed = Now::Renamed("velt/net/http/server");
+            assert_eq!(now("http-server", path), renamed, "{path}");
+        }
         assert_eq!(
             now("x", "&path=packages/redis"),
             Now::Moved("velt/db/redis")
@@ -337,10 +338,7 @@ mod tests {
     }
 
     /// Where a listed package is in this repository.
-    const DIRECTORIES: &[(&str, &str)] = &[
-        ("velt/net/http/server", "http-server"),
-        ("http-server", "http-server"),
-    ];
+    const DIRECTORIES: &[(&str, &str)] = &[("velt/net/http/server", "http-server")];
 
     /// A release of a listed package has to test it again and change its entry.
     #[test]
