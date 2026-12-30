@@ -27,9 +27,13 @@
 //! more. The note tells the next one. One loaded whole that turns out to have much of std is loaded
 //! again, once.
 //!
+//! A note is of the program in one place, its file's path. A large program that has none there goes by its
+//! last one anywhere ([`BuildOptions::program_name`]): another checkout of its repository learned already
+//! that the unit takes a round more, and a try costs it seconds. Only a large one: a small program of the
+//! same name would be held to what isn't so of it ([`Note::for_size`]).
+//!
 //! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use velt_loader::Loaded;
@@ -38,6 +42,7 @@ use super::{all_std, BuildOptions, CheckScope, Session};
 
 mod bodies;
 mod checks;
+mod places;
 use bodies::Used;
 use checks::Checks;
 
@@ -94,6 +99,7 @@ pub(super) fn pays(
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
+    let note = &note.for_size(loaded.stopped || size > LARGE_PROGRAM);
     if let (true, Some(why)) = (loaded.stopped, note.not_for_large()) {
         velt_sema::units_say(format_args!(
             "checked whole, which costs less: it has over {LARGE_PROGRAM} bytes of source and {why}"
@@ -196,6 +202,9 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
 
 /// Is the program to be loaded for std's unit first, or for a whole build (module docs)?
 pub(super) fn loads_for_unit(opts: &BuildOptions, scope: &CheckScope, note: &Note) -> bool {
+    // How large the program is only its load tells, so another place's note may not be for it.
+    let none = Note::default();
+    let note = if note.elsewhere { &none } else { note };
     if all_std::always() || note.many_rounds(scope.check_only).is_some() {
         return all_std::always();
     }
@@ -226,7 +235,7 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
 /// Does the source of the package `name` count for the size of a program? Not of those the measurements
 /// above had: the server's and the databases' drivers, whose checks take few rounds.
 pub(super) fn counts(name: &str) -> bool {
-    name != "http-server" && !name.starts_with("velt/db/")
+    name != "velt/net/http/server" && !name.starts_with("velt/db/")
 }
 
 /// The bytes of the program's source files and its packages' ([`counts`]), as they were written: without
@@ -282,6 +291,8 @@ pub(super) struct Note {
     by: Option<u64>,
     /// Of a build, not in its file: the rounds by the unit that keep the program's `velt check`s from it.
     checked: Option<usize>,
+    /// Not in its file: it is the program's by its name, noted in another place.
+    elsewhere: bool,
 }
 
 impl Note {
@@ -289,10 +300,7 @@ impl Note {
     pub(super) fn of(opts: &BuildOptions, scope: &CheckScope) -> Note {
         let read = || {
             let cache = crate::build_cache::cache()?;
-            let path = Note::path(cache, opts, scope.check_only)?;
-            let note = Note::parse(&std::fs::read_to_string(&path).ok()?)?;
-            cache.used_own(&path);
-            Some(note)
+            Note::read(cache, opts, scope.check_only)
         };
         let note = read().unwrap_or_default();
         match scope.check_only {
@@ -303,27 +311,14 @@ impl Note {
 
     /// The note of a large program's builds with what its `velt check`s know, whatever std they were of.
     fn asking_checks(self, opts: &BuildOptions) -> Note {
-        let path = crate::build_cache::cache().and_then(|c| Note::path(c, opts, true));
-        let text = path.and_then(|p| std::fs::read_to_string(p).ok());
-        let checks = text.and_then(|t| Note::parse(&t)).unwrap_or_default();
-        self.with_checks(&checks, compiler())
+        let read = |cache| Note::read(cache, opts, true);
+        let checks = crate::build_cache::cache().and_then(read);
+        self.with_checks(&checks.unwrap_or_default(), compiler())
     }
 
     fn with_checks(mut self, checks: &Note, now: u64) -> Note {
         self.checked = checks.checks.too_many().filter(|_| checks.by == Some(now));
         self
-    }
-
-    fn path(
-        cache: &velt_build_cache::Cache,
-        opts: &BuildOptions,
-        check_only: bool,
-    ) -> Option<PathBuf> {
-        let input = std::fs::canonicalize(&opts.input).ok()?;
-        let mut name = velt_build_cache::KeyHasher::new();
-        name.part(input.as_os_str().as_encoded_bytes());
-        name.part(&[u8::from(check_only)]);
-        Some(cache.own_dir(KIND).join(name.finish().hex()))
     }
 
     fn parse(text: &str) -> Option<Note> {
@@ -362,6 +357,7 @@ impl Note {
             checks,
             by,
             checked: None,
+            elsewhere: false,
         })
     }
 
@@ -580,6 +576,7 @@ impl Rounds {
         (asked && !sess.generator_build).then(|| {
             let (note, text) = (note(), root_text(opts));
             let large = is_large(sess, loaded);
+            let note = note.for_size(large);
             let note = match large && !scope.check_only {
                 true => note.asking_checks(opts),
                 false => note,
@@ -677,11 +674,15 @@ impl Rounds {
         let Some(path) = Note::path(cache, opts, self.check_only) else {
             return;
         };
+        let named = || Note::path_by_name(cache, opts, self.check_only).filter(|_| self.large);
         let large = self.large.then(compiler);
         let mut note = match self.check_only {
             false => self.note.after(self.by_unit, rounds, large),
             // The unit isn't asked, so the check tells nothing of the two ways.
-            true if self.little => self.note.clone(),
+            true if self.little => Note {
+                elsewhere: false,
+                ..self.note.clone()
+            },
             true => Note {
                 std: self.note.std,
                 checks: self.note.checks.after(self.by_unit, rounds, self.large),
@@ -716,8 +717,11 @@ impl Rounds {
             tells || little != self.little_by_load || !little && note.used.is_some_and(whole);
         if !tells && note.first.is_none() {
             let _ = std::fs::remove_file(&path);
+            // What another place noted isn't so any more.
+            let _ = named().map(std::fs::remove_file);
         } else if cache.own_dir_for_write(KIND).is_ok() {
             let _ = std::fs::write(&path, note.text());
+            let _ = named().map(|path| std::fs::write(path, note.text()));
         }
     }
 }

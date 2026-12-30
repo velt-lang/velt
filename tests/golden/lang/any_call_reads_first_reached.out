@@ -1,0 +1,17 @@
+chain a1 b0
+constructor a1 b0
+field value a1 b0
+base class a2 b0
+getter a1 b0
+getter of any a1 b0
+callback a2 b0
+sort a2 b0
+arrow a1 b0
+from a list a1 b0
+interface a1 b0
+spread a1 b0
+default a1 b0
+computed a2 c0
+in an object a1 b0
+either a1 b0
+none a1,a4,a11,a5 a0

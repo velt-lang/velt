@@ -100,6 +100,16 @@ pub(crate) fn int32_helpers(funcs: &[Function]) -> Vec<bool> {
     instances_of(funcs, &INT32_HELPERS)
 }
 
+/// The arrays' aggregate.
+fn array_of(aggs: &[AggLayout]) -> Option<AggId> {
+    let at = aggs.iter().position(|a| a.name == velt_vir::ARRAY_AGG_NAME);
+    at.map(|i| AggId(i as u32))
+}
+
+fn fields_of(agg: &AggLayout) -> Vec<Ty> {
+    agg.fields.iter().map(|f| f.0).collect()
+}
+
 /// The program-wide names `numrep` recognizes.
 pub(crate) struct Env<'p> {
     externs: Cow<'p, [ExternFn]>,
@@ -109,11 +119,11 @@ pub(crate) struct Env<'p> {
     /// inline ASCII path (`velt_vir` `lower/strings.rs`)?
     char_code_at: Vec<bool>,
     /// The arrays' aggregate: its field 1 is a length, below 2^53.
-    array: Option<AggId>,
+    pub array: Option<AggId>,
     /// Per aggregate, its field types: the type of a value read from a field.
-    field_tys: std::sync::Arc<[Vec<Ty>]>,
+    field_tys: std::sync::Arc<Vec<Vec<Ty>>>,
     /// Facts about parameters that every call passes a constant (`params`).
-    params: params::ParamFacts,
+    pub params: std::sync::Arc<params::ParamFacts>,
     /// Number formatters and their twins (`print`).
     formatters: Vec<print::Formatter>,
 }
@@ -127,7 +137,8 @@ impl<'p> Env<'p> {
         aggs: &[AggLayout],
         statics: &[StaticData],
     ) -> Env<'p> {
-        Env::with_params(externs, funcs, aggs, params::of(funcs, statics))
+        let params = std::sync::Arc::new(params::of(funcs, statics));
+        Env::with_params(externs, funcs, aggs, params)
     }
 
     /// [`Env::of`] with the parameter facts given (`params::merge`).
@@ -135,18 +146,12 @@ impl<'p> Env<'p> {
         externs: &'p [ExternFn],
         funcs: &[Function],
         aggs: &[AggLayout],
-        params: params::ParamFacts,
+        params: std::sync::Arc<params::ParamFacts>,
     ) -> Env<'p> {
         let float_index = instances_of(funcs, &FLOAT_INDEX);
         let char_code_at = instances_of(funcs, &[flow::CHAR_CODE_AT]);
-        let array = aggs
-            .iter()
-            .position(|a| a.name == velt_vir::ARRAY_AGG_NAME)
-            .map(|i| AggId(i as u32));
-        let field_tys = aggs
-            .iter()
-            .map(|a| a.fields.iter().map(|f| f.0).collect())
-            .collect();
+        let array = array_of(aggs);
+        let field_tys = std::sync::Arc::new(aggs.iter().map(fields_of).collect());
         Env {
             externs: Cow::Borrowed(externs),
             float_index,
@@ -156,6 +161,54 @@ impl<'p> Env<'p> {
             params,
             formatters: print::pairs(funcs),
         }
+    }
+
+    /// The same for a program that has `changed` since, with the parameter facts it has.
+    pub fn again(
+        &mut self,
+        externs: &[ExternFn],
+        funcs: &[Function],
+        aggs: &[AggLayout],
+        changed: &velt_vir::Changed,
+    ) {
+        // (The first save finds the functions that the pipeline added after its passes.)
+        if changed.symbols || self.float_index.len() != funcs.len() {
+            let env = Env::with_params(externs, funcs, aggs, self.params.clone());
+            *self = Env {
+                externs: Cow::Owned(externs.to_vec()),
+                ..env
+            };
+            return;
+        }
+        debug_assert!(
+            self.float_index == instances_of(funcs, &FLOAT_INDEX)
+                && self.char_code_at == instances_of(funcs, &[flow::CHAR_CODE_AT]),
+            "ICE: a function has another symbol, or is new, and nobody told"
+        );
+        self.externs = Cow::Owned(externs.to_vec());
+        let tys = std::sync::Arc::make_mut(&mut self.field_tys);
+        tys.resize(aggs.len(), vec![]);
+        for &i in &changed.aggs {
+            tys[i] = fields_of(&aggs[i]);
+            // The program's first array.
+            if self.array.is_none() && aggs[i].name == velt_vir::ARRAY_AGG_NAME {
+                self.array = Some(AggId(i as u32));
+            }
+        }
+        debug_assert!(
+            self.array == array_of(aggs)
+                && self
+                    .field_tys
+                    .iter()
+                    .eq(&aggs.iter().map(fields_of).collect::<Vec<_>>()),
+            "ICE: a layout is new, and nobody told"
+        );
+    }
+
+    /// Of how many functions it knows the names.
+    #[cfg(test)]
+    pub fn functions(&self) -> usize {
+        self.float_index.len()
     }
 
     /// The same, borrowing nothing of the program.

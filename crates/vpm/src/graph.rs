@@ -3,7 +3,10 @@
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
 mod dev;
+mod place;
 mod stored;
+
+pub use place::Placed;
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -14,6 +17,8 @@ use std::path::{Path, PathBuf};
 pub struct GraphPackage {
     /// Package name.
     pub name: String,
+    /// Its version (`""`: a package added without a manifest).
+    pub version: String,
     /// Package root directory (contains package.velt).
     pub root: PathBuf,
     /// Dependency name → that dependency's package root. Of the root package also its
@@ -174,6 +179,7 @@ impl PackageGraph {
         let key = canonical(root);
         self.packages.push(GraphPackage {
             name: name.to_string(),
+            version: String::new(),
             root: root.to_path_buf(),
             dependencies,
             dev_dependencies: Default::default(),
@@ -425,6 +431,12 @@ pub fn not_provided(spec: &str) -> String {
             "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
         );
     }
+    if let Some((new, import)) = crate::manifest::renamed_import(spec) {
+        let old = spec.split('/').next().unwrap_or(spec);
+        return format!(
+            "no dependency or npm package `{old}` was found; Velt's package of that name is now `{new}`: run `velt add {new}` and import `{import}`"
+        );
+    }
     let Some((npm, _)) = spec.split_once('/') else {
         return format!(
             "package `{spec}` is not a dependency, and no npm package of that name was found (add it with `velt add {spec}`, or install it into `node_modules`)"
@@ -574,6 +586,16 @@ mod tests {
             g.package_of(&nested.join("src/lib.velt")).unwrap().name,
             "inner"
         );
+    }
+
+    #[test]
+    fn an_official_package_s_old_name_is_told_with_its_new_one() {
+        assert_eq!(
+            not_provided("http-server/websocket"),
+            "no dependency or npm package `http-server` was found; Velt's package of that name is now `velt/net/http/server`: run `velt add velt/net/http/server` and import `velt/net/http/server/websocket`"
+        );
+        assert!(not_provided("sqlite").ends_with("and import `velt/db/sqlite`"));
+        assert!(!not_provided("http-servers").contains("velt/net"));
     }
 
     /// The longest name that is the import or its first segments, of the importer's own package.

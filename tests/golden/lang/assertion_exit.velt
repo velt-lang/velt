@@ -23,14 +23,16 @@ interface Row {
 class Side implements Row {
   constructor(public shape: Shape) {}
   size(): i64 {
-    return (this.shape as Square).side;
+    let s = this.shape as Square;
+    return s.side;
   }
 }
 
 class Radius implements Row {
   constructor(public shape: Shape) {}
   size(): i64 {
-    return (this.shape as Dot).radius;
+    let d = this.shape as Dot;
+    return d.radius;
   }
 }
 
