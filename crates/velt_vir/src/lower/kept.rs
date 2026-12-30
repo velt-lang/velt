@@ -70,6 +70,14 @@ impl Drop for KeptLowering {
 // makes share nothing with it): a kept lowering is used on one thread at a time.
 unsafe impl Send for KeptLowering {}
 
+/// Whether what a save need not ask is asked all the same, and must be what there is: in a debug compiler, and
+/// with `VELT_DEV_VERIFY=1`, which compares each version with a cold build.
+fn verifies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions)
+        || *ON.get_or_init(|| std::env::var("VELT_DEV_VERIFY").is_ok_and(|v| v == "1"))
+}
+
 /// A refused splice: why, and the program handed to it.
 pub type Refused = (String, Box<hir::Program>);
 
@@ -515,8 +523,19 @@ impl Cx<'_> {
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        if !as_counted || cfg!(debug_assertions) {
+        if !as_counted || verifies() {
+            // What finding them writes here is what the last time left, too.
+            let left = as_counted.then(|| {
+                let shares = (self.share_from.clone(), self.shared_locks.clone());
+                (shares, (self.facts.clone(), self.funcs.len()))
+            });
             let mut next = self.close_boxing();
+            if let Some((shares, facts)) = left {
+                let same = shares.0 == self.share_from && shares.1 == self.shared_locks;
+                if !same || !self.told_nothing(&facts) {
+                    super::ice("the same facts leave something else when types are counted");
+                }
+            }
             if next.looks_into_others(&counted) {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
