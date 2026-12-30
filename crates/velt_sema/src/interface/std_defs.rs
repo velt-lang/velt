@@ -14,6 +14,7 @@
 use rustc_hash::FxHashMap;
 
 use super::hashing::{finish, Hashing};
+use super::types::Named;
 use crate::hir::{self, Def, DefId, TyId};
 
 /// One checked std definition: its name, its interface hash (functions only, else 0) and the hash

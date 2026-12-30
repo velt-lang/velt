@@ -386,7 +386,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
 }
 
 /// Is every short way compared with the whole one (module docs)?
-fn checks() -> bool {
+pub(crate) fn checks() -> bool {
     cfg!(debug_assertions) || std::env::var_os("VELT_RELOAD_CHECK").is_some()
 }
 
@@ -394,7 +394,7 @@ fn checks() -> bool {
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
 /// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
 /// what is in the definitions by then (`union_views`).
-const UNREAD: [&str; 27] = [
+const UNREAD: [&str; 28] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -406,6 +406,7 @@ const UNREAD: [&str; 27] = [
     "fn_shapes",
     "fn_sites",
     "fn_values",
+    "generic_called",
     "generic_fns",
     "held_borrows_used",
     "hidden_throws",

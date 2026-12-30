@@ -29,8 +29,10 @@
 mod hashing;
 mod std_defs;
 mod tables;
+mod types;
 
 pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
+pub(crate) use types::Named;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
