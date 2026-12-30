@@ -389,12 +389,17 @@ impl Program {
         generated.number(to);
         decorators.number(to);
         c_exports.number(to);
+        // As `list`, of what it is before the plans in it have their numbers.
+        let in_order = key_orders.is_sorted();
         let orders = key_orders.iter_mut().map(|(_, o)| o);
         for o in orders.chain(literal_orders.iter_mut().map(|(_, o)| o)) {
             let types = crate::key_order::order_types(o);
             plan(o, types, to);
         }
-        list(key_orders, to);
+        key_orders.number(to);
+        if in_order {
+            key_orders.sort_unstable();
+        }
         arrow_defaults.number(to);
     }
 }
@@ -468,5 +473,23 @@ mod tests {
             p.literal_orders,
             [(Span::DUMMY, marked(&now)), (Span::DUMMY, was)]
         );
+    }
+
+    /// Two plans of one type, told apart by a type in them that comes in the other order then.
+    #[test]
+    fn plans_in_order_are_in_order_by_their_new_numbers() {
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
+        let plan = |of: u32| vec![SPREAD_PLAN, PLAN_SOURCE, of, 0, 0, 0];
+        let to = NewNumbers {
+            defs: [0, 5, 4].map(DefId).to_vec(),
+            types: vec![],
+        };
+        let mut before = Program::default();
+        (0..6).for_each(|_| before.defs.push(Def::Absent));
+        let mut p = Program::default();
+        (0..3).for_each(|_| p.defs.push(Def::Absent));
+        p.key_orders = vec![(DefId(0), plan(1)), (DefId(0), plan(2))];
+        p.number(&to, (6, 0), &before);
+        assert_eq!(p.key_orders, [(DefId(0), plan(4)), (DefId(0), plan(5))]);
     }
 }
