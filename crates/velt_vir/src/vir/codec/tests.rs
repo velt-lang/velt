@@ -426,6 +426,49 @@ fn a_body_put_away_is_read_and_changed() {
     assert_eq!(f.whole().blocks.len(), whole.blocks.len() + 1);
 }
 
+/// Functions put away in one block each get their own back, in any order, one taken out already or
+/// none of them too; the ones the packer wasn't given stay as they are.
+#[test]
+fn functions_put_away_together_come_back() {
+    let mut p = Program::default();
+    for i in 0..3 {
+        p.funcs.extend(program().funcs);
+        p.funcs.last_mut().expect("one").locals.truncate(i + 1);
+    }
+    let whole = p.clone();
+    let mut packer = Packer::default();
+    let given: Vec<usize> = (0..p.funcs.len()).rev().filter(|i| i % 3 != 1).collect();
+    for &i in &given {
+        packer.add(i, &p.funcs[i]);
+        assert_eq!(format!("{:?}", p.funcs[i]), format!("{:?}", whole.funcs[i]));
+    }
+    assert!(packer.size() > 0);
+    packer.finish(&mut p.funcs);
+    assert_eq!(packer.size(), 0);
+    for (i, f) in p.funcs.iter_mut().enumerate() {
+        let had = !whole.funcs[i].blocks.is_empty();
+        assert_eq!(f.is_packed(), had && given.contains(&i), "{i}");
+        assert_eq!(format!("{:?}", f.whole()), format!("{:?}", whole.funcs[i]));
+        f.unpack();
+        assert_eq!(format!("{f:?}"), format!("{:?}", whole.funcs[i]));
+    }
+    packer.finish(&mut p.funcs);
+    assert!(!p.funcs.iter().any(Function::is_packed));
+}
+
+/// What was written is what comes back: a change after it would be lost.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "was changed before it was put away")]
+fn a_function_changed_after_it_was_written_is_an_error() {
+    let mut p = program();
+    let i = (p.funcs.iter().position(|f| !f.blocks.is_empty())).expect("one with a body");
+    let mut packer = Packer::default();
+    packer.add(i, &p.funcs[i]);
+    p.funcs[i].blocks.pop();
+    packer.finish(&mut p.funcs);
+}
+
 /// A `NaN` keeps its bits, which printing doesn't show.
 #[test]
 fn a_nan_keeps_its_bits() {
