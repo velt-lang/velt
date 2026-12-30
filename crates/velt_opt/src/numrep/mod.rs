@@ -171,7 +171,8 @@ impl<'p> Env<'p> {
         aggs: &[AggLayout],
         changed: &velt_vir::Changed,
     ) {
-        if changed.symbols {
+        // (The first save finds the functions that the pipeline added after its passes.)
+        if changed.symbols || self.float_index.len() != funcs.len() {
             let env = Env::with_params(externs, funcs, aggs, self.params.clone());
             *self = Env {
                 externs: Cow::Owned(externs.to_vec()),
@@ -202,6 +203,12 @@ impl<'p> Env<'p> {
                     .eq(&aggs.iter().map(fields_of).collect::<Vec<_>>()),
             "ICE: a layout is new, and nobody told"
         );
+    }
+
+    /// Of how many functions it knows the names.
+    #[cfg(test)]
+    pub fn functions(&self) -> usize {
+        self.float_index.len()
     }
 
     /// The same, borrowing nothing of the program.

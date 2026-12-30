@@ -313,6 +313,18 @@ mod tests {
         assert!(!FactsRest::of(&next).is(&rest));
     }
 
+    /// The pipeline adds functions after its passes (the allocator's wrappers), which the next save finds.
+    #[test]
+    fn functions_added_after_the_passes_are_known_at_the_next_save() {
+        let first = program(&["a"], &["string"]);
+        let params = Arc::new(numrep::params::ParamFacts::default());
+        let env = numrep::Env::with_params(&first.externs, &first.funcs, &first.aggs, params);
+        let mut env = env.owned();
+        let next = program(&["a", "added"], &["string"]);
+        env.again(&next.externs, &next.funcs, &next.aggs, &Changed::default());
+        assert_eq!(env.functions(), 2);
+    }
+
     /// The layout of arrays is made where a program has its first one.
     #[test]
     fn the_first_array_of_a_program_is_known_from_the_save_that_brings_it() {
