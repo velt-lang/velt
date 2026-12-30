@@ -70,6 +70,72 @@ fn a_store_std_makes_for_the_compiler_is_no_other_store() {
 }
 
 #[test]
+fn a_generic_literal_can_supply_a_function_field() {
+    const BOX: &str = "function box<T>(x: T): { v: T } { return { v: x }; }";
+    for (name, maker, send) in [
+        ("object", BOX, "channel<{v:F}>(1).trySend(box(bump));"),
+        ("argument", BOX, "channel<F>(1).trySend(box(bump).v);"),
+        (
+            "nested",
+            "function box<T>(x: T) { return { sub: { v: x } }; }",
+            "channel<{sub:{v:F}}>(1).trySend(box(bump));",
+        ),
+        (
+            "array",
+            "function box<T>(x: T): {v:T}[] { return [{ v: x }]; }",
+            "channel<{v:F}[]>(1).trySend(box(bump));",
+        ),
+        (
+            "another call",
+            "function box<T>(x: T) { return { v: x }; } function make<U>(x: U) { return box(x); }",
+            "channel<{v:F}>(1).trySend(make(bump));",
+        ),
+        (
+            "method",
+            "class Maker { box<T>(x: T): { v: T } { return { v: x }; } }",
+            "channel<{v:F}>(1).trySend(new Maker().box(bump));",
+        ),
+        (
+            "constructor",
+            "class Box<T> { b: { v: T }; constructor(x: T) { this.b = { v: x }; } }",
+            "channel<Box<F>>(1).trySend(new Box<F>(bump));",
+        ),
+        (
+            "signature",
+            "function box<T>(x: (s: T) => void) { return { v: x }; }",
+            "channel<{v:(s:string)=>void}>(1).trySend(box<string>((s) => { n += 1; }));",
+        ),
+    ] {
+        let dir = test_dir::TestDir::new();
+        let program = format!(
+            r#"import {{ channel }} from "velt/sync";
+type F = () => void;
+{maker}
+async function main() {{
+    let n = 0;
+    const bump: F = () => {{ n += 1; }};
+    bump();
+    {send}
+    n += 1;
+    console.log(n);
+}}"#
+        );
+        std::fs::write(dir.path().join("main.velt"), program).unwrap();
+        let mut errors = Vec::new();
+        for command in ["check", "build"] {
+            let (ok, said) = velt(command, dir.path());
+            assert!(
+                !ok && (said.contains("captured `n`") || said.contains("changes `n`"))
+                    && said.contains("sent on a channel"),
+                "{name}, {command}: {said}"
+            );
+            errors.push(said);
+        }
+        assert_eq!(errors[0], errors[1], "{name}");
+    }
+}
+
+#[test]
 fn both_refuse_with_the_same_words() {
     let dir = test_dir::TestDir::new();
     let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -241,6 +307,15 @@ main();
         );
     }
 
+    // A store in a different field gives the graph a function node.
+    // It still has none for the value `box` puts in `v`.
+    check(
+        "function box<T>(x: T): { v: T } { return { v: x }; }",
+        "const k = { h: (): void => {} }; k.h(); const o = box<Job>(() => { n++; });",
+        "Job",
+        "o.v",
+        "`n`",
+    );
     let keep = "function keep<T>(o: { v: T | null }, v: T): void { o.v = v; }";
     let store = "const o: { v: Job | null } = { v: null }; keep<Job>(o, () => { n++; });";
     check(keep, store, "{ v: Job | null }", "o", "`n`");
