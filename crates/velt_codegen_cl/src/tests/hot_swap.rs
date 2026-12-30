@@ -326,12 +326,11 @@ fn the_same_sources_leave_main_as_it_runs() {
     let ran = Ok(Reload::Restart("main changed (it already ran)".into()));
     let out = session.reload(&program(&Edit { value: 3, ..V1 }));
     assert_eq!(out, ran);
-    // Also after one that wasn't looked at: there is no room for its code.
+    // Also after one that wasn't looked at: two of its functions have one symbol.
+    let mut invalid = program(&other);
+    invalid.funcs.push(invalid.funcs[0].clone());
     session.same_sources();
-    session.retired_bytes_are(usize::MAX);
-    let out = session.reload(&program(&other));
-    assert!(matches!(&out, Ok(Reload::Restart(why)) if *why != "main changed (it already ran)"));
-    session.retired_bytes_are(0);
+    assert!(session.reload(&invalid).is_err());
     let out = session.reload(&program(&Edit { value: 3, ..V1 }));
     assert_eq!(out, ran);
 }
