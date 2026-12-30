@@ -5,19 +5,28 @@
 //! from `velt.exe`, velt_link `hook_library.rs`); a library whose runtime symbols the loader
 //! can't resolve doesn't open.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-/// What [`load_hook_library`] opened: the library last opened, and its entry points by symbol.
+/// What was opened: the library last opened, and its entry points by symbol.
 /// The libraries stay open for the life of the host, as the code calling into them does.
 struct Loaded {
     file: Option<std::path::PathBuf>,
-    entries: Vec<(String, usize)>,
+    entries: BTreeMap<String, usize>,
 }
 
-static LOADED: Mutex<Loaded> = Mutex::new(Loaded {
-    file: None,
-    entries: Vec::new(),
-});
+impl Loaded {
+    const NONE: Loaded = Loaded {
+        file: None,
+        entries: BTreeMap::new(),
+    };
+}
+
+/// The library of [`load_hook_library`], which another may replace.
+static LOADED: Mutex<Loaded> = Mutex::new(Loaded::NONE);
+
+/// The library of [`load_lasting_library`], the process's one.
+static LASTING: Mutex<Loaded> = Mutex::new(Loaded::NONE);
 
 /// Libraries [`open_hook_library`] opened ahead of their load, by file, with their handles.
 static OPENED: Mutex<Vec<(std::path::PathBuf, usize)>> = Mutex::new(Vec::new());
@@ -33,7 +42,22 @@ fn opened(file: &std::path::Path) -> Option<usize> {
 /// is another file). Again for the same file, nothing. A file [`open_hook_library`] opened is not
 /// opened again. `Err` (and nothing taken) when it doesn't open, or lacks one of them.
 pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(), String> {
-    let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    load(&LOADED, file, symbols)
+}
+
+/// [`load_hook_library`] of the library whose modules have state, and which stays for the life of the process
+/// (veltc `prebuilt_lasting.rs`), beside the other. Its `symbols` are also functions of std it defines, which a
+/// program names as its own without a body, and words of state it shares with the program.
+pub fn load_lasting_library(file: &std::path::Path, symbols: &[String]) -> Result<(), String> {
+    load(&LASTING, file, symbols)
+}
+
+fn load(
+    into: &'static Mutex<Loaded>,
+    file: &std::path::Path,
+    symbols: &[String],
+) -> Result<(), String> {
+    let mut loaded = into.lock().unwrap_or_else(|e| e.into_inner());
     if loaded.file.as_deref() == Some(file) {
         return Ok(());
     }
@@ -41,11 +65,11 @@ pub fn load_hook_library(file: &std::path::Path, symbols: &[String]) -> Result<(
         Some(handle) => handle,
         None => platform::open(file)?,
     };
-    let mut found = Vec::with_capacity(symbols.len());
+    let mut found = BTreeMap::new();
     for s in symbols {
         let address = platform::symbol(handle, s)
             .ok_or_else(|| format!("`{}` has no `{s}`", file.display()))?;
-        found.push((s.clone(), address as usize));
+        found.insert(s.clone(), address as usize);
     }
     loaded.entries = found;
     loaded.file = Some(file.to_path_buf());
@@ -137,16 +161,35 @@ pub fn hook_library_open(file: &std::path::Path) -> bool {
     loaded.file.as_deref() == Some(file) || opened(file).is_some()
 }
 
-/// The address of hook entry point `name` in an opened hook library, or of an accessor of a
-/// thread-local value the library defines (`velt_tls_*`, veltc `prebuilt_jit.rs`).
+/// The address of hook entry point `name` in an opened hook library, of an accessor of a
+/// thread-local value the library defines (`velt_tls_*`, veltc `prebuilt_jit.rs`), or of what else the lasting one
+/// has ([`load_lasting_library`]).
 pub(crate) fn lookup(name: &str) -> Option<*const u8> {
-    if !name.starts_with("velt_hook_") && !name.starts_with("velt_tls_") {
+    // (All it can be: most names are neither, and each is asked for.)
+    if !name.starts_with("velt_") {
         return None;
     }
-    let loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    (loaded.entries.iter())
-        .find(|(n, _)| n == name)
-        .map(|(_, a)| *a as *const u8)
+    [&LASTING, &LOADED].iter().find_map(|of| {
+        let loaded = of.lock().unwrap_or_else(|e| e.into_inner());
+        loaded.entries.get(name).map(|a| *a as *const u8)
+    })
+}
+
+/// The address of `func` in the lasting library, where the program only names it (it has no body).
+pub(crate) fn defines(func: &velt_vir::vir::Function) -> Option<usize> {
+    let there = || lookup(&func.symbol).map(|a| a as usize);
+    func.blocks.is_empty().then(there).flatten()
+}
+
+/// The word of state of static atomic `s`, of the id `id`, where the lasting library has it.
+pub(crate) fn word(
+    s: &velt_vir::vir::StaticData,
+    id: u64,
+) -> Option<&'static std::sync::atomic::AtomicU64> {
+    let word = lookup(&format!("velt_word_{id:016x}")).or_else(|| lookup(s.symbol.as_deref()?))?;
+    // SAFETY: a word the library defines, of 8 bytes aligned to 8 (velt_codegen_llvm `tls_library.rs`); it is
+    // never closed.
+    Some(unsafe { &*word.cast() })
 }
 
 #[cfg(unix)]
