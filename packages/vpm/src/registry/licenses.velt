@@ -1,0 +1,68 @@
+// vpm: the license files a package is published with: its own, or those of its workspace.
+
+import { ArchiveEntry, compareUtf8 } from "registry-core";
+import { realpathSync } from "velt/fs";
+import { join } from "velt/path";
+import { licenseFilesIn, licenseLinksIn, readFiles } from "../cache/contents";
+import { VpmError } from "../vpm_error";
+import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+
+/**
+ * License files, by name, in `dir`. `left` are those of the workspace that a package which says something
+ * else of its license lacks: with a file of its own, or with the link `link`, which leads elsewhere.
+ */
+export type Licenses = { dir: string; names: string[]; left: string[]; link: string | null };
+
+function realPath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The first link in `root` with a license file's name that leads to none of `files`, or null. */
+function linkElsewhere(root: string, files: string[]): string | null throws VpmError {
+  const known = files.map(realPath);
+  const found = licenseLinksIn(root).find((name: string): bool => {
+    const real = realPath(join(root, name));
+    return real == null || !known.includes(real);
+  });
+  return found ?? null;
+}
+
+/**
+ * The license files that the package at `root` goes out with: those beside its `package.velt`, or for a
+ * workspace's member without any, those beside `velt.workspace.velt`. A link to one of these says the same.
+ * They are only published: a package
+ * taken from a folder or a repository is what is there.
+ */
+export function licensesFor(root: string): Licenses throws VpmError {
+  const own = licenseFilesIn(root);
+  const workspace = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
+  if (workspace == null) {
+    return { dir: root, names: own, left: [], link: null };
+  }
+  const shared = licenseFilesIn(workspace);
+  const link = linkElsewhere(root, shared.map((name: string): string => join(workspace, name)));
+  // One text of another maker is enough to be the package's own: what else holds for it isn't guessed.
+  return own.length == 0 && link == null
+    ? { dir: workspace, names: shared, left: [], link }
+    : {
+      dir: root,
+      names: own,
+      left: shared.filter((name: string): bool => !own.includes(name)),
+      link,
+    };
+}
+
+/** `files` of the package at `root` with the license files of its workspace, when it goes out with those. */
+export function withLicenses(root: string, files: ArchiveEntry[]): ArchiveEntry[] throws VpmError {
+  const { dir, names } = licensesFor(root);
+  if (dir == root) {
+    return files;
+  }
+  const all = [...files, ...readFiles(dir, names)];
+  all.sort((a: ArchiveEntry, b: ArchiveEntry): number => compareUtf8(a.path, b.path));
+  return all;
+}

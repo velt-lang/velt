@@ -8,7 +8,7 @@ import { UsageError } from "../args/usage_error";
 import { Selection, selectsNothing, takeSelection } from "../members/selection";
 import { status, warning } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
-import { isLicenseFile, Manifest, WORKSPACE_FILE } from "registry-core";
+import { Manifest, MANIFEST_FILE, WORKSPACE_FILE } from "registry-core";
 import { join } from "velt/path";
 import {
   addNative,
@@ -18,7 +18,7 @@ import {
   checkPublic,
   findWorkspaceRoot,
   isFile,
-  listFiles,
+  licensesFor,
   Locations,
   META_FILE,
   ownManifestAt,
@@ -184,12 +184,32 @@ async function publishOne(root: string, args: PublishArgs): Promise<void> throws
 
 /** Names the license files that go with the package, and what looks like one and doesn't. */
 function sayLicenses(root: string): void throws VpmError {
-  const licenses = listFiles(root).filter(isLicenseFile);
-  if (licenses.length > 0) {
-    status("License", licenses.join(", "));
+  const { dir, names, left, link } = licensesFor(root);
+  const shared = dir != root;
+  if (names.length > 0) {
+    status("License", `${names.join(", ")}${shared ? " (the workspace's)" : ""}`);
+  } else {
+    const where = shared ? `, or beside ${WORKSPACE_FILE} for every member` : "";
+    warning(
+      `no license file, so nobody is told what they may do with it: put a LICENSE beside ${MANIFEST_FILE}${where}`,
+    );
   }
-  for (const left of unpublishedLicenses(root)) {
-    warning(`not published: ${left}`);
+  if (left.length > 0) {
+    const has =
+      names.length > 0
+        ? "a license file of its own"
+        : `\`${link ?? ""}\`, a link that leads to none of them`;
+    warning(
+      `not published: the workspace's ${left.join(", ")}, as the package has ${has}; put a copy beside ${MANIFEST_FILE} if it holds for it too`,
+    );
+  }
+  for (const other of unpublishedLicenses(root, !shared)) {
+    warning(`not published: ${other}`);
+  }
+  if (shared) {
+    for (const other of unpublishedLicenses(dir)) {
+      warning(`not published: ${other}, beside ${WORKSPACE_FILE}`);
+    }
   }
 }
 
