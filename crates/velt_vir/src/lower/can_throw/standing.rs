@@ -67,9 +67,11 @@ pub(super) fn constructs(p: &Program, d: DefId, f: &hir::FnDef) -> bool {
 
 impl CanThrow {
     /// Would `s` have given other answers than what this was found by? (Of a program in which no
-    /// trap throws only the records say anything.)
+    /// trap throws only the records say anything, and whether there are views of arrays.)
     fn found_by_another(&self, s: &Standing) -> bool {
-        self.standing.records != s.records || self.runs_traps && self.standing != *s
+        self.standing.records != s.records
+            || self.standing.arrays.is_empty() != s.arrays.is_empty()
+            || self.runs_traps && self.standing != *s
     }
 }
 

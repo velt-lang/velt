@@ -196,6 +196,7 @@ impl<'p, 't> Solver<'p, 't> {
     pub(super) fn trap_flags(&mut self) {
         let p = self.p;
         self.traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        self.traps |= self.view_errors();
         self.out.runs_traps = self.traps || !self.views.is_empty();
     }
 
@@ -605,6 +606,9 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        if self.view_errors() {
+            self.yes(Node::Getter);
+        }
         self.run_by_std();
         self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
@@ -732,6 +736,10 @@ impl<'p, 't> Solver<'p, 't> {
         self.finish_traps();
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
+        if self.view_errors() {
+            self.out.traps = true;
+            self.out.arrays = ArrayTraps::ALL;
         }
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
