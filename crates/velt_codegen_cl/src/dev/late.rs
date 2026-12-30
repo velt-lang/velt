@@ -120,9 +120,11 @@ fn reaches_state(symbol: &str) -> bool {
     of.contains(&symbol)
 }
 
-/// The functions C calls (`stops_unwind`), and what they call. No start may have called them, and none may
+/// The functions C calls (`stops_unwind`), and what they call by name. No start may have called them, and none may
 /// wait: a signal's handler runs in the middle of anything, also of [`wait`] and on the thread that makes the
-/// code, and the exit's flush of standard output on a thread that may be the last one.
+/// code, and the exit's flush of standard output on a thread that may be the last one. What they call through a
+/// pointer or a closure isn't followed, which would take most of a program: std's handlers call nothing so, and
+/// one of the program's own that does may wait.
 fn called_by_c(program: &vir::Program) -> FxHashSet<usize> {
     let mut all: Vec<usize> = (program.funcs.iter().enumerate())
         .filter(|(_, f)| f.stops_unwind && f.has_body())
