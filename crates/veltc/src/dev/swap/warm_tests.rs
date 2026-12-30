@@ -32,6 +32,7 @@ mod proxies;
 mod quiet;
 mod readers;
 mod same_types;
+mod sized_numbers;
 mod std_methods;
 mod std_modules;
 mod tested;
