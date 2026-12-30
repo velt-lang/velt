@@ -137,12 +137,13 @@ pub(crate) fn add_crossing_check() {
     add(&CROSSING_CHECKS, 1);
 }
 
-/// The function values and stores for a walk of changed captures were asked for.
+/// So many definitions, and records of them, were written after the modes.
 pub(crate) fn add_written(defs: usize, records: usize) {
     add(&WRITTEN_DEFS, defs as u64);
     add(&WRITTEN_RECORDS, records as u64);
 }
 
+/// The function values and stores for a walk of changed captures were asked for.
 pub(crate) fn add_capture_setup() {
     add(&CAPTURE_SETUPS, 1);
 }
