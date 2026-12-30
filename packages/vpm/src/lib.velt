@@ -90,7 +90,13 @@ export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
 export { DependencyField } from "./manifest/edit";
 export { DATABASES, OlderPackage, ReleaseTags, withReleaseTags } from "./manifest/own_packages";
 export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_at";
-export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";
+export {
+  findPackageRoot,
+  findWorkspaceRoot,
+  packageAround,
+  workspaceListing,
+  workspaceNotUsed,
+} from "./workspace/find";
 export { segmentMatches } from "./workspace/globs";
 export { Member } from "./workspace/member";
 export { Workspace } from "./workspace/workspace";

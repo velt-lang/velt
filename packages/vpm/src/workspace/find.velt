@@ -13,6 +13,7 @@ import { utf8Decode } from "velt/encoding";
 import { join } from "velt/path";
 import { isFile } from "../files/kind";
 import { absolute, parentOf, relative } from "../files/paths";
+import { isOfAnother, notToFollow } from "../files/rights";
 import { ManifestRefused } from "../manifest/manifest_refused";
 import { VpmError } from "../vpm_error";
 import { lists } from "./globs";
@@ -38,9 +39,52 @@ export function findPackageRoot(start: string): string | null {
   return nearest(start, [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]);
 }
 
-/** The root of the workspace around the directory `start`, or null. */
+/**
+ * The root of the package around the folder `cwd`, in which a command was started, or null. A `package.velt`
+ * of another user above it is an error: what it says is built and run only where one goes to it.
+ */
+export function packageAround(cwd: string): string | null throws VpmError {
+  const root = findPackageRoot(cwd);
+  if (root == null || root == absolute(cwd)) {
+    return root;
+  }
+  const file = [MANIFEST_FILE, OLD_MANIFEST_FILE, LEGACY_MANIFEST_FILE]
+    .map((name: string): string => join(root, name))
+    .find(isFile);
+  if (file != null && isOfAnother(cwd, file)) {
+    throw new VpmError(
+      `${file} belongs to another user, so it isn't used from here: run the command in its folder`,
+    );
+  }
+  return root;
+}
+
+/** The nearest folder with a workspace's file at or above `start`, and why the search ends there, or null. */
+function searched(start: string): { root: string; ends: string | null } | null {
+  const root = nearest(start, [WORKSPACE_FILE]);
+  if (root == null) {
+    return null;
+  }
+  // Asked only when there is one above: most builds pay nothing.
+  const from = absolute(start);
+  return { root, ends: root == from ? null : notToFollow(from, join(root, WORKSPACE_FILE)) };
+}
+
+/**
+ * The root of the workspace around the directory `start`, or null. The search ends where another user has a
+ * say in the file, as the one for a package.local.velt does.
+ */
 export function findWorkspaceRoot(start: string): string | null {
-  return nearest(start, [WORKSPACE_FILE]);
+  const found = searched(start);
+  return found?.ends == null ? (found?.root ?? null) : null;
+}
+
+/** What an error or a note says of a workspace's file above `start` that isn't used, or null. */
+export function workspaceNotUsed(start: string): string | null {
+  const found = searched(start);
+  return found?.ends == null
+    ? null
+    : `${join(found.root, WORKSPACE_FILE)} is not used: ${found.ends}`;
 }
 
 /** A workspace file and its text. */

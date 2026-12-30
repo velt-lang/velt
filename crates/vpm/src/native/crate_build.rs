@@ -17,7 +17,7 @@ use std::process::Command;
 
 use super::c_build::{CBuildRequest, Tool};
 use super::crate_tools::{self, Remap};
-use super::{c_library_files, CLibraryFiles};
+use super::{c_library_files, c_runtime, CLibraryFiles};
 use crate::manifest::C_SOURCES_DIR;
 
 /// The cargo to build with: `CARGO` (set by cargo for what it runs), else `cargo` on the path.
@@ -36,10 +36,14 @@ pub(super) fn rustc() -> PathBuf {
 }
 
 /// What the bundle's key adds for the crate at `dir`: the versions of cargo and rustc that build
-/// it, asked in its directory as the build runs them, where rustup honours the crate's
+/// it for `target`, asked in its directory as the build runs them, where rustup honours the crate's
 /// `rust-toolchain.toml`.
-pub(super) fn tool_versions(dir: &Path) -> Result<String, String> {
+pub(super) fn tool_versions(dir: &Path, target: &str) -> Result<String, String> {
     let mut out = format!("{}\n", super::crate_tools::VERSION);
+    // Only where it decides something, so the key for another target stays what it was.
+    if c_runtime::applies(target) {
+        out.push_str(&format!("{}\n", c_runtime::VERSION));
+    }
     for mut c in version_commands(dir) {
         let o = c.output().map_err(|e| no_cargo(&e.to_string()))?;
         if !o.status.success() {
@@ -129,6 +133,12 @@ pub(super) fn build_library(
         ("so", Some("a"))
     };
     copy(found(shared_ext)?, &files.shared)?;
+    if c_runtime::applies(req.target) {
+        let needed = c_runtime::redistributable(&bundle.join(&files.shared))?;
+        if !needed.is_empty() {
+            (req.needs_redistributable)(lib, &needed);
+        }
+    }
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
         if crate_tools::with_zig(req.target) {
@@ -149,13 +159,33 @@ pub(super) fn build_library(
     Ok(files)
 }
 
-/// `cargo rustc` for the crate's library as a shared and a static library: the files it wrote.
+/// The files cargo wrote for the crate's library, on Windows with the C runtime that needs no
+/// redistributable where the crate builds with it ([`c_runtime`]).
 fn run_cargo(
     req: &CBuildRequest,
     dir: &str,
     root: &Path,
     files: &CLibraryFiles,
     zig: &Tool,
+) -> Result<Vec<PathBuf>, String> {
+    if !c_runtime::applies(req.target) || c_runtime::is_chosen(root, req.target) {
+        return cargo_rustc(req, dir, root, files, zig, false);
+    }
+    match cargo_rustc(req, dir, root, files, zig, true) {
+        Err(e) if c_runtime::may_be_why(&e) => cargo_rustc(req, dir, root, files, zig, false),
+        built => built,
+    }
+}
+
+/// `cargo rustc` for the crate's library as a shared and a static library: the files it wrote.
+/// `own_runtime`: with Visual C++'s runtime in the DLL.
+fn cargo_rustc(
+    req: &CBuildRequest,
+    dir: &str,
+    root: &Path,
+    files: &CLibraryFiles,
+    zig: &Tool,
+    own_runtime: bool,
 ) -> Result<Vec<PathBuf>, String> {
     let target_dir = crate::relpath::absolute(&req.out.with_extension("cargo"));
     let target_dir = crate::relpath::plain(&target_dir);
@@ -181,8 +211,12 @@ fn run_cargo(
     .env("CARGO_TERM_COLOR", "never");
     let remap = Remap::new(req.root, root, zig, &target_dir);
     let scripts = target_dir.join("velt-tools");
-    crate_tools::configure(&mut c, req.target, root, &remap, zig, &scripts)?;
-    c.arg("--").args(link_args(req.target, &file));
+    let (flags, linked): (&[&str], &[&str]) = match own_runtime {
+        true => (&c_runtime::RUSTC_FLAGS, &c_runtime::LINK_ARGS),
+        false => (&[], &[]),
+    };
+    crate_tools::configure(&mut c, req.target, root, &remap, zig, &scripts, flags)?;
+    c.arg("--").args(link_args(req.target, &file)).args(linked);
     // As for C `sources`: what a linker adds to a shared library (zig's parts of glibc) has debug
     // information that names directories of this machine. The static library keeps the crate's own.
     c.args(["-C", "strip=debuginfo"]);
