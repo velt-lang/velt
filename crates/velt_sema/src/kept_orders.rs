@@ -12,7 +12,7 @@ use crate::hir::DefId;
 /// literals with one of their own, with where they stand (`Ctx::key_orders`, `Ctx::literal_orders`).
 #[derive(Clone)]
 pub(crate) struct Orders {
-    types: Vec<(DefId, Vec<u32>)>,
+    pub types: Vec<(DefId, Vec<u32>)>,
     literals: Vec<(Span, Vec<u32>)>,
 }
 
@@ -25,17 +25,35 @@ impl Orders {
         Orders { types, literals }
     }
 
-    /// Are they `now`, where the places `moved` tells are others? Two literals of one type may each have the order
-    /// the other had.
-    pub fn are(mut self, now: &Orders, moved: &FxHashMap<Span, Span>) -> bool {
+    /// What is other in `now`, where the places `moved` tells are others: the entries of literals that are gone and
+    /// those that came. Two literals of one type may each have the order the other had.
+    pub fn others(mut self, now: &Orders, moved: &FxHashMap<Span, Span>) -> OwnOrders {
         for (s, _) in &mut self.literals {
             *s = moved.get(s).copied().unwrap_or(*s);
         }
-        self.literals.sort_unstable_by_key(place_and_order);
-        self.types == now.types && self.literals == now.literals
+        let of = |all: &[(Span, Vec<u32>)]| -> rustc_hash::FxHashSet<(Span, Vec<u32>)> {
+            all.iter().cloned().collect()
+        };
+        let (was, is) = (of(&self.literals), of(&now.literals));
+        let only = |a: &rustc_hash::FxHashSet<(Span, Vec<u32>)>, b: &rustc_hash::FxHashSet<_>| {
+            let mut only: Vec<_> = a.difference(b).cloned().collect();
+            only.sort_unstable_by_key(place_and_order);
+            only
+        };
+        OwnOrders {
+            gone: only(&was, &is),
+            come: only(&is, &was),
+        }
     }
 }
 
-fn place_and_order((s, order): &(Span, Vec<u32>)) -> (u32, u32, u32, Vec<u32>) {
+/// What a save changes of the orders single literals have of their own, by where the literals are then.
+#[derive(Default)]
+pub(crate) struct OwnOrders {
+    pub gone: Vec<(Span, Vec<u32>)>,
+    pub come: Vec<(Span, Vec<u32>)>,
+}
+
+pub(crate) fn place_and_order((s, order): &(Span, Vec<u32>)) -> (u32, u32, u32, Vec<u32>) {
     (s.file.0, s.lo, s.hi, order.clone())
 }

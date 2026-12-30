@@ -200,6 +200,16 @@ fn a_run_that_fails_leaves_no_worker() {
     });
 }
 
+/// Whoever hears the end may call `process.exit`, which node (22.24 on Windows) took badly while it still
+/// stopped the workers: one run in some thousands ended with node's own fault and code. Of a program
+/// that ends well and of one that never starts, no worker runs then.
+#[test]
+fn no_worker_runs_when_the_end_is_told() {
+    check_by("stops.mjs", "prints", &[2, 8], 5, 0, |_| {
+        "ended with 0: true 0\nno host: 0\n".into()
+    });
+}
+
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.

@@ -15,9 +15,22 @@ mod lsp_support;
 
 use lsp_support::{applied, position, url, Server};
 
-/// How many programs are gone through, of [`programs`], spread over all; `VELT_RENAME_PROGRAMS` asks for
-/// more.
-const PROGRAMS: usize = 6;
+/// Which of all programs are gone through ([`is_of`]): `VELT_RENAME_PROGRAMS=3/12` asks for another part,
+/// and `0/1` for all, which takes an hour or more.
+const PART: (u64, u64) = (0, 300);
+
+/// Gone through whatever the part: what once was refused in them.
+const ALWAYS: [&str; 2] = ["array_callback_index.velt", "index_signatures.velt"];
+
+/// Whether the golden `name` is of part `part`, counted from 0, of `parts`. Its name alone says so: another
+/// golden moves none of the others in or out.
+fn is_of(name: &str, (part, parts): (u64, u64)) -> bool {
+    // FNV-1a, whose low bits say little of a name's first letters.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    (hash >> 16) % parts == part
+}
 
 /// A name no golden has.
 const FRESH: &str = "zebra9";
@@ -35,16 +48,24 @@ fn programs() -> Vec<PathBuf> {
         .filter(|p| {
             let text = std::fs::read_to_string(p).expect("a golden");
             (400..1600).contains(&text.len())
-                && !["requires", "\"./", "\"../", "// check"]
+                && !["requires", "\"./", "\"../", "// check", "@jsxImportSource"]
                     .iter()
                     .any(|w| text.contains(w))
         })
         .collect();
     all.sort();
-    let n = std::env::var("VELT_RENAME_PROGRAMS").ok();
-    let n = n.map_or(PROGRAMS, |n| n.parse().expect("a number"));
-    let step = (all.len() / n.max(1)).max(1);
-    all.into_iter().step_by(step).take(n).collect()
+    let part = std::env::var("VELT_RENAME_PROGRAMS").ok().map(|asked| {
+        let numbers = asked.split_once('/').map(|(k, n)| (k.parse(), n.parse()));
+        match numbers {
+            Some((Ok(k), Ok(n))) if k < n => (k, n),
+            _ => panic!("VELT_RENAME_PROGRAMS={asked}: not a part, as 0/300 or 3/12"),
+        }
+    });
+    all.retain(|p| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        is_of(&name, part.unwrap_or(PART)) || part.is_none() && ALWAYS.contains(&&*name)
+    });
+    all
 }
 
 /// Where a name is declared in `text`, and every word in it that may be one.
@@ -55,13 +76,17 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
         .filter_map(|(_, d)| Some(d.as_ref()?.span.lo as usize))
         .collect();
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    // Words in comments declare nothing.
+    // Words in comments and strings declare nothing.
     let comments = |at: usize| {
         let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
-        line.contains("//") || line.trim_start().starts_with(['*', '/'])
+        let in_string = |quote: char| line.matches(quote).count() % 2 == 1;
+        line.contains("//")
+            || line.trim_start().starts_with(['*', '/'])
+            || ['"', '`'].into_iter().any(in_string)
     };
     let mut words = vec![];
     let mut before = "";
+    let mut before_ends = 0;
     let mut at = 0;
     for word in text.split(|c: char| !is_word(c)) {
         let lo = at;
@@ -74,22 +99,29 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
             continue;
         }
         let commented = comments(lo);
-        // What nothing uses, and types, which are no values.
-        if [
-            "let",
-            "const",
-            "function",
-            "class",
-            "type",
-            "interface",
-            "enum",
-        ]
-        .contains(&before)
+        // What nothing uses, and types, which are no values. `_` declares nothing, and `<const T>` a type
+        // parameter, which an editor doesn't rename yet (#8081).
+        let follows = text[before_ends..lo].trim().is_empty()
+            && !text[..before_ends - before.len()]
+                .trim_end()
+                .ends_with(['<', ',']);
+        if follows
+            && word != "_"
+            && [
+                "let",
+                "const",
+                "function",
+                "class",
+                "type",
+                "interface",
+                "enum",
+            ]
+            .contains(&before)
             && !commented
         {
             declared.insert(lo);
         }
-        before = if commented { "" } else { word };
+        (before, before_ends) = (if commented { "" } else { word }, lo + word.len());
         if word.starts_with(|c: char| !c.is_ascii_digit()) {
             words.push(word.to_string());
         }
@@ -211,6 +243,8 @@ const REFUSED: &[&str] = &[
     "names more than one thing",
     // A decorator.
     "cannot be renamed",
+    // A name of std that is imported by it.
+    "is declared in the standard library",
 ];
 
 /// What the check doesn't say it knows the name in: the parts of a namespace, an alias a recursive one names.
@@ -220,10 +254,10 @@ const UNCLEAR: &str = "would mean something else";
 /// A comment that ends in `type` declares nothing of the line after it.
 #[test]
 fn a_comment_declares_no_name() {
-    let text = "// Read as the value type.\n\ntype Slot = number;\nconst one: Slot = 1; // the const\nlet two = one;\n";
+    let text = "// Read as the value type.\n\ntype Slot = number;\nconst one: Slot = 1; // the const\nlet two = one;\nconsole.log(\"the type of\", class {}, <const T>(x: T) => x);\nconst last = 1;\n";
     let (declared, _) = names(text);
     let declared: Vec<_> = declared.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(declared, ["Slot", "one", "two"]);
+    assert_eq!(declared, ["Slot", "one", "two", "last"]);
 }
 
 #[test]

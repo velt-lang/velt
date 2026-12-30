@@ -24,7 +24,9 @@ pub(super) fn settle_lockfile(build: &crate::cli::BuildArgs) {
     let locked = build.locked;
     let (done, settled) = channel();
     let settle = move || {
+        velt_toolchain::cli::will_end_asked(true);
         let _ = crate::commands::project::Project::settle(&dir, locked, &target);
+        velt_toolchain::cli::will_end_asked(false);
         let _ = done.send(());
     };
     // A download may take long, and the supervisor may be told to end meanwhile.

@@ -53,7 +53,7 @@ const WINDOWS: Platform = Platform {
     // than a program calls (velt_common `std_hooks/prebuilt.rs`). It folds no identical functions,
     // which `/OPT:REF` brings along: the cycle collector tells types apart by the addresses of
     // their trace glue (velt_vir `glue/cycle_desc.rs`).
-    debug_args: &["/DEBUG", "/OPT:REF", "/OPT:NOICF"],
+    debug_args: &["/DEBUG", crate::WINDOWS_PDB_NAME, "/OPT:REF", "/OPT:NOICF"],
     release_args: &["/OPT:REF", "/OPT:ICF"],
 };
 
@@ -380,6 +380,7 @@ mod tests {
             .collect();
         assert!(a.contains(&"/OUT:out.exe".to_string()));
         assert!(a.contains(&"/DEBUG".to_string()) && a.contains(&"/OPT:NOICF".to_string()));
+        assert!(a.contains(&crate::WINDOWS_PDB_NAME.to_string()));
         assert!(a.contains(&"msvcrt.lib".to_string()));
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert!(

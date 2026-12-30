@@ -225,7 +225,8 @@ pub(crate) fn build_module_cached<M: Module>(
     let mut code_bytes = 0;
     let seh = crate::eh_seh::applies(isa);
     let mut stopper = None;
-    let mut described = Unit::of(program);
+    let optimized = isa.flags().opt_level() != cranelift_codegen::settings::OptLevel::None;
+    let mut described = Unit::of(program, optimized);
     let types = Types::new(program);
     let mut giving = kept.map(|k| Giving::new(program, &decls, k));
     let names = kept.map(|k| Names::new(program, &decls, k));
