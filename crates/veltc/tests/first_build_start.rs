@@ -116,10 +116,19 @@ impl Machine {
 
     /// Has the package compiled ahead.
     fn warm(&self) {
+        self.warm_names(&["shelf"]);
+    }
+
+    fn warm_names(&self, names: &[&str]) {
         let app = self.dir.path().join("app");
         let args = ["cache", "warm-packages", "--dir", app.to_str().unwrap()];
         let said = String::from_utf8(self.velt(&args).stderr).unwrap();
-        assert!(said.contains("compiling `shelf` ahead: done"), "{said}");
+        for name in names {
+            assert!(
+                said.contains(&format!("compiling `{name}` ahead: done")),
+                "{said}"
+            );
+        }
     }
 
     fn velt(&self, args: &[&str]) -> Output {
@@ -193,6 +202,10 @@ fn a_first_build_starts_from_what_the_package_shares() {
 
     machine.warm();
     assert_eq!(machine.run("first.velt", FIRST), (cold.clone(), 1));
+    // A relative import with the very same module path and code is not that package.
+    write(&machine.app("shelf.velt"), SHELF);
+    let local = FIRST.replace("\"shelf\"", "\"./shelf\"");
+    assert_eq!(machine.run("local.velt", &local), (cold.clone(), passes));
     // Without the package there is nothing to start from.
     assert_eq!(machine.run("apart.velt", APART), ("1 1\n".into(), apart));
     // The build after it starts from its own, as after any first build.
@@ -206,6 +219,36 @@ fn a_first_build_starts_from_what_the_package_shares() {
         std::fs::write(f, &bytes[..bytes.len() / 5]).unwrap();
     }
     assert_eq!(machine.run("damaged.velt", FIRST), (cold, passes));
+}
+
+#[test]
+fn a_type_alias_alone_does_not_displace_a_package_with_code() {
+    let m = Machine::new();
+    let root = m.dir.path();
+    write(&root.join("aaa/package.velt"), &package("aaa", ""));
+    write(&root.join("aaa/src/lib.velt"), SHELF);
+    write(
+        &root.join("aaa/src/only.velt"),
+        "export type Count = number;\n",
+    );
+    let deps = r#"aaa: { path: "../aaa" }, shelf: { path: "../shelf" }"#;
+    write(&root.join("app/package.velt"), &package("app", deps));
+    m.warm_names(&["aaa", "shelf"]);
+    let src = "import type { Count } from \"aaa/only\";\n".to_string() + FIRST;
+    let src = src.replace("a.n += 1;", "const one: Count = 1; a.n += one;");
+    assert_eq!(m.run("typed.velt", &src), ("2 2\n".into(), 1));
+}
+
+#[test]
+fn a_scoped_package_starts_with_its_own_types() {
+    let m = Machine::new();
+    let root = m.dir.path();
+    write(&root.join("shelf/package.velt"), &package("@shop/bin", ""));
+    let deps = r#""@shop/bin": { path: "../shelf" }"#;
+    write(&root.join("app/package.velt"), &package("app", deps));
+    m.warm_names(&["@shop/bin"]);
+    let src = FIRST.replace("shelf", "@shop/bin");
+    assert_eq!(m.run("scoped.velt", &src), ("2 2\n".into(), 1));
 }
 
 /// A start would lack what a program uses of the package beyond its main module: such a program is

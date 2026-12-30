@@ -17,6 +17,8 @@
 //! A generator type has such a function too (#5864): it passes the values of the generator `f`
 //! holds through a generator of the type (`dynamic_generator.rs`).
 
+pub(super) mod method;
+
 use std::collections::hash_map::Entry;
 
 use velt_common::Span;
@@ -37,6 +39,9 @@ pub(crate) struct FnViews {
     pub made: rustc_hash::FxHashMap<TyId, Option<DefId>>,
     /// Types seen and not made yet, with the module and the span of the conversion.
     pub pending: Vec<(TyId, usize, Span)>,
+    /// The types of object literals' methods using `this` that a write through `any` may replace, with
+    /// the function that makes one of what is written ([`method`]).
+    pub methods: rustc_hash::FxHashMap<TyId, Option<DefId>>,
     /// A target written with type parameters holds a function type (`o as { list: () => T[] }`
     /// in `read<T>`): the module of the first one, not std's where another has one. Its
     /// instantiations are found once every body is checked ([`make_fn_views`]).
@@ -49,7 +54,8 @@ pub(crate) struct FnViews {
 impl FnViews {
     /// The conversion functions made, in order (`hir::Program::any_fn_views`).
     pub(crate) fn into_program(self) -> Vec<DefId> {
-        let mut out: Vec<DefId> = self.made.into_values().flatten().collect();
+        let made = self.made.into_values().chain(self.methods.into_values());
+        let mut out: Vec<DefId> = made.flatten().collect();
         out.sort_unstable_by_key(|d| d.0);
         out
     }
@@ -323,13 +329,20 @@ fn make_fn_views(cx: &mut Ctx) {
         held: None,
     };
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, (module, span), &mut fns);
+        let made = make_view(cx, t, (module, span), &mut fns, false);
         cx.fn_views.made.insert(t, made);
+    }
+    let methods = (cx.fn_views.methods.iter()).filter(|(_, d)| d.is_none());
+    let mut methods: Vec<TyId> = methods.map(|(t, _)| *t).collect();
+    methods.sort_unstable_by_key(|t| t.0);
+    for t in methods {
+        let made = make_view(cx, t, (cx.root, Span::DUMMY), &mut fns, true);
+        cx.fn_views.methods.insert(t, made);
     }
 }
 
 /// The function `(f: any) => T` for the function or overload set type `t`: the closure calling
-/// `f` through `any`; for a generator type, the generator running the one `f` holds
+/// `f` through `any`, `method` with its first argument as `this`; for a generator type, the generator running the one `f` holds
 /// (`dynamic_generator.rs`). `None` when there is no `any` or `t` has no such conversion (a
 /// result of a promise type, which no `any` holds).
 fn make_view(
@@ -337,6 +350,7 @@ fn make_view(
     t: TyId,
     (module, span): (usize, Span),
     fns: &mut FnTypes,
+    method: bool,
 ) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
@@ -354,7 +368,11 @@ fn make_view(
         // The conversion calls its `next()` by name.
         cx.note_dyn_members(None);
     }
-    let name = format!("<any as {}>", cx.display(t));
+    let kind = match method {
+        true => crate::hir::METHOD_VIEW,
+        false => "<any as ",
+    };
+    let name = format!("{kind}{}>", cx.display(t));
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, module, FnKind::Free, None);
     info.params = vec![ParamSig {
@@ -378,6 +396,7 @@ fn make_view(
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
+        Some(n) if method => g.dynamic_as_method(held, t, n),
         Some(n) => match g.dynamic_as_fn(held, t, n) {
             Ok(v) => Some(v),
             Err(held) => {
@@ -446,6 +465,6 @@ fn make_view(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     FnViews {
-        made, pending, generic, generators,
+        made, pending, methods, generic, generators,
     }
 }
