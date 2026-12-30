@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use super::slots::Slots;
 use crate::any_iface_sites::{Key, Scan};
+use crate::units::codec::away::Away;
 
 mod lent;
 
@@ -106,6 +107,35 @@ impl<T> Lazy<T> {
 struct Layer<T> {
     slots: Slots<T>,
     below: Option<Rc<Layer<T>>>,
+    /// The entries that aren't in `slots` but written out, and how one is read
+    /// ([`DefTable::put_away`]): it is in `slots` from then on.
+    away: Option<Written<T>>,
+}
+
+/// Entries written out, and how one is read.
+struct Written<T> {
+    away: Away,
+    read: fn(&Away, usize) -> T,
+}
+
+impl<T> Layer<T> {
+    /// Entry `i`, if this layer has it.
+    fn get(&self, i: usize) -> Option<&T> {
+        if i >= self.slots.len() {
+            return None;
+        }
+        if let Some(x) = self.slots.get(i) {
+            return Some(x);
+        }
+        let Written { away, read } = self.away.as_ref()?;
+        if !away.has(i) {
+            return None;
+        }
+        // SAFETY: `away` was made of these very slots' values, and what it is put away of borrows
+        // nothing (`put_away`).
+        unsafe { self.slots.read_back(i, read(away, i)) };
+        self.slots.get(i)
+    }
 }
 
 /// Writes a copy of the `T` at `from` to `to`.
@@ -240,10 +270,7 @@ impl<T> DefTable<T> {
     fn under(&self, i: usize) -> Option<&T> {
         let mut at = self.under.as_deref();
         while let Some(layer) = at {
-            if let Some(x) = (i < layer.slots.len())
-                .then(|| layer.slots.get(i))
-                .flatten()
-            {
+            if let Some(x) = layer.get(i) {
                 return Some(x);
             }
             at = layer.below.as_deref();
