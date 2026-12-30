@@ -386,7 +386,7 @@ pub(crate) fn check_locked_access(cx: &mut Ctx) {
 }
 
 /// Is every short way compared with the whole one (module docs)?
-fn checks() -> bool {
+pub(crate) fn checks() -> bool {
     cfg!(debug_assertions) || std::env::var_os("VELT_RELOAD_CHECK").is_some()
 }
 
@@ -396,7 +396,7 @@ fn checks() -> bool {
 /// what is in the definitions by then (`union_views`), or what other tables say by then
 /// (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that make
 /// copies of objects (`whole`).
-const UNREAD: [&str; 29] = [
+const UNREAD: [&str; 30] = [
     "adapter_uses",
     "any_thread_callbacks",
     "c_thunks",
@@ -408,6 +408,7 @@ const UNREAD: [&str; 29] = [
     "fn_shapes",
     "fn_sites",
     "fn_values",
+    "generic_called",
     "generic_fns",
     "held_borrows_used",
     "hidden_throws",
