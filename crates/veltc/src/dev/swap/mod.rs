@@ -311,7 +311,15 @@ fn reload(
     carried: &mut Carried,
     changed: &[PathBuf],
 ) -> Reloaded {
-    let load = |sess: &Session| super::native::load_c_libraries(opts, &sess.c_libs);
+    let open = std::cell::RefCell::new(carried.open_libs.take());
+    let load = |sess: &Session| {
+        if open.borrow().as_ref() == Some(&sess.c_libs) {
+            return Ok(());
+        }
+        super::native::load_c_libraries(opts, &sess.c_libs)?;
+        open.replace(Some(sess.c_libs.clone()));
+        Ok(())
+    };
     if flags.verbose && !changed.is_empty() {
         let names: Vec<_> = (changed.iter())
             .map(|p| velt_common::shown::shown(p).to_string())
@@ -322,6 +330,7 @@ fn reload(
         // Files that change all the time are taken as they are in the end.
         let last = again == ATTEMPTS;
         if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
+            carried.open_libs = open.take();
             return done;
         }
     }

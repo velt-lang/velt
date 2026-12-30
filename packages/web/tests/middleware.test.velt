@@ -1,5 +1,5 @@
 // The built-in middleware, on a bare handler as `serve` would call it, and `serveStatic` on files.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { mkdir, remove, writeFile } from "velt/fs";
 import { tmpdir } from "velt/os";
 import { uuidv4 } from "velt/random/uuid";

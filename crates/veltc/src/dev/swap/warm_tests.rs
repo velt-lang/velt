@@ -32,6 +32,7 @@ mod proxies;
 mod quiet;
 mod readers;
 mod same_types;
+mod sized_numbers;
 mod std_methods;
 mod std_modules;
 mod tested;
@@ -419,6 +420,7 @@ function twice(n: number): number { return n * 2; }
             library: None,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: true,
             unlike: false,

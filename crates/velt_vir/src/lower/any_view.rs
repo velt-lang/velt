@@ -270,7 +270,24 @@ impl FnLower<'_, '_> {
     pub(super) fn any_live_view(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
         let sources = self.view_sources(ty);
         self.for_view_sources(p, &sources, |lw| {
-            lw.any_view_made(p, ty, out, (done, done), false)
+            // A write's number that doesn't fit stops the write, with a view there or not.
+            let fits = match lw.keeps_members {
+                true => lw.literal_members_fit(p, &sources, ty, &[]),
+                false => None,
+            };
+            let not = fits.map(|fits| {
+                let (view, not) = (lw.new_block(), lw.new_block());
+                lw.branch(fits, view, not);
+                lw.switch_to(view);
+                not
+            });
+            lw.any_view_made(p, ty, out, (done, done), false);
+            if let Some(not) = not {
+                if !lw.dead() {
+                    lw.goto(not);
+                }
+                lw.switch_to(not);
+            }
         });
     }
 
