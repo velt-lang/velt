@@ -15,6 +15,7 @@ mod bodies;
 mod c_constants;
 mod checks;
 mod closures;
+mod comments;
 mod copied_constants;
 mod differential;
 mod errors_asked;
