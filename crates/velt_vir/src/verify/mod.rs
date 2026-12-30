@@ -245,7 +245,7 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
         |first, funcs| {
             let mut errs = vec![];
             for (i, f) in (first..).zip(funcs) {
-                check_function(p, i, f, &mut errs);
+                check_function(p, i, &f.whole(), &mut errs);
             }
             errs
         },
@@ -255,6 +255,48 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errs)
+    }
+}
+
+/// Some of the checks of a program, which add what they find.
+type Part<'a> = dyn Fn(&mut Vec<String>) + Sync + 'a;
+
+/// What [`verify_program`] checks that isn't in one function.
+pub(crate) fn verify_tables(p: &Program) -> Result<(), Vec<String>> {
+    // They read the program and nothing of each other: side by side, as somebody waits for this one. Their
+    // errors in the order `verify_program` gives them.
+    let parts: [&Part; 3] = [
+        &|errs| {
+            check_aggs(p, errs);
+            check_externs(p, errs);
+        },
+        &|errs| check_symbols(p, errs),
+        &|errs| {
+            check_static_symbols(p, errs);
+            for (i, s) in p.statics.iter().enumerate() {
+                check_static(p, i, s, errs);
+            }
+            debug::check_debug(p, errs);
+        },
+    ];
+    let found = |part: &Part| {
+        let mut errs = vec![];
+        part(&mut errs);
+        errs
+    };
+    let errs: Vec<String> = match p.funcs.len() < PARALLEL_MIN_FUNCTIONS {
+        true => parts.iter().flat_map(|part| found(part)).collect(),
+        false => std::thread::scope(|s| {
+            let running = parts.map(|part| s.spawn(move || found(part)));
+            running
+                .into_iter()
+                .flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        }),
+    };
+    match errs.is_empty() {
+        true => Ok(()),
+        false => Err(errs),
     }
 }
 
@@ -282,7 +324,7 @@ pub(crate) fn verify_changed(p: &Program, changed: &Changed) -> Result<(), Vec<S
     debug::check_debug(p, &mut errs);
     for &i in &changed.functions {
         if let Some(f) = p.funcs.get(i) {
-            check_function(p, i, f, &mut errs);
+            check_function(p, i, &f.whole(), &mut errs);
         }
     }
     debug_assert_eq!(

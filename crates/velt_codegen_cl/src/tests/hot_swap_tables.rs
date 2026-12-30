@@ -102,7 +102,7 @@ fn describing(says: u8, names: usize) -> Program {
     fb.assign(b, at, Rvalue::Use(Operand::Const(Const::Static(id), Ptr)));
     let place = Place {
         local: at,
-        proj: vec![Proj::Deref(I64)],
+        proj: [Proj::Deref(I64)].into(),
     };
     fb.assign(b, word, Rvalue::Use(Operand::Copy(place)));
     let low = Rvalue::Binary(BinOp::BitAnd, copy_local(word), int(0xff, I64));

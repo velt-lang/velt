@@ -21,7 +21,7 @@ const FROZEN: ParamAttrs = ParamAttrs {
 fn through(p: Local, pair: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(pair)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(pair)), Proj::Field(n)].into(),
     }
 }
 
@@ -279,7 +279,7 @@ fn reads_through_a_field_pointer_once() {
         q,
         Rvalue::AddrOf(Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(holder)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(holder)), Proj::Field(0)].into(),
         }),
     );
     fb.assign(entry, i, Rvalue::Use(int(0, Ty::U64)));
@@ -309,7 +309,7 @@ fn reads_through_a_field_pointer_once() {
         Stmt::Assign(
             Place {
                 local: h,
-                proj: vec![Proj::Field(0), Proj::Field(0)],
+                proj: [Proj::Field(0), Proj::Field(0)].into(),
             },
             Rvalue::Use(copy_local(n)),
         ),
@@ -372,7 +372,7 @@ fn a_copy_before_its_source_in_block_order_still_names_the_field() {
         q,
         Rvalue::AddrOf(Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(holder)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(holder)), Proj::Field(0)].into(),
         }),
     );
     fb.goto(def, copy);
@@ -401,7 +401,7 @@ fn a_copy_before_its_source_in_block_order_still_names_the_field() {
         Stmt::Assign(
             Place {
                 local: h,
-                proj: vec![Proj::Field(0), Proj::Field(0)],
+                proj: [Proj::Field(0), Proj::Field(0)].into(),
             },
             Rvalue::Use(copy_local(n)),
         ),
@@ -453,7 +453,7 @@ fn an_atomic_word_read_through_its_address_stays_in_the_loop() {
         q,
         Rvalue::AddrOf(Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(node)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(node)), Proj::Field(0)].into(),
         }),
     );
     fb.assign(entry, i, Rvalue::Use(int(0, Ty::U64)));

@@ -330,7 +330,10 @@ fn take_errors(f: &mut Function, shapes: &[Option<Shape>]) {
         let after = std::mem::replace(next, taken);
         // The slot's address in a local: it may be a part of something.
         let at = push_local(f, Ty::Ptr, None);
-        let part = |proj: Vec<Proj>| Place { local: at, proj };
+        let part = |proj: Vec<Proj>| Place {
+            local: at,
+            proj: proj.into(),
+        };
         let whole = Proj::Deref(Ty::Agg(shape.result));
         let stmts = vec![
             test(failed, error),
