@@ -169,6 +169,8 @@ pub(super) struct Graph {
     pub fills_records: bool,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
+    /// Closure sources by field, shared by propagation and reporting.
+    pub elements: super::elements::Elements,
     /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
     /// where the graph shows no path (`super::from_std`).
     pub std_given: FxHashSet<usize>,

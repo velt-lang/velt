@@ -28,6 +28,8 @@ use super::{field_key, FieldKey, Graph, Node, Walk, Why, STORED};
 pub(in crate::ownership::local_async) struct FnFields {
     /// The [`Node::FnField`] of each field the program stores in or reads.
     nodes: FxHashMap<FieldKey, usize>,
+    /// User classes' initialized callback containers, except on objects taken from an any.
+    pub(in crate::ownership::local_async) containers: FxHashSet<String>,
     /// Per node: the fields whose values are read into it.
     reads: FxHashMap<usize, Vec<FieldKey>>,
     /// The nodes that get a value the graph can't trace, and those that get one that holds no
@@ -106,6 +108,30 @@ fn plain(e: &Expr) -> bool {
 }
 
 impl FnFields {
+    /// A named object field with several inputs, all visible in the graph.
+    pub(in crate::ownership::local_async) fn direct_fields<'a>(
+        &'a self,
+        g: &'a Graph,
+    ) -> impl Iterator<Item = (&'a str, usize)> {
+        self.nodes.iter().filter_map(move |(key, &n)| {
+            let FieldKey::Name(name) = key else {
+                return None;
+            };
+            if g.srcs[n].len() < 2
+                || self.all_open
+                || self.classes_seen
+                || self.open_node(n)
+                || self.viewed.contains_key(name)
+                || !self.read_into(n).is_empty()
+                || self.is_open_key(key)
+                || self.any_stores_in(key).next().is_some()
+            {
+                return None;
+            }
+            Some((name.as_str(), n))
+        })
+    }
+
     /// The nodes of what a value whose field has key `key` holds there: a class's field holds what
     /// is stored through the class or an object type; an object type's, what is stored under that
     /// name through any type. A field with no node of its own holds what is stored in it through an
@@ -386,6 +412,7 @@ pub(in crate::ownership::local_async) fn finish(
     views(cx, g, below);
     made_from_dynamic(cx, g, below);
     if g.fn_fields.all_open {
+        g.fn_fields.containers.clear();
         return;
     }
     g.fn_fields.by_any = any_stores::stored(cx, g, below);
@@ -512,6 +539,17 @@ fn made_from_dynamic(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<D
     let (mut seen, mut fns) = (FxHashMap::default(), FxHashMap::default());
     let mut held = types::Dynamic::with_fn_fields();
     types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, &mut held);
+    if !g.fn_fields.containers.is_empty() {
+        for t in seen.keys() {
+            if let TyKind::Adt(d, _) = cx.ty.kind(*t) {
+                if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
+                    for f in &a.fields {
+                        g.fn_fields.containers.remove(&f.name);
+                    }
+                }
+            }
+        }
+    }
     for (key, ..) in held.fn_fields {
         g.fn_fields.open_keys.insert(key);
     }
@@ -531,6 +569,11 @@ fn outside_bodies(cx: &Ctx, g: &mut Graph) {
                 let redefined =
                     (a.redefined.iter()).filter_map(|r| Some((r.field, r.init.as_ref()?)));
                 for (k, e) in own.chain(redefined) {
+                    if let Some(f) = a.fields.get(k).filter(|f| {
+                        a.kind == AdtKind::Class && super::super::elements::container(cx, f.ty)
+                    }) {
+                        out.g.fn_fields.containers.insert(f.name.clone());
+                    }
                     out.stored(DefId(i as u32), k as u32, e);
                     walk::expr(e, &mut out);
                 }
