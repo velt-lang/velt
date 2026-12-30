@@ -189,3 +189,49 @@ const x: G.Al = 1; console.log(x);",
         }
     }
 }
+
+#[test]
+fn a_new_name_must_not_capture_a_type_in_an_unused_alias() {
+    // The other function makes a use of Zz9 ambiguous by spelling alone.
+    // In f the unused L must keep referring to the outer string type.
+    let mut given = vec![];
+    for (case, h) in [
+        (
+            "type",
+            "function h() { type Zz9 = boolean; const b: Zz9 = true; return b; }",
+        ),
+        (
+            "import",
+            "function h() { type Zz9 = boolean; const b: Zz9 = true; return b; }",
+        ),
+        (
+            "class",
+            "function h() { class Zz9 { b = true; } return new Zz9().b; }",
+        ),
+        ("parameter", "function h<Zz9>(b: Zz9) { return b; }"),
+    ] {
+        let mut files = vec![];
+        let outer = if case == "import" {
+            files.push(("rename_api.velt", "export type Zz9 = string;"));
+            r#"import type { Zz9 } from "./rename_api";"#
+        } else {
+            "type Zz9 = string;"
+        };
+        let call = if case == "parameter" {
+            "h(true)"
+        } else {
+            "h()"
+        };
+        let src = format!(
+            r#"{outer}
+{h}
+function f() {{ type Al = number; const y: Al = 1; type L = Zz9[]; console.log(y); }}
+f(); const z: Zz9 = "s"; console.log(z, {call});"#
+        );
+        files.push(("rename_types.velt", &src));
+        if renamed(&files, "Al =", "Zz9").is_ok() {
+            given.push(case);
+        }
+    }
+    assert!(given.is_empty(), "changed L in {given:?}");
+}

@@ -89,11 +89,17 @@ impl Renamed<'_> {
                 };
                 if to == moved(what) {
                     // A use inside an unused alias need not have been checked.
-                    // Unchanged spelling there is no proof that an edit is complete.
+                    // It may still use the old name or start referring to the
+                    // renamed type when it already uses the new name.
                     if self.def.kind.is_type()
-                        && matches!(what, What::Letters(word) if word == self.name)
                         && before.type_ends.contains_key(&(*lo, *role))
-                        && known().is_none_or(|d| d.same_def(&self.def))
+                        && match what {
+                            What::Letters(word) if word == self.name => {
+                                known().is_none_or(|d| d.same_def(&self.def))
+                            }
+                            What::Letters(word) if word == new => known().is_none(),
+                            _ => false,
+                        }
                     {
                         return Err(self.refusal(new, m, *lo));
                     }
