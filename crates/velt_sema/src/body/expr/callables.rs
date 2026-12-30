@@ -397,6 +397,23 @@ fn property_writes(name: &str, stmts: &[ast::Stmt]) -> Vec<(usize, ast::Ident, a
     out
 }
 
+/// `f` of the statement `f.p = v;`.
+pub(crate) fn written_object(s: &ast::Stmt) -> Option<&ast::Ident> {
+    let ast::StmtKind::Expr(e) = &s.kind else {
+        return None;
+    };
+    let ast::ExprKind::Assign { target, .. } = &e.kind else {
+        return None;
+    };
+    let ast::ExprKind::Member { object, .. } = &target.kind else {
+        return None;
+    };
+    match &object.kind {
+        ast::ExprKind::Ident(name) => Some(name),
+        _ => None,
+    }
+}
+
 /// The name `s` declares when it is `const g = <arrow or function expression>;`.
 fn function_decl(s: &ast::Stmt) -> Option<&str> {
     let ast::StmtKind::Var(v) = &s.kind else {
