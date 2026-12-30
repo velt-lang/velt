@@ -79,6 +79,17 @@ impl BuildOptions {
             .unwrap_or_else(velt_codegen_cl::host_triple)
     }
 
+    /// Which program it is, wherever it lies: its package's name and the file's path in the package, the
+    /// same in every checkout of a repository. `None` for a file in no package. Two programs may have one
+    /// name, so what is kept under it is a hint and never an answer.
+    pub(super) fn program_name(&self) -> Option<String> {
+        let package = self.packages.as_ref()?.package_of(&self.input)?;
+        let input = std::fs::canonicalize(&self.input).ok()?;
+        let root = std::fs::canonicalize(&package.root).ok()?;
+        let file = input.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
+        Some(format!("{}\0{file}", package.name))
+    }
+
     /// Whether the output carries debug info (backends emit it exactly when the VIR has
     /// source locations).
     pub fn wants_debug_info(&self) -> bool {

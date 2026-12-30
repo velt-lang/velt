@@ -123,18 +123,13 @@ pub(super) struct LastCounted {
     named: Option<Named>,
 }
 
-/// A program by its package's name and its file's path in the package, which every checkout of a
-/// repository has the same: under this key lies the key of the entry its last build left, in whichever
-/// checkout.
+/// A program by its name ([`BuildOptions::program_name`]): under this key lies the key of the entry its
+/// last build left, in whichever checkout.
 struct Named(Key);
 
 impl Named {
     fn of(opts: &BuildOptions, target: &str, dev: bool) -> Option<Named> {
-        let package = opts.packages.as_ref()?.package_of(&opts.input)?;
-        let input = std::fs::canonicalize(&opts.input).ok()?;
-        let root = std::fs::canonicalize(&package.root).ok()?;
-        let file = input.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
-        let what = format!("{}\0{file}\0{dev}", package.name);
+        let what = format!("{}\0{dev}", opts.program_name()?);
         Some(Named(key(target, what.as_bytes())))
     }
 

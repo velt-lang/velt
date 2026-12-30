@@ -530,3 +530,52 @@ fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
     let said = ways("large_check", &large, "build");
     assert_eq!(by_unit(&said), [false; 5], "{said:?}");
 }
+
+/// A package of the name `app` in `dir`: a checkout, whose program is `text`.
+fn checkout(dir: &Path, text: &str) {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = "export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n";
+    std::fs::write(dir.join("package.velt"), manifest).unwrap();
+    std::fs::write(dir.join("src/main.velt"), text).unwrap();
+}
+
+/// What one checkout learned of a large program the next one knows, and a small one of the same name doesn't ask.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release compiler counts no more rounds than there are (VELT_UNITS_MORE_ROUNDS)"
+)]
+fn another_checkout_knows_that_the_unit_takes_a_round_more() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let large = "// a line of a large program\n".repeat(1600);
+    let uses = "console.log(JSON.stringify([1]), \"a-b\".replace(/-/g, \"+\"));\n";
+    let text = |start: &str| format!("{start}{FETCHES}{uses}");
+    // Which of the checks and builds of the program in `at` go by the unit, and what the last printed.
+    let ways = |at: &str, command: &str, times: usize| {
+        let at = dir.join(at);
+        let args = match command {
+            "check" => vec!["check", "src/main.velt"],
+            _ => vec!["build", "src/main.velt", "-o", "b"],
+        };
+        let go = |_| {
+            let (ok, _, said) = velt_counting(&at, dir, "cache", &args, None, "1");
+            assert!(ok, "{said}");
+            said.contains(LOADED)
+        };
+        (0..times).map(go).collect::<Vec<bool>>()
+    };
+    for name in ["first", "second", "third"] {
+        checkout(&dir.join(name), &text(&large));
+    }
+    for command in ["check", "build"] {
+        let first = ways("first", command, 3);
+        assert_eq!(first[2..], [false], "{command}: {first:?}");
+        assert!(command == "build" || first[1], "it tries the unit once");
+        assert_eq!(ways("second", command, 3), [false; 3], "{command}");
+    }
+    // A small program of that name costs less by the unit, and isn't held to what a large one takes.
+    checkout(&dir.join("small"), &text(""));
+    assert_eq!(ways("small", "check", 3), [true; 3]);
+    assert_eq!(ways("second", "check", 1), [false]);
+}
