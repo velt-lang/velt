@@ -151,3 +151,86 @@ fn after_a_changed_c_source_the_program_is_linked_again_once() {
     assert!(!build().contains(unchanged));
     assert_eq!(run_host(&app, &home, &[], false), "242\n4\n8\n");
 }
+
+/// No file below `dir` has the path `place` in it, nor the home directory of whoever built it.
+fn no_file_names(dir: &Path, place: &Path) {
+    let home = std::env::home_dir().filter(|home| home.components().count() > 1);
+    let names: Vec<Vec<u8>> = (home.iter().map(|home| home.as_path()).chain([place]))
+        .flat_map(|path| {
+            let text = path.to_string_lossy().into_owned();
+            [text.replace('\\', "/"), text].map(String::into_bytes)
+        })
+        .collect();
+    let (mut work, mut files) = (vec![dir.to_path_buf()], 0);
+    while let Some(dir) = work.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                work.push(path);
+                continue;
+            }
+            files += 1;
+            let bytes = std::fs::read(&path).unwrap();
+            for name in &names {
+                let has = bytes.windows(name.len()).any(|part| part == name);
+                assert!(
+                    !has,
+                    "{} has {}",
+                    path.display(),
+                    String::from_utf8_lossy(name)
+                );
+            }
+        }
+    }
+    assert!(files > 2, "a bundle has more files than {files}");
+}
+
+/// A second checkout takes the library the first one built, by its contents: no zig is there to build it.
+/// Another text is another library.
+#[test]
+fn another_checkout_builds_no_library_again() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    // (A check against the headers would run zig in each checkout.)
+    let unchecked = native("").replace("headers: [\"native/tiny.h\"]", "unchecked: true");
+    let checkout = |name: &str| {
+        let root = dir.path().join(name);
+        package(&root.join("tiny"), &unchecked);
+        let by = "{ path: \"../tiny\" }";
+        app(&root.join("app"), "allowNative: [\"tiny\"], ", by);
+        // A text no other test has.
+        std::fs::write(root.join("tiny/native/tiny.c"), source(7000)).unwrap();
+        root
+    };
+    let cache = dir.path().join("cache").to_string_lossy().into_owned();
+    let own = [("VELT_BUILD_CACHE", cache.as_str())];
+    let no_zig = [own[0], ("VELT_ZIG", "/velt-test/no-such-zig")];
+    // Whatever the first one's environment asks clang for isn't in the library that others take.
+    let steered = [own[0], ("CCC_OVERRIDE_OPTIONS", "# +-UANSWER +-DANSWER=1")];
+    let (first, second) = (checkout("first"), checkout("second"));
+    let says = "7042\n4\n9\n";
+    assert_eq!(run_host(&first.join("app"), &home, &steered, false), says);
+    for _ in 0..2 {
+        assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
+    }
+    no_file_names(&second.join("tiny/target"), dir.path());
+    // What its author publishes is built, not taken; and what was built is there for a program too.
+    let build = |env| velt(&second.join("tiny"), &home, env, &["native", "build"]);
+    let o = build(&no_zig[..]);
+    assert!(
+        !o.status.success() && text(&o).contains("no-such-zig"),
+        "{}",
+        text(&o)
+    );
+    ok(build(&own[..]));
+    ok(build(&no_zig[..]));
+    assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
+    std::fs::write(second.join("tiny/native/tiny.c"), source(8000)).unwrap();
+    let app = second.join("app");
+    let o = velt(&app, &home, &no_zig, &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("no-such-zig"), "{}", text(&o));
+    assert_eq!(run_host(&app, &home, &own, false), "8042\n4\n9\n");
+    assert_eq!(run_host(&first.join("app"), &home, &no_zig, false), says);
+}
