@@ -41,3 +41,47 @@ try {
 } catch (e) {
   console.log("caught", (e as Error).message);
 }
+
+// A frozen object takes none, and a `catch` takes the error of each way to write.
+function refused(what: string, write: () => void): void {
+  try {
+    write();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, (e as Error).message);
+  } finally {
+    console.log(what, "done");
+  }
+}
+const made = { a: 1 };
+(made as any).kept = 2;
+const f: any = Object.freeze(made);
+const fr = f as Record<string, any>;
+const key = "k" + process.argv.length * 0;
+try {
+  fr["k"] = 1;
+} catch (e) {
+  console.log("here", (e as Error).message);
+}
+refused("name", () => {
+  fr.k = 1;
+});
+refused("literal", () => {
+  fr["k"] = 1;
+});
+refused("computed", () => {
+  fr[key] = 1;
+});
+refused("??=", () => {
+  fr["k"] ??= 1;
+});
+refused("any", () => {
+  f.k = 1;
+});
+refused("own", () => {
+  fr["a"] = 1;
+});
+refused("kept", () => {
+  fr["kept"] = 1;
+});
+console.log(JSON.stringify(f), Object.keys(fr).join());

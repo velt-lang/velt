@@ -12,3 +12,19 @@ y [ 2, 2 ]
 z2 { deep: 'text of its own, longer than one inline' }
 {"x":"s","in":{"y":1},"y":[2,2],"z2":{"deep":"text of its own, longer than one inline"}}{"m":2,"n":[2,2]}
 caught nothing { first: 'caught nothing' }
+here Cannot add property k, object is not extensible
+name Cannot add property k, object is not extensible
+name done
+literal Cannot add property k, object is not extensible
+literal done
+computed Cannot add property k0, object is not extensible
+computed done
+??= Cannot add property k, object is not extensible
+??= done
+any Cannot add property k, object is not extensible
+any done
+own Cannot assign to read only property 'a' of object '#<Object>'
+own done
+kept Cannot assign to read only property 'kept' of object '#<Object>'
+kept done
+{"a":1,"kept":2} a,kept

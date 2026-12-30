@@ -1,29 +1,21 @@
 //! The warning at a write to an object that a cast through `any` copied (#8084): `const x = o as T` is the
 //! object `o` holds only where a view of it at `T` works (`crate::view_refusal`). At another type, one
 //! with a number of another size or a function of other parameters, `x` is an object of its own, and what
-//! is written to it is lost for `o`, where Node has one object. The program still builds: it says so only
-//! where both are constants of one body and `o` is read after the write.
+//! is written to it is lost for `o`, where Node has one object.
+//!
+//! The program still builds, and it says so only where the loss is certain to be seen: `x.f = v` is a
+//! statement, `o.f` is read by that name in a later statement of the same block, and `o` is used in no
+//! other way in between (it may be written there, or by who it is handed to). Both are constants. A part
+//! of `x` (`x.p.f = v`) may be shared with `o`: a write to one says nothing.
 
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::extra_keys::named::{CastFrom, Constant};
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
-use crate::visit_ref;
-
-/// A write to a field of a copy: the cast it is of, the field's name.
-struct Write {
-    cast: usize,
-    field: String,
-    span: Span,
-}
-
-/// A read of an `o`: of one member of it, or (`None`) of all.
-struct Read {
-    of: Constant,
-    member: Option<String>,
-    span: Span,
-}
+use crate::hir::{
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, Stmt, StmtKind, TyKind,
+};
+use crate::visit_ref::{self, Visit};
 
 /// Once the check is over, which knows what views the program has.
 pub(crate) fn warn(cx: &mut Ctx) {
@@ -38,26 +30,23 @@ pub(crate) fn warn(cx: &mut Ctx) {
     if copies.is_empty() {
         return;
     }
-    let mut lost: Vec<(CastFrom, Write)> = vec![];
+    let mut lost: Vec<(CastFrom, Span)> = vec![];
     for d in (0..cx.defs.len() as u32).map(DefId) {
-        if crate::any_iface_sites::std_def(cx, d) {
+        let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
             continue;
-        }
-        let (writes, reads) = found_in(cx, d, &copies);
-        for w in writes {
-            let c = copies[w.cast];
-            let read = reads.iter().any(|r| {
-                r.of == c.of
-                    && r.span.file == w.span.file
-                    && r.span.lo >= w.span.hi
-                    && r.member.as_ref().is_none_or(|m| *m == w.field)
-            });
-            if read {
-                lost.push((c, w));
-            }
+        };
+        if !crate::any_iface_sites::std_def(cx, d) {
+            let body = Some(d);
+            let mut blocks = Blocks {
+                cx,
+                body,
+                copies: &copies,
+                lost: &mut lost,
+            };
+            visit_ref::block(&f.body.block, &mut blocks);
         }
     }
-    for (c, w) in lost {
+    for (c, span) in lost {
         let to = cx.display(c.to);
         let msg = format!(
             "this write is lost for the object that was cast: the value of type `{to}` is a copy of it"
@@ -65,7 +54,7 @@ pub(crate) fn warn(cx: &mut Ctx) {
         let note = "a number of another size or a function of other parameters is stored in another way, so \
                     the cast makes a new object, where Node keeps the one. Write to the object that was \
                     cast, or cast it to a type with the fields it has";
-        cx.error(Diagnostic::warning(msg, w.span).with_note(note));
+        cx.error(Diagnostic::warning(msg, span).with_note(note));
     }
 }
 
@@ -79,77 +68,112 @@ fn is_copy(cx: &mut Ctx, c: CastFrom) -> bool {
         && !cx.object_impls.views.accepted.contains(&(from, to))
 }
 
-/// The writes to such copies and the reads of what they are of, in the code of `d`.
-fn found_in(cx: &Ctx, d: DefId, copies: &[CastFrom]) -> (Vec<Write>, Vec<Read>) {
-    let (mut writes, mut reads) = (vec![], vec![]);
-    // The places read as the object of a member read, which stand for that read alone.
-    let mut within: Vec<Span> = vec![];
-    let constant = |e: &Expr| match e.kind {
-        E::Local(l, _) => Some(Constant::Local(Some(d), l)),
+/// The constant `e` names in the code of `body`.
+fn constant(e: &Expr, body: Option<DefId>) -> Option<Constant> {
+    match e.kind {
+        E::Local(l, _) => Some(Constant::Local(body, l)),
         E::Global(g) => Some(Constant::Global(g)),
         _ => None,
-    };
-    visit_ref::def_exprs(cx, d, &mut |e: &Expr| match &e.kind {
-        E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-            let Some((root, field)) = root_field(cx, place) else {
-                return;
+    }
+}
+
+/// Finds the lost writes among the statements of each block.
+struct Blocks<'a> {
+    cx: &'a Ctx<'a>,
+    body: Option<DefId>,
+    copies: &'a [CastFrom],
+    lost: &'a mut Vec<(CastFrom, Span)>,
+}
+
+impl Visit for Blocks<'_> {
+    fn block(&mut self, b: &Block) {
+        for (i, s) in b.stmts.iter().enumerate() {
+            let Some((cast, field, span)) = self.write(s) else {
+                continue;
             };
-            let cast = constant(root).and_then(|x| copies.iter().position(|c| c.made == x));
-            if let Some(cast) = cast {
-                writes.push(Write {
-                    cast,
-                    field,
-                    span: e.span,
-                });
+            let mut next = Uses {
+                of: cast.of,
+                body: self.body,
+                field: &field,
+                read: std::ptr::null(),
+                found: None,
+            };
+            for s in &b.stmts[i + 1..] {
+                visit_ref::stmt(s, &mut next);
+            }
+            if let Some(e) = &b.value {
+                visit_ref::expr(e, &mut next);
+            }
+            if next.found == Some(Use::Field) {
+                self.lost.push((cast, span));
             }
         }
-        E::Call {
+    }
+}
+
+impl Blocks<'_> {
+    /// The copy `s` writes a field of, the field's name, and where.
+    fn write(&self, s: &Stmt) -> Option<(CastFrom, String, Span)> {
+        let StmtKind::Expr(e) = &s.kind else {
+            return None;
+        };
+        let (E::Assign { place, .. } | E::CompoundAssign { place, .. }) = &e.kind else {
+            return None;
+        };
+        let E::Field { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let x = constant(base, self.body)?;
+        let cast = *self.copies.iter().find(|c| c.made == x)?;
+        let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
+            return None;
+        };
+        let field = self.cx.adt(*d)?.fields.get(*index as usize)?;
+        Some((cast, field.name.clone(), e.span))
+    }
+}
+
+/// How the object is used first after the write.
+#[derive(PartialEq)]
+enum Use {
+    /// The field that was written is read.
+    Field,
+    /// Any other way, which may write it.
+    Other,
+}
+
+/// Looks for the first use of `of`, a read of another field of it aside.
+struct Uses<'a> {
+    of: Constant,
+    body: Option<DefId>,
+    field: &'a str,
+    /// The object of the field read being visited, which stands for no use of its own.
+    read: *const Expr,
+    found: Option<Use>,
+}
+
+impl Visit for Uses<'_> {
+    fn expr(&mut self, e: &Expr) {
+        if self.found.is_some() {
+            return;
+        }
+        if let E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyGet),
             args,
-        } => {
-            let [of, key, ..] = &args[..] else { return };
-            if let (Some(c), E::Lit(Lit::Str(name))) = (constant(of), &key.kind) {
-                within.push(of.span);
-                reads.push(Read {
-                    of: c,
-                    member: Some(name.clone()),
-                    span: e.span,
-                });
-            }
-        }
-        _ => {
-            if let Some(of) = constant(e).filter(|_| !within.contains(&e.span)) {
-                if copies.iter().any(|c| c.of == of) {
-                    reads.push(Read {
-                        of,
-                        member: None,
-                        span: e.span,
-                    });
+        } = &e.kind
+        {
+            if let [of, key, ..] = &args[..] {
+                if let (true, E::Lit(Lit::Str(name))) =
+                    (constant(of, self.body) == Some(self.of), &key.kind)
+                {
+                    self.read = of;
+                    self.found = (name == self.field).then_some(Use::Field);
+                    return;
                 }
             }
         }
-    });
-    (writes, reads)
-}
-
-/// The variable whose field, or a part of it, the place `e` is, and the field's name.
-fn root_field<'e>(cx: &Ctx, mut e: &'e Expr) -> Option<(&'e Expr, String)> {
-    loop {
-        let (base, index) = match &e.kind {
-            E::Field { base, index, .. } => (base, *index),
-            E::Index { base, .. } => {
-                e = base;
-                continue;
-            }
-            _ => return None,
-        };
-        if matches!(base.kind, E::Local(..) | E::Global(_)) {
-            let TyKind::Adt(d, _) = cx.ty.kind(base.ty) else {
-                return None;
-            };
-            let name = cx.adt(*d)?.fields.get(index as usize)?.name.clone();
-            return Some((base, name));
+        if constant(e, self.body) == Some(self.of) && !std::ptr::eq(e, self.read) {
+            self.found = Some(Use::Other);
         }
-        e = base;
     }
 }
