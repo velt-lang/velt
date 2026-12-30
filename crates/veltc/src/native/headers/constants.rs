@@ -24,6 +24,7 @@ use super::compare::{self, Scalar, Shape};
 use super::ctype::{CType, Headers};
 use super::probe;
 use super::shape::shape;
+use super::sought;
 use super::LibraryHeaders;
 
 /// The constants that were read, per package root (what `c-headers.json` records for the target).
@@ -100,7 +101,7 @@ pub fn read(
     for (root, (package, decls)) in groups {
         let (of_package, headers) = match super::checked_here(package) {
             false => from_record(package, &decls, zig_target, diags),
-            true => from_headers(package, &decls, zig_target, target, diags),
+            true => from_headers(package, &decls, (zig_target, target), inputs, diags),
         };
         if package.fetched {
             inputs.push(stamp_entry(&root.join(c_headers::FILE)));
@@ -138,6 +139,12 @@ pub fn read(
 pub(super) fn stamp_entry(file: &Path) -> String {
     let hash = super::digest::content_hash(file).unwrap_or_default();
     format!("c-file {hash}\t{}", vpm::relpath::absolute(file).display())
+}
+
+/// Notes in `inputs` the files that `read` says aren't there: [`stamp_entry`] of one that is has another hash.
+pub(super) fn stamp_absent(read: &[(PathBuf, String)], inputs: &mut Vec<String>) {
+    let absent = read.iter().filter(|(_, digest)| digest == sought::ABSENT);
+    inputs.extend(absent.map(|(file, _)| stamp_entry(file)));
 }
 
 /// Whether the file at `path` still has contents of the hash a [`stamp_entry`] records.
@@ -270,8 +277,8 @@ fn holds(d: &Decl, c: &CConstant, long_bits: u32) -> bool {
 fn from_headers(
     package: &GraphPackage,
     decls: &[Decl],
-    zig_target: &str,
-    target: &str,
+    (zig_target, target): (&str, &str),
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> (Vec<(usize, CConstant)>, HeaderDigests) {
     let written = super::generate_headers(package).and_then(|()| super::generated_dir(package));
@@ -325,6 +332,7 @@ fn from_headers(
     for (library, read_with) in &libraries {
         let probes = match probes_of(&package.root, *read_with, &names, zig_target, long_bits) {
             Ok((probes, files)) => {
+                stamp_absent(&files, inputs);
                 read.extend(files);
                 probes
             }
@@ -497,6 +505,7 @@ fn probes_of(
 ) -> Result<Remembered, String> {
     let home = vpm::locations::velt_home()?;
     let mut h = Sha256::new();
+    h.update("2\0");
     for (name, value) in read_with.defines {
         h.update(format!("{name}={value}\0"));
     }
@@ -533,12 +542,8 @@ fn probes_of(
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let result = probe::run_clang(&zig, &dir, root, read_with, names, zig_target, long_bits);
     let _ = std::fs::remove_dir_all(&dir);
-    let (probes, files) = result?;
-    let read = files
-        .into_iter()
-        .map(|file| Some((file.clone(), super::file_digest(&file)?)))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("the headers changed while clang read them")?;
+    let (probes, files, places) = result?;
+    let read = sought::noted(files, places).ok_or("the headers changed while clang read them")?;
     // A failure to write it costs a run next time; written whole, so a torn write can't leave a
     // list of fewer files, which would still hold.
     let known = (probes, read);
@@ -553,7 +558,7 @@ fn holds_still(read: &[(PathBuf, String)]) -> bool {
     !read.is_empty()
         && read
             .iter()
-            .all(|(file, digest)| super::file_digest(file).as_deref() == Some(digest))
+            .all(|(file, digest)| sought::is_so(file, digest))
 }
 
 #[cfg(test)]
