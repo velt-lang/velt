@@ -147,6 +147,30 @@ fn edits_are_handed_over(case: &Case) {
     case.was_right();
 }
 
+/// A handler goes in, is swapped in, and is taken out, which restarts the program, as a value may still call it.
+/// The version that is handed over then is the one its sources give: how the gone function took its arguments is
+/// no part of it.
+#[test]
+fn a_handler_that_was_taken_out_is_no_other_program() {
+    let part = |more: &str| {
+        format!("const all: (() => string)[] = [];\nfunction add(f: () => string): void {{ all.push(f); }}\nexport function part(): string {{\n  if (all.length < 1) {{ add(() => \"part1\"); }}\n{more}  return all.map((f) => f()).join(\" \");\n}}\n")
+    };
+    let case = Case::start(&program("", "one", ""), &[]);
+    let mark = case.save("part.velt", &part(""));
+    case.says(mark, CHECKED);
+    let taken_out = "was removed, but live values may still call it";
+    for _ in 0..2 {
+        let more = "  if (all.length < 2) { add(() => \"more\"); }\n";
+        let mark = case.save("part.velt", &part(more));
+        case.says(mark, "velt dev: hot-swapped");
+        case.prints(mark, "own1 part1 more");
+        let mark = case.save("part.velt", &part(""));
+        case.says(mark, taken_out);
+        case.says(mark, CHECKED);
+    }
+    case.was_right();
+}
+
 /// Saves while the check behind the program is not done: one of a body waits for it, and is swapped in
 /// from what it leaves; one of a class stops it and is built at once.
 #[test]
