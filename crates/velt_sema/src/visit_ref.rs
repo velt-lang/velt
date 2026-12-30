@@ -6,6 +6,7 @@
 use crate::hir::{Block, Callee, Expr, ExprKind as E, LocalId, Pat, PatKind, Stmt, StmtKind as S};
 
 pub(crate) trait Visit {
+    fn block(&mut self, _b: &Block) {}
     fn stmt(&mut self, _s: &Stmt) {}
     fn expr(&mut self, _e: &Expr) {}
     fn pat(&mut self, _p: &Pat) {}
@@ -13,6 +14,7 @@ pub(crate) trait Visit {
 }
 
 pub(crate) fn block<V: Visit + ?Sized>(b: &Block, v: &mut V) {
+    v.block(b);
     for s in &b.stmts {
         stmt(s, v);
     }
