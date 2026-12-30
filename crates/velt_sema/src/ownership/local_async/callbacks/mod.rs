@@ -111,18 +111,42 @@ pub(super) fn check_crossing_callbacks(
                 work.extend(caps.iter().map(|&i| (i, w)));
             }
             let ty = g.tys[n];
-            if !matches!(g.nodes[n], Node::Lit(_)) && (g.unknown[n] || !types::fn_like(cx, ty)) {
+            // One read from fields that hold only what the graph traces takes what is stored in those
+            // along, as in [`super`] (`Propagation::root`), and nothing by its type.
+            let installs = w.boundary == Boundary::Install;
+            let by_field = !w.library && !installs && !g.fn_fields.open_node(n);
+            if by_field {
+                let read = g.fn_fields.read_into(n).iter();
+                let stored = read.flat_map(|key| g.fn_fields.nodes_of(key));
+                work.extend(stored.filter(|&n| flags[n] & CROSSES != 0).map(|n| (n, w)));
+            }
+            let known = |t| types::fn_like(cx, t) && (by_field || !g.unknown[n]);
+            if !matches!(g.nodes[n], Node::Lit(_)) && !known(ty) {
                 roots.push((ty, w));
             }
             for &(t, site) in &g.inflows[n] {
-                if let (true, Some(w)) = (t != ty, w.step(false, site)) {
+                let by_field = by_field && types::fn_like(cx, t);
+                if let (true, Some(w)) = (t != ty && !by_field, w.step(false, site)) {
                     roots.push((t, w));
                 }
             }
         }
-        let dynamic = &mut Default::default();
-        types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns, dynamic);
+        let mut dynamic = types::Dynamic::with_fn_fields();
+        let found = &roots[rooted..];
+        types::crossing_fns(cx, found, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = roots.len();
+        // A field of a function type that crosses takes what is stored in it along, as in [`super`]
+        // (`Propagation::cross_fn_fields`), and only an open one what its type fits.
+        for (key, ty, w) in dynamic.fn_fields {
+            if !g.fn_fields.is_open(&key) {
+                // As by its type below: only what crosses from the program, and is seen to cross.
+                let seen = |n: &usize| flags[*n] & CROSSES != 0 || w.boundary == Boundary::Install;
+                let stored = g.fn_fields.nodes_of(&key).into_iter().filter(seen);
+                work.extend(stored.filter(|_| !w.library).map(|n| (n, w)));
+            } else if fns.get(&ty).is_none_or(|old| w.before(old, cx)) {
+                fns.insert(ty, w);
+            }
+        }
         for (n, node) in g.nodes.iter().enumerate() {
             if !matches!(node, Node::Lit(_)) || flags[n] & STORED == 0 {
                 continue;
