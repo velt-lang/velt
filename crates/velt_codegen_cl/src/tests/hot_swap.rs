@@ -404,9 +404,17 @@ fn a_version_that_failed_to_compile_never_ran() {
     let b = fb.call(b, Callee::Extern(missing), vec![], Some(Place::local(r)));
     fb.term(b, Terminator::Return(copy_local(r)));
     fails.funcs[answer] = fb.finish();
-    let why = session.reload_changed(&fails, &[helper, answer], &mut vec![]);
+    let why = session.reload_changed(
+        &fails,
+        &velt_vir::Changed::functions_of(&fails, vec![helper, answer]),
+        &mut vec![],
+    );
     assert!(why.unwrap_err().contains("no_library_has_this"));
-    let outcome = session.reload_changed(&next, &[helper, answer], &mut vec![]);
+    let outcome = session.reload_changed(
+        &next,
+        &velt_vir::Changed::functions_of(&next, vec![helper, answer]),
+        &mut vec![],
+    );
     assert_eq!(outcome, Ok(swapped(1)));
     assert!(call_capturing(main).1.contains("201"));
 }

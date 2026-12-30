@@ -37,7 +37,12 @@ impl DebugPlan {
             t.time("inline", || inline::run_helpers(program, &helpers));
         }
         let params = numrep::params::of(&program.funcs, &program.statics);
-        let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
+        let env = numrep::Env::with_params(
+            &program.externs,
+            &program.funcs,
+            &program.aggs,
+            params.into(),
+        );
         let env = env.owned();
         let before = program.funcs.len();
         let heap = heap_calls::Plan::new(program);
