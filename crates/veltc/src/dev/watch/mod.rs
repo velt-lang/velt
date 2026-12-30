@@ -435,6 +435,17 @@ impl Watcher {
         if self.files.contains_key(&path) || self.dirs.contains_key(&path) {
             return path;
         }
+        // By its directory first: where the file is a link now, its own path leads to another.
+        if let (Some(dir), Some(name)) = (path.parent().and_then(canonical), path.file_name()) {
+            let dir = self.aliases.get(&dir).unwrap_or(&dir);
+            let file = match dir == Path::new(".") {
+                true => PathBuf::from(name),
+                false => dir.join(name),
+            };
+            if self.files.contains_key(&file) {
+                return file;
+            }
+        }
         canonical(&path)
             .and_then(|c| self.aliases.get(&c).cloned())
             .unwrap_or(path)
