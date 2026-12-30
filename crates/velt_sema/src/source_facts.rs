@@ -14,6 +14,7 @@ use velt_syntax::visit::{walk_module, Both};
 use crate::body::expr::own_facts::Finds;
 use crate::called_params::Functions;
 use crate::ctx::Ctx;
+use crate::read_first::Places;
 use crate::throws::{Wrapped, WrapperSource};
 
 /// The answers of one walk.
@@ -27,6 +28,9 @@ pub(crate) struct SourceFacts {
     pub(crate) wrapped: Rc<Wrapped>,
     /// `Ctx::only_called`.
     pub(crate) only_called: Rc<FxHashSet<Span>>,
+    /// `Ctx::own_places`, once asked for, and of how many modules that aren't std's: a module of std
+    /// that comes later changes nothing in it.
+    places: Option<(usize, Rc<Places>)>,
 }
 
 impl Ctx<'_> {
@@ -50,9 +54,27 @@ impl Ctx<'_> {
             bits: finds.bits(),
             wrapped: Rc::new(Wrapped::of(wrappers, std.collect())),
             only_called: Rc::new(called.only_called()),
+            places: self.source_facts.take().and_then(|f| f.places),
         };
         self.source_facts = Some(facts.clone());
         facts
+    }
+
+    /// Where the program's own code writes members, for `crate::read_first`: few programs ask.
+    pub(crate) fn own_places(&mut self) -> Rc<Places> {
+        let own = self.modules.iter().filter(|m| !m.is_std).count();
+        let known = self.source_facts.as_ref().and_then(|f| f.places.clone());
+        if let Some((_, places)) = known.filter(|(of, _)| *of == own) {
+            return places;
+        }
+        let places = Rc::new(Places::of(self));
+        if self.source_facts.is_none() {
+            self.source_facts();
+        }
+        if let Some(facts) = &mut self.source_facts {
+            facts.places = Some((own, places.clone()));
+        }
+        places
     }
 }
 

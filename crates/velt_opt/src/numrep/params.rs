@@ -6,7 +6,9 @@
 
 use rustc_hash::FxHashMap;
 
-use velt_vir::vir::{Callee, Const, Function, Linkage, Operand, StaticData, Terminator, Ty};
+use velt_vir::vir::{
+    CallNotes, Callee, Const, Function, Linkage, Operand, StaticData, Terminator, Ty,
+};
 
 use super::fact::Fact;
 
@@ -20,7 +22,8 @@ pub(crate) fn of(funcs: &[Function], statics: &[StaticData]) -> ParamFacts {
 }
 
 /// One function's part of [`of`]: the functions whose address it takes, and per function it
-/// calls the join of its calls' argument facts (`None`: a non-constant), in the order met.
+/// calls the join of its calls' argument facts (`None`: a non-constant; the list empty where every
+/// one is, as most are), in the order met.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Calls {
     taken: Vec<u32>,
@@ -28,10 +31,19 @@ pub(crate) struct Calls {
 }
 
 /// The join of two calls' argument facts.
-fn join(old: Vec<Option<Fact>>, new: impl Iterator<Item = Option<Fact>>) -> Vec<Option<Fact>> {
-    (old.into_iter().zip(new))
-        .map(|(a, b)| a.zip(b).map(|(a, b)| a.join(b)))
-        .collect()
+fn join(
+    old: &[Option<Fact>],
+    new: impl Iterator<Item = Option<Fact>> + Clone,
+) -> Vec<Option<Fact>> {
+    listed((old.iter().copied().zip(new)).map(|(a, b)| a.zip(b).map(|(a, b)| a.join(b))))
+}
+
+/// `facts` as [`Calls`] lists them.
+fn listed(facts: impl Iterator<Item = Option<Fact>> + Clone) -> Vec<Option<Fact>> {
+    match facts.clone().any(|f| f.is_some()) {
+        true => facts.collect(),
+        false => vec![],
+    }
 }
 
 /// What `f` contributes to [`of`].
@@ -59,13 +71,35 @@ pub(crate) fn calls_of(f: &Function) -> Calls {
                 Operand::Const(c, ty) => Fact::of_const(c, *ty),
                 Operand::Copy(_) => None,
             });
-            match out.calls.iter_mut().find(|(c, _)| *c == id.0) {
-                Some((_, old)) => *old = join(std::mem::take(old), facts),
-                None => out.calls.push((id.0, facts.collect())),
-            }
+            out.call(id.0, facts);
         }
     }
+    out.taken.shrink_to_fit();
+    out.calls.shrink_to_fit();
     out
+}
+
+impl Calls {
+    /// [`calls_of`] the function `notes` are of.
+    pub(crate) fn noted(notes: &CallNotes) -> Calls {
+        let mut out = Calls {
+            taken: notes.taken.iter().map(|f| f.0).collect(),
+            calls: vec![],
+        };
+        for (id, args) in &notes.calls {
+            let fact = |(c, ty): &(Const, Ty)| Fact::of_const(c, *ty);
+            out.call(id.0, args.iter().map(|a| a.as_ref().and_then(fact)));
+        }
+        out.calls.shrink_to_fit();
+        out
+    }
+
+    fn call(&mut self, id: u32, facts: impl Iterator<Item = Option<Fact>> + Clone) {
+        match self.calls.iter_mut().find(|(c, _)| *c == id) {
+            Some((_, old)) => *old = join(old, facts),
+            None => self.calls.push((id, listed(facts))),
+        }
+    }
 }
 
 /// [`of`] from each function's [`calls_of`].
@@ -94,7 +128,7 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
             };
             *slot = Some(match slot.take() {
                 None => facts.clone(),
-                Some(old) => join(old, facts.iter().copied()),
+                Some(old) => join(&old, facts.iter().copied()),
             });
         }
     }

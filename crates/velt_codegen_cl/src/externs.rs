@@ -7,7 +7,7 @@ use cranelift_codegen::isa::{CallConv, TargetIsa};
 use velt_vir::fingerprint::operands;
 use velt_vir::simd::SimdCall;
 use velt_vir::tls::TlsCall;
-use velt_vir::vir::{Callee, Const, ExternFn, ExternId, Operand, Program, Terminator};
+use velt_vir::vir::{Callee, Const, ExternFn, ExternId, Function, Operand, Program, Terminator};
 
 use crate::abi::{c_signature, make_signature};
 use crate::module::Naming;
@@ -113,24 +113,28 @@ impl Kind {
 /// For each extern of `program`: whether a function calls it or takes its address, or a static
 /// holds it.
 pub(crate) fn used(program: &Program) -> Vec<bool> {
+    let by_code = crate::bodies::each(&program.funcs, |f| used_by(&f.whole()));
+    used_of(program, by_code.into_iter().flatten())
+}
+
+/// The externs `f` calls or takes the address of.
+pub(crate) fn used_by(f: &Function) -> Vec<ExternId> {
     let mut by_code = vec![];
-    for f in &program.funcs {
-        for block in &f.blocks {
-            if let Terminator::Call {
-                callee: Callee::Extern(id),
-                ..
-            } = &block.term
-            {
-                by_code.push(*id);
-            }
-        }
-        for operand in operands(f) {
-            if let Operand::Const(Const::Extern(id), _) = operand {
-                by_code.push(*id);
-            }
+    for block in &f.blocks {
+        if let Terminator::Call {
+            callee: Callee::Extern(id),
+            ..
+        } = &block.term
+        {
+            by_code.push(*id);
         }
     }
-    used_of(program, by_code)
+    for operand in operands(f) {
+        if let Operand::Const(Const::Extern(id), _) = operand {
+            by_code.push(*id);
+        }
+    }
+    by_code
 }
 
 /// [`used`], where the functions use the externs `by_code`.

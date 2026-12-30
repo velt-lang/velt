@@ -317,6 +317,16 @@ pub(super) fn check_loaded(
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
     sess.ends &= !super::units_pay::is_large(sess, &loaded);
     let hir = sema_stage(sess, opts, scope, &mut loaded);
+    // Use the final load, including any modules brought in by checking again. Only a
+    // package import resolved in the graph gives a module a package name.
+    sess.starter_files.clear();
+    if !opts.release && !scope.check_only && opts.packages.is_some() {
+        let files = loaded
+            .modules
+            .iter()
+            .filter_map(|m| Some((m.file, m.package.clone()?)));
+        sess.starter_files.extend(files);
+    }
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
         let input = h

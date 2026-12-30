@@ -21,6 +21,8 @@ pub const CLI_VAR: &str = "VELT_CLI";
 /// The `velt`s being asked now, for [`end_asked`].
 #[derive(Default)]
 struct Asked {
+    /// This process ends those it asks when it is told to end ([`will_end_asked`]).
+    ends: bool,
     /// Nobody waits for an answer any more.
     ended: bool,
     running: Vec<Arc<Asks>>,
@@ -33,6 +35,7 @@ struct Asks {
 }
 
 static ASKED: Mutex<Asked> = Mutex::new(Asked {
+    ends: false,
     ended: false,
     running: vec![],
 });
@@ -41,8 +44,14 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Ends every `velt` that is asked something and still runs, with all it started, and lets none be
-/// asked from here on: for a process that is about to exit.
+/// Whether this process, told to end, calls [`end_asked`]: those it asks from here on are started so that it can.
+/// Others end with this one by the terminal's Ctrl-C.
+pub fn will_end_asked(ends: bool) {
+    lock(&ASKED).ends = ends;
+}
+
+/// Ends every `velt` that was asked something since [`will_end_asked`] and still runs, with all it started, and
+/// lets none be asked from here on: for a process that is about to exit.
 pub fn end_asked() {
     let mut asked = lock(&ASKED);
     asked.ended = true;
@@ -129,13 +138,19 @@ impl Cli {
 
 /// Runs `command`, which [`end_asked`] may end: how it ended, and what it printed.
 fn answer(command: &mut Command) -> std::io::Result<(ExitStatus, Vec<u8>)> {
+    command.stdout(Stdio::piped());
     let one = {
         let mut asked = lock(&ASKED);
         if asked.ended {
             return Err(std::io::Error::other("this process ends"));
         }
-        let child = command.stdout(Stdio::piped()).spawn()?;
-        let tree = Tree::of(&child);
+        if !asked.ends {
+            drop(asked);
+            // (`output` would take its errors too.)
+            let out = command.spawn()?.wait_with_output()?;
+            return Ok((out.status, out.stdout));
+        }
+        let (child, tree) = Tree::start(command)?;
         let child = Mutex::new(child);
         let one = Arc::new(Asks { child, tree });
         asked.running.push(one.clone());

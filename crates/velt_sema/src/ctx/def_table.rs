@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use super::slots::Slots;
 use crate::any_iface_sites::{Key, Scan};
+use crate::units::codec::away::Away;
 
 mod lent;
 
@@ -106,6 +107,35 @@ impl<T> Lazy<T> {
 struct Layer<T> {
     slots: Slots<T>,
     below: Option<Rc<Layer<T>>>,
+    /// The entries that aren't in `slots` but written out, and how one is read
+    /// ([`DefTable::put_away`]): it is in `slots` from then on.
+    away: Option<Written<T>>,
+}
+
+/// Entries written out, and how one is read.
+struct Written<T> {
+    away: Away,
+    read: fn(&Away, usize) -> T,
+}
+
+impl<T> Layer<T> {
+    /// Entry `i`, if this layer has it.
+    fn get(&self, i: usize) -> Option<&T> {
+        if i >= self.slots.len() {
+            return None;
+        }
+        if let Some(x) = self.slots.get(i) {
+            return Some(x);
+        }
+        let Written { away, read } = self.away.as_ref()?;
+        if !away.has(i) {
+            return None;
+        }
+        // SAFETY: `away` was made of these very slots' values, and what it is put away of borrows
+        // nothing (`put_away`).
+        unsafe { self.slots.read_back(i, read(away, i)) };
+        self.slots.get(i)
+    }
 }
 
 /// Writes a copy of the `T` at `from` to `to`.
@@ -240,10 +270,7 @@ impl<T> DefTable<T> {
     fn under(&self, i: usize) -> Option<&T> {
         let mut at = self.under.as_deref();
         while let Some(layer) = at {
-            if let Some(x) = (i < layer.slots.len())
-                .then(|| layer.slots.get(i))
-                .flatten()
-            {
+            if let Some(x) = layer.get(i) {
                 return Some(x);
             }
             at = layer.below.as_deref();
@@ -285,36 +312,6 @@ impl<T> DefTable<T> {
         self.written(i);
         self.fill(i);
         self.items.get_mut(i).expect("ICE: decoded entry")
-    }
-
-    /// Gives what the table holds to all copies made of it from now on, with what it shared already: a copy takes no entry with it,
-    /// and has one of its own from its first write.
-    pub(crate) fn share(&mut self)
-    where
-        T: Clone,
-    {
-        let n = self.items.len();
-        let slots = std::mem::replace(&mut self.items, Slots::empty(n)).seal();
-        let below = self.under.take();
-        self.under = Some(Rc::new(Layer { slots, below }));
-        self.clone_entry = Some(clone_to::<T>);
-        self.items.note_writes();
-    }
-
-    /// Entry `i` as it was when the table was shared.
-    pub(crate) fn shared(&self, i: usize) -> Option<&T> {
-        self.under(i)
-    }
-
-    /// How many entries were there when the table was shared: the later ones are its own.
-    pub(crate) fn shared_len(&self) -> usize {
-        self.under.as_ref().map_or(0, |u| u.slots.len())
-    }
-
-    /// The entries written since [`DefTable::share`], each once: what a copy has that the others
-    /// don't, but for those pushed. An entry only read is not among them, decoded or not.
-    pub(crate) fn wrote(&self) -> (&[u32], usize) {
-        (self.items.wrote(), self.items.len())
     }
 
     /// What was kept of entry `i` is no longer so.
@@ -714,6 +711,9 @@ pub(crate) fn report() {
         eprintln!("velt-units: {n:>6}  {at}");
     }
 }
+
+#[path = "def_table_shared.rs"]
+mod shared;
 
 #[cfg(test)]
 mod tests {

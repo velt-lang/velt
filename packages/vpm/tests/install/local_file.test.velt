@@ -11,7 +11,7 @@ import { describe, expect, it } from "velt/test";
 import { install } from "../../src/install/install";
 import { GraphPackage, Installed, InstallOptions } from "../../src/install/installed";
 import { LINUX } from "../native/_bundles";
-import { NO_LOCAL } from "../../src/local/local_layer";
+import { localChoiceText, NO_LOCAL, parseLocalChoice } from "../../src/local/local_layer";
 import { fails, makePackage, manifest, put } from "../registry/_packages";
 import { Upstream } from "../git/_upstream";
 import { LOCKED, packageOf, PLAIN, World } from "./_world";
@@ -155,6 +155,31 @@ describe("a package.local.velt beside package.velt", () => {
   });
 });
 
+describe("the local file a command is told", () => {
+  it("is absolute with /, however the path is written", () => {
+    const file = (text: string, from: string, windows: bool): string => {
+      const choice = parseLocalChoice(text, from, windows);
+      return choice.kind == "file" ? choice.file : choice.kind;
+    };
+    for (const [text, is] of [
+      ["C:\\desk\\mine.velt", "C:/desk/mine.velt"],
+      ["C:\\desk/sub\\..\\mine.velt", "C:/desk/mine.velt"],
+      ["D:/desk/mine.velt", "D:/desk/mine.velt"],
+      ["\\\\?\\C:\\desk\\mine.velt", "C:/desk/mine.velt"],
+      ["..\\mine.velt", "C:/work/mine.velt"],
+      ["mine.velt", "C:/work/app/mine.velt"],
+      ["held:C:/work/package.local.velt", "held"],
+      ["none", "none"],
+    ]) {
+      expect(file(text, "C:/work/app", true)).toBe(is);
+    }
+    expect(file("../mine.velt", "/work/app", false)).toBe("/work/mine.velt");
+    // What it gives is taken as the same again.
+    const again = localChoiceText(parseLocalChoice("..\\mine.velt", "C:/work/app", true));
+    expect(file(again, "C:/elsewhere", true)).toBe("C:/work/mine.velt");
+  });
+});
+
 describe("a package.local.velt in a folder above", () => {
   it("changes what the app or its packages name, and nothing else", async () => {
     const d = await Desk.make();
@@ -191,16 +216,19 @@ describe("a package.local.velt in a folder above", () => {
     expect(installed.localLine ?? "").toContain(
       `${at} is not used: ${open} is a folder that other users of this machine may write to`,
     );
-    // One that belongs to somebody else is as open; only an administrator can make it so here.
+    // One that belongs to somebody else is no reason: who has it may replace the package too. A file of one
+    // who has none of the folders is; only an administrator can make it so here.
     execSync("chmod", ["755", open]);
     expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
     if (execSync("chown", ["12345", open]).ok) {
-      expect((await install(app, d.loc, PLAIN)).localLine ?? "").toContain(
-        `${at} is not used: ${open} is`,
-      );
-      // Unless it is the owner of the package too, as in a container that works on a mounted folder.
-      execSync("chown", ["12345", app]);
       expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+      execSync("chown", ["12345", at]);
+      expect(rootOf(await install(app, d.loc, PLAIN), "ui")).toBe(join(d.lib, "ui"));
+      execSync("chown", ["0", open]);
+      expect((await install(app, d.loc, PLAIN)).localLine ?? "").toContain(
+        `${at} is not used: it is a file of another user`,
+      );
+      execSync("chown", ["0", at]);
     }
     // The package's own folder counts whatever its rights are.
     execSync("chown", ["-R", "0", open]);

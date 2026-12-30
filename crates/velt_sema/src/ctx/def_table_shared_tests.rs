@@ -101,3 +101,98 @@ fn a_write_of_the_shared_part_stops() {
     // SAFETY: a `String` is what the slots are of.
     unsafe { slots.set(1, "x".into()) };
 }
+
+/// What a pass opened to write and left as it was is there once.
+#[test]
+fn entries_written_as_they_were_are_not_kept_again() {
+    let mut t: DefTable<String> = vec!["a".to_string(), "b".into(), "c".into()].into();
+    assert!(t.share_changed(&|| false, |now, was| now == was));
+    assert_eq!(t.last_shared(), 3, "nothing was shared before");
+    let mut after = t.clone();
+    after.iter_mut().for_each(|_| ());
+    after[1].push('1');
+    after.push("d".into());
+    let whole: Vec<String> = after.iter().cloned().collect();
+    let asked = std::cell::Cell::new(0);
+    let waits = || asked.replace(asked.get() + 1) == 2;
+    assert!(!after.share_changed(&waits, |now, was| now == was));
+    assert_eq!(asked.get(), 3, "asked at each, and stops at once");
+    assert!(after.iter().eq(whole.iter()) && after.wrote().1 == 4);
+    assert!(after.share_changed(&|| false, |now, was| now == was));
+    assert_eq!(after.last_shared(), 2, "the changed one and the new one");
+    assert!(std::ptr::eq(&after[0], &t[0]) && std::ptr::eq(&after[2], &t[2]));
+    let mut copy = after.clone();
+    copy[0].push('0');
+    assert_eq!(copy.into_vec(), ["a0", "b1", "c", "d"]);
+    assert_eq!(after.iter().cloned().collect::<String>(), "ab1cd");
+}
+
+/// Entries put away read as they did, a copy made before and one made after alike, and again once they are
+/// put away again; an entry a copy wrote is its own.
+#[test]
+fn entries_put_away_are_read_back_as_they_were() {
+    let whole = || (0..40).map(|i| format!("entry {i}"));
+    let mut t: DefTable<String> = whole().collect::<Vec<_>>().into();
+    t = t.written_out();
+    let mut before = t.clone();
+    before[7].push('!');
+    for _ in 0..2 {
+        assert!(t.iter().cloned().eq(whole()));
+        assert_eq!(t.last_shared(), 40);
+        // SAFETY: nothing holds an entry of the table.
+        unsafe { t.put_away() };
+        assert_eq!(t.last_shared(), 0, "none is there but written out");
+        let mut after = t.clone();
+        assert!(std::ptr::eq(&after[3], &before[3]), "read back once");
+        after[3].push('?');
+        assert_eq!((&*after[3], &*before[3]), ("entry 3?", "entry 3"));
+        assert_eq!((after.wrote().0, t.last_shared()), (&[3][..], 1));
+        assert_eq!((&*before[7], &*t[7]), ("entry 7!", "entry 7"));
+    }
+}
+
+/// A copy whose entries are written out from the start is what a copy of the table is.
+#[test]
+fn a_copy_written_out_has_what_the_table_has() {
+    let mut t: DefTable<String> = vec!["a".to_string(), "b".into(), "c".into()].into();
+    t.share();
+    t[1].push('1');
+    t.push("d".into());
+    let out = t.written_out();
+    t[1].push('2');
+    assert_eq!(
+        (out.last_shared(), out.shared_len(), out.wrote().0),
+        (0, 4, &[][..])
+    );
+    let mut copy = out.clone();
+    copy[3].push('+');
+    assert_eq!(out.iter().cloned().collect::<String>(), "ab1cd");
+    assert_eq!(copy.into_vec(), ["a", "b1", "c", "d+"]);
+}
+
+/// An entry nested deeper than it can be read back stays as it is, those beside it are put away.
+#[test]
+fn an_entry_too_deep_to_read_back_stays() {
+    use crate::units::codec::{Codec, Reader, Writer};
+    #[derive(Clone, PartialEq, Debug)]
+    struct Hard(u32);
+    impl Codec for Hard {
+        fn enc(&self, w: &mut Writer) {
+            self.0.enc(w);
+        }
+        fn dec(r: &mut Reader) -> Self {
+            let n = u32::dec(r);
+            if n == 1 {
+                r.fail_damaged();
+            }
+            Hard(n)
+        }
+    }
+    let t: DefTable<Hard> = vec![Hard(0), Hard(1), Hard(2)].into();
+    let t = t.written_out();
+    assert_eq!(t.last_shared(), 1);
+    // SAFETY: nothing holds an entry of the table.
+    unsafe { t.put_away() };
+    assert_eq!(t.last_shared(), 1);
+    assert!(t.iter().eq(&[Hard(0), Hard(1), Hard(2)]));
+}

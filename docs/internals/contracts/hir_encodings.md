@@ -247,7 +247,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   program can hold a method under another name, which a `call`, `apply` or `bind` of one needs
   (`Program::array_methods_open`, velt_sema's `proxy_method_values.rs`). An `AnyCall`
   slot likewise compares only the names the program calls; lowering starts from
-  `Program::any_call_names`, those in its own code. `Call { Intrinsic(AnyIsList), [x] }`, std only,
+  `Program::any_call_names`, those in its own code. Those in `Program::read_first` are read before
+  the call's arguments, where these run code (velt_sema `read_first.rs`, velt_vir
+  `any_call_field/first.rs`). `Call { Intrinsic(AnyIsList), [x] }`, std only,
   is not a constant: a comparison of the descriptor of the `any` `x` with the table of `any[]`.
   `Call { Intrinsic(AnyProxyTarget), [x] }`, std only, likewise compares it with the table of
   `Proxy`: the proxy's target (`Proxy[PROXY_TARGET]()`, an owned `any`) when it is one, else `x`
@@ -2575,6 +2577,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type. `F` may be a `Generator<T>` or an `AsyncGenerator<T>` itself (#5864): a cast of an `any`
   to it, or to a type holding it, passes a generator of another type through the same function; a
   value that is no generator is the cast's `TypeError`. Empty in a program without such conversions.
+  A function whose name begins with `hir::METHOD_VIEW` (#7925) is another one for its result type: the
+  closure it returns calls `f` without its first argument, and passes that as `f`'s `this` where `f`
+  takes one. The glue of a write through `any` calls it for a field that holds an object literal's
+  method using `this`; a read or call there takes the `f` it holds (`FnWrapped::Method`).
 
 ## Object built-ins (issue #925)
 

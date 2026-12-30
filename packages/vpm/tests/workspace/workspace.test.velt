@@ -4,10 +4,18 @@
 
 import { WORKSPACE_FILE } from "registry-core";
 import { writeFileSync } from "velt/fs";
+import { platform } from "velt/os";
 import { dirname, join } from "velt/path";
+import { execSync } from "velt/process/child";
 import { describe, expect, it } from "velt/test";
 import { requirementOf } from "../../src/manifest/dependencies";
-import { findPackageRoot, findWorkspaceRoot, workspaceListing } from "../../src/workspace/find";
+import { manifestAt } from "../../src/manifest/manifest_at";
+import {
+  findPackageRoot,
+  findWorkspaceRoot,
+  workspaceListing,
+  workspaceNotUsed,
+} from "../../src/workspace/find";
 import { Member } from "../../src/workspace/member";
 import { Workspace } from "../../src/workspace/workspace";
 import { tempDir } from "../extract/_archives";
@@ -57,6 +65,105 @@ describe("a workspace", () => {
     // A broken member doesn't stop a package the workspace doesn't list.
     writeFileSync(join(a, "package.velt"), "broken");
     expect(workspaceListing(other)).toBe(null);
+  });
+
+  it("isn't looked for in or above a folder that others may write to", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const root = workspace(`{ members: ["in/a"] }`);
+    const a = member(root, "in/a", "a", `b: "workspace"`);
+    const file = join(root, WORKSPACE_FILE);
+    const chmod = (mode: string, path: string): void => {
+      execSync("chmod", [mode, path]);
+    };
+    expect(workspaceNotUsed(a)).toBe(null);
+    for (const [open, mode, back] of [
+      [join(root, "in"), "1777", "755"],
+      [root, "777", "755"],
+    ]) {
+      chmod(mode, open);
+      expect(findWorkspaceRoot(a)).toBe(null);
+      expect(workspaceListing(a)).toBe(null);
+      expect(workspaceNotUsed(a)).toBe(
+        `${file} is not used: ${open} is a folder that other users of this machine may write to (\`chmod o-w\` it, or put the project into a folder of its own below it)`,
+      );
+      // It holds for who starts in it.
+      expect(findWorkspaceRoot(root)).toBe(root);
+      chmod(back, open);
+      expect(findWorkspaceRoot(a)).toBe(root);
+    }
+    // A version that is the workspace's says why it has none.
+    makePackage("a", "workspace", "", a);
+    chmod("777", root);
+    expect(
+      thrown(() => {
+        manifestAt(a);
+      }),
+    ).toContain(`${file} is not used: ${root} is a folder that other users`);
+    chmod("755", root);
+    chmod("666", file);
+    expect(workspaceNotUsed(a)).toBe(
+      `${file} is not used: other users of this machine may write to it`,
+    );
+  });
+
+  it(
+    "is found where the folders on the way are another user's, as one may replace all below them",
+    () => {
+      if (platform() == "win32") {
+        return;
+      }
+      const root = workspace(`{ members: ["in/a"] }`);
+      const a = member(root, "in/a", "a", `b: "workspace"`);
+      const file = join(root, WORKSPACE_FILE);
+      const chown = (user: string, ...paths: string[]): bool =>
+        execSync("chown", [user, ...paths]).ok;
+      // Only an administrator can give files away: without that there is nothing to ask here.
+      if (!chown("12345", root)) {
+        return;
+      }
+      // A container works as the administrator on a folder that the machine's user made for it.
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // Or makes a member in a repository that is that user's.
+      chown("12345", root, file, join(root, "in"));
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // Two users on the way, and a file of the upper one.
+      chown("12346", join(root, "in"));
+      expect(findWorkspaceRoot(a)).toBe(root);
+      // The file's own owner gives no trust, nor the owner of a folder that is open to all.
+      chown("12347", file);
+      const another = `${file} is not used: it is a file of another user`;
+      expect(workspaceNotUsed(a)).toBe(another);
+      chown("12345", file);
+      execSync("chmod", ["777", root]);
+      expect(workspaceNotUsed(a) ?? "").toContain(`${root} is a folder that other users`);
+      execSync("chmod", ["755", root]);
+      // Nor one below, for a file that is his: only who has a folder on the way counts.
+      chown("0", root, join(root, "in"));
+      expect(workspaceNotUsed(a)).toBe(another);
+    },
+  );
+
+  it("is its owner's where everything is open to all", () => {
+    if (platform() == "win32") {
+      return;
+    }
+    // As a mounted disk shows it: every letter is there, and one user has it all.
+    const root = workspace(`{ members: ["a"] }`);
+    const a = member(root, "a", "a");
+    const file = join(root, WORKSPACE_FILE);
+    execSync("chmod", ["777", root, a, file]);
+    expect(findWorkspaceRoot(a)).toBe(root);
+    // An open folder in one that keeps each user's files apart, as `/tmp` does.
+    execSync("chmod", ["1777", root]);
+    expect(findWorkspaceRoot(a)).toBe(root);
+    // Only an administrator can make it a file of another user here.
+    if (execSync("chown", ["12345", file]).ok) {
+      expect(workspaceNotUsed(a)).toBe(`${file} is not used: it is a file of another user`);
+      execSync("chown", ["12345", a]);
+      expect(findWorkspaceRoot(a)).toBe(root);
+    }
   });
 
   it("gives its members what `\"workspace\"` stands for", () => {

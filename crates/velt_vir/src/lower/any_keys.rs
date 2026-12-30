@@ -91,7 +91,7 @@ impl FnLower<'_, '_> {
         let sa = self.cx.intern(TyKind::Array(str_));
         let outp = Place {
             local: out,
-            proj: vec![Proj::Deref(self.cx.ty(sa))],
+            proj: [Proj::Deref(self.cx.ty(sa))].into(),
         };
         if self.is_proxy(ty) {
             // Its `ownKeys` and `getOwnPropertyDescriptor` traps (`Proxy[PROXY_KEYS]`), whose

@@ -2,6 +2,7 @@
 // machine, and what is committed builds as before.
 
 import { rmSync } from "velt/fs";
+import { platform } from "velt/os";
 import { describe, expect, it } from "velt/test";
 import { Sandbox } from "./support/sandbox";
 
@@ -83,6 +84,124 @@ describe("package.local.velt", () => {
       "ui of the registry other\n",
     );
     expect(await s.fails("app", ["run", "--local", "gone"])).toContain("there is no file `gone`");
+  });
+
+  it("is the one asked for after any other, and stays it", async () => {
+    const s = await desk();
+    const own = "app/package.local.velt";
+    const mode = (at: string, said: string): void => {
+      local(s, at, `define: { MODE: "\\"${said}\\"" }`);
+    };
+    mode("a/", "a");
+    mode("b/", "b");
+    const a = ["--local", "../a/package.local.velt"];
+    const b = ["--local", "../b/package.local.velt"];
+    const none = ["--local", "none"];
+    type Step = { args: string[]; said: string; change?: () => void };
+    const steps: Step[] = [
+      { args: [], said: "plain" },
+      { args: a, said: "a" },
+      { args: b, said: "b" },
+      { args: none, said: "plain" },
+      { args: a, said: "a" },
+      { args: [], said: "plain" },
+      { args: [], said: "own", change: () => mode("app/", "own") },
+      { args: b, said: "b" },
+      { args: [], said: "own" },
+      { args: [], said: "other", change: () => mode("app/", "other") },
+      { args: none, said: "plain" },
+      { args: [], said: "other" },
+      { args: [], said: "plain", change: () => rmSync(s.path(own)) },
+      { args: b, said: "b" },
+      { args: b, said: "b2", change: () => mode("b/", "b2") },
+      { args: ["--locked"], said: "plain" },
+      { args: a, said: "a" },
+    ];
+    for (const [i, { args, said, change }] of steps.entries()) {
+      if (change != null) {
+        change();
+      }
+      for (const turn of ["first", "again"]) {
+        const ran = await s.run("app", ["run", ...args]);
+        expect(`${i} ${turn}: ${ran.out}`).toBe(`${i} ${turn}: ui of the registry ${said}\n`);
+        expect(ran.err.includes("define.MODE")).toBe(said != "plain");
+      }
+    }
+    // By the environment too, with the path as one writes it here.
+    const back = (path: string): string =>
+      platform() == "win32" ? path.replaceAll("/", "\\") : path;
+    for (const [cwd, path] of [
+      ["app", s.path("a/package.local.velt")],
+      ["app", "../a/package.local.velt"],
+      ["app/src", "../../a/package.local.velt"],
+    ]) {
+      expect(await s.out("app", ["run"])).toBe("ui of the registry plain\n");
+      for (const VELT_LOCAL of [path, back(path)]) {
+        expect((await s.run(cwd, ["run"], { VELT_LOCAL })).out).toBe("ui of the registry a\n");
+      }
+      expect(await s.out(cwd, ["run", "--local", back(path)])).toBe("ui of the registry a\n");
+      expect(await s.out(cwd, ["run", `--local=${back(path)}`])).toBe("ui of the registry a\n");
+    }
+  });
+
+  it("is taken from where the command starts, by `check` and `test` too", async () => {
+    const s = await desk();
+    s.write("a/ui/package.velt", manifest("ui", "1.2.0"));
+    s.write("a/ui/src/lib.velt", `export const said: number = 1;\n`);
+    local(s, "a/", `dependencies: { ui: { path: "ui" } }`);
+    s.write(
+      "app/src/typed.velt",
+      `import { said } from "ui";\n\nexport const text: string = said;\n`,
+    );
+    s.write(
+      "app/tests/ui.test.velt",
+      `import { said } from "ui";\nimport { expect, it } from "velt/test";\n\nit("says", () => {\n  expect(\`\${said}\`).toBe("ui of the registry");\n});\n`,
+    );
+    // Each from two folders, with the file, without it, and with it again.
+    for (const [cwd, up] of [
+      ["app", ".."],
+      ["app/src", "../.."],
+    ]) {
+      const named = ["--local", `${up}/a/package.local.velt`];
+      const typed = cwd == "app" ? "src/typed.velt" : "typed.velt";
+      for (const args of [[], named, [], named]) {
+        const checked = await s.run(cwd, ["check", typed, ...args]);
+        expect(checked.code == 0).toBe(args.length == 0);
+        const tested = await s.run(cwd, ["test", ...args]);
+        expect(tested.code == 0).toBe(args.length == 0);
+        expect((await s.run(cwd, ["run", ...args])).out).toBe(
+          args.length == 0 ? "ui of the registry plain\n" : "1 plain\n",
+        );
+      }
+    }
+  });
+
+  it("is told shortly where it has many packages, and in full with -v", async () => {
+    const s = await desk();
+    const names = ["b", "c", "d", "e"];
+    const all = ["ui", ...names];
+    for (const name of names) {
+      library(s, `desk/${name}`, name, "0.1.0", name);
+    }
+    const from = (
+      list: string[],
+    ): string => `dependencies: { ${list.map((n) => `${n}: { path: "../desk/${n}" }`).join(", ")} }`;
+    const every = all.map((n) => `dependencies.${n}`).join(", ");
+    const few = all.slice(0, 4);
+    local(s, "app/", from(few));
+    expect((await s.run("app", ["run"])).err).toContain(
+      `note: package.local.velt: ${few.map((n) => `dependencies.${n}`).join(", ")}\n`,
+    );
+    local(s, "app/", from(all));
+    for (const args of [["run"], ["check"], ["build"]]) {
+      expect((await s.run("app", args)).err).toContain(
+        "note: package.local.velt: dependencies.ui and 4 more (-v names them)\n",
+      );
+      expect((await s.run("app", [...args, "-v"])).err).toContain(
+        `note: package.local.velt: ${every}\n`,
+      );
+    }
+    expect(await s.ok("app", ["install"])).toContain(`note: package.local.velt: ${every}\n`);
   });
 
   it("is in what `velt manifest --json` says", async () => {
