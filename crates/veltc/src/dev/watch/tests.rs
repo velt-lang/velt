@@ -510,3 +510,31 @@ fn a_file_made_a_link_from_notifications() {
     a_file_made_a_link(true, false);
     a_file_made_a_link(true, true);
 }
+
+/// A notification may name a file by its directory's resolved path (FSEvents does). One that is a link
+/// since then is still the watched one, not the file it leads to.
+#[cfg(unix)]
+#[test]
+fn a_file_made_a_link_is_known_by_another_name_of_its_directory() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let real = std::fs::canonicalize(tmp.path()).unwrap();
+    for d in ["is/app", "lib"] {
+        std::fs::create_dir_all(real.join(d)).unwrap();
+    }
+    for f in ["is/app/a.velt", "lib/a.velt"] {
+        std::fs::write(real.join(f), "a").unwrap();
+    }
+    symlink("is", real.join("by")).unwrap();
+    let file = real.join("by/app/a.velt");
+    let mut w = Watcher::new(false);
+    let snap = w.snapshot();
+    w.set([read_as(&file, "a")], &snap);
+    assert!(!w.links.has(&file), "no link yet");
+    let named = real.join("is/app/a.velt");
+    std::fs::remove_file(&named).unwrap();
+    symlink("../../lib/a.velt", &named).unwrap();
+    w.check_paths(vec![(Seen::Appeared, named)]);
+    w.follow_new_links();
+    assert!(w.links.has(&file), "followed as the link it is now");
+}
