@@ -3,7 +3,12 @@
 
 import { Model, Output, Type } from "velt/generate";
 import { unwritten } from "velt/encoding/json/generate/unwritten";
-import { leftOut, presentTest, runsCode, writeValue } from "velt/encoding/json/generate/values";
+import {
+  leftOut,
+  presentTest,
+  runsCode,
+  writeMemberValue,
+} from "velt/encoding/json/generate/values";
 
 /**
  * In a loop over a record's entries `[k, x]`, the code that skips an entry that is no member;
@@ -63,17 +68,13 @@ export function writeEntries(
     return;
   }
   out.line(`w.append("{");`);
-  out.line(`let first = true;`);
+  out.line(`let sep = false;`);
   entryLoop(out, v, model.type(vid), runsCode(model, vid, []));
   const [ks, wid] = entryRead(out, model, kt, vid);
   if (!raw && runsCode(model, vid, [])) {
     out.line(`if (${leftOut(ks)}) { continue; }`);
   }
-  out.line(`if (!first) { w.append(","); }`);
-  out.line(`first = false;`);
-  out.line(`appendJsonString(w, ${ks});`);
-  out.line(`w.append(":");`);
-  writeValue(out, model, wid, "x", ks, raw);
+  writeMemberValue(out, model, wid, "x", ks, raw);
   out.line(`}`);
   out.line(`w.append("}");`);
 }
@@ -91,7 +92,7 @@ export function writeViewEntries(
   raw: bool = false,
 ): void {
   out.line(`w.append("{");`);
-  out.line(`let first = true;`);
+  out.line(`let sep = false;`);
   out.line(`let keys: string[] = [];`);
   // Only the traps run in a `try`: a conversion in one reads every value of a record it makes, to
   // throw where one doesn't convert (velt_vir `record_view_make`).
@@ -106,11 +107,7 @@ export function writeViewEntries(
   out.line(`if (held === undefined) { continue; }`);
   out.line(`const x = held as ${model.type(vid).spelling};`);
   const wid = entryRead(out, model, model.type(vid), vid)[1];
-  out.line(`if (!first) { w.append(","); }`);
-  out.line(`first = false;`);
-  out.line(`appendJsonString(w, k);`);
-  out.line(`w.append(":");`);
-  writeValue(out, model, wid, "x", "k", raw);
+  writeMemberValue(out, model, wid, "x", "k", raw);
   out.line(`}`);
   out.line(`w.append("}");`);
 }

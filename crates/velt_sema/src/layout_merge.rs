@@ -385,6 +385,11 @@ fn report_look(cx: &mut Ctx, t: TyId, span: velt_common::Span, how: &Seen, field
     );
 }
 
+/// Is object type `d` laid out with others that add fields to it? What its literals leave out is asked then.
+pub(crate) fn shares_layout(cx: &Ctx, d: DefId) -> bool {
+    used_family(cx, d).is_some()
+}
+
 /// The base layout of the family in use that object type `d` is of.
 fn used_family(cx: &Ctx, d: DefId) -> Option<DefId> {
     let l = &cx.objects.layouts;

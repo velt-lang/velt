@@ -1,0 +1,10 @@
+// `any_call_reads_first_reached` for code that no call names: a class's `toString` and `toJSON`.
+const o: any = { m: (k: any) => "a" + k, n: 0 };
+function swap(): number { o.m = (k: any) => "b" + k; return 1; }
+function back(): void { o.m = (k: any) => "a" + k; }
+function say(what: string, x: any): void { console.log(what, x, o.m(0)); back(); }
+class Text { toString(): string { swap(); return "t"; } }
+say("toString", o.m(`${new Text()}`));
+say("String", o.m(String(new Text())));
+class Json { toJSON(): number { return swap(); } }
+say("toJSON", o.m(JSON.stringify({ a: new Json() })));

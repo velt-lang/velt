@@ -14,7 +14,7 @@
 
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, SLOT_CALL, ST_OK, ST_UNSUPPORTED};
+use super::any_member::{SLOT_APPLY, SLOT_CALL, SLOT_GET, ST_OK, ST_THREW, ST_UNSUPPORTED};
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::FnLower;
@@ -248,6 +248,7 @@ impl FnLower<'_, '_> {
             return self.ret_status(ST_UNSUPPORTED);
         }
         let (td, tdesc) = self.any_parts(Operand::Copy(t.clone()), any);
+        self.proxy_plain_fn((&t, &td, &tdesc), (data, key, argv, argc, out), ty);
         let a = [key, argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let mut args = vec![td.clone()];
         args.extend(a);
@@ -273,13 +274,78 @@ impl FnLower<'_, '_> {
         let (fd, fdesc) = self.any_parts(Operand::Copy(f.clone()), any);
         // `p.call(...)` & co. of a proxy of a function, read through the `get` trap (proxy_apply.rs).
         self.proxy_fn_keys((data, key, argv, argc, out), ty, Some((&f, &fdesc)));
-        self.this_fn_method_call((&f, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        self.proxy_array_call(&f, fdesc.clone(), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
+        self.proxy_fn_call((&f, fd, fdesc), (data, argv, argc, out), ty);
+    }
+
+    /// In the call of a member through a proxy without traps, whose target is the owned `any` `t` (parts
+    /// `td`, `tdesc`): where the program has functions that take `this`, the member is read, and a
+    /// function called with the proxy as its `this`. Goes on for a member that isn't read as a function.
+    fn proxy_plain_fn(
+        &mut self,
+        (t, td, tdesc): (&Place, &Operand, &Operand),
+        (data, key, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+    ) {
+        if !self.has_this_fns() {
+            return;
+        }
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let f = Place::local(self.temp(avt));
+        self.any_nothing_into(hir::Nothing::Undefined, &f);
+        let fa = self.addr(f.clone());
+        let args = vec![td.clone(), Operand::Copy(Place::local(key)), fa];
+        let st = self.any_slot(tdesc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        // (An error of a getter is in `f`.)
+        let is = |lw: &mut Self, status: i128| {
+            let of = Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(status, Ty::U8));
+            let is = lw.rvalue_temp(Ty::Bool, of);
+            let (yes, no) = (lw.new_block(), lw.new_block());
+            lw.branch(is, yes, no);
+            lw.switch_to(yes);
+            no
+        };
+        let on = is(self, ST_THREW);
+        let to = self.operand_place(Operand::Copy(Place::local(out)), Ty::Ptr);
+        let to = proj(&to, vir::Proj::Deref(avt));
+        self.assign(to, Rvalue::Use(Operand::Copy(f.clone())));
+        self.any_drop_args_all(argv, argc);
+        self.drop_glue(t.clone(), any);
+        self.ret_status(ST_THREW);
+        self.switch_to(on);
+        let (fd, fdesc) = self.any_parts(Operand::Copy(f.clone()), any);
+        let tag = self.any_tag_of(fdesc.clone());
+        let want = super::cint(super::any::TAG_FUNCTION as i128, Ty::U64);
+        let is_fn = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, want));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is_fn, yes, no);
+        self.switch_to(yes);
+        // A class's method is called on the target.
+        let method = self.is_unbound(fd.clone(), fdesc.clone());
+        let yes = self.new_block();
+        self.branch(method, no, yes);
+        self.switch_to(yes);
+        self.drop_glue(t.clone(), any);
+        self.proxy_fn_call((&f, fd, fdesc), (data, argv, argc, out), ty);
+        self.switch_to(no);
         self.drop_glue(f, any);
+    }
+
+    /// The call of the owned member `f` a proxy gave, with the proxy as its `this`, and the slot's return.
+    fn proxy_fn_call(
+        &mut self,
+        (f, fd, fdesc): (&Place, Operand, Operand),
+        (data, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+    ) {
+        let any = self.cx.any_ty();
+        self.this_fn_method_call((f, any, &fd, &fdesc), (data, argv, argc, out), ty);
+        self.proxy_array_call(f, fdesc.clone(), (data, argv, argc, out), ty);
+        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+        let args = [vec![fd], a.to_vec()].concat();
+        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
+        let st = self.any_slot(fdesc, SLOT_APPLY, args, p);
+        self.drop_glue(f.clone(), any);
         self.terminate(Terminator::Return(st));
     }
 

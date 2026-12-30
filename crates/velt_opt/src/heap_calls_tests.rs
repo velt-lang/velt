@@ -335,3 +335,92 @@ fn an_optimized_program_keeps_no_spare_room() {
         }
     }
 }
+
+/// `program(true)`, a small function of std's and `user`, which calls it and allocates 16 bytes.
+fn with_a_user() -> Program {
+    let mut p = program(true);
+    let u = Ty::U64;
+    let small = FuncId(p.funcs.len() as u32);
+    let mut fb = FuncBuilder::internal("_V3stdP2fs3one", &[u], u);
+    let b = fb.block();
+    fb.ret(b, copy_local(fb.param(0)));
+    p.funcs.push(fb.finish());
+    let mut fb = FuncBuilder::export("user", &[u], u);
+    let (n, block) = (fb.local(u), fb.local(Ty::Ptr));
+    let b = fb.block();
+    let args = vec![copy_local(fb.param(0))];
+    let b = fb.call(b, Callee::Func(small), args, Some(n));
+    let args = vec![int(16, u), int(8, u)];
+    let b = fb.call(b, Callee::Extern(ExternId(0)), args, Some(block));
+    fb.ret(b, copy_local(n));
+    p.funcs.push(fb.finish());
+    p
+}
+
+type PutAway = fn(&mut Function);
+
+/// The functions `velt dev` puts away come out of its debug pipeline as the others do, and each is read
+/// as it stays. Not read: one whose calls need a wrapper, which is made last, and the hooks.
+#[test]
+fn bodies_put_away_are_optimized_as_the_others_and_read_as_they_stay() {
+    let kept = |put_away: PutAway| {
+        let mut p = with_a_user();
+        p.funcs.iter_mut().for_each(put_away);
+        let (mut t, mut running) = (crate::PassTimings::new(), crate::DevParams::default());
+        fn read(_: &Program) -> crate::Reader<'_, String> {
+            Box::new(|_, f| format!("{f:?}"))
+        }
+        let (_, read) = crate::optimize_debug_kept(&mut p, &mut t, &mut running, read).unwrap();
+        p.unpack();
+        assert_valid(&p);
+        (p, read)
+    };
+    let (out, none) = kept(|_| ());
+    assert!(none.iter().all(Option::is_none), "nothing was put away");
+    let (away, read) = kept(Function::pack);
+    let (noted, read_noted) = kept(Function::pack_noting);
+    assert_eq!(format!("{:?}", noted.funcs), format!("{:?}", out.funcs));
+    assert_eq!(read_noted, read);
+    assert_eq!(format!("{:?}", away.funcs), format!("{:?}", out.funcs));
+    let user = func(&away, "user");
+    assert_eq!(
+        callees(user.1),
+        [Callee::Func(FuncId(0))],
+        "std's is inlined"
+    );
+    let named = |i: usize| away.funcs[i].symbol.as_str();
+    let seen: Vec<usize> = (0..read.len()).filter(|&i| read[i].is_some()).collect();
+    assert!(seen.contains(&(user.0 .0 as usize)), "{seen:?}");
+    for i in seen {
+        assert!(i > 2 && named(i) != "main", "`{}` still changes", named(i));
+        assert_eq!(
+            read[i],
+            Some(format!("{:?}", away.funcs[i])),
+            "{}",
+            named(i)
+        );
+    }
+}
+
+/// What is wrong with a function as it was lowered is the pipeline's answer.
+#[test]
+fn a_wrong_function_put_away_is_named_before_any_pass() {
+    let ways: [PutAway; 3] = [|_| (), Function::pack, Function::pack_noting];
+    // `user` calls std's small function, and `main` no such one: named with its calls noted.
+    for (put_away, wrong) in ways.into_iter().flat_map(|w| [(w, "user"), (w, "main")]) {
+        let mut p = with_a_user();
+        let f = p.funcs.iter_mut().find(|f| f.symbol == wrong).unwrap();
+        f.blocks.last_mut().unwrap().term = Terminator::Goto(BlockId(99));
+        p.funcs.iter_mut().for_each(put_away);
+        let (mut t, mut running) = (crate::PassTimings::new(), crate::DevParams::default());
+        fn read(_: &Program) -> crate::Reader<'_, ()> {
+            Box::new(|_, _| ())
+        }
+        let errs = crate::optimize_debug_kept(&mut p, &mut t, &mut running, read);
+        let Err(errs) = errs else {
+            panic!("`{wrong}` is wrong")
+        };
+        let errs = errs.join("\n");
+        assert!(errs.contains(wrong), "{wrong}: {errs}");
+    }
+}
