@@ -408,7 +408,11 @@ impl Ctx<'_> {
         }
         let sites = self.dynamic_casts();
         let (unseen, kept) = seen_casts(&sites);
-        let set = set_casts(&sites);
+        let mut set = set_casts(&sites);
+        // One in generic code (`x as T`) is of each type it is made for.
+        if set.iter().any(|&t| self.has_type_params(t)) {
+            set.extend(self.instantiated_view_targets());
+        }
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !unseen.contains(at));
         let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();

@@ -5,7 +5,7 @@
 //!
 //! The variables a value goes through are one group: the one it is parsed into, those declared with it or
 //! a part of it, and a loop's over it. Each use of one must be known here to hand nothing on: a cast to an
-//! object type, a test, a step of the loop, a write into it (which the group's own casts look at). Any
+//! object type, a test, a step of the loop, a primitive written into it (which the group's own casts look at). Any
 //! other use, and any closure over one, and the whole group counts as handed on.
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -188,8 +188,16 @@ impl Sites<'_, '_> {
                     }
                     self.know(x);
                 }
-                // What is written is a use of its own.
-                (Intrinsic::AnySet, [x, ..]) => self.know(x),
+                // What is written is a use of its own. An object put into a value is one others may have.
+                (Intrinsic::AnySet, [x, rest @ ..]) => {
+                    let plain = |v: &Expr| match &v.kind {
+                        E::ToDyn { expr, .. } => super::plain(self.cx, expr.ty),
+                        _ => super::plain(self.cx, v.ty),
+                    };
+                    if rest.last().is_some_and(plain) {
+                        self.know(x);
+                    }
+                }
                 _ if looks::tests(*i) => args.iter().for_each(|x| self.know(x)),
                 _ => {}
             },
