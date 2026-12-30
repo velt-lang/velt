@@ -88,6 +88,7 @@ mod error_message;
 mod error_params;
 pub mod expansive_types;
 mod extra_keys;
+mod facts;
 mod ffi_ptr;
 mod field_inference;
 mod field_literals;
