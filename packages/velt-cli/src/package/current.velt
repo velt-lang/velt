@@ -6,12 +6,12 @@ import { readDirSync } from "velt/fs";
 import { join } from "velt/path";
 import { cwd } from "velt/process";
 import {
-  findPackageRoot,
   findWorkspaceRoot,
   fromHost,
   isFile,
   Locations,
   manifestAt,
+  packageAround,
   VpmError,
 } from "vpm";
 
@@ -29,7 +29,7 @@ export function currentDirectory(): string throws VpmError {
 /** The root of the package around the current directory. */
 export function currentPackage(): string throws VpmError {
   const dir = currentDirectory();
-  const root = findPackageRoot(dir);
+  const root = packageAround(dir);
   if (root == null) {
     throw new VpmError(noPackage(dir));
   }

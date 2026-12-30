@@ -174,6 +174,9 @@ impl<'h> Cx<'h> {
             ("path_shown", Said::At(at)) => {
                 return Some(self.path_shown(at.file)?.say());
             }
+            ("declared_at", Said::Def(d)) => {
+                return Some(self.declared_at(*d)?.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }

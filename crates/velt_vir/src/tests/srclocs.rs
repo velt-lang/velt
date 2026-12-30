@@ -37,6 +37,8 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
     let opts = LowerOptions {
         source_map: Some(sm),
         std_root: None,
+        file_names: None,
+        debug_as_shown: false,
         cell_checks: false,
         debug_info: false,
         debug_std: false,
@@ -54,6 +56,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         executor_object: false,
         entries: false,
         asked: None,
+        packs_after: None,
     };
     let v = crate::lower_with(p, &opts);
     if let Err(errs) = crate::verify(&v) {

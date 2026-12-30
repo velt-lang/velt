@@ -18,6 +18,7 @@ import {
   publishedVersion,
   VpmError,
   Workspace,
+  workspaceNotUsed,
 } from "vpm";
 import { currentDirectory, warnUnusedRegistry } from "./current";
 
@@ -64,8 +65,9 @@ export function membersToPublish(selection: Selection): {
   const cwd = currentDirectory();
   const root = findWorkspaceRoot(cwd);
   if (root == null) {
+    const why = workspaceNotUsed(cwd);
     throw new UsageError(
-      `\`--workspace\` and \`-p\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it`,
+      `\`--workspace\` and \`-p\` select members of a workspace, and there is no ${WORKSPACE_FILE} in \`${cwd}\` or above it${why == null ? "" : ` (${why})`}`,
     );
   }
   const workspace = Workspace.load(root);
