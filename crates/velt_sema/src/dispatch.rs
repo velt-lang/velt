@@ -10,6 +10,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ctx::Ctx;
@@ -208,19 +209,35 @@ pub(crate) struct Rounds {
     next: BTreeSet<usize>,
     /// The function being visited.
     at: usize,
-    /// The functions that read each def's requirements.
-    readers: FxHashMap<DefId, Vec<usize>>,
+    /// The functions that read each def's requirements. A set: every function of a program may read one
+    /// method of std.
+    readers: FxHashMap<DefId, FxHashSet<Reader>>,
+}
+
+/// A function by its index in [`Rounds`]. The tests count how often one is compared with another.
+#[derive(Clone, Copy, Eq)]
+struct Reader(usize);
+
+impl Hash for Reader {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl PartialEq for Reader {
+    fn eq(&self, other: &Reader) -> bool {
+        #[cfg(test)]
+        tests::COMPARED.set(tests::COMPARED.get() + 1);
+        self.0 == other.0
+    }
 }
 
 impl Rounds {
     /// Every function is visited in the first round; `reads`: (function, def it reads).
     pub(crate) fn new(n: usize, reads: impl IntoIterator<Item = (usize, DefId)>) -> Rounds {
-        let mut readers: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
+        let mut readers: FxHashMap<DefId, FxHashSet<Reader>> = FxHashMap::default();
         for (f, d) in reads {
-            let rs = readers.entry(d).or_default();
-            if rs.last() != Some(&f) {
-                rs.push(f);
-            }
+            readers.entry(d).or_default().insert(Reader(f));
         }
         Rounds {
             current: (0..n).collect(),
@@ -242,15 +259,17 @@ impl Rounds {
     /// The function at `reader` reads `d`'s requirements too (a dependency found during a
     /// visit: `inst_sites::resolve_param_calls`).
     pub(crate) fn read(&mut self, reader: usize, d: DefId) {
-        let rs = self.readers.entry(d).or_default();
-        if !rs.contains(&reader) {
-            rs.push(reader);
-        }
+        self.readers.entry(d).or_default().insert(Reader(reader));
+    }
+
+    /// The functions that read `d`'s requirements, in no order.
+    pub(crate) fn readers(&self, d: DefId) -> impl Iterator<Item = usize> + '_ {
+        self.readers.get(&d).into_iter().flatten().map(|r| r.0)
     }
 
     /// The requirements of `d` grew while visiting the current function.
     pub(crate) fn changed(&mut self, d: DefId) {
-        for &r in self.readers.get(&d).into_iter().flatten() {
+        for &Reader(r) in self.readers.get(&d).into_iter().flatten() {
             if r > self.at {
                 self.current.insert(r);
             } else {
@@ -305,3 +324,6 @@ crate::units::codec::structs! {
         impls,
     }
 }
+
+#[cfg(test)]
+mod tests;
