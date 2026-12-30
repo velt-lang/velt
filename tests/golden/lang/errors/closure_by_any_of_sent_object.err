@@ -36,9 +36,9 @@ closure_by_any_of_sent_object.velt:330:7: it is stored in `caught` of an `any` h
 closure_by_any_of_sent_object.velt:341:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:343:5: but it is stored in a `PEither[]`, which is sent on a channel here
 closure_by_any_of_sent_object.velt:340:5: it is stored in `either` of an `any` here
-closure_by_any_of_sent_object.velt:351:7: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_by_any_of_sent_object.velt:351:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:353:5: but it is stored in a `PSlot[]`, which is sent on a channel here
-closure_by_any_of_sent_object.velt:361:7: error: this closure modifies captured `n`, so it must stay on the task that created it
+closure_by_any_of_sent_object.velt:361:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:363:5: but it is stored in a `PCalled[]`, which is sent on a channel here
 closure_by_any_of_sent_object.velt:369:7: error: this function can be called on another thread, and it changes `n`
 closure_by_any_of_sent_object.velt:371:5: but it is stored in a `PLater[]`, which is sent on a channel here
