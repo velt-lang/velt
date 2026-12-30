@@ -46,6 +46,7 @@ fn unchanged_sources_are_read_once() {
         compiling: &|| {},
         first_for_target: &|| {},
         stop: &Default::default(),
+        kept: None,
     };
     let read = std::cell::Cell::new(0);
     // The files read for the key, which is always the one by their contents.
@@ -101,6 +102,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            kept: None,
         })
         .unwrap()
     };
@@ -188,6 +190,7 @@ fn the_key_covers_the_target_s_platforms() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            kept: None,
         };
         full_key(&req).unwrap()
     };
@@ -442,6 +445,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             compiling: &|| {},
             first_for_target: &|| {},
             stop: &Default::default(),
+            kept: None,
         })
         .unwrap()
     };
@@ -449,4 +453,107 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
     assert_ne!(first, key_with(None));
     std::fs::write(include.join(VELT_H), "/* 2 */\n").unwrap();
     assert_ne!(first, key_with(Some(&include)));
+}
+
+/// Bundles by their key, in memory.
+#[derive(Default)]
+struct InMemory(std::cell::RefCell<BTreeMap<String, Vec<u8>>>);
+
+impl Kept for InMemory {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    fn put(&self, key: &str, packed: &[u8]) {
+        self.0.borrow_mut().insert(key.to_string(), packed.to_vec());
+    }
+}
+
+/// A checkout takes the bundle another one built of the same sources, and only that. One whose sources
+/// changed while it was built is of nobody else's, nor is a crate's.
+#[test]
+fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = "x86_64-unknown-linux-gnu";
+    let store = InMemory::default();
+    let checkout = |name: &str, manifest: &str, source: &str| {
+        let root = tmp.path().join(name);
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        std::fs::write(root.join("package.velt"), manifest).unwrap();
+        std::fs::write(root.join("native/a.c"), source).unwrap();
+        (root, Manifest::parse(manifest).unwrap())
+    };
+    let with = |(root, manifest): &(PathBuf, Manifest), f: &dyn Fn(&CBuildRequest, &Path)| {
+        let out = root.join("target/bundle");
+        let req = CBuildRequest {
+            root,
+            manifest,
+            target,
+            out: &out,
+            origin: NativeOrigin::BuiltFromSource,
+            velt_h: None,
+            compiling: &|| {},
+            first_for_target: &|| {},
+            stop: &Default::default(),
+            kept: Some(&store),
+        };
+        f(&req, &root.join("tmp"));
+    };
+    // What zig would leave in `dir`.
+    let made = |req: &CBuildRequest, dir: &Path| {
+        let files = c_library_files("p", "tiny", target);
+        for file in [Some(&files.shared), files.static_lib.as_ref()] {
+            let file = dir.join(file.unwrap());
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "library").unwrap();
+        }
+        let meta = NativeMeta {
+            package: "p".into(),
+            version: req.manifest.package.version.clone(),
+            target: target.into(),
+            abi: 0,
+            exports: BTreeMap::new(),
+            c: BTreeMap::from([("tiny".to_string(), files)]),
+        };
+        std::fs::write(dir.join(META_FILE), meta.to_json()).unwrap();
+    };
+    let first = checkout("first", MANIFEST, "int a;\n");
+    with(&first, &|req, dir| {
+        let key = full_key(req).unwrap();
+        assert!(!kept::take(req, &key, dir), "nothing is kept yet");
+        made(req, dir);
+        kept::keep(req, &key, dir);
+    });
+    assert_eq!(store.0.borrow().len(), 1);
+    with(&checkout("second", MANIFEST, "int a;\n"), &|req, dir| {
+        assert!(kept::take(req, &full_key(req).unwrap(), dir));
+        let library = dir.join(c_library_files("p", "tiny", target).shared);
+        assert_eq!(std::fs::read(library).unwrap(), b"library");
+    });
+    // Another text, and a bundle under a key that isn't its own.
+    with(&checkout("third", MANIFEST, "int b;\n"), &|req, dir| {
+        assert!(!kept::take(req, &full_key(req).unwrap(), dir));
+    });
+    let newer = MANIFEST.replace("1.0.0", "1.0.1");
+    with(&checkout("newer", &newer, "int a;\n"), &|req, dir| {
+        let key = store.0.borrow().keys().next().unwrap().clone();
+        assert!(!kept::take(req, &key, dir) && !dir.exists());
+    });
+    // Changed while zig read it.
+    with(&checkout("edited", MANIFEST, "int c;\n"), &|req, dir| {
+        let key = full_key(req).unwrap();
+        made(req, dir);
+        std::fs::write(req.root.join("native/a.c"), "int d;\n").unwrap();
+        kept::keep(req, &key, dir);
+    });
+    let of_crate = MANIFEST.replace(
+        "sources: [\"native/a.c\"], defines: { X: \"1\" }",
+        "crate: \"native/k\", headers: [\"native/k.h\"]",
+    );
+    with(&checkout("crate", &of_crate, "int a;\n"), &|req, dir| {
+        made(req, dir);
+        kept::keep(req, "key", dir);
+        assert!(!kept::take(req, "key", &dir.join("other")));
+    });
+    assert_eq!(store.0.borrow().len(), 1, "one bundle was kept");
 }

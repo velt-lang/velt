@@ -76,6 +76,7 @@ pub fn native_build(target: Option<String>) -> Result<(), String> {
         compiling: &|| {},
         first_for_target: &|| crate::native::first_for_target(&target),
         stop: &Default::default(),
+        kept: None,
     })?;
     let meta = NativeMeta::read(&out)?;
     let count = meta.c.len();

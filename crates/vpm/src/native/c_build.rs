@@ -23,8 +23,10 @@ use crate::native::{
 };
 
 mod apple_sdk;
+mod kept;
 mod runs;
 mod system_names;
+pub use kept::Kept;
 pub use runs::{leave_cores, Stop};
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
@@ -76,6 +78,9 @@ pub struct CBuildRequest<'a> {
     pub first_for_target: &'a dyn Fn(),
     /// Ends the build where somebody else may: it fails then.
     pub stop: &'a Stop,
+    /// The bundles built in other directories, to take this one from ([`kept`]); `None` for one that is to
+    /// be built, to publish it say.
+    pub kept: Option<&'a dyn Kept>,
 }
 
 /// The bundle of `req`: the one at `req.out` when its key is current, else built. One process at
@@ -91,6 +96,20 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             return Ok(lib);
         }
     }
+    // Its own name: a compiler of a process that was ended may still write to that one's.
+    let tmp = (req.out).with_extension(format!("tmp-{}", std::process::id()));
+    clean_left(req.out)?;
+    let place = |req: CBuildRequest| {
+        clean(req.out)?;
+        std::fs::rename(&tmp, req.out)
+            .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
+        // Best effort: without it the next build runs zig again.
+        let _ = std::fs::write(&key_file, &key);
+        NativeLib::open(req.out, req.origin)
+    };
+    if kept::take(&req, &key, &tmp) {
+        return place(req);
+    }
     (req.compiling)();
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
@@ -105,11 +124,6 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
-    // Its own name: a compiler of a process that was ended may still write to that one's.
-    let tmp = req
-        .out
-        .with_extension(format!("tmp-{}", std::process::id()));
-    clean_left(req.out)?;
     let built = (|| {
         let tool = Tool {
             zig: &zig,
@@ -140,12 +154,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     if let Some(mark) = linked {
         let _ = std::fs::create_dir_all(&cache).and_then(|()| std::fs::write(mark, ""));
     }
-    clean(req.out)?;
-    std::fs::rename(&tmp, req.out)
-        .map_err(|e| format!("cannot write `{}`: {e}", req.out.display()))?;
-    // Best effort: without it the next build runs zig again.
-    let _ = std::fs::write(&key_file, key);
-    NativeLib::open(req.out, req.origin)
+    kept::keep(&req, &key, &tmp);
+    place(req)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
@@ -205,9 +215,7 @@ fn current_key(
             return Ok(key.to_string());
         }
     }
-    let found = key(req, &|path| {
-        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
-    })?;
+    let found = contents_key(req, read)?;
     // Not of files that changed while they were read. Not written: they are read again next time.
     if let Some(states) = states.filter(|s| of_states().as_ref() == Some(s)) {
         if let Some(dir) = states_file.parent() {
@@ -216,6 +224,16 @@ fn current_key(
         let _ = crate::json_file::write_atomic(&states_file, &format!("{states} {found}\n"));
     }
     Ok(found)
+}
+
+/// The [`key`] of the files' contents.
+fn contents_key(
+    req: &CBuildRequest,
+    read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
+    key(req, &|path| {
+        read(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
+    })
 }
 
 /// A hash of everything a bundle is built from: this build's flags and zig's version, the target,

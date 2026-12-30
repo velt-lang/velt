@@ -151,3 +151,37 @@ fn after_a_changed_c_source_the_program_is_linked_again_once() {
     assert!(!build().contains(unchanged));
     assert_eq!(run_host(&app, &home, &[], false), "242\n4\n8\n");
 }
+
+/// A second checkout takes the library the first one built, by its contents: no zig is there to build it.
+/// Another text is another library.
+#[test]
+fn another_checkout_builds_no_library_again() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = zig_home::home(dir.path());
+    // (A check against the headers would run zig in each checkout.)
+    let unchecked = native("").replace("headers: [\"native/tiny.h\"]", "unchecked: true");
+    let checkout = |name: &str| {
+        let root = dir.path().join(name);
+        package(&root.join("tiny"), &unchecked);
+        let by = "{ path: \"../tiny\" }";
+        app(&root.join("app"), "allowNative: [\"tiny\"], ", by);
+        // A text no other test has.
+        std::fs::write(root.join("tiny/native/tiny.c"), source(7000)).unwrap();
+        root
+    };
+    let cache = dir.path().join("cache").to_string_lossy().into_owned();
+    let own = [("VELT_BUILD_CACHE", cache.as_str())];
+    let no_zig = [own[0], ("VELT_ZIG", "/velt-test/no-such-zig")];
+    let (first, second) = (checkout("first"), checkout("second"));
+    let says = "7042\n4\n9\n";
+    assert_eq!(run_host(&first.join("app"), &home, &own, false), says);
+    assert_eq!(run_host(&second.join("app"), &home, &no_zig, false), says);
+    std::fs::write(second.join("tiny/native/tiny.c"), source(8000)).unwrap();
+    let app = second.join("app");
+    let o = velt(&app, &home, &no_zig, &["run"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("no-such-zig"), "{}", text(&o));
+    assert_eq!(run_host(&app, &home, &own, false), "8042\n4\n9\n");
+    assert_eq!(run_host(&first.join("app"), &home, &no_zig, false), says);
+}

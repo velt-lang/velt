@@ -105,8 +105,27 @@ fn build(
         },
         first_for_target: &|| first_for_target(target),
         stop,
+        kept: Some(&InCache),
     })
 }
+
+/// The bundles of C libraries in the build cache, for every checkout that has the same sources.
+struct InCache;
+
+impl c_build::Kept for InCache {
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        crate::build_cache::cache()?.get(KIND, key.as_bytes())
+    }
+
+    fn put(&self, key: &str, packed: &[u8]) {
+        if let Some(cache) = crate::build_cache::cache() {
+            cache.put(KIND, key.as_bytes(), packed);
+        }
+    }
+}
+
+/// The build cache's kind of entry.
+const KIND: &str = "c-bundle";
 
 /// A program's C libraries as its link or its host takes them.
 pub struct Linked {

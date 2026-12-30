@@ -559,7 +559,7 @@ pub(crate) fn dir_entry(dir: &Path, hash: &str) -> String {
 /// The `objects` of the stamp at `path` when it is of `key` and everything it records is
 /// unchanged.
 pub(crate) fn still_valid(path: &Path, key: &Key) -> Option<usize> {
-    read(path, key).map(|(objects, _, _)| objects)
+    read(path, key).map(|held| held.objects)
 }
 
 /// Write stamp `text` to `path` whole: into a temporary file renamed into place, so a build
@@ -574,15 +574,16 @@ pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// The program of the stamp at `path`, unchanged itself, was linked again to `exe`, as a C library of a
-/// package was made anew: the stamp's entry of the executable is of the new one from here on. Its time
-/// stays, which says how far the times of the files in it can be trusted ([`file_unchanged`]). Best
-/// effort: without it the next build compiles the program again.
-pub(super) fn linked_again(path: &Path, exe: &Path) {
+/// The program of the stamp at `path`, unchanged itself (`held`), was linked again to `exe`, as a C library
+/// of a package was made anew: the stamp's entry of the executable is of the new one from here on. Its time
+/// stays, which says how far the times of the files in it can be trusted ([`file_unchanged`]). Not where
+/// another build has left its own stamp meanwhile, which is of another program. Best effort: without it the
+/// next build compiles the program again.
+pub(super) fn linked_again(path: &Path, held: &Holds, exe: &Path) {
     let renew = || {
-        let text = std::fs::read_to_string(path).ok()?;
+        let new = with_link(&held.text, exe, probe::stat(exe)?)?;
         let written = std::fs::metadata(path).ok()?.modified().ok()?;
-        let new = with_link(&text, exe, probe::stat(exe)?)?;
+        (std::fs::read_to_string(path).ok()? == held.text).then_some(())?;
         let mut tmp = path.as_os_str().to_os_string();
         tmp.push(format!(".{}.tmp", std::process::id()));
         let tmp = PathBuf::from(tmp);
@@ -662,14 +663,30 @@ pub(super) fn known(path: &Path) -> std::collections::BTreeMap<OsString, probe::
     known
 }
 
-/// [`check`] of the stamp at `path`, against the time it was written: the number of unit
-/// objects, the std cache's objects the link also needs, and the system libraries of its C
-/// functions.
-pub(super) fn read(path: &Path, key: &Key) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
+/// A stamp that holds ([`read`]).
+pub(super) struct Holds {
+    /// The number of unit objects.
+    pub objects: usize,
+    /// The std cache's objects the link also needs.
+    pub std: Vec<PathBuf>,
+    /// The system libraries of its C functions.
+    pub c_libs: Vec<String>,
+    /// What it says.
+    text: String,
+}
+
+/// [`check`] of the stamp at `path`, against the time it was written.
+pub(super) fn read(path: &Path, key: &Key) -> Option<Holds> {
     let text = std::fs::read_to_string(path).ok()?;
     let written = probe::stat(path).map(|(_, t)| t);
-    let output = path.with_extension("");
-    check_all(&text, key, written, Some(&probe::Output::of(&output)))
+    let output = probe::Output::of(&path.with_extension(""));
+    let (objects, std, c_libs) = check_all(&text, key, written, Some(&output))?;
+    Some(Holds {
+        objects,
+        std,
+        c_libs,
+        text,
+    })
 }
 
 /// Whether the stamp `text`, written at `written` (nanoseconds since 1970), still describes the
