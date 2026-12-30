@@ -9,7 +9,7 @@
 //! The file holds [`MAGIC`], both lengths (8 bytes each, little endian), the object without
 //! pads and the one with them. Its key, manifest and hash are those of any object.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator, Ty};
 
@@ -93,6 +93,19 @@ pub(super) fn put(
 ) -> Result<Vec<PathBuf>, String> {
     let one = |(n, from): (usize, &PathBuf)| put_one(place, &format!("hook{n}"), from, catches);
     objects.iter().enumerate().map(one).collect()
+}
+
+/// The object `from`, or, where the file has two, the one for a program that catches panics, as `name` in
+/// `dir`.
+pub(super) fn catching(dir: &Path, name: &str, from: &Path) -> std::io::Result<PathBuf> {
+    let mut file = std::fs::File::open(from)?;
+    let Some(len) = select(&mut file, true)? else {
+        return Ok(from.to_path_buf());
+    };
+    let to = dir.join(name);
+    let mut part = std::io::Read::take(file, len);
+    std::io::copy(&mut part, &mut std::fs::File::create(&to)?)?;
+    Ok(to)
 }
 
 /// [`put`] of one object, as `name`.

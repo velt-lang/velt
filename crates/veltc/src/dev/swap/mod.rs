@@ -326,6 +326,8 @@ fn again(verbose: bool, why: &str) -> Option<Reloaded> {
 
 /// Why a reload is built again: a file it read holds another text now.
 const CHANGED_MEANWHILE: &str = "the files changed meanwhile";
+/// Why a version restarts that can't go on with the process's library of std's lasting modules.
+const LASTING_CHANGED: &str = "a file of std's lasting modules changed";
 /// Why a reload is built again: it takes the hook library, and would restart the program.
 const LIBRARY_RESTARTS: &str = "with std's prebuilt hook library the program would restart";
 
@@ -471,6 +473,9 @@ fn attempt(
             .representation_change(next)
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
+    // What holds the program's state is in the library this process has, and not in a version that had to compile it in.
+    let refused = || (!warm && driver::lasting::refused()).then(|| LASTING_CHANGED.to_string());
+    let changed = changed.or_else(refused);
     let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {

@@ -265,6 +265,7 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         dev_program: None,
         ahead: Default::default(),
         library: None,
+        lasting: driver::lasting::library(),
         generators: vec![],
         c_libs: vec![],
         c_inputs: vec![],

@@ -53,6 +53,8 @@ pub struct Carried {
     pub ahead: Ahead,
     /// std's hook library as the last cold check took it, which a warm version keeps.
     pub library: Option<driver::HookLibrary>,
+    /// Likewise the library of std's lasting modules.
+    pub lasting: Option<driver::HookLibrary>,
     /// What the generators read at the last cold check, whose code a warm version keeps.
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
@@ -109,6 +111,7 @@ impl Carried {
             c: false,
             ahead: Default::default(),
             library: handed.and_then(|h| h.library.clone()),
+            lasting: handed.and_then(|h| h.lasting.clone()),
             generators: vec![],
             c_libs: vec![],
             c_inputs: vec![],
@@ -136,6 +139,7 @@ impl Carried {
         self.known = true;
         self.c = sess.has_c;
         self.library = driver::library_checked();
+        self.lasting = driver::lasting::library();
         self.generators = sess.generator_inputs.clone();
         self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
@@ -206,12 +210,12 @@ impl Carried {
         };
         let start = Instant::now();
         let own = own.own().cloned().collect();
-        let library = self.library.as_ref();
+        let libraries = [&self.library, &self.lasting].map(Option::as_ref);
         let bytes = handed::written(
             program,
             (seed, params),
             &self.closures,
-            library,
+            libraries,
             files,
             own,
             [&self.generators, &self.c_libs, &self.c_inputs],

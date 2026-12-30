@@ -29,6 +29,8 @@ pub(crate) struct EntryFacts {
     /// In a check by units: the hooks of the executor's object lowering may call, once the program
     /// calls one of it ([`take_from_unit`]).
     executor_hooks: Vec<DefId>,
+    /// The executor's exports are its object's ([`leave_exports`]).
+    exports_left: bool,
     /// `CheckOptions::entry_world`.
     pub(crate) world: bool,
 }
@@ -316,11 +318,16 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
                 && unit_links(cx, prebuilt::EXECUTOR)
                 && l.entries.is_some_and(|entry| entry(start).is_some())
         }
-        None => {
-            crate::body::lazy_std::entries_linked(cx)
-                && (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
-        }
+        None => match cx.loads {
+            Some(l) => {
+                crate::body::lazy_std::entries_linked(cx)
+                    && l.entries.is_some_and(|entry| entry(start).is_some())
+            }
+            // A kept check's reload has no build to ask: what its check was told.
+            None => cx.entry.exports_left,
+        },
     };
+    cx.entry.exports_left = there;
     if there {
         for d in own {
             exported.remove(&d);
