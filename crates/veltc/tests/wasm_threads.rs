@@ -360,6 +360,41 @@ fn a_trap_writes_what_stdout_holds() {
     }
 }
 
+/// The linker writes the name of its output into the module, and that was a temporary file with the number of
+/// the process in it: two builds of one program were never the same bytes (#8171).
+#[test]
+fn every_build_gives_the_same_bytes() {
+    for target in ["wasm32-unknown-unknown", "wasm32-unknown-unknown-threads"] {
+        for flags in [&[][..], &["--release"]] {
+            let Some(module) = threads_module::build("tails", flags, None, target) else {
+                return;
+            };
+            let first = std::fs::read(&module).expect("the module");
+            let dir = module.parent().expect("a directory");
+            // Again in the same place, which a debug build knows, and linked again.
+            std::fs::remove_file(&module).expect("the module");
+            let again = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .current_dir(dir)
+                .args(["build", "--target", target])
+                .args(flags)
+                .args(["tails.velt", "-o"])
+                .arg(&module)
+                .output()
+                .expect("run velt");
+            assert!(again.status.success(), "{again:?}");
+            let second = std::fs::read(&module).expect("the module");
+            assert!(first == second, "{target} {flags:?}: other bytes");
+            let left = (std::fs::read_dir(dir).expect("its directory").flatten())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .find(|n| n.contains(".link-") && !n.ends_with(".link-stamp"));
+            assert_eq!(left, None, "left by {target} {flags:?}");
+            let _ = std::fs::remove_dir_all(dir);
+            let named = |name: &[u8]| first.windows(name.len()).any(|w| w == name);
+            assert!(named(b"tails.wasm"), "{target} {flags:?}: its name");
+        }
+    }
+}
+
 /// Both streams can have text left when main returns or process.exit ends the program.
 #[test]
 fn the_console_finishes_both_streams() {
