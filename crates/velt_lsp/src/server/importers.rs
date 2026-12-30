@@ -1,5 +1,5 @@
 //! Who imports a name that a rename gives another: the files outside the document's program, open or
-//! below the workspace's folders. The rename doesn't change them, so with one it is refused.
+//! on disk. The rename doesn't change them, so with one it is refused, and also where that can't be told.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,68 +10,73 @@ use super::Server;
 use crate::code_actions::exports::{imports_of, names_module};
 use crate::documents::uri_to_path;
 use crate::imports::same_file;
+use crate::workspace_symbols::SKIPPED_DIRS;
+use crate::{analysis, ProgramLoader};
 
 /// At most this many files are named in the refusal.
 const NAMED: usize = 3;
+/// A folder with more source files isn't looked through: the rename is refused.
+const MAX_FILES: usize = if cfg!(test) { 40 } else { 20_000 };
+
+/// The imports of files, by path.
+type Files = BTreeMap<PathBuf, Vec<ast::Import>>;
 
 impl Server<'_> {
-    /// Refuses a rename that takes the names `lost` from the exports of modules, if a file other than those
-    /// it reaches, `inside`, imports one.
+    /// Refuses a rename to `new` that takes the names `lost` from the exports of modules, if a file other
+    /// than those it reaches, `inside`, imports one, or may.
     pub(super) fn no_importer_is_left(
-        &mut self,
-        lost: Vec<(PathBuf, String)>,
-        inside: Vec<(PathBuf, Vec<ast::Import>)>,
+        &self,
+        mut lost: Vec<(PathBuf, String)>,
+        new: &str,
+        inside: Files,
     ) -> Result<(), String> {
-        let Some((_, name)) = lost.first() else {
+        let Some((module, name)) = lost.first().cloned() else {
             return Ok(());
         };
-        let name = name.clone();
-        let open: BTreeMap<PathBuf, Vec<ast::Import>> = (self.docs.uris().iter())
-            .filter_map(|uri| {
-                let imports = imports_of(&self.current(uri)?.module().ast);
-                Some((uri_to_path(uri), imports))
-            })
-            .collect();
-        let loader = self.loader;
-        let names = |from: &Path, spec: &str, module: &Path| match loader.resolve_module(spec, from)
-        {
-            Some(file) => same_file(&file, module),
-            None => !loader.resolves_modules() && names_module(from, spec, module),
+        let Some(mut files) = self.on_disk(&module, &[&name, new]) else {
+            return Err(format!(
+                "`{name}` is exported, and there are too many files here to say whether another one imports it"
+            ));
         };
-        let on_disk = self.disk_symbols.imports(&self.roots);
-        let mut files: BTreeMap<&Path, &[ast::Import]> = on_disk.collect();
-        files.extend(open.iter().map(|(p, i)| (p.as_path(), i.as_slice())));
-        files.extend(inside.iter().map(|(p, i)| (p.as_path(), i.as_slice())));
+        for uri in self.docs.uris() {
+            if let Some(current) = self.current(&uri) {
+                files.insert(uri_to_path(&uri), imports_of(&current.module().ast));
+            }
+        }
+        files.extend(inside.iter().map(|(p, i)| (p.clone(), i.clone())));
 
-        // A module that exports all of another gives the name on.
-        let mut lost = lost;
+        // A module that exports all of another gives the name on, the old one before and the new one after:
+        // who has imported another's `new` through it would get this one.
         let mut found: Vec<&Path> = vec![];
         let mut next = 0;
         while next < lost.len() {
             let (module, name) = lost[next].clone();
             next += 1;
             for (path, imports) in &files {
-                let of_module = |i: &&ast::Import| {
-                    let takes = i.names.iter().any(|n| n.name.name == name);
-                    (takes || i.all || i.namespace.is_some()) && names(path, &i.from, &module)
-                };
-                for import in imports.iter().filter(of_module) {
-                    let given = (path.to_path_buf(), name.clone());
-                    match import.all && import.namespace.is_none() {
-                        true if !lost.contains(&given) => lost.push(given),
-                        true => {}
-                        false => found.push(path),
+                for import in imports {
+                    let takes = |n: &ast::ImportName| n.name.name == name || n.name.name == new;
+                    let whole = import.all || import.namespace.is_some();
+                    if !(whole || import.names.iter().any(takes))
+                        || !may_name(self.loader, path, &import.from, &module)
+                    {
+                        continue;
+                    }
+                    let given = (path.clone(), name.clone());
+                    if !import.all || import.namespace.is_some() {
+                        found.push(path);
+                    } else if !lost.contains(&given) {
+                        lost.push(given);
                     }
                 }
             }
         }
         found.sort_unstable();
         found.dedup();
-        found.retain(|path| !inside.iter().any(|(p, _)| p == path));
+        found.retain(|path| !inside.contains_key(*path));
         if !found.is_empty() {
             // What the rename reaches may have another path here, below a link.
             let real = |path: &Path| path.canonicalize().ok();
-            let reached: HashSet<PathBuf> = inside.iter().filter_map(|(p, _)| real(p)).collect();
+            let reached: HashSet<PathBuf> = inside.keys().filter_map(|p| real(p)).collect();
             found.retain(|path| !real(path).is_some_and(|p| reached.contains(&p)));
         }
         if found.is_empty() {
@@ -90,4 +95,80 @@ impl Server<'_> {
             named.join(", ")
         ))
     }
+
+    /// What the source files import that have one of `names` in their text or take all of a module: those
+    /// below the workspace's folders, and where `module` is in none, those of its workspace or package, or
+    /// else beside it. `None`: too many.
+    fn on_disk(&self, module: &Path, names: &[&str]) -> Option<Files> {
+        let mut paths = vec![];
+        for root in &self.roots {
+            sources(root, true, &mut paths).then_some(())?;
+        }
+        if !self.roots.iter().any(|r| module.starts_with(r)) {
+            let dir = module.parent()?;
+            let package = vpm::manifest::find_package_root(dir);
+            let whole = package.as_deref().map(|p| {
+                let outer = vpm::workspace::find_root(p);
+                outer.unwrap_or_else(|| p.to_path_buf())
+            });
+            sources(whole.as_deref().unwrap_or(dir), whole.is_some(), &mut paths).then_some(())?;
+        }
+        let imports = |path: PathBuf| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            let may = text.contains('*') || names.iter().any(|n| text.contains(n));
+            may.then(|| {
+                let parsed = analysis::parsed(&path, &text);
+                (path, imports_of(&parsed.modules[0].ast))
+            })
+        };
+        Some(paths.into_iter().filter_map(imports).collect())
+    }
+}
+
+/// Adds the source files in `dir`, and `below` it, to `out`; whether that is all of them.
+fn sources(dir: &Path, below: bool, out: &mut Vec<PathBuf>) -> bool {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    for path in entries.map(|e| e.path()) {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            // (A link may lead back up.)
+            let own = !name.starts_with('.') && !SKIPPED_DIRS.contains(&name) && !path.is_symlink();
+            if below && own && !sources(&path, below, out) {
+                return false;
+            }
+        } else if vpm::sources::is_source_file(&path) {
+            if out.len() == MAX_FILES {
+                return false;
+            }
+            out.push(path);
+        }
+    }
+    true
+}
+
+/// Is the module at `module` what `spec` in the file at `from` names? Where the loader doesn't find any, as
+/// for a package that isn't installed here, whatever it may be is.
+fn may_name(loader: &dyn ProgramLoader, from: &Path, spec: &str, module: &Path) -> bool {
+    if let Some(file) = loader.resolve_module(spec, from) {
+        return same_file(&file, module);
+    }
+    if spec.starts_with('.') {
+        return names_module(from, spec, module);
+    }
+    let package = |p: &Path| p.parent().and_then(vpm::manifest::find_package_root);
+    let manifest = |root: &Path| {
+        vpm::manifest::Manifest::from_path(&root.join(vpm::manifest::MANIFEST_FILE)).ok()
+    };
+    let (Some(own), theirs) = (package(module), package(from)) else {
+        return false;
+    };
+    if theirs.as_ref() == Some(&own) {
+        // A `#name`, or an alias of `paths`.
+        let alias = |m: vpm::manifest::Manifest| vpm::paths::resolve(&m.paths, spec).is_some();
+        return spec.starts_with('#') || manifest(&own).is_none_or(alias);
+    }
+    manifest(&own).is_none_or(|m| {
+        let rest = spec.strip_prefix(m.package.name.as_str());
+        rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    })
 }

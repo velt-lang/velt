@@ -254,3 +254,64 @@ main();
     }
     is_right(&after);
 }
+
+/// A member of a workspace whose package has not been looked at imports the name: the rename in the other
+/// member, the only file that is open, would leave it behind.
+#[test]
+fn a_member_that_is_not_open_keeps_the_name() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let write = |file: &str, text: &str| {
+        let path = tmp.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("directory");
+        std::fs::write(path, text).expect(file);
+    };
+    let package = |name: &str, more: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n")
+    };
+    write(
+        "velt.workspace.velt",
+        "import type { Workspace } from \"velt/package\";\nexport const workspace: Workspace = { members: [\"core\", \"app\"] };\n",
+    );
+    let core = "export function alpha(): number { return 1; }\nexport function beta(): number { return 2; }\n";
+    write("core/package.velt", &package("core", ""));
+    write("core/src/lib.velt", core);
+    write(
+        "app/package.velt",
+        &package("app", ", dependencies: { core: \"workspace\" }"),
+    );
+    write(
+        "app/src/main.velt",
+        "import { alpha } from \"core\";\nconsole.log(alpha());\n",
+    );
+    let lib = url(&tmp.path().join("core/src/lib.velt"));
+    for folder in [json!({}), json!({ "rootUri": url(tmp.path()) })] {
+        let mut server = Server::start(tmp.path());
+        let mut init = json!({ "capabilities": {} });
+        if let Some(root) = folder.get("rootUri") {
+            init["rootUri"] = root.clone();
+        }
+        server.request(1, "initialize", init);
+        server.notify("initialized", json!({}));
+        let doc = json!({ "uri": lib, "languageId": "velt", "version": 1, "text": core });
+        server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+        let mut rename = |id: i64, needle: &str| {
+            let at = core.find(needle).expect(needle);
+            server.request(
+                id,
+                "textDocument/rename",
+                json!({ "textDocument": { "uri": lib }, "position": position(core, at), "newName": "gamma" }),
+            )
+        };
+        let refused = rename(2, "alpha");
+        let said = refused["error"]["message"].as_str().unwrap_or_default();
+        let main = Path::new("app").join("src").join("main.velt");
+        assert!(
+            said.contains(&*main.to_string_lossy()),
+            "{folder}: {refused:#}"
+        );
+        let given = rename(3, "beta");
+        assert!(given["result"]["changes"][&lib].is_array(), "{given:#}");
+        server.request(4, "shutdown", Value::Null);
+        server.notify("exit", Value::Null);
+    }
+}

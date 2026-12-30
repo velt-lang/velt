@@ -109,6 +109,74 @@ fn a_type_of_an_exported_namespace() {
     );
 }
 
+/// A name that comes through `export *` of two modules is the first's: a rename must not give it to those who
+/// had the second's.
+#[test]
+fn the_new_name_is_imported_from_another_module() {
+    let beta = ("ib.velt", "export function fresh(): number { return 14; }");
+    let both = (
+        "ir.velt",
+        "export * from \"./il\";\nexport * from \"./ib\";",
+    );
+    let user = (
+        "iu.velt",
+        "import { fresh } from \"./ir\";\nconsole.log(fresh());",
+    );
+    let lib = ("il.velt", LIB);
+    left(
+        asked(&[lib, beta, both, user], "make"),
+        "make",
+        &["iu.velt"],
+    );
+    assert_eq!(asked(&[lib, beta, both], "make"), Ok(1));
+}
+
+/// Below the package that holds the file, whatever folder is open: scripts too, and not more files than can
+/// be looked through.
+#[test]
+fn importers_in_a_package_without_an_open_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"core\", version: \"0.1.0\", paths: { \"@/*\": \"src/*\" } };\n",
+    );
+    write(
+        "examples/package.velt",
+        "import type { Package } from \"velt/package\";\nexport const pkg: Package = { name: \"shown\", version: \"0.1.0\", dependencies: { core: { path: \"..\" } } };\n",
+    );
+    write("src/il.velt", LIB);
+    let doc = Url::from_file_path(tmp.path().join("src/il.velt")).unwrap();
+    let mut client = Client::start();
+    client.open(&doc, LIB);
+    assert_eq!(ask(&mut client, &doc, LIB, "make"), Ok(1));
+    for (file, text) in [
+        ("tools/a.ts", "import { make } from \"../src/il\";"),
+        ("src/b.velt", "import { make } from \"@/il\";"),
+        ("src/c.velt", "import * as all from \"#il\";"),
+        ("examples/src/d.velt", "import { make } from \"core/il\";"),
+    ] {
+        write(file, text);
+        let name = file.split('/').next_back().unwrap();
+        left(ask(&mut client, &doc, LIB, "make"), "make", &[name]);
+        write(file, "import { make } from \"other/il\";");
+        assert_eq!(ask(&mut client, &doc, LIB, "make"), Ok(1), "{file}");
+    }
+    for k in 0..40 {
+        write(&format!("many/m{k}.velt"), "");
+    }
+    left(
+        ask(&mut client, &doc, LIB, "make"),
+        "make",
+        &["too many files"],
+    );
+    client.shutdown();
+}
+
 #[test]
 fn importers_that_are_not_open() {
     let dir = std::env::temp_dir().join(format!("velt-importers-{}", std::process::id()));

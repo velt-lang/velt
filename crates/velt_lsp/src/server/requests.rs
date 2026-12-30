@@ -328,7 +328,7 @@ impl Server<'_> {
             let edit = TextEdit::new(loc.range, text);
             changes.entry(loc.uri).or_default().push(edit);
         }
-        self.no_importer_is_left(lost, inside)
+        self.no_importer_is_left(lost, &p.new_name, inside)
             .map_err(RequestError::InvalidParams)?;
         Ok(Some(WorkspaceEdit::new(changes)))
     }
