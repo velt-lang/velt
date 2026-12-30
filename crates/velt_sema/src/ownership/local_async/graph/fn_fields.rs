@@ -284,6 +284,28 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Read a function field in the caller, even in `send(o.f)` with
+    /// no local between the read and the call. On std's parameter the
+    /// read would go by type before the walk gets back to this call.
+    pub(super) fn field_argument(&mut self, e: &Expr, to: super::To) -> super::To {
+        let super::To::Node(m, Some(_)) = to else {
+            return to;
+        };
+        if self.std
+            || !types::fn_like(self.cx, e.ty)
+            || !super::super::unknown_callees::std_node(self.cx, self.g, m)
+            || self
+                .field_of(e)
+                .and_then(|(d, i)| fn_field_key(self.cx, d, i))
+                .is_none()
+        {
+            return to;
+        }
+        let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), e.ty);
+        self.connect(n, to);
+        super::To::Node(n, None)
+    }
+
     /// The value of `e`, of unknown origin, flows into node `m`: where from, as far as functions
     /// are concerned.
     pub(super) fn trace_fn(&mut self, e: &Expr, m: usize) {

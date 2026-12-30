@@ -714,6 +714,7 @@ impl Walk<'_, '_> {
             }
             E::Field { base, .. } => {
                 self.value(base, To::Drop);
+                let to = self.field_argument(e, to);
                 self.unknown(e, to);
             }
             E::Index { base, index, .. } => {
