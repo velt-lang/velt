@@ -159,9 +159,8 @@ impl Place {
             for wait in AFTER_ITS_START {
                 std::thread::sleep(wait);
                 let now = called.now();
-                if now.len() != last {
+                if now.len() != last && self.put_calls(&now).is_ok() {
                     last = now.len();
-                    let _ = write_whole(&self.calls(), &calls_of(&now));
                 }
             }
         };
@@ -169,6 +168,14 @@ impl Place {
         let _ = std::thread::Builder::new()
             .name("velt-dev-calls".into())
             .spawn(write);
+    }
+
+    /// Writes the list `called`, also where no version was kept yet.
+    fn put_calls(&self, called: &[u64]) -> std::io::Result<()> {
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_whole(&self.calls(), &calls_of(called))
     }
 
     /// Takes the version there away: it is damaged, or not what its sources give.
