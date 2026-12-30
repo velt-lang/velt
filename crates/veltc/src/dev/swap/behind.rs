@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use velt_codegen_cl::{DevSession, Whole};
 use velt_vir::vir::Program;
 
+use super::late::Ready;
 use super::{cold_session, Carried, Report};
 use crate::dev::edits::{self, Snapshot};
 use crate::dev::handed::{self, Handed};
@@ -27,6 +28,7 @@ pub struct Behind {
     pub params: velt_opt::DevParams,
     pub closures: Arc<velt_sema::ClosureNames>,
     pub library: Option<HookLibrary>,
+    pub lasting: Option<HookLibrary>,
     own: Vec<PathBuf>,
     generators: Vec<String>,
     c_libs: Vec<String>,
@@ -46,6 +48,7 @@ impl Behind {
             params,
             closures,
             library,
+            lasting,
             files,
             own,
             generators,
@@ -58,6 +61,7 @@ impl Behind {
             params,
             closures: Arc::new(closures),
             library,
+            lasting,
             own,
             generators,
             c_libs,
@@ -65,6 +69,11 @@ impl Behind {
             program: Some(program),
             running: None,
         }
+    }
+
+    /// The program, where `session` has still to make code of it.
+    pub(in crate::dev) fn left(&mut self, session: &DevSession) -> Option<Program> {
+        self.program.take_if(|_| session.has_rest())
     }
 
     /// What was read of each file. One that is named twice counts as read where it once was.
@@ -115,7 +124,8 @@ impl Behind {
         if !crate::native::c_inputs_hold(&self.c_inputs) {
             return Some("a C header changed".into());
         }
-        let entries = self.library.iter().flat_map(|l| &l.entries).cloned();
+        let libraries = self.library.iter().chain(&self.lasting);
+        let entries = libraries.flat_map(|l| &l.entries).cloned();
         driver::library_file_changed(&entries.collect::<Vec<_>>())
             .map(|f| format!("{} changed", f.display()))
     }
@@ -172,7 +182,7 @@ fn now(was: &Snapshot, changed: &[PathBuf]) -> Option<Snapshot> {
 
 /// Checks the version `behind` tells of, which `session` runs.
 pub(super) fn check(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -224,9 +234,13 @@ pub(super) fn check(
     {
         return Ended::Another(format!("asked for by {BEHIND_AFTER_ENV}"));
     }
+    // (Its code may still be made, beside this check.)
+    behind.running = behind.running.take().or_else(|| session.whole());
+    let session = session.ready();
     let mut unlike = match compared(session, carried, behind, (&mut sess, built.ok())) {
         Ok(built) => {
-            takes(opts, carried, &mut sess, built);
+            let write = carried.keeper.is_new().then_some(&behind.files[..]);
+            takes(opts, carried, &mut sess, built, write);
             return Ended::Same;
         }
         Err(unlike) => unlike,
@@ -244,7 +258,8 @@ pub(super) fn check(
     if let Some(built) = unlike.built.take() {
         match brought(session, carried, &mut sess, &built) {
             Ok(functions) => {
-                takes(opts, carried, &mut sess, *built);
+                // Also one from disk: that is no longer what runs.
+                takes(opts, carried, &mut sess, *built, Some(&behind.files));
                 return Ended::Brought(functions, unlike.why, unlike.whose);
             }
             Err(why) => unlike.why = format!("{}; no swap: {why}", unlike.why),
@@ -306,7 +321,9 @@ fn compared(
     let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
         return Err(otherwise("its closures have other numbers"));
     };
-    if driver::library_checked() != behind.library {
+    if (driver::library_checked(), driver::lasting::library())
+        != (behind.library.clone(), behind.lasting.clone())
+    {
         return Err(otherwise("std's hooks are elsewhere"));
     }
     if sess.c_libs != behind.c_libs {
@@ -357,9 +374,19 @@ fn compared(
     })
 }
 
-/// The next save goes on from what the check built, which is what runs.
-fn takes(opts: &BuildOptions, carried: &mut Carried, sess: &mut Session, built: Built) {
+/// The next save goes on from what the check built, which is what runs. `write`: its files, where it is
+/// written for the next start.
+fn takes(
+    opts: &BuildOptions,
+    carried: &mut Carried,
+    sess: &mut Session,
+    built: Built,
+    write: Option<&[ReadFile]>,
+) {
     let own = Snapshot::of_build(sess, &opts.input);
+    if let Some(files) = write {
+        carried.keeper.runs(sess, files, std::time::Duration::ZERO);
+    }
     carried.takes_cold(sess, &own);
     carried.interfaces = sess.interfaces.take();
     carried.own = Some(own);
