@@ -1,3 +1,6 @@
-first true 2
+none 2
+Blob { size: 2, type: '' }
 2 1 1 1
-last a.txt 3 true
+a.txt 3
+File { size: 3, type: '', name: 'a.txt', lastModified: 5 }
+[{"name":"a","entryType":"mark","startTime":5,"duration":0,"detail":{"k":1}}]

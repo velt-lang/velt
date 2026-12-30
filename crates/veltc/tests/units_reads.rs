@@ -151,10 +151,26 @@ fn no_step_reads_every_definition_of_std() {
     }
 }
 
+/// What of `vir` is the program's own: its functions, and the texts that name a place in it, which are those of
+/// the reads checked at run time. A build by the unit has other functions of std than a whole one.
+fn of_the_program(vir: &str) -> std::collections::BTreeSet<&str> {
+    (vir.lines())
+        .filter_map(|l| match l.starts_with("static#") {
+            true => l
+                .split_once('"')
+                .map(|(_, text)| text)
+                .filter(|t| t.contains(" at main.velt:")),
+            false => (l.strip_prefix("fn#")?.split_whitespace().nth(2))
+                .and_then(|name| name.split('(').next())
+                .filter(|name| name.starts_with("_V") && !name.starts_with("_V3std")),
+        })
+        .collect()
+}
+
 /// Which classes are below another is asked of the unit's summary, before every module of the program is
 /// known: a class of std whose module only the program's last lines load is among them, and the program's own
 /// have their fields' reads checked where std's constructor calls their methods. The check says what a whole
-/// one does, the build has its code, and the program prints what the golden has.
+/// one does, the build has the same reads checked, and the program prints what the golden has.
 #[test]
 fn classes_below_another_include_those_a_program_loads_last() {
     let tmp = test_dir::TestDir::new();
@@ -177,7 +193,11 @@ fn classes_below_another_include_those_a_program_loads_last() {
                 .output()
                 .unwrap();
             let text = |b: &[u8]| String::from_utf8_lossy(b).replace('\r', "");
-            (out.status.code(), text(&out.stdout), text(&out.stderr))
+            // Without the lines on the unit itself, such as that it was written to disk.
+            let said = text(&out.stderr);
+            let said = said.lines().filter(|l| !l.starts_with("velt-units:"));
+            let said = said.collect::<Vec<_>>().join("\n");
+            (out.status.code(), text(&out.stdout), said)
         };
         for args in [
             &["check", "main.velt"][..],
@@ -185,8 +205,11 @@ fn classes_below_another_include_those_a_program_loads_last() {
         ] {
             let (whole, by_unit) = (ran(args, "off"), ran(args, "2"));
             assert_eq!(whole.0, Some(0), "{name}: {}", whole.2);
-            // Not printed: the code of a program is thousands of lines.
-            assert!(whole.1 == by_unit.1, "{name}: {args:?} differs by the unit");
+            assert_eq!(
+                of_the_program(&whole.1),
+                of_the_program(&by_unit.1),
+                "{name}"
+            );
             assert_eq!(
                 (whole.0, whole.2),
                 (by_unit.0, by_unit.2),

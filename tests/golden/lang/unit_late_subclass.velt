@@ -1,6 +1,5 @@
 // The classes below another include those of a module that only the last lines load: a `File` is a
-// `Blob`, and nothing before `new File` names its module. A field the program adds to a `Blob` is there on
-// it too.
+// `Blob` and a mark a `PerformanceEntry`, and nothing before names their modules.
 class Late extends Map<string, number> {
   order: Set<string> = new Set();
   note(key: string): number {
@@ -17,20 +16,30 @@ class Quick extends Late {
   }
 }
 
-interface Labelled {
-  label?: string;
+interface Named {
+  name?: string;
 }
 
-const target: any = new Blob(["ab"]);
-const labelled = target as Labelled;
-labelled.label = "first";
-console.log(labelled.label, target instanceof Blob, target.size);
+// Only a `Blob` is converted here: that the `File` below is seen as `Named` too follows from its base.
+function nameOf(b: Blob): string {
+  const seen = b as any as Named;
+  return `${seen.name ?? "none"} ${b.size}`;
+}
+
+console.log(nameOf(new Blob(["ab"])));
+
+const held: Blob[] = [new Blob(["cd"])];
+console.log(held[0]);
 
 const quick = new Quick([["a", 1]]);
 quick.set("b", 2);
 console.log(quick.size, quick.note("b"), quick.get("a"), quick.seen.size);
 
-const last: any = new File(["abc"], "a.txt");
-const other = last as Labelled;
-other.label = "last";
-console.log(other.label, last.name, last.size, last instanceof Blob);
+const last = new File(["abc"], "a.txt", { lastModified: 5 });
+console.log(nameOf(last));
+held.push(last);
+console.log(held[1]);
+
+const entries: PerformanceEntry[] = [];
+entries.push(performance.mark("a", { startTime: 5, detail: { k: 1 } }));
+console.log(JSON.stringify(entries));

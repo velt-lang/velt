@@ -15,16 +15,26 @@ class Quick extends Late {
   }
 }
 
-const target = new Blob(["ab"]);
-const labelled = target;
-labelled.label = "first";
-console.log(labelled.label, target instanceof Blob, target.size);
+// Only a `Blob` is converted here: that the `File` below is seen as `Named` too follows from its base.
+function nameOf(b) {
+  const seen = b;
+  return `${seen.name ?? "none"} ${b.size}`;
+}
+
+console.log(nameOf(new Blob(["ab"])));
+
+const held = [new Blob(["cd"])];
+console.log(held[0]);
 
 const quick = new Quick([["a", 1]]);
 quick.set("b", 2);
 console.log(quick.size, quick.note("b"), quick.get("a"), quick.seen.size);
 
-const last = new File(["abc"], "a.txt");
-const other = last;
-other.label = "last";
-console.log(other.label, last.name, last.size, last instanceof Blob);
+const last = new File(["abc"], "a.txt", { lastModified: 5 });
+console.log(nameOf(last));
+held.push(last);
+console.log(held[1]);
+
+const entries = [];
+entries.push(performance.mark("a", { startTime: 5, detail: { k: 1 } }));
+console.log(JSON.stringify(entries));
