@@ -222,6 +222,10 @@ fn what_only_javascript_has() {
         "f(class extends B { a }, class C {});",
     );
     strips(
+        "f(new (a as any).b[c!](d as E), new (g())!.h);",
+        "f(new (a ).b[c ](d ), new (g()) .h);",
+    );
+    strips(
         "#!/usr/bin/env node\nlet a: 1;",
         "#!/usr/bin/env node\nlet a ;",
     );
