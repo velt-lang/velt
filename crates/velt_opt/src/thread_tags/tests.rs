@@ -165,7 +165,7 @@ fn in_a_register(name: &str, left: Left, eq: bool, address_taken: bool) -> Progr
     fb.ret(err, copy_local(e));
     fb.ret(ok, int(2, Ty::U64));
     let mut f = fb.finish();
-    f.locals[e.0 as usize].name = Some(name.into());
+    f.locals[e.0 as usize].set_name(Some(name.into()));
     pb.add(f);
     pb.finish()
 }

@@ -207,6 +207,15 @@ fn signature(f: &FnDef, w: &mut Writer) {
     captures.enc(w);
 }
 
+/// Does `x` name a type numbered `from` or later?
+pub(crate) fn names_types_from<T: Codec>(x: &T, from: usize) -> bool {
+    let mut w = Writer::new();
+    w.aside = Some(Asides::default());
+    x.enc(&mut w);
+    let named = w.aside.map(|a| a.all).unwrap_or_default();
+    (named.iter()).any(|a| matches!(a, Aside::Ty(t) if t.0 as usize >= from))
+}
+
 /// Writes what definitions say, one after the other, into the same room.
 pub struct Contents(Writer);
 

@@ -228,6 +228,8 @@ fn a_version_kept_for_the_next_start_goes_with_its_headers() {
         let dev = reload_support::Dev::start_with_env(&dir.path().join("app"), &["-v"], &env);
         let all = reload_support::Mark::default();
         (dev.wait_stdout(all, line)).unwrap_or_else(|e| panic!("{e}"));
+        // Said after which version runs, and read by another thread than the program's line.
+        (dev.wait_stderr(all, "velt dev: started")).unwrap_or_else(|e| panic!("{e}"));
         dev
     };
     let runs = |dev: &reload_support::Dev| dev.transcript().contains("runs the version kept");
@@ -235,7 +237,9 @@ fn a_version_kept_for_the_next_start_goes_with_its_headers() {
     (dev.wait_stderr(Default::default(), "kept this version")).unwrap_or_else(|e| panic!("{e}"));
     assert!(!runs(&dev));
     drop(dev);
-    assert!(runs(&start("2.5 1.5 true 41")));
+    let dev = start("2.5 1.5 true 41");
+    assert!(runs(&dev), "{}", dev.transcript());
+    drop(dev);
     let header = dir.path().join("bind/native/more/values.h");
     std::fs::write(header, VALUES_H.replace("41", "42")).unwrap();
     let dev = start("2.5 1.5 true 42");
