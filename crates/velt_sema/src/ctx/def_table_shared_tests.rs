@@ -1,5 +1,7 @@
 //! Tables that copies share (`DefTable::share`).
 
+use std::rc::Rc;
+
 use super::DefTable;
 
 /// A table read from a unit: an entry a copy only read is not one it wrote, and one it read
@@ -106,19 +108,18 @@ fn a_write_of_the_shared_part_stops() {
 #[test]
 fn entries_written_as_they_were_are_not_kept_again() {
     let mut t: DefTable<String> = vec!["a".to_string(), "b".into(), "c".into()].into();
-    assert!(t.share_changed(&|| false, |now, was| now == was));
+    t.share_changed(|now, was| now == was);
     assert_eq!(t.last_shared(), 3, "nothing was shared before");
     let mut after = t.clone();
     after.iter_mut().for_each(|_| ());
     after[1].push('1');
     after.push("d".into());
     let whole: Vec<String> = after.iter().cloned().collect();
-    let asked = std::cell::Cell::new(0);
-    let waits = || asked.replace(asked.get() + 1) == 2;
-    assert!(!after.share_changed(&waits, |now, was| now == was));
-    assert_eq!(asked.get(), 3, "asked at each, and stops at once");
+    let two = velt_common::give_up::Token::after(2);
+    let stopped = velt_common::give_up::until(&two, || after.share_changed(|now, was| now == was));
+    assert_eq!(stopped, None, "it may stop at each");
     assert!(after.iter().eq(whole.iter()) && after.wrote().1 == 4);
-    assert!(after.share_changed(&|| false, |now, was| now == was));
+    after.share_changed(|now, was| now == was);
     assert_eq!(after.last_shared(), 2, "the changed one and the new one");
     assert!(std::ptr::eq(&after[0], &t[0]) && std::ptr::eq(&after[2], &t[2]));
     let mut copy = after.clone();
@@ -195,4 +196,53 @@ fn an_entry_too_deep_to_read_back_stays() {
     unsafe { t.put_away() };
     assert_eq!(t.last_shared(), 1);
     assert!(t.iter().eq(&[Hard(0), Hard(1), Hard(2)]));
+}
+
+/// What a body says of instantiations is kept, by the table and its copies, until the body is written, or what
+/// it depends on beside it is another.
+#[test]
+fn what_a_body_says_is_kept_until_it_is_written() {
+    use crate::inst_sites::{Body, Converts};
+    let mut t: DefTable<u32> = vec![1, 2].into();
+    let said = |t: &DefTable<u32>, i: usize| {
+        let scan = |n: &u32| {
+            let mut body = Body::default();
+            body.closures.push(crate::hir::DefId(*n));
+            Some(body)
+        };
+        t.kept_sites(i, scan).unwrap()
+    };
+    let none = Converts::default();
+    t.kept_sites_for(&none);
+    let (first, second) = (said(&t, 0), said(&t, 1));
+    let mut copy = t.clone();
+    assert!(Rc::ptr_eq(&said(&copy, 0), &first));
+    copy[0] = 5;
+    copy.kept_sites_for(&none);
+    assert_eq!(said(&copy, 0).closures, [crate::hir::DefId(5)]);
+    assert!(Rc::ptr_eq(&said(&copy, 1), &second) && Rc::ptr_eq(&said(&t, 0), &first));
+    let at = velt_common::Span::DUMMY;
+    let ty = crate::hir::TyId(0);
+    copy.kept_sites_for(&[((ty, ty, at), ty)].into_iter().collect());
+    assert!(!Rc::ptr_eq(&said(&copy, 1), &second));
+}
+
+/// A pass that may write any definition leaves nothing kept of one.
+#[test]
+fn what_is_kept_of_the_definitions_goes_where_all_are_to_write() {
+    use crate::inst_sites::Body;
+    let mut t: DefTable<Option<crate::hir::Def>> = vec![None].into();
+    let said = |t: &DefTable<Option<crate::hir::Def>>| {
+        let scan = |d: &Option<crate::hir::Def>| {
+            let mut body = Body::default();
+            body.closures
+                .extend(d.as_ref().map(|_| crate::hir::DefId(0)));
+            Some(body)
+        };
+        t.kept_sites(0, scan).unwrap().closures.len()
+    };
+    assert_eq!(said(&t), 0);
+    t.present_mut()
+        .for_each(|(_, d)| *d = Some(crate::hir::Def::Absent));
+    assert_eq!(said(&t), 1);
 }

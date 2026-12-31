@@ -203,11 +203,7 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) -> Vec<(DefId, Uses)> {
     let mut memo: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
     let mut dispatch = Dispatch::default();
     for (_, u) in &mut uses {
-        for (t, span) in &u.types {
-            for (m, args) in dispatch.targets(cx, *t) {
-                u.dyn_calls.push((m, args, *span));
-            }
-        }
+        u.dispatch(cx, &mut dispatch);
     }
     let reads = uses
         .iter()
@@ -277,9 +273,9 @@ fn requirements(
 ) -> (Vec<Req>, Vec<(ParamCall, Span)>) {
     let mut reqs = vec![];
     let mut pending = u.param_calls.clone();
-    for ((d, targs, span), site) in u.calls.iter().zip(&u.guards) {
+    for ((d, targs, span), site) in u.calls() {
         for (k, origin, need) in needs.get(d).into_iter().flatten() {
-            if let Some(g) = carry_guard(cx, *need, targs, *site) {
+            if let Some(g) = carry_guard(cx, *need, targs, site) {
                 reqs.push((cx.subst(*k, targs), *span, *origin, g));
             }
         }
@@ -296,7 +292,7 @@ fn requirements(
             pending.push((p.clone(), span));
         }
     }
-    for (t, span) in &u.types {
+    for (t, span) in u.types() {
         for k in crate::key_groups::keys_in(cx, *t, memo) {
             reqs.push((k, *span, f, 0));
         }

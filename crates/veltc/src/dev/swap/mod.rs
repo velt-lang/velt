@@ -93,7 +93,7 @@ pub fn serve_reloads(
                 }
             };
             keep(&mut session, &carried);
-            carried.prepare(&requests.waiting);
+            carried.prepare(&requests.waiting, flags.verbose);
             while let Some(changed) = requests.wait(&mut carried, &mut session, flags) {
                 step(Step::Started);
                 carried.stale.saved();
@@ -154,7 +154,7 @@ pub fn serve_reloads(
                 // user edits.
                 keep(&mut session, &carried);
                 requests.next();
-                carried.prepare(&requests.waiting);
+                carried.prepare(&requests.waiting, flags.verbose);
             }
         });
     if let Err(e) = spawned {
@@ -428,6 +428,10 @@ fn attempt(
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
+                }
+                // Memory is highest in a cold check, which needs none of what is still being found.
+                if let Some(kept) = &carried.kept {
+                    kept.stop_finding();
                 }
                 // The cold build starts from a fresh session (its files, diagnostics); its timings
                 // say what the warm front end took until it gave up.

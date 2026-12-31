@@ -3,9 +3,8 @@
 
 use super::instances::Sites;
 use super::{arity, instances};
-use crate::body::lazy_std;
 use crate::ctx::Ctx;
-use crate::hir::{DefId, Expr, ExprKind, TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
 /// members of an object among them (`Reflect.get` reads one), those of the std code it has
@@ -13,33 +12,23 @@ use crate::hir::{DefId, Expr, ExprKind, TyId, TyKind};
 /// parameter itself too: `function box<T>(x: T): any { return x; }` (#6363).
 pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut boxed = rustc_hash::FxHashSet::default();
-    // A check by units has all of std: what a function the program doesn't reach converts is
-    // no value of the program's.
-    lazy_std::prepare_walk(cx);
+    let sites_of = sites.get(cx);
     let cx_now = &*cx;
-    let mut note = |d: DefId, std: bool, e: &Expr| {
-        if let ExprKind::ToDyn { expr, .. } = &e.kind {
+    for (d, u) in sites_of {
+        let std = match cx_now.try_fn(*d) {
+            Some(f) => cx_now.scopes[f.module].is_std,
+            None => cx_now.declared_in_std(*d),
+        };
+        // (Those of an interface value to a wider one with them: it holds no function that is told here.)
+        for (from, to, _) in &u.converts {
             // An interface value that std makes of a generic type (a `Map`'s iterator) is no
             // dynamic one, and std gives it to the program as that interface.
-            let iface = std && cx_now.dynamic(e.ty).is_none();
-            if !iface || !instances::holds_param(cx_now, expr.ty) {
-                boxed.insert((expr.ty, Some(d)));
+            let iface = std && cx_now.dynamic(*to).is_none();
+            if !iface || !instances::holds_param(cx_now, *from) {
+                boxed.insert((*from, Some(*d)));
             }
         }
-    };
-    for i in lazy_std::walked(cx_now, cx_now.defs.len()) {
-        let Some(crate::hir::Def::Fn(f)) = &cx_now.defs[i] else {
-            continue;
-        };
-        let d = DefId(i as u32);
-        let std = (cx_now.try_fn(d)).is_some_and(|f| cx_now.scopes[f.module].is_std);
-        crate::visit_ref::exprs(&f.body.block, &mut |e| note(d, std, e));
     }
-    // The initializers of fields, static ones, and the module's variables and constants.
-    let walks = |d: DefId| lazy_std::walks(cx_now, d);
-    crate::inst_sites::for_each_init_of(&cx_now.ty, &cx_now.info, true, &walks, &mut |_, d, e| {
-        note(d, cx_now.declared_in_std(d), e)
-    });
     // The types first, then what they hold: a `T` holds the functions its instantiations are.
     let mut items: Vec<(TyId, Option<DefId>)> = boxed.into_iter().collect();
     items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
