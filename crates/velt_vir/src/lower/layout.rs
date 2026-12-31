@@ -39,12 +39,12 @@ use crate::vir::{AggId, AggLayout, Ty};
 #[derive(Default)]
 pub(super) struct Layouts {
     /// The aggregates of the words a C struct crosses in (c_struct_call.rs), by their types.
-    pub(super) c_words: FxHashMap<Vec<Ty>, AggId>,
+    pub(super) c_words: Made<Vec<Ty>, AggId>,
     /// The twins of C structs holding a word on wasm32, in C's layout (c_struct_wasm.rs).
-    pub(super) c_twins: FxHashMap<TyId, AggId>,
-    value: FxHashMap<TyId, AggId>,
+    pub(super) c_twins: Made<TyId, AggId>,
+    value: Made<TyId, AggId>,
     views: FxHashMap<TyId, Vec<AggId>>,
-    objs: FxHashMap<TyId, AggId>,
+    objs: Made<TyId, AggId>,
     /// Roots of the class hierarchies whose objects start with a vtable pointer (built once).
     headers: Option<FxHashSet<DefId>>,
     /// The classes whose objects carry their own key order, each with the most rank slots a
@@ -72,8 +72,8 @@ pub(super) struct Layouts {
     pub(super) fn_wrapper_env: Option<AggId>,
     /// The layout of a hidden wrapper's environment (closure/fn_wrappers.rs).
     pub(super) fn_hidden_wrapper_env: Option<AggId>,
-    boxes: FxHashMap<TyId, AggId>,
-    pub(super) envs: FxHashMap<(DefId, Vec<TyId>), AggId>,
+    boxes: Made<TyId, AggId>,
+    pub(super) envs: Made<(DefId, Vec<TyId>), AggId>,
     in_progress: FxHashSet<TyId>,
     /// The types being laid out, innermost last (too_large.rs names the last one).
     pub(super) laying: Vec<TyId>,
@@ -90,19 +90,19 @@ pub(super) struct Layouts {
     poll_cx: Option<AggId>,
     /// The 8-aligned view of each aggregate aligned beyond 8 that sits in a std slot
     /// (slot.rs `raw_view`).
-    pub(super) raw_views: FxHashMap<AggId, AggId>,
+    pub(super) raw_views: Made<AggId, AggId>,
     /// Tables of generator instances (async_fn/gen_object.rs).
     pub(super) gen_tables: Made<(DefId, Vec<TyId>), crate::vir::StaticId>,
     /// State of the `Promise.all` wrapper future (async_fn/tasks.rs).
     pub(super) all_wrap: Option<AggId>,
     /// State of the settling `Promise.all` wrapper per child result type (all_settle.rs).
-    pub(super) settle_wraps: FxHashMap<TyId, AggId>,
+    pub(super) settle_wraps: Made<TyId, AggId>,
     /// State of the wrapper boxing a kept `Promise.race` per result slot type (kept.rs).
-    pub(super) race_boxes: FxHashMap<TyId, AggId>,
+    pub(super) race_boxes: Made<TyId, AggId>,
     /// State of the wrapper widening a promise, per target promise type (async_fn/widen.rs).
-    pub(super) widen_boxes: FxHashMap<TyId, AggId>,
+    pub(super) widen_boxes: Made<TyId, AggId>,
     /// States of the wrappers adopting async externs' foreign results (async_fn/foreign_promise.rs).
-    pub(super) adopt_boxes: FxHashMap<TyId, AggId>,
+    pub(super) adopt_boxes: Made<TyId, AggId>,
     /// Failure context of JSON decoders (json/).
     /// Promise-value wrappers of throwing async functions: layout and inner-state field.
     pub(super) value_wraps: FxHashMap<(DefId, Vec<TyId>), (AggId, u32)>,
@@ -171,8 +171,7 @@ impl Cx<'_> {
 
     /// Register a finished layout (async state structs compute their own, see async_fn/).
     pub(super) fn push_agg(&mut self, l: AggLayout) -> AggId {
-        self.aggs.push(l);
-        AggId(self.aggs.len() as u32 - 1)
+        self.aggs.add(l)
     }
 
     pub(super) fn array_agg(&mut self) -> AggId {
@@ -228,7 +227,7 @@ impl Cx<'_> {
     }
 
     fn find_value_agg(&mut self, t: TyId) -> AggId {
-        if let Some(&a) = self.lay.value.get(&t) {
+        if let Some(a) = self.lay.value.get(&t) {
             return a;
         }
         if !self.lay.in_progress.insert(t) {
@@ -400,7 +399,7 @@ impl Cx<'_> {
     }
 
     fn find_obj_agg(&mut self, t: TyId) -> AggId {
-        if let Some(&a) = self.lay.objs.get(&t) {
+        if let Some(a) = self.lay.objs.get(&t) {
             return a;
         }
         let TyKind::Adt(d, _) = self.kind(t) else {
@@ -540,7 +539,7 @@ impl Cx<'_> {
     }
 
     fn find_shared_box(&mut self, inner: TyId) -> AggId {
-        if let Some(&a) = self.lay.boxes.get(&inner) {
+        if let Some(a) = self.lay.boxes.get(&inner) {
             return a;
         }
         let vt = self.ty(inner);
@@ -556,7 +555,7 @@ impl Cx<'_> {
 
     fn find_env_agg(&mut self, def: DefId, targs: &[TyId]) -> AggId {
         let key = (def, targs.to_vec());
-        if let Some(&a) = self.lay.envs.get(&key) {
+        if let Some(a) = self.lay.envs.get(&key) {
             return a;
         }
         let f = self.fn_def(def);

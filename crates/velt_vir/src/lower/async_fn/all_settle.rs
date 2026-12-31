@@ -20,7 +20,7 @@ impl Cx<'_> {
     }
 
     fn find_settle_agg(&mut self, slot: TyId) -> AggId {
-        if let Some(&a) = self.lay.settle_wraps.get(&slot) {
+        if let Some(a) = self.lay.settle_wraps.get(&slot) {
             return a;
         }
         let joined = self.joined_result(slot);

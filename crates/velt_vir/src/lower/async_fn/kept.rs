@@ -26,7 +26,7 @@ impl Cx<'_> {
     fn race_box_agg(&mut self, slot: TyId) -> (AggId, u32) {
         let st = self.ty(slot);
         let inner = u32::from(st != Ty::Unit);
-        if let Some(&a) = self.lay.race_boxes.get(&slot) {
+        if let Some(a) = self.lay.race_boxes.get(&slot) {
             return (a, inner);
         }
         let fields: &[Ty] = if inner == 0 {

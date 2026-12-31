@@ -266,9 +266,9 @@ impl Cx<'_> {
         self.asyncs.retain(|(d, _), _| !edited(*d));
         let envs: Vec<_> = (self.lay.envs.iter())
             .filter(|((d, _), _)| edited(*d))
-            .map(|(k, a)| (k.clone(), self.shape(*a)))
+            .map(|(k, a)| (k.clone(), self.shape(a)))
             .collect();
-        self.lay.envs.retain(|(d, _), _| !edited(*d));
+        self.lay.envs.retain(|(d, _)| !edited(*d));
         let by_ref: FxHashSet<_> = (self.by_ref_params.iter())
             .filter(|(d, _)| edited(*d))
             .cloned()
@@ -352,7 +352,7 @@ impl Cx<'_> {
         }
         for (key, was) in asked.envs.into_iter().filter(|(key, _)| there(key.0)) {
             // An environment not built again belongs to a closure the edit removed.
-            let now = self.lay.envs.get(&key).map(|a| self.shape(*a));
+            let now = self.lay.envs.get(&key).map(|a| self.shape(a));
             if now.is_some_and(|now| now != was) {
                 let name = name(self, key.0);
                 return Err(format!("the edit changes the captures of `{name}`"));

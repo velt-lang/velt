@@ -22,7 +22,7 @@ impl Cx<'_> {
     }
 
     fn find_adopt_agg(&mut self, p: TyId) -> AggId {
-        if let Some(&a) = self.lay.adopt_boxes.get(&p) {
+        if let Some(a) = self.lay.adopt_boxes.get(&p) {
             return a;
         }
         let slot = self.promise_slot(p);
