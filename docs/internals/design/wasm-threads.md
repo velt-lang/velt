@@ -204,6 +204,10 @@ streams.
   and stops every worker too. So does a worker that ends before the program, in node; a browser
   tells nobody of a worker that closes itself. `workers` is a whole number from 1 to 256, else a
   `RangeError`.
+- **An error that rejects `runVelt`** comes from a worker with its kind (`instanceof TypeError`), name,
+  message, stack and cause, and with the fields of its own that a message can carry. One it can't
+  (a function, the error itself again) is left out. A value that isn't an error comes as it is, or
+  as an error with its text.
 
 ### What is refused
 
