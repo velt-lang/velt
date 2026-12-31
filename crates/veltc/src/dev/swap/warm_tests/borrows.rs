@@ -14,9 +14,9 @@ fn whole_after(main: &str, from: &str, to: &str) -> Option<String> {
     d.whole.clone()
 }
 
-/// All was lowered again because a type is counted that wasn't, or shared where none of it was, and for nothing else.
+/// All was lowered again because a type is counted that wasn't, and for nothing else.
 fn counted(whole: Option<String>) {
-    let counts = |why: &String| why.contains("counts other types") || why.contains("(shares)");
+    let counts = |why: &String| why.contains("counts other types");
     assert!(whole.as_ref().is_some_and(counts), "{whole:?}");
 }
 
@@ -41,10 +41,10 @@ function main() {
     }
 }
 
-/// One through an object that several values own keeps the part alive by sharing it: its type is counted then,
-/// which it wasn't, and every function may be lowered otherwise.
+/// One through an object that several values own keeps the part alive by sharing it, the first share of its type
+/// there is. That says nothing to other functions, as long as no type is counted that wasn't.
 #[test]
-fn a_first_borrow_that_counts_a_type_lowers_whole() {
+fn a_first_borrow_that_shares_a_part_lowers_the_edited_body_alone() {
     let main = "class Leaf { n = 1; }
 class Node { leaf = new Leaf(); n = 1; set(): number { this.leaf = new Leaf(); return 1; } }
 function sum(l: Leaf, k: number): number { return l.n + k; }
@@ -55,17 +55,14 @@ function main() {
   console.log(use(one, all[1]), all.length, sum(new Leaf(), one.set()));
 }
 ";
-    counted(whole_after(
-        main,
-        "a.set() + b.set()",
-        "a.set() + sum(a.leaf, b.set())",
-    ));
+    let to = "a.set() + sum(a.leaf, b.set())";
+    assert_eq!(whole_after(main, "a.set() + b.set()", to), None);
 }
 
-/// The same of a part moved out of a value, in a program that compares objects of a type: alone where the part's
-/// type is counted already, and whole where it is by this.
+/// The same of a part moved out of a value, in a program that compares objects of a type: of a type that is counted
+/// already, and of one that is shared by nothing else.
 #[test]
-fn a_first_part_moved_out_counts_as_its_container_does() {
+fn a_first_part_moved_out_lowers_the_edited_body_alone() {
     let known = "type Part = { n: number; s: string };
 type Whole = { part: Part; k: number };
 function same(a: Part, b: Part): boolean { return a === b; }
@@ -94,7 +91,7 @@ function main() {
 }
 ";
     let to = "const q = made(k).part; const p = q.s.length;";
-    counted(whole_after(new, "const p = made(k).k;", to));
+    assert_eq!(whole_after(new, "const p = made(k).k;", to), None);
 }
 
 /// A borrow through a type that isn't counted waits: the save that brings it lowers its body alone, and a later
