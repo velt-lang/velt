@@ -79,7 +79,7 @@ pub use cpu::{
     X86_FEATURE_MACROS,
 };
 pub use dev::{
-    called_as, reader, Called, DevSession, FunctionRead, JitProgram, Reload, Rest, Whole,
+    called_as, reader, Called, DevSession, Edited, FunctionRead, JitProgram, Reload, Rest, Whole,
 };
 pub use finished::Finished;
 pub use hook_libraries::{

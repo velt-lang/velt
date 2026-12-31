@@ -460,6 +460,10 @@ pub fn lower_with_cycle_sites(
 }
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
+
+/// What the symbol of the function that gives back a function wrapper's environment starts with in code for
+/// `velt dev`: after it comes where in it the function is that it wraps, in bytes.
+pub const ENV_DROP_WRAPPER: &str = "_Genv_drop_wraps";
 pub use lower::{
     other_types, AskedProgram, Changed, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
     RECORDS_ASKED, REFRESH, SLOT_INIT,

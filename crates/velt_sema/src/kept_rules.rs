@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -63,13 +63,10 @@ fn checks_left(why: &str) {
 pub(crate) enum Asked<'m> {
     #[default]
     Nothing,
-    /// Keep them, and stop after the last pass that does, or as soon as somebody waits. How many types
-    /// the kept context has.
-    Keep(usize, Waiting),
+    /// Keep them, and stop after the last pass that does. How many types the kept context has.
+    Keep(usize),
     /// Those up to here are kept: on to the checks.
-    On(Rc<Rules<'m>>, usize, Waiting),
-    /// Somebody waited.
-    Stopped,
+    On(Rc<Rules<'m>>, usize),
     /// They were kept; `None` where no reload can go by them.
     Kept(Option<Rc<Rules<'m>>>),
     /// The functions were edited since: go by the answers where they hold.
@@ -84,14 +81,9 @@ pub(crate) enum Asked<'m> {
 pub type Waiting = Arc<AtomicBool>;
 
 impl Asked<'_> {
-    /// Is the check over: it was for the answers, and they are kept, or somebody waits? Asked between
-    /// passes.
-    pub(crate) fn over(&mut self) -> bool {
-        if matches!(self, Asked::Keep(_, waiting) | Asked::On(.., waiting) if waiting.load(Ordering::Relaxed))
-        {
-            *self = Asked::Stopped;
-        }
-        matches!(self, Asked::Kept(_) | Asked::Stopped)
+    /// Is the check over: it was for the answers, and they are kept? Asked between passes.
+    pub(crate) fn over(&self) -> bool {
+        matches!(self, Asked::Kept(_))
     }
 
     /// Is this check to keep what the checks after the modes find?
@@ -128,6 +120,8 @@ pub(crate) struct Rules<'m> {
     /// The tables as the inference found them, where the short ways are compared ([`checks`]).
     tables: Vec<(&'static str, u64)>,
     modes: Kept<'m>,
+    /// Of the passes that look at one body at a time (`crate::kept_block`).
+    block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
     locks: OnceCell<Locks>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
@@ -170,28 +164,24 @@ pub(crate) fn differing<T: Codec>(
     all.filter(differs).map(|i| DefId(*i)).collect()
 }
 
-/// The answers of the passes over `cx`, a copy of a kept context: `Some(None)` where no reload can go
-/// by them, `None` where somebody came to wait.
-pub(crate) fn of(mut cx: Ctx<'static>, waiting: &Waiting) -> Option<Option<Rc<Rules<'static>>>> {
+/// The answers of the passes over `cx`, a copy of a kept context: `None` where no reload can go by them.
+pub(crate) fn of(mut cx: Ctx<'static>) -> Option<Rc<Rules<'static>>> {
     cx.stack_base = crate::stack_address();
     let types = cx.ty.table.len();
     // As a reload begins (`kept_reload::reanalyze`).
     let kept = cx.for_reload.kept_demand.take();
     if kept.is_some_and(|k| k != crate::demanded(&mut cx)) {
-        return Some(None);
+        return None;
     }
     cx.for_reload.past_bodies = true;
     if crate::analysis::before_generated_differs(&mut cx) {
-        return Some(None);
+        return None;
     }
-    cx.rules = Asked::Keep(types, waiting.clone());
-    if !cx.rules.over() {
-        crate::analyze_after_phase(&mut cx);
-    }
+    cx.rules = Asked::Keep(types);
+    crate::analyze_after_phase(&mut cx);
     match std::mem::take(&mut cx.rules) {
-        Asked::Kept(rules) => Some(rules),
-        Asked::Stopped => None,
-        _ => Some(None),
+        Asked::Kept(rules) => rules,
+        _ => None,
     }
 }
 
@@ -203,13 +193,10 @@ fn holds(cx: &Ctx, d: u32) -> (u64, u64) {
 /// `ownership::infer_modes`, by the answers kept where they hold.
 pub(crate) fn infer_modes(cx: &mut Ctx) {
     match std::mem::take(&mut cx.rules) {
-        Asked::Keep(types, waiting) => {
+        Asked::Keep(types) => {
             let before = (written(&cx.defs, |_| false), written(&cx.info, |_| false));
             let tables = tables(cx);
-            let waits = || waiting.load(Ordering::Relaxed);
-            let kept = Kept::of(cx, types, &waits);
-            cx.rules = match kept {
-                _ if waits() => Asked::Stopped,
+            cx.rules = match Kept::of(cx, types) {
                 None => Asked::Kept(None),
                 Some(modes) => {
                     modes.finished(cx);
@@ -217,6 +204,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         before,
                         tables,
                         modes,
+                        block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
@@ -226,7 +214,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         callbacks: RefCell::default(),
                         draft: RefCell::default(),
                     };
-                    Asked::On(Rc::new(rules), types, waiting)
+                    Asked::On(Rc::new(rules), types)
                 }
             };
         }
@@ -277,12 +265,12 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
 /// `ownership::check_exclusive`, by the answers kept where they hold.
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     match std::mem::take(&mut cx.rules) {
-        Asked::On(rules, types, waiting) => {
+        Asked::On(rules, types) => {
             let found = crate::timings::pass("kept: checks", || Checks::of(cx, types));
             cx.rules = match found {
                 Some(found) => {
                     _ = rules.checks.set(found);
-                    Asked::On(rules, types, waiting)
+                    Asked::On(rules, types)
                 }
                 None => Asked::Kept(Some(rules)),
             };
@@ -418,8 +406,9 @@ pub(crate) fn checks() -> bool {
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
-/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`).
-const UNREAD: [&str; 32] = [
+/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`). Of `scopes`, which an
+/// import's names change (`crate::kept_imports`), it asks whether a module is std's.
+const UNREAD: [&str; 33] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -446,6 +435,7 @@ const UNREAD: [&str; 32] = [
     "object_impls",
     "objects",
     "refusal_and_catch",
+    "scopes",
     "tested_reads",
     "throwing_ops",
     "union_views",
@@ -464,6 +454,14 @@ fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
 }
 
 impl<'m> Rules<'m> {
+    pub(crate) fn keep_block(&mut self, kept: crate::kept_block::Block<'m>) {
+        self.block = Some(kept);
+    }
+
+    pub(crate) fn block(&self) -> Option<&crate::kept_block::Block<'m>> {
+        self.block.as_ref()
+    }
+
     pub(crate) fn keep_calls(&self, kept: crate::kept_calls::Kept) {
         _ = self.calls.set(kept);
     }

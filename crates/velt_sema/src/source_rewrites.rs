@@ -8,13 +8,15 @@ use velt_common::Diagnostic;
 use crate::{
     asserted_targets, call_sigs, defined_accessors, defined_props, enum_keys, generic_arrows,
     global_this, interface_merge, module_chunks, module_destructure, namespaces, nested_closures,
-    overload_adapter, overloads, param_copies, recursive_aliases, timings, to_rewrite, units,
-    SourceModule,
+    overload_adapter, overloads, own_names, param_copies, recursive_aliases, taken_names, timings,
+    to_rewrite, units, SourceModule,
 };
 
 /// What each rewrite made of the modules (`None`: nothing), and what it found.
 pub(crate) struct Rewritten {
     pub(crate) chunks: module_chunks::Split,
+    /// The function expressions that use their own names, rewritten (`own_names`).
+    pub(crate) named: Option<Vec<SourceModule>>,
     pub(crate) asserted: asserted_targets::Asserted,
     pub(crate) destructured: Option<Vec<SourceModule>>,
     pub(crate) global_ns: namespaces::GlobalNamespaces,
@@ -34,6 +36,7 @@ pub(crate) struct Rewritten {
     pub(crate) inits: Option<Vec<SourceModule>>,
     pub(crate) copied: Option<param_copies::Copied>,
     pub(crate) closures: Option<nested_closures::Rewritten>,
+    pub(crate) taken: taken_names::TakenNames,
     /// What the rewrites report, without the closures' ([`Self::note_diags`]).
     pub(crate) diags: Vec<Diagnostic>,
 }
@@ -50,6 +53,8 @@ pub(crate) fn of(
         module_chunks::split(modules, root)
     });
     let modules = chunks.modules.as_deref().unwrap_or(modules);
+    let named = timings::pass("rewrite: own_names", || own_names::rewrite(modules, &looks));
+    let modules = named.as_deref().unwrap_or(modules);
     let asserted = timings::pass("rewrite: asserted_targets", || {
         asserted_targets::rewrite(modules, &looks)
     });
@@ -113,8 +118,18 @@ pub(crate) fn of(
     let closures = timings::pass("rewrite: nested_closures", || {
         nested_closures::rewrite(modules, &looks)
     });
+    let taken = timings::pass("rewrite: taken_names", || {
+        // (The closures leave no other declaration nested than there was.)
+        let look = looks.of("look: taken_names", modules);
+        let kept = closures.as_ref().map(|c| &c.kept);
+        let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+        let generic = lifted.as_ref().map(|l| &l.local_fns);
+        taken_names::check(modules, &look, kept, generic)
+    });
+    diags.extend(taken.diags.iter().cloned());
     Rewritten {
         chunks,
+        named,
         asserted,
         destructured,
         global_ns,
@@ -134,6 +149,7 @@ pub(crate) fn of(
         inits,
         copied,
         closures,
+        taken,
         diags,
     }
 }
@@ -166,6 +182,7 @@ impl Rewritten {
         (self.flat.as_deref())
             .or(self.destructured.as_deref())
             .or(self.asserted.modules.as_deref())
+            .or(self.named.as_deref())
             .or(self.chunks.modules.as_deref())
             .unwrap_or(input)
     }
@@ -193,6 +210,7 @@ impl Rewritten {
             cx.kept_nested = c.kept.clone();
             cx.set_closure_groups(&c.groups);
         }
+        cx.taken_names = self.taken.at.clone();
     }
 
     /// Reports what the rewrites found wrong.
@@ -222,6 +240,7 @@ impl Rewritten {
         let (copied, closures) = (self.copied, self.closures);
         vec![
             vec(self.chunks.modules),
+            vec(self.named),
             vec(self.asserted.modules),
             vec(self.destructured),
             vec(self.flat),

@@ -10,7 +10,8 @@
 //! becomes part of the prelude (its canonical path starts with `std/prelude/`), unless the module
 //! binds that name itself at the top level (an import, as `import { Response } from "./api"`
 //! does, or a declaration), which hides the global, except for a name the module also writes as
-//! `globalThis.<name>`, which reaches past its own binding.
+//! `globalThis.<name>`, which reaches past its own binding, and for one it declares only as a type
+//! and uses as a value (`interface Set { … }` beside `new Set()`).
 //! A regular expression literal (`/a+/`, which the parser reads as `new RegExp(…)`) counts as
 //! naming `RegExp`. std modules import what they use, so they never trigger one.
 //!
@@ -31,6 +32,7 @@ mod bigint_type;
 mod console_json;
 mod holds;
 mod in_code;
+mod in_reload;
 mod later;
 mod perf_now;
 mod run_time_accessors;
@@ -41,6 +43,7 @@ use words::Marks;
 pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
+pub(super) use in_reload::LeftOut;
 pub use later::LaterGlobals;
 
 use std::collections::HashSet;
@@ -50,6 +53,7 @@ use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
 /// A global module: its file and the names that load it.
+#[derive(Clone)]
 pub(super) struct Global {
     pub file: PathBuf,
     pub names: Vec<String>,
@@ -311,9 +315,23 @@ pub(super) fn names_any(
 ) -> bool {
     names.iter().any(|n| {
         (names_global(words, module, n, || in_code(words.src, module, n, code))
-            && (!own.contains(n.as_str()) || through_global_this(words.src, n)))
+            && (!own.contains(n.as_str())
+                || through_global_this(words.src, n)
+                || value_beside_type(module, n)))
             || compiler_needs_global(words, module, n)
     })
+}
+
+/// Whether `module` declares `name` only as a type (an interface, a type alias), which hides no value,
+/// and uses the value of that name: `interface Set { … }` beside `new Set()`.
+fn value_beside_type(module: &ast::Module, name: &str) -> bool {
+    let is_type = |item: &ast::Item| match &item.kind {
+        ast::ItemKind::Interface(i) => i.name.name == name,
+        ast::ItemKind::TypeAlias(a) => a.name.name == name,
+        _ => false,
+    };
+    let value = |(id, declared): &velt_syntax::scope::Use| declared.is_none() && id.name == name;
+    module.items.iter().any(is_type) && velt_syntax::scope::uses(module).0.iter().any(value)
 }
 
 /// Whether `src` writes `globalThis.<name>` (a type or value that names the global past the

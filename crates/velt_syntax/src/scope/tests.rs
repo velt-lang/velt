@@ -1,4 +1,4 @@
-use super::{free_in_expr, free_values};
+use super::{free_in_expr, free_values, own_name_of, taken_from_around};
 use crate::parse_ts_file;
 use velt_common::FileId;
 
@@ -123,4 +123,113 @@ const v = new Set<typeof k>();";
     assert_eq!(places, [(at("k]"), at("k:")), (at("k>"), at("k ="))]);
     // The editor's extra lookups do not add free names to a build.
     assert!(free("const x = { [__DEV__]: 1 }; new Set<typeof __DEV__>();").is_empty());
+}
+
+/// The variables that nested declarations use from around them, each with those declarations.
+#[test]
+fn variables_taken_by_nested_declarations() {
+    let taken = |body: &str| -> Vec<String> {
+        let src = format!("const a = 0;\nfunction outer(a: number) {{ {body} }}\n");
+        let (module, diags) = parse_ts_file(FileId(0), &src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let list = taken_from_around(&module);
+        (list.iter())
+            .map(|t| {
+                let by: Vec<&str> = t.by.iter().map(|id| &id.name[..]).collect();
+                format!("{} {}", t.name, by.join("."))
+            })
+            .collect()
+    };
+    for (body, uses) in [
+        ("function f() { return a; }", &["a f"][..]),
+        (
+            "class C { x = a; constructor() { a; } m() { return { a }; } }",
+            &["a C", "a C", "a C"],
+        ),
+        (
+            "function f() { class C { m(n = a) { return n; } } }",
+            &["a f.C"],
+        ),
+        (
+            "function f() { const b = 1; class C { m() { return b; } } }",
+            &["b C"],
+        ),
+        (
+            "const b = 1; if (a) { function f<T>(x: T) { return () => b; } }",
+            &["b f"],
+        ),
+        (
+            "for (const b of [1]) { function f() { return b; } }",
+            &["b f"],
+        ),
+        ("try {} catch (b) { function f() { return b; } }", &["b f"]),
+        ("const C = a; function f() { return new C(); }", &["C f"]),
+        ("class C { m() { return { [a]: 1 }; } }", &["a C"]),
+        (
+            "class C { [a] = 1; static [a] = 2; [a]() {} [Symbol.iterator]() {} }",
+            &["a C", "a C", "a C"],
+        ),
+        ("enum E { b = a }", &["a E"]),
+        ("enum E { a = 1, b = a + 1 }", &[]),
+        // Not a nested declaration's, a nearer one, a declaration, a neighbour's, the module's.
+        ("const f = () => a; return { m() { return a; } };", &[]),
+        ("function f(a: number) { return a; }", &[]),
+        ("function f() { const a = 1; return a; }", &[]),
+        (
+            "function b() {} class D {} function f() { b(); return new D(); }",
+            &[],
+        ),
+        ("{ const b = 1; } { function f() { return b; } }", &[]),
+        ("function f(x: typeof a) { return outer; }", &[]),
+    ] {
+        assert_eq!(taken(body), uses, "{body}");
+    }
+}
+
+/// Where a function expression names itself, and where a nearer declaration has the name.
+#[test]
+fn own_names_of_function_expressions() {
+    let own = |text: &str| -> Option<u32> {
+        let (module, diags) = parse_ts_file(FileId(0), &format!("const x = {text};"));
+        assert!(diags.is_empty(), "{diags:?}");
+        let crate::ast::ItemKind::Var(v) = &module.items[0].kind else {
+            panic!("not a const: {:?}", module.items[0]);
+        };
+        match &v.init.as_ref().expect("an initializer").kind {
+            crate::ast::ExprKind::Function(f) => own_name_of(f).map(|id| id.span.lo - 10),
+            // The parser gives an arrow for one that doesn't.
+            _ => None,
+        }
+    };
+    for (text, at) in [
+        ("function f(n: number) { return f(n); }", 31),
+        ("function f(n: number, d = f) {}", 0),
+        ("function f(n: number, d: any = f) {}", 31),
+        ("function f() { return { f }; }", 24),
+        ("function f() { return () => { class C { x = f; } }; }", 44),
+        ("function f(n: typeof f) {}", 21),
+        ("function* f() { yield f; }", 22),
+        ("function f() { return { [f.name]: 1 }; }", 25),
+        ("async function f() { { const f = 1; } f; }", 38),
+    ] {
+        let (_, diags) = parse_ts_file(FileId(0), &format!("const x = {text};"));
+        match at {
+            // A default without a written type.
+            0 => assert_eq!(diags.len(), 1, "{text}"),
+            _ => assert_eq!(own(text), Some(at), "{text}"),
+        }
+    }
+    for text in [
+        "function f() { return 1; }",
+        "function f(f: number) { return f; }",
+        "function f({ f }: any) { return f; }",
+        "function f() { const [f] = [1]; return f; }",
+        "function f() { try {} catch (f) { f; } }",
+        "function f() { for (const f of [1]) f; }",
+        "function f() { function f() {} f(); }",
+        "function f(o: any) { return o.f; }",
+        "function* f(f: number) { yield f; }",
+    ] {
+        assert_eq!(own(text), None, "{text}");
+    }
 }

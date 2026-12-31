@@ -18,6 +18,8 @@ use crate::SourceModule;
 /// What was found in one module. `false` is certain.
 #[derive(Default)]
 pub(crate) struct Look {
+    /// A function expression that uses its own name (`own_names`).
+    pub own_name: bool,
     /// An assignment or update whose target is asserted (`asserted_targets`).
     pub asserted_target: bool,
     /// A signature without a body that has a parameter initializer (`call_sigs::check`).
@@ -38,6 +40,8 @@ pub(crate) struct Look {
     pub assigned_param: bool,
     /// A function declared in a body (`nested_closures`).
     pub nested_fn: bool,
+    /// A function, class, enum or interface declared in a body (`taken_names`).
+    pub nested_item: bool,
 }
 
 /// The [`Look`]s of one check's rewrites, by syntax tree.
@@ -123,7 +127,10 @@ impl<'a> Visit<'a> for Finds<'a> {
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
         match &s.kind {
-            S::Item(i) => self.look.nested_fn |= matches!(i.kind, I::Function(_)),
+            S::Item(i) => {
+                self.look.nested_fn |= matches!(i.kind, I::Function(_));
+                self.look.nested_item |= !matches!(i.kind, I::TypeAlias(_));
+            }
             S::ForOf { pattern, .. } => visit::walk_pattern(pattern, self),
             S::Try {
                 catch: Some((Some(p), _)),
@@ -167,6 +174,10 @@ impl<'a> Visit<'a> for Finds<'a> {
                 self.look.defined_prop |= props.iter().any(
                     |p| matches!(p, ast::ObjectProp::KeyValue(k, _) if k.name.starts_with('[')),
                 );
+            }
+            E::Function(f) => {
+                self.look.own_name =
+                    self.look.own_name || velt_syntax::scope::own_name_of(f).is_some();
             }
             E::Arrow { params, .. } => {
                 for p in params {

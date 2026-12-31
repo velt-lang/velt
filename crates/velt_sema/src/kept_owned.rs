@@ -29,6 +29,55 @@ pub(crate) struct Owned {
     pub(crate) assumed: Assumed,
 }
 
+/// What of std a reload may load that the check it goes on from hasn't.
+#[derive(Clone, Copy)]
+pub struct Late<'a> {
+    /// Loads the std modules asked for.
+    pub run: &'a crate::LoadFn<'a>,
+    /// The modules of the globals the edited code is the first to name (velt_loader
+    /// `LoadState::globals_used`).
+    pub globals: &'a [String],
+}
+
+/// What a reload loads the std modules with that its edit is the first to need: the driver's, which goes on
+/// from the load of the kept check, and the kept check's own, which hold them from then on.
+#[derive(Clone, Copy)]
+pub(crate) struct Loader<'a> {
+    pub(crate) late: Late<'a>,
+    pub(crate) kept: &'a StdLoads,
+}
+
+impl Loader<'_> {
+    /// Gives it to the reload's context `cx`, whose bodies then ask for a module as those of the first check
+    /// did.
+    ///
+    /// # Safety
+    ///
+    /// `cx` must be dropped, or have its loads taken out, before what this borrows is.
+    pub(crate) unsafe fn give(self, cx: &mut Ctx<'static>) {
+        self.kept.begin_again();
+        // SAFETY: the caller's promise; the batches are the kept check's, which outlives its copies.
+        let (run, kept) = unsafe {
+            (
+                std::mem::transmute::<&crate::LoadFn<'_>, &'static crate::LoadFn<'static>>(
+                    self.late.run,
+                ),
+                &*std::ptr::from_ref(self.kept),
+            )
+        };
+        cx.loads = Some(crate::Loads {
+            run,
+            kept,
+            serves: true,
+            prebuilt: None,
+            entries: None,
+            entry_facts: None,
+            known: None,
+            same: None,
+        });
+    }
+}
+
 /// What is left of the context at the end of the check.
 pub(crate) struct Ends {
     pub(crate) diags: velt_common::Diagnostics,

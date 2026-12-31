@@ -35,8 +35,6 @@ struct One {
     code: u64,
     /// How it is called.
     signature: velt_vir::fingerprint::Fingerprint,
-    /// How many statements it has.
-    size: usize,
 }
 
 impl Whole {
@@ -51,29 +49,17 @@ impl Whole {
             let one = One {
                 code: whole(program, &canon, &f),
                 signature: canon.signature(&f),
-                size: f.blocks.iter().map(|b| b.stmts.len() + 1).sum(),
             };
             Some((f.symbol.clone(), one))
         });
         Whole(of.into_iter().flatten().collect())
     }
 
-    /// Has this program, where it isn't `sources`, only more than that one: functions `sources` lacks, and
-    /// functions of std's or that the compiler made which are called the same and have more code (one that looks
-    /// at each class an `any` may hold has a case for one more class)? Not where a function of the program's
-    /// own differs, or one is missing.
-    pub fn has_only_more_than(&self, sources: &Whole) -> bool {
-        let of_std = |symbol: &str| symbol.starts_with("_V3std") || symbol.starts_with("_G");
-        sources
-            .0
-            .iter()
-            .all(|(symbol, one)| match self.0.get(symbol) {
-                Some(runs) if runs == one => true,
-                Some(runs) => {
-                    of_std(symbol) && runs.signature == one.signature && runs.size > one.size
-                }
-                None => false,
-            })
+    /// Is each function that this program and `sources` both have called the same? Then the code of either is of
+    /// one piece, however much of it differs: no caller hands on what the other's function would take.
+    pub fn is_called_as(&self, sources: &Whole) -> bool {
+        (sources.0.iter())
+            .all(|(symbol, one)| (self.0.get(symbol)).is_none_or(|f| f.signature == one.signature))
     }
 
     /// The functions, by symbol, that differ in `other` or that only one of the two has; in order.
@@ -106,6 +92,19 @@ fn whole(program: &Program, canon: &Canon, func: &Function) -> u64 {
 }
 
 impl DevSession {
+    /// The next version isn't an edit, but what the sources of the running one give. Where it has another
+    /// `main`, the one that runs stays, as it already ran, and a function only the running one has stays for
+    /// the values that may still call it. All else is swapped in as ever.
+    pub fn same_sources(&mut self) {
+        self.same_sources = true;
+    }
+
+    /// Is `symbol` of the functions a version starts with, which are never run again?
+    pub fn already_ran(&self, symbol: &str) -> bool {
+        let running = self.running.as_ref();
+        running.is_some_and(|r| r.facts.main.contains(symbol))
+    }
+
     /// Is `program`, built from the sources of the running version, that version, which is `was` by content?
     /// Else the symbols of the functions in which it isn't, in order; nothing is changed then. One that is
     /// becomes what the next version is compared with.
