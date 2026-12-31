@@ -251,6 +251,11 @@ impl<'h> Cx<'h> {
         self.prune_glue_slots();
         self.assert_all_built();
         self.check_forms();
+        for (id, noted) in std::mem::take(&mut self.noted) {
+            if let Some(f) = &mut self.funcs[id.0 as usize] {
+                f.note_refers(noted.refers);
+            }
+        }
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());

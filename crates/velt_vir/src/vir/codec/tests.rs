@@ -692,6 +692,21 @@ fn a_body_put_away_has_its_calls_noted() {
     assert!(f.packed.calls().is_none(), "put away again");
 }
 
+/// What is written into a function whose body is put away would be lost with the next look at the body.
+#[test]
+#[should_panic(expected = "ICE: `f` was written to while its body is put away")]
+fn nothing_is_written_beside_a_body_put_away() {
+    let mut f = Function::new("f".into(), vec![], Ty::Unit, Linkage::Internal);
+    let end = || BasicBlock {
+        stmts: vec![],
+        term: Terminator::Unreachable,
+    };
+    f.blocks = vec![end()];
+    f.pack();
+    f.blocks.push(end());
+    f.unpack();
+}
+
 /// Places are written as runs over the ends of blocks, however the blocks lie.
 #[test]
 fn places_come_back_as_the_blocks_have_them() {
