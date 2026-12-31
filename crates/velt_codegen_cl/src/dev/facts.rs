@@ -10,6 +10,7 @@ use velt_vir::vir::{
     StaticId, Stmt, Terminator, Ty,
 };
 
+use super::left::{Layouts, Tables};
 use super::roles;
 mod read;
 
@@ -178,6 +179,26 @@ impl Facts {
             prints.insert(canon.static_fingerprint(id));
         }
     }
+}
+
+/// The layouts and the types' tables `program` has from these on ([`Facts::layouts`], [`Facts::type_tables`]).
+pub(super) fn added(
+    program: &Program,
+    canon: &Canon,
+    aggs: usize,
+    statics: usize,
+) -> (Layouts, Tables) {
+    let (mut layouts, mut tables) = (Layouts::default(), Tables::default());
+    for (i, layout) in program.aggs.iter().enumerate().skip(aggs) {
+        add_layout(&mut layouts, canon, AggId(i as u32), layout);
+    }
+    for (i, s) in program.statics.iter().enumerate().skip(statics) {
+        if let Some(name) = table_type(program, s) {
+            let prints = tables.entry(name.to_string()).or_default();
+            prints.insert(canon.static_fingerprint(StaticId(i as u32)));
+        }
+    }
+    (layouts, tables)
 }
 
 /// The functions whose bodies are out at once where they are gone through one after the other.

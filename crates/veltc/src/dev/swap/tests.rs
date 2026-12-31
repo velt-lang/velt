@@ -117,7 +117,8 @@ fn layout_and_signature_changes_restart() {
         &sig("n: number", "label(2)"),
         &sig("n: number, m: number", "label(2, 3)"),
     );
-    assert_eq!(reason, "the signature of label changed");
+    // `label` gets a slot of its own, but `main`, which calls it, already ran.
+    assert_eq!(reason, "main changed (it already ran)");
 }
 
 /// An object type without a name is another type once a field changes, whatever its last one is: a
