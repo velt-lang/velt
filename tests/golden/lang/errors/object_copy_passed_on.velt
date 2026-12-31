@@ -1,0 +1,38 @@
+// An object that goes through a type without one of its fields loses it, as each conversion makes an object
+// of its type's fields: where a later type has the field, and the program uses it there, it would read as
+// `undefined` (#7055).
+type A = { a?: number; b?: number };
+type B = { b?: number };
+type C = { b?: number; a?: number };
+function show(x: C): void {
+  console.log(x.a, x.b);
+}
+function pass(w: B): void {
+  show(w);
+}
+pass({ a: 5, b: 1 } as A);
+
+// The later type's value is looked at whole.
+type D = { d: number; e?: string };
+type E = { d: number };
+type F = { d: number; e?: string; more?: boolean };
+function told(x: E): string {
+  const f: F = x;
+  return JSON.stringify(f);
+}
+const d: D = { d: 1, e: "lost" };
+console.log(told(d));
+
+// Through two types that lack it, and by destructuring.
+type G = { g: number; h?: number };
+type H = { g: number };
+type I = { g: number; i?: number };
+function last(x: I): number {
+  const { h = 0 }: G = x;
+  return h;
+}
+function first(x: H): number {
+  return last(x);
+}
+const g: G = { g: 1, h: 7 };
+console.log(first(g));
