@@ -62,6 +62,7 @@ mod call_results;
 mod kin;
 mod literal_flow;
 pub(crate) mod lost_writes;
+mod passed_on;
 mod read_at_once;
 mod sees;
 mod verdict;
@@ -512,6 +513,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             Why::Viewed => {}
         }
     }
+    let mut views_made = FxHashSet::default();
     if !viewed.is_empty() {
         // Read before the copies are written as views: the reports below still ask it.
         flow.get(cx);
@@ -528,6 +530,7 @@ pub(crate) fn check(cx: &mut Ctx) {
                 Why::Viewed => view_spreads::stays_copy(&copies, &mut flagged, c),
             }
         }
+        views_made = done;
     }
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
     for (ci, c) in copies.iter().enumerate() {
@@ -536,6 +539,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             flagged[ci] = true;
         }
     }
+    passed_on::check(cx, &copies, (&views_made, &mut flagged), (&seen, &writes));
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);

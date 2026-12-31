@@ -81,6 +81,10 @@ fn users(new: &Snapshot, own: &PathBuf, name: &str) -> Result<Vec<(PathBuf, Stri
     // (A package's manifest is no module: it names nothing of the program's.)
     let module = |path: &Path| path.file_name() != Some(vpm::manifest::MANIFEST_FILE.as_ref());
     for (path, file) in new.files.iter().filter(|(path, _)| module(path)) {
+        // What of it names the constant isn't known.
+        if file.whole && words(&file.rest).any(|(_, w)| names.contains(w)) {
+            return Err(format!("{} names `{name}`", path.display()));
+        }
         // A name reaches another file through an import of it, or as a property.
         let through = member || path == own || file.imports_any(&names);
         let property = member || file.may_have_modules();

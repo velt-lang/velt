@@ -38,6 +38,8 @@ mod places;
 use places::Places;
 pub(super) use places::{files_of, InFile};
 
+#[path = "kept_askers.rs"]
+mod askers;
 #[path = "kept_changes.rs"]
 mod changes;
 use changes::changed_closures;
@@ -560,6 +562,10 @@ impl Cx<'_> {
             let mut next = self.close_boxing();
             if next.looks_into_others(&self.boxing) {
                 self.trace_again(&next)?;
+                next = self.close_boxing();
+            }
+            if next != self.boxing && self.boxing.same_but_interior(&next) {
+                self.build_askers_again(&next)?;
                 next = self.close_boxing();
             }
             if next != self.boxing {

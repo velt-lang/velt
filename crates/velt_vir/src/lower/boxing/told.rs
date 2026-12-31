@@ -166,7 +166,13 @@ pub(in crate::lower) struct Told {
 }
 
 /// The facts that only the closing of the counted types reads.
-const FOR_COUNTING: [&str; 2] = ["projections", "parts_out"];
+const FOR_COUNTING: [&str; 5] = [
+    "projections",
+    "parts_out",
+    "shares",
+    "transfers",
+    "tuple_copies",
+];
 
 /// What was told since.
 pub(in crate::lower) enum News {
@@ -229,8 +235,9 @@ impl Cx<'_> {
     /// more is no news where it changes neither answer about the values of its function type that is made of what they
     /// may own: whether giving one up can run the program's code (glue/drop_code.rs), and whether one refers to
     /// counted objects (refs.rs). (The counted types, which are compared apart, list the closures looked into.)
-    /// Nor is a borrow through a container, or a part moved out of one, of a type that has none yet: those are for
-    /// the counted types alone (`Cx::close_boxing`), which keep such a value alive while its container is counted.
+    /// Nor is a share, a copy or a transfer, a borrow through a container, or a part moved out of one, of a type that has
+    /// none yet: those are for the counted types alone (`Cx::close_boxing`), which keep such a value alive while its
+    /// container is counted.
     pub(in crate::lower) fn told_since(&mut self, before: Told) -> News {
         let facts = &self.facts;
         let new = |f: &FuncId| f.0 as usize >= before.functions;
