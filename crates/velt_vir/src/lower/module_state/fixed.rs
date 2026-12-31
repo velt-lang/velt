@@ -9,7 +9,13 @@
 //! only whether the slot is initialized ([`Access::Fixed`]), as a read before that is Node's
 //! `ReferenceError`, and is then the function itself, which the backend may call directly.
 //!
-//! As before, through the slot:
+//! A constant whose type has no count, or counts that are atomic (a number, a boolean, a text, a
+//! `shared<T>`, `null` and unions of those), is read through its slot, but without the lock as well
+//! ([`FnLower::fixed_by_type`]): the slot never changes, the block stays until the process ends, and
+//! what is taken out of it is counted atomically. What a `shared<Mutex<T>>` holds is behind its own
+//! lock. With the leak counters on the block goes at the end, so there the lookup takes the lock.
+//!
+//! As before, through the slot and with the lock:
 //! - in a program without the executor, which has one thread and no lock: its code stays the same;
 //! - under `velt dev`, where a save may give the constant another function;
 //! - a slot the program assigns.
@@ -26,7 +32,7 @@
 
 use rustc_hash::FxHashSet;
 
-use velt_sema::hir::{self, ExprKind as E};
+use velt_sema::hir::{self, ExprKind as E, TyKind};
 
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::Access;
@@ -43,6 +49,22 @@ impl FnLower<'_, '_> {
         }
         let f = self.fixed_fn(d, 0)?;
         Some(self.made_in(slot, f))
+    }
+
+    /// Is slot `slot` never assigned and of a type whose values several threads may read and take
+    /// references to at once (module docs)?
+    pub(super) fn fixed_by_type(&mut self, slot: u32) -> bool {
+        if self.cx.jit || !self.cx.executor_loaded() {
+            return false;
+        }
+        let state = self.cx.hir.module_state();
+        let Some(d) = state.and_then(|m| m.slots.get(slot as usize).copied()) else {
+            return false;
+        };
+        let hir::Def::Global(g) = self.cx.hir.def(d) else {
+            return false;
+        };
+        !g.weak && self.cx.counts_atomically(g.ty, 0) && !self.slot_reassigned(d)
     }
 
     /// Part `index` of the class value that constant `base` always holds (`new C()`, `C.name`), read
@@ -133,6 +155,26 @@ impl<'h> FnLower<'_, 'h> {
 }
 
 impl Cx<'_> {
+    /// Has a value of type `t` no count, or only atomic ones?
+    fn counts_atomically(&self, t: hir::TyId, depth: u32) -> bool {
+        match self.raw_kind(t) {
+            TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Str
+            | TyKind::Literal(_)
+            | TyKind::Shared(_) => true,
+            TyKind::Option(x, _) => self.counts_atomically(*x, depth),
+            TyKind::Adt(d, args) if args.is_empty() && depth < 4 => match self.hir.def(*d) {
+                hir::Def::Enum(e) => (e.variants.iter())
+                    .flat_map(|v| &v.payload)
+                    .all(|p| self.counts_atomically(*p, depth + 1)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Is closure `d`, which captures nothing, made once by an initializer of the module state (module
     /// docs)? Not under `velt dev`, where a save evaluates an initializer again.
     pub(in crate::lower) fn is_once_made(&mut self, d: hir::DefId) -> bool {

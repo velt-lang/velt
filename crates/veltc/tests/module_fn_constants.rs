@@ -1,5 +1,6 @@
-//! Module constants that hold a function without captures are read without the module lock (velt_vir
-//! `module_state/fixed.rs`): tasks that read them run beside each other.
+//! Module constants that hold a function without captures, or a value whose counts are atomic, are read
+//! without the module lock (velt_vir `module_state/fixed.rs`): tasks that read them run beside each
+//! other.
 
 mod no_window;
 mod test_dir;
@@ -121,6 +122,30 @@ fn tasks_that_read_constants_of_a_program_that_compares_functions_run_beside_eac
         .replace("USE", "add(less(1)) + new Made().x")
         .replace("async function main() {\n", same);
     assert_eq!(said(&source, &[]), "true\nmet 4 met 4");
+}
+
+/// Constants whose type has no count, or an atomic one, whatever they hold.
+#[test]
+fn tasks_that_read_a_constant_with_atomic_counts_run_beside_each_other() {
+    let rows = "const make = (n: number): string[] => [\"a\", `b${n}`];\n\
+                const rows = shared(make(1));";
+    meets(rows, "rows[1]", "b1");
+    let text = "const name = (n: number): string => `a text longer than a small one ${n}`;\n\
+                const title = name(7);";
+    meets(text, "title + \"!\"", "a text longer than a small one 7!");
+    let maybe =
+        "const find = (n: number): string | number | null => (n > 1 ? `found ${n}` : null);\n\
+                 const none = find(1);\nconst some = find(2);\nlet never = Number(\"41\") + 1;";
+    meets(maybe, "`${none} ${some} ${never}`", "null found 2 42");
+    let counter = "const count = shared(new Mutex({ n: 0 }));";
+    let source = MEET
+        .replace("DECLARED", counter)
+        .replace("USE", "count.with((c) => ++c.n) * 0")
+        .replace(
+            "console.log(await one, await two);",
+            "console.log(await one, await two, count.with((c) => c.n));",
+        );
+    assert_eq!(said(&source, &[]), "met 0 met 0 2");
 }
 
 #[test]
