@@ -9,7 +9,13 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::units::codec::content_of;
 
+/// The number of each library function after each pass, as the first reload left them.
+static FIRST: std::sync::Mutex<std::collections::BTreeMap<String, Vec<(u64, u64)>>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 thread_local! {
+    /// The library functions that are others than there after a pass before this one.
+    static OTHER: RefCell<rustc_hash::FxHashSet<usize>> = RefCell::default();
     static WAS: RefCell<Option<Vec<(u64, u64)>>> = const { RefCell::new(None) };
 }
 
@@ -65,5 +71,50 @@ pub(crate) fn after(cx: &Ctx, pass: &str) {
             );
         }
     }
+    against_first(cx, pass, &now);
     WAS.with(|w| *w.borrow_mut() = Some(now));
+}
+
+/// Says how many functions of libraries this pass leaves otherwise than the first reload's did, those that
+/// were others before it left out.
+fn against_first(cx: &Ctx, pass: &str, now: &[(u64, u64)]) {
+    if !matches!(
+        cx.rules,
+        crate::kept_rules::Asked::By(..) | crate::kept_rules::Asked::ByToo(..)
+    ) {
+        return;
+    }
+    if pass == "the start" {
+        OTHER.with(|o| o.borrow_mut().clear());
+    }
+    let library = |i: usize| {
+        cx.try_fn(DefId(i as u32)).is_some_and(|f| {
+            let s = &cx.scopes[f.module];
+            s.is_std || s.is_library
+        })
+    };
+    {
+        let mut first = FIRST.lock().unwrap();
+        let Some(was) = first.get(pass) else {
+            first.insert(pass.to_string(), now.to_vec());
+            return;
+        };
+        let mut names = vec![];
+        let (mut bodies, mut records, mut of) = (0, 0, 0);
+        for (i, is) in now.iter().enumerate().filter(|(i, _)| library(*i)) {
+            of += 1;
+            let old = was.get(i).copied().unwrap_or((0, 0));
+            if old != *is && OTHER.with(|o| o.borrow_mut().insert(i)) {
+                bodies += usize::from(old.0 != is.0);
+                records += usize::from(old.1 != is.1);
+                if names.len() < 4 {
+                    names.push(cx.fn_info(DefId(i as u32)).name.clone());
+                }
+            }
+        }
+        if !names.is_empty() || pass == "the start" {
+            let n = OTHER.with(|o| o.borrow().len());
+            eprintln!("velt-sema: OTHER {pass}: {bodies} bodies {records} records, {n} so far of {of}: {}", names.join(", "));
+        }
+    }
 }
