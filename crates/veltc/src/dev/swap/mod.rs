@@ -19,6 +19,8 @@ use super::native::{source_files, Fingerprint};
 use ahead::Changed;
 pub use behind::Behind;
 pub use carried::Carried;
+pub(super) use late::made;
+use late::{Late, Ready};
 
 use crate::cli::BuildArgs;
 use crate::commands::{failure_code, report};
@@ -41,7 +43,7 @@ pub fn serve_reloads(
     opts: BuildOptions,
     mut session: DevSession,
     mut carried: Carried,
-    behind: Option<Behind>,
+    mut behind: Option<Behind>,
     (args, hands): (&BuildArgs, bool),
 ) {
     let flags = Report {
@@ -60,6 +62,8 @@ pub fn serve_reloads(
         .name("velt-dev-reload".into())
         .spawn(move || {
             let requests = Requests::of(Arc::new(channel));
+            let left = behind.as_mut().and_then(|b| b.left(&session));
+            let mut session = Late::of(session, left, flags.verbose);
             let start = |c: &Carried| c.own.as_ref()?.start(&opts.input);
             let mut ran = start(&carried);
             requests.next();
@@ -80,15 +84,15 @@ pub fn serve_reloads(
                 ran = start(&carried);
             }
             // Before the bodies are put away, which it reads.
-            let keep = |session: &mut DevSession, carried: &Carried| {
+            let keep = |session: &mut Late, carried: &Carried| {
                 let running = carried.dev_program.as_ref();
                 if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
+                    session.ready().keep_running(running);
                 }
             };
             keep(&mut session, &carried);
             carried.prepare(&requests.waiting);
-            while let Some(changed) = requests.wait(flags.verbose) {
+            while let Some(changed) = requests.wait(&mut carried, flags) {
                 step(Step::Started);
                 match crash.as_deref() {
                     Some("exit") => super::host::ending(),
@@ -207,14 +211,26 @@ impl Requests {
         let _ = self.next.send(());
     }
 
-    /// The next request; `None` once the supervisor has gone away. `-v` (`verbose`) says how long one waited
-    /// for what is made between saves.
-    fn wait(&self, verbose: bool) -> Option<Vec<PathBuf>> {
-        let request = self.read.recv().ok();
+    /// The next request; `None` once the supervisor has gone away. When none comes for a while the version
+    /// that runs is written for the next start. `-v` says how long one waited for what is made between saves.
+    fn wait(&self, carried: &mut Carried, flags: Report) -> Option<Vec<PathBuf>> {
+        let mut changed = Err(mpsc::RecvTimeoutError::Timeout);
+        while let (Err(mpsc::RecvTimeoutError::Timeout), Some(due)) =
+            (&changed, carried.keeper.due())
+        {
+            changed = self.read.recv_timeout(due);
+            if let Err(mpsc::RecvTimeoutError::Timeout) = changed {
+                carried.keep(flags);
+            }
+        }
+        let request = match changed {
+            Err(mpsc::RecvTimeoutError::Timeout) => self.read.recv().ok(),
+            changed => changed.ok(),
+        };
         self.waiting.store(false, Ordering::Relaxed);
         let (changed, came) = request?;
         let waited = came.elapsed().as_millis();
-        if verbose && waited > 0 {
+        if flags.verbose && waited > 0 {
             crate::style::line(format_args!("velt dev: the save waited {waited} ms"));
         }
         Some(changed)
@@ -290,6 +306,7 @@ fn cold_session(
     sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
+    sess.looks = super::host::began();
     sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
     sess
 }
@@ -313,7 +330,7 @@ pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
 /// one differently restarts. `changed`: the files seen to change, if known. Sources that were still
 /// being written are built again (`settled`).
 fn reload(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -355,6 +372,8 @@ fn again(verbose: bool, why: &str) -> Option<Reloaded> {
 
 /// Why a reload is built again: a file it read holds another text now.
 const CHANGED_MEANWHILE: &str = "the files changed meanwhile";
+/// Why a version restarts that can't go on with the process's library of std's lasting modules.
+const LASTING_CHANGED: &str = "a file of std's lasting modules changed";
 /// Why a reload is built again: it takes the hook library, and would restart the program.
 const LIBRARY_RESTARTS: &str = "with std's prebuilt hook library the program would restart";
 
@@ -366,7 +385,7 @@ const ATTEMPTS: usize = 10;
 /// that would restart the program (`driver::decline_library`), and the running program was not
 /// touched; never with `last` (the files seen to change, and whether to take them as they are).
 fn attempt(
-    session: &mut DevSession,
+    session: &mut impl Ready,
     opts: &BuildOptions,
     flags: Report,
     carried: &mut Carried,
@@ -502,6 +521,14 @@ fn attempt(
             .representation_change(next)
             .or_else(|| running.retired_change(next, &mut carried.retired))
     });
+    // What holds the program's state is in the library this process has, and not in a version that had to compile it in.
+    // (A warm version goes on from a cold one, which another save may have overtaken.)
+    let refused = match warm {
+        true => carried.refused,
+        false => driver::lasting::refused(),
+    };
+    let refused = || refused.then(|| LASTING_CHANGED.to_string());
+    let changed = changed.or_else(refused);
     let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
@@ -616,6 +643,7 @@ fn attempt(
         std::process::abort();
     }
     let start = Instant::now();
+    let session = session.ready();
     let mut steps = vec![];
     // A comparison's cold builds take hundreds of megabytes, more or less of them freed when this is
     // read: the process's memory says nothing of replaced values then.
@@ -679,6 +707,9 @@ fn attempt(
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
     let files = files_read(&sess, opts, carried);
+    if taken {
+        (carried.keeper).runs(&mut sess, &files, super::kept_start::after_a_save());
+    }
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -693,6 +724,7 @@ mod ahead;
 mod behind;
 mod carried;
 mod compare;
+mod late;
 mod settled;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,
