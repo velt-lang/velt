@@ -55,6 +55,9 @@ impl FnLower<'_, '_> {
         index: u32,
         mode: UseMode,
     ) -> Operand {
+        if let Some(part) = self.fixed_part(base, index) {
+            return part;
+        }
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
         if self.cx.is_set_fn(bty, index) {
@@ -130,7 +133,7 @@ impl FnLower<'_, '_> {
             None => BoxHold::No,
         };
         let at = self.owner_write_down(write, base, bty);
-        let v = self.projection_base(base, hold);
+        let v = self.field_base(base, |lw| lw.cx.member_ty(bty, index), hold);
         let bp = self.place_of(v, bty);
         if bp.proj.is_empty() && matches!(base.kind, hir::ExprKind::Call { .. }) {
             self.note_plain_tuple(bp.local, base, bty);
@@ -532,12 +535,24 @@ impl FnLower<'_, '_> {
             return held;
         }
         use hir::ExprKind as K;
+        if let K::Field { base, index, .. } = &e.kind {
+            if let Some(part) = self.fixed_part(base, *index) {
+                let ty = self.sub(e.ty);
+                let ty = self.cx.ty(ty);
+                return self.operand_place(part, ty);
+            }
+        }
         match &e.kind {
             K::Local(id, _) => self
                 .local_target(*id)
                 .unwrap_or_else(|| ice("place of a Unit local")),
             K::Global(d) if self.slot_of(*d).is_some() => {
                 let slot = self.slot_of(*d).unwrap_or_default();
+                if let Some(f) = self.fixed_slot(*d, slot) {
+                    let ty = self.sub(e.ty);
+                    let ty = self.cx.ty(ty);
+                    return self.operand_place(f, ty);
+                }
                 self.module_slot(slot)
             }
             K::Global(d) if self.is_static_atomic(*d) => self

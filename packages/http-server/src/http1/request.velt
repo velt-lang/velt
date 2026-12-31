@@ -7,6 +7,7 @@ import { TcpStream } from "velt/net";
 import { pieceOf } from "../body_ask";
 import { BodyTooLarge } from "../errors";
 import { hasToken } from "../fields";
+import { ReadDeadline } from "../read_deadline";
 import { HttpRequest } from "../request";
 import { BodyDesk } from "./body_desk";
 import { BodyReader } from "./body_reader";
@@ -39,11 +40,17 @@ export class Http1Request extends HttpRequest {
   private origin: string = "";
   private originSecure: bool = false;
 
-  constructor(parser: Parser, conn: TcpStream, idle: i64, requestMs: i64 = 300000) {
+  constructor(
+    parser: Parser,
+    conn: TcpStream,
+    idle: i64,
+    requestMs: i64 = 300000,
+    waits: ReadDeadline = new ReadDeadline(),
+  ) {
     super();
     this.parser = parser;
     this.conn = conn;
-    this.reader = new BodyReader(this.head, parser, conn, idle, requestMs);
+    this.reader = new BodyReader(this.head, parser, conn, idle, requestMs, waits);
     this.watch = new ClientWatch(conn, parser, this.head, this.reader);
   }
 

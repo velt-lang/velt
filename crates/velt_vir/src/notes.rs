@@ -83,7 +83,11 @@ pub trait Noted {
 
 impl Noted for [Function] {
     fn notes(&self, func: FuncId) -> Cow<'_, FnNotes> {
-        Cow::Owned(FnNotes::of(&self[func.0 as usize].whole()))
+        let f = &self[func.0 as usize];
+        match f.packed.refers() {
+            Some(notes) => Cow::Borrowed(notes),
+            None => Cow::Owned(FnNotes::of(&f.whole())),
+        }
     }
 }
 

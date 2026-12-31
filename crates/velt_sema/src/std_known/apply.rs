@@ -70,6 +70,10 @@ pub(crate) fn install<'m>(
         known: l.known.filter(|_| usable()),
         ..l
     });
+    cx.for_reload.std_before = {
+        let before = loads.map_or(&[][..], |l| l.std_before);
+        std::sync::Arc::new(before.iter().cloned().collect())
+    };
     cx.make_std_known = opts.make_std_known;
     cx.entry.world = opts.entry_world;
 }
