@@ -54,6 +54,26 @@ class Held {
     return this.n;
   }
 }
+class Part {
+  v = 1;
+}
+class Whole {
+  n = 1;
+  part = new Part();
+  xs = [1, 2, 3];
+}
+function read(w, b) {
+  return w.n * 10 + (b.k?.() ?? 0) + w.n;
+}
+function walk(w, b) {
+  const { part, xs } = w;
+  let seen = "";
+  for (const x of xs) {
+    seen += `${x}`;
+    b.k();
+  }
+  return `${part.v} ${w.part.v} ${seen} ${xs.length} ${w.xs.length}`;
+}
 const take = (f) => {
   f();
   return "x";
@@ -112,6 +132,24 @@ async function main() {
   await null;
   await null;
   console.log(view(), state.value.join());
+  const w = new Whole();
+  console.log(
+    read(w, {
+      k: () => {
+        w.n = 7;
+        return w.n;
+      }
+    })
+  );
+  console.log(
+    walk(w, {
+      k: () => {
+        w.part = new Part();
+        w.part.v = 5;
+        w.xs = [9];
+      }
+    })
+  );
   const held = new Held();
   console.log(
     held.with({

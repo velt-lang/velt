@@ -1,5 +1,6 @@
 // A closure given to a method of an object may change that object, as in JavaScript: also from a
-// closure in it, and by an async method.
+// closure in it, and by an async method. The callee reads the object as it is then, also where the
+// closure put other parts in it.
 class Box {
   n: number = 0;
   names: string[] = ["a"];
@@ -58,6 +59,31 @@ class Held {
     arms.run();
     return this.n;
   }
+}
+
+class Part {
+  v: number = 1;
+}
+
+class Whole {
+  n: number = 1;
+  part: Part = new Part();
+  xs: number[] = [1, 2, 3];
+}
+
+/** Neither is a method: the object is one argument beside the closure's. */
+function read(w: Whole, b: { k?: () => number }): number {
+  return w.n * 10 + (b.k?.() ?? 0) + w.n;
+}
+
+function walk(w: Whole, b: { k: () => void }): string {
+  const { part, xs } = w;
+  let seen = "";
+  for (const x of xs) {
+    seen += `${x}`;
+    b.k();
+  }
+  return `${part.v} ${w.part.v} ${seen} ${xs.length} ${w.xs.length}`;
 }
 
 const take = (f: () => void): string => {
@@ -123,6 +149,25 @@ async function main() {
   await null;
   await null;
   console.log(view(), state.value.join());
+
+  const w = new Whole();
+  console.log(
+    read(w, {
+      k: () => {
+        w.n = 7;
+        return w.n;
+      },
+    }),
+  );
+  console.log(
+    walk(w, {
+      k: () => {
+        w.part = new Part();
+        w.part.v = 5;
+        w.xs = [9];
+      },
+    }),
+  );
 
   const held = new Held();
   console.log(
