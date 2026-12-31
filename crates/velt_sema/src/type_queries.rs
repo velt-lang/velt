@@ -352,7 +352,7 @@ impl Ctx<'_> {
 
     /// The type arguments that erase generic function `d`'s type parameters: a constraint that
     /// is a type (and names no other parameter), else `unknown`.
-    fn erased_type_args(&mut self, d: DefId) -> Vec<TyId> {
+    pub(crate) fn erased_type_args(&mut self, d: DefId) -> Vec<TyId> {
         let f = self.fn_info(d);
         let n = f.generics.len();
         let constraints = f.generics.constraints.clone();
@@ -756,7 +756,7 @@ pub(crate) fn symbol_init(e: &ast::Expr) -> bool {
     }
 }
 
-fn literal_init(e: &ast::Expr) -> Option<ast::SignedLit> {
+pub(crate) fn literal_init(e: &ast::Expr) -> Option<ast::SignedLit> {
     match &e.kind {
         ast::ExprKind::Lit(
             lit @ (ast::Lit::Str(_)
