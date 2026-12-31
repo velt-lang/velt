@@ -12,15 +12,20 @@ use crate::kept_again::may_name;
 use crate::SourceModule;
 
 /// `made`, what the source rewrites made of the module `old`, as they make it of `new`, another parse of its file.
-/// `None`: they are to be asked.
+/// `None`: they are to be asked. `globals`: the program has properties of `globalThis`, whose key may be a constant of
+/// a module that names no `globalThis` itself.
 pub(crate) fn rewritten(
     old: &SourceModule,
     new: &SourceModule,
     made: &SourceModule,
+    globals: bool,
 ) -> Option<SourceModule> {
     let alike = velt_syntax::alike(&old.ast, &new.ast, old.file)?;
     let mut read = Read::default();
     visit::walk_module(&old.ast, &mut read);
+    if globals {
+        read.constants(&old.ast);
+    }
     let names_nothing = |v: &Value| match v {
         Value::Lit(Lit::Str(s)) | Value::Text(s) => !may_name(s),
         Value::Quasis(all) => !all.iter().any(|s| may_name(s)),
@@ -45,6 +50,21 @@ struct Read {
 }
 
 impl Read {
+    /// Each constant of the module `m` that may be a key where it is imported.
+    fn constants(&mut self, m: &ast::Module) {
+        for item in &m.items {
+            let ast::ItemKind::Var(v) = &item.kind else {
+                continue;
+            };
+            if let (Some(_), Some(init)) = (crate::global_this::const_key(v, true), &v.init) {
+                let mut its = Read::default();
+                visit::walk_expr(init, &mut its);
+                its.expr(init);
+                self.keys.extend(its.values);
+            }
+        }
+    }
+
     fn key(&mut self, e: &ast::Expr) {
         self.keys.insert(e.span);
         if let E::Paren(e) | E::NonNull(e) | E::Cast { expr: e, .. } = &e.kind {
