@@ -160,6 +160,16 @@ impl Ctx<'_> {
         self.object_impls.views.fills.contains(&to) && self.may_be(from, to)
     }
 
+    /// Is an object of type `from`, held as `any` in generic code alone (`ObjectImpls::generic_only`), copied by a
+    /// cast to `to`, which is made of the object's members (`Ctx::filled_by_members`, `Views::fills`)? A cast to
+    /// any other type would stop, so there it is seen as that type.
+    pub(super) fn copied_as_before(&mut self, from: TyId, to: TyId) -> bool {
+        self.object_impls.generic_only.contains(&from)
+            && (!self.may_be(from, to)
+                || self.object_impls.views.fills.contains(&to)
+                || self.filled_by_members(to))
+    }
+
     /// Is field `name` of `to` of literals of the object's type `have` for it, which it fits as `fit`?
     pub(super) fn literal_of(&mut self, to: TyId, name: &str, (have, fit): (TyId, &Fit)) -> bool {
         if !matches!(fit, Fit::Checked(None)) {
