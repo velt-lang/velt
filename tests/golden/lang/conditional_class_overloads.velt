@@ -1,0 +1,11 @@
+type Result<T> = T extends { run(x: number): infer R } ? R : never;
+type Pick<T> = T extends { run(x: infer A): string } ? A : never;
+type Wide<T> = T extends { run(x: boolean): boolean } ? true : false;
+class Impl {
+    run(x: number): number;
+    run(x: string): string;
+    run(x: number | string | boolean): number | string | boolean { return x; }
+}
+const a: Pick<Impl> = "hi";
+const b: Wide<Impl> = false;
+console.log(a, b);
