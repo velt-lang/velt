@@ -1,0 +1,11 @@
+// What `toI64()` and `compareTo()` of the global `BigInt` give is a number in a program's code, and the integer itself
+// where one is asked for.
+function half(b: bigint): number {
+  return b.toI64() / 2;
+}
+function main() {
+  const x = BigInt(7).toI64();
+  console.log(half(BigInt(7)), x / 2, BigInt(7).compareTo(BigInt(9)) / 2);
+  const exact: i64 = BigInt("9007199254740993").toI64();
+  console.log(exact);
+}

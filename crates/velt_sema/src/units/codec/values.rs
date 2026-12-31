@@ -288,7 +288,7 @@ impl Codec for crate::hir::spread_lit::Plan {
     }
 }
 
-/// A memo a unit keeps (`Ctx::js_api_modules`): as an `Option` of what it holds.
+/// A memo a unit keeps: as an `Option` of what it holds.
 impl<T: Codec + Clone> Codec for std::cell::OnceCell<T> {
     fn enc(&self, w: &mut Writer) {
         self.get().cloned().enc(w);

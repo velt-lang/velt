@@ -514,7 +514,7 @@ impl KeptCheck {
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
-                cx.js_api_with_loaded(kept.modules.len())?;
+                cx.bigint_as_before(kept.modules.len())?;
             }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
