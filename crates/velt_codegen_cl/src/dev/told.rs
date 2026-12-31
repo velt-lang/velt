@@ -12,6 +12,12 @@ const SWAPS: &str = "std/dev/swaps::SWAPS:U64";
 const ON_SWAP: &str = "std/dev/swaps::ON_SWAP:U64";
 
 impl DevSession {
+    /// Does the program ask to be told of swaps (`onSwap`), as one does that makes anew what they leave?
+    pub fn takes_part(&self) -> bool {
+        let word = self.static_atomics.get(&velt_vir::tls::stable_id(ON_SWAP));
+        word.is_some_and(|w| w.load(Ordering::Acquire) != 0)
+    }
+
     /// How many values live of the closure named `name` in the source, or
     /// [`velt_vir::tls::LIVING_UNCOUNTED`] and more where one was made that isn't counted.
     pub fn living(&self, name: &str) -> u64 {
@@ -23,10 +29,11 @@ impl DevSession {
     /// A swap that compiled `functions` is in place, the last thing to do of it: the word that
     /// loops compare before they await a function (velt_vir `tls::SWAPS_WORD`), the program's
     /// count, then the function that calls those it asked for. Nothing where it uses none of them.
-    pub(super) fn tell(&self, functions: usize) {
+    pub(super) fn tell(&mut self, functions: usize) {
         if functions == 0 {
             return;
         }
+        self.tell_outdated(self.old_code.swaps());
         let word = |name| self.static_atomics.get(&velt_vir::tls::stable_id(name));
         for swaps in [velt_vir::tls::SWAPS_WORD, SWAPS]
             .into_iter()
