@@ -48,7 +48,7 @@ pub(super) struct Template {
     pub(super) sep: Option<String>,
     /// With a separator: the adjacent text children not written yet.
     pub(super) run: Vec<TextPart>,
-    /// Automatic runtimes: which slots are literals (`source_order`).
+    /// Which slots are literals (`source_order`).
     pub(super) literal_slots: Vec<bool>,
 }
 
@@ -125,17 +125,14 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let strings_ty = self.cx.ty.array(str_);
         let slots_ty = self.cx.ty.array(pc.slot);
-        let lets = match pc.automatic {
-            true => self.source_order(&mut t, el.span),
-            false => vec![],
-        };
+        let lets = self.source_order(&mut t, el.span);
         let strings = self.mk(H::ArrayLit(t.strings), strings_ty, el.span);
         let slots = self.mk(H::ArrayLit(t.slots), slots_ty, el.span);
         let call = self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], el.span);
         self.with_lets(lets, call)
     }
 
-    /// Temporaries that keep `tsc`'s source order for template `t` of an automatic runtime.
+    /// Temporaries that keep `tsc`'s source order for template `t`.
     /// `jsxTemplate(strings, slots)` evaluates every string before the slots, while `tsc`'s `jsx()`
     /// calls evaluate in source order; a slot that is not a literal then runs too late whenever a
     /// later string is not a literal either (a call it would run after, or a read of what the slot
