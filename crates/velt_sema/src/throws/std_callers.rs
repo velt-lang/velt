@@ -73,6 +73,65 @@ impl Ctx<'_> {
             if self.fn_sites.found.std_catches.insert(d) {
                 self.fn_sites.grew = true;
                 self.say_grown(d, given, now);
+                let mut seen = FxHashSet::default();
+                self.why_grown(groups, &src, 0, &mut seen);
+            }
+        }
+    }
+
+    /// For measuring only.
+    fn why_grown(
+        &mut self,
+        groups: &Groups,
+        s: &ThrowSrc,
+        depth: usize,
+        seen: &mut FxHashSet<DefId>,
+    ) {
+        let t = super::infer::src_final(self, s);
+        let text = t.map_or(String::new(), |t| self.display(t));
+        if text.is_empty() || text == "TypeError" || depth > 14 {
+            return;
+        }
+        let pad = "  ".repeat(depth);
+        let what: String = format!("{s:?}").chars().take(160).collect();
+        let (called, group) = match s {
+            ThrowSrc::Call(g, ..) => (Some(*g), groups.group_of(*g)),
+            ThrowSrc::Slot { iface, slot, .. } => (None, groups.slot_group(*iface, *slot)),
+            _ => (None, None),
+        };
+        let name = called.map_or(String::new(), |d| {
+            format!(
+                "{} base {}",
+                crate::kept_rules::name(self, d.0 as usize),
+                d.0 >= self.unit_base
+            )
+        });
+        eprintln!("WHY {pad}{text} from {name} {what}");
+        let mut of: Vec<DefId> = called.into_iter().collect();
+        if let Some(g) = group {
+            of.extend(groups.list[g].members.iter().copied());
+        }
+        for d in of {
+            if !seen.insert(d) {
+                continue;
+            }
+            let has = self.fn_throws(d).map_or(String::new(), |t| self.display(t));
+            if has.is_empty() || has == "TypeError" {
+                continue;
+            }
+            let info = self.fn_info(d);
+            let owner = info.owner.map_or(String::new(), |o| {
+                crate::kept_rules::name(self, o.0 as usize)
+            });
+            eprintln!(
+                "WHY {pad} . {owner}.{} program {} throws {has} unit {:?}",
+                info.name,
+                d.0 >= self.unit_base,
+                unit_throws(self, d)
+            );
+            let srcs = info.throw_srcs.clone();
+            for s in srcs {
+                self.why_grown(groups, &s, depth + 1, seen);
             }
         }
     }
