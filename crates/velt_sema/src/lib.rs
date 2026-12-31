@@ -165,6 +165,7 @@ mod intrinsic_decls;
 mod js_api;
 mod json;
 mod kept;
+mod kept_block;
 mod kept_c;
 mod kept_calls;
 mod kept_checks;

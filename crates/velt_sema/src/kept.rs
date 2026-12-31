@@ -490,7 +490,7 @@ impl KeptCheck {
             versions.next = None;
             versions.next_numbers = Default::default();
         }
-        let (mut out, next, why, over_all, calls) = crate::generating::on_sema_thread(|_| {
+        let (mut out, next, why, over_all, left) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
@@ -634,7 +634,7 @@ impl KeptCheck {
                                 Some(next),
                                 None,
                                 None,
-                                None,
+                                (None, None),
                             ));
                         }
                         Err(what) => why = Some(what),
@@ -652,13 +652,13 @@ impl KeptCheck {
                 next,
                 why,
                 crate::kept_rules::left(),
-                crate::kept_calls::left(),
+                (crate::kept_calls::left(), crate::kept_block::left()),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
-        versions.calls_over_all = calls;
+        (versions.calls_over_all, versions.block_over_all) = left;
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),

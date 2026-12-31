@@ -315,6 +315,15 @@ before them.
   A pass that only reads a function is lent
   it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
 
+- *C4b, passes over one body at a time* (`crates/velt_sema/src/kept_block.rs`). Soft moves, what may be moved, the
+  uses after a move, and the shares and cells that come of them each read one function with its closures. Where
+  the modes were asked of a few functions (C4), these passes look at those alone (`ForReload::only`, which
+  `unit_fns`, `unit_defs` and `walked` go by), and every other function is put as it was after them in the kept
+  check. Compared before: what functions throw, which is inferred in between, the types and implementations, and
+  the constants these passes keep. What is kept of the bodies is written out (`DefTable::written_out`): 14 MB in
+  the largest app. What is written after them is written over it, so C5 has only the edited functions to look
+  for. A debug compiler, or `VELT_RELOAD_CHECK=1`, runs them over the whole program beside it and compares.
+
 - *C5, checks asked of what reaches an edit* (`crates/velt_sema/src/kept_checks.rs`). The clone of
   C4 goes on through the passes to the last check, and what three checks found is kept. In a reload,
   *other* are the functions that aren't, in body or record, as in the kept check where the first of

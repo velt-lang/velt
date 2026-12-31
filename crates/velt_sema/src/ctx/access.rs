@@ -263,9 +263,17 @@ impl Ctx<'_> {
     /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
         (self.fn_defs.iter().copied())
-            .filter(|d| self.of_unit(*d))
+            .filter(|d| self.of_unit(*d) && self.is_asked(*d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
             .collect()
+    }
+
+    /// Does a pass that is asked of some functions alone look at `d` ([`ForReload::only`])?
+    pub(crate) fn is_asked(&self, d: DefId) -> bool {
+        self.for_reload
+            .only
+            .as_ref()
+            .is_none_or(|only| only.contains(&d))
     }
 
     /// Definition `d` is of the unit being checked: from [`Ctx::unit_base`] on, or one of std's
@@ -276,6 +284,11 @@ impl Ctx<'_> {
 
     /// The definitions of the unit being checked ([`Ctx::of_unit`]), by index, in order.
     pub(crate) fn unit_defs(&self) -> Vec<usize> {
+        if let Some(only) = &self.for_reload.only {
+            let mut out: Vec<usize> = only.iter().map(|d| d.0 as usize).collect();
+            out.sort_unstable();
+            return out;
+        }
         let mut out: Vec<usize> = self.unit_glue.iter().map(|d| d.0 as usize).collect();
         out.sort_unstable();
         out.extend(self.unit_base as usize..self.defs.len());
