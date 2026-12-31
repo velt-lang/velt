@@ -31,6 +31,7 @@ mod bigint_type;
 mod console_json;
 mod holds;
 mod in_code;
+mod in_reload;
 mod later;
 mod perf_now;
 mod run_time_accessors;
@@ -41,6 +42,7 @@ use words::Marks;
 pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
+pub(super) use in_reload::LeftOut;
 pub use later::LaterGlobals;
 
 use std::collections::HashSet;
@@ -50,6 +52,7 @@ use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
 /// A global module: its file and the names that load it.
+#[derive(Clone)]
 pub(super) struct Global {
     pub file: PathBuf,
     pub names: Vec<String>,

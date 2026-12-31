@@ -171,6 +171,36 @@ fn a_handler_that_was_taken_out_is_no_other_program() {
     case.was_right();
 }
 
+/// What a use of std counted stays counted in the running program when the use is taken out. The version that is
+/// handed over then is still the one its sources give, which have no type of that name.
+#[test]
+fn a_use_of_std_that_was_taken_out_is_no_other_program() {
+    let part = |more: &str| {
+        format!("export function part(): string {{\n  const out = [\"part1\"];\n  {more}\n  return out.join(\" \");\n}}\n")
+    };
+    let sort = "out.push(\"a\"); out.sort((a, b) => a < b ? -1 : 1);";
+    let any = "const a: any = { n: out[0] }; out.push(String(a.n));";
+    let map =
+        "const m = new Map<string, number>([[\"m\", 1]]); m.forEach((v, k) => { out.push(k); });";
+    let number = "out.push(String(out.length * 1.5));";
+    for (use_it, prints) in [
+        (sort, "own1 a part1"),
+        (any, "own1 part1 part1"),
+        (map, "own1 part1 m"),
+        (number, "own1 part1 1.5"),
+    ] {
+        let case = Case::start(&program("", "one", ""), &[]);
+        let mark = case.save("part.velt", &part(use_it));
+        case.prints(mark, prints);
+        let mark = case.save("part.velt", &part(""));
+        case.prints(mark, "own1 part1");
+        let mark = case.save("main.velt", &program("", "two", ""));
+        case.prints(mark, "two");
+        case.says(mark, CHECKED);
+        case.was_right();
+    }
+}
+
 /// Closures the cycle collector looks into are in its list of types in the same order, whether the version was
 /// made from the one before or anew: one that comes between others, goes and comes again.
 #[test]
@@ -406,6 +436,48 @@ async function main() {{
         );
         case.says(next, "velt dev: hot-swapped");
         assert_eq!(case.said(next, "the cold front end"), 0, "{text}");
+    }
+}
+
+/// What a use of std left over counts a type that no version without it does, so the version built from nothing
+/// can't be swapped in: the one that runs goes on, and nobody is told of a fault.
+#[test]
+fn a_version_with_left_overs_goes_on_without_a_word() {
+    let main = |text: &str, body: &str| {
+        format!(
+            "class State {{ a: any = {{ n: 6, s: \"st\" }}; xs: any[] = [1, \"two\", null, {{ t: 1 }}]; }}
+function use(n: number, z: State): string {{
+  const out: string[] = [String(z.xs.length), String(z.a.n)];
+  {body}
+  return out.join();
+}}
+async function main() {{
+  const z = new State();
+  console.log(\"{text}\");
+  while (true) {{ console.log(use(3, z)); await sleep(10); }}
+}}
+"
+        )
+    };
+    let weak = "const w = new WeakMap<object, number>(); const k = {}; w.set(k, n); out.push(String(w.get(k)));";
+    for args in [&[][..], &["-v"]] {
+        let case = Case::start_with(&main("start", ""), args, &[]);
+        let mark = case.save("main.velt", &main("one", weak));
+        case.prints(mark, "4,6,3");
+        if !args.is_empty() {
+            case.says(mark, "velt dev: the version handed over is ");
+        }
+        let mark = case.save("main.velt", &main("two", ""));
+        case.prints(mark, "4,6");
+        if !args.is_empty() {
+            case.says(
+                mark,
+                "velt dev: the version handed over is more than its sources give",
+            );
+        }
+        let mark = case.save("main.velt", &main("two", "out.push(String(n + 4));"));
+        case.prints(mark, "4,6,7");
+        case.was_right();
     }
 }
 
@@ -687,14 +759,8 @@ async function main() {{
         case.prints(mark, prints);
         let mark = case.save("main.velt", &main(plain, "one"));
         case.prints(mark, "part1 3");
-        // (A closure that is gone may still be called; an array that is gone restarts nothing.)
-        if body == held {
-            case.says(mark, "velt dev: hot-swapped");
-        } else {
-            case.says(mark, RESTARTED);
-            case.says(mark, CHECKED);
-            case.was_right();
-        }
+        // (Neither the closure, of which none is left, nor the array that is gone restarts anything.)
+        case.says(mark, "velt dev: hot-swapped");
         let mark = case.save("main.velt", &main(plain, "two"));
         case.prints(mark, "two");
         case.says(mark, CHECKED);

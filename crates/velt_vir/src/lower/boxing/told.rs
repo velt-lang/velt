@@ -158,9 +158,15 @@ pub(in crate::lower) struct Told {
     tuple_writes: Table<FuncId, Vec<TyId>>,
     read_params: Table<FuncId, Vec<TyId>>,
     closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
+    /// What those owned that the program no longer has ([`Cx::forget_gone`]): the functions there were are lowered
+    /// for them.
+    gone: EnvParts,
     #[cfg(debug_assertions)]
     all: Facts,
 }
+
+/// The facts that only the closing of the counted types reads.
+const FOR_COUNTING: [&str; 2] = ["projections", "parts_out"];
 
 /// What was told since.
 pub(in crate::lower) enum News {
@@ -173,10 +179,21 @@ pub(in crate::lower) enum News {
 }
 
 impl Cx<'_> {
-    /// Forgets what was told of functions a reload's program no longer has. Was there any?
-    pub(in crate::lower) fn forget_gone(&mut self) -> bool {
+    /// Forgets what was told of functions a reload's program no longer has. Was there any? With what the closures
+    /// among them owned, by `old`, the version that had them.
+    pub(in crate::lower) fn forget_gone(&mut self, old: Option<&hir::Program>) -> (bool, EnvParts) {
         let hir = self.hir;
         let here = |d: DefId| !matches!(hir.def(d), hir::Def::Absent);
+        let gone: Vec<_> = (self.facts.closure_envs.iter())
+            .filter(|(_, d, _)| !here(*d))
+            .cloned()
+            .collect();
+        let owned = old.map_or_else(EnvParts::default, |old| {
+            self.env_parts_in(gone, &|d| match old.defs.get(d.0 as usize) {
+                Some(hir::Def::Fn(f)) => Some((f, old.closure_changes.contains_key(&d))),
+                _ => None,
+            })
+        });
         let facts = &mut self.facts;
         let told = |f: &Facts| {
             [
@@ -191,12 +208,13 @@ impl Cx<'_> {
         facts.fresh_made.retain(|(d, ..)| here(*d));
         facts.gens_ask.retain(|d| here(*d));
         facts.gen_frames.retain(|(_, d, _)| here(*d));
-        told(facts) != before
+        (told(facts) != before, owned)
     }
 
-    /// The facts as they are, for [`Self::told_since`].
-    pub(in crate::lower) fn told(&self) -> Told {
+    /// The facts as they are, for [`Self::told_since`], with what [`Self::forget_gone`] gave.
+    pub(in crate::lower) fn told(&self, gone: EnvParts) -> Told {
         Told {
+            gone,
             sizes: self.facts.sizes(),
             functions: self.funcs.len(),
             tuple_writes: self.facts.fn_tuple_writes.clone(),
@@ -211,6 +229,8 @@ impl Cx<'_> {
     /// more is no news where it changes neither answer about the values of its function type that is made of what they
     /// may own: whether giving one up can run the program's code (glue/drop_code.rs), and whether one refers to
     /// counted objects (refs.rs). (The counted types, which are compared apart, list the closures looked into.)
+    /// Nor is a borrow through a container, or a part moved out of one, of a type that has none yet: those are for
+    /// the counted types alone (`Cx::close_boxing`), which keep such a value alive while its container is counted.
     pub(in crate::lower) fn told_since(&mut self, before: Told) -> News {
         let facts = &self.facts;
         let new = |f: &FuncId| f.0 as usize >= before.functions;
@@ -222,18 +242,19 @@ impl Cx<'_> {
         }
         let same_tuples = facts.fn_tuple_writes == before.tuple_writes
             && facts.fn_read_params == before.read_params;
-        let mut envs = false;
+        let (mut envs, mut counting) = (false, false);
         for (now, was) in facts.sizes().iter().zip(&before.sizes) {
             match now {
                 now if now == was => {}
                 ("closure_envs", _) => envs = true,
+                (field, _) if FOR_COUNTING.contains(field) => counting = true,
                 (field, _) => return News::ForOthers(field),
             }
         }
         #[cfg(debug_assertions)]
-        self.assert_as_told(&before, envs);
+        self.assert_as_told(&before, (envs, counting));
         if !envs {
-            return match same_tuples {
+            return match same_tuples && !counting {
                 true => News::Nothing,
                 false => News::ForNone,
             };
@@ -246,7 +267,11 @@ impl Cx<'_> {
         // Of the function types that have one more, what those there were own.
         let keys: FxHashSet<_> = new.iter().map(|(key, ..)| key.clone()).collect();
         let of_them = was.iter().filter(|(key, ..)| keys.contains(key));
-        let was = self.env_parts(of_them.cloned().collect());
+        let mut was = self.env_parts(of_them.cloned().collect());
+        // (A closure that captures something else is another one, and the one before is gone.)
+        for (key, parts) in before.gone {
+            was.entry(key).or_default().extend(parts);
+        }
         let is = self.env_parts(new);
         let mut news = false;
         for (key, parts) in is {
@@ -267,15 +292,17 @@ impl Cx<'_> {
         }
     }
 
-    /// The facts that hold as much as `before` are the same; `envs`: but for the closures' environments.
+    /// The facts that hold as much as `before` are the same, but for the closures' environments (`envs`) and
+    /// those of [`FOR_COUNTING`] (`counting`).
     #[cfg(debug_assertions)]
-    fn assert_as_told(&self, before: &Told, envs: bool) {
+    fn assert_as_told(&self, before: &Told, (envs, counting): (bool, bool)) {
         macro_rules! compare {
             ($($field:ident)*) => {{
                 let Facts { $($field),* } = &self.facts;
                 $(
                     let per_function = ["fn_tuple_writes", "fn_read_params"].contains(&stringify!($field));
-                    let grew = envs && stringify!($field) == "closure_envs";
+                    let grew = envs && stringify!($field) == "closure_envs"
+                        || counting && FOR_COUNTING.contains(&stringify!($field));
                     assert!(
                         per_function || grew || *$field == before.all.$field,
                         "ICE: `{}` holds as much as before and other facts",
@@ -351,10 +378,26 @@ impl Cx<'_> {
     }
 
     fn env_parts(&mut self, envs: Vec<(Option<CycleKey>, DefId, Vec<TyId>)>) -> EnvParts {
+        let hir = self.hir;
+        self.env_parts_in(envs, &|d| match hir.def(d) {
+            hir::Def::Fn(f) => Some((f, hir.closure_changes().get(&d).is_some())),
+            _ => None,
+        })
+    }
+
+    /// [`Self::env_parts`] of the closures that `of` gives, each with whether it changes what it captures.
+    fn env_parts_in<'p>(
+        &mut self,
+        envs: Vec<(Option<CycleKey>, DefId, Vec<TyId>)>,
+        of: &dyn Fn(DefId) -> Option<(&'p hir::FnDef, bool)>,
+    ) -> EnvParts {
         let mut out = EnvParts::default();
         for (key, d, targs) in envs {
-            let mut parts = self.env_owned(d, &targs);
-            if self.hir.closure_changes().get(&d).is_some() {
+            let Some((f, changes)) = of(d) else {
+                continue;
+            };
+            let mut parts = self.owned_by(f, &targs);
+            if changes {
                 parts.push(WATCHED);
             }
             out.entry(key).or_default().extend(parts);

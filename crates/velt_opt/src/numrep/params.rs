@@ -144,16 +144,24 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
     out
 }
 
+/// What the symbols of std's functions start with.
+const OF_STD: &str = "_V3std";
+
 /// [`merge`] for `velt dev`, whose facts stay the same over most edits: a call that passes another
 /// number (a text's length, a size) would have the callee optimized again, whose code as lowered
 /// is gone. A whole number is known by its sign and whether it fits 32 bits or a double, which is
 /// what loops and indexes narrow by; a flag by its value; any other number not at all.
+///
+/// Nothing is said of std's functions: most of what a program passes one it passes in a line or two
+/// (the start of a `reduce`), so an everyday edit passes something else, while the code std's narrower
+/// parameters give is hardly any faster.
 pub(crate) fn merge_rounded(
     funcs: &[Function],
     statics: &[StaticData],
     parts: &[Calls],
 ) -> ParamFacts {
     let mut out = merge(funcs, statics, parts);
+    out.retain(|symbol, _| !symbol.starts_with(OF_STD));
     for f in funcs {
         if let Some(facts) = out.get_mut(&f.symbol) {
             for (fact, ty) in facts.iter_mut().zip(&f.params) {
@@ -257,6 +265,27 @@ mod tests {
             calls: vec![],
         };
         assert_eq!((ok(&taken(0)), ok(&taken(1))), (Err(0), Ok(())));
+    }
+
+    /// `velt dev` says of the program's own functions what every call passes, and nothing of std's.
+    #[test]
+    fn std_s_functions_take_anything_under_velt_dev() {
+        let of =
+            |symbol: &str| Function::new(symbol.into(), vec![Ty::I64], Ty::Unit, Linkage::Internal);
+        let funcs = [of("_V3stdP7preludeN3pad"), of("_V4mainN3own")];
+        let one = Some(Fact::int(1, 1));
+        let calls = Calls {
+            taken: vec![],
+            calls: vec![(0, vec![one]), (1, vec![one])],
+        };
+        let known = |facts: ParamFacts| {
+            let mut names: Vec<_> = facts.into_keys().collect();
+            names.sort();
+            names
+        };
+        let parts = [calls];
+        assert_eq!(known(merge(&funcs, &[], &parts)).len(), 2);
+        assert_eq!(known(merge_rounded(&funcs, &[], &parts)), ["_V4mainN3own"]);
     }
 
     /// Another number of the same sign and size gives the same fact, which holds both.

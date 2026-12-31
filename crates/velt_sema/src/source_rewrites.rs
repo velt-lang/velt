@@ -8,8 +8,8 @@ use velt_common::Diagnostic;
 use crate::{
     asserted_targets, call_sigs, defined_accessors, defined_props, enum_keys, generic_arrows,
     global_this, interface_merge, module_chunks, module_destructure, namespaces, nested_closures,
-    overload_adapter, overloads, param_copies, recursive_aliases, timings, to_rewrite, units,
-    SourceModule,
+    overload_adapter, overloads, param_copies, recursive_aliases, taken_names, timings, to_rewrite,
+    units, SourceModule,
 };
 
 /// What each rewrite made of the modules (`None`: nothing), and what it found.
@@ -34,6 +34,7 @@ pub(crate) struct Rewritten {
     pub(crate) inits: Option<Vec<SourceModule>>,
     pub(crate) copied: Option<param_copies::Copied>,
     pub(crate) closures: Option<nested_closures::Rewritten>,
+    pub(crate) taken: taken_names::TakenNames,
     /// What the rewrites report, without the closures' ([`Self::note_diags`]).
     pub(crate) diags: Vec<Diagnostic>,
 }
@@ -113,6 +114,15 @@ pub(crate) fn of(
     let closures = timings::pass("rewrite: nested_closures", || {
         nested_closures::rewrite(modules, &looks)
     });
+    let taken = timings::pass("rewrite: taken_names", || {
+        // (The closures leave no other declaration nested than there was.)
+        let look = looks.of("look: taken_names", modules);
+        let kept = closures.as_ref().map(|c| &c.kept);
+        let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
+        let generic = lifted.as_ref().map(|l| &l.local_fns);
+        taken_names::check(modules, &look, kept, generic)
+    });
+    diags.extend(taken.diags.iter().cloned());
     Rewritten {
         chunks,
         asserted,
@@ -134,6 +144,7 @@ pub(crate) fn of(
         inits,
         copied,
         closures,
+        taken,
         diags,
     }
 }
@@ -193,6 +204,7 @@ impl Rewritten {
             cx.kept_nested = c.kept.clone();
             cx.set_closure_groups(&c.groups);
         }
+        cx.taken_names = self.taken.at.clone();
     }
 
     /// Reports what the rewrites found wrong.

@@ -194,6 +194,7 @@ mod tests {
             verbose: false,
             details: false,
             hands: false,
+            behind: true,
         };
         // As `velt dev` builds the first version: like those after it.
         let mut sess = cold_session(
@@ -229,6 +230,8 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
@@ -268,6 +271,7 @@ mod tests {
         verbose: false,
         details: false,
         hands: false,
+        behind: true,
     };
 
     /// The program `text` in a directory of its own, running, with what `velt dev` keeps of it.
@@ -313,6 +317,8 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };

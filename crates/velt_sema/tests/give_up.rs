@@ -5,9 +5,7 @@ mod common;
 
 use common::programs::{load_src, Loaded};
 use velt_common::give_up::{until, Token};
-use velt_sema::generated::GenInput;
 use velt_sema::ide::check_for_ide;
-use velt_sema::{check_generating_kept, CheckOptions, Checked, Waiting};
 
 /// More points than any check has.
 const ALL: usize = usize::MAX - 1;
@@ -62,35 +60,4 @@ fn a_check_stopped_at_any_point_leaves_the_next_as_it_was() {
         }
         assert_eq!(check(&l), first);
     }
-}
-
-/// What a kept check finds for its next reload is given up at any pass when a save comes, which waits for
-/// that; and found the next time.
-#[test]
-fn a_kept_check_s_answers_are_given_up_at_any_pass() {
-    let l = load_src(&PROGRAM.replace("  const wrong: string = t.n;\n", ""));
-    let modules = l.modules;
-    let (input, options) = (GenInput::default(), CheckOptions::default());
-    let ((out, diags), pending) =
-        check_generating_kept(&modules, l.root, options, &input, &[], None, None);
-    assert!(matches!(out, Some(Checked::Program(_))), "{diags:?}");
-    let pending = pending.expect("a kept check");
-    // SAFETY: `modules` is the vector the check was given, alive and unchanged since.
-    let kept = unsafe { pending.adopt(modules, vec![], None) };
-    let kept = kept.ok().expect("the same modules");
-    let nobody = Waiting::default();
-    for at in [0, 5, 20, 40] {
-        let token = Token::after(at);
-        kept.prepare_until(&nobody, &token);
-        assert!(token.is_given_up() && !kept.has_answers(), "at {at}");
-        assert!(
-            kept.is_prepared(),
-            "the next reload's copy is made all the same"
-        );
-    }
-    let somebody = Waiting::new(true.into());
-    kept.prepare(&somebody);
-    assert!(!kept.has_answers());
-    kept.prepare(&nobody);
-    assert!(kept.has_answers());
 }

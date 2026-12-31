@@ -5,7 +5,8 @@ use std::time::Instant;
 use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
-use super::behind::{Behind, Ended, Whose};
+use super::behind::{Behind, Ended};
+use super::late::{Late, Ready};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
 use crate::dev::kept_start::Keeper;
@@ -76,6 +77,10 @@ pub struct Carried {
     pub unlike: bool,
     /// The version the last save restarts into, for the process that will run it.
     pub handed: Option<Vec<u8>>,
+    /// The function values that go on with old code.
+    pub(super) stale: super::stale::Stale,
+    /// `Session::stand_for` of the version the process starts with, until its first swap.
+    pub(super) stand_for: Vec<(String, String)>,
     /// The version that runs, for the next start.
     pub keeper: Keeper,
 }
@@ -88,7 +93,7 @@ const UNHEARD_EXIT: i32 = 70;
 const UNHEARD_ENV: &str = "VELT_DEV_UNHEARD";
 
 /// Tells the supervisor what the check found; is there one that heard it?
-fn tell(told: &Told) -> bool {
+pub(super) fn tell(told: &Told) -> bool {
     if std::env::var_os(UNHEARD_ENV).is_some() {
         return false;
     }
@@ -129,6 +134,8 @@ impl Carried {
             known: handed.is_none(),
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
             keeper: Keeper::default(),
         };
         let Some((sess, own)) = built else {
@@ -139,6 +146,7 @@ impl Carried {
         carried.seed = sess.counted_seed.take();
         carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
+        carried.stand_for = std::mem::take(&mut sess.stand_for);
         carried.interfaces = sess.interfaces.take();
         carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
         if let Some(own) = &own {
@@ -256,23 +264,15 @@ impl Carried {
                 say(format_args!(
                     "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
                 ));
-                match whose {
-                    Whose::Std => {}
-                    Whose::Ran => {
-                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
-                        crate::style::flush();
-                    }
-                    Whose::Own => {
-                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
-                        crate::style::flush();
-                    }
-                }
+                crate::dev::told::differed(whose, crate::dev::told::mended(&why));
             }
-            Ended::More(why) => {
+            Ended::More(why, whose) => {
                 // Nothing is known of it but its code, as before the check: the next save is built cold, and
                 // compared with what runs by the types that counts.
-                crate::style::error(&format!("velt dev: {}", crate::dev::told::goes_on(&why)));
-                crate::style::flush();
+                say(format_args!(
+                    "velt dev: the version handed over is more than its sources give, and goes on; the next save is built from nothing: {why}"
+                ));
+                crate::dev::told::differed(whose, crate::dev::told::goes_on(&why));
             }
             Ended::Another(why) => {
                 self.unlike = true;
@@ -316,17 +316,63 @@ impl Carried {
         self.handed = Some(bytes);
     }
 
+    /// Looks whether function values go on with old code (`stale`), and tells the supervisor; how long until
+    /// the next look, if there is one.
+    pub(super) fn look(
+        &mut self,
+        session: &mut Late,
+        flags: Report,
+    ) -> Option<std::time::Duration> {
+        self.stale.next_look()?;
+        let session = session.ready();
+        let told = (self.stale).look(
+            Instant::now(),
+            |name| session.living(name),
+            session.takes_part(),
+        );
+        if let Some(mut told) = told {
+            if let Told::Stale { reason, program } = &mut told {
+                crate::style::line(format_args!(
+                    "velt dev: {reason}: the program restarts with the new version"
+                ));
+                *program = self.running(flags);
+            }
+            tell(&told);
+        }
+        self.stale.next_look()
+    }
+
+    /// The version that runs, for the process that will run it after this one.
+    fn running(&mut self, flags: Report) -> Option<Vec<u8>> {
+        let (program, kept) = self.dev_program.take_if(|_| self.ahead.is_none())?;
+        let (seed, params) = (self.seed.clone(), self.params.clone());
+        let files = std::mem::take(&mut self.stale.files);
+        self.hands(flags, &program, seed.as_ref(), &params, &files);
+        self.stale.files = files;
+        self.dev_program = Some((program, kept));
+        self.handed.take()
+    }
+
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
     /// `waiting`: a save came meanwhile.
-    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting) {
+    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting, verbose: bool) {
+        let found = |c: &Carried| c.kept.as_ref()?.has_answers();
         if self.warm {
+            let had = found(self).is_some();
             driver::between_saves(
                 self.kept.as_mut(),
                 self.kept_lowering.as_mut(),
                 self.dev_program.as_mut(),
                 waiting,
             );
+            if let Some(took) = found(self).filter(|_| verbose && !had) {
+                crate::style::line(format_args!(
+                    "velt dev: the next saves check what they change alone (found in {} ms, around {} saves)",
+                    took.time.as_millis(),
+                    took.stood
+                ));
+            }
         }
     }
 

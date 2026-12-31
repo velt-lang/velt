@@ -132,7 +132,7 @@ pub(crate) enum Way<'m> {
 impl<'m> Way<'m> {
     pub(crate) fn of(cx: &mut Ctx<'m>) -> Way<'m> {
         match &cx.rules {
-            Asked::On(rules, types, _) => Way::Keep {
+            Asked::On(rules, types) => Way::Keep {
                 around: Around::of(cx, *types),
                 rules: rules.clone(),
                 calls: None,
