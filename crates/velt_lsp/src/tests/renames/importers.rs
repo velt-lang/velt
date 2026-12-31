@@ -193,9 +193,11 @@ fn an_importer_with_an_error() {
 }
 
 /// Links, from and to.
+#[cfg(unix)]
 type Links<'a> = &'a [(&'a str, &'a str)];
 
 /// Files, each with its text.
+#[cfg(unix)]
 type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// Asks for a rename of `make` and one of `LIMIT` in the first of `files`, on disk with `links` between them;
