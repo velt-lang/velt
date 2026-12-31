@@ -69,7 +69,7 @@ pub(crate) fn of<'a>(module: &'a ast::Module, src: &'a str) -> Result<Cuts<'a>, 
         src,
         edits: vec![],
         errors: vec![],
-        enums: Enums::default(),
+        enums: Enums::new(module),
         declared: FxHashSet::default(),
         items: module.items.iter().map(|i| i.span.lo).collect(),
     };
@@ -265,11 +265,16 @@ impl<'a> Cuts<'a> {
             params,
             ret,
             throws,
+            body,
             ..
         } = &e.kind
         else {
             return;
         };
+        // A class expression: the class in it says it all.
+        if matches!(body, ast::ArrowBody::Block(b) if b.span == e.span) {
+            return;
+        }
         let mut around: Option<(u32, u32)> = None;
         for p in params.iter() {
             let name = p.pattern.as_ref().map_or(p.name.span, |x| x.span);
@@ -601,6 +606,13 @@ impl<'a> Visit<'a> for Cuts<'a> {
                 self.error("an index of several values", e.span);
             }
             E::NonNull(x) => self.cut(x.span.hi, e.span.hi),
+            // `import("./page")`, as `ParseOptions::for_js` reads it.
+            E::Call { callee, args, .. } if matches!(&callee.kind, E::Ident(i) if i.name == "import") => {
+                if let Some(E::Lit(ast::Lit::Str(from))) = args.first().map(|a| &a.kind) {
+                    let at = args[0].span;
+                    self.put(at.lo, at.hi, What::Specifier(from));
+                }
+            }
             E::Cast { expr, .. } => self.cut_after_value(expr.span.hi, e.span.hi),
             E::Call {
                 callee,

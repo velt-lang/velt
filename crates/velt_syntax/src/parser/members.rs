@@ -367,6 +367,11 @@ impl<'a> Parser<'a> {
     /// `[?]: Type [= default] ;` after a field name.
     fn parse_field_rest(&mut self, lo: u32, name: Ident, mods: &Modifiers) -> PResult<Field> {
         let optional = self.eat(Tok::Question);
+        // `x!: T`: the program says that `x` is set before it is read, as for `let x!: T`.
+        // Whether something sets it is checked like any field's.
+        if !optional && self.at(Tok::Bang) && self.nth(1) == Tok::Colon {
+            self.bump();
+        }
         if !optional && self.at(Tok::Eq) {
             return self.parse_untyped_field(lo, name, mods);
         }

@@ -6,6 +6,7 @@ use super::members::Member;
 use super::{Fail, PResult, Parser};
 use crate::ast::*;
 use crate::lexer::{Kw, Tok};
+use velt_common::Span;
 
 impl<'a> Parser<'a> {
     /// A struct has no subclasses, so `protected` would mean `private`.
@@ -64,7 +65,8 @@ impl<'a> Parser<'a> {
 
     /// At `const K = class` / `let K = class`: a class expression bound to a variable.
     pub(super) fn at_class_binding(&mut self) -> bool {
-        Self::is_ident_like(self.nth(1))
+        !self.for_js
+            && Self::is_ident_like(self.nth(1))
             && self.nth(2) == Tok::Eq
             && self.nth(3) == Tok::Kw(Kw::Class)
     }
@@ -92,6 +94,43 @@ impl<'a> Parser<'a> {
         // The `;` after the class body may be left out, as after a declaration.
         self.eat(Tok::Semi);
         Ok(decl)
+    }
+
+    /// At `class` in an expression, in a module only written as JavaScript: the class in a block of
+    /// its own (its name is known only there), as [`crate::ParseOptions::for_js`] says.
+    pub(super) fn parse_class_expr(&mut self) -> PResult<ExprKind> {
+        let lo = self.cur_lo();
+        self.bump(); // class
+        let named = self.at_ident_like() && !self.at_kw(Kw::Extends) && !self.at_kw(Kw::Implements);
+        let name = match named {
+            true => self.take_ident(),
+            false => Ident {
+                name: String::new(),
+                span: Span::new(self.file, lo, lo),
+            },
+        };
+        let kind = ItemKind::Class(self.parse_type_decl_rest(name, true, false)?);
+        let span = self.span_from(lo);
+        let item = Item {
+            kind,
+            exported: false,
+            span,
+        };
+        let stmt = Stmt {
+            kind: StmtKind::Item(Box::new(item)),
+            span,
+        };
+        Ok(ExprKind::Arrow {
+            type_params: Few::default(),
+            params: Few::default(),
+            ret: None,
+            throws: None,
+            body: ArrowBody::Block(Box::new(Block {
+                stmts: vec![stmt],
+                span,
+            })),
+            is_async: false,
+        })
     }
 
     fn parse_type_decl_rest(
