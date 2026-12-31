@@ -43,8 +43,50 @@ fn where_workers_are_installed_they_stay_with_the_object() {
     for import in [
         "import { installOnWorkers } from \"velt/task\";",
         "import { spawn, installOnWorkers as put } from \"velt/task\";",
+        "import * as task from \"velt/task\";",
     ] {
         let kept = kept(&format!("{import}\n{NAMES}"));
         assert_eq!(kept, ["list", "same", "third", "holder"], "{import}");
+    }
+}
+
+/// One whose written type is not the class it is made as is narrowed by checks, which a local alone is.
+#[test]
+fn what_a_check_may_narrow_stays_a_local() {
+    let with = |vars: &str, name: &str| {
+        let src = format!(
+            "import {{ installOnWorkers }} from \"velt/task\";\nclass B {{}}\nclass S extends B {{}}\n{vars}\n\
+             const show = () => [{name}];\nconsole.log(show());\n"
+        );
+        kept(&src).contains(&name.to_string())
+    };
+    for vars in [
+        "const a = new S(); const b = a;",
+        "const a: S = new S(); const b = a;",
+        "const a = new S(); const b: S = a;",
+        "const a: number[] = [1]; const b = a;",
+        "const a = (new S()); const b = { of: { a } };",
+        "const a = new Map<string, number>(); const c = { a }; const b = { c };",
+    ] {
+        assert!(
+            with(&format!("{vars} const read = () => a;"), "b"),
+            "{vars}"
+        );
+    }
+    for vars in [
+        "const a: B = new S(); const b = a;",
+        "const a = new S(); const b: B = a;",
+        "const a = new S(); const c: B = a; const b = c;",
+        "const a = new S() as B; const b = a;",
+        "const a = new S(); const b = a as B;",
+        "const a: B = new S(); const b = { a };",
+        "const a: Iterable<number> = [1]; const b = a;",
+        "const a = [1]; const b: any = a;",
+        "const a = [1]; const b: { a: number[] } = { a };",
+    ] {
+        assert!(
+            !with(&format!("{vars} const read = () => a;"), "b"),
+            "{vars}"
+        );
     }
 }
