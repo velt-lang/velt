@@ -37,6 +37,15 @@ impl Cx<'_> {
         self.hir.extra_keys().sorted_has(&d)
     }
 
+    /// Does each object of a class that `d` extends keep such keys?
+    pub(super) fn base_keeps_extras(&self, d: DefId) -> bool {
+        let base = |d: DefId| match self.adt_def(d).base.map(|b| self.kind(b)) {
+            Some(TyKind::Adt(b, _)) => Some(b),
+            _ => None,
+        };
+        std::iter::successors(base(d), |&b| base(b)).any(|b| self.keeps_extras(b))
+    }
+
     /// The type of the field holding an object's extra keys: `ExtraKeys | null`.
     pub(super) fn extras_ty(&mut self) -> Option<TyId> {
         let d = self.std_hook_if_loaded(EXTRA_KEYS)?;

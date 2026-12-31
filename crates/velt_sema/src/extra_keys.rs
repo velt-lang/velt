@@ -439,7 +439,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
         };
         out.push(own);
         // An instance of a class may be one of a class that extends it.
-        if class_keeps(cx, own) && !crate::any_iface_sites::std_def(cx, own) {
+        if class_keeps(cx, own) {
             out.extend(crate::ownership::subclasses_now(cx, own));
             continue;
         }
