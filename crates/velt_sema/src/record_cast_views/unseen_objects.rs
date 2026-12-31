@@ -52,6 +52,17 @@ pub(crate) struct UnseenCasts {
     steps: u32,
 }
 
+impl UnseenCasts {
+    /// The types asked about, in order: whether another cast to one is seen, and whether none is unseen.
+    pub(crate) fn asked(&self) -> Vec<(TyId, bool, bool)> {
+        let mut out: Vec<_> = (self.casts.iter())
+            .map(|(t, c)| (*t, c.seen, c.unseen.is_empty()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+}
+
 /// Where a value is used: the function, and the span.
 type Place = (DefId, Span);
 

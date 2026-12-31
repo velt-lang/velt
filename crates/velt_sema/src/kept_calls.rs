@@ -144,6 +144,7 @@ impl<'m> Way<'m> {
                 let why =
                     crate::timings::pass("kept: calls and types", || refused(cx, &rules, &asked));
                 LEFT.set(why);
+                cx.for_reload.same_calls = why.is_none();
                 match why {
                     Some(why) => {
                         crate::timings::say(|| format!("the calls over the whole program: {why}"));

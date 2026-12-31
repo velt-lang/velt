@@ -146,6 +146,8 @@ pub(crate) struct ForReload {
     pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
     /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
     pub converted_before: rustc_hash::FxHashSet<TyId>,
+    /// This check is a reload whose program says the calls and types the kept one says (`crate::kept_calls`).
+    pub same_calls: bool,
 }
 
 impl Facts {

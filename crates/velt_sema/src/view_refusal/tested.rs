@@ -254,14 +254,18 @@ impl Ctx<'_> {
     }
 
     /// The casts of an object that nothing else sees, to a type whose views test a write or stop a
-    /// `delete`, stay copies: what they write is read back from them alone.
-    pub(super) fn keep_unseen_copies(&mut self, tested: &Tested) {
-        let unseen: FxHashSet<Span> = (tested.copies.iter())
+    /// `delete`, stay copies: what they write is read back from them alone. Those types.
+    pub(super) fn keep_unseen_copies(&mut self, tested: &Tested) -> Vec<TyId> {
+        let unseen: Vec<(Span, TyId)> = (tested.copies.iter().copied())
             .filter(|(_, t)| tested.deleted.contains(t) || tested.found.iter().any(|f| f.1 == *t))
-            .map(|c| c.0)
             .collect();
+        let at: FxHashSet<Span> = unseen.iter().map(|c| c.0).collect();
         let casts = &mut self.object_impls.views.casts;
-        casts.retain(|at| !unseen.contains(at));
+        casts.retain(|c| !at.contains(c));
+        let mut of: Vec<TyId> = unseen.into_iter().map(|c| c.1).collect();
+        of.sort_unstable();
+        of.dedup();
+        of
     }
 
     /// Has class `from` a method `name`, where a view has a field of function type `t`?
