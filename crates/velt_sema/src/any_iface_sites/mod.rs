@@ -166,7 +166,7 @@ pub(crate) fn instantiated_conversions(cx: &mut Ctx) -> Vec<TyId> {
 /// no type parameters left (`throws::any_calls`). The standard library's conversions count only
 /// for what the program gives its type parameters: its own values held as `any` are its own.
 pub(crate) fn held_types(cx: &mut Ctx) -> Vec<TyId> {
-    held_types_but(cx, &FxHashSet::default())
+    cx.held_in_look(|cx| held_types_but(cx, &FxHashSet::default()))
 }
 
 /// [`held_types`] but for the conversions in the functions `but`.
