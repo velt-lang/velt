@@ -217,11 +217,17 @@ pub(crate) enum Member {
     Static(usize),
 }
 
-/// The function named `name` among `cx`'s definitions.
+/// The function named `name` among `cx`'s definitions, or the module constant after `const `.
 pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| DefId(i as u32))
-        .find(|&d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) && cx.fn_info(d).name == name)
+    let constant = name.strip_prefix("const ");
+    let is = |d: &DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name == name,
+        DefInfo::Global(g) => Some(&*g.name) == constant,
+        _ => false,
+    };
+    (0..cx.defs.len() as u32)
+        .map(DefId)
+        .find(is)
         .ok_or_else(|| format!("no function `{name}`"))
 }
 
