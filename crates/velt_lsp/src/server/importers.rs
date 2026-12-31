@@ -13,7 +13,7 @@ use velt_syntax::ast;
 
 use super::sources::{real, Sources};
 use super::Server;
-use crate::code_actions::exports::{imports_of, names_module};
+use crate::code_actions::exports::{imports_of, is_path_of, named_path};
 use crate::imports::same_file;
 use crate::rename::parsed_as;
 use crate::ProgramLoader;
@@ -168,7 +168,10 @@ fn may_name(loader: &dyn ProgramLoader, from: &Path, spec: &str, module: &Path) 
         // (`./other` may be a link to the folder of an `index`.)
         let folder = from.parent().map(|dir| real(&dir.join(spec)));
         let index = module.file_stem().is_some_and(|s| s == "index");
-        return names_module(from, spec, module)
+        // The one may be known by a path with a link in it and the other by its real one.
+        let is_named =
+            |path: PathBuf| is_path_of(&path, module) || is_path_of(&real(&path), &real(module));
+        return named_path(from, spec).is_some_and(is_named)
             || index && folder.as_deref() == real(module).parent();
     }
     let package = |p: &Path| p.parent().and_then(vpm::manifest::find_package_root);

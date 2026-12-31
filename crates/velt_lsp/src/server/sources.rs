@@ -23,9 +23,14 @@ pub(super) struct Sources {
     entries: usize,
 }
 
-/// `path` without links; as it is where there is no such file.
+/// `path` without links. A file that isn't on disk, as one that isn't saved yet, is in its folder's real path.
 pub(super) fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    let in_folder = || {
+        let folder = path.parent()?.canonicalize().ok()?;
+        Some(folder.join(path.file_name()?))
+    };
+    let real = path.canonicalize().ok().or_else(in_folder);
+    real.unwrap_or_else(|| path.to_path_buf())
 }
 
 impl Sources {
