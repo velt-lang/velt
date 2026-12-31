@@ -31,7 +31,7 @@ use crate::ProgramLoader;
 use context::ImportContext;
 use exports::{Export, ExportCache};
 
-pub use auto::has_unknown_names;
+pub use auto::{has_unknown_names, same_file};
 
 /// At most this many auto-import completions are offered.
 const MAX_AUTO_IMPORTS: usize = 50;

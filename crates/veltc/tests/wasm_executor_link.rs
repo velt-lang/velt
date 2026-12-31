@@ -1,7 +1,7 @@
 //! An async program's WebAssembly module, under WASI and on a JS host, links no Rust of the runtime
 //! library's: its start calls the program's `velt_main` itself, its blocks are wasi-libc's
-//! `malloc`'s (#2196), and its tasks run on std's executor (#3905). Read in the `--release` module's
-//! name section. Without its tools: tests/missing_tool.
+//! `malloc`'s (#2196), and its tasks run on std's executor (#3905). Read in the name section of the
+//! `--release` module, which `-g` keeps. Without its tools: tests/missing_tool.
 
 mod no_window;
 #[allow(dead_code)]
@@ -32,7 +32,7 @@ fn wasm_modules_link_no_runtime_rust() {
         let build = |name: &str, hooks: &str| {
             let module = work.join(name);
             let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-                .args(["build", "--release", "--target", target])
+                .args(["build", "--release", "-g", "--target", target])
                 .arg(root.join("tests/golden/m3/async_basic.velt"))
                 .arg("-o")
                 .arg(&module)
@@ -170,22 +170,15 @@ fn leb(bytes: &[u8], at: &mut usize) -> u64 {
 
 /// What the module of [`wasm_modules_link_no_runtime_rust`] for `target` may not hold.
 fn check_module(target: &str, bytes: &[u8]) {
-    let has = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
-    if !has(b"velt_main") {
-        eprintln!("note: {target}'s module has no name section; skipping the check");
-        return;
-    }
+    let names = wasm_tools::function_names(bytes).expect("-g keeps the names");
+    assert!(names.iter().any(|n| n == "velt_main"), "{names:?}");
     for rust in ["std::panicking", "core::panicking"] {
         assert!(
-            !has(rust.as_bytes()),
+            !names.iter().any(|n| n.contains(rust)),
             "{target}: the module links the runtime library's Rust ({rust})"
         );
     }
     // wasi-libc's allocator, which a JS host's module links too, imports nothing of WASI's.
-    if target == "wasm32-unknown-unknown" {
-        assert!(
-            !has(b"wasi_snapshot_preview1"),
-            "a JS host's module imports WASI"
-        );
-    }
+    let wasi = names.iter().any(|n| n.contains("wasi_snapshot_preview1"));
+    assert_eq!(wasi, target == "wasm32-wasip1", "{target}: WASI's imports");
 }
