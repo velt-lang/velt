@@ -1,0 +1,16 @@
+// A row that is not of the type a generic function was called for is refused where it is read, as after
+// `v as R[]`; Node, which checks nothing, prints "no".
+type R = { id: number };
+
+function load<T>(s: string): T {
+  const v: any = JSON.parse(s);
+  return v as T;
+}
+
+const rows = load<R[]>('[{"id":4},{"id":"no"}]');
+console.log(rows[0]!.id);
+try {
+  console.log(rows[1]!.id);
+} catch (e) {
+  console.log("refused:", (e as Error).message);
+}
