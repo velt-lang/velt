@@ -122,6 +122,13 @@ pub(crate) struct CodeWritten {
 }
 
 impl CodeWritten {
+    pub fn flags(&self, cx: &Ctx) -> String {
+        let mut elems: Vec<String> = self.elems.iter().map(|t| cx.display(*t)).collect();
+        elems.sort();
+        let CodeWritten { values, objects, any, .. } = self;
+        format!("values {values} objects {objects} any {any} elems {elems:?}")
+    }
+
     /// May such code write a value of type `t` itself (its own fields, elements or length)?
     pub fn may_write(&self, cx: &Ctx, t: TyId) -> bool {
         match cx.ty.kind(t) {

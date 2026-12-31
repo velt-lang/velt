@@ -50,6 +50,7 @@ mod changed;
 mod conflict;
 mod cursor_lets;
 mod cursor_params;
+pub(crate) mod edge_count;
 mod elems_stay;
 mod fitting;
 mod groups;

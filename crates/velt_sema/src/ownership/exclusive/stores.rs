@@ -62,6 +62,10 @@ impl Stores {
         Some(paths)
     }
 
+    pub fn slots(&self) -> impl Iterator<Item = (DefId, u32, &Vec<DefId>)> {
+        self.virtuals.iter().map(|((c, s), m)| (*c, *s, m))
+    }
+
     /// The paths function `d` may replace below its params, when known.
     pub fn of_fn(&self, d: DefId) -> Option<&[Path]> {
         self.of.get(&d).map(|p| p.as_slice())

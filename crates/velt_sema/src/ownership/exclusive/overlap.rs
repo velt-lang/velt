@@ -82,6 +82,14 @@ impl PartialEq for Replaced {
 }
 
 impl Replaced {
+    pub(super) fn classes(&self) -> &FxHashSet<DefId> {
+        &self.classes
+    }
+
+    pub(super) fn fields(&self) -> &FxHashSet<(DefId, u32)> {
+        &self.fields.fields
+    }
+
     pub(super) fn of(cx: &Ctx, stores: &Stores) -> Replaced {
         if cx.makes_unit() {
             return Replaced {

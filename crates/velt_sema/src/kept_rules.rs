@@ -293,6 +293,9 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
 
 /// `ownership::check_exclusive`, by the answers kept where they hold.
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
+    if let Asked::ByToo(..) = &cx.rules {
+        crate::ownership::exclusive::edge_count::say(cx);
+    }
     match std::mem::take(&mut cx.rules) {
         Asked::On(rules, types) => {
             let found = crate::timings::pass("kept: checks", || Checks::of(cx, types));

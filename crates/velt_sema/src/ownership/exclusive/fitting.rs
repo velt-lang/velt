@@ -27,7 +27,7 @@ pub(super) fn run_by_call(cx: &Ctx, stores: &Stores, f: &Expr) -> Option<Vec<Def
 /// A value is only called through its own type: one given for another is wrapped in a closure of
 /// that type (`body::expr::coerce`). A closure may be written with fewer params, and with a
 /// result where none is wanted.
-fn fits(cx: &Ctx, v: DefId, params: &[TyId], ret: TyId) -> bool {
+pub(super) fn fits(cx: &Ctx, v: DefId, params: &[TyId], ret: TyId) -> bool {
     let info = cx.fn_info(v);
     if !info.rest {
         if info.params.len() > params.len() {
