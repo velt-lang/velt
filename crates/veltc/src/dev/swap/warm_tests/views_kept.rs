@@ -40,7 +40,7 @@ fn a_save_that_says_nothing_new_of_views_takes_the_answer() {
         ("return n + p.a;", "n += p.a; return n * 2;"),
         ("return n + p.a;", "p.a = 7; return n + p.a;"),
         ("v.a = 5;", "v.a = 5; v.a += 1;"),
-        ("x.a = 9;", "x.a = 10; x.a = x.a + 1;"),
+        ("console.log(x.a, p.a);", "console.log(x.a + 1, p.a);"),
         ("p.a = 6;", "if (p.a > 5) { p.a = 6; }"),
     ];
     assert_eq!(asked(&edits), vec![None; edits.len()]);

@@ -55,9 +55,15 @@ pub(super) struct Noted {
     writes: Vec<(Option<TyId>, String)>,
     /// Those of these types whose casts of an object nothing sees stay copies.
     copies: Vec<TyId>,
+    /// The types whose places without a cast are places of a view (`Ctx::given_pairs`).
+    placed: Vec<TyId>,
 }
 
 impl Noted {
+    pub(super) fn placed(&mut self) -> &mut Vec<TyId> {
+        &mut self.placed
+    }
+
     pub(super) fn casts(&mut self, casts: &[(TyId, TyId)]) {
         self.casts = in_order(casts);
     }
@@ -107,12 +113,14 @@ impl Mapped for Noted {
             seen,
             writes,
             copies,
+            placed,
         } = self;
         Noted {
             casts: casts.mapped(f),
             seen: seen.mapped(f),
             writes: writes.mapped(f),
             copies: copies.mapped(f),
+            placed: placed.mapped(f),
         }
     }
 }
@@ -464,6 +472,7 @@ impl<'m> Ctx<'m> {
                 copies.extend(found.unseen);
             }
         }
+        is.noted.placed.iter().for_each(|t| self.place_given(*t));
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !copies.contains(at));
         views.stopped = is.stopped;

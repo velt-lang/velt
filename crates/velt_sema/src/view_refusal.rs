@@ -391,7 +391,7 @@ impl Ctx<'_> {
         };
         let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
         let given = timings::pass("views: pairs of the given", || {
-            self.given_pairs(&sources, &mut may, &mut held)
+            self.given_pairs(&sources, &mut may, &mut held, noted.placed())
         });
         pairs.extend(given);
         let began = std::time::Instant::now();
