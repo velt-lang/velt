@@ -1,0 +1,36 @@
+// main <a|compiled|folded> html | time <n> | count <n>, the list page with 1,000 rows
+import { args } from "velt/process";
+import { makeBooks, type Book } from "./data";
+import { pageA } from "./a";
+import { pageCompiled, pageFolded } from "./compiled";
+
+function page(how: string, books: Book[]): string {
+  return how == "a" ? pageA(books) : how == "compiled" ? pageCompiled(books) : pageFolded(books);
+}
+
+function main() {
+  const [how, mode] = args();
+  const books = makeBooks(1000);
+  if (mode == "html") {
+    process.stdout.write(page(how, books));
+    return;
+  }
+  const n = parseInt(args()[2], 10);
+  if (mode == "count") {
+    let bytes = 0;
+    for (let i = 0; i < n; i++) {
+      bytes += page(how, books).length;
+    }
+    console.log(bytes);
+    return;
+  }
+  const times: f64[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = performance.now();
+    page(how, books);
+    times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`${how} ${times[Math.trunc(n / 2)].toFixed(3)} ${times[0].toFixed(3)}`);
+}
+main();

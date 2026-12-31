@@ -1,0 +1,12 @@
+{
+  "name": "ui-compiled-study",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@babel/core": "7.28.5",
+    "@babel/preset-typescript": "7.28.5",
+    "babel-preset-solid": "1.9.10",
+    "esbuild": "0.28.2",
+    "solid-js": "1.9.10"
+  }
+}

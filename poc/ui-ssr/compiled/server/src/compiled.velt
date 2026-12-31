@@ -1,0 +1,51 @@
+// By hand, what the compiler would write for model B's page on the server. A signal nobody can
+// change while the page is made is its value; a handler is not made; Row is written in place.
+import { StringBuilder, escapeHtml } from "velt/text";
+import { plain } from "ui/plain";
+import type { Book } from "./data";
+
+function text(out: StringBuilder, s: string): void {
+  if (plain(s)) {
+    out.append(s);
+  } else {
+    out.append(escapeHtml(s));
+  }
+}
+
+function rows(out: StringBuilder, shown: Book[], count: number, all: number): void {
+  out.append("<p><input class=\"filter\" value=\"\"><span class=\"count\">");
+  out.appendNumber(count);
+  out.append(" of ");
+  out.appendNumber(all);
+  out.append("</span></p><ul class=\"books\">");
+  for (const b of shown) {
+    out.append(b.id === 0 ? "<li class=\"book on\"><a href=\"/books/" : "<li class=\"book\"><a href=\"/books/");
+    out.appendNumber(b.id);
+    out.append("\">");
+    text(out, b.title);
+    out.append("</a><span class=\"author\">");
+    text(out, b.author);
+    out.append(", ");
+    out.appendNumber(b.year);
+    out.append("</span><button class=\"like\">♥ ");
+    out.appendNumber(b.likes);
+    out.append("</button></li>");
+  }
+  out.append("</ul>");
+}
+
+/** The statements before the return run as they are written. */
+export function pageCompiled(books: Book[]): string {
+  const out = new StringBuilder(4096);
+  const q = "".toLowerCase();
+  const shown = books.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q));
+  rows(out, shown, shown.length, books.length);
+  return out.take();
+}
+
+/** The filter's value is known to be "", which every text includes: nothing is filtered. */
+export function pageFolded(books: Book[]): string {
+  const out = new StringBuilder(4096);
+  rows(out, books, books.length, books.length);
+  return out.take();
+}
