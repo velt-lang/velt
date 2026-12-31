@@ -57,7 +57,8 @@ pub struct Names {
     /// The final name of a type path, such as `T` in `N.T`. Only this part can
     /// be resolved to a type by the check, even where syntax has just the letters.
     pub type_ends: BTreeMap<(u32, Role), Span>,
-    /// Keys and type queries may be folded away before the check records their use.
+    /// Uses that syntax resolves. The check doesn't record each: keys and type queries, for instance, may be
+    /// folded away before.
     pub values: Vec<Span>,
     /// An expression's written name and the declaration it renames with.
     pub expressions: Vec<(Span, Span)>,
@@ -227,6 +228,14 @@ impl<'a> Program<'a> {
                 Some(d) => own(&d.name),
                 None => letters(&id.name),
             };
+            // The check records no use where the value beside it is an `any`'s (`o.n * 3 + x`), or where a
+            // condition reads one that a cast from it gave.
+            let written = self.modules[m]
+                .text
+                .get(id.span.lo as usize..id.span.hi as usize);
+            if declared.is_some() && written == Some(&id.name) {
+                out.values.push(id.span);
+            }
             out.at.insert((id.span.lo, Role::Own), what);
         }
         let mut found = Found::default();
@@ -242,7 +251,7 @@ impl<'a> Program<'a> {
             };
             out.at.insert((id.span.lo, Role::Own), what);
         }
-        out.values = found.values;
+        out.values.extend(found.values);
         for id in found.letters {
             out.symbol_key(id);
             if let Some(key) = velt_syntax::computed_key_name(id) {
@@ -265,15 +274,15 @@ impl<'a> Program<'a> {
             let Some(last) = path.last() else { continue };
             // The constructor in new Map() is a value. When there is no
             // such value in scope, a type alias or interface called Map
-            // does not supply it. Keep the value lookup alone in that case.
-            if path.len() == 1
-                && found.constructors.contains(&last.span.lo)
-                && matches!(
-                    out.at.get(&(last.span.lo, Role::Own)),
-                    Some(What::Letters(_))
-                )
-            {
-                continue;
+            // does not supply it. Keep the value lookup alone in that case,
+            // and where the value is another thing than the type: a variable
+            // that holds a class.
+            if path.len() == 1 && found.constructors.contains(&last.span.lo) {
+                match out.at.get(&(last.span.lo, Role::Own)) {
+                    Some(What::Letters(_)) => continue,
+                    Some(value) if *value != own(&last.name) => continue,
+                    _ => {}
+                }
             }
             let last = last.span;
             let role = if path.len() == 1 {
