@@ -1,4 +1,4 @@
-// web (internal): `serveStatic()`, a directory of files as a plain middleware on
+// http-router (internal): `serveStatic()`, a directory of files as a plain middleware on
 // `velt/net/http/server`'s `resolveUnder` and `serveFile`.
 
 import { contentType, resolveUnder, serveFile } from "velt/net/http/server";

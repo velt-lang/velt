@@ -150,8 +150,8 @@ the dependency wins, with one warning per dependency (#2619). A dependency whose
 
 `vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
 (`velt_loader`'s `packages::classify`). The modules of a package are told by its name
-(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
-two packages.
+(`SourceModule::package`), never by the first part of their path: `velt/net/http/router` and
+`velt/db/sqlite` are two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
