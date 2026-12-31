@@ -72,3 +72,16 @@ impl Solver<'_, '_> {
             && known.is_some_and(|k| k.known.only_called(d))
     }
 }
+
+/// Is the function `name` one of std's `Map` that handles no array but the map's own (its keys, values
+/// and slots, std/prelude/map.velt), which std alone makes and fills: none is a view? The constructor
+/// reads the entries it is given.
+pub(super) fn maps_own_arrays(name: &str) -> bool {
+    const TABLE: [&str; 3] = [
+        velt_common::std_item!(lang_map_table, ""),
+        velt_common::std_item!(lang_map_spread, ""),
+        velt_common::std_item!(lang_map_order, ""),
+    ];
+    let method = name.strip_prefix(velt_common::std_item!(prelude_map, "Map."));
+    method.is_some_and(|m| m != "constructor") || TABLE.iter().any(|t| name.starts_with(t))
+}

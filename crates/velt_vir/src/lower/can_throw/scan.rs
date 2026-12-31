@@ -634,7 +634,9 @@ impl<'p> Scan<'p, '_> {
             {
                 self.source(Source::Always);
             }
-            Callee::Intrinsic(i @ (I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete)) => {
+            Callee::Intrinsic(
+                i @ (I::RecordViewGet | I::RecordViewSync | I::RecordViewSet | I::RecordViewDelete),
+            ) => {
                 let of = args.first().map(|r| r.ty);
                 let throws = of.and_then(|t| record_views::source(self.p, self.records, *i, t));
                 if let Some(s) = throws {

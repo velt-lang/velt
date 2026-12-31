@@ -13,7 +13,7 @@ use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::traps::Makes;
 use super::types::{alike, fill, Binds};
-pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
+pub(super) use super::which::{firsts, is_std, maps_own_arrays, quiet_call, slot_class};
 use super::which::{BARE_CALLS, FLAT_MAP, IS_GONE};
 use super::{may_throw, scan, CanThrow, Closures, Made, Source, Standing, Viewed, CHAIN};
 
@@ -404,7 +404,9 @@ impl<'p, 't> Solver<'p, 't> {
         w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
         w.known = self.known.filter(|_| self.p.types.one_error.is_some());
-        w.arrays = self.traps.then_some(&self.viewed);
+        let own = |d: DefId| matches!(self.p.def(d), Def::Fn(f) if maps_own_arrays(&f.name));
+        let views = self.traps && !matches!(of, Node::Fn(d) if own(d));
+        w.arrays = views.then_some(&self.viewed);
         w.records = Some(&self.records);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
             makers: self.makers,

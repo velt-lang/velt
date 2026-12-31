@@ -250,8 +250,37 @@ impl FnLower<'_, '_> {
         let (word, bits) = (self.temp(Ty::U64), self.temp(bits_ty));
         let to = [word, bits].map(|l| self.addr(Place::local(l)));
         let f = self.cx.func(Work::Glue(Glue::SpreadCopy, t));
-        let args = [list, uses].into_iter().chain(to).chain([kept]).collect();
-        self.call(Callee::Func(f), args, Some(Place::local(made)), false);
+        // What a field of another type is refused with, where the one error type of all takes it.
+        let one = self.cx.hir.types().one_error;
+        let err = one.map(|e| {
+            let evt = self.cx.ty(e);
+            (Place::local(self.temp(evt)), e)
+        });
+        let ea = match &err {
+            Some((err, _)) => self.addr(err.clone()),
+            None => cint(0, Ty::Ptr),
+        };
+        let args = [list, uses].into_iter().chain(to).chain([kept, ea]);
+        self.call(
+            Callee::Func(f),
+            args.collect(),
+            Some(Place::local(made)),
+            false,
+        );
+        if let Some((err, e)) = err {
+            let none = Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(made)),
+                cint(0, Ty::Ptr),
+            );
+            let none = self.rvalue_temp(Ty::Bool, none);
+            let (refused, good) = (self.new_block(), self.new_block());
+            self.branch(none, refused, good);
+            self.switch_to(refused);
+            self.fill_throw_loc();
+            self.trap_error_reported(|lw| lw.route_error(Operand::Copy(err), e));
+            self.switch_to(good);
+        }
         let word = Operand::Copy(Place::local(word));
         self.assign(Place::local(order), Rvalue::Use(word));
         for &(w, l) in lacks {
@@ -311,15 +340,46 @@ impl FnLower<'_, '_> {
     }
 
     /// `Glue::SpreadCopy` of the object type `ty`: `(fields: *any[], uses: *u8, order: *u64,
-    /// lacks: *u64, kept: bool) -> object` (`lacks`: a word per 64 fields; `kept`: any_kept.rs),
+    /// lacks: *u64, kept: bool, err: *E) -> object` (`lacks`: a word per 64 fields; `kept`: any_kept.rs),
     /// the object of a proxy's `fields`,
     /// two elements each: its place
-    /// among the proxy's keys, `undefined` where the proxy lacks it, and the value.
-    pub(super) fn spread_copy_glue(
+    /// among the proxy's keys, `undefined` where the proxy lacks it, and the value. With one error type
+    /// for all, null and the `TypeError` at `err` where a value isn't of its field's type.
+    pub(super) fn spread_copy_glue(&mut self, args: [vir::Local; 6], ty: TyId) {
+        let [fields, uses, order, lacks, kept, err] = args;
+        let Some(e) = self.cx.hir.types().one_error else {
+            self.spread_copy_body([fields, uses, order, lacks, kept], ty);
+            return;
+        };
+        let evt = self.cx.ty(e);
+        let caught = self.new_local(evt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot: caught,
+            ty: e,
+        });
+        self.cast_routes = true;
+        let vals = self.spread_copy_body([fields, uses, order, lacks, kept], ty);
+        self.scopes.pop();
+        self.switch_to(handler);
+        // Those converted; the others are empty.
+        for (val, fty) in vals {
+            self.drop_glue(val, fty);
+        }
+        let to = proj(&Place::local(err), Proj::Deref(evt));
+        self.assign(to, Rvalue::Use(Operand::Copy(Place::local(caught))));
+        self.terminate(Terminator::Return(cint(0, Ty::Ptr)));
+    }
+
+    /// The body of [`Self::spread_copy_glue`]. What it returns are the values of the fields, each empty
+    /// until it is converted: whoever takes the error of one drops them all, written once and not at each
+    /// field for those before it.
+    fn spread_copy_body(
         &mut self,
         [fields, uses, order, lacks, kept]: [vir::Local; 5],
         ty: TyId,
-    ) {
+    ) -> Vec<(Place, TyId)> {
         self.push_scope(ScopeKind::Block);
         let kept = Operand::Copy(Place::local(kept));
         let any = self.cx.any_ty();
@@ -334,7 +394,19 @@ impl FnLower<'_, '_> {
             self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::U64)));
         }
         let (mut ops, mut flags) = (vec![], vec![]);
-        for (i, fty) in self.cx.adt_field_tys(ty).into_iter().enumerate() {
+        let tys = self.cx.adt_field_tys(ty);
+        let mut vals = vec![];
+        for &fty in &tys {
+            if self.cx.is_unit(fty) {
+                continue;
+            }
+            let vt = self.cx.ty(fty);
+            let val = Place::local(self.temp(vt));
+            self.zero_slot(&val, vt);
+            vals.push((val, fty));
+        }
+        let mut next_val = vals.iter().map(|v| v.0.clone());
+        for (i, fty) in tys.into_iter().enumerate() {
             let i = i as u32;
             let at = |k: u32| cint(i128::from(2 * i + k), Ty::U64);
             let key = self.elem_place(&list, at(0), any);
@@ -348,14 +420,10 @@ impl FnLower<'_, '_> {
             if i < KEYS {
                 self.place_in_order(&key, i, has.clone(), word);
             }
-            if self.cx.is_unit(fty) {
+            let Some(val) = (!self.cx.is_unit(fty)).then(|| next_val.next()).flatten() else {
                 ops.push(unit());
                 continue;
-            }
-            let vt = self.cx.ty(fty);
-            let val = Place::local(self.temp(vt));
-            self.zero_slot(&val, vt);
-            self.own_temp(val.local, fty);
+            };
             let (some, none, read) = (self.new_block(), self.new_block(), self.new_block());
             let next = self.new_block();
             let optional = self.field_may_lack(ty, i);
@@ -431,6 +499,7 @@ impl FnLower<'_, '_> {
         self.spread_entries(&v, (fields, &list), 2 * n, ty);
         self.scopes.pop();
         self.terminate(Terminator::Return(v));
+        vals
     }
 
     /// The new object `v` of type `ty` given the keys its type lacks (extra_keys.rs), where the
