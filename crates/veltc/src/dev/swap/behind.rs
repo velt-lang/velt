@@ -150,8 +150,9 @@ pub(super) enum Ended {
     Brought(usize, String, Whose),
     /// It couldn't be, but no function of the program's own differs (one that is left as it runs, `main`, apart),
     /// and the program that runs counts all the types they count, and lays out and calls what both have the same
-    /// way: its values and its code agree, so it runs on. The next save is built from nothing.
-    More(String),
+    /// way: its values and its code agree, so it runs on. The next save is built from nothing. What differed, and
+    /// whose code did.
+    More(String, Whose),
 }
 
 /// Told of a save as soon as it comes ([`saved`]), while the check runs.
@@ -266,14 +267,14 @@ pub(super) fn check(
         }
     }
     match unlike.more {
-        true => Ended::More(unlike.why),
+        true => Ended::More(unlike.why, unlike.whose),
         false => Ended::Another(unlike.why),
     }
 }
 
 /// Whose code differs between the program that runs and what its sources give; of several the last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum Whose {
+pub(in crate::dev) enum Whose {
     /// Std's, or what the compiler makes: left over of a use that was taken out.
     Std,
     /// What already ran, `main` and the modules' top level: it stays as it runs.

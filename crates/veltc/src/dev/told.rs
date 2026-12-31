@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::swap::behind::Whose;
+
 /// What the check found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
@@ -59,6 +61,32 @@ impl LastWord {
     }
 }
 
+/// Says that a version that runs on differed from what its sources give, in `whose` code. `own`: what is said
+/// where it is the program's own, which is a fault.
+pub(super) fn differed(whose: Whose, own: String) {
+    match of_difference(whose, own) {
+        None => return,
+        Some(Said::Warning(line)) => crate::style::warning(&format!("velt dev: {line}")),
+        Some(Said::Error(line)) => crate::style::error(&format!("velt dev: {line}")),
+    }
+    crate::style::flush();
+}
+
+#[derive(Debug, PartialEq)]
+enum Said {
+    Warning(&'static str),
+    Error(String),
+}
+
+/// What a use of std that was taken out left over is nobody's concern, and no fault.
+fn of_difference(whose: Whose, own: String) -> Option<Said> {
+    match whose {
+        Whose::Std => None,
+        Whose::Ran => Some(Said::Warning(stays_as_it_ran())),
+        Whose::Own => Some(Said::Error(own)),
+    }
+}
+
 /// What the user is told of a version that isn't what its sources give, `why` with it.
 pub(super) fn unlike(why: &str) -> String {
     format!(
@@ -72,7 +100,7 @@ pub(super) fn mended(why: &str) -> String {
 }
 
 /// Of a version whose `main` isn't what its sources give, where the rest was taken in.
-pub(super) fn stays_as_it_ran() -> &'static str {
+fn stays_as_it_ran() -> &'static str {
     "`main` already ran and stays as it was made: a build of its sources gives another"
 }
 
@@ -87,6 +115,16 @@ pub(super) fn goes_on(why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_std_left_over_is_not_said() {
+        let of = |whose| of_difference(whose, unlike("why"));
+        assert_eq!(of(Whose::Std), None);
+        assert_eq!(of(Whose::Ran), Some(Said::Warning(stays_as_it_ran())));
+        assert!(
+            matches!(of(Whose::Own), Some(Said::Error(line)) if line.contains("a fault in velt"))
+        );
+    }
 
     #[test]
     fn sources_that_change_at_every_look_are_built_once_a_save() {
