@@ -995,6 +995,14 @@ thread is about to wait for it while it holds a `Mutex` (#3467): a `with` counts
 call, and their check is one relaxed load of a flag only the count sets. `RwLock` holds are not
 counted.
 
+A module constant that holds a function without captures, or a class as a value, is the same value
+whenever it is made, so reading it takes no lock (velt_vir `module_state/fixed.rs`): the read calls
+`schedModuleFixed(desc, slot)`, which answers as `schedModuleState` does and takes the lock only
+where the slot is not initialized yet, and then uses the function itself. `velt_module_ready` stores
+its count with release order for that. As before are a program without the executor, one whose
+functions have identities of their own (their environments' counts are not atomic), a `velt dev`
+version, a worker's isolate, and a variable the program assigns.
+
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
 which are module state: every callback sema does not list in `Program::lock_free_callbacks`
