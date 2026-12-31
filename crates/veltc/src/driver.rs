@@ -488,10 +488,15 @@ fn lower_checked(
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let names = file_names::FileNames::of(opts);
+    let edited = |path: &std::path::Path| names.is_edited(path);
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
         file_names: Some(&|path| names.name(path)),
+        edited_files: match sess.keep_lowering {
+            true => Some(&edited),
+            false => None,
+        },
         debug_as_shown: opts.release,
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
