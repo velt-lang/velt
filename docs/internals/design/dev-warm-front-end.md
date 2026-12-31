@@ -406,9 +406,9 @@ before them.
   is looked for by type over the whole program: what it converts to `any` and from one, which fields it writes,
   deletes or tests. The kept check's answer is taken where the calls and types are the same (C6), the tables the
   look reads are (`tables`), and the edited functions say nothing for the first time and nothing for the last
-  (`says.rs`, counted as in C6). A field that another function writes too is no news. Types that the passes
-  before made have other numbers in a reload, which runs some of them over the edited functions alone: they are
-  compared by what they are made of (`names.rs`). Taken again in every reload: which conversions are only read,
+  (`says.rs`, counted as in C6). A field that another function writes too is no news. Types are
+  compared by their numbers. One that the passes before made has another number in a reload, which runs some of
+  them over the edited functions alone: no answer that names one is kept (`names.rs`). Taken again in every reload: which conversions are only read,
   the casts of records and of generic code, and who sees the object of a cast, as they follow a value from
   function to function. No answer is kept where the look adds to what it reads. A debug compiler, or
   `VELT_RELOAD_CHECK=1`, looks beside it over the whole program and compares.

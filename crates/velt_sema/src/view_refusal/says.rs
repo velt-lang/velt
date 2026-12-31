@@ -1,7 +1,7 @@
 //! What each function says that the look for views goes by ([`super::kept`]), as numbers: what it writes to, makes
 //! an `any` and converts one to, and which of its parameters it only reads.
 //!
-//! They are made of definitions' numbers and of names of types that a reload has too ([`super::names`]). What
+//! They are made of definitions' numbers and of types' ([`super::names`]). What
 //! mentions a type parameter is its function's own. None says where in the function it is.
 
 use std::collections::hash_map::DefaultHasher;
@@ -48,7 +48,7 @@ impl<'a> Asked<'a> {
             let mut s = DefaultHasher::new();
             own.then_some(d).hash(&mut s);
             for t in types {
-                self.names.ty(cx, *t).hash(&mut s);
+                self.names.ty(*t).hash(&mut s);
             }
             what(&mut s);
             out.push(s.finish());

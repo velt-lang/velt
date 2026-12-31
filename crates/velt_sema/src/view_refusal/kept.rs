@@ -19,7 +19,7 @@ use std::cell::RefCell;
 
 use velt_common::Span;
 
-use super::names::{Made, Mapped, Named, Names};
+use super::names::Names;
 use super::says::{All, Asked as Says};
 use super::Accepted;
 use crate::any_iface_sites::std_def;
@@ -87,8 +87,6 @@ pub(crate) struct Kept {
     tables: Tables,
     said: All,
     answer: Answer,
-    /// The types in it that the kept context doesn't have.
-    made: Made,
 }
 
 /// All of the answer that names types.
@@ -106,49 +104,39 @@ struct Answer {
     newly: Vec<(Option<TyId>, TyId)>,
 }
 
-impl Mapped for Noted {
-    fn mapped(&self, f: &mut dyn FnMut(TyId) -> TyId) -> Noted {
+impl Answer {
+    /// Has `names` look at each type in it.
+    fn name(&self, names: &Names) {
+        let Answer {
+            lists,
+            noted,
+            accepted: (pairs, _, extended),
+            stopped: _,
+            tested,
+            unkept,
+            unfit: _,
+            walked,
+            newly,
+        } = self;
         let Noted {
             casts,
             seen,
             writes,
             copies,
             placed,
-        } = self;
-        Noted {
-            casts: casts.mapped(f),
-            seen: seen.mapped(f),
-            writes: writes.mapped(f),
-            copies: copies.mapped(f),
-            placed: placed.mapped(f),
+        } = noted;
+        for types in [lists, copies, placed] {
+            names.set(types);
         }
-    }
-}
-
-impl Mapped for Answer {
-    fn mapped(&self, f: &mut dyn FnMut(TyId) -> TyId) -> Answer {
-        let Answer {
-            lists,
-            noted,
-            accepted,
-            stopped,
-            tested,
-            unkept,
-            unfit,
-            walked,
-            newly,
-        } = self;
-        Answer {
-            lists: lists.mapped(f),
-            noted: noted.mapped(f),
-            accepted: accepted.mapped(f),
-            stopped: *stopped,
-            tested: tested.mapped(f),
-            unkept: unkept.mapped(f),
-            unfit: unfit.clone(),
-            walked: walked.mapped(f),
-            newly: newly.mapped(f),
+        for of in [casts, pairs, unkept] {
+            names.set(of);
         }
+        names.set(seen);
+        names.set(writes);
+        names.set(extended);
+        names.set(tested);
+        names.set(walked);
+        names.set(newly);
     }
 }
 
@@ -196,16 +184,14 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Result<Kept, &'static str> {
         walked: views.walked.clone(),
         newly: views.newly.clone(),
     };
-    let mut made = Made::default();
-    answer.mapped(&mut |t| {
-        made.note(cx, from, t);
-        t
-    });
+    answer.name(&names);
+    if names.late() {
+        return Err("no answer is kept: it names a type that a later pass makes");
+    }
     Ok(Kept {
         tables,
         said,
         answer,
-        made,
     })
 }
 
@@ -225,10 +211,6 @@ fn in_order<T: Clone + Ord>(of: &[T]) -> Vec<T> {
 
 type Tables = Vec<(&'static str, u64)>;
 
-fn set<T: Named>(cx: &Ctx, names: &Names, of: &[T]) -> u64 {
-    names.set(cx, of)
-}
-
 const NEWLY: &str = "the types that are asked newly";
 const CASTS: &str = "whether a cast makes a view";
 
@@ -247,9 +229,9 @@ fn tables(cx: &mut Ctx, names: &Names) -> Tables {
     let seen: Vec<TyId> = cx.object_copies.seen.iter().map(|s| s.0).collect();
     let mut out = vec![
         ("flags", content_of(&flags)),
-        ("the objects held as `any`", set(cx, names, &impls.sources)),
-        ("the setters made for a type", set(cx, names, &setters)),
-        ("the objects seen at another type", set(cx, names, &seen)),
+        ("the objects held as `any`", names.set(&impls.sources)),
+        ("the setters made for a type", names.set(&setters)),
+        ("the objects seen at another type", names.set(&seen)),
     ];
     out.extend(of_views(cx, names));
     out
@@ -346,49 +328,40 @@ fn of_views(cx: &Ctx, names: &Names) -> Tables {
     vec![
         ("flags of views", content_of(&flags)),
         (CASTS, casts.is_empty() as u64),
-        ("the types it casts to", set(cx, names, targets)),
-        ("what it casts", set(cx, names, casts_from)),
-        ("the members of unions it casts to", set(cx, names, members)),
-        ("the types it gives an `any` as", set(cx, names, &given)),
-        ("the types that ask for member slots", set(cx, names, fills)),
-        ("what it deletes", set(cx, names, deleted)),
-        ("the names it deletes", set(cx, names, absent)),
-        ("the names given room", set(cx, names, widened)),
-        ("the types it looks at as a whole", set(cx, names, looked)),
-        (
-            "the types it converts elements to",
-            set(cx, names, elements),
-        ),
-        ("the elements it writes", set(cx, names, element_writes)),
-        ("the literals that are views", set(cx, names, literal_pairs)),
-        ("the fields getters read", set(cx, names, pairs)),
-        ("the names of fields getters read", set(cx, names, fields)),
-        ("the fields it writes", set(cx, names, writes)),
-        ("the keys it adds", set(cx, names, added_keys)),
-        (
-            "the keys it writes through `any`",
-            set(cx, names, any_writes),
-        ),
-        ("the keys a write may add", set(cx, names, adding_writes)),
-        ("the getters that convert", set(cx, names, getters)),
-        (NEWLY, set(cx, names, newly)),
-        ("the literals made an `any`", set(cx, names, made)),
-        ("the writes that are tested", set(cx, names, tests)),
+        ("the types it casts to", names.set(targets)),
+        ("what it casts", names.set(casts_from)),
+        ("the members of unions it casts to", names.set(members)),
+        ("the types it gives an `any` as", names.set(&given)),
+        ("the types that ask for member slots", names.set(fills)),
+        ("what it deletes", names.set(deleted)),
+        ("the names it deletes", names.set(absent)),
+        ("the names given room", names.set(widened)),
+        ("the types it looks at as a whole", names.set(looked)),
+        ("the types it converts elements to", names.set(elements)),
+        ("the elements it writes", names.set(element_writes)),
+        ("the literals that are views", names.set(literal_pairs)),
+        ("the fields getters read", names.set(pairs)),
+        ("the names of fields getters read", names.set(fields)),
+        ("the fields it writes", names.set(writes)),
+        ("the keys it adds", names.set(added_keys)),
+        ("the keys it writes through `any`", names.set(any_writes)),
+        ("the keys a write may add", names.set(adding_writes)),
+        ("the getters that convert", names.set(getters)),
+        (NEWLY, names.set(newly)),
+        ("the literals made an `any`", names.set(made)),
+        ("the writes that are tested", names.set(tests)),
         (
             "the types that hold generators",
-            set(cx, names, generator_holders),
+            names.set(generator_holders),
         ),
-        (
-            "the classes that gain a field",
-            set(cx, names, added_classes),
-        ),
-        ("the classes held as `any`", set(cx, names, classes)),
-        ("the interfaces held as `any`", set(cx, names, ifaces)),
-        ("the types it freezes", set(cx, names, frozen)),
-        ("the types it spreads", set(cx, names, spreads)),
-        ("the types it assigns from", set(cx, names, assigned)),
-        ("the types it compares", set(cx, names, compared)),
-        ("the types it casts records to", set(cx, names, records)),
+        ("the classes that gain a field", names.set(added_classes)),
+        ("the classes held as `any`", names.set(classes)),
+        ("the interfaces held as `any`", names.set(ifaces)),
+        ("the types it freezes", names.set(frozen)),
+        ("the types it spreads", names.set(spreads)),
+        ("the types it assigns from", names.set(assigned)),
+        ("the types it compares", names.set(compared)),
+        ("the types it casts records to", names.set(records)),
     ]
 }
 
@@ -420,9 +393,8 @@ impl<'m> Ctx<'m> {
         if let Some(mut twin) = twin {
             twin.one_types = None;
             let whole = twin.with_types_kept(|cx| cx.find_accepted(false, &mut Noted::default()));
-            // (Each its own: the same type has another number in the two, once one of them made it.)
-            let names = || Names::of(rules.types());
-            let (a, b) = (told(self, &found, &names()), told(&twin, &whole, &names()));
+            let names = Names::of(rules.types());
+            let (a, b) = (told(self, &found, &names), told(&twin, &whole, &names));
             let other = a.iter().zip(&b).find(|(a, b)| a != b);
             assert!(
                 other.is_none(),
@@ -446,7 +418,7 @@ impl<'m> Ctx<'m> {
         if let Some((what, _)) = another {
             return Err(what.0);
         }
-        let is = kept.answer.mapped(&mut |t| kept.made.here(self, t));
+        let is = &kept.answer;
         let news = timings::pass("views: kept, said", || {
             let says = Says::of(self, &is.lists, names);
             let own = other.iter().filter(|d| !std_def(self, **d));
@@ -476,12 +448,12 @@ impl<'m> Ctx<'m> {
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !copies.contains(at));
         views.stopped = is.stopped;
-        views.tested = is.tested;
-        views.unkept = is.unkept;
-        views.unfit = is.unfit;
-        views.walked = is.walked;
-        views.newly = is.newly;
-        Ok(is.accepted)
+        views.tested = is.tested.clone();
+        views.unkept = is.unkept.clone();
+        views.unfit = is.unfit.clone();
+        views.walked = is.walked.clone();
+        views.newly = is.newly.clone();
+        Ok(is.accepted.clone())
     }
 }
 
@@ -496,15 +468,15 @@ fn told(cx: &Ctx, (pairs, all, extended): &Accepted, names: &Names) -> Tables {
         .map(|s| (s.file.0, s.lo, s.hi))
         .collect();
     let mut out = vec![
-        ("the pairs", names.set(cx, pairs)),
+        ("the pairs", names.set(pairs)),
         ("every pair", u64::from(*all)),
-        ("the types with an added field", names.set(cx, extended)),
+        ("the types with an added field", names.set(extended)),
         ("stopped", u64::from(views.stopped)),
-        ("tested", names.set(cx, &views.tested)),
-        ("unkept", names.set(cx, &views.unkept)),
-        ("unfit", names.set(cx, &views.unfit)),
-        ("walked", names.set(cx, &views.walked)),
-        ("casts", names.set(cx, &casts)),
+        ("tested", names.set(&views.tested)),
+        ("unkept", names.set(&views.unkept)),
+        ("unfit", names.set(&views.unfit)),
+        ("walked", names.set(&views.walked)),
+        ("casts", names.set(&casts)),
     ];
     out.extend(of_views(cx, names));
     out
