@@ -39,6 +39,8 @@ const Row = component<{ book: Book }>((props, cx) => {
 
 ## Server: A and B
 
+[TABLE.md](TABLE.md) has all of A and B measured once more, after the split. What follows is from before it, and has sigx beside it.
+
 Release compiler of this branch, 4 virtual cores. Instructions a render:
 
 | | by hand | A | B | B / A |
