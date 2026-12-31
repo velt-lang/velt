@@ -9,7 +9,6 @@ use crate::graph::{CBundle, PackageGraph};
 use crate::manifest::{AllowedFrom, Dependency, Manifest};
 use crate::record::configure;
 use crate::relpath;
-use crate::with_std;
 use crate::workspace::{self, Workspace};
 
 /// The graph of the package rooted at `root` (absolute) for `target`, the root package first.
@@ -61,7 +60,6 @@ pub fn graph(root: &Path, target: Option<&str>) -> Result<PackageGraph, String> 
         }
         let added = graph.add(&name, &dir, dependencies);
         configure(added, &manifest);
-        added.with_std = with_std::tested(&name, &manifest.package.version, None, "");
         added.c_bundle = built_into(&dir, &manifest, target).map(CBundle::FromSource);
     }
     if refused.is_empty() {

@@ -49,7 +49,7 @@ pub(super) fn load_options<'a>(
         edit_room: None,
         parsed: Default::default(),
         stop_above: None,
-        counts: None,
+        apart: None,
     }
 }
 

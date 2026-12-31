@@ -127,6 +127,7 @@ unit_sums.closures
 unit_sums.converted.impls
 unit_sums.copies_lens
 unit_sums.ctor_calls
+unit_sums.declared
 unit_sums.declared_modes
 unit_sums.demand.adding
 unit_sums.dispatches

@@ -190,6 +190,9 @@ fn check_renaming(
     // they are checked with the program, over std's unit.
     let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
     let kept = disk.as_ref().is_some_and(|p| p.is_file());
+    if packages(&order) && units::at::making() {
+        disk.iter().for_each(|p| units::made::makes_packages(p));
+    }
     if packages(&order) && !kept && !units::at::making() {
         disk.iter().for_each(|p| units::made::miss_packages(p));
         let part =
@@ -454,7 +457,15 @@ fn check_renaming(
                 let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
                 let mut std_cx = match run {
                     Ok((cx, _, _)) => cx,
-                    Err(stopped) => return *stopped,
+                    Err(stopped) => {
+                        // Checked without the program, so no edit of it takes the errors away.
+                        let ((_, diags), _) = &*stopped;
+                        if packages(&order) && diags.iter().any(|d| d.is_error()) {
+                            let why = "one of them has errors".to_string();
+                            units::made::refuse(units::made::Refused::ForThem(why));
+                        }
+                        return *stopped;
+                    }
                 };
                 // Packages whose own check found what the program would have to begin with.
                 if order.as_ref().is_some_and(|o| o.has_packages(modules)) {
@@ -471,7 +482,8 @@ fn check_renaming(
                 if let Some(path) = disk.as_ref().filter(|_| units::made::keeps(with_packages)) {
                     let differs = units::disk::direct_writes_differ(&std_cx, brands);
                     if differs && with_packages {
-                        units::made::refuse("the program writes a member std reads".into());
+                        let why = units::over::WRITES.into();
+                        units::made::refuse(units::made::Refused::ForTheProgram(why));
                     }
                     if !differs {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));

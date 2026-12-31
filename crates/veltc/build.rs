@@ -108,24 +108,6 @@ fn export_calls_out() {
     }
 }
 
-#[path = "../vpm/src/tested_files.rs"]
-#[allow(dead_code)]
-mod tested_files;
-
-/// The checksum of the `http-server` of this source tree, which is tested with the compiler built from it
-/// (crates/vpm/src/with_std.rs), as `VELT_TESTED_HTTP_SERVER`; empty in a tree without one.
-fn tested_http_server() {
-    let root = std::path::Path::new("../../packages/http-server");
-    // A directory: also when a file below it is added or removed.
-    for part in ["src", "package.velt"] {
-        println!("cargo:rerun-if-changed={}", root.join(part).display());
-    }
-    println!("cargo:rerun-if-changed=../vpm/src/tested_files.rs");
-    let files = tested_files::of(root).filter(|f| !f.is_empty());
-    let sum = files.map_or(String::new(), |f| tested_files::of_all(&f));
-    println!("cargo:rustc-env=VELT_TESTED_HTTP_SERVER={sum}");
-}
-
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -135,7 +117,6 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn main() {
     compile_host();
-    tested_http_server();
     export_host();
     export_calls_out();
     let hash = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();

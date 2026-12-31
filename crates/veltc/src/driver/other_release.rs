@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use velt_common::Diagnostic;
 use vpm::graph::GraphPackage;
-use vpm::with_std::{Now, DATABASES};
+use vpm::other_release::{Now, DATABASES};
 
 use super::{BuildOptions, Session};
 
@@ -23,7 +23,7 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
     let packages = opts.packages.as_ref().map_or(&[][..], |g| g.packages());
     (packages.iter())
         .filter_map(|p| {
-            let vpm::with_std::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
+            let vpm::other_release::OtherRelease { tag, velt, now } = p.other_release.as_ref()?;
             let name = &p.name;
             let file = written_in(packages, name);
             // By its `velt` field the project may be an older velt's, which a plain `velt update` is then.

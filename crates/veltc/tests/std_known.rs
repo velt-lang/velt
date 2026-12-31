@@ -92,7 +92,7 @@ impl Toolchain {
     fn check_by_units(&self, file: &Path) -> (bool, Answer) {
         let mut c = self.velt(&["check"]);
         c.env("VELT_UNITS", "2")
-            .env("VELT_UNITS_PACKAGES", "1")
+            .env("VELT_UNITS_PACKAGES", "all")
             .env("VELT_UNITS_DISK", self.dir.path().join("units"))
             .env("VELT_UNITS_MAKE", "1")
             .env_remove("VELT_UNITS_FREEZE");
