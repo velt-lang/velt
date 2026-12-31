@@ -456,3 +456,73 @@ run();";
         );
     }
 }
+
+/// A name used by the program and by the standard library, in one file.
+fn changes_only(src: &str, at: &str, new: &str, expected: &str) {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let write = |text: &str| std::fs::write(tmp.path().join("main.velt"), text).expect("main");
+    write(src);
+    let before = run(tmp.path());
+    let after = renamed_in(tmp.path(), src, at, new).expect(at);
+    assert_eq!(after, expected);
+    write(&after);
+    assert_eq!(run(tmp.path()), before);
+}
+
+#[test]
+fn global_class_beside_a_class_of_the_same_name() {
+    let src = r#"class Error { message = "mine"; }
+const e = new globalThis.Error("global");
+const own: Error = new Error();
+console.log(own.message, e.message, e instanceof globalThis.Error);"#;
+    let after = src
+        .replace("Error", "Problem")
+        .replace("globalThis.Problem", "globalThis.Error");
+    changes_only(src, "Error {", "Problem", &after);
+    assert!(renamed(src, "Error(\"global", "Problem").is_err());
+}
+
+#[test]
+fn global_constructor_beside_a_type_of_the_same_name() {
+    let src = r#"type Map = { n: number };
+const own: Map = { n: 1 };
+const m = new Map<string, number>();
+m.set("x", own.n);
+console.log(m.get("x"), m instanceof Map);"#;
+    changes_only(src, "Map = {", "Entry", &src.replacen("Map", "Entry", 2));
+    assert!(renamed(src, "Map<string", "Entry").is_err());
+}
+
+#[test]
+fn global_constructor_hidden_by_an_any_still_needs_its_name() {
+    // When the argument is Map, new Map constructs the hidden class.
+    // Renaming both occurrences to other would give a TypeError (#4041).
+    let src = r#"function f(Map: any) { return new Map([["k", 5]]).size; }
+console.log(f(Map));"#;
+    assert!(renamed(src, "Map: any", "other").is_err());
+}
+
+#[test]
+fn global_keys_of_a_for_in_loop_do_not_use_the_local_object() {
+    let src = r#"function f() {
+    const Object = { name: "own" };
+    for (const k in { x: 1 }) console.log(k, Object.name);
+}
+f();"#;
+    changes_only(src, "Object =", "other", &src.replace("Object", "other"));
+}
+
+#[test]
+fn global_symbol_key_beside_a_local_symbol() {
+    let src = r#"class Bag { [Symbol.iterator]() { return [1][Symbol.iterator](); } }
+function f() {
+    const Symbol = "local";
+    class Letters { [globalThis.Symbol.iterator]() { return ["x"][globalThis.Symbol.iterator](); } }
+    console.log(Symbol, [...new Letters()], [...new Bag()]);
+}
+f();"#;
+    let after = src
+        .replace("const Symbol", "const label")
+        .replace("log(Symbol", "log(label");
+    changes_only(src, "Symbol =", "label", &after);
+}
