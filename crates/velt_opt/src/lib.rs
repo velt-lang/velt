@@ -65,6 +65,7 @@
 //! - `map_probe`: once the rounds are done, a `Map` probe (`lookup`, the key's string hash)
 //!   that repeats an earlier one on the same map and an equal key reuses its result, so an
 //!   inlined `m.set(k, (m.get(k) ?? 0) + 1)` probes once (#563).
+//! - `literal_hash`: with `map_probe`, after it, the hash of a key that is a literal is a constant.
 //! - `borrowed_copies`: once the rounds are done, a string local that only reads a copy of a
 //!   string (`const src = this.src`) borrows it instead of sharing it, when nothing can change
 //!   the source while the copy's text is read: no `strClone` / `strDrop` pair (#1670). Before
@@ -167,6 +168,7 @@ mod heap_calls;
 mod heap_sroa;
 mod inline;
 mod invariant_reads;
+mod literal_hash;
 mod locals;
 mod map_probe;
 mod module_state;
@@ -512,6 +514,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             }
             let allocator = heap_sroa::Allocator::find(program, &changing);
             let probes = map_probe::Probes::find(program);
+            let hashes = literal_hash::Hashes::find(program);
             let lookups = module_state::Lookups::find(program);
             // The read-only summaries of every function (`borrowed_copies/read_only.rs`).
             let runtime = t.time("read_only", || borrowed_copies::Runtime::find(program));
@@ -521,7 +524,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 &program.aggs,
                 &program.statics,
             );
-            let aggs = &program.aggs;
+            let (aggs, statics) = (&program.aggs, &program.statics);
             each_function(served.bodies(&mut program.funcs), t, |t, func| {
                 if t.time("module_state", || module_state::run(&lookups, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
@@ -530,6 +533,10 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     t.time("copyprop", || copyprop::run(func));
                     t.time("dce", || dce::run(aggs, func));
                     t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                if t.time("literal_hash", || literal_hash::run(&hashes, statics, func)) {
+                    t.time("copyprop", || copyprop::run(func));
+                    t.time("dce", || dce::run(aggs, func));
                 }
                 if t.time("borrowed_copies", || {
                     borrowed_copies::run(aggs, &runtime, func)

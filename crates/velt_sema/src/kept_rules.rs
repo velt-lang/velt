@@ -421,8 +421,8 @@ pub(crate) fn checks() -> bool {
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
-/// make copies of objects (`whole`).
-const UNREAD: [&str; 31] = [
+/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`).
+const UNREAD: [&str; 32] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -454,6 +454,7 @@ const UNREAD: [&str; 31] = [
     "union_views",
     "union_written",
     "whole",
+    "widening_values",
 ];
 
 /// Every table beside the definitions, by name, as a number for what it holds; none where nothing is

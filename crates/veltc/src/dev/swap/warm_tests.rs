@@ -19,6 +19,7 @@ mod comments;
 mod copied_constants;
 mod differential;
 mod errors_asked;
+mod few;
 mod found;
 mod generators;
 mod key_orders;
@@ -420,6 +421,8 @@ function twice(n: number): number { return n * 2; }
             dev_program: None,
             ahead: Default::default(),
             library: None,
+            lasting: crate::driver::lasting::library(),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             open_libs: None,
@@ -427,6 +430,7 @@ function twice(n: number): number { return n * 2; }
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");

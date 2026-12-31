@@ -95,7 +95,9 @@ export declare unsafe function strStoreWords(s: Mut<string>, w0: u64, w1: u64, w
 /**
  * Appends the first `len` bytes (at most 24, ASCII) of the three words, byte `i` in bits
  * `8 * (i % 8)` of word `i / 8`, to the builder `buf` (a string the runtime's builder functions
- * append to): inline stores when its buffer has room, a runtime call when it must grow. `buf`
+ * append to): inline stores when its buffer has room, a runtime call when it must grow. The words'
+ * bytes past `len` must be 0 where the text may still be inline (under 24 bytes in all): an
+ * inline string's bytes past its text are 0, and the next append counts on it. `buf`
  * is `Mut`: a function that passes its own parameter here modifies it (no `readonly`).
  */
 @intrinsic
