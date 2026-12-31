@@ -365,6 +365,7 @@ impl<'h> Cx<'h> {
                 _ => true,
             };
             if runs {
+                super::module_state::waves::wave_told("asks_mode", &id);
                 self.asks_mode.insert(id);
             }
         }
@@ -407,6 +408,7 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        super::module_state::waves::wave_enter(fid);
         self.forms.start(fid);
         let outer_noes = self.late.enter();
         super::record::enter();
@@ -490,6 +492,7 @@ impl<'h> Cx<'h> {
         self.late.leave(fid, work, outer_noes);
         super::record::leave(fid);
         self.glue_slots.leave();
+        super::module_state::waves::wave_leave(|| format!("{work:?}").chars().take(90).collect());
         self.claim_deferred(fid, deferred_mark);
     }
 

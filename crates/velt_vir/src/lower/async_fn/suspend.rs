@@ -736,6 +736,7 @@ impl super::super::Cx<'_> {
         if !self.is_closure_literal(def) {
             return false;
         }
+        super::super::module_state::waves::wave_asked("by_ref", &(def, targs.to_vec()));
         let on = self.by_ref_params.contains(&(def, targs.to_vec()));
         record::asked("by_ref_param", || (def, targs).say(), || on.say());
         on
@@ -743,6 +744,7 @@ impl super::super::Cx<'_> {
 
     /// Where closure `def` is made (`Cx::closure_parents`).
     pub(in crate::lower) fn closure_parent(&self, def: DefId) -> Option<(Option<DefId>, bool)> {
+        super::super::module_state::waves::wave_asked("closure_parent", &def);
         let parent = self.closure_parents.get(&def).copied();
         record::asked("closure_parent", || def.say(), || parent.say());
         parent
@@ -753,6 +755,7 @@ impl super::super::Cx<'_> {
         if !self.is_closure_literal(def) {
             return false;
         }
+        super::super::module_state::waves::wave_asked("rest_closure", &def);
         let on = self.rest_closures.contains(&def);
         record::asked("rest_closure", || def.say(), || on.say());
         on

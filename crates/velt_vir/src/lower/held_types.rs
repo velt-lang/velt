@@ -17,12 +17,14 @@ impl Cx<'_> {
     /// Does some `any` value made so far hold a `t`?
     pub(super) fn held_as_any(&self, t: TyId) -> bool {
         // So far: which functions were built before this one.
+        super::module_state::waves::wave_so_far(std::panic::Location::caller());
         super::record::own("what any values hold so far");
         self.facts.dyn_types.contains(&t)
     }
 
     /// The types `any` values hold so far, in an order that only the program decides.
     pub(super) fn types_held_as_any(&mut self) -> Vec<TyId> {
+        super::module_state::waves::wave_so_far(std::panic::Location::caller());
         super::record::own("what any values hold so far");
         // In the order of the types' spelling, not of their ids: sema numbers types in the order
         // it meets them, which differs as std's modules load on demand or up front, and the order

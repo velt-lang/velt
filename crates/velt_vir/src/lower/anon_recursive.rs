@@ -37,7 +37,14 @@ impl Cx<'_> {
             })
             .collect();
         match recursive {
-            true => Some(*self.anon.recursive_shapes.entry(key).or_insert(t)),
+            true => {
+                super::module_state::waves::wave_chose(
+                    "recursive shape",
+                    &key,
+                    self.anon.recursive_shapes.contains_key(&key),
+                );
+                Some(*self.anon.recursive_shapes.entry(key).or_insert(t))
+            }
             false => self.anon.recursive_shapes.get(&key).copied(),
         }
     }

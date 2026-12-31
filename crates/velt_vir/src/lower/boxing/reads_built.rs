@@ -42,6 +42,9 @@ impl FnLower<'_, '_> {
     /// the program that asks its mode. One through a pointer notes itself (`FnLower::call`); std's
     /// own, to the glue of what it holds (`header_call`), runs none in a `read`.
     pub(in crate::lower) fn note_read_asks(&mut self, callee: &Callee) {
+        if let Callee::Func(f) = callee {
+            super::super::module_state::waves::wave_asked("asks_mode", f);
+        }
         let asks = matches!(callee, Callee::Func(f) if self.cx.asks_mode.contains(f));
         if asks && matches!(self.mode, LkMode::Read | LkMode::Deferred) {
             self.cx.facts.read_asks.set();

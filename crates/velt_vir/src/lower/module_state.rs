@@ -13,7 +13,9 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod reassigned;
+pub(super) mod trial;
 mod unread;
+pub(super) mod waves;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
 
@@ -79,8 +81,22 @@ impl Cx<'_> {
     /// function releasing the static atomics at exit is built last of all: it releases the ones
     /// the program's code uses, which every other function has said by then.
     pub(super) fn drain(&mut self, main: bool) {
+        let t0 = std::time::Instant::now();
+        self.drain_all(main);
+        trial::DRAIN.set(trial::DRAIN.get() + t0.elapsed().as_secs_f64() * 1e3);
+    }
+    fn drain_all(&mut self, main: bool) {
         loop {
             while let Some((fid, work)) = self.queue.pop_front() {
+                if !trial::quiet() {
+                    trial::popped(
+                        fid,
+                        waves::WAVES.with_borrow_mut(|w| {
+                            w.next(self.queue.len() + 1);
+                            w.no
+                        }),
+                    );
+                }
                 if let (true, Some(held)) = (work.module_access(), &mut self.held) {
                     held.push((fid, work));
                     continue;
@@ -99,7 +115,34 @@ impl Cx<'_> {
                 if self.holds_trace(fid, &work) {
                     continue;
                 }
+                if trial::quiet() {
+                    if trial::takes(&work) {
+                        self.build_now(fid, &work);
+                        continue;
+                    }
+                    let t0 = std::time::Instant::now();
+                    self.build_now(fid, &work);
+                    trial::OTHER.set(trial::OTHER.get() + t0.elapsed().as_secs_f64() * 1e3);
+                    continue;
+                }
+                let t = std::time::Instant::now();
+                let was = [
+                    self.types.len(),
+                    self.statics.len(),
+                    self.aggs.len(),
+                    self.funcs.len(),
+                ];
                 self.build_now(fid, &work);
+                let now = [
+                    self.types.len(),
+                    self.statics.len(),
+                    self.aggs.len(),
+                    self.funcs.len(),
+                ];
+                if now[0] > was[0] {
+                    trial::back(fid);
+                }
+                waves::built(t, was, now);
             }
             if self.settle_slots() {
                 continue;
@@ -158,6 +201,7 @@ impl Cx<'_> {
     /// state goes through its hooks.
     pub(super) fn module_sched(&self) -> bool {
         // As the program's functions so far have it: what asks is built again.
+        waves::wave_so_far(std::panic::Location::caller());
         super::record::own("module_sched");
         self.sched_used || self.sched_tasks
     }

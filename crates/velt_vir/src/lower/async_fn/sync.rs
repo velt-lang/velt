@@ -350,6 +350,7 @@ impl FnLower<'_, '_> {
                 let key = (*d, self.targs.clone());
                 record::named("by_ref_param", || key.say());
                 debug_assert!(self.cx.is_closure_literal(*d));
+                super::super::module_state::waves::wave_told("by_ref", &key);
                 self.cx.by_ref_params.insert(key);
                 true
             }

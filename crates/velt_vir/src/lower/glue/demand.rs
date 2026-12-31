@@ -89,6 +89,7 @@ impl Cx<'_> {
     /// when it is built.
     pub(super) fn iface_glue_now(&self, index: u32, slot: i128) -> bool {
         let iface = self.hir.imp(index).iface;
+        super::super::module_state::waves::wave_asked("table entry", &(slot, iface));
         self.glue_slots.keep_all
             || (self.is_any_impl(index) && slot != SLOT_FORMAT)
             || self.glue_slots.iface.demanded.contains(&(slot, iface))
@@ -165,6 +166,7 @@ impl Cx<'_> {
     /// built so far get the entry, and so does every one built from now on (module docs).
     pub(in crate::lower) fn demand_iface_glue(&mut self, slot: i128, iface: DefId) {
         record::named("dispatches", || (slot, iface).say());
+        super::super::module_state::waves::wave_told("table entry", &(slot, iface));
         if !self.glue_slots.iface.demanded.insert((slot, iface)) {
             return;
         }

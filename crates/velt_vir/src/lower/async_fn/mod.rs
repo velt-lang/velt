@@ -188,6 +188,7 @@ impl Cx<'_> {
     fn find_async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
         let key = (def, targs.to_vec());
         if let Some(i) = self.asyncs.get(&key) {
+            super::module_state::waves::wave_asked("frame", &key);
             return Some(i.clone());
         }
         let work = Work::Poll(def, targs.to_vec());
@@ -272,6 +273,7 @@ impl Cx<'_> {
         let sketches = self.sketches();
         record::asked("sketches", || ().say(), || sketches.say());
         record::named("frame_is", || (def, targs, &info).say());
+        super::module_state::waves::wave_told("frame", &(def, targs.to_vec()));
         self.asyncs.insert((def, targs.to_vec()), info);
         func
     }

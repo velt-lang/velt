@@ -151,7 +151,7 @@ pub(crate) fn lower_program_started(
 
 /// What a lowering gives beside the program.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Want {
+pub(super) enum Want {
     Program,
     /// The counted types, for the next version of a running program (`velt dev`), which stay
     /// counted in it, and for its next start.
@@ -209,7 +209,7 @@ pub(super) fn lower_program_kept<'h>(
     lower_passes(hir, opts, want, keep)
 }
 
-fn lower_passes<'h>(
+pub(super) fn lower_passes<'h>(
     hir: &'h hir::Program,
     opts: &LowerOptions,
     want: Want,
@@ -217,6 +217,17 @@ fn lower_passes<'h>(
 ) -> Kept<'h> {
     let want_seed = want == Want::Seed;
     let mut types = hir.types.for_lowering();
+    super::module_state::trial::from_env();
+    let trial = super::module_state::trial::mine();
+    if let Some((t, _)) = &trial {
+        super::module_state::trial::turn(trial.as_ref().map_or(0, |t| t.1));
+        let r = super::module_state::trial::rss();
+        types = t.0.types.clone();
+        eprintln!(
+            "TRIAL   types: {r} -> {} MB",
+            super::module_state::trial::rss()
+        );
+    }
     let endless = velt_sema::expansive_types::unused_endless(hir);
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
@@ -344,7 +355,13 @@ fn lower_passes<'h>(
             }
             false => cx.note_read_slots(),
         }
+        if let Some((t, i)) = &trial {
+            assert_eq!(pass, 0);
+            super::module_state::trial::work(&mut cx, &t.0, *i);
+        }
+        super::module_state::trial::begin();
         cx.seed_functions();
+        SETUP.set(pass_start.elapsed().as_secs_f64() * 1e3);
         cx.drain(false);
         cx.build_iface_glues();
         cx.seed_c_exports();
@@ -364,7 +381,13 @@ fn lower_passes<'h>(
             cx.drain(true);
         }
         cx.build_fn_tables();
+        if profile {
+            eprintln!("velt-lower: pass split: set up {:.0} ms, queue {:.0} ms, of it other works {:.0} ms; {} MB at most", SETUP.get(), super::module_state::trial::DRAIN.take(), super::module_state::trial::OTHER.take(), super::module_state::trial::hwm());
+        }
         lower_profile::end_pass(pass, pass_start.elapsed());
+        if profile {
+            super::module_state::waves::WAVES.with_borrow_mut(|w| w.say());
+        }
         cx.shapes_close();
         if !cx.shaped_found(&shaped) {
             // Nothing the pass found of the types it started from is the program's.
@@ -451,6 +474,19 @@ fn lower_passes<'h>(
             // those left unversioned are versioned.
             cx.version_deferred();
             cx.check_set_kinds(&next);
+            if let Some(k) = super::module_state::trial::wanted()
+                .filter(|_| !cx.count_missed() && cx.funcs.len() > 3_000)
+            {
+                eprintln!(
+                    "TRIAL after pass {pass}: {} functions, {} MB",
+                    cx.funcs.len(),
+                    super::module_state::trial::rss()
+                );
+                let t = super::module_state::trial::Trial::of(&cx, k);
+                drop(cx);
+                drop(handed);
+                super::module_state::trial::run(hir, opts, t);
+            }
         }
         if cx.count_missed() {
             // Of a finite set, the program's functions: each such pass counts one more of them.
@@ -639,3 +675,4 @@ fn lower_passes<'h>(
 fn debug_counted() -> bool {
     std::env::var_os("VELT_DEBUG_COUNTED").is_some()
 }
+thread_local! { static SETUP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
