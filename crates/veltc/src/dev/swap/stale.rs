@@ -1,0 +1,254 @@
+//! What a swap leaves with its old code: the function values made before it whose function captures
+//! something else now or is gone (velt_sema `ClosureNames::left`). Their environment holds what the
+//! old code reads, so they go on with that; the function around them makes new ones when it runs again.
+//!
+//! The program counts them (velt_vir `lower/closure/living.rs`). When none is left within
+//! [`PATIENCE`], everything runs the new code and nothing is said. While some stay, old code would
+//! run for good: the supervisor makes the restart ready that the save would have been, beside the
+//! running program (`dev/restart_behind.rs`), and gives it up if the last of them ends first.
+
+use std::time::{Duration, Instant};
+
+use velt_codegen_cl::DevSession;
+use velt_common::SourceMap;
+use velt_sema::ClosureNames;
+
+use crate::dev::handover::ReadFile;
+use crate::dev::told::Told;
+
+/// How long the function values made before a swap may take to end by themselves: a page drawn again
+/// makes its own anew at the next frame.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Overrides [`PATIENCE`], in milliseconds: tests that look at what old code does set it longer than they
+/// take.
+const PATIENCE_ENV: &str = "VELT_DEV_OLD_CODE_MS";
+
+/// [`PATIENCE`], or `$VELT_DEV_OLD_CODE_MS`.
+fn patience() -> Duration {
+    (std::env::var(PATIENCE_ENV).ok())
+        .and_then(|v| v.trim().parse().ok())
+        .map_or(PATIENCE, Duration::from_millis)
+}
+
+/// How often their count is looked at: until it is known whether they stay, while a restart is made ready
+/// for them, and later, as code that ran at the swap may still make one.
+const LOOKS: [Duration; 3] = [
+    Duration::from_millis(20),
+    Duration::from_millis(50),
+    Duration::from_secs(1),
+];
+
+/// A closure of a version before the running one that has another in its place now, or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Old {
+    /// The name it had, by which it is counted.
+    name: String,
+    /// What became of it, as people know it.
+    shown: String,
+    /// Since when values of it live though it is old, at every look: a save begins nothing anew, so that
+    /// somebody who saves all the time doesn't put the restart off for good.
+    over: Option<Instant>,
+}
+
+/// The closures of one swap that others took the place of.
+#[derive(Clone, Default)]
+pub(super) struct Left(Vec<Old>);
+
+impl Left {
+    pub fn of(closures: &ClosureNames, sm: &SourceMap) -> Left {
+        let old = closures.left().into_iter().map(|l| {
+            let Some(span) = l.span else {
+                let around = l.was.split("::{closure#").next().unwrap_or(&l.was);
+                let around = around.rsplit("::").next().unwrap_or(around);
+                return Old {
+                    name: l.was.clone(),
+                    shown: format!("a function in `{around}` is gone"),
+                    over: None,
+                };
+            };
+            let at = velt_common::shown::shown(&sm.get(span.file).path);
+            let (line, _) = sm.line_col(span.file, span.lo);
+            let what = match &l.declared {
+                Some(name) => format!("`{name}` ({at}:{line})"),
+                None => format!("the function at {at}:{line}"),
+            };
+            Old {
+                name: l.was.clone(),
+                shown: format!("{what} captures something else now"),
+                over: None,
+            }
+        });
+        Left(old.collect())
+    }
+
+    /// Those the running program may keep values of: what it made of the others it doesn't count.
+    pub fn counted(mut self, session: &DevSession) -> Left {
+        self.0
+            .retain(|old| session.living(&old.name) < velt_vir::tls::LIVING_UNCOUNTED);
+        self
+    }
+
+    /// Their names before the save.
+    pub fn names(&self) -> Vec<String> {
+        self.0.iter().map(|old| old.name.clone()).collect()
+    }
+}
+
+/// The closures of all versions before the running one that others took the place of.
+pub(super) struct Stale {
+    left: Left,
+    patience: Duration,
+    /// Every source file of the running version.
+    pub files: Vec<ReadFile>,
+    /// The supervisor makes a restart ready for them.
+    told: bool,
+    /// The sources don't build: a restart would run no more of them than this program does.
+    pub broken: bool,
+}
+
+impl Default for Stale {
+    fn default() -> Stale {
+        Stale {
+            left: Left::default(),
+            patience: patience(),
+            files: vec![],
+            told: false,
+            broken: false,
+        }
+    }
+}
+
+impl Stale {
+    /// A version is swapped in, built from `files`, that leaves the closures `left` as well.
+    pub fn swapped(&mut self, left: Left, files: &[ReadFile]) {
+        let over = Some(Instant::now());
+        (self.left.0).extend(left.0.into_iter().map(|old| Old { over, ..old }));
+        self.files = files.to_vec();
+        self.told = false;
+    }
+
+    /// The names of all closures that a swap of this process left.
+    pub fn names(&self) -> Vec<String> {
+        self.left.names()
+    }
+
+    /// A save came: the supervisor gave up what it made ready.
+    pub fn saved(&mut self) {
+        self.told = false;
+    }
+
+    /// When to look the next time; `None`: there is nothing to look at.
+    pub fn next_look(&self) -> Option<Duration> {
+        let [first, told, later] = LOOKS;
+        let any = !self.left.0.is_empty() && !self.broken;
+        let over = self.left.0.iter().any(|old| old.over.is_some());
+        any.then_some(match (over, self.told) {
+            (_, true) => told,
+            (true, _) => first,
+            _ => later,
+        })
+    }
+
+    /// Looks at how many live (`living`): what the supervisor has to be told, if anything.
+    pub fn look(&mut self, now: Instant, living: impl Fn(&str) -> u64) -> Option<Told> {
+        for old in &mut self.left.0 {
+            match living(&old.name) {
+                0 => old.over = None,
+                _ => old.over = old.over.or(Some(now)),
+            }
+        }
+        // The one that has lived longest.
+        let alive = self.left.0.iter().filter(|old| old.over.is_some());
+        let Some(old) = alive.min_by_key(|old| old.over) else {
+            return std::mem::take(&mut self.told).then_some(Told::NoneLeft);
+        };
+        let stays = |since| now.duration_since(since) >= self.patience;
+        if self.told || !old.over.is_some_and(stays) {
+            return None;
+        }
+        self.told = true;
+        let reason = format!("{}, and one made before is still in use", old.shown);
+        Some(Told::Stale {
+            reason,
+            program: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(name: &str) -> Old {
+        Old {
+            name: name.into(),
+            shown: format!("`{name}` captures something else now"),
+            over: None,
+        }
+    }
+
+    fn stale() -> Stale {
+        let mut stale = Stale {
+            patience: PATIENCE,
+            ..Stale::default()
+        };
+        stale.swapped(Left(vec![one("a"), one("b")]), &[]);
+        stale
+    }
+
+    fn told(reason: &str) -> Option<Told> {
+        Some(Told::Stale {
+            reason: reason.into(),
+            program: None,
+        })
+    }
+
+    /// Also when none of them lives any more: a later version may lack what was made for them.
+    #[test]
+    fn what_every_swap_left_is_named() {
+        let mut s = stale();
+        assert_eq!(s.names(), ["a", "b"]);
+        assert_eq!(s.look(Instant::now(), |_| 0), None);
+        s.saved();
+        s.swapped(Left(vec![one("c")]), &[]);
+        assert_eq!(s.names(), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn those_that_end_within_a_second_are_not_spoken_of() {
+        let mut s = stale();
+        let start = Instant::now();
+        assert_eq!(s.look(start, |_| 3), None);
+        assert_eq!(s.look(start + PATIENCE / 2, |_| 0), None);
+        // One that code of the version before makes later has its own second.
+        assert_eq!(s.look(start + PATIENCE * 5, |_| 1), None);
+        assert_eq!(s.look(start + PATIENCE * 6, |_| 0), None);
+    }
+
+    #[test]
+    fn one_that_stays_asks_for_a_restart_and_calls_it_off_when_it_ends() {
+        let mut s = stale();
+        let late = Instant::now() + PATIENCE;
+        let b = |name: &str| u64::from(name == "b");
+        let said = "`b` captures something else now, and one made before is still in use";
+        assert_eq!(s.look(late, b), told(said));
+        // Said once.
+        assert_eq!(s.look(late, b), None);
+        assert_eq!(s.next_look(), Some(LOOKS[1]));
+        assert_eq!(s.look(late, |_| 0), Some(Told::NoneLeft));
+        assert_eq!(s.look(late, |_| 0), None);
+        // A save gives up what was made ready. What was old before it is waited for no longer again; what it leaves is.
+        assert_eq!(s.look(late, b), None);
+        assert_eq!(s.look(late + PATIENCE, b), told(said));
+        s.saved();
+        s.swapped(Left(vec![one("c")]), &[]);
+        assert_eq!(s.look(late + PATIENCE, b), told(said));
+    }
+
+    #[test]
+    fn nothing_is_looked_at_without_an_old_one() {
+        assert_eq!(Stale::default().next_look(), None);
+        assert_eq!(stale().next_look(), Some(LOOKS[0]));
+    }
+}

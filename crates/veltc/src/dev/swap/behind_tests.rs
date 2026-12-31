@@ -23,6 +23,7 @@ const FLAGS: Report = Report {
     verbose: false,
     details: false,
     hands: true,
+    behind: true,
 };
 
 /// The version of `dir`'s program as another process hands it over, after `change` of it; the bytes are

@@ -51,6 +51,14 @@ impl DevSession {
         self.edited = functions;
     }
 
+    /// The closures of the running version, by their names in the source, that the next version may lack,
+    /// said before its reload: values of them go on with the code they have.
+    pub fn may_leave(&mut self, closures: Vec<String>) {
+        if let Some(running) = &mut self.running {
+            running.facts.leaving = closures;
+        }
+    }
+
     /// For tests: a reload waits this long after each function it puts in place, so that running
     /// code comes between them.
     pub fn pause_between(&mut self, pause: Duration) {
