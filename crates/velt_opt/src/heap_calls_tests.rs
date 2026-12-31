@@ -381,7 +381,9 @@ fn bodies_put_away_are_optimized_as_the_others_and_read_as_they_stay() {
         fn read(_: &Program) -> crate::Reader<'_, String> {
             Box::new(|_, f| format!("{f:?}"))
         }
-        let (_, read) = crate::optimize_debug_kept(&mut p, &mut t, &mut running, read).unwrap();
+        let (_, read) =
+            crate::optimize_debug_kept(&mut p, &mut t, &mut running, &Default::default(), read)
+                .unwrap();
         p.unpack();
         assert_valid(&p);
         (p, read)
@@ -427,7 +429,8 @@ fn a_wrong_function_put_away_is_named_before_any_pass() {
         fn read(_: &Program) -> crate::Reader<'_, ()> {
             Box::new(|_, _| ())
         }
-        let errs = crate::optimize_debug_kept(&mut p, &mut t, &mut running, read);
+        let errs =
+            crate::optimize_debug_kept(&mut p, &mut t, &mut running, &Default::default(), read);
         let Err(errs) = errs else {
             panic!("`{wrong}` is wrong")
         };
