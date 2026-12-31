@@ -48,6 +48,7 @@ mod same_types;
 mod sized_numbers;
 mod std_methods;
 mod std_modules;
+mod std_uses;
 mod tested;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};

@@ -23,8 +23,7 @@ pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
             let mut w = Walk::default();
             let leaves = Leaves {
                 sets: Some(cx),
-                noted: &none,
-                every: false,
+                noted: [&none, &none],
             };
             let walked = walk_code(cx, DefId(i as u32), leaves, &mut w);
             w.last_type = None;

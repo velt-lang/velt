@@ -125,7 +125,8 @@ serves each connection; requests on one connection are answered in order.
   server waits (5 ms, doubling up to 1 s) and accepts again.
 - With several workers, the connections are spread over them. On Linux a plain (not TLS) server
   listens once per worker on its port (`listen`'s `reusePort`), the kernel gives each listener
-  its share of the connections, and each worker serves the ones it accepted. Until its first
+  its share of the connections, and each worker starts serving the ones it accepted. A connection
+  whose worker is busy with a long computation for some 2 ms moves to another one. Until its first
   connection only the first worker listens: the other workers' threads start, and their
   listeners are bound, when it comes, so an idle server runs one worker. Elsewhere, with
   TLS, and under `velt dev`, one task accepts and hands the connections to the workers in turn.
