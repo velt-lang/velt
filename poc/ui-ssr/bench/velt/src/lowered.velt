@@ -1,0 +1,136 @@
+// deep-tree and the app's list page as "JSX written straight to the output" would leave them
+// after the compiler: the components' own code (props objects, closures, signals, handlers) as
+// the source has it, and each piece of returned JSX as writes in source order. By hand, to
+// count what the lowering can reach before it is built.
+import { component, computed, signal, type Child, type Computed, type Signal, type UiEvent } from "ui";
+import { Cx } from "ui/cx";
+import { plain } from "ui/plain";
+import { StringBuilder, escapeHtml } from "velt/text";
+import { api, type Api, type Book as AppBook } from "app/api";
+import { likes } from "app/likes";
+import { router } from "app/router";
+import type { Book } from "./data";
+
+function text(out: StringBuilder, s: string): void {
+  if (plain(s)) {
+    out.append(s);
+  } else {
+    out.append(escapeHtml(s));
+  }
+}
+
+// What the provider would export for `component((cx) => …)` and for a dropped handler.
+function call(cx: Cx, run: (cx: Cx) => void): void {
+  const scope = cx.scope;
+  run(cx);
+  cx.scope = scope;
+}
+
+function drop(h: (e: UiEvent) => void | Promise<void>): void {}
+
+export function level({ depth, branching }: { depth: number; branching: number }, out: StringBuilder): void {
+  out.append("<div class=\"lvl lvl-");
+  out.appendNumber(depth);
+  out.append("\">");
+  if (depth <= 1) {
+    out.append("leaf");
+  } else {
+    for (let i = 0; i < branching; i++) {
+      level({ depth: depth - 1, branching }, out);
+    }
+  }
+  out.append("</div>");
+}
+
+/** The same, the class made as a text first: a template literal that is not taken apart. */
+export function levelText({ depth, branching }: { depth: number; branching: number }, out: StringBuilder): void {
+  out.append("<div class=\"");
+  text(out, `lvl lvl-${depth}`);
+  out.append("\">");
+  if (depth <= 1) {
+    out.append("leaf");
+  } else {
+    for (let i = 0; i < branching; i++) {
+      levelText({ depth: depth - 1, branching }, out);
+    }
+  }
+  out.append("</div>");
+}
+
+function link(props: { to: string; children: string }, cx: Cx): void {
+  call(cx, (cx) => {
+    const here = cx.use(router);
+    cx.out.append("<a href=\"");
+    text(cx.out, props.to);
+    drop((e) => {
+      e.preventDefault();
+      here.go(props.to);
+    });
+    cx.out.append("\">");
+    text(cx.out, props.children);
+    cx.out.append("</a>");
+  });
+}
+
+function row({ book }: { book: Book }, cx: Cx): void {
+  call(cx, (cx) => {
+    const server = cx.use(api);
+    const visit = cx.use(likes);
+    const count = signal(book.likes);
+    const like = async () => {
+      count.value = await server.like(book.id);
+      visit.add();
+    };
+    cx.out.append("<li class=\"book\">");
+    link({ to: `/books/${book.id}`, children: book.title }, cx);
+    cx.out.append("<span class=\"author\">");
+    text(cx.out, book.author);
+    cx.out.append(", ");
+    cx.out.appendNumber(book.year);
+    cx.out.append("</span>");
+    drop(like);
+    cx.out.append("<button class=\"like\">♥ ");
+    cx.out.appendNumber(count.value);
+    cx.out.append("</button></li>");
+  });
+}
+
+function shelf({ books }: { books: Book[] }, cx: Cx): void {
+  const filter = signal("");
+  const shown = computed(() => {
+    const q = filter.value.toLowerCase();
+    return books.filter((b) => `${b.title} ${b.author}`.toLowerCase().includes(q));
+  });
+  const count = computed(() => shown.value.length);
+  cx.out.append("<p><input class=\"filter\" placeholder=\"Filter by title or author\" value=\"");
+  text(cx.out, filter.value);
+  cx.out.append("\"><span class=\"count\">");
+  cx.out.appendNumber(count.value);
+  cx.out.append(" of ");
+  cx.out.appendNumber(books.length);
+  cx.out.append("</span></p><ul class=\"books\">");
+  const each = (b: Book) => row({ book: b }, cx);
+  for (const b of shown.value) {
+    each(b);
+  }
+  cx.out.append("</ul>");
+}
+
+export async function listLowered(books: Book[], server: Api): Promise<string> {
+  const cx = new Cx();
+  cx.provide(api, server);
+  call(cx, (cx) => {
+    cx.out.append("<header><strong>Books on Velt</strong><nav>");
+    link({ to: "/books", children: "Books" }, cx);
+    link({ to: "/books/new", children: "Add a book" }, cx);
+    cx.out.append("</nav><span class=\"liked\">Likes this visit: ");
+    cx.out.appendNumber(cx.use(likes).count.value);
+    cx.out.append("</span></header><main><section><h1>Books</h1>");
+  });
+  const list = await cx.load("books", () => server.books()).promise;
+  shelf({ books: list }, cx);
+  cx.out.append("</section></main><script>__ui={data:{}}</script><script>Object.assign(__ui.data,{\"books\":");
+  cx.out.append(JSON.stringify(list).replaceAll("<", "\\u003c"));
+  cx.out.append("});</script>");
+  return cx.out.take();
+}

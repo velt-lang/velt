@@ -63,12 +63,14 @@ async function settle(el: Element, cx: Cx, late: Hole[]): Promise<string> {
 }
 
 function takeData(cx: Cx): string {
+  const failed = cx.failed.map((key) => `(__ui.failed??={})[${JSON.stringify(key).replaceAll("<", "\\u003c")}]=1;`).join("");
+  cx.failed = [];
   if (cx.data.length === 0) {
-    return "";
+    return failed;
   }
   const json = cx.data.join(",").replaceAll("<", "\\u003c");
   cx.data = [];
-  return `Object.assign(__ui.data,{${json}});`;
+  return `${failed}Object.assign(__ui.data,{${json}});`;
 }
 
 function scriptOf(code: string): string {

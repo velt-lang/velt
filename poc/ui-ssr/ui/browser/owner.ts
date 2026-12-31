@@ -6,6 +6,8 @@ import { Effect, Signal, unread } from "./signal";
 interface Page {
   data: Record<string, unknown>;
   wait?: Record<string, number>;
+  /** Loads that failed on the server. */
+  failed?: Record<string, number>;
   /** Puts late content in its place (the server's inline script). */
   late?: (id: number) => void;
 }
@@ -47,13 +49,10 @@ export function effect(run: () => void): void {
 }
 
 /** Resolvers of the values the server still sends, by key. */
-const waiting = new Map<string, (value: any) => void>();
+const waiting = new Map<string, Loaded<any>>();
 export function arrived(): void {
-  for (const [key, give] of waiting) {
-    if (key in page.data) {
-      waiting.delete(key);
-      give(take(key));
-    }
+  for (const [key, loaded] of waiting) {
+    if (loaded.took()) waiting.delete(key);
   }
 }
 function take(key: string): unknown {
@@ -64,13 +63,12 @@ function take(key: string): unknown {
 }
 
 export class Loaded<T> {
-  private now: Signal<T | undefined>;
+  private now = new Signal<T | undefined>(undefined);
+  private bad = new Signal(false);
   constructor(readonly key: string, private start: () => Promise<T>) {
-    this.now = new Signal<T | undefined>(undefined);
-    if (key in page.data) {
-      this.now.value = take(key) as T;
-    } else if (page.wait !== undefined && key in page.wait) {
-      waiting.set(key, (v) => (this.now.value = v));
+    if (this.took()) return;
+    if (page.wait !== undefined && key in page.wait) {
+      waiting.set(key, this);
     } else {
       this.reload();
     }
@@ -80,8 +78,34 @@ export class Loaded<T> {
     return this.now.value;
   }
 
+  get failed(): boolean {
+    return this.bad.value;
+  }
+
+  /** Takes what the server sent for this load, if it is there. */
+  took(): boolean {
+    if (page.failed !== undefined && this.key in page.failed) {
+      delete page.failed[this.key];
+      delete page.wait?.[this.key];
+      this.bad.value = true;
+      return true;
+    }
+    if (!(this.key in page.data)) return false;
+    this.now.value = take(this.key) as T;
+    return true;
+  }
+
   reload(): void {
-    void this.start().then((v) => (this.now.value = v));
+    this.start().then(
+      (v) => {
+        this.bad.value = false;
+        this.now.value = v;
+      },
+      (e) => {
+        console.error(e);
+        this.bad.value = true;
+      },
+    );
   }
 }
 

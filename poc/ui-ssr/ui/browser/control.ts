@@ -1,6 +1,6 @@
 import { build, computed, type Computed, type Signal } from "./signal";
 import { arrived, Cx, effect, owner, page, type Loaded } from "./owner";
-import { Region, type Child, type Element } from "./jsx-runtime";
+import { Region, Tag, type Child, type Element } from "./jsx-runtime";
 import { Cursor, place, placeOwned, removePlaced, type Placed } from "./place";
 
 type Live<T> = Signal<T> | Computed<T>;
@@ -75,10 +75,15 @@ export function Match<T>(props: { on: Live<T>; children: (value: T) => Element }
   return new Region((at) => swap(at, () => content.value));
 }
 
+/** What a page says of a load that failed; the server's half has the same. */
+const FAILED = "This part could not be loaded.";
+
 /** The content for loaded data, `pending` until it is there. */
-export function Await<T>(props: { of: Loaded<T>; pending?: Child; children: (value: T) => Element }): Element {
+export function Await<T>(props: { of: Loaded<T>; pending?: Child; error?: (message: string) => Element; children: (value: T) => Element }): Element {
   const { of, pending, children } = props;
+  const error = props.error ?? ((message) => new Tag("p", { class: "error", children: message }));
   const content = computed(() => {
+    if (of.failed) return () => error(FAILED);
     const value = of.value;
     return value === undefined ? null : () => children(value);
   });

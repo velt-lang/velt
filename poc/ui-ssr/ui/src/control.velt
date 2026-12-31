@@ -37,16 +37,26 @@ export function Match<T>(props: {
   return props.children(props.on.value);
 }
 
+/** What a page says of a load that failed; the browser's half has the same. */
+const FAILED = "This part could not be loaded.";
+
 /** The content for loaded data. With `pending` the page is sent at once and the content follows; without it the page waits. */
 export function Await<T>(props: {
   of: Loaded<T>;
   pending?: Child;
+  error?: (message: string) => Element;
   children: (value: T) => Element;
 }): Element {
-  return new Call((cx) => wait(props.of, props.pending, props.children, cx));
+  return new Call((cx) => wait(props.of, props.pending, props.error, props.children, cx));
 }
 
-function wait<T>(of: Loaded<T>, pending: Child, children: (value: T) => Element, cx: Cx): Element {
+function wait<T>(
+  of: Loaded<T>,
+  pending: Child,
+  error: ((message: string) => Element) | undefined,
+  children: (value: T) => Element,
+  cx: Cx,
+): Element {
   const id = cx.nextHole++;
   const late = pending != null && cx.stream;
   cx.holes.push(
@@ -55,7 +65,15 @@ function wait<T>(of: Loaded<T>, pending: Child, children: (value: T) => Element,
       of.key,
       late,
       async () => {
-        const value = await of.promise;
+        let value: T;
+        try {
+          value = await of.promise;
+        } catch (e) {
+          // What went wrong is for the server's log; the page only says that something did.
+          console.error(`load "${of.key}" failed: ${e}`);
+          cx.failed.push(of.key);
+          return error != null ? error(FAILED) : new Html(`<p class="error">${FAILED}</p>`);
+        }
         cx.data.push(`${JSON.stringify(of.key)}:${JSON.stringify(value)}`);
         return children(value);
       },

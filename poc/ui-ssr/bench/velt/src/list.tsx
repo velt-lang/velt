@@ -4,6 +4,7 @@ import { Cx, pageText } from "ui/render";
 import { App } from "app/App";
 import { api, type Api, type Book as AppBook, type NewBook, type Review } from "app/api";
 import type { Book } from "./data";
+import { listLowered } from "./lowered";
 
 class Given implements Api {
   private list: Book[];
@@ -31,6 +32,10 @@ export async function listPage(books: Book[]): Promise<string> {
   const cx = new Cx();
   cx.provide(api, new Given(books));
   return await pageText(<App />, cx);
+}
+
+export async function listAsLowered(books: Book[]): Promise<string> {
+  return await listLowered(books, new Given(books));
 }
 
 /** The same page by hand. */

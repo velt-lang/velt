@@ -15,7 +15,7 @@ async function main() {
 
   const server = await serve({ port: parseInt(process.env.PORT ?? "3000", 10) }, async (req): Promise<Response> => {
     const path = new URL(req.url).pathname;
-    const server = new LocalApi(shelf);
+    const server = new LocalApi(shelf, path.startsWith("/api/"));
     if (path.startsWith("/api/")) {
       return answer(server, req, path);
     }

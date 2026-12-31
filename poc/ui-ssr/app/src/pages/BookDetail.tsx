@@ -26,7 +26,15 @@ export function BookDetail({ id }: { id: number }) {
           }
         </Await>
         <h2>Reviews</h2>
-        <Await of={reviews} pending={<p class="loading">Loading…</p>}>
+        <Await
+          of={reviews}
+          pending={<p class="loading">Loading…</p>}
+          error={(message) => (
+            <p class="error">
+              {message} <button onClick={() => reviews.reload()}>Try again</button>
+            </p>
+          )}
+        >
           {(list) => (
             <ul class="reviews">
               <For each={list} by={(r) => r.who}>

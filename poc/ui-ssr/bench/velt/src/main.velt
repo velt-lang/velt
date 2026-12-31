@@ -5,7 +5,8 @@ import { args } from "velt/process";
 import { bookRows, smallPageData, tableRows } from "./data";
 import type { Book, SmallPageData, TableRow } from "./data";
 import * as hand from "./hand";
-import { listByHand, listPage } from "./list";
+import { level, levelText } from "./lowered";
+import { listAsLowered, listByHand, listPage } from "./list";
 import * as writer from "./writer";
 import * as page from "./shapes";
 
@@ -16,6 +17,18 @@ class Inputs {
 }
 
 async function page1(how: string, shape: string, inp: Inputs): Promise<string> {
+  if (how == "lowered" || how == "lowered-text") {
+    if (shape == "list") {
+      return await listAsLowered(inp.books);
+    }
+    const b = new StringBuilder(4096);
+    if (how == "lowered") {
+      level({ depth: 12, branching: 3 }, b);
+    } else {
+      levelText({ depth: 12, branching: 3 }, b);
+    }
+    return b.take();
+  }
   return shape == "list" && how == "ui" ? await listPage(inp.books) : render(how, shape, inp);
 }
 

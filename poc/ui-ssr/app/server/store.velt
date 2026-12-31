@@ -42,7 +42,11 @@ export type Shelf = Shared<RwLock<Catalog>>;
 export class LocalApi implements Api {
   private shelf: Shelf;
 
-  constructor(shelf: Shelf) {
+  private byHttp: boolean;
+
+  /** `byHttp`: asked by the browser. For the checks, book 3's reviews fail in the page itself. */
+  constructor(shelf: Shelf, byHttp: boolean) {
+    this.byHttp = byHttp;
     this.shelf = shelf;
   }
 
@@ -57,6 +61,9 @@ export class LocalApi implements Api {
   /** Slow on purpose: the page doesn't wait for it. */
   async reviews(id: number): Promise<Review[]> {
     await sleep(300);
+    if (id === 3 && !this.byHttp) {
+      throw new Error("the reviews of book 3 are not to be had");
+    }
     return [
       { who: "Ada", text: `Read book ${id} twice.` },
       { who: "Grace", text: "Better than <the film>." },

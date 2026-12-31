@@ -67,6 +67,8 @@ export class Cx {
   nextHole = 0;
   /** `"key":json` of each value that has come and isn't sent yet. */
   data: string[] = [];
+  /** Keys of the loads that failed and aren't told yet. */
+  failed: string[] = [];
 
   /**
    * The nearest value a component above provided for `make`, else the page's own, which `make`
