@@ -7,10 +7,13 @@ use velt_common::FileId;
 
 use crate::vir;
 
+/// The first and the last line of a file that a function has code of: (file, first, last).
+pub(in crate::lower) type InFile = (u32, u32, u32);
+
 /// The files of each function's code, and the functions of each file.
 #[derive(Default)]
 pub(super) struct Places {
-    files: FxHashMap<u32, Vec<u32>>,
+    files: FxHashMap<u32, Vec<InFile>>,
     functions: FxHashMap<u32, FxHashSet<u32>>,
 }
 
@@ -21,14 +24,15 @@ impl Places {
     }
 
     /// [`Self::insert`] of a function with code from the files `now`.
-    pub(super) fn insert_from(&mut self, i: u32, now: Vec<u32>) {
+    pub(super) fn insert_from(&mut self, i: u32, now: Vec<InFile>) {
         let before = self.files.insert(i, now.clone()).unwrap_or_default();
-        for file in before.iter().filter(|file| !now.contains(file)) {
+        let has = |all: &[InFile], file: u32| all.iter().any(|(f, ..)| *f == file);
+        for (file, ..) in before.iter().filter(|(file, ..)| !has(&now, *file)) {
             if let Some(functions) = self.functions.get_mut(file) {
                 functions.remove(&i);
             }
         }
-        for file in now.into_iter().filter(|file| !before.contains(file)) {
+        for (file, ..) in now.into_iter().filter(|(file, ..)| !has(&before, *file)) {
             self.functions.entry(file).or_default().insert(i);
         }
     }
@@ -40,16 +44,24 @@ impl Places {
             .copied()
             .collect()
     }
+
+    /// Has the function numbered `i` code of `file` from outside the lines `own`?
+    pub(super) fn beyond(&self, i: u32, file: FileId, own: (u32, u32)) -> bool {
+        (self.files.get(&i).into_iter().flatten())
+            .any(|&(f, first, last)| f == file.0 && (first < own.0 || own.1 < last))
+    }
 }
 
 /// The files the statements of `f` are from: its own, and that of a value evaluated where it is
 /// used (`export const on = { a: () => 1 }`, a default).
-pub(in crate::lower) fn files_of(f: &vir::Function) -> Vec<u32> {
-    let mut files: Vec<u32> = (f.locs.iter().flatten().flatten())
-        .map(|l| l.file)
-        .collect();
-    files.sort_unstable();
-    files.dedup();
+pub(in crate::lower) fn files_of(f: &vir::Function) -> Vec<InFile> {
+    let mut files: Vec<InFile> = vec![];
+    for l in f.locs.iter().flatten().flatten() {
+        match files.iter_mut().find(|(file, ..)| *file == l.file) {
+            Some((_, first, last)) => (*first, *last) = ((*first).min(l.line), (*last).max(l.line)),
+            None => files.push((l.file, l.line, l.line)),
+        }
+    }
     files
 }
 
@@ -89,5 +101,18 @@ mod tests {
         places.insert(0, &from(&[1, 3]));
         assert_eq!(of(&places, &[2]), [1]);
         assert_eq!(of(&places, &[1, 3]), [0]);
+    }
+
+    /// A default's value stands in the function that calls, a constant's in those that read it.
+    #[test]
+    fn code_from_outside_a_function_s_own_lines_is_told() {
+        let mut f = from(&[1, 1, 2]);
+        f.locs[0][1].as_mut().expect("a place").line = 7;
+        let mut places = Places::default();
+        places.insert(0, &f);
+        assert!(!places.beyond(0, FileId(1), (1, 7)));
+        assert!(places.beyond(0, FileId(1), (2, 7)));
+        assert!(places.beyond(0, FileId(1), (1, 6)));
+        assert!(!places.beyond(0, FileId(3), (5, 5)));
     }
 }
