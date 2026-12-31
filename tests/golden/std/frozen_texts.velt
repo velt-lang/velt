@@ -87,7 +87,7 @@ function replacing(out: StringBuilder, s: shared<Store>): void {
 async function waiting(r: shared<Row>): Promise<string> {
   const out = new StringBuilder();
   const text = escapeHtml(r.name);
-  await sleep(1);
+  await yieldNow();
   out.append(text);
   cell(out, r);
   await yieldNow();

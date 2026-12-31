@@ -2,11 +2,12 @@
 //! its input from the front: `let rest = text; while (…) rest = rest.slice(1);`, then whatever
 //! the case does with `rest` before its drop.
 
+use super::runtime::{slice_entry, BYTE_SLICE};
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::math::STR_COMPARE_ENTRY;
-use velt_vir::vir::{AggId, Const, FuncId};
+use velt_vir::vir::{AggId, Const, ExternId, FuncId, Program};
 
 /// What happens to the family between the loop and the final drop (or inside the loop).
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -2,9 +2,10 @@
 //! string in `*r`, something happens, the copy is handed on and dropped.
 
 use super::*;
+use crate::str_hooks::StrHook;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
-use velt_vir::vir::{BlockId, Const, FuncId, ParamAttrs};
+use velt_vir::vir::{BlockId, Const, FuncId, ParamAttrs, Program};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Case {

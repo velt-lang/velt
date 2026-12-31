@@ -5,7 +5,7 @@ use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
 use velt_vir::math::STR_COMPARE_ENTRY;
-use velt_vir::vir::{AggId, BlockId, Const, FuncId};
+use velt_vir::vir::{AggId, BlockId, Const, ExternId, FuncId, Program};
 
 /// What runs between the copy and the read of its text (or, for `AfterRead`, between the read
 /// and the drop).

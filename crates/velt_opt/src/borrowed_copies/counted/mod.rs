@@ -150,9 +150,9 @@ impl Frees {
 /// Borrow the families of every function, callees first; returns which functions changed.
 /// `disposes`: whether freeing an object may run code of the program ([`disposes`]).
 pub(crate) fn run(program: &mut Program, disposes: bool) -> Vec<bool> {
-    // std's `slice` of non-ASCII text in its module's object (`super::slice_entry`): it cuts with
+    // std's `slice` of non-ASCII text in its module's object (`super::runtime::slice_entry`): it cuts with
     // the functions above.
-    let slice_entry = super::slice_entry();
+    let slice_entry = super::runtime::slice_entry();
     let externs = program
         .externs
         .iter()

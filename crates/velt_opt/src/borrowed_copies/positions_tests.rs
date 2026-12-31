@@ -4,7 +4,7 @@
 //! A function renamed or added there fails this test instead of silently joining the translation.
 //! The symbols of the functions (and their instances) are checked by name too.
 
-use super::{slice_entry, slices, translates, SLICE_ITEMS};
+use super::runtime::{slice_entry, slices, translates, SLICE_ITEMS};
 
 /// positions.velt's functions as `(name, result type)`, from their one-line signatures.
 fn functions() -> Vec<(String, String)> {
