@@ -23,7 +23,7 @@ const PER_VALUE: u32 = 256;
 const PER_GAP: u32 = 512;
 /// Those before a line of code in a body, for what is added to the line before it. What they can't take, the next
 /// lines do.
-const PER_LINE: u32 = 128;
+const PER_LINE: u32 = 32;
 /// The blanks a file gets at most: with more bodies than fit, each gets less.
 const PER_FILE: u32 = 16 << 20;
 
@@ -56,7 +56,11 @@ impl EditRoom {
             None if !self.kept.is_empty() => None,
             None => {
                 let (ends, sizes): (Vec<End>, Vec<u32>) = ends(path, &src).into_iter().unzip();
-                let most = PER_FILE / (ends.len() as u32).max(1);
+                // (The lines take little each and are many: the bodies share what is left.)
+                let is_line = |e: &&End| matches!(e, End::Line(_));
+                let lines = ends.iter().filter(is_line).count() as u32;
+                let left = PER_FILE.saturating_sub(lines.saturating_mul(PER_LINE));
+                let most = (left / (ends.len() as u32 - lines).max(1)).max(PER_LINE);
                 Room::open(&src, &ends, |i| sizes[i].min(most))
             }
         };
@@ -111,4 +115,23 @@ fn ends(path: &Path, src: &str) -> Vec<(End, u32)> {
     out.sort_unstable_by_key(|&(end, _)| (end.at(), end));
     out.dedup_by_key(|b| b.0.at());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However many lines a file has, a body has its own room at its end.
+    #[test]
+    fn many_lines_leave_a_body_its_room() {
+        let lines = "  f();\n".repeat(6000);
+        let src = format!("function f(): void {{\n{lines}}}\n");
+        let mut sm = SourceMap::new();
+        let id = EditRoom::default().add(&mut sm, Path::new("a.velt"), src.clone());
+        let file = sm.get(id);
+        assert_eq!(file.written(), src);
+        let sizes: Vec<u32> = (file.room().gaps(0, u32::MAX)).map(|g| g.1).collect();
+        assert_eq!(sizes.iter().filter(|s| **s == PER_LINE).count(), 6000);
+        assert_eq!(sizes.iter().filter(|s| **s == PER_BODY).count(), 1);
+    }
 }

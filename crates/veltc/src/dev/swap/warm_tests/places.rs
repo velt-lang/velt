@@ -83,11 +83,25 @@ fn statements_come_and_go_before_code_kept_by_its_place() {
     let edits = [
         src.replacen(first, &format!("{first}  console.log(\"one more\");\n"), 1),
         src.replacen(&format!("  {first}"), "", 1),
-        src.replacen("before it", &"far ".repeat(20), 1),
-        src.replacen("before it", &"far ".repeat(50), 1),
+        src.replacen("before it", &"far ".repeat(12), 1),
         src.clone(),
     ];
     all_warm(&src, &edits);
+}
+
+/// An edit that needs more than the blanks before what is kept by its place is checked cold, once: that makes new
+/// blanks.
+#[test]
+fn an_edit_longer_than_the_blanks_is_cold_once() {
+    let src = source(KEPT[0]);
+    let mut d = Differential::start(&[("main.velt", &src)]).expect("the program builds");
+    let long = |n: usize| src.replacen("before it", &"far ".repeat(n), 1);
+    let out = d.reload(&[("main.velt", &long(50))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+    for n in [55, 60, 40] {
+        let out = d.reload(&[("main.velt", &long(n))]);
+        assert!(matches!(out, Reload::Warm), "{n}: {out:?}");
+    }
 }
 
 /// A whole page is one constant, and one statement in it: its lines have blanks of their own.
