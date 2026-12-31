@@ -316,7 +316,9 @@ impl FnLower<'_, '_> {
         let svt = self.cx.ty(sa);
         let names = Place::local(self.temp(svt));
         let args = vec![Operand::Copy(Place::local(data)), self.addr(names.clone())];
-        self.call_glue(Glue::AnyKeys, ty, args);
+        // (As the base class's, whose glue hands an object that has other keys to its own class's.)
+        let of = self.cx.top_keeping(ty);
+        self.call_glue(Glue::AnyKeys, of, args);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));
