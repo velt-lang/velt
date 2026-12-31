@@ -53,6 +53,7 @@ impl FnLower<'_, '_> {
             let st = self.direct_glue(g, ty, vec![arg(data), key, arg(last)]);
             let str_ = self.cx.str_ty();
             self.drop_glue(text, str_);
+            let st = self.index_status(g, st);
             self.terminate(Terminator::Return(st));
             let on = self.new_block();
             self.switch_to(on);
@@ -70,8 +71,18 @@ impl FnLower<'_, '_> {
             let key = self.str_lit(&name);
             let key = self.operand_addr(key, Ty::Agg(STR_AGG));
             let st = self.direct_glue(g, ty, vec![arg(data), key, arg(last)]);
+            let st = self.index_status(g, st);
             self.terminate(Terminator::Return(st));
             self.switch_to(no);
+        }
+    }
+
+    /// The status `st` of the glue `g` as `AnyIndex` or `AnySetIndex` answers it: a read by a
+    /// number doesn't say whether the object has the key, which `AnyGet` does for a conversion.
+    fn index_status(&mut self, g: Glue, st: Operand) -> Operand {
+        match g {
+            Glue::AnyGet => self.any_get_status(st),
+            _ => st,
         }
     }
 }
