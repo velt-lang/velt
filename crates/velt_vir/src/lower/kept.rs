@@ -661,7 +661,28 @@ impl Cx<'_> {
             }
         }
         self.boxing.add_interior(next);
-        self.build_readers_again(askers)
+        if askers.is_empty() {
+            return Ok(());
+        }
+        // They are other code now, which may tell something new as an edited function may.
+        let once = |cx: &mut Self| (cx.reaches_tasks(), cx.module_sched(), cx.statics_used());
+        let was = once(self);
+        let sites = self.facts.take_sites();
+        let told = self.told(Default::default());
+        self.build_readers_again(askers)?;
+        self.build_fn_tables();
+        if once(self) != was {
+            return Err("other code for a value's references needs the whole program".into());
+        }
+        let new_sites = self.facts.take_sites();
+        if let News::ForOthers(what) = self.told_since(told) {
+            return Err(format!(
+                "other code for a value's references tells lowering something new of the program ({what})"
+            ));
+        }
+        self.facts.keep_sites(&sites, &[]);
+        self.facts.keep_sites(&new_sites, &[]);
+        Ok(())
     }
 
     /// The trace glue of a function value looks into the closures that `next` has of its type, one more or fewer
