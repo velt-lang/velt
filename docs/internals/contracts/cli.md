@@ -919,7 +919,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - Listening sockets survive restarts: the supervisor owns them and hands them to each version
     (`VELT_DEV_SOCKET`), so no connection is refused during a reload and port 0 keeps its port.
   - `--js <file>`: a page's first file. What `velt build --js` would write of it is kept in a folder
-    that programs find in `VELT_DEV_SCRIPT` (hot-reload.md "A page's script"). Not with `--control`.
+    that programs find in `VELT_DEV_SCRIPT` and read with `velt/dev`'s `script` and `scriptChange`
+    (hot-reload.md "A page's script"). Not with `--control`.
   - `--control`: for a program that starts it, an editor say: "velt dev --control" below.
 - `test --watch`: runs the tests, then again after every change to a file the test builds read,
   a test file or the manifest/lockfile (each run discovers test files anew). Runs until

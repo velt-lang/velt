@@ -1,6 +1,7 @@
 //! `velt dev --js`: the folder a program finds its page's script in, after each kind of save. The page is
 //! read by its texts; nothing here waits for a time, only for what `velt dev` says or writes.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -16,10 +17,53 @@ use test_dir::TestDir;
 
 const LIMIT: Duration = Duration::from_secs(120);
 
+/// A program that says what it is told, and answers what a test asks it by the file `ask`: a number that
+/// makes the question another, then what is given to `scriptChange` or `script`.
+const PROGRAM: &str = r#"
+import { onScript, script, scriptChange, type ScriptChange } from "velt/dev";
+import { existsSync, readFileSync } from "velt/fs";
+
+const WOKEN = new Atomic<u32>(0);
+function said(c: ScriptChange | null): string {
+  if (c == null) {
+    return "null";
+  }
+  return [c.reload ? "reload" : "keep", c.error == null ? "well" : "wrong", c.number, ...c.modules].join(" ");
+}
+console.log("first " + said(scriptChange()));
+const off = onScript(() => {
+  WOKEN.add(100);
+});
+off();
+onScript(() => {
+  WOKEN.add(1);
+});
+let woken: u32 = 0;
+let asked = "";
+setInterval(() => {
+  if (WOKEN.load() !== woken) {
+    woken = WOKEN.load();
+    console.log("woken " + (woken < 100 ? said(scriptChange()) : "after off"));
+  }
+  const ask = existsSync("ask") ? readFileSync("ask") : "";
+  if (ask.endsWith("\n") && ask !== asked) {
+    asked = ask;
+    const [n, what] = ask.trim().split(" ");
+    const m = what.startsWith("/") ? script(what) : null;
+    const answer = what.startsWith("/")
+      ? (m == null ? "null" : JSON.stringify([m.text, m.map]))
+      : said(scriptChange(Number(what)));
+    console.log("answer" + n + " " + answer);
+  }
+}, 5);
+console.log("script " + (process.env.VELT_DEV_SCRIPT ?? "none"));
+"#;
+
 struct Page {
     dir: TestDir,
     dev: Dev,
     script: PathBuf,
+    asked: Cell<u32>,
 }
 
 fn write(dir: &Path, rel: &str, text: &str) {
@@ -30,7 +74,10 @@ fn write(dir: &Path, rel: &str, text: &str) {
 
 impl Page {
     fn start(mode: &[&str]) -> Page {
-        let dir = TestDir::new();
+        Page::start_in(TestDir::new(), mode)
+    }
+
+    fn start_in(dir: TestDir, mode: &[&str]) -> Page {
         for (file, text) in [
             (
                 "package.velt",
@@ -57,12 +104,7 @@ export function hello(s: string): string { return s + mark(); }
                 "src/mark.ts",
                 "export function mark(): string { return \"!\"; }\n",
             ),
-            (
-                "main.velt",
-                "console.log(\"script \" + (process.env.VELT_DEV_SCRIPT ?? \"none\"));
-setInterval(() => {}, 1000);
-",
-            ),
+            ("main.velt", PROGRAM),
         ] {
             write(dir.path(), file, text);
         }
@@ -74,7 +116,25 @@ setInterval(() => {}, 1000);
             dir,
             dev,
             script: script.trim().into(),
+            asked: Cell::new(0),
         }
+    }
+
+    /// What the program answers: to a number `scriptChange` of it, to an address `script` of it.
+    fn ask(&self, what: impl std::fmt::Display) -> String {
+        let n = self.asked.get() + 1;
+        self.asked.set(n);
+        self.save("ask", &format!("{n} {what}\n"));
+        let answer = self.dev.stdout_after(&format!("answer{n} ")).unwrap();
+        answer.trim().to_string()
+    }
+
+    /// Saves `text` as `file`; the list once it has one more change than `before`.
+    #[track_caller]
+    fn change(&self, file: &str, text: &str) -> Value {
+        let before = self.list()["number"].as_u64();
+        self.save(file, text);
+        self.once(|l| l["number"].as_u64() > before)
     }
 
     fn list(&self) -> Value {
@@ -115,7 +175,7 @@ fn changes(list: &Value) -> usize {
 fn a_page_is_followed(mode: &[&str]) {
     let page = Page::start(mode);
     let first = page.list();
-    assert_eq!((&first["number"], changes(&first)), (&0.into(), 0));
+    assert_eq!((&first["number"], changes(&first)), (&first["from"], 0));
     assert_eq!(first["entry"], "/page/main.ts");
     let main = page.text(&first, "/page/main.ts");
     assert!(
@@ -139,6 +199,9 @@ fn a_page_is_followed(mode: &[&str]) {
     assert!(page.text(&list, &modules[0]).contains("\"?\""));
     let main = page.text(&list, &modules[2]);
     assert!(main.contains(&format!("\"{}\"", modules[1])) && main.contains("\"/page/own.ts\""));
+    // The first address goes on giving the page as it is.
+    let newest = page.text(&list, "/page/main.ts");
+    assert_eq!(newest, format!("export * from \"{}\";\n", modules[2]));
     // A browser may still be asking for the ones before.
     assert!(page.text(&list, "/src/mark.ts").contains("\"!\""));
 }
@@ -211,4 +274,133 @@ fn without_the_flag_there_is_none() {
     write(dir.path(), "main.velt", text);
     let dev = Dev::start(dir.path(), &[]);
     assert_eq!(dev.stdout_after("script ").unwrap().trim(), "none");
+}
+
+const MARK: &str = "export function mark(): string { return \"?\"; }\n";
+
+fn a_program_is_told(mode: &[&str]) {
+    let page = Page::start(mode);
+    let n = page.list()["number"].as_u64().unwrap();
+    let first = page.dev.stdout_after("first ").unwrap();
+    assert_eq!(first.trim(), format!("keep well {n}"));
+    assert_eq!(page.ask(n), "null");
+
+    let list = page.change("page/own.ts", "export const own: string = \"2\";\n");
+    let n1 = list["number"].as_u64().unwrap();
+    let told = format!("keep well {n1} /page/own.ts?v={n1} /page/main.ts?v={n1}");
+    assert_eq!(page.dev.stdout_after("woken ").unwrap().trim(), told);
+    let answer: Value = serde_json::from_str(&page.ask(format!("/page/own.ts?v={n1}"))).unwrap();
+    assert!(answer[0].as_str().unwrap().contains("\"2\""));
+    assert!(answer[1].as_str().unwrap().contains("own.ts"));
+    // Only what is in the list is given.
+    assert_eq!(page.ask("/page/own.ts?v=1"), "null");
+    assert_eq!(page.ask("/../package.velt"), "null");
+
+    // One that reads after two saves is given both, each module once.
+    let n2 = page.change("src/mark.ts", MARK)["number"].as_u64().unwrap();
+    let both = [
+        format!("/page/own.ts?v={n1}"),
+        format!("/src/mark.ts?v={n2}"),
+        format!("/src/hello.ts?v={n2}"),
+        format!("/page/main.ts?v={n2}"),
+    ];
+    assert_eq!(page.ask(n), format!("keep well {n2} {}", both.join(" ")));
+    assert_eq!(
+        page.ask(n1),
+        format!("keep well {n2} {}", both[1..].join(" "))
+    );
+
+    // A mistake is told while it is there.
+    let list = page.change("page/own.ts", "export const own: string = ;\n");
+    let n3 = list["number"].as_u64().unwrap();
+    assert_eq!(page.ask(n2), format!("keep wrong {n3}"));
+    let list = page.change("page/own.ts", "export const own: string = \"2\";\n");
+    let n4 = list["number"].as_u64().unwrap();
+    assert_eq!(page.ask(n2), format!("keep well {n4}"));
+
+    // A number of nobody's, as of a `velt dev` before this one, or one after it.
+    for number in [0, 1, n - 1, n4 + 1] {
+        assert_eq!(page.ask(number), format!("reload well {n4}"));
+    }
+}
+
+#[test]
+fn a_program_is_told_in_the_jit() {
+    a_program_is_told(&[]);
+}
+
+#[test]
+fn a_program_is_told_with_executables() {
+    a_program_is_told(&["--exe"]);
+}
+
+#[test]
+fn numbers_go_on_in_the_next_velt_dev() {
+    let page = Page::start(&[]);
+    let old = page.change("src/mark.ts", MARK)["number"].as_u64().unwrap();
+    let Page { dir, dev, .. } = page;
+    drop(dev);
+    let page = Page::start_in(dir, &[]);
+    let n = page.list()["number"].as_u64().unwrap();
+    assert!(n > old);
+    assert_eq!(page.ask(old), format!("reload well {n}"));
+}
+
+/// A page from before the changes that are kept is loaded again, and the texts only it had go.
+#[test]
+fn old_changes_are_forgotten() {
+    let page = Page::start(&[]);
+    let first = page.list()["number"].as_u64().unwrap();
+    let mut numbers = vec![];
+    for i in 0..103 {
+        let list = page.change(
+            "page/own.ts",
+            &format!("export const own: string = \"{i}\";\n"),
+        );
+        numbers.push(list["number"].as_u64().unwrap());
+    }
+    let (list, last) = (page.list(), numbers[102]);
+    assert_eq!((changes(&list), &list["from"]), (100, &numbers[2].into()));
+    for old in [first, numbers[1]] {
+        assert_eq!(page.ask(old), format!("reload well {last}"));
+    }
+    let own = |i: usize| format!("/page/own.ts?v={}", numbers[i]);
+    let told = format!("keep well {last} {} /page/main.ts?v={last}", own(102));
+    assert_eq!(page.ask(numbers[2]), told);
+    // What a page of a change that is kept has, it can still ask for.
+    assert_eq!(page.ask(own(1)), "null");
+    assert!(page.ask(own(2)).contains("own"));
+    assert!(page.ask("/src/mark.ts").contains("mark"));
+    // Two texts a module: those of the list, and the few it named last before.
+    let texts = std::fs::read_dir(&page.script).unwrap().count();
+    assert!(
+        texts <= 2 * (list["files"].as_object().unwrap().len() + 3) + 2,
+        "{texts}"
+    );
+}
+
+/// A module that is imported no more isn't told of, and is another when it is imported again: what it imports
+/// changed meanwhile.
+#[test]
+fn a_module_that_went_comes_back_as_it_is_now() {
+    let page = Page::start(&[]);
+    let n = page.list()["number"].as_u64().unwrap();
+    let hello = "import { mark } from \"./mark\";
+export function hello(s: string): string { return s + mark(); }
+";
+    page.change("src/hello.ts", &format!("{hello}// 2\n"));
+    let without = "import { mark } from \"../src/mark\";
+declare const document: any;
+document.title = mark();
+";
+    let main = std::fs::read_to_string(page.dir.path().join("page/main.ts")).unwrap();
+    page.change("page/main.ts", without);
+    let list = page.change("src/mark.ts", MARK);
+    let now = list["number"].as_u64().unwrap();
+    let told = format!("keep well {now} /src/mark.ts?v={now} /page/main.ts?v={now}");
+    assert_eq!(page.ask(n), told);
+    let back = page.change("page/main.ts", &main);
+    let last = back["number"].as_u64().unwrap();
+    let text = page.text(&back, &format!("/src/hello.ts?v={last}"));
+    assert!(text.contains(&format!("/src/mark.ts?v={now}")), "{text}");
 }

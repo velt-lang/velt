@@ -146,6 +146,11 @@ impl Page {
         vpm::relpath::relative(&absolute(path), &absolute(&root))
     }
 
+    /// Does file `i` export `name`?
+    pub(crate) fn gives(&self, i: usize, name: &str) -> bool {
+        reach::gives(&self.loaded, &self.files, i, name)
+    }
+
     /// File `i` as JavaScript, with `address` of each file it imports.
     pub(crate) fn write(&self, i: usize, address: &dyn Fn(usize) -> String) -> Module {
         let f = &self.files[i];

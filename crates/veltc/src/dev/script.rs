@@ -7,25 +7,28 @@
 //!
 //! The folder holds each text under a name of its own, never written twice, and `js.json`, which is
 //! replaced whole when all it names is there:
-//! - `number`: how many changes there were;
+//! - `number`: of the newest change. It begins with the time `velt dev` started, so that a page an
+//!   earlier `velt dev` sent has a lower one than any here;
 //! - `changes`: for each that brought modules its number and their addresses, one before those that
-//!   import it (all of them, as a program may look only after several);
+//!   import it, as a program may look only after several; the last [`KEPT`];
+//! - `from`: the changes after this number are known;
 //! - `error`: why the page still has the script of before, or what the check found;
 //! - `entry`: the address of the page's first file;
 //! - `files`: address -> the name of the text (`.map` after it is its source map). An address is
 //!   `/src/list.tsx`, and once the module changed `/src/list.tsx?v=<number>`. One given out stays.
 //!
 //! A module that changed, and all that import it directly or by others, get a new address, as a browser
-//! loads one address once.
+//! loads one address once. The page's first file is asked for by the address it had at first, which from then on
+//! gives a module that only names the newest.
 //!
 //! A program that wants to be told connects to the dev channel and says `watch-script`: after `ok`
-//! comes a line with the number after each change.
+//! comes a line with the number there is, and one after each change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::commands::js::Page;
 use crate::driver::{BuildError, Session};
@@ -42,24 +45,32 @@ pub const SCRIPT_ENV: &str = "VELT_DEV_SCRIPT";
 
 const LIST: &str = "js.json";
 
-/// The programs that are told of each change.
+/// How many changes are known; a page from before them is loaded again.
+const KEPT: usize = 100;
+
+/// The programs that are told of each change, and the number of the newest.
 #[derive(Clone, Default)]
-pub(super) struct Listeners(Arc<Mutex<Vec<Stream>>>);
+pub(super) struct Listeners(Arc<Mutex<(u64, Vec<Stream>)>>);
 
 impl Listeners {
     pub fn add(&self, stream: Stream) {
-        if reply_watching(&stream).is_ok() {
-            self.lock().push(stream);
+        // Under the lock: a change is in this number, or told to the stream.
+        let mut told = self.lock();
+        let number = format!("{}\n", told.0);
+        if reply_watching(&stream).is_ok() && (&stream).write_all(number.as_bytes()).is_ok() {
+            told.1.push(stream);
         }
     }
 
     fn tell(&self, number: u64) {
         let line = format!("{number}\n");
+        let mut told = self.lock();
+        told.0 = number;
         // One whose program ended is dropped.
-        (self.lock()).retain(|stream| (&*stream).write_all(line.as_bytes()).is_ok());
+        (told.1).retain(|stream| (&*stream).write_all(line.as_bytes()).is_ok());
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Stream>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (u64, Vec<Stream>)> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -81,14 +92,21 @@ impl Script {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(failed)?;
         let check = Check::of(entry, locked, &dir);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let number = now.map_or(1, |t| t.as_millis() as u64);
+        listeners.tell(number);
         let mut kept = Kept {
             dir: dir.clone(),
             listeners,
-            number: 0,
+            number,
+            from: number,
+            old: vec![],
             known: HashMap::new(),
             files: BTreeMap::new(),
             changes: vec![],
             texts: 0,
+            unlisted: vec![],
+            dropped: vec![],
             entry: String::new(),
             error: None,
             begun: false,
@@ -144,12 +162,20 @@ struct Kept {
     dir: PathBuf,
     listeners: Listeners,
     number: u64,
-    /// By the module's name.
+    /// The changes after this one are in `changes`.
+    from: u64,
+    /// Addresses that are no longer any module's, and since which change.
+    old: Vec<(u64, String)>,
+    /// By the name of each module there is.
     known: HashMap<String, Known>,
     files: BTreeMap<String, String>,
     changes: Vec<(u64, Vec<String>)>,
     /// How many texts were written.
     texts: u64,
+    /// Texts that the list doesn't name any more, or won't when it is written.
+    unlisted: Vec<String>,
+    /// Those the list before this one named last.
+    dropped: Vec<String>,
     entry: String,
     error: Option<String>,
     /// There is a script.
@@ -214,42 +240,100 @@ impl Kept {
             }
             changed.extend(more);
         }
+        // One that isn't reached any more is new when it is again: what it imports may have changed.
+        let gone: Vec<Known> = (self.known)
+            .extract_if(|name, _| !names.contains(name))
+            .map(|(_, module)| module)
+            .collect();
         if changed.is_empty() {
             self.set_error(None);
             return Ok(0);
         }
-        let number = self.number + u64::from(self.begun);
+        let number = self.number + u64::from(self.begun || self.error.is_some());
+        if !self.begun {
+            // A page that was sent when there was no script is loaded again.
+            self.from = number;
+        }
         for &i in &changed {
             let address = match self.begun {
                 true => format!("/{}?v={number}", names[i]),
                 false => format!("/{}", names[i]),
             };
             let own = own[i].clone();
-            self.known.insert(names[i].clone(), Known { own, address });
+            let was = (self.known).insert(names[i].clone(), Known { own, address });
+            self.old.extend(was.map(|was| (number, was.address)));
+        }
+        for module in gone {
+            for (_, modules) in &mut self.changes {
+                modules.retain(|address| *address != module.address);
+            }
+            self.old.push((number, module.address));
         }
         let address = |i: usize| self.known[&names[i]].address.clone();
-        for &i in &changed {
-            let module = page.write(i, &address);
-            let name = format!("{}.js", self.texts);
-            self.texts += 1;
-            self.put(&name, &module.text)?;
-            self.put(&format!("{name}.map"), &module.map)?;
-            self.files.insert(address(i), name);
-        }
+        let written: Vec<_> = (changed.iter())
+            .map(|&i| (address(i), page.write(i, &address)))
+            .collect();
         let modules: Vec<String> = in_order(page)
             .into_iter()
             .filter(|i| changed.contains(i))
             .map(address)
             .collect();
-        self.entry = address(0);
+        let entry = address(0);
+        for (address, module) in written {
+            self.text(address, &module.text, &module.map)?;
+        }
+        self.entry = entry;
+        let first = format!("/{}", names[0]);
+        if self.entry != first {
+            let from = serde_json::Value::from(self.entry.as_str());
+            let mut text = format!("export * from {from};\n");
+            if page.gives(0, "default") {
+                text += &format!("export {{ default }} from {from};\n");
+            }
+            const MAP: &str = r#"{"version":3,"sources":[],"names":[],"mappings":""}"#;
+            self.text(first.clone(), &text, MAP)?;
+        }
+        self.old.retain(|(_, address)| *address != first);
         self.number = number;
         self.error = None;
         if std::mem::replace(&mut self.begun, true) {
             self.changes.push((number, modules));
         }
+        self.forget();
         self.list()?;
         self.listeners.tell(self.number);
         Ok(changed.len())
+    }
+
+    /// Keeps the last [`KEPT`] changes, and the texts that a page from after the others can ask for.
+    fn forget(&mut self) {
+        let over = self.changes.len().saturating_sub(KEPT);
+        let Some((from, _)) = self.changes.drain(..over).next_back() else {
+            return;
+        };
+        self.from = from;
+        let gone: Vec<_> = (self.old)
+            .extract_if(.., |(since, _)| *since <= from)
+            .collect();
+        for (_, address) in gone {
+            self.unlist(&address);
+        }
+    }
+
+    /// Writes the module at `address`.
+    fn text(&mut self, address: String, text: &str, map: &str) -> Result<(), String> {
+        let name = format!("{}.js", self.texts);
+        self.texts += 1;
+        self.put(&name, text)?;
+        self.put(&format!("{name}.map"), map)?;
+        self.unlist(&address);
+        self.files.insert(address, name);
+        Ok(())
+    }
+
+    /// Takes the module at `address` out of the list, and its files away with the next one.
+    fn unlist(&mut self, address: &str) {
+        self.unlisted.extend(self.files.remove(address));
     }
 
     /// Tells of `error`, or that there is none any more, unless that is known.
@@ -268,9 +352,10 @@ impl Kept {
         }
     }
 
-    fn list(&self) -> Result<(), String> {
+    fn list(&mut self) -> Result<(), String> {
         let list = serde_json::json!({
             "number": self.number,
+            "from": self.from,
             "changes": self.changes,
             "error": self.error,
             "entry": self.entry,
@@ -282,7 +367,7 @@ impl Kept {
         let mut left = 100;
         loop {
             match std::fs::rename(&new, &list) {
-                Ok(()) => return Ok(()),
+                Ok(()) => break,
                 Err(e) if left == 0 => {
                     return Err(format!("cannot write `{}`: {e}", list.display()))
                 }
@@ -290,6 +375,12 @@ impl Kept {
             }
             left -= 1;
         }
+        // Those of the list before this one stay until the next: a program may have just read it.
+        for name in std::mem::replace(&mut self.dropped, std::mem::take(&mut self.unlisted)) {
+            let _ = std::fs::remove_file(self.dir.join(format!("{name}.map")));
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+        Ok(())
     }
 
     fn put(&self, name: &str, text: &str) -> Result<(), String> {
@@ -328,13 +419,14 @@ mod tests {
     #[test]
     fn a_program_that_watches_is_told_the_number() {
         let listeners = Listeners::default();
+        listeners.tell(2);
         let dev = Handover::start(Some(listeners.clone()), |_| {}).unwrap();
         let program = connect(dev.name()).unwrap();
         (&program).write_all(b"watch-script\n").unwrap();
         let mut lines = BufReader::new(&program).lines().map(Result::unwrap);
-        assert_eq!(lines.next().unwrap(), "ok");
+        assert_eq!([lines.next().unwrap(), lines.next().unwrap()], ["ok", "2"]);
         // (It is added right after that.)
-        while listeners.lock().is_empty() {
+        while listeners.lock().1.is_empty() {
             std::thread::yield_now();
         }
         listeners.tell(3);

@@ -560,16 +560,26 @@ three seconds instead of one until its old code asks for a restart, as such a li
 --js` does, and does so again after a save of one of them. It shares no work with the program's own
 rebuild, so neither waits for the other; a file that both have goes both ways.
 
-The program finds the texts in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole
-once all it names is there: `number` (of the last change), `changes` (`[number, addresses]` of each that
-brought modules, one before those that import it), `error`, `entry` and `files` (address → text; its
-source map is that name and `.map`). A folder and not calls, so that it is the same in JIT and `--exe`
-mode, and an address, which comes from a network, is looked up in a list and never opened as a path. A
-module that changed gets a new address, `/src/list.tsx?v=3`, and so do all that import it, directly or by
-others, as a browser loads one address once; those given out before stay.
+The texts are in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole once all it
+names is there: `number` (of the newest change), `changes` (`[number, addresses]` of each that brought modules, one
+before those that import it), `from` (the changes after this number are in the list), `error`, `entry` and
+`files` (address → text; its source map is that name and `.map`). A folder and not calls, so that it is the
+same in JIT and `--exe` mode, and an address, which comes from a network, is looked up in a list and never
+opened as a path. A module that changed gets a new address, `/src/list.tsx?v=<number>`, and so do all that
+import it, directly or by others, as a browser loads one address once. A page is always sent with the
+first address of its first file: once that has a newer one, the first gives a module that only exports
+what the newest does.
 
-A program that wants to be told connects to the dev channel and says `watch-script`: `ok`, then a line with the
-number after each change.
+`velt/dev` gives a program all this (std/dev/script.velt): `script(address)` the module, `scriptChange(since)` what
+changed after a number, and `onScript(wake)` has a C function called after each change, as `onSwap` does. It
+starts a thread that connects to the dev channel and says `watch-script`: `ok`, then the number there is, then one
+after each change. Without `velt dev --js` they give null, and nothing is called.
+
+A server asks with the number each page has, as two changes may wake it once: those after it come as one, each module
+once, by its newest address. A page is never told "nothing changed" when something did. Numbers begin with
+the time `velt dev` started, in milliseconds, so one that an earlier `velt dev` gave is lower than all of this
+one's; and the last 100 changes are kept, with the texts a page from after them may ask for. For any other number
+the answer is `reload`: the page is loaded again. `error` is of now alone.
 
 A file with a mistake leaves the script as it was, with `error`. The files that the page shares with the
 program are checked after the new text is there, by a `velt build --js` in a process of its own that the

@@ -1,0 +1,175 @@
+// velt/dev (internal): the script of a page, as `velt dev --js` keeps it (hot-reload.md, "A page's
+// script"). The supervisor writes its modules into the folder that `VELT_DEV_SCRIPT` names, by the list
+// `js.json`, which it replaces whole once all it names is there. An address comes from a browser:
+// it is looked up in the list and never opened as a path.
+
+import { Set } from "velt/collections/set";
+import { ScriptChange } from "velt/dev/script_change";
+import { ScriptModule } from "velt/dev/script_module";
+import { addWake, callWakes } from "velt/dev/wakes";
+import { CFunction } from "velt/ffi/c_function";
+import { Ptr } from "velt/ffi/ptr";
+import { readTextSync } from "velt/fs/rt_files";
+import { nameThread } from "velt/lang/hooks/thread_name";
+import { JSON } from "velt/prelude/json/json";
+import { getEnv } from "#env-sys";
+import * as channel from "#dev-script";
+import * as th from "#sched-thread";
+
+/** `js.json`. */
+type List = {
+  /** The newest change. */
+  number: number;
+  /** The changes after this one are in `changes`, those before it no more. */
+  from: number;
+  /** The changes that brought modules, the oldest first: number and addresses. */
+  changes: [number, string[]][];
+  error: string | null;
+  /** Address to the name of the text; `.map` after it is its source map. */
+  files: Record<string, string>;
+};
+
+/** How often a file that can't be read just now is tried again (Windows, as it is replaced). */
+const TRIES: i32 = 100;
+
+/** 1 once the thread that calls them was started. */
+const STARTED = new Atomic<u32>(0);
+/** The change the program could read before that thread listened. */
+const SEEN = new Atomic<u64>(0);
+
+/**
+ * The module of the page's script at `address`, or null when there is none, and always without
+ * `velt dev --js`: a program that is built sends the files of `velt build --js` instead.
+ *
+ * `address` begins with `/`: `script("/src/page.tsx")` is the page's first file, always the newest. A
+ * module names what it imports by address too, so a server that answers each request for one with
+ * `text` (as `text/javascript`, not to be cached) sends the whole page.
+ */
+export function script(address: string): ScriptModule | null {
+  const dir = folder();
+  const name = dir == null ? undefined : read(dir)?.files[address];
+  if (dir == null || name == undefined) {
+    return null;
+  }
+  const text = textOf(`${dir}/${name}`);
+  const map = textOf(`${dir}/${name}.map`);
+  return text == null || map == null ? null : new ScriptModule(text, map);
+}
+
+/**
+ * What changed in the page's script after change number `since`, as one change; null when nothing did.
+ * Left out, the newest change alone; before the first save it has no modules, but the number a
+ * page that is sent now begins with. Always null without `velt dev --js`.
+ *
+ * Two saves close together may wake a program once, so a server gives each page's own number: the
+ * one it was sent with, then that of the last change it was told of. When the changes after `since`
+ * are no longer known, `reload` says that the page has to be loaded again.
+ */
+export function scriptChange(since?: number): ScriptChange | null {
+  const dir = folder();
+  const list = dir == null ? null : read(dir);
+  if (list == null) {
+    return null;
+  }
+  const now = list.number;
+  if (since === now) {
+    return null;
+  }
+  const after = since ?? now - 1;
+  if (since != undefined && !(since >= list.from && since < now)) {
+    return new ScriptChange(now, [], list.error, true);
+  }
+  const modules: string[] = [];
+  const met = new Set<string>();
+  // From the newest back: a module counts by its newest address, and stays before those that import it.
+  for (let i = (list.changes.length as i64) - 1; i >= 0; i--) {
+    const [number, addresses] = list.changes[i];
+    if (number <= after) {
+      break;
+    }
+    for (let k = (addresses.length as i64) - 1; k >= 0; k--) {
+      const path = addresses[k].split("?")[0];
+      if (!met.has(path)) {
+        met.add(path);
+        modules.push(addresses[k]);
+      }
+    }
+  }
+  return new ScriptChange(now, modules.reverse(), list.error, false);
+}
+
+/**
+ * Has `wake` called after each change of the page's script, once `script` gives the new text and
+ * `scriptChange()` tells of it. As with `onSwap`, `wake` runs on a thread of its own: it captures nothing,
+ * reads no module state, wakes the program's own loop, and must not wait for anything. What
+ * `onScript` returns takes `wake` off again. Without `velt dev --js` it is never called.
+ */
+export function onScript(wake: CFunction<() => void>): () => void {
+  const dir = folder();
+  if (dir == null) {
+    return () => {};
+  }
+  const off = addWake("script", wake);
+  if (STARTED.compareExchange(0, 1, "acqrel") === 0) {
+    SEEN.store((read(dir)?.number ?? 0) as u64, "release");
+    const main: CFunction<(arg: Ptr<void> | null) => Ptr<void> | null> = follow;
+    if (!th.startDetached(Ptr.addressOf(main), 0)) {
+      STARTED.store(0, "release");
+    }
+  }
+  return off;
+}
+
+/** The thread: calls the functions for each number the supervisor says, until it is gone. */
+function follow(arg: Ptr<void> | null): Ptr<void> | null {
+  nameThread("velt-dev-script");
+  const c = channel.open();
+  if (c < 0) {
+    return null;
+  }
+  let number: u64 = 0;
+  while (true) {
+    const byte = channel.next(c);
+    if (byte < 0) {
+      channel.close(c);
+      return null;
+    }
+    if (byte !== 10) {
+      // (The letters of the `ok` that comes first count for nothing.)
+      number = byte >= 48 && byte <= 57 ? number * 10 + ((byte - 48) as u64) : 0;
+      continue;
+    }
+    // The first number is of what there is: it may have come before this thread listened.
+    if (number > SEEN.load("acquire")) {
+      SEEN.store(number, "release");
+      callWakes("script");
+    }
+    number = 0;
+  }
+}
+
+/** The script's folder; null without `velt dev --js`. */
+function folder(): string | null {
+  const dir = getEnv("VELT_DEV_SCRIPT");
+  return dir == undefined || dir === "" ? null : dir;
+}
+
+/** The list; null when `velt dev` took it away. */
+function read(dir: string): List | null {
+  const text = textOf(`${dir}/js.json`);
+  return text == null ? null : JSON.parse<List>(text);
+}
+
+/** The text of `file`, or null when there is none. */
+function textOf(file: string): string | null {
+  for (let left = TRIES; left > 0; left--) {
+    try {
+      return readTextSync(file);
+    } catch (e) {
+      if ((e as any).code === "ENOENT") {
+        return null;
+      }
+    }
+  }
+  return null;
+}

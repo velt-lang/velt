@@ -331,7 +331,7 @@ fn gives_unseen(
         let to = (files[i].imports.iter()).find(|(spec, _)| spec == from);
         match to.and_then(|(_, to)| *to) {
             Some(to) => name != "default" && gives_unseen(loaded, files, to, name, seen),
-            None => true,
+            None => name != "default",
         }
     })
 }
