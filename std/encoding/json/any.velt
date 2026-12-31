@@ -111,13 +111,9 @@ function writePresent(w: StringBuilder, v: any, key: string): void {
   } else if (kind == "class" && t.hasHook("toJSON")) {
     writeHooked(w, v, key);
   } else if (kind == "map" || kind == "set") {
-    // Those the program added to it, where it does so (velt_vir `extra_keys.rs`): no other has the test.
-    // (`entryCount` of one without counts its entries.)
-    if (stdUsed("addedKeys") && Object.keys(v).length > 0) {
-      if (enter(w, v)) {
-        writeMembers(w, v, null);
-        endVisit();
-      }
+    // Those the program added to it, where it does so (velt_sema `lazy_std/live_roots.rs`): no other has the
+    // test, or what it calls.
+    if (stdUsed("addedKeys") && writeAdded(w, v)) {
       return;
     }
     // No enumerable own properties, as in Node.
@@ -138,6 +134,21 @@ function writePresent(w: StringBuilder, v: any, key: string): void {
   } else {
     unsupported();
   }
+}
+
+/**
+ * Writes the fields that the program added to the `Map` or `Set` `v`; false, nothing written, without one.
+ * (`entryCount` of one without counts its entries.)
+ */
+function writeAdded(w: StringBuilder, v: any): bool {
+  if (Object.keys(v).length == 0) {
+    return false;
+  }
+  if (enter(w, v)) {
+    writeMembers(w, v, null);
+    endVisit();
+  }
+  return true;
 }
 
 /** Whether `v` holds a `JsonValue` (a test that leaves the caller's `v` an `any`). */
