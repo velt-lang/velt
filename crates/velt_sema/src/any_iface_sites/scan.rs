@@ -47,21 +47,23 @@ pub(crate) struct Scan {
     pub(super) iface_calls: Vec<IfaceCall>,
     /// The receivers and slots of the calls through class vtables.
     pub(super) virtuals: Vec<(TyId, u32)>,
+    /// Does it take what was thrown out of an `Error` (std's `thrownInside`, [`super::holds_thrown`])?
+    pub(super) thrown: bool,
 }
 
 impl Scan {
     /// Does the code hold nothing of all this, as most bodies of std do?
     pub(crate) fn is_empty(&self) -> bool {
         #[rustfmt::skip]
-        let Scan { convs, casts, held, sites, bounds, defines, written, iface_calls, virtuals } = self;
+        let Scan { convs, casts, held, sites, bounds, defines, written, iface_calls, virtuals, thrown } = self;
         (convs.is_empty() && casts.is_empty() && held.is_empty() && sites.is_empty())
             && (bounds.is_empty() && defines.is_empty() && written.is_empty())
-            && (iface_calls.is_empty() && virtuals.is_empty())
+            && (iface_calls.is_empty() && virtuals.is_empty() && !thrown)
     }
 }
 
 /// What of the program outside a body decides what its [`Scan`] holds: std's dynamic types and
-/// `addedDefine`, once they are loaded.
+/// `addedDefine` and `thrownInside`, once they are loaded.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Key {
     /// A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
@@ -70,6 +72,8 @@ pub(crate) struct Key {
     /// std's `addedDefine`, which `Object.defineProperty` of a dynamic value calls on the value
     /// held in the block's first temporary (`body::expr::added_props`).
     added_define: Option<DefId>,
+    /// std's `thrownInside`.
+    thrown_inside: Option<DefId>,
 }
 
 pub(super) struct Scanner {
@@ -87,6 +91,7 @@ impl Scanner {
             key: Key {
                 dynamic,
                 added_define,
+                thrown_inside: crate::throws::common::thrown_inside(cx),
             },
         }
     }
@@ -236,6 +241,10 @@ impl Scanner {
             {
                 u.sites.push((false, (*g, targs.clone(), e.span)))
             }
+            E::Call {
+                callee: Callee::Def(g, _),
+                ..
+            } if Some(*g) == self.key.thrown_inside => u.thrown = true,
             _ => {}
         }
     }
