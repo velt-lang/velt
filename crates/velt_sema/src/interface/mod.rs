@@ -220,7 +220,8 @@ impl Summary {
         for (i, d) in p.defs.iter().enumerate() {
             let id = DefId(i as u32);
             // A variable that is gone, which only keeps its number (`crate::kept_numbers`).
-            if matches!(d, Def::Global(g) if g.is_slot && !slots.contains(&id)) {
+            if matches!(d, Def::Global(g) if g.is_slot && !slots.contains(&id) || left_of(&g.name).is_some())
+            {
                 continue;
             }
             let Def::Fn(f) = d else {

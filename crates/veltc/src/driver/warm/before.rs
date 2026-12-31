@@ -72,9 +72,9 @@ pub(super) fn other_interfaces(
     };
     let others = edited
         .iter()
-        .any(|(_, name)| name.starts_with(velt_sema::MORE));
+        .any(|(_, name)| name.starts_with([velt_sema::MORE, velt_sema::GONE]));
     let edited: Vec<&str> = (edited.iter())
-        .map(|(_, name)| name.trim_start_matches(velt_sema::MORE))
+        .map(|(_, name)| name.trim_start_matches([velt_sema::MORE, velt_sema::GONE]))
         .collect();
     let mut left = running.changes(now);
     // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself

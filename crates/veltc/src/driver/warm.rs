@@ -23,8 +23,9 @@ use super::{
 /// blank lines between its definitions changed: only its lines are others.
 pub const PLACES: &str = "";
 
-/// Before the name of a function that wasn't there.
-pub const MORE: &str = velt_sema::MORE;
+/// Before the name of a definition that wasn't there, and of one that is there no more.
+pub const MORE: char = velt_sema::MORE;
+pub const GONE: char = velt_sema::GONE;
 
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
 /// function with its file ([`PLACES`] too), or why the edit needs the cold front end.

@@ -244,6 +244,59 @@ fn what_one_says_outside_its_code_is_no_literal() {
     }
 }
 
+/// One that the kept check has is taken out, with its use, put back, edited and taken out again.
+#[test]
+fn one_that_was_there_is_taken_out_warm() {
+    let maker = "function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => { const tag: any = p; return f(p) + (tag.k === 1 ? 1 : 0); }; }\n";
+    let mut cold = vec![];
+    for (more, n, edit) in [
+        ("function wide(n: number): number { return n * 2; }", "wide(3)", ("n * 2", "n * 3")),
+        ("function each(n: number): number[] { return SIZES.map((s) => { if (s > 8) throw new Error(\"e\"); return s * n; }); }", "each(3).length", ("s * n", "s + n")),
+        ("const MOST = 40;", "MOST", ("40", "41")),
+        ("const NAMES = [\"a\", \"b\"];", "NAMES.length", ("\"b\"", "\"b\", \"c\"")),
+        ("interface Props { n: number }\nconst Count = made<Props>((p) => p.n + 1);", "Count({ n: 2 })", ("p.n + 1", "p.n + 2")),
+        ("type Side = \"left\" | \"right\";\nfunction at0(s: Side) { return s === \"left\" ? 0 : 1; }", "at0(\"left\")", ("? 0", "? 2")),
+    ] {
+        let without = SRC.replacen("const SIZES", &format!("{maker}const SIZES"), 1);
+        let with = without
+            .replacen("let seen", &format!("{more}\nlet seen"), 1)
+            .replace("log(two,", &format!("log(two, {n},"));
+        let unused = with.replace(&format!("log(two, {n},"), "log(two,");
+        let edited = with.replacen(edit.0, edit.1, 1);
+        assert!(edited != with && unused != with);
+        let mut d = Differential::start(&[("main.velt", &with)]).expect("the program builds");
+        for (what, text) in [
+            ("gone", &without),
+            ("back", &with),
+            ("gone again", &without),
+            ("back edited", &edited),
+            ("unused", &unused),
+            ("gone at last", &without),
+        ] {
+            if let Reload::Refused(why) = d.reload(&[("main.velt", text)]) {
+                cold.push(format!("{more}: {what}: {why}"));
+            }
+        }
+    }
+    assert!(cold.is_empty(), "{cold:#?}");
+}
+
+/// One that is gone and still named, by its file or another, is the cold front end's to report.
+#[test]
+fn one_that_is_gone_and_still_named_is_cold() {
+    let side = "export function a(n: number): number { return n; }\nexport function b(): number { return 2; }\n";
+    let main = "import { a, b } from \"./side\";\nfunction main() { console.log(a(1), b()); }\n";
+    let gone = side.lines().next().expect("a line");
+    let mut d = Differential::start(&[("main.velt", main), ("side.velt", side)]).expect("builds");
+    let fewer = main.replace("{ a, b }", "{ a }").replace(", b()", "");
+    let out = d.reload(&[("main.velt", &fewer), ("side.velt", gone)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        d.reload(&[("main.velt", main), ("side.velt", gone)])
+    }));
+    assert!(!matches!(out, Ok(Reload::Warm)), "{out:?}");
+}
+
 /// One that another file imports with the same save, then no longer.
 #[test]
 fn one_more_that_another_file_imports_is_warm() {

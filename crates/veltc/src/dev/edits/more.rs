@@ -2,50 +2,73 @@
 //! them as edited ones, in the check that is kept without them (docs/internals/design/dev-warm-front-end.md "A
 //! definition more").
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::driver::MORE;
+use crate::driver::{GONE, MORE};
 
 use super::{users::words, Def, File, Snapshot};
 
-/// The definitions of `a`, each with the same one of `b`, and those `b` has besides, where a reload can add all
-/// of these. `None` where something else differs in which definitions there are, or in the code
-/// between them.
-pub(super) fn paired<'f>(a: &'f File, b: &'f File) -> Option<(Pairs<'f>, Vec<&'f Def>)> {
-    let may_add = a.script.is_empty() && b.script.is_empty();
-    let (mut pairs, mut more) = (vec![], vec![]);
-    let mut left = a.defs.iter().peekable();
-    // The code around them, that around one more joined.
-    let mut around = b.rest.split('\u{0}');
-    let mut rest = around.next().unwrap_or_default().to_string();
-    for d in &b.defs {
-        // (As many are in the same order: what differs in one is told by who compares them.)
-        let same = |was: &&Def| a.defs.len() == b.defs.len() || was.name == d.name;
-        match left.next_if(same) {
-            Some(was) => {
-                pairs.push((was, d));
-                rest.push('\u{0}');
-            }
-            None if may_add && d.may_be_added() => more.push(d),
-            None => return None,
-        }
-        rest.push_str(around.next().unwrap_or_default());
-    }
-    // (A file whose whole text is compared has no definitions, and what is left here is that of it.)
-    around.for_each(|part| {
-        rest.push('\u{0}');
-        rest.push_str(part);
-    });
-    (left.next().is_none() && rest == a.rest).then_some((pairs, more))
+/// How the definitions of a file `a` are those of `b`, another version of it.
+#[derive(Default)]
+pub(super) struct Paired<'f> {
+    /// Those both have.
+    pub both: Vec<(&'f Def, &'f Def)>,
+    /// Those `b` alone has, and `a` alone: all of them such as a reload can add or leave out.
+    pub more: Vec<&'f Def>,
+    pub gone: Vec<&'f Def>,
 }
 
-type Pairs<'f> = Vec<(&'f Def, &'f Def)>;
+/// `None` where something else differs in which definitions there are, or in the code between them.
+pub(super) fn paired<'f>(a: &'f File, b: &'f File) -> Option<Paired<'f>> {
+    let in_order = || a.defs.len() == b.defs.len() && a.rest == b.rest;
+    by_name(a, b).or_else(|| {
+        // (As many in the same order: what differs in one is told by who compares them.)
+        in_order().then(|| Paired {
+            both: a.defs.iter().zip(&b.defs).collect(),
+            ..Paired::default()
+        })
+    })
+}
 
-/// Why one of the definitions more in `found` ([`MORE`]) needs a cold check: its file in `base`, the version whose
-/// check is kept, has its name already.
-pub(super) fn has_no_name_used(base: &Snapshot, found: &[(PathBuf, String)]) -> Result<(), String> {
+fn by_name<'f>(a: &'f File, b: &'f File) -> Option<Paired<'f>> {
+    let may = a.script.is_empty() && b.script.is_empty();
+    let mut out = Paired::default();
+    let names: HashSet<&str> = b.defs.iter().map(|d| &*d.name).collect();
+    let gone = |d: &&Def| !names.contains(&*d.name);
+    let mut left = a.defs.iter().peekable();
+    for d in &b.defs {
+        out.gone.extend(std::iter::from_fn(|| left.next_if(gone)));
+        match left.next_if(|was| was.name == d.name) {
+            Some(was) => out.both.push((was, d)),
+            None => out.more.push(d),
+        }
+    }
+    out.gone.extend(left);
+    let mut one_sided = out.more.iter().chain(&out.gone);
+    let told = one_sided.all(|d| may && d.may_be_added());
+    let alike = a.rest_without(&out.gone) == b.rest_without(&out.more);
+    (told && alike).then_some(out)
+}
+
+/// Why one of the definitions more or fewer in `found` ([`MORE`], [`GONE`]) needs a cold check: its file in `base`,
+/// the version whose check is kept, has its name already, or code of `new` still names it.
+pub(super) fn has_no_name_used(
+    (base, new): (&Snapshot, &Snapshot),
+    found: &[(PathBuf, String)],
+) -> Result<(), String> {
     for (path, name) in found {
+        if let Some(gone) = name.strip_prefix(GONE) {
+            let name = gone.rsplit(' ').next().unwrap_or(gone);
+            let elsewhere = |(p, f): (&PathBuf, &Arc<File>)| match p == path {
+                true => f.names(name),
+                false => f.may_import(name),
+            };
+            if new.files.iter().any(elsewhere) {
+                return Err(format!("`{name}` is gone, and still named"));
+            }
+        }
         let Some(name) = name.strip_prefix(MORE) else {
             continue;
         };
@@ -78,6 +101,31 @@ impl Def {
 }
 
 impl File {
+    /// The code around its definitions, that around each of `out`, some of them, joined.
+    fn rest_without(&self, out: &[&Def]) -> String {
+        let mut around = self.rest.split('\u{0}');
+        let mut rest = around.next().unwrap_or_default().to_string();
+        let mut defs = self.defs.iter();
+        for part in around {
+            if !defs
+                .next()
+                .is_some_and(|d| out.iter().any(|o| std::ptr::eq(*o, d)))
+            {
+                rest.push('\u{0}');
+            }
+            rest.push_str(part);
+        }
+        rest
+    }
+
+    /// May this file, another than that of an export `name`, import it, or have all of a module?
+    fn may_import(&self, name: &str) -> bool {
+        let import = |d: &Def| {
+            d.import && (d.shape.contains('*') || words(&d.shape).any(|(_, w)| w == name))
+        };
+        self.defs.iter().any(import) || self.src.contains("import(")
+    }
+
     /// Is `name` a word of its own in this file's code, not a member's name? Code that means something else
     /// by it (a global of the language, a tag, what it exports) would mean a definition of that name.
     fn names(&self, name: &str) -> bool {
@@ -101,13 +149,14 @@ impl Snapshot {
             let Some(was) = base.files.get(path).filter(|f| !Arc::ptr_eq(f, file)) else {
                 continue;
             };
-            let Some((_, more)) = paired(was, file).filter(|p| !p.1.is_empty()) else {
+            let Some(found) = paired(was, file).filter(|p| !p.more.is_empty()) else {
                 continue;
             };
-            let names: Vec<String> = more.iter().map(|d| d.name.clone()).collect();
+            let names: Vec<String> = found.more.iter().map(|d| d.name.clone()).collect();
+            let rest = file.rest_without(&found.more);
             let file = Arc::make_mut(file);
             file.defs.retain(|d| !names.contains(&d.name));
-            file.rest.clone_from(&was.rest);
+            file.rest = rest;
             gone.extend(names.iter().map(|n| (path.clone(), format!("{MORE}{n}"))));
         }
         gone.sort();
@@ -197,8 +246,23 @@ function twice(n: number): number {
                 assert!(since(None, &with(cold)).is_err(), "{cold} at {place}");
             }
         }
-        // One that is gone, or in another's place.
-        assert!(since(None, &V1.replace("function twice", "function thrice")).is_err());
+        // One that is gone, where nothing names it, and another in its place.
+        assert_eq!(
+            since(None, &V1.replace("function twice", "function thrice")),
+            names(&["-twice", "+thrice"])
+        );
+        let without = V1
+            .split("function twice")
+            .next()
+            .expect("the text before it");
+        assert_eq!(since(None, without), names(&["-twice"]));
+        // There again, of the kept check's: as one that is edited.
+        assert_eq!(since(Some(without), V1), names(&["twice"]));
+        assert_eq!(
+            since(Some(without), &V1.replace("n * 2", "n * 3")),
+            names(&["twice"])
+        );
+        assert!(since(None, &format!("{without}const four = twice(2);\n")).is_err());
         assert!(since(
             None,
             &format!("{f}{}", V1.replacen("class User", "class Usher", 1))

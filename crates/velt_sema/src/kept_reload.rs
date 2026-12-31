@@ -507,21 +507,27 @@ pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool 
 /// made, which a second check of the code around it finds again and uses as it is, its body and
 /// initializers with it.
 pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
+    nested_items(old) == nested_items(new)
+}
+
+/// Is there such a declaration in `code`?
+pub(crate) fn declares(code: Code) -> bool {
+    !nested_items(code).is_empty()
+}
+
+fn nested_items(code: Code) -> Vec<u64> {
     struct Items(Vec<u64>);
     impl<'a> velt_syntax::visit::Visit<'a> for Items {
         fn item(&mut self, item: &'a ast::Item) {
             self.0.push(hash_of(item));
         }
     }
-    let of = |code: Code| {
-        let mut found = Items(vec![]);
-        match code {
-            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
-            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
-        }
-        found.0
-    };
-    of(old) == of(new)
+    let mut found = Items(vec![]);
+    match code {
+        Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+        Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+    }
+    found.0
 }
 
 /// Does `new` have the same expression as `old` at `place`, a place in `old`'s text? (One that is no

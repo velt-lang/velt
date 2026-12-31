@@ -8,11 +8,11 @@ use crate::kept_reload::{same_signature, signature};
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
 /// order of the first checks. `Err` when an edit changes what other bodies' checks read of its function
-/// (`signature`). `Ok`: how many diagnostics there were before the bodies were checked again.
+/// (`signature`). `more` are checked for the first time, `gone` no more. `Ok`: how many diagnostics there were before the bodies were checked again.
 pub(crate) fn check_again(
     cx: &mut Ctx<'static>,
     defs: &[DefId],
-    more: &[DefId],
+    (more, gone): (&[DefId], &[DefId]),
     mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
 ) -> Result<usize, String> {
     // The clone checks on this thread: how deep its checks nest is measured from here.
@@ -22,7 +22,7 @@ pub(crate) fn check_again(
         None => cx.fn_info(d).name.clone(),
     };
     let mut order: Vec<(usize, DefId)> = vec![];
-    for &d in defs {
+    for &d in defs.iter().chain(gone) {
         let at = crate::body::recheck::recorded_at(cx, d);
         order.push((
             at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
@@ -32,10 +32,14 @@ pub(crate) fn check_again(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
-    crate::kept_views::note(cx, defs);
-    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
+    order.retain(|(_, d)| !gone.contains(d));
+    let all: Vec<DefId> = defs.iter().chain(gone).copied().collect();
+    crate::kept_views::note(cx, &all);
+    let left = crate::body::recheck::to_leave(cx, gone);
+    if let Err(d) = crate::body::recheck::forget_all(cx, &all) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }
+    crate::body::recheck::leave_empty(cx, left);
     let from = cx.diags.len();
     for &(_, d) in &order {
         swap(cx, d)?;

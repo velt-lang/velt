@@ -317,7 +317,7 @@ pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_answers::Took;
 pub use kept_imports::IMPORTS;
 pub use kept_literals::{LiteralEdit, Reloaded};
-pub use kept_more::MORE;
+pub use kept_more::{GONE, MORE};
 pub use kept_numbers::Aligned;
 pub use kept_owned::Late;
 pub use kept_reload::{body_name, member_name};

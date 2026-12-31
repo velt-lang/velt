@@ -535,6 +535,7 @@ impl KeptCheck {
             else {
                 return Err("the source rewrites and scans were not kept".into());
             };
+            let gone = more_fns.put_back(&cx, &mut answer.modules)?;
             more_fns.put_last(&mut answer.modules);
             probed = answer;
             let facts = &probed.facts;
@@ -559,6 +560,16 @@ impl KeptCheck {
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);
+            for &d in &gone {
+                let at = crate::body::recheck::code_place(&cx, d);
+                if decided
+                    .iter()
+                    .any(|p| p.file == at.file && at.lo <= p.lo && p.hi <= at.hi)
+                {
+                    return Err("an earlier round decided of what is gone".into());
+                }
+                were.push(at);
+            }
             for (def, m, at) in found {
                 let new = probed.modules.iter().find(|(i, _)| *i == m);
                 let code = new.and_then(|(_, new)| code_at(&new.ast, at));
@@ -625,7 +636,7 @@ impl KeptCheck {
             let more_defs = crate::kept_more::collect(&mut cx, declared)?;
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
-            let from = check_again(&mut cx, &ids, &more_defs, |cx, def| {
+            let from = check_again(&mut cx, &ids, (&more_defs, &gone), |cx, def| {
                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
                     // SAFETY: as for the module above, in both.
                     Some(Code::Fn(decl)) => cx
@@ -643,6 +654,7 @@ impl KeptCheck {
             crate::timings::record("kept: bodies again", again.elapsed());
             // From here on a new function is an edited one.
             let ids: Vec<DefId> = ids.into_iter().chain(more_defs).collect();
+            let asked: Vec<DefId> = ids.iter().copied().chain(gone).collect();
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
             // (Those the check of the bodies asked for. What the walk of what they reach loads comes after, and
@@ -706,7 +718,7 @@ impl KeptCheck {
                 None => reaches_more(&mut cx, &ids)?,
             };
             if let Some(rules) = copies.answers.found() {
-                cx.rules = crate::kept_rules::Asked::By(rules, ids);
+                cx.rules = crate::kept_rules::Asked::By(rules, asked);
             }
             let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more_fns, more), &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
