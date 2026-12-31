@@ -1,6 +1,6 @@
-// An object's fields are fixed, so a record that is a view of one takes no new key and gives none
-// up: the record inside a cast record as the cast record itself (#7091). A copy of it does, by a
-// spread, and the object stays as it is. Node adds and deletes the keys on the object.
+// A record that is a view of an object takes a new key, as in Node, where the object is a constant's: the
+// record inside a cast record as the cast record itself (#7091, #8084). It gives none up: its fields are
+// fixed. A copy of it does, by a spread, and the object stays as it is. Node deletes the key on the object.
 
 type Counts = Record<string, number>;
 
