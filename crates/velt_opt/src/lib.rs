@@ -240,6 +240,8 @@ pub mod interp;
 mod testkit;
 
 #[cfg(test)]
+mod away_tests;
+#[cfg(test)]
 mod dead_bodies_tests;
 #[cfg(test)]
 mod import_tests;
@@ -402,6 +404,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("inline_hints", || budget.settle_hints(program));
             // What inlining left without callers, before the passes below go over every function.
             t.time("dead_funcs", || dead_funcs::run(program));
+            if large {
+                away::rewrite(program, t);
+            }
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
             // The functions whose arrays are split again below: also one whose every append the next
@@ -624,6 +629,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     t.time("simplify_cfg", || simplify_cfg::run(func));
                 }
             }
+            if large {
+                away::rewrite(program, t);
+            }
             let no_return = cold_calls::NoReturn::find(program);
             let fill = thrown_exits::hook(program);
             let aggs = &program.aggs;
@@ -647,6 +655,13 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 false
             });
+            if large {
+                // What the passes made it grow, before the last ones come on top.
+                each_function(with_bodies(&mut program.funcs), t, |t, func| {
+                    t.time("trim", || func.trim());
+                    false
+                });
+            }
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
             t.time("cast_exits", || cast_exits::run(program));
