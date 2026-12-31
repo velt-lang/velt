@@ -15,6 +15,7 @@ mod bodies;
 mod borrows;
 mod c_constants;
 mod checks;
+mod closure_places;
 mod closures;
 mod comments;
 mod copied_constants;
