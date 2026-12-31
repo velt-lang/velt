@@ -14,6 +14,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use std::collections::HashSet;
 use velt_codegen_cl::{DevSession, JitProgram, Reload};
 use velt_vir::vir;
 
@@ -41,6 +42,19 @@ pub(crate) fn load(
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Result<JitProgram, String> {
     let loaded = session.load_timed(program, timings)?;
+    point_at(session);
+    Ok(loaded)
+}
+
+/// [`load`] of the functions that `called` has alone (`velt_codegen_cl::called_as`), the ones the last start
+/// called: `session` has the others to make while the program runs.
+pub(crate) fn load_called(
+    session: &mut DevSession,
+    program: &vir::Program,
+    called: &HashSet<u64>,
+) -> Result<JitProgram, String> {
+    let is_called = |s: &str| called.contains(&velt_codegen_cl::called_as(s));
+    let loaded = session.load_called(program, is_called, &mut vec![])?;
     point_at(session);
     Ok(loaded)
 }
