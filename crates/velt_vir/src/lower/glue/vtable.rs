@@ -121,15 +121,14 @@ impl Cx<'_> {
         let any = self.any_ty();
         self.note_dyn_identity(any, ty);
         let made = (self.lay.vtables.get(&key)).or_else(|| self.lay.marks.get(&ty));
-        if let Some(&s) = made {
+        if let Some(s) = made {
             return s;
         }
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             ..Default::default()
         });
-        let id = StaticId(self.statics.len() as u32 - 1);
         self.lay.marks.insert(ty, id);
         id
     }
@@ -149,7 +148,7 @@ impl Cx<'_> {
     pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
         self.note_table(key);
         record::named("table", || key.say());
-        if let Some(&s) = self.lay.vtables.get(&key) {
+        if let Some(s) = self.lay.vtables.get(&key) {
             return s;
         }
         let _apart = record::apart();
@@ -331,10 +330,7 @@ impl Cx<'_> {
                 self.statics[id.0 as usize] = table;
                 id
             }
-            None => {
-                self.statics.push(table);
-                StaticId(self.statics.len() as u32 - 1)
-            }
+            None => self.statics.add(table),
         };
         self.lay.vtables.insert(key, id);
         match key {
@@ -347,7 +343,7 @@ impl Cx<'_> {
         }
         // Its `any` table, made with its entries, points back at it.
         if let VtableKey::Closure(index, inst) = key {
-            if let Some(&a) = self.lay.vtables.get(&VtableKey::ClosureAny(index, inst)) {
+            if let Some(a) = self.lay.vtables.get(&VtableKey::ClosureAny(index, inst)) {
                 let at = (8 * (SLOT_GENERIC_TABLE + HIDDEN)) as u32;
                 self.statics[a.0 as usize]
                     .relocs
@@ -493,14 +489,13 @@ impl Cx<'_> {
         data.bytes.resize(data.bytes.len().max(at + 8), 0);
         let key = self.number_of(crate::lower::program::Numbered::Type, dyn_ty.0);
         data.bytes[at..at + 8].copy_from_slice(&(key as u64).to_le_bytes());
-        self.statics.push(data);
-        let id = StaticId(self.statics.len() as u32 - 1);
+        let id = self.statics.add(data);
         // The copy has the entries the `any` table has now; one demanded later reaches both.
         self.defer_iface_glue(id, any, ty);
         self.lay
             .vtables
             .insert(VtableKey::ClosureAny(index, inst), id);
-        if let Some(&t) = self.lay.vtables.get(&VtableKey::Closure(index, inst)) {
+        if let Some(t) = self.lay.vtables.get(&VtableKey::Closure(index, inst)) {
             let at = (8 * (SLOT_GENERIC_TABLE + HIDDEN)) as u32;
             self.statics[id.0 as usize]
                 .relocs

@@ -25,6 +25,7 @@
 //! - Shared boxes: `{ count: u64, value: T }`; closure environments: `{ drop: ptr, clone: ptr,
 //!   transfer: ptr, captures... }` (borrowed captures are pointers; closure.rs).
 
+use super::kept::grown::Made;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
@@ -62,7 +63,7 @@ pub(super) struct Layouts {
     /// Class ids and depths for `instanceof` (class_ids.rs, built once).
     pub(super) class_ids: Option<FxHashMap<DefId, super::class_ids::ClassKey>>,
     /// Each class's display (class_ids.rs), made with its first table.
-    pub(super) class_displays: FxHashMap<DefId, crate::vir::StaticId>,
+    pub(super) class_displays: Made<DefId, crate::vir::StaticId>,
     /// The display of tables of other types (class_ids.rs).
     pub(super) empty_display: Option<crate::vir::StaticId>,
     /// Whether the program has interface adapters (adapters.rs, found once).
@@ -91,7 +92,7 @@ pub(super) struct Layouts {
     /// (slot.rs `raw_view`).
     pub(super) raw_views: FxHashMap<AggId, AggId>,
     /// Tables of generator instances (async_fn/gen_object.rs).
-    pub(super) gen_tables: FxHashMap<(DefId, Vec<TyId>), crate::vir::StaticId>,
+    pub(super) gen_tables: Made<(DefId, Vec<TyId>), crate::vir::StaticId>,
     /// State of the `Promise.all` wrapper future (async_fn/tasks.rs).
     pub(super) all_wrap: Option<AggId>,
     /// State of the settling `Promise.all` wrapper per child result type (all_settle.rs).
@@ -106,13 +107,13 @@ pub(super) struct Layouts {
     /// Promise-value wrappers of throwing async functions: layout and inner-state field.
     pub(super) value_wraps: FxHashMap<(DefId, Vec<TyId>), (AggId, u32)>,
     /// Vtable statics (glue/vtable.rs).
-    pub(super) vtables: FxHashMap<super::VtableKey, crate::vir::StaticId>,
+    pub(super) vtables: Made<super::VtableKey, crate::vir::StaticId>,
     /// The `any` tables code has only compared an address with (`Cx::table_mark`): empty statics,
     /// which become the tables where a value of the type is held as `any` after all.
-    pub(super) marks: FxHashMap<TyId, crate::vir::StaticId>,
+    pub(super) marks: Made<TyId, crate::vir::StaticId>,
     /// Instantiation tables of generic interface methods, per (impl, concrete type, slot), and
     /// the type argument lists of each slot (glue/generic_slots.rs).
-    pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
+    pub(super) slot_tables: Made<(u32, TyId, u32), crate::vir::StaticId>,
     pub(super) generic_slots: FxHashMap<super::glue::SlotKey, super::glue::GenericSlot>,
     pub(super) drop_memo: FxHashMap<TyId, bool>,
     /// `Cx::fields_of` per type.

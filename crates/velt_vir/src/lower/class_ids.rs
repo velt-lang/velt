@@ -114,7 +114,7 @@ impl Cx<'_> {
     /// own (`class_test.rs` `instance_test`). Plain bytes: every codegen unit may have a copy.
     pub(in crate::lower) fn class_display(&mut self, d: DefId) -> StaticId {
         record::named("display", || d.say());
-        if let Some(&s) = self.lay.class_displays.get(&d) {
+        if let Some(s) = self.lay.class_displays.get(&d) {
             return s;
         }
         let _apart = record::apart();
@@ -147,14 +147,13 @@ impl Cx<'_> {
     fn display_static(&mut self, words: &[u64]) -> StaticId {
         let len = words.len().max(1 + FIXED_DEPTHS as usize);
         let padded = words.iter().copied().chain(std::iter::repeat(0));
-        self.statics.push(StaticData {
+        self.statics.add(StaticData {
             bytes: padded.take(len).flat_map(|w| w.to_le_bytes()).collect(),
             align: 8,
             // A test reads its ids.
             address_free: true,
             ..Default::default()
-        });
-        StaticId(self.statics.len() as u32 - 1)
+        })
     }
 }
 

@@ -186,7 +186,7 @@ impl super::super::Cx<'_> {
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         record::named("cycle_desc", || ty.say());
         let _apart = record::apart();
-        if let Some(&id) = self.cycle_descs.get(&ty) {
+        if let Some(id) = self.cycle_descs.get(&ty) {
             return id;
         }
         let disposes = match self.kind(ty) {
@@ -217,8 +217,7 @@ impl super::super::Cx<'_> {
         bytes[24..28].copy_from_slice(&size.to_le_bytes());
         bytes[28..32].copy_from_slice(&header.to_le_bytes());
         bytes[32] = u8::from(self.hides(ty));
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs,
@@ -275,11 +274,10 @@ impl super::super::Cx<'_> {
     /// under a key no content has (alignment 0).
     pub(in crate::lower) fn cycle_slots_word(&mut self) -> StaticId {
         let key = (b"cycle slots".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             mutable: Some(crate::tls::stable_id("velt.lower.cycle_slots")),
@@ -293,11 +291,10 @@ impl super::super::Cx<'_> {
     /// `note_swaps`), memoized as [`Self::cycle_slots_word`].
     pub(in crate::lower) fn swaps_word(&mut self) -> StaticId {
         let key = (b"swaps".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             mutable: Some(crate::tls::stable_id(crate::tls::SWAPS_WORD)),
@@ -315,8 +312,7 @@ impl super::super::Cx<'_> {
         if let Some(id) = self.cycle_table {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             // A list, and no type's table, though it names their glue.
@@ -381,7 +377,7 @@ impl super::super::Cx<'_> {
             return;
         };
         let mut descs: Vec<(TyId, StaticId)> =
-            self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
+            self.cycle_descs.iter().map(|(&t, d)| (t, d)).collect();
         descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
         let types: Vec<TyId> = descs.iter().map(|&(t, _)| t).collect();
         let runs = self.drops_run_code(&types);

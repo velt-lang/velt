@@ -111,24 +111,28 @@ impl FnLower<'_, '_> {
 
     /// The addresses of `slots` empty words of a table's own.
     fn code_table(&mut self, slots: usize) -> StaticId {
-        let first = self.cx.statics.len() as u32;
-        for k in 0..slots as u32 {
-            let name = format!("velt.lower.code_cache.{}", first + k);
-            self.cx.statics.push(StaticData {
-                bytes: vec![0; 8],
-                align: 8,
-                mutable: Some(crate::tls::stable_id(&name)),
-                ..Default::default()
-            });
-        }
-        self.cx.statics.push(StaticData {
+        // (Each word's name has its number.)
+        let words: Vec<StaticId> = (0..slots)
+            .map(|_| {
+                self.cx.statics.add_own(|id| {
+                    let name = format!("velt.lower.code_cache.{}", id.0);
+                    StaticData {
+                        bytes: vec![0; 8],
+                        align: 8,
+                        mutable: Some(crate::tls::stable_id(&name)),
+                        ..Default::default()
+                    }
+                })
+            })
+            .collect();
+        self.cx.statics.add(StaticData {
             bytes: vec![0; 8 * slots],
             align: 8,
-            relocs: (0..slots as u32)
-                .map(|k| (8 * k, Const::Static(StaticId(first + k))))
+            relocs: (0..)
+                .map(|k| 8 * k)
+                .zip(words.into_iter().map(Const::Static))
                 .collect(),
             ..Default::default()
-        });
-        StaticId(first + slots as u32)
+        })
     }
 }

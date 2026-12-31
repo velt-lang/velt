@@ -93,10 +93,10 @@ impl<'h> Cx<'h> {
                 align: 8,
                 fields: vec![(Ty::U64, 0), (Ty::U64, 8), (Ty::U64, 16)],
             }]),
-            externs: vec![],
+            externs: Grown::of(vec![]),
             cur_tuple_writes: vec![],
             cur_read_params: vec![],
-            extern_map: FxHashMap::default(),
+            extern_map: Default::default(),
             c_shapes: Vec::new(),
             statics: Grown::of(vec![]),
             module_desc: None,
@@ -133,7 +133,7 @@ impl<'h> Cx<'h> {
             prelude_error: None,
             prelude_type_error: None,
             tla_mark: None,
-            static_map: FxHashMap::default(),
+            static_map: Default::default(),
             undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
@@ -172,13 +172,13 @@ impl<'h> Cx<'h> {
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
-            str_objects: FxHashMap::default(),
-            shapes_made: FxHashMap::default(),
-            watch_descs: FxHashMap::default(),
-            str_box_words: FxHashMap::default(),
+            str_objects: Default::default(),
+            shapes_made: Default::default(),
+            watch_descs: Default::default(),
+            str_box_words: Default::default(),
             finds_keys_in_tables: false,
-            key_tables: FxHashMap::default(),
-            text_tables: FxHashMap::default(),
+            key_tables: Default::default(),
+            text_tables: Default::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
@@ -253,11 +253,12 @@ impl<'h> Cx<'h> {
         self.check_forms();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
-        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());
+        let mut externs = self.externs.into_all();
+        super::entries::hooks_to_externs(&mut funcs, &mut externs, self.statics.all_mut());
         vir::Program {
             aggs: self.aggs.into_all(),
             funcs,
-            externs: self.externs,
+            externs,
             statics: self.statics.into_all(),
             files: (self.locs).map_or_else(Vec::new, |m| {
                 std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
@@ -277,7 +278,7 @@ impl<'h> Cx<'h> {
         vir::Program {
             aggs: self.aggs.tell_all(),
             funcs,
-            externs: self.externs.clone(),
+            externs: self.externs.to_vec(),
             statics: self.statics.tell_all(),
             files: (self.locs.as_ref()).map_or_else(Vec::new, |m| m.files.clone()),
             debug_types: self
@@ -556,7 +557,7 @@ impl<'h> Cx<'h> {
             Rt::Free => velt_common::std_hook!(heap_free),
         };
         record::named("heap_hook", || name.say());
-        if !self.extern_map.contains_key(sym) {
+        if !self.extern_map.get(sym).is_some() {
             let _apart = record::apart();
             self.lower_heap_hook(name);
         }
@@ -610,7 +611,7 @@ impl<'h> Cx<'h> {
             self.externs[id.0 as usize].c_abi = c_abi;
             return id;
         }
-        if let Some(&id) = self.extern_map.get(symbol) {
+        if let Some(id) = self.extern_map.get(symbol) {
             let e = &self.externs[id.0 as usize];
             if e.params != params || e.ret != ret || !e.variadic {
                 if self.c_declared_clash(symbol, true) {
@@ -634,7 +635,7 @@ impl<'h> Cx<'h> {
         ret: Ty,
         noreturn: bool,
     ) -> ExternId {
-        if let Some(&id) = self.extern_map.get(symbol) {
+        if let Some(id) = self.extern_map.get(symbol) {
             let e = &self.externs[id.0 as usize];
             if e.params != params || e.ret != ret || e.variadic {
                 // The program declared it as a C function first (c_call.rs).
@@ -647,8 +648,7 @@ impl<'h> Cx<'h> {
             }
             return id;
         }
-        let id = ExternId(self.externs.len() as u32);
-        self.externs.push(ExternFn {
+        let id = self.externs.add(ExternFn {
             symbol: symbol.to_string(),
             params,
             ret,
@@ -693,11 +693,10 @@ impl<'h> Cx<'h> {
     /// content has (alignment 0).
     pub(super) fn undefined_box(&mut self) -> StaticId {
         let key = (b"undefined box".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add_own(|id| StaticData {
             bytes: vec![0; 16],
             align: 8,
             relocs: vec![(8, vir::Const::Static(id))],
@@ -712,11 +711,10 @@ impl<'h> Cx<'h> {
     /// equal bytes are one static, and the program may have copies of it.
     pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
         let key = (bytes, align);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: key.0.clone(),
             align,
             address_free: true,
@@ -729,7 +727,7 @@ impl<'h> Cx<'h> {
     /// A read-only `VeltStr` object (not just its bytes) holding `s`, for pointers that must
     /// outlive any stack frame (e.g. the throw location kept by the runtime). Memoized.
     pub(super) fn static_str_object(&mut self, s: &str) -> StaticId {
-        if let Some(&id) = self.str_objects.get(s) {
+        if let Some(id) = self.str_objects.get(s) {
             return id;
         }
         let mut bytes = s.as_bytes().to_vec();
@@ -739,8 +737,7 @@ impl<'h> Cx<'h> {
         let text = self.static_bytes(bytes, 1);
         let mut object = vec![0u8; 24];
         object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: object,
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],
@@ -755,12 +752,11 @@ impl<'h> Cx<'h> {
     /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
     pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
         let key = format!("{POSITION}{s}");
-        if let Some(&id) = self.str_objects.get(&key) {
+        if let Some(id) = self.str_objects.get(&key) {
             return id;
         }
         let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vir::position_words(s).to_vec(),
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],

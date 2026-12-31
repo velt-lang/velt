@@ -456,33 +456,33 @@ impl super::Cx<'_> {
             self.spell_said(&of, &mut text);
             out.push((id.0, text));
         };
-        for (key, id) in &self.lay.vtables {
-            role(*id, "table", key.say());
+        for (key, id) in self.lay.vtables.iter() {
+            role(id, "table", key.say());
         }
-        for (t, id) in &self.lay.marks {
-            role(*id, "table mark", t.say());
+        for (t, id) in self.lay.marks.iter() {
+            role(id, "table mark", t.say());
         }
-        for ((i, t, slot), id) in &self.lay.slot_tables {
+        for ((i, t, slot), id) in self.lay.slot_tables.iter() {
             role(
-                *id,
+                id,
                 "slot",
                 Said::List(vec![Said::Imp(*i), t.say(), slot.say()]),
             );
         }
-        for (key, id) in &self.lay.gen_tables {
-            role(*id, "generator", key.say());
+        for (key, id) in self.lay.gen_tables.iter() {
+            role(id, "generator", key.say());
         }
         for ((inst, targs), id) in self.all_dicts() {
             role(id, "dictionary", (*inst, targs).say());
         }
-        for (d, id) in &self.lay.class_displays {
-            role(*id, "display", d.say());
+        for (d, id) in self.lay.class_displays.iter() {
+            role(id, "display", d.say());
         }
         if let Some(id) = &self.module_desc {
             role(*id, "module", ().say());
         }
-        for (t, id) in &self.cycle_descs {
-            role(*id, "cycle descriptor", t.say());
+        for (t, id) in self.cycle_descs.iter() {
+            role(id, "cycle descriptor", t.say());
         }
         if let Some(id) = &self.cycle_table {
             role(*id, "cycle descriptors", ().say());

@@ -34,11 +34,10 @@ impl Cx<'_> {
             return None;
         }
         let key = (format!("living {name}").into_bytes(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return Some(id);
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],

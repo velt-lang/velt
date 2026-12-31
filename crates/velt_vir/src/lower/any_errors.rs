@@ -85,7 +85,7 @@ const TEXT: usize = 24;
 impl Cx<'_> {
     /// The strings `texts`, one after the other.
     fn text_table(&mut self, texts: Vec<String>) -> vir::StaticId {
-        if let Some(&id) = self.text_tables.get(&texts) {
+        if let Some(id) = self.text_tables.get(&texts) {
             return id;
         }
         let mut bytes = vec![0u8; TEXT * texts.len()];
@@ -96,8 +96,7 @@ impl Cx<'_> {
             let text = self.static_bytes(text.as_bytes().to_vec(), 1);
             relocs.push(((TEXT * i) as u32, vir::Const::Static(text)));
         }
-        let id = vir::StaticId(self.statics.len() as u32);
-        self.statics.push(vir::StaticData {
+        let id = self.statics.add(vir::StaticData {
             bytes,
             align: 8,
             relocs,

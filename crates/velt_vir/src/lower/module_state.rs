@@ -231,8 +231,7 @@ impl Cx<'_> {
         if self.jit {
             relocs.push((48, Const::Static(self.refresh_word())));
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs,

@@ -77,11 +77,10 @@ impl Cx<'_> {
     /// under a key no content has (alignment 0).
     pub(super) fn undefined_array_word(&mut self) -> StaticId {
         let key = (b"undefined array".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],

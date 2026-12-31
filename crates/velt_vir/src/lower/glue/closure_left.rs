@@ -329,14 +329,13 @@ impl Cx<'_> {
             }
         }
         let key = (bytes, fns);
-        if let Some(&id) = self.watch_descs.get(&key) {
+        if let Some(id) = self.watch_descs.get(&key) {
             return id;
         }
         let relocs = (key.1.iter())
             .map(|&(at, f)| (at, Const::Func(f)))
             .collect();
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: key.0.clone(),
             align: 8,
             // Read by whoever is given it, and no type's table, though it names their glue.

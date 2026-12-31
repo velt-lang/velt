@@ -92,8 +92,7 @@ impl FnLower<'_, '_> {
                 Some(_) => Linkage::Export,
                 None => Linkage::Internal,
             };
-            let id = StaticId(self.cx.statics.len() as u32);
-            self.cx.statics.push(StaticData {
+            let id = self.cx.statics.add(StaticData {
                 align: bits / 8,
                 bytes,
                 relocs: vec![],
@@ -157,15 +156,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         const SIZE: u64 = 16;
         let mut bytes = vec![0u8; SIZE as usize];
         bytes[..8].copy_from_slice(&SIZE.to_le_bytes());
-        let id = StaticId(self.cx.statics.len() as u32);
-        self.cx.statics.push(StaticData {
+        self.cx.statics.add(StaticData {
             bytes,
             align: 8,
             relocs: vec![],
             mutable: None,
             ..Default::default()
-        });
-        id
+        })
     }
 
     /// `()`: releases the reference each static atomic the program uses holds, and empties its

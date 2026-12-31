@@ -5,6 +5,7 @@
 //! records among them (`Symbol.for`), which std's registry (std/lang/symbol/registry.velt) starts with, so the
 //! registry gives the same records for their keys.
 
+use super::kept::grown::Made;
 use velt_sema::hir::{self, ExprKind, Lit};
 
 use super::{ice, Cx, FnLower};
@@ -38,7 +39,7 @@ fn record_key(id: u128, described: bool) -> u64 {
 /// The records of the compiler's symbols and the registry table.
 #[derive(Default)]
 pub(super) struct SymbolRecords {
-    pub(super) by_id: rustc_hash::FxHashMap<u128, StaticId>,
+    pub(super) by_id: Made<u128, StaticId>,
     /// The registry's records, in the order they were made.
     registered: Vec<StaticId>,
     /// The table `SymbolRegistry` gives, filled when lowering is done (`fill_registry`).
@@ -48,7 +49,7 @@ pub(super) struct SymbolRecords {
 impl Cx<'_> {
     /// The record of the compiler's symbol `id` (`desc`: its description, if it has one).
     fn symbol_record(&mut self, id: u128, desc: Option<&str>) -> StaticId {
-        if let Some(&s) = self.symbol_records.by_id.get(&id) {
+        if let Some(s) = self.symbol_records.by_id.get(&id) {
             return s;
         }
         // `{ desc: VeltStr, key: u64 }`: the description in the static form (its bytes are
@@ -66,8 +67,7 @@ impl Cx<'_> {
             }
             None => vec![],
         };
-        let s = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let s = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs,
@@ -86,8 +86,7 @@ impl Cx<'_> {
         if let Some(t) = self.symbol_records.table {
             return t;
         }
-        let t = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let t = self.statics.add(StaticData {
             bytes: vec![0u8; 8],
             align: 8,
             relocs: vec![],

@@ -425,8 +425,7 @@ impl super::Cx<'_> {
         if let Some(&id) = (self.c_shapes.iter()).find(|id| same(&self.externs[id.0 as usize])) {
             return id;
         }
-        let id = ExternId(self.externs.len() as u32);
-        self.externs.push(ExternFn {
+        let id = self.externs.add(ExternFn {
             symbol: symbol.to_string(),
             params,
             ret,

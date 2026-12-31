@@ -28,7 +28,7 @@ use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cfunc, cint, Cx, FnLower, Glue, ScopeKind, ThunkKind, Work};
 use crate::vir::{
-    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, Terminator, Ty,
 };
 
 impl Cx<'_> {
@@ -134,10 +134,9 @@ impl FnLower<'_, '_> {
         bytes.extend_from_slice(b"unbound\0");
         let key = (bytes, 0);
         let id = match self.cx.static_map.get(&key) {
-            Some(&id) => id,
+            Some(id) => id,
             None => {
-                let id = StaticId(self.cx.statics.len() as u32);
-                self.cx.statics.push(StaticData {
+                let id = self.cx.statics.add(StaticData {
                     bytes: key.0.clone(),
                     align: 8,
                     ..Default::default()

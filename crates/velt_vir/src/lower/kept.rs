@@ -677,7 +677,7 @@ impl Cx<'_> {
             #[cfg(debug_assertions)]
             whole: delta::tables(&self.aggs, &self.statics),
             aggs: self.aggs.take_new(),
-            externs: self.externs.clone(),
+            externs: self.externs.to_vec(),
             statics: self.statics.take_new(),
             files: self
                 .locs
