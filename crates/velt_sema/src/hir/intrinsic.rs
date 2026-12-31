@@ -218,10 +218,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/map.velt): `nullAs<T>() -> T`, `null` as a nullable `T` (`HoldsNull`).
     /// Any other `T` stops the program (internal error): std reaches it only behind `HoldsNull`.
     NullAs,
-    /// std only (std/lang/hooks/record_proto.velt): `isObject<T>(value: borrow T) -> bool`: is `typeof value`
-    /// `"object"` or `"function"`, and `value` not `null`? A constant where `T` tells; it makes nothing an
-    /// `any`, as `typeof` of a `T` does (truthy/holds_object.rs).
-    IsObject,
+    IsObject, // std only: `isObject<T>(value: borrow T) -> bool` (vir's truthy/holds_object.rs)
     /// Compiler-internal (no source syntax): `(x: borrow T) -> bool`, JS truthiness of a value
     /// whose type is a type parameter (`!x`, `if (x)` on a `T`), the test chosen by lowering per
     /// instantiation as for a value of that type (truthiness.rs in sema): `false`, `null`, `0`,
@@ -231,8 +228,7 @@ pub enum Intrinsic {
     /// a type parameter (`x?: T`, #930): whether it holds the instantiated type's `null` (a `X |
     /// null | undefined`'s inner nothing, a `X | null`'s nothing); `false` for types without one.
     IsNull,
-    /// Compiler-internal: `(x: borrow T) -> bool`, `x == null` on such a value: whether it holds
-    /// either nothing once instantiated.
+    /// Compiler-internal: `(x: borrow T) -> bool`, `x == null` on such a value: is it either?
     IsNullish,
     /// Compiler-internal: `(a: borrow T, b: borrow T) -> bool`, `a == b` on a type mentioning a
     /// type parameter: `Same(a, b)` (`a === b`) where the instantiated type holds no nothing, else
