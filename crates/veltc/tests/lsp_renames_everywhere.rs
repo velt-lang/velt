@@ -16,7 +16,7 @@ mod lsp_support;
 use lsp_support::{applied, position, url, Server};
 
 /// Which of all programs are gone through ([`is_of`]): `VELT_RENAME_PROGRAMS=3/12` asks for another part,
-/// and `0/1` for all, which takes an hour or more.
+/// `0/1` for all, which takes an hour or more, and `a.velt,b.velt` for these programs.
 const PART: (u64, u64) = (0, 300);
 
 /// Gone through whatever the part: what once was refused in them.
@@ -34,6 +34,10 @@ fn is_of(name: &str, (part, parts): (u64, u64)) -> bool {
 
 /// A name no golden has.
 const FRESH: &str = "zebra9";
+
+/// The same for a class of errors: how an error is printed depends on whether its class's name ends so, in Node
+/// too (`Error: no` or `zebra9 [Error]: no`).
+const FRESH_ERROR: &str = "Zebra9Error";
 
 /// The small goldens of the language that are one file, need nothing and end well.
 fn programs() -> Vec<PathBuf> {
@@ -54,11 +58,18 @@ fn programs() -> Vec<PathBuf> {
         })
         .collect();
     all.sort();
-    let part = std::env::var("VELT_RENAME_PROGRAMS").ok().map(|asked| {
+    let asked = std::env::var("VELT_RENAME_PROGRAMS").ok();
+    if let Some(named) = asked.as_ref().filter(|a| a.ends_with(".velt")) {
+        let named: Vec<&str> = named.split(',').collect();
+        all.retain(|p| named.contains(&&*p.file_name().unwrap_or_default().to_string_lossy()));
+        assert_eq!(all.len(), named.len(), "of {named:?} there are {all:?}");
+        return all;
+    }
+    let part = asked.map(|asked| {
         let numbers = asked.split_once('/').map(|(k, n)| (k.parse(), n.parse()));
         match numbers {
             Some((Ok(k), Ok(n))) if k < n => (k, n),
-            _ => panic!("VELT_RENAME_PROGRAMS={asked}: not a part, as 0/300 or 3/12"),
+            _ => panic!("VELT_RENAME_PROGRAMS={asked}: neither a part, as 0/300 or 3/12, nor programs, as a.velt,b.velt"),
         }
     });
     all.retain(|p| {
@@ -155,11 +166,44 @@ fn output(dir: &Path, text: &str) -> Result<String, String> {
     }
 }
 
-/// `text` with both names as one: a class prints its name, and an error too.
+/// The words of `text` with both names as one: a class prints its name, and an error too, `an U` as `a
+/// zebra9`. Blanks count as one, line breaks too: how long a name is decides where a printed object is broken
+/// into lines.
 fn unnamed(text: &str, names: [&str; 2]) -> String {
-    names
-        .iter()
-        .fold(text.to_string(), |t, n| t.replace(n, "•"))
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    // Where the article before the next word begins.
+    let mut article = None;
+    for part in text.split_inclusive(|c| !is_word(c)) {
+        let word = part.trim_end_matches(|c| !is_word(c));
+        let named = names.contains(&word);
+        if let Some(at) = article.filter(|_| named) {
+            out.replace_range(at.., "a ");
+        }
+        article = (["a", "an"].contains(&word) && part.ends_with(' ')).then_some(out.len());
+        out.push_str(if named { "•" } else { word });
+        for c in part[word.len()..].chars() {
+            match c.is_whitespace() {
+                true if out.ends_with(' ') => {}
+                true => out.push(' '),
+                false => out.push(c),
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn outputs_are_compared_by_words() {
+    let same = |a: &str, b: &str| unnamed(a, ["U", "zebra9"]) == unnamed(b, ["U", "zebra9"]);
+    assert!(same("the value is not an U.", "the value is not a zebra9."));
+    assert!(same("a U and an apple", "a zebra9 and an apple"));
+    assert!(!same("an apple", "a apple"));
+    assert!(!same("an U or a V", "a zebra9 or an V"));
+    assert!(!same("U is an UX", "zebra9 is a zebra9X"));
+    assert!(!same("1 2", "12"));
+    assert!(!same("a b", "ab"));
+    assert!(same("U { a: 1, b: 2 }", "zebra9 {\n  a: 1,\n  b: 2\n}"));
 }
 
 #[derive(Default)]
@@ -191,8 +235,11 @@ fn go_through(path: &Path, count: &Count) {
     server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
     let mut id = 1;
     for (i, (lo, old)) in declared.iter().enumerate() {
-        let taken = (words.iter().cycle().skip(i * 7 + 3).take(words.len())).find(|w| *w != old);
-        for new in [Some(FRESH), taken.map(String::as_str)]
+        let is_error = |name: &str| name.ends_with("Error");
+        let fresh = if is_error(old) { FRESH_ERROR } else { FRESH };
+        let taken = (words.iter().cycle().skip(i * 7 + 3).take(words.len()))
+            .find(|w| *w != old && is_error(w) == is_error(old));
+        for new in [Some(fresh), taken.map(String::as_str)]
             .into_iter()
             .flatten()
         {
@@ -215,9 +262,9 @@ fn go_through(path: &Path, count: &Count) {
                 if std::env::var_os("VELT_RENAME_PROGRAMS").is_some() {
                     eprintln!("{golden} `{old}` -> `{new}` refused: {why}");
                 }
-                if new == FRESH && why.contains(UNCLEAR) {
+                if new == fresh && why.contains(UNCLEAR) {
                     count.unclear.fetch_add(1, Relaxed);
-                } else if new == FRESH && !REFUSED.iter().any(|w| why.contains(w)) {
+                } else if new == fresh && !REFUSED.iter().any(|w| why.contains(w)) {
                     wrong(format!("refused: {why}"));
                 }
                 continue;

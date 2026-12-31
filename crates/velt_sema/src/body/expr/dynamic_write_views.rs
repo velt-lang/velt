@@ -107,6 +107,7 @@ pub(super) fn note(cx: &mut Ctx) {
     let literals = cx.written_literals(|m| uses.writes(m));
     let mut methods: Vec<TyId> = vec![];
     while let Some(t) = work.pop() {
+        velt_common::give_up::point();
         if cx.has_type_params(t) || !seen.insert(t) {
             continue;
         }
@@ -176,6 +177,7 @@ pub(super) fn note(cx: &mut Ctx) {
     let places = generic_places(cx);
     let mut noted: FxHashSet<TyId> = FxHashSet::default();
     for t in stored {
+        velt_common::give_up::point();
         for f in cx.fn_types_in(t) {
             if cx.has_type_params(f) || !cx.takes_any_error(f) || !noted.insert(f) {
                 continue;

@@ -244,6 +244,8 @@ pub struct Session {
     pub kept_lowering: Option<velt_vir::KeptLowering>,
     /// A warm reload's edited files, whose functions are lowered into the kept lowering.
     pub splice_files: Option<Vec<velt_common::FileId>>,
+    /// The functions and constants that hold another value, where the edit changes values alone.
+    pub splice_values: Option<Vec<hir::DefId>>,
     /// A warm reload's program got the numbers of the version before, or why not
     /// (`velt_sema::KeptCheck::align`).
     pub aligned: Option<Result<velt_sema::Aligned, String>>,
