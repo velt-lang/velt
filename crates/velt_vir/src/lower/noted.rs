@@ -13,7 +13,7 @@ pub(super) struct Noted {
     /// Whether it calls through a pointer.
     pub through_pointer: bool,
     /// The files its statements are from (kept_places.rs).
-    pub files: Vec<u32>,
+    pub files: Vec<super::kept::InFile>,
 }
 
 impl Noted {
