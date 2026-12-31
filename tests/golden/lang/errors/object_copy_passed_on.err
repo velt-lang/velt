@@ -1,0 +1,6 @@
+object_copy_passed_on.velt:13:6: error: a value of type `A` converts to `B` by copying its fields, which leaves out `a`, and this program converts a `B` to `C` and uses its `a`: Node would find it there
+object_copy_passed_on.velt:11:8: `a` would be `undefined` here
+object_copy_passed_on.velt:24:18: error: a value of type `D` converts to `E` by copying its fields, which leaves out `e`, and this program converts a `E` to `F` and uses its `e`: Node would find it there
+object_copy_passed_on.velt:20:16: `e` would be `undefined` here
+object_copy_passed_on.velt:38:19: error: a value of type `G` converts to `H` by copying its fields, which leaves out `h`, and this program converts a `H` to `G` and uses its `h`: Node would find it there
+object_copy_passed_on.velt:31:24: `h` would be `undefined` here
