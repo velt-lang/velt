@@ -11,7 +11,7 @@ velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--sta
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [-v]
 velt check --std [--json] [-v]
-velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [--local <file>|none] [-v] [--timings] [-- <program args>...]
+velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--js <file>] [--control] [--locked] [--local <file>|none] [-v] [--timings] [-- <program args>...]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
@@ -918,6 +918,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     accepted only with `--exe`.
   - Listening sockets survive restarts: the supervisor owns them and hands them to each version
     (`VELT_DEV_SOCKET`), so no connection is refused during a reload and port 0 keeps its port.
+  - `--js <file>`: a page's first file. What `velt build --js` would write of it is kept in a folder
+    that programs find in `VELT_DEV_SCRIPT` (hot-reload.md "A page's script"). Not with `--control`.
   - `--control`: for a program that starts it, an editor say: "velt dev --control" below.
 - `test --watch`: runs the tests, then again after every change to a file the test builds read,
   a test file or the manifest/lockfile (each run discovers test files anew). Runs until

@@ -553,6 +553,30 @@ A table is replaced, never changed or freed, as a thread may be reading it; only
 one after it, makes one, and only for a program that uses `outdated`. A program that gave `onSwap` a function has
 three seconds instead of one until its old code asks for a restart, as such a library mends itself first.
 
+## A page's script
+
+`velt dev --js src/page.tsx` keeps what a program sends to a browser as current as the program
+(`dev/script.rs`). A thread of the supervisor reads the page's modules, writes them as `velt build
+--js` does, and does so again after a save of one of them. It shares no work with the program's own
+rebuild, so neither waits for the other; a file that both have goes both ways.
+
+The program finds the texts in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole
+once all it names is there: `number` (of the last change), `changes` (`[number, addresses]` of each that
+brought modules, one before those that import it), `error`, `entry` and `files` (address → text; its
+source map is that name and `.map`). A folder and not calls, so that it is the same in JIT and `--exe`
+mode, and an address, which comes from a network, is looked up in a list and never opened as a path. A
+module that changed gets a new address, `/src/list.tsx?v=3`, and so do all that import it, directly or by
+others, as a browser loads one address once; those given out before stay.
+
+A program that wants to be told connects to the dev channel and says `watch-script`: `ok`, then a line with the
+number after each change.
+
+A file with a mistake leaves the script as it was, with `error`. The files that the page shares with the
+program are checked after the new text is there, by a `velt build --js` in a process of its own that the
+next save ends: `error` then says what it found. `velt dev` prints both.
+
+From a save to the new list: 5 to 7 ms for six modules with a debug `velt`; the check took about a second.
+
 ## Runtime cost
 
 Save to first new response is measured by `bench_save_to_first_response` in

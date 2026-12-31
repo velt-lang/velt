@@ -5,15 +5,21 @@ use std::ffi::OsString;
 use super::build::parse_build;
 use super::{Command, DevArgs, DevMode};
 
-/// Parse `velt dev [<file>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [-v] [--timings] [-- <program args>...]` (and the internal
+/// Parse `velt dev [<file>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--js <file>] [--control] [--locked] [-v] [--timings] [-- <program args>...]` (and the internal
 /// `--host`, which the supervisor passes to the JIT host child).
 pub(super) fn parse_dev(args: Vec<OsString>) -> Result<Command, String> {
     let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
     let mut mode = DevMode::Jit;
     let mut control = false;
+    let mut js = None;
     let mut rest = vec![];
-    for (i, arg) in args.into_iter().enumerate() {
+    let mut args = args.into_iter().enumerate();
+    while let Some((i, arg)) = args.next() {
         match arg.to_str() {
+            Some("--js") if i < split => match args.next() {
+                Some((at, page)) if at < split => js = Some(page.into()),
+                _ => return Err("`--js` expects a page's first file".into()),
+            },
             Some("--exe") if i < split => mode = DevMode::Exe,
             Some("--host") if i < split => mode = DevMode::Host,
             Some("--control") if i < split => control = true,
@@ -29,11 +35,15 @@ pub(super) fn parse_dev(args: Vec<OsString>) -> Result<Command, String> {
                 .into(),
         );
     }
+    if js.is_some() && control {
+        return Err("`velt dev --control` has no `--js` yet".into());
+    }
     Ok(Command::Dev(DevArgs {
         build,
         args,
         mode,
         control,
+        js,
     }))
 }
 
@@ -71,6 +81,24 @@ mod tests {
         assert!(p(&["dev", "-o", "x"])
             .unwrap_err()
             .contains("unknown option"));
+    }
+
+    #[test]
+    fn a_page_s_first_file() {
+        let d = dev(&[
+            "dev",
+            "--js",
+            "src/page.tsx",
+            "main.velt",
+            "--",
+            "--js",
+            "x",
+        ]);
+        assert_eq!(d.js, Some(PathBuf::from("src/page.tsx")));
+        assert_eq!(d.build.input, Some(PathBuf::from("main.velt")));
+        assert_eq!(d.args, ["--js", "x"].map(OsString::from));
+        assert!(p(&["dev", "--js"]).unwrap_err().contains("first file"));
+        assert!(p(&["dev", "--js", "--", "x"]).is_err());
     }
 
     #[test]

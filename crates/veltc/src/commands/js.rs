@@ -112,6 +112,22 @@ impl Page {
         })
     }
 
+    /// How many files the script has; the page's first is 0.
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Where they were read.
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+        let path = |f: &reach::File| self.sess.sm.get(f.file).path.clone();
+        self.files.iter().map(path).collect()
+    }
+
+    /// Does the program have some of them too?
+    pub(crate) fn shares(&self) -> bool {
+        !self.shared.is_empty()
+    }
+
     /// The files of the script that file `i` imports.
     pub(crate) fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.files[i].imports.iter().filter_map(|(_, to)| *to)

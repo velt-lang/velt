@@ -9,6 +9,7 @@
 //! - [`listeners`]: the dev channel; the supervisor owns listening sockets and hands them to every
 //!   version, so a restart refuses no connection.
 //! - `kept_start`: the version that ran last, on disk, which the next start of an unchanged program runs.
+//! - [`script`]: `--js`, a page's script kept as it is now.
 //! - [`versions`]: one executable per version in `--exe` mode, deleted once it has exited.
 //! - [`child`], [`watch`]: process control and change detection (OS notifications, polling as
 //!   the fallback), shared with `velt test --watch` ([`test_watch`]);
@@ -43,6 +44,7 @@ mod orphan;
 mod packages;
 pub(crate) mod process_statics;
 mod restart_behind;
+mod script;
 mod settle;
 mod supervisor;
 mod swap;
