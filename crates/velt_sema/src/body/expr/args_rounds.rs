@@ -126,7 +126,8 @@ impl FnCx<'_, '_> {
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
             let arrow = as_arrow(&args[i]);
-            let named = super::callback::is_name(&args[i]);
+            let named =
+                super::callback::is_name(&args[i]) || crate::own_names::made(&args[i]).is_some();
             // An arrow (or a function's adapter) passed to the JS API (also where `cmp | null` is
             // expected): what its parameters and result are in user code (`closure`,
             // `returns::returned`).

@@ -19,6 +19,11 @@
 //! - a class's method (static or not) whose body uses `this` or `super`;
 //! - an interface's default body, when it uses them.
 //!
+//! A getter or a setter is no such method: nothing read by its name is the accessor itself. What a
+//! getter that uses `this` returns may still be a method (`get value() { return this.run; }`), so
+//! its name counts where its type may hold a function and the program reads a method that uses
+//! `this` as a value somewhere (`crate::detached_methods`), as that getter does.
+//!
 //! Std's own interfaces and classes don't count: their method names (`get`, `add`, `push`) are
 //! everywhere, and a std method stored this way throws in Node (an incompatible receiver)
 //! rather than giving another result.
@@ -126,7 +131,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     let (copied, stored) = reads.into_iter().partition(|r| r.partial_of.is_some());
     reads = stored;
     check_copied(cx, copied);
-    let (names, mut sigs) = this_methods(cx);
+    let ThisMethods {
+        names,
+        mut sigs,
+        getters,
+    } = this_methods(cx);
     if names.is_empty() {
         return;
     }
@@ -148,6 +157,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         return;
     }
     sigs.retain(|(n, ..)| detached.has(n, names.get(n).is_some_and(|l| *l)));
+    let getters: FxHashSet<String> = (getters.into_iter())
+        .filter(|(name, ty)| !names.contains_key(name) && may_hold_fn(cx, *ty))
+        .map(|(name, _)| name)
+        .collect();
     // In source order, not the order the bodies were checked in, which a check by units changes.
     reads.sort_by_key(|r| (r.span.file, r.span.lo, r.span.hi));
     let mut seen = FxHashSet::default();
@@ -157,13 +170,14 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
         let named = std::iter::once(&r.name)
             .chain(&r.methods)
-            .find(|n| names.contains_key(n.as_str()));
+            .find(|n| names.contains_key(n.as_str()) || getters.contains(n.as_str()));
         // The first method (in source order) of the value's function type.
         let typed = match &r.sig {
             Some(sig) => sigs.iter().find(|(_, _, s)| s == sig).map(|(n, _, _)| n),
             None => None,
         };
         let why = match (named, typed, r.dynamic) {
+            (Some(n), ..) if getters.contains(n) => crate::body::expr::StoredWhy::Getter(n),
             (Some(n), ..) => crate::body::expr::StoredWhy::Named(n),
             (None, Some(n), _) => crate::body::expr::StoredWhy::Typed(n),
             // A value of `any` or a type parameter's is checked by its name only: whatever its
@@ -320,7 +334,7 @@ impl FnCx<'_, '_> {
         if self.cx.object_impls.method_values.read_computed
             || matches!(&index.kind, ast::ExprKind::Lit(_))
             || self.cx.scopes[self.module].is_std
-            || !self.may_hold_fn(h.ty)
+            || !may_hold_fn(self.cx, h.ty)
             || self.is_element(h)
         {
             return;
@@ -333,21 +347,6 @@ impl FnCx<'_, '_> {
         match record {
             true => mv.record_read_computed = true,
             false => mv.read_computed = true,
-        }
-    }
-
-    /// May a value of type `t` be a function?
-    fn may_hold_fn(&mut self, t: TyId) -> bool {
-        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
-        match self.cx.union_members(t) {
-            Some(members) => members.into_iter().any(|m| self.may_hold_fn(m)),
-            None => {
-                self.cx.dynamic(t).is_some()
-                    || matches!(
-                        self.cx.ty.kind(t),
-                        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_)
-                    )
-            }
         }
     }
 
@@ -375,6 +374,21 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// May a value of type `t` be a function?
+fn may_hold_fn(cx: &mut Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    match cx.union_members(t) {
+        Some(members) => members.into_iter().any(|m| may_hold_fn(cx, m)),
+        None => {
+            cx.dynamic(t).is_some()
+                || matches!(
+                    cx.ty.kind(t),
+                    TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_)
+                )
+        }
+    }
+}
+
 /// `e` without the wrappers that keep a method call one (`(o.f)()`, `o.f!()`, `(o.f as F)()`).
 pub(crate) fn unwrapped(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
@@ -387,20 +401,34 @@ pub(crate) fn unwrapped(e: &ast::Expr) -> &ast::Expr {
 /// A function signature: parameter and result types.
 type Sig = (Vec<TyId>, TyId);
 
-/// Method names, each with whether an object literal or an interface has one.
-type MethodNames = FxHashMap<String, bool>;
+/// The methods that may read `this` (module docs).
+#[derive(Default)]
+struct ThisMethods {
+    /// Their names, each with whether an object literal's or an interface's own is among them (not
+    /// only classes').
+    names: FxHashMap<String, bool>,
+    /// The parameter and result types of each that isn't generic, with its name and place, in source
+    /// order.
+    sigs: Vec<(String, Span, Sig)>,
+    /// The getters that may read `this`, with their types: no methods, but what they return may be.
+    getters: Vec<(String, TyId)>,
+}
 
-/// The names of the methods that may read `this` (module docs), each with whether an object
-/// literal's or an interface's own is among them (not only classes'), and the parameter and result
-/// types of each that isn't generic, with its name and place, in source order. Any interface's
+/// The program's [`ThisMethods`]. Any interface's
 /// counts, not only the one a value was read from: an adapter fills one interface's slot with
 /// another interface's method, and a class's subclasses implement its interfaces' methods too.
-fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
-    let mut names = FxHashMap::default();
-    let mut sigs = vec![];
+fn this_methods(cx: &Ctx) -> ThisMethods {
+    let ThisMethods {
+        mut names,
+        mut sigs,
+        mut getters,
+    } = ThisMethods::default();
     let params = |ps: &[crate::defs::ParamSig]| ps.iter().map(|p| p.ty).collect::<Vec<_>>();
     for &(d, slot) in &cx.object_impls.method_values.this_slots {
         if let Some(m) = cx.iface(d).and_then(|i| i.methods.get(slot as usize)) {
+            if accessor(&m.name, m.is_getter, m.ret, &mut getters) {
+                continue;
+            }
             names.insert(m.name.clone(), true);
             if m.generics.names.is_empty() {
                 sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
@@ -419,7 +447,9 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
         match &cx.info[k] {
             DefInfo::Iface(i) if !std(i.module) => {
                 for m in &i.methods {
-                    if m.default.is_some_and(|d| uses_this(cx, d)) {
+                    if m.default.is_some_and(|d| uses_this(cx, d))
+                        && !accessor(&m.name, m.is_getter, m.ret, &mut getters)
+                    {
                         names.insert(m.name.clone(), true);
                         if m.generics.names.is_empty() {
                             sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
@@ -432,8 +462,15 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
                     if !uses_this(cx, m.def) {
                         continue;
                     }
+                    let f = match &cx.info[m.def.0 as usize] {
+                        DefInfo::Fn(f) => Some(f),
+                        _ => None,
+                    };
+                    if f.is_some_and(|f| accessor(name, f.is_getter, f.ret, &mut getters)) {
+                        continue;
+                    }
                     names.entry(name.clone()).or_insert(false);
-                    if let DefInfo::Fn(f) = &cx.info[m.def.0 as usize] {
+                    if let Some(f) = f {
                         if f.generics.names.is_empty() {
                             sigs.push((name.clone(), f.span, (params(&f.params), f.ret)));
                         }
@@ -445,7 +482,20 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
     }
     // Source order, so the method a message names is the same on every machine.
     sigs.sort_by(|a, b| (a.1.file, a.1.lo, &a.0).cmp(&(b.1.file, b.1.lo, &b.0)));
-    (names, sigs)
+    ThisMethods {
+        names,
+        sigs,
+        getters,
+    }
+}
+
+/// Is the member under the key `name` a getter, noted in `getters` with its type, or a setter
+/// (`set name`)?
+fn accessor(name: &str, is_getter: bool, ty: TyId, getters: &mut Vec<(String, TyId)>) -> bool {
+    if is_getter {
+        getters.push((name.to_string(), ty));
+    }
+    is_getter || name.starts_with("set ")
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.

@@ -110,11 +110,11 @@ impl FunctionLines {
                 let Some(local) = function.locals.get(key as usize) else {
                     continue;
                 };
-                if let (Some(debug), Some(name)) = (&local.debug, &local.name) {
+                if let (Some(debug), Some(name)) = (local.debug(), local.name()) {
                     let fp_offset = i64::from(slot.offset) - i64::from(frame.frame_to_fp_offset);
                     let var = Variable {
-                        name: name.clone(),
-                        debug: (**debug).clone(),
+                        name: name.to_string(),
+                        debug: debug.clone(),
                         ty: local.ty,
                         fp_offset,
                     };

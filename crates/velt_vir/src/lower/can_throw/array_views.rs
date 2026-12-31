@@ -140,6 +140,11 @@ pub(super) struct ArrayTraps {
 }
 
 impl ArrayTraps {
+    pub const ALL: ArrayTraps = ArrayTraps {
+        any: true,
+        of_objects: true,
+    };
+
     /// `shapes`: one body of std's functions of a view is every element type's.
     pub fn new(traps: bool, shapes: bool, makes: Makes) -> ArrayTraps {
         let of_objects = traps && makes.any;
@@ -173,12 +178,29 @@ impl Solver<'_, '_> {
     /// of one, is refused where it is cast. But an element that is an object may be any proxy, which is
     /// read where it is made one of the view's type. std makes proxies itself, its views of objects.
     ///
-    /// An element that isn't of the view's type, or a write a frozen original refuses, is a fault: the
-    /// function that asks for it may catch it, and who calls that one can't. (Known once every body is
-    /// read.)
+    /// Or one whose element isn't of the view's type, or whose frozen original refuses a write
+    /// ([`Self::view_errors`]). (Known once every body is read.)
     pub(super) fn array_view_throws(&self, t: TyId) -> bool {
         let runs = ArrayTraps::new(self.traps, self.shapes, self.makes);
-        runs.of(self.types, t)
+        self.view_errors() || runs.of(self.types, t)
+    }
+
+    /// Has the program views of objects, arrays or records? A read of one converts what the object holds
+    /// by then, which may be of another type (`o.n = "x"` through an `any`), and that `TypeError` goes to
+    /// a `catch` in whoever called, as the one of the cast does (#8084).
+    pub(super) fn view_errors(&self) -> bool {
+        self.p.types.one_error.is_some()
+            && !(self.p.object_views.pairs.is_empty()
+                && self.viewed.is_empty()
+                && self.records.is_empty())
+    }
+
+    /// Is what is at `span` code that `velt dev` takes edits of, in a program with views? Whether such a
+    /// function throws goes by each value it reads or writes, as that may be a view, so nearly any edit
+    /// could change it, and the code of all who call it with it: a running one can't be swapped. Each counts as
+    /// one that throws, then no edit changes that.
+    pub(super) fn is_edited(&self, span: velt_common::Span) -> bool {
+        self.view_errors() && self.edited.get(span.file.0 as usize) == Some(&true)
     }
 
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs

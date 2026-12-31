@@ -1,0 +1,8 @@
+// A property called here has the name of a getter in one package and of a literal's property in another (#8218).
+import { Cell } from "cells";
+import { slot } from "slots";
+
+type Job = { value: () => void };
+const job: Job = { value: () => console.log("called") };
+job.value();
+console.log(new Cell().value, slot(7).value);
