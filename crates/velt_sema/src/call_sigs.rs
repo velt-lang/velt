@@ -340,7 +340,7 @@ fn interface_alias(
 
 /// `T | undefined` for the written type of an optional field (the added `undefined` is
 /// zero-width, as `velt_syntax` `or_undefined` adds it).
-fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
+pub(crate) fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
     let span = ty.span;
     let undefined = ast::TypeExpr {
         kind: ast::TypeExprKind::Undefined,

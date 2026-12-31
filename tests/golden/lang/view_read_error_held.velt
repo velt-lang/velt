@@ -1,0 +1,39 @@
+// A `Map`, a `Set`, a record or an array of views: what holds them shares a value without a look at its
+// fields, so an object that is no member of its union any more is refused where it is asked which one it is.
+type On = { st: "on"; n: number };
+type Off = { st: "off"; n: number };
+type S = On | Off;
+class C { n: number = 1; name: string = "c"; }
+type F = { n: number };
+function say(k: string, f: () => unknown): void {
+  try { console.log(k, f()); } catch (e) { console.log(k, "threw", (e as Error).message.length > 0); }
+}
+const bad: any = { st: "on", n: 5 as any };
+const good: any = { st: "off", n: 2 };
+const flip = good as { st: string };
+const mu = new Map<string, S>([["g", good as S], ["b", bad as S]]);
+say("union g", () => { const v = mu.get("g"); return v === undefined ? "none" : v.st; });
+flip.st = "on";
+say("union written", () => { const v = mu.get("g")!; return v.st === "on" ? "is on" : "is off"; });
+flip.st = "neither";
+say("union neither", () => { const v = mu.get("g"); return v != null; });
+say("union has", () => mu.has("g") && mu.size);
+flip.st = "off";
+say("values", () => { let t = 0; for (const v of mu.values()) if (v.st === "off") t += v.n; return t; });
+say("each", () => { let t = ""; mu.forEach((v, k) => { t += k + v.st; }); return t; });
+const su = new Set<S>([good as S, good as S]);
+say("set", () => [...su].map((v) => v.st).join() + su.size);
+bad.n = "text";
+const mc = new Map<string, C>([["c", new C()]]);
+say("class", () => mc.get("c")!.name);
+const mr = new Map<string, Record<string, number>>([["r", bad as Record<string, number>]]);
+say("record", () => { const r = mr.get("r")!; return Object.keys(r).join(); });
+const mf = new Map<string, F>([["f", { n: 1.5 } as any as F]]);
+say("float", () => mf.get("f")!.n);
+const ru: Record<string, S> = { g: good as S };
+say("record of union", () => { const v = ru["g"]; return v ? v.st : "none"; });
+say("record copy", () => { const c = { ...ru }; return c["g"].st; });
+const arr = [good, bad] as S[];
+say("spread", () => [...arr].length);
+say("map copy", () => new Map(mu).get("g")!.st);
+say("entries", () => Object.entries(ru).map(([k, v]) => k + v.st).join());

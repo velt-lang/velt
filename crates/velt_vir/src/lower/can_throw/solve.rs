@@ -10,7 +10,8 @@ use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::array_views::ArrayTraps;
 use super::promises::Walked;
-use super::settlers::{reject_param, Makers};
+use super::read::{says_throws, Had};
+use super::settlers::Makers;
 use super::traps::Makes;
 use super::types::{alike, fill, Binds};
 pub(super) use super::which::{firsts, is_std, quiet_call, slot_class};
@@ -79,6 +80,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) viewed: Viewed,
     /// The record types whose values may be views (record_views.rs).
     pub(super) records: Viewed,
+    /// The files `velt dev` takes edits of (`Self::is_edited`).
+    pub(super) edited: std::rc::Rc<[bool]>,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
     /// The definitions of which nothing has to be read (calm.rs), by number; empty: none are known.
@@ -139,6 +142,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(|i| DefId(i as u32)),
             traps: false,
             viewed: standing.arrays.clone(),
+            edited: standing.edited.clone(),
             records: standing.records.clone(),
             shapes: false,
             calm: vec![],
@@ -196,6 +200,7 @@ impl<'p, 't> Solver<'p, 't> {
     pub(super) fn trap_flags(&mut self) {
         let p = self.p;
         self.traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        self.traps |= self.view_errors();
         self.out.runs_traps = self.traps || !self.views.is_empty();
     }
 
@@ -205,15 +210,17 @@ impl<'p, 't> Solver<'p, 't> {
         of: impl Iterator<Item = DefId>,
         missed: &BTreeSet<DefId>,
     ) {
-        let (p, traps) = (self.p, self.traps);
-        for d in of {
+        let p = self.p;
+        let of: Vec<DefId> = of.collect();
+        let read = self.read_all(&of, missed, crate::parallel::jobs());
+        for (d, had) in of.into_iter().zip(read) {
             match p.def(d) {
                 Def::Fn(f) => {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    if self.is_calm(d) {
+                    let Some(mut had) = had else {
                         continue;
-                    }
+                    };
                     // (An entry of std's prebuilt object is one function in every program.)
                     if p.types.one_error.is_some()
                         && (BARE_CALLS.contains(&f.name.as_str())
@@ -221,36 +228,27 @@ impl<'p, 't> Solver<'p, 't> {
                     {
                         self.out.plain.insert(d);
                     }
-                    let ctor = super::standing::constructs(p, d, f);
                     // (A module of entries may be compiled into an object of its own.)
                     let shared = (p.types.one_error.is_some())
                         .then(|| f.name.split("::").next())
                         .flatten()
                         .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
-                    let sure = is_std(&f.name) && !self.says_throws(f) && !missed.contains(&d);
-                    let mut raw = vec![];
-                    let mut found = self.body(Node::Fn(d), |w| {
-                        w.traps = traps;
-                        w.ctor = ctor;
-                        w.sure = sure;
-                        w.locals = &f.body.locals;
-                        if let Some(k) = &mut w.walked {
-                            k.reject = reject_param(p, f);
-                        }
-                        w.block(&f.body.block);
-                        raw = std::mem::take(&mut w.raw);
-                    });
-                    for t in raw.into_iter().filter(|_| shared) {
+                    let sure = had.sure;
+                    for t in std::mem::take(&mut had.raw).into_iter().filter(|_| shared) {
                         if !self.out.raw.contains(&t) {
                             self.out.raw.push(t);
                         }
                     }
+                    let mut found = self.body(Node::Fn(d), had);
                     #[cfg(test)]
                     if super::missing::ignored(&f.name) {
                         found.clear();
                     }
                     if missed.contains(&d) {
                         found.push(Source::Always);
+                    }
+                    if !is_std(&f.name) && self.is_edited(f.span) {
+                        found = vec![Source::Always];
                     }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
@@ -308,21 +306,19 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                 }
                 Def::Adt(a) => {
-                    if !self.is_calm(d) {
-                        let found = self.body(Node::Inits(d), |w| {
-                            firsts(a).for_each(|e| {
-                                w.stored(e);
-                                w.value(e);
-                            });
-                        });
+                    if let Some(had) = had {
+                        let mut found = self.body(Node::Inits(d), had);
+                        if firsts(a).any(|e| self.is_edited(e.span)) {
+                            found = vec![Source::Always];
+                        }
                         if !found.is_empty() {
                             self.sources.push((Node::Inits(d), found));
                         }
                     }
                     self.table(d, a);
                 }
-                Def::Global(g) if !self.is_calm(d) => {
-                    _ = self.body(Node::Inits(d), |w| w.value(&g.init))
+                Def::Global(_) => {
+                    _ = had.map(|had| self.body(Node::Inits(d), had));
                 }
                 _ => {}
             }
@@ -389,35 +385,19 @@ impl<'p, 't> Solver<'p, 't> {
 
     fn type_throws(&self, f: &hir::FnDef) -> bool {
         // (Lowering's `type_throws` says the same.)
-        self.p.types.one_error.is_some() || self.says_throws(f)
+        self.p.types.one_error.is_some() || says_throws(self.p, f)
     }
 
-    fn says_throws(&self, f: &hir::FnDef) -> bool {
-        (f.throws).is_some_and(|t| !matches!(self.p.types.kind(t), TyKind::Never))
-    }
-
-    /// Reads a body or a value: its sources, and the functions it makes values.
-    fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'p, '_>)) -> Vec<Source> {
-        let mut w = scan::Scan::new(self.p);
-        w.views = Some(&self.views);
-        w.never_proxies = Some(&self.never_proxies);
-        w.loose_eq = self.loose_eq;
-        w.known = self.known.filter(|_| self.p.types.one_error.is_some());
-        w.arrays = self.traps.then_some(&self.viewed);
-        w.records = Some(&self.records);
-        w.walked = (self.p.types.one_error.is_some()).then(|| Walked {
-            makers: self.makers,
-            ..Walked::default()
-        });
-        read(&mut w);
-        self.asks_accessors |= w.asks_accessors;
+    /// Takes in what a body or a value `had`: the functions it makes values. Gives its sources.
+    fn body(&mut self, of: Node, had: Had) -> Vec<Source> {
+        self.asks_accessors |= had.asks_accessors;
         // (std's own are views of objects, or run what a caller gives.)
         if !matches!(of, Node::Fn(d) if matches!(self.p.def(d), Def::Fn(f) if is_std(&f.name))) {
-            self.makes = self.makes.with(w.makes);
+            self.makes = self.makes.with(had.makes);
         }
-        let (made, closures, found) = (w.made, w.closures, w.found);
-        self.out.plain.extend(w.addresses);
-        self.walked.extend(w.walked.map(|w| (of, w)));
+        let (made, closures, found) = (had.made, had.closures, had.found);
+        self.out.plain.extend(had.addresses);
+        self.walked.extend(had.walked.map(|w| (of, w)));
         for (d, targs, t) in made {
             self.made.push((t, d, Some(targs)));
         }
@@ -605,6 +585,9 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        if self.view_errors() {
+            self.yes(Node::Getter);
+        }
         self.run_by_std();
         self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
@@ -732,6 +715,10 @@ impl<'p, 't> Solver<'p, 't> {
         self.finish_traps();
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
+        if self.view_errors() {
+            self.out.traps = true;
+            self.out.arrays = ArrayTraps::ALL;
         }
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);

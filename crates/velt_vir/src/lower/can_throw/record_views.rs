@@ -1,6 +1,6 @@
 //! std's operations on a record that is a view of an object (std/prelude/record.velt `[RECORD_GET]`,
-//! `[RECORD_SET]`, `[RECORD_DELETE]`): a read may run an accessor of the object, a write or a `delete`
-//! may be refused. A record of a type no view has (`Cx::record_view`) has no such code, so what throws
+//! `[RECORD_SET]`, `[RECORD_DELETE]`): a read, of one key or of the whole (`recordViewSync`), may run an
+//! accessor of the object or find what is of another type, a write or a `delete` may be refused. A record of a type no view has (`Cx::record_view`) has no such code, so what throws
 //! goes by the same types, for each instance of a generic function by its own.
 
 use velt_sema::hir::{Def, DefId, Intrinsic, Mentions, Program, TyId, TyKind, TyTable};
@@ -44,7 +44,7 @@ pub(super) fn asked(p: &Program, types: &TyTable, t: TyId) -> Option<Asked> {
 /// What the operation `i` on a record of the type `t` may do, by the records that may be views
 /// (`None`: not known). Of a type parameter's values each instance says.
 pub(super) fn source(p: &Program, views: Option<&Viewed>, i: Intrinsic, t: TyId) -> Option<Source> {
-    let reads = i == Intrinsic::RecordViewGet;
+    let reads = matches!(i, Intrinsic::RecordViewGet | Intrinsic::RecordViewSync);
     let throws = if reads {
         Source::Getter
     } else {
