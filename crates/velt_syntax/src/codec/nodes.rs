@@ -77,7 +77,6 @@ structs! {
     VarDecl { kind, pattern, ty, init, span, c_const, c_global }
     Stmt { kind, span }
     SwitchCase { test, body, span }
-    Expr { id, kind, span }
     ArrowParam { name, pattern, ty, default, optional, rest }
     Pattern { id, kind, span }
     SignedLit { lit, negative }
@@ -299,15 +298,109 @@ enums! {
         0 => Named { name, value, span },
         1 => Spread { expr, span },
     }
-    JsxAttrValue {
-        0 => Str { value, span },
-        1 => Expr { expr, span },
-        2 => Element(a),
+}
+
+impl Codec for Expr {
+    fn enc(&self, w: &mut Writer) {
+        let Expr { id, kind, span } = self;
+        id.enc(w);
+        match w.other_value(kind, *span) {
+            Some(kind) => kind.enc(w),
+            None => kind.enc(w),
+        }
+        span.enc(w);
     }
-    JsxChild {
-        0 => Text { value, span },
-        1 => Expr { expr, span },
-        2 => Spread { expr, span },
-        3 => Element(a),
+    fn dec(r: &mut Reader) -> Self {
+        // Struct expression fields are evaluated in the order written.
+        Expr {
+            id: Codec::dec(r),
+            kind: Codec::dec(r),
+            span: Codec::dec(r),
+        }
+    }
+}
+
+impl Codec for JsxAttrValue {
+    fn enc(&self, w: &mut Writer) {
+        match self {
+            JsxAttrValue::Str { value, span } => {
+                w.byte(0);
+                w.text(value, *span);
+                span.enc(w);
+            }
+            JsxAttrValue::Expr { expr, span } => {
+                w.byte(1);
+                expr.enc(w);
+                span.enc(w);
+            }
+            JsxAttrValue::Element(a) => {
+                w.byte(2);
+                a.enc(w);
+            }
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        match r.byte() {
+            0 => JsxAttrValue::Str {
+                value: Codec::dec(r),
+                span: Codec::dec(r),
+            },
+            1 => JsxAttrValue::Expr {
+                expr: Codec::dec(r),
+                span: Codec::dec(r),
+            },
+            2 => JsxAttrValue::Element(Codec::dec(r)),
+            _ => {
+                r.fail();
+                Self::dec(r)
+            }
+        }
+    }
+}
+
+impl Codec for JsxChild {
+    fn enc(&self, w: &mut Writer) {
+        match self {
+            JsxChild::Text { value, span } => {
+                w.byte(0);
+                w.text(value, *span);
+                span.enc(w);
+            }
+            JsxChild::Expr { expr, span } => {
+                w.byte(1);
+                expr.enc(w);
+                span.enc(w);
+            }
+            JsxChild::Spread { expr, span } => {
+                w.byte(2);
+                expr.enc(w);
+                span.enc(w);
+            }
+            JsxChild::Element(a) => {
+                w.byte(3);
+                a.enc(w);
+            }
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        match r.byte() {
+            0 => JsxChild::Text {
+                value: Codec::dec(r),
+                span: Codec::dec(r),
+            },
+            1 => JsxChild::Expr {
+                expr: Codec::dec(r),
+                span: Codec::dec(r),
+            },
+            2 => JsxChild::Spread {
+                expr: Codec::dec(r),
+                span: Codec::dec(r),
+            },
+            3 => JsxChild::Element(Codec::dec(r)),
+            _ => {
+                r.fail();
+                Self::dec(r)
+            }
+        }
     }
 }

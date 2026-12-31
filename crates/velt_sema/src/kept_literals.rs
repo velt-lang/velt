@@ -572,6 +572,14 @@ impl LiteralEdit {
         Some(format!("{head}{now}{tail}"))
     }
 
+    /// May one of its values name something, or be a format? What is live of std goes by such texts (`"toJSON"` as
+    /// a key, `"call"` of an `any`, a `%o`), and by no other value.
+    pub(crate) fn may_name(&self) -> bool {
+        let named = |l: &Lit| matches!(l, Lit::Str(s) if crate::kept_again::may_name(s));
+        let lits = (self.lits.iter()).any(|(_, x, y)| named(x) || named(y));
+        lits || !self.plain.is_empty() || !self.given.is_empty()
+    }
+
     /// The functions and constants of the finished program that hold another value.
     pub fn values(&self) -> &[DefId] {
         &self.values
