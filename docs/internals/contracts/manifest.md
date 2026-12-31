@@ -645,7 +645,9 @@ package directory inside it, which the record would still vouch for.
   workspace lists (`NpmResolver::is_npm_package`); below `node_modules` and a git dependency's
   provided packages always. Variants are compared through relative re-exports, local `export { a }`
   of imported bindings and `export *` (expanded breadth first, `default` left out; a name two stars
-  bring in with different signatures, or a star from outside the package, is an error). `velt
+  bring in with different signatures, or a star from outside the package, is an error). A `browser` variant is TypeScript with
+  types of its own: only functions that it and another variant both declare are compared, and `velt
+  build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,

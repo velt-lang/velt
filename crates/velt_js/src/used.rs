@@ -6,7 +6,7 @@ use velt_syntax::ast::{self, ItemKind};
 use velt_syntax::scope;
 
 use crate::cuts::{is_statements, Cuts, What};
-use crate::scan;
+use crate::{scan, Imported};
 
 pub(crate) fn imports<'a>(module: &'a ast::Module, cuts: &mut Cuts<'a>) {
     let used = used(module, cuts);
@@ -43,6 +43,13 @@ pub(crate) fn imports<'a>(module: &'a ast::Module, cuts: &mut Cuts<'a>) {
         if some && !kept && !(item.exported && i.namespace.is_some()) {
             cuts.cut_whole(item.span);
             continue;
+        }
+        if !i.from.is_empty() {
+            let names = i.names.iter().filter(|n| keeps(n));
+            cuts.imports.push(Imported {
+                from: i.from.clone(),
+                names: names.map(|n| (n.name.name.clone(), n.name.span)).collect(),
+            });
         }
         let mut at = item.span.lo + "import".len() as u32;
         for n in &i.names {

@@ -8,7 +8,7 @@ use velt_js::{How, Tsx};
 use velt_loader::Loaded;
 use velt_syntax::ast::{self, ItemKind};
 
-use super::reach::{File, RUNTIME};
+use super::reach::{gives, File, RUNTIME};
 use crate::driver::{BuildError, BuildOptions, Session};
 
 /// The list of what was written: `entry`, the page's first file; `files`, the name of each source's
@@ -46,7 +46,7 @@ pub(super) fn write(
                 .map(|i| i.0.as_str()),
         );
         let how = How {
-            tsx: form(loaded, f),
+            tsx: form(loaded, files, f),
             specifier: &|spec| match to.get(spec) {
                 Some(name) => format!("./{name}"),
                 None => spec.to_string(),
@@ -111,14 +111,13 @@ fn shown(opts: &BuildOptions, module: &velt_sema::SourceModule, path: &Path) -> 
 }
 
 /// The form the TSX of `f` is written in: shapes when its runtime has `template`, `block` and
-/// `child`, else the calls every runtime has.
-fn form(loaded: &Loaded, f: &File) -> Tsx<'static> {
+/// `child` and `spread`, else the calls every runtime has.
+fn form(loaded: &Loaded, files: &[File], f: &File) -> Tsx<'static> {
     let runtime = f.imports.iter().find(|(spec, _)| spec == RUNTIME);
     let shapes = runtime.and_then(|(_, to)| *to).is_some_and(|to| {
-        let ast = &loaded.modules[to].ast;
-        ["template", "block", "child"]
+        ["template", "block", "child", "spread"]
             .iter()
-            .all(|n| exports(ast, n))
+            .all(|n| gives(loaded, files, to, n))
     });
     match shapes {
         true => Tsx::Shapes(RUNTIME),
@@ -126,23 +125,36 @@ fn form(loaded: &Loaded, f: &File) -> Tsx<'static> {
     }
 }
 
-fn exports(module: &ast::Module, name: &str) -> bool {
-    module
-        .items
-        .iter()
+/// Does `module` export a value `name` itself? (What `export *` brings in isn't looked at.)
+pub(super) fn exports(module: &ast::Module, name: &str) -> bool {
+    let is = |n: &ast::Ident| n.name == name;
+    (module.items.iter())
         .filter(|i| i.exported)
         .any(|i| match &i.kind {
-            ItemKind::Function(f) => f.sig.name.name == name,
-            ItemKind::Class(c) => c.name.name == name,
-            ItemKind::Var(v) => {
-                matches!(&v.pattern.kind, ast::PatternKind::Ident(i) if i.name == name)
+            ItemKind::Function(f) => is(&f.sig.name),
+            ItemKind::Class(c) => is(&c.name),
+            ItemKind::Enum(e) => is(&e.name),
+            ItemKind::Var(v) => binds(&v.pattern, name),
+            ItemKind::Import(i) if i.type_only || i.all => false,
+            ItemKind::Import(i) => {
+                let names = i.names.iter().filter(|n| !n.type_only);
+                let mut given = names.map(|n| n.alias.as_ref().unwrap_or(&n.name));
+                given.any(is) || i.namespace.as_ref().is_some_and(is)
             }
-            ItemKind::Import(i) => i
-                .names
-                .iter()
-                .any(|n| n.alias.as_ref().unwrap_or(&n.name).name == name),
             _ => false,
         })
+}
+
+fn binds(p: &ast::Pattern, name: &str) -> bool {
+    use ast::PatternKind as P;
+    let rest = |r: &Option<ast::Ident>| r.as_ref().is_some_and(|r| r.name == name);
+    match &p.kind {
+        P::Ident(i) => i.name == name,
+        P::Wildcard => false,
+        P::Object { fields, rest: r } => fields.iter().any(|(_, p)| binds(p, name)) || rest(r),
+        P::Array { elems, rest: r } => elems.iter().any(|p| binds(p, name)) || rest(r),
+        P::Default { pattern, .. } => binds(pattern, name),
+    }
 }
 
 /// The name of each module's file, `list-3f2a90c1.js`.
@@ -158,7 +170,7 @@ fn names(sess: &Session, loaded: &Loaded, files: &[File]) -> HashMap<usize, Stri
         .map(|f| {
             let source = sess.sm.get(f.file).text();
             let how = How {
-                tsx: form(loaded, f),
+                tsx: form(loaded, files, f),
                 specifier: &|spec| spec.to_string(),
             };
             let out = velt_js::written(&loaded.modules[f.module].ast, source, &how);

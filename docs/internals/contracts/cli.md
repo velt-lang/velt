@@ -267,7 +267,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   imported by its path; and whatever `velt check --ts-compat` finds in the files a page shares with
   the program. Not shared, so not checked, are the first file, what a `#name` gives to `browser` with
   what only that imports, and the files of other packages. The TSX runtime (`jsx.importSource`)
-  needs a form for a page; one that exports `template`, `block` and `child` gets shapes, any other
+  needs a form for a page; one that exports `template`, `block`, `child` and `spread` gets shapes, any other
   calls. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
   `--emit`, `-g` and `--report`; and no file.
 - `playground`: serves a page where programs are edited, compiled

@@ -288,6 +288,63 @@ fn a_file_for_another_build_is_refused() {
 }
 
 #[test]
+fn a_name_the_page_s_file_lacks_is_an_error() {
+    let made = shop();
+    let dir = made.path();
+    write(
+        dir,
+        "src/clock.browser.ts",
+        "export const other: number = 1;\n",
+    );
+    let said = refused(dir);
+    assert!(
+        said.contains(
+            "src/page.tsx:2:10: error: `src/clock.browser.ts` has no `now` that a page can import"
+        ),
+        "{said}"
+    );
+    // By `export *` it has it.
+    write(
+        dir,
+        "src/clock.browser.ts",
+        "export * from \"./clock.now\";\n",
+    );
+    let now = "export function now(): string { return \"star\"; }\n";
+    write(dir, "src/clock.now.ts", now);
+    built(dir);
+}
+
+/// A runtime that has templates gets shapes, and only what is called is imported.
+#[test]
+fn a_runtime_with_templates_gets_shapes() {
+    let made = shop();
+    let dir = made.path();
+    write(
+        dir,
+        "ui/src/rt.browser.ts",
+        "export const template = (spec: any, kinds: any) => ({ spec, kinds, still: { text: spec[0] } });
+export const block = (t: any, values: any[]) => ({ text: `<${t.spec[0]} ${t.kinds}>${values.map((v) => v.text ?? v.map?.((x: any) => x.text) ?? v)}` });
+export const child = (c: any, props: any) => c(props);
+export const spread = (v: any) => v;
+",
+    );
+    write(dir, "ui/src/jsx-runtime.velt", "export * from \"#rt\";\n");
+    let list = built(dir);
+    if let Some(out) = printed(dir, &list) {
+        assert_eq!(
+            out,
+            "<main 0,0><ul 0><li 0>A!,<li 0>B!,page time undefined page\n"
+        );
+    }
+    let page = list["entry"].as_str().unwrap();
+    let text = std::fs::read_to_string(dir.join("dist").join(page)).unwrap();
+    assert!(
+        text.starts_with("import { block as _block, child as _child, template as _template } from"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_shared_file_must_mean_the_same_in_both() {
     let made = shop();
     let dir = made.path();

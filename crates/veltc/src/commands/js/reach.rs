@@ -37,6 +37,8 @@ struct Walk<'a> {
     loaded: &'a Loaded,
     /// For each module reached: the module that imports it, and where.
     from: HashMap<usize, (usize, Span)>,
+    /// What each module reached takes of others, by name.
+    takes: HashMap<usize, Vec<velt_js::Imported>>,
     errors: Vec<Diagnostic>,
 }
 
@@ -46,6 +48,7 @@ pub(super) fn from_entry(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -
         packages: opts.packages.as_ref(),
         loaded,
         from: HashMap::new(),
+        takes: HashMap::new(),
         errors: vec![],
     };
     let index: HashMap<&str, usize> = (loaded.modules.iter().enumerate())
@@ -99,6 +102,7 @@ pub(super) fn from_entry(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -
             });
         }
     }
+    walk.missing_names(&files);
     let shared = (files.iter())
         .filter(|f| shared[&f.module] && loaded.modules[f.module].package.is_none())
         .map(|f| walk.path(f.module).to_path_buf())
@@ -127,8 +131,11 @@ impl Walk<'_> {
             },
         };
         let source = self.sess.sm.get(module.file).text();
-        if let Err(errors) = velt_js::written(&module.ast, source, &how) {
-            self.errors.extend(errors);
+        match velt_js::written(&module.ast, source, &how) {
+            Ok(written) => {
+                self.takes.insert(m, written.imports);
+            }
+            Err(errors) => self.errors.extend(errors),
         }
         let mut kept = kept.into_inner();
         kept.sort();
@@ -194,6 +201,29 @@ impl Walk<'_> {
         }
     }
 
+    /// Reports each name that a module takes of another that hasn't it: the page wouldn't start. (A
+    /// program has the other file of a `#name`, so its check can't know.)
+    fn missing_names(&mut self, files: &[File]) {
+        let mut errors = vec![];
+        for f in files {
+            let to = |spec: &str| (f.imports.iter()).find(|i| i.0 == spec).and_then(|i| i.1);
+            for import in self.takes.get(&f.module).into_iter().flatten() {
+                let Some(to) = to(&import.from) else { continue };
+                for (name, span) in &import.names {
+                    if gives(self.loaded, files, to, name) {
+                        continue;
+                    }
+                    let shown = self.shown(to);
+                    let message = format!("`{shown}` has no `{name}` that a page can import");
+                    let error = Diagnostic::error(message, *span)
+                        .with_note("a type goes with `import type` or `export type`");
+                    errors.push(self.with_way(error, f.module));
+                }
+            }
+        }
+        self.errors.extend(errors);
+    }
+
     /// Is `spec`, which names no file of the load, one of a package that whoever joins the modules
     /// finds? Else it is reported.
     fn is_left(&mut self, m: usize, spec: &str, span: Span) -> bool {
@@ -238,7 +268,49 @@ impl Walk<'_> {
         }
     }
 
+    /// The file of module `m`, from the current directory when it is below it.
     fn shown(&self, m: usize) -> String {
-        velt_common::shown::shown(self.path(m)).to_string()
+        let path = vpm::relpath::normalize(&vpm::relpath::absolute(self.path(m)));
+        let below = (std::env::current_dir().ok())
+            .map(|dir| vpm::relpath::relative(&path, &vpm::relpath::absolute(&dir)))
+            .filter(|p| !p.starts_with("../"));
+        below.unwrap_or_else(|| velt_common::shown::shown(&path).to_string())
     }
+}
+
+/// Has module `m` a value `name` to give?
+pub(super) fn gives(loaded: &Loaded, files: &[File], m: usize, name: &str) -> bool {
+    gives_unseen(loaded, files, m, name, &mut vec![])
+}
+
+fn gives_unseen(
+    loaded: &Loaded,
+    files: &[File],
+    m: usize,
+    name: &str,
+    seen: &mut Vec<usize>,
+) -> bool {
+    if seen.contains(&m) {
+        return false;
+    }
+    seen.push(m);
+    let ast = &loaded.modules[m].ast;
+    if super::output::exports(ast, name) {
+        return true;
+    }
+    let Some(file) = files.iter().find(|f| f.module == m) else {
+        return true;
+    };
+    // `export * from`: of a package that isn't here, nobody can tell.
+    let mut all = ast.items.iter().filter_map(|i| match &i.kind {
+        velt_syntax::ast::ItemKind::Import(i) if i.all && !i.type_only => Some(&i.from),
+        _ => None,
+    });
+    all.any(|from| {
+        let to = (file.imports.iter()).find(|(spec, _)| spec == from);
+        match to.and_then(|(_, to)| *to) {
+            Some(to) => name != "default" && gives_unseen(loaded, files, to, name, seen),
+            None => true,
+        }
+    })
 }

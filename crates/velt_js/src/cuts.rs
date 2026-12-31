@@ -8,7 +8,7 @@ use velt_syntax::visit::{walk_expr, walk_module, walk_pattern, Visit};
 
 use crate::enums::Enums;
 use crate::map::string;
-use crate::{scan, used};
+use crate::{scan, used, Imported};
 
 /// One place of the text that isn't copied.
 #[derive(Debug)]
@@ -47,6 +47,7 @@ pub(crate) struct Cuts<'a> {
     src: &'a str,
     /// By place, an outer one before those in it, which it hides.
     pub edits: Vec<Edit<'a>>,
+    pub imports: Vec<Imported>,
     errors: Vec<Diagnostic>,
     enums: Enums<'a>,
     /// The enums of the module itself, by name, met so far.
@@ -69,6 +70,7 @@ pub(crate) fn of<'a>(module: &'a ast::Module, src: &'a str) -> Result<Cuts<'a>, 
     let mut cuts = Cuts {
         src,
         edits: vec![],
+        imports: vec![],
         errors: vec![],
         enums: Enums::new(module),
         declared: FxHashSet::default(),
