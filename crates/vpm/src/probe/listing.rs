@@ -115,6 +115,13 @@ pub fn listing_holds(dir: &Path, hash: &str, output: Option<&Output>) -> bool {
     noted(dir, now, output) == hash || more && noted(dir, but_target, output) == hash
 }
 
+/// What `hash`, noted of `dir`, is where velt has written nothing yet; `None` when `dir` isn't as it was noted.
+pub fn listing_before_velt(dir: &Path, hash: &str) -> Option<String> {
+    let mut now = names(dir)?;
+    now.retain(|e| !is_velts_target(dir, e));
+    listing_holds(dir, hash, None).then(|| hash_names(now))
+}
+
 fn names(dir: &Path) -> Option<Vec<Entry>> {
     let entries = std::fs::read_dir(dir).ok()?;
     Some(entries.flatten().map(|e| entry_name(&e)).collect())
@@ -123,12 +130,18 @@ fn names(dir: &Path) -> Option<Vec<Entry>> {
 /// Is the entry of `dir` a directory `target` with velt's output in it, `target/velt` or
 /// `target/velt-native`? What is in it is no source.
 fn is_velts_target(dir: &Path, (name, is_dir): &Entry) -> bool {
-    let has = |output: &str| dir.join(name).join(output).is_dir();
-    *is_dir && name == "target" && ["velt", "velt-native"].into_iter().any(has)
+    *is_dir && is_velts_output(&dir.join(name))
+}
+
+/// Is `path` a `target` that velt wrote its output in?
+pub fn is_velts_output(path: &Path) -> bool {
+    let has = |output: &str| path.join(output).is_dir();
+    path.ends_with("target") && ["velt", "velt-native"].into_iter().any(has)
 }
 
 pub(super) fn entry_name(e: &DirEntry) -> Entry {
-    let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+    // `.git` is a file in a worktree of git's and a directory in its repository. Who looks into it lists it.
+    let is_dir = e.file_type().is_ok_and(|t| t.is_dir()) && e.file_name() != ".git";
     (e.file_name().to_string_lossy().into_owned(), is_dir)
 }
 
@@ -185,6 +198,26 @@ mod tests {
         std::fs::write(dir.join("target"), "").unwrap();
         assert!(!listing_holds(dir, &before, None));
         assert!(!listing_holds(&dir.join("none"), &before, None));
+    }
+
+    /// A worktree of git's lists as the repository does, and a checkout nobody built in as one with a `target`.
+    #[test]
+    fn another_checkout_lists_alike() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+        std::fs::create_dir_all(first.join(".git")).unwrap();
+        std::fs::create_dir_all(first.join("target/velt")).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(second.join(".git"), "gitdir: first").unwrap();
+        let noted = listing_hash(&first).unwrap();
+        assert!(!listing_holds(&second, &noted, None));
+        let before = listing_before_velt(&first, &noted).unwrap();
+        assert!(listing_holds(&second, &before, None));
+        assert!(listing_holds(&first, &before, None));
+        std::fs::write(second.join("a.ts"), "").unwrap();
+        assert!(!listing_holds(&second, &before, None));
+        std::fs::write(first.join("a.ts"), "").unwrap();
+        assert_eq!(listing_before_velt(&first, &noted), None, "another now");
     }
 
     /// The files of the build itself are in neither listing; a source beside them that is called alike is.

@@ -161,7 +161,7 @@ impl Scanner {
                 args,
             } => {
                 if let Some(TyKind::Dyn(i, iargs)) = args.first().map(|a| tys.kind(a.ty)) {
-                    let call = (*i, *slot, iargs.clone(), method_type_args.clone(), e.span);
+                    let call = (*i, *slot, iargs.clone(), method_type_args.to_vec(), e.span);
                     u.iface_calls.push(call);
                 }
             }
@@ -178,8 +178,8 @@ impl Scanner {
                 let call = (
                     *iface,
                     *slot,
-                    iface_args.clone(),
-                    method_type_args.clone(),
+                    iface_args.to_vec(),
+                    method_type_args.to_vec(),
                     e.span,
                 );
                 u.iface_calls.push(call);
@@ -225,7 +225,7 @@ impl Scanner {
                 type_args: targs,
                 ..
             } if !targs.is_empty() => {
-                u.sites.push((true, (*g, targs.clone(), e.span)));
+                u.sites.push((true, (*g, targs.to_vec(), e.span)));
             }
             E::Call {
                 callee: Callee::Def(g, targs),

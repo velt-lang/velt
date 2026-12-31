@@ -38,7 +38,7 @@ export const pkg: Package = {
   build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
-  allowNative: ["sqlite"],      // optional: packages whose native code the program allows
+  allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
   workers: {                    // optional: where its modules' state lives on workers
     process: ["src/store.ts"],

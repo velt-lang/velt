@@ -3,7 +3,7 @@
 // listings as JSON text.
 
 import { utf8Encode } from "velt/encoding";
-import { kvDelete, kvGet, kvList, kvPut, takeBytes } from "./host";
+import { kvDelete, kvGet, kvList, kvPut, takeBytes } from "./host_functions";
 
 /** The options of `put`. */
 export interface KVPutOptions {

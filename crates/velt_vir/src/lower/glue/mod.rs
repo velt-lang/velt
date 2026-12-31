@@ -79,6 +79,7 @@ mod generic_slots;
 mod hash_words;
 mod literals;
 mod many;
+mod names;
 mod one_for_functions;
 mod rc;
 mod slot_uses;
@@ -313,6 +314,11 @@ pub(crate) enum Glue {
     /// `(any, depth) -> ok`: does the object or tuple the `any` at `any` holds have what the type
     /// requires, `depth` objects in objects looked into (any_union_object.rs)?
     AnyMembersFit,
+    /// `(any, left) -> ok`: do the members of the object the `any` at `any` holds fit, passed by a
+    /// write? `left`: a count (any_literal/written.rs).
+    AnyWritten,
+    /// `(any, note, left) -> ok`: as it, for each object within. `note`: where this one is noted.
+    AnyWrittenIn,
     /// `(value)`: the array, tuple and record views in the value keep their numbers, or stop with
     /// the `TypeError` where a read reaches one the integer type can't hold (any_kept.rs).
     AnyNumbersKept,
@@ -353,132 +359,6 @@ pub(in crate::lower) const SLOT_NAME: i128 = -5;
 pub(super) const SLOT_TRANSFER: i128 = -6;
 
 impl Glue {
-    fn name(self) -> &'static str {
-        match self {
-            Glue::Drop => "drop",
-            Glue::Clone => "clone",
-            Glue::Share => "share",
-            Glue::SharePoll => "sharepoll",
-            Glue::Format => "format",
-            Glue::Eq => "eq",
-            Glue::Same => "same",
-            Glue::SameValue => "samevalue",
-            Glue::KeySame => "keysame",
-            Glue::Hash => "hash",
-            Glue::BitsEq => "bitseq",
-            Glue::BitsHash => "bitshash",
-            Glue::DataBitsEq => "databitseq",
-            Glue::DataBitsHash => "databitshash",
-            Glue::ObjDrop => "objdrop",
-            Glue::ObjDropDisposed => "objdropdisposed",
-            Glue::CycleDispose => "cycledispose",
-            Glue::CycleFields => "cyclefields",
-            Glue::CycleGone => "cyclegone",
-            Glue::QueuedDrop => "queueddrop",
-            Glue::AnyArrayLoop => "anyarrayloop",
-            Glue::ExtrasDrop => "extrasdrop",
-            Glue::KeptCopy => "keptcopy",
-            Glue::SpreadTaken => "spreadtaken",
-            Glue::ObjClone => "objclone",
-            Glue::ObjFormat => "objformat",
-            Glue::ObjToString => "objtostring",
-            Glue::DynDrop => "dyndrop",
-            Glue::DynClone => "dynclone",
-            Glue::DynFormat => "dynformat",
-            Glue::DynShare => "dynshare",
-            Glue::Transfer => "transfer",
-            Glue::TransferRoot => "transferroot",
-            Glue::TransferResult => "transferresult",
-            Glue::ObjTransfer => "objtransfer",
-            Glue::DynTransfer => "dyntransfer",
-            Glue::ManyCheck => "manycheck",
-            Glue::ManyCheckStrict => "manycheckstrict",
-            Glue::ManyCheckScoped => "manycheckscoped",
-            Glue::ManyBoxScoped => "manyboxscoped",
-            Glue::Trace => "trace",
-            Glue::TraceIn => "tracein",
-            Glue::ObjTrace => "objtrace",
-            Glue::WeakRetain => "weakretain",
-            Glue::WeakRelease => "weakrelease",
-            Glue::WeakBoxTrace => "weakboxtrace",
-            Glue::AnyTruthy => "anytruthy",
-            Glue::AnySame => "anysame",
-            Glue::AnyNumber => "anynumber",
-            Glue::AnyHash => "anyhash",
-            Glue::AnyGet => "anyget",
-            Glue::AnyGetNamed => "anygetnamed",
-            Glue::AnyIndex => "anyindex",
-            Glue::AnyCall => "anycall",
-            Glue::AnyApply => "anyapply",
-            Glue::AnyApplyThis => "anyapplythis",
-            Glue::AnyCallHeld => "anycallheld",
-            Glue::AnyGetRest => "anygetrest",
-            Glue::AnySetRest => "anysetrest",
-            Glue::AnyCallRest => "anycallrest",
-            Glue::AnyDropArgs => "anydropargs",
-            Glue::AnySet => "anyset",
-            Glue::AnySetIndex => "anysetindex",
-            Glue::AnyTrySet => "anytryset",
-            Glue::AnyHas => "anyhas",
-            Glue::AnyDelete => "anydelete",
-            Glue::AnyMember => "anymember",
-            Glue::AnyAwait => "anyawait",
-            Glue::AnyKeys => "anykeys",
-            Glue::AnyReflect => "anyreflect",
-            Glue::AnyAccessor => "anyaccessor",
-            Glue::ProxyGet => "proxyget",
-            Glue::ProxyGetTry => "proxygettry",
-            Glue::View(part) => part.name(),
-            Glue::SpreadCopy => "spreadcopy",
-            Glue::SpreadFields => "spreadfields",
-            Glue::SpreadKeep => "spreadkeep",
-            Glue::SpreadTake => "spreadtake",
-            Glue::ProxySet => "proxyset",
-            Glue::AnyIface => "anyiface",
-            Glue::AnyIfaceMember => "anyifacemember",
-            Glue::FnTakesValue => "fntakesvalue",
-            Glue::FnLength => "fnlength",
-            Glue::FnName => "fnname",
-            Glue::FnKind => "fnkind",
-            Glue::ArrowDefault(_) => "arrowdefault",
-            Glue::ArrowCode(_) => "arrowcode",
-            Glue::AnyNumeric => "anynumeric",
-            Glue::AnyNumericOrError => "anynumericorerror",
-            Glue::AnyNumberError => "anynumbererror",
-            Glue::Uncaught => "uncaught",
-            Glue::ReportMain => "reportmain",
-            Glue::CallPlain => "callplain",
-            Glue::AnyErrorInto => "anyerrorinto",
-            Glue::AnyNumericExact => "anynumericexact",
-            Glue::AnyNumericFits => "anynumericfits",
-            Glue::AnyNeverCall => "anynevercall",
-            Glue::AnyUnbox => "anyunbox",
-            Glue::AnyUnboxTry => "anyunboxtry",
-            Glue::AnyUnboxKept => "anyunboxkept",
-            Glue::AnyUnboxTryKept => "anyunboxtrykept",
-            Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
-            Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
-            Glue::AnyWalk(_) => "anywalk",
-            Glue::AnyFill(_) => "anyfill",
-            Glue::AnyElements => "anyelements",
-            Glue::AnyItemsFit => "anyitemsfit",
-            Glue::AnyMembersFit => "anymembersfit",
-            Glue::AnyNumbersKept => "anynumberskept",
-            Glue::JsText => "jstext",
-            Glue::ViewDrop => "viewdrop",
-            Glue::MirrorDrop => "mirrordrop",
-            Glue::CellRelease => "cellrelease",
-            Glue::WatchLocked => "watchlocked",
-            Glue::EnvReplaced => "envreplaced",
-            Glue::ToAny => "toany",
-            Glue::ToAnyParam => "toanyparam",
-            Glue::FromAny => "fromany",
-            Glue::FromAnyView => "fromanyview",
-            Glue::FromAnyKept => "fromanykept",
-            Glue::FromAnyViewKept => "fromanyviewkept",
-        }
-    }
-
     /// (VIR params, VIR return type).
     fn sig(self) -> (Vec<Ty>, Ty) {
         use Ty::*;
@@ -583,6 +463,8 @@ impl Glue {
             Glue::AnyWalk(of) | Glue::AnyFill(of) => of.glue().sig(),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
+            Glue::AnyWritten => (vec![Ptr, Ptr], Bool),
+            Glue::AnyWrittenIn => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught | Glue::ReportMain | Glue::CallPlain => {
                 (vec![Ptr], Unit)
@@ -737,6 +619,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyWalk(of) | Glue::AnyFill(of) => lw.any_part_body(&args, (g, of), ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
+            Glue::AnyWritten => lw.written_start_body(args[0], args[1], ty),
+            Glue::AnyWrittenIn => {
+                lw.keeps_members = true;
+                lw.written_body([args[0], args[1], args[2]], ty);
+            }
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], (a(1), a(2)), ty),

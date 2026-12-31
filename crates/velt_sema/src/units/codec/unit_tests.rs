@@ -294,7 +294,7 @@ fn checks(cx: &Ctx) -> Checked {
     let mut deep = cx.clone();
     deep.thaw_defs();
     let mut init = crate::hir::Expr {
-        kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Int(1)),
+        kind: crate::hir::ExprKind::Lit(crate::hir::Lit::Int(velt_common::U128::new(1))),
         ty: TyId(0),
         span: velt_common::Span::DUMMY,
     };

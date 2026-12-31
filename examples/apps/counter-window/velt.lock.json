@@ -1,11 +1,11 @@
 {
   "version": 1,
   "allowNative": [
-    "gui"
+    "velt/gui"
   ],
   "packages": [
     {
-      "name": "gui",
+      "name": "velt/gui",
       "version": "0.1.0",
       "source": "path+../../../packages/gui"
     }

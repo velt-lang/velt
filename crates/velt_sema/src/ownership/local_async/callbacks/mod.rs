@@ -169,11 +169,17 @@ pub(super) fn check_crossing_callbacks(
             }
         }
         let mut dynamic = types::Dynamic::with_fn_fields();
+        dynamic.by_store = (!g.elements.is_empty()).then_some(&g.elements);
         let found = &roots[rooted..];
         types::crossing_fns(cx, found, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = roots.len();
         // A field of a function type that crosses takes what is stored in it along, as in [`super`]
         // (`Propagation::cross_fn_fields`), and only an open one what its type fits.
+        for (n, w) in dynamic.stored {
+            if flags[n] & CROSSES != 0 || w.boundary == Boundary::Install {
+                work.push((n, w));
+            }
+        }
         for (key, ty, w) in dynamic.fn_fields {
             if !g.fn_fields.is_open(&key) {
                 // As by its type below: only what crosses from the program, and is seen to cross.

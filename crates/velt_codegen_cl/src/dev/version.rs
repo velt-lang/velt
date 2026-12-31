@@ -13,8 +13,8 @@ use velt_vir::vir;
 use super::notes::NoteCode;
 use crate::module::{build_module_cached, DevFunction, How, Naming};
 
-/// Address space reserved for one version's code, data and unwind records (committed up front
-/// on Windows, see `jit_memory`): the first version gets the most; later ones only hold the
+/// Address space reserved for one version's code, data and unwind records (on Windows committed until the
+/// version is finished, see `jit_memory`): the first version gets the most; later ones only hold the
 /// functions that changed.
 const FIRST_ARENA: usize = 128 << 20;
 const MIN_ARENA: usize = 4 << 20;
@@ -43,6 +43,8 @@ pub(crate) struct Inputs<'a> {
     pub runtime: &'a [(String, usize)],
     /// The session's first version (sizes its arena).
     pub first: bool,
+    /// The threads to compile on.
+    pub jobs: usize,
     /// Describe the code to debuggers (`debug_info::jit`).
     pub debug_info: bool,
     /// The statics of the program this version imports under a symbol (in `imports`) instead of
@@ -67,6 +69,7 @@ pub(crate) fn compile(
         imports,
         runtime,
         first,
+        jobs,
         debug_info,
         shared_statics,
         wanted_statics,
@@ -101,7 +104,7 @@ pub(crate) fn compile(
             kept: None,
             ready: None,
             used,
-            jobs: velt_vir::parallel::jobs(),
+            jobs,
         },
     )?;
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -135,8 +138,8 @@ pub(crate) fn compile(
     #[cfg(not(unix))]
     let _ = debug_info;
     let address = |id| module.get_finalized_function(id) as usize;
-    let code = built.funcs.iter().map(|id| id.map(address)).collect();
-    let trampolines = names
+    let code: Vec<Option<usize>> = built.funcs.iter().map(|id| id.map(address)).collect();
+    let trampolines: Vec<Option<usize>> = names
         .iter()
         .zip(&built.references)
         .map(|(name, &id)| name.trampoline.as_ref().map(|_| address(id)))
@@ -145,6 +148,10 @@ pub(crate) fn compile(
         .filter_map(|&i| Some((i, *built.statics.get(i)?)))
         .map(|(i, id)| (i, module.get_finalized_data(id).0 as usize))
         .collect();
+    #[cfg(windows)]
+    if let Some(&at) = code.iter().chain(&trampolines).flatten().next() {
+        crate::jit_memory::give_back(at);
+    }
     Ok(Version {
         bytes,
         code,

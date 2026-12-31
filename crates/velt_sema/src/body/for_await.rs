@@ -174,9 +174,9 @@ impl FnCx<'_, '_> {
             span: at,
         };
         let kind = S::Try {
-            body: block(body),
+            body: Box::new(block(body)),
             catch: None,
-            finally: Some(block(vec![close])),
+            finally: Some(Box::new(block(vec![close]))),
         };
         Self::push(out, kind, p.span);
     }
@@ -420,7 +420,7 @@ fn when(cond: hir::Expr, then: Vec<hir::Stmt>, at: Span) -> hir::Stmt {
         span: at,
     };
     let kind = S::If {
-        cond,
+        cond: Box::new(cond),
         then,
         els: None,
     };

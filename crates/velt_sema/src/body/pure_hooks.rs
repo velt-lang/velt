@@ -61,7 +61,7 @@ pub(crate) fn literal_args(args: &[crate::hir::Expr]) -> Vec<Option<u128>> {
     use crate::hir::{ExprKind as E, Lit};
     fn literal(e: &crate::hir::Expr) -> Option<u128> {
         match &e.kind {
-            E::Lit(Lit::Int(v)) => Some(*v),
+            E::Lit(Lit::Int(v)) => Some(v.get()),
             E::Cast(inner) => literal(inner),
             _ => None,
         }

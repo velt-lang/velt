@@ -78,8 +78,7 @@ impl FnLower<'_, '_> {
         else {
             return None;
         };
-        let string =
-            matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(k)) if k == TAG_STRING as u128);
+        let string = matches!(rhs.kind, hir::ExprKind::Lit(hir::Lit::Int(k)) if k == velt_common::U128::new(TAG_STRING as u128));
         let ([a], true, hir::BinOp::Eq) = (args.as_slice(), string, op) else {
             return None;
         };

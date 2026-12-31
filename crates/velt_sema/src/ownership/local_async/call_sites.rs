@@ -420,7 +420,7 @@ impl Visit for Named<'_> {
             E::New { def, type_args, .. } | E::AdtLit { def, type_args, .. }
                 if !type_args.is_empty() =>
             {
-                let site = (self.owner, type_args.clone());
+                let site = (self.owner, type_args.to_vec());
                 self.news.entry(*def).or_default().push(site);
             }
             _ => {}

@@ -459,7 +459,7 @@ impl FnCx<'_, '_> {
                 };
                 hir::Stmt {
                     kind: S::If {
-                        cond,
+                        cond: Box::new(cond),
                         then,
                         els: None,
                     },
