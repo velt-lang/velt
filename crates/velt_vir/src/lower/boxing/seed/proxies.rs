@@ -54,6 +54,8 @@ impl Cx<'_> {
             shapes: p.shapes.clone(),
             arrays,
             records,
+            // (`Cx::take_can_throw` has them.)
+            ..Standing::default()
         }
     }
 

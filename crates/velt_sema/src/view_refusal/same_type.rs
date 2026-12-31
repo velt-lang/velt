@@ -2,6 +2,16 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+use rustc_hash::FxHashMap;
+
+/// What one look at the program's views asks again and again, and nothing in it changes.
+#[derive(Clone, Default)]
+pub(crate) struct LookKept {
+    /// [`Ctx::one_type`]'s answers.
+    one: FxHashMap<(TyId, TyId), bool>,
+    /// [`crate::any_iface_sites::held_types`], a walk over the whole program.
+    held: Option<Vec<TyId>>,
+}
 
 impl Ctx<'_> {
     /// Are `a` and `b` one type once lowered, so that a value of one is a value of the other?
@@ -9,24 +19,48 @@ impl Ctx<'_> {
         if self.same_plain(a, b) {
             return true;
         }
-        if let Some(&one) = self.one_types.as_ref().and_then(|m| m.get(&(a, b))) {
+        if let Some(&one) = self.one_types.as_ref().and_then(|m| m.one.get(&(a, b))) {
             return one;
         }
         let (x, y) = (self.without_readonly(a), self.without_readonly(b));
         let one = self.one_shape(x, y, &mut vec![]);
         if let Some(known) = &mut self.one_types {
-            known.insert((a, b), one);
+            known.one.insert((a, b), one);
         }
         one
     }
 
-    /// Runs `f`, in which no type gets another shape: what [`Self::one_type`] says is looked up. A
-    /// pass over the pairs of a program's types asks of the same two again and again.
+    /// Runs `f`, in which no type gets another shape and no conversion is added: what
+    /// [`Self::one_type`] and [`Self::held_in_look`] say is looked up. A pass over the pairs of a
+    /// program's types asks of the same again and again.
     pub(super) fn with_types_kept<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        if self.one_types.is_some() {
+            return f(self);
+        }
         self.one_types = Some(Default::default());
+        crate::check_work::add_view_look();
         let out = f(self);
         self.one_types = None;
         out
+    }
+
+    /// The types of the values held as `any`: `walk`'s answer, once in a look.
+    pub(crate) fn held_in_look(&mut self, walk: fn(&mut Self) -> Vec<TyId>) -> Vec<TyId> {
+        if let Some(held) = self.one_types.as_ref().and_then(|k| k.held.clone()) {
+            // The debug compiler's comparison that a look changes nothing of it.
+            #[cfg(debug_assertions)]
+            assert!(
+                held == walk(self),
+                "ICE: the types held as `any` changed within one look at the views"
+            );
+            return held;
+        }
+        let held = walk(self);
+        if let Some(kept) = &mut self.one_types {
+            crate::check_work::add_look_held_walk();
+            kept.held = Some(held.clone());
+        }
+        held
     }
 
     /// Are erased types `a` and `b` one, anonymous object types by their fields? Not by their

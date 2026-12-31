@@ -1,0 +1,23 @@
+// check: no leaks
+// The TypeError of a read through a view in an async function rejects its promise (#8084).
+type I = { n: number };
+const g: any = JSON.parse('{"n":4}');
+const c = g as I;
+async function later(o: I): Promise<number> { await Promise.resolve(); return o.n; }
+async function twice(o: I): Promise<number> { return 2 * (await later(o)); }
+async function* steps(o: I): AsyncGenerator<number> { yield 1; yield o.n; }
+console.log(await twice(c));
+g.n = "x";
+try {
+  console.log(await twice(c));
+} catch (e) {
+  console.log("caught", e instanceof TypeError);
+}
+try {
+  for await (const s of steps(c)) console.log(s);
+} catch (e) {
+  console.log("step", e instanceof TypeError);
+}
+const settled = await Promise.allSettled([later(c), later({ n: 1 })]);
+console.log(settled.map((s) => s.status).join());
+console.log(await later(c).catch(() => -1));

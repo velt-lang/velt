@@ -96,6 +96,7 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
     string_tag_root(cx);
+    added_keys_root(cx);
     fn_views(cx);
 }
 
@@ -106,6 +107,19 @@ fn string_tag_root(cx: &mut Ctx) {
     let waits = (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == STRING_TAG);
     if waits && cx.names_string_tag() {
         super::note_std_uses(cx, vec![STRING_TAG.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "the program adds a field to an object of a class of std's" (`Views::added_classes`),
+/// which `JSON.stringify` of a `Map` or a `Set` held as `any` then writes (std/encoding/json/any.velt).
+pub(super) const ADDED_KEYS: &str = "addedKeys";
+
+/// Notes [`ADDED_KEYS`] for `stdUsed` in such a program: no other checks or has the code.
+fn added_keys_root(cx: &mut Ctx) {
+    let std = velt_common::std_modules::CANONICAL_PREFIX;
+    let classes = &cx.object_impls.views.added_classes;
+    if classes.iter().any(|name| name.starts_with(std)) {
+        super::note_std_uses(cx, vec![ADDED_KEYS.to_string()], vec![]);
     }
 }
 

@@ -163,6 +163,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
   } else if (writesEmpty(t)) {
     // A subclass's instance is written as its class; the collection itself has no enumerable
     // own properties: `{}`, as in Node (`Object.fromEntries(m)` writes a map's entries).
+    // One with a key the program added is written as the `any` it converts to, which lists it.
+    if (t.keepsKeys) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (keepsKeys(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    }
     writeSubclasses(out, model, t, v, key, raw);
     out.line(`w.append("{}");`);
   } else if (t.kind == "record") {

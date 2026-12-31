@@ -20,7 +20,8 @@
 //! definite assignment, so its only assignment dominates every reachable read. Blocks are
 //! translated in VIR order, which need not follow dominance; a read that comes before the
 //! assignment in that order (or a second assignment the count missed) is recorded, and the
-//! function is translated again with those locals as variables.
+//! function is translated again with those locals as variables. Where the others still are too many,
+//! those that are never alive at the same time share a variable (`shared_vars`).
 
 mod atomic;
 mod binary;
@@ -31,6 +32,9 @@ mod half;
 mod operand;
 mod place;
 mod rounding;
+mod shared_vars;
+#[cfg(test)]
+mod shared_vars_tests;
 mod simd;
 mod simd_half;
 mod simd_partial;
@@ -394,7 +398,7 @@ fn allocate_locals(
     };
     // Memory locals: debug info finds a described local's slot by its key; the others share
     // slots where their live ranges allow (`slots`).
-    let keyed = |i: usize| describe && function.locals[i].debug.is_some();
+    let keyed = |i: usize| describe && function.locals[i].debug().is_some();
     let plan = slots::plan(program, function, in_memory, &keyed)?;
     // Cranelift's frame offsets are 32-bit, and past them it panics.
     let frame: u64 = (plan.slots.iter())
@@ -436,15 +440,22 @@ fn allocate_locals(
     let mut shown = vec![false; split.fields.len()];
     if describe {
         for (i, local) in function.locals.iter().enumerate() {
-            if local.debug.is_some() && !shown.is_empty() {
+            if local.debug().is_some() && !shown.is_empty() {
                 shown[pointer(i).map_or(i, |(to, _)| to.0 as usize)] = true;
             }
         }
     }
+    // Not those debug info finds: the shadow slot goes by the variable.
+    let shared = shared_vars::plan(function, |i| {
+        let split = split.fields.get(i).is_some_and(Option::is_some) || pointer(i).is_some();
+        let register = !(in_memory[i] || single[i] || function.locals[i].ty == Ty::Unit);
+        register && !split && !keyed(i)
+    });
+    let shared = |i: usize| (shared.as_ref()).map_or(i, |with| with[i] as usize);
     let mut struct_slots = FxHashMap::default();
     let mut next = function.locals.len();
     for (i, local) in function.locals.iter().enumerate() {
-        let shadow = describe && local.debug.is_some();
+        let shadow = describe && local.debug().is_some();
         if let Some(Some(split)) = split.fields.get(i) {
             let slot = match shown[i] {
                 true => Some(keyed_slot(builder, i, local.ty)?),
@@ -489,6 +500,7 @@ fn allocate_locals(
                 }
                 Storage::Value(i as u32)
             }
+            _ if shared(i) != i => storage[shared(i)],
             ty => {
                 let var = builder.declare_var(scalar_type(ty));
                 if shadow {
@@ -501,7 +513,7 @@ fn allocate_locals(
         });
     }
     for (i, local) in function.locals.iter().enumerate() {
-        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug.is_some()) else {
+        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug().is_some()) else {
             continue;
         };
         if let Some(&slot) = struct_slots.get(&to.0) {
