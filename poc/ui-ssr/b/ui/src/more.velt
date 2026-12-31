@@ -1,0 +1,113 @@
+// The server's half of ui/browser/more.ts and state.ts: written as the browser first shows them.
+
+import { escapeHtml } from "velt/text";
+import type { Cx } from "./cx";
+import { jsxWriteChild } from "./jsx-runtime";
+import type { Child } from "./jsx-runtime";
+import { Signal } from "./signal";
+
+/** An object whose fields are followed; on the server it is the object itself. */
+export function state<T>(it: T): T {
+  return it;
+}
+
+export function raw<T>(it: T): T {
+  return it;
+}
+
+function open(cx: Cx, tag: string, name: string | undefined, classes: string | undefined): void {
+  cx.out.append(tag);
+  attr(cx, "name", name);
+  attr(cx, "class", classes);
+}
+
+function attr(cx: Cx, name: string, value: string | undefined): void {
+  if (value != null) {
+    cx.out.append(` ${name}="${escapeHtml(value)}"`);
+  }
+}
+
+export function TextArea(props: { name?: string; class?: string; model: Signal<string> }, cx: Cx): void {
+  open(cx, "<textarea", props.name, props.class);
+  // The parser drops a line break that comes first.
+  cx.out.append(props.model.value.startsWith("\n") ? ">\n" : ">");
+  cx.out.append(escapeHtml(props.model.value));
+  cx.out.append("</textarea>");
+}
+
+export function Radio(
+  props: { name?: string; class?: string; model: Signal<string>; value: string },
+  cx: Cx,
+): void {
+  open(cx, "<input type=\"radio\"", props.name, props.class);
+  attr(cx, "value", props.value);
+  cx.out.append(props.model.value === props.value ? " checked>" : ">");
+}
+
+export function Tick(
+  props: { name?: string; class?: string; model: Signal<string[]>; value: string },
+  cx: Cx,
+): void {
+  open(cx, "<input type=\"checkbox\"", props.name, props.class);
+  attr(cx, "value", props.value);
+  cx.out.append(props.model.value.includes(props.value) ? " checked>" : ">");
+}
+
+export function Select(
+  props: {
+    name?: string;
+    class?: string;
+    model: Signal<string>;
+    options: { value: string; label: string }[];
+  },
+  cx: Cx,
+): void {
+  open(cx, "<select", props.name, props.class);
+  cx.out.append(">");
+  for (const o of props.options) {
+    cx.out.append("<option");
+    attr(cx, "value", o.value);
+    cx.out.append(o.value === props.model.value ? " selected>" : ">");
+    cx.out.append(escapeHtml(o.label));
+    cx.out.append("</option>");
+  }
+  cx.out.append("</select>");
+}
+
+/** A signal seen another way: `get` for the input, `set` for the signal. */
+export function view<A, B>(of: Signal<A>, get: (a: A) => B, set: (b: B, old: A) => A): Signal<B> {
+  return new Signal<B>(get(of.value));
+}
+
+export function trimmed(of: Signal<string>): Signal<string> {
+  return new Signal<string>(of.value);
+}
+
+export function numeric(of: Signal<number>): Signal<string> {
+  return new Signal<string>(`${of.value}`);
+}
+
+/** The browser puts it at the end of the body; the server writes nothing. */
+export function Portal(props: { children: Child }, cx: Cx): void {}
+
+/** What fails in `children` is cut out whole, and `fallback` stands in its place. */
+export function ErrorScope(
+  props: { fallback: (message: string, retry: () => void, cx: Cx) => void; children: Child },
+  cx: Cx,
+): void {
+  const scope = cx.scope;
+  const before = cx.out.length;
+  const parts = cx.parts.length as i64;
+  const holes = cx.holes.length as i64;
+  try {
+    jsxWriteChild(cx, props.children);
+  } catch (e) {
+    cx.scope = scope;
+    cx.cutTo(before, parts, holes);
+    const message = e instanceof Error ? e.message : `${e}`;
+    // The browser is told that it failed here, so that it takes over the fallback.
+    cx.out.append("<!--!-->");
+    props.fallback(message, () => {}, cx);
+    cx.out.append("<!--/!-->");
+  }
+}

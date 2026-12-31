@@ -24,6 +24,11 @@ export function writeComponent<P>(setup: Setup<P>, props: P, cx: Cx): void {
   cx.scope = scope;
 }
 
+/** The value of this moment, for setup: the browser does not follow it. */
+export function first<T>(read: () => T): T {
+  return read();
+}
+
 const FAILED = "This part could not be loaded.";
 
 // The component asked for data in its setup. What it can't show without (`cx.load`) holds back

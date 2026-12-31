@@ -309,10 +309,10 @@ class ChildPart implements Part {
     const setup = c.setup as ((props: any, cx: Cx) => () => unknown) | undefined;
     if (setup === undefined) {
       this.own = owner;
-      this.effect = new Effect(() => {
+      this.effect = new Effect(guarded(owner, () => {
         const v = c(props);
         build(() => owned(this.own, () => this.show(v)));
-      }, owner.depth, true, (e) => (props.render = e));
+      }), owner.depth, true, (e) => (props.render = e));
       return;
     }
     const own = (this.own = new Owner(owner));
@@ -320,10 +320,10 @@ class ChildPart implements Part {
     const render = build(() => owned(own, () => setup(props, cx)));
     const mark = cx.late.length > 0 && at.hydrate && at.next instanceof Comment ? at.next : null;
     if (mark !== null) at.prev = mark;
-    this.effect = new Effect(() => {
+    this.effect = new Effect(guarded(own, () => {
       const v = cx.ready() ? render() : null;
       build(() => owned(own, () => this.show(v)));
-    }, own.depth, true, (e) => (props.render = e));
+    }), own.depth, true, (e) => (props.render = e));
     if (mark !== null) {
       const end = at.next as Comment;
       at.prev = end;
@@ -372,6 +372,163 @@ class ChildPart implements Part {
     if (this.c.setup !== undefined) this.own.end();
     this.effect.end();
     this.inner!.end();
+  }
+}
+
+/** A component of the library with a part of its own. */
+export function builtIn(part: new (v: Child, at: Cursor) => Part, more: object = {}): (props: any) => unknown {
+  return Object.assign(() => null, { part }, more);
+}
+
+/** `run`, whose errors go to the nearest error scope that is already in the page. */
+function guarded(by: Owner, run: () => void): () => void {
+  let first = true;
+  return () => {
+    if (first) {
+      first = false;
+      return run(); // While it is placed, an error goes up to the scope that places it.
+    }
+    try {
+      run();
+    } catch (e) {
+      for (let o: Owner | null = by; o !== null; o = o.outer) {
+        const failed = scopes.get(o);
+        if (failed !== undefined) return failed(e);
+      }
+      throw e;
+    }
+  };
+}
+const scopes = new WeakMap<Owner, (e: unknown) => void>();
+
+export class ErrorPart implements Part {
+  key: Key;
+  private own: Owner;
+  private inner!: Part;
+  private failed = false;
+
+  constructor(private v: Child, at: Cursor) {
+    this.key = v.key;
+    this.own = new Owner(owner);
+    this.inner = this.place(at);
+  }
+
+  private place(at: Cursor): Part {
+    const before = at.prev, { parent } = at;
+    this.failed = false;
+    const own = (this.own = new Owner(this.own.outer));
+    scopes.set(own, (e) => this.fail(e));
+    const mark = at.hydrate ? at.next : null;
+    if (mark instanceof Comment && mark.data === "!") return this.takeFailed(at, mark);
+    try {
+      return owned(own, () => part(this.v.props.children, at));
+    } catch (e) {
+      // Nothing of the half stays, nor of what the server wrote for it.
+      own.end();
+      const stop = at.hydrate ? null : at.next;
+      if (at.hydrate) while ((before === null ? parent.firstChild : before.nextSibling) !== null) parent.removeChild((before === null ? parent.firstChild : before.nextSibling)!);
+      else while ((before === null ? parent.firstChild : before.nextSibling) !== stop) parent.removeChild((before === null ? parent.firstChild : before.nextSibling)!);
+      at.prev = before;
+      return this.fallback(e, new Cursor(parent, before, false), at);
+    }
+  }
+
+  /** It failed on the server, which wrote the fallback between two marks: tried here beside the page. */
+  private takeFailed(at: Cursor, mark: Comment): Part {
+    const aside = document.createDocumentFragment(), { parent } = at;
+    parent.removeChild(mark);
+    let made: Part;
+    let fits = false;
+    try {
+      made = owned(this.own, () => part(this.v.props.children, new Cursor(aside, null, false)));
+      fits = true;
+    } catch (e) {
+      this.own.end();
+      made = this.fallback(e, at);
+    }
+    for (let n = at.next; n !== null; n = at.next) {
+      parent.removeChild(n);
+      if (n instanceof Comment && n.data === "/!") break;
+    }
+    if (fits) {
+      const { last } = made;
+      parent.insertBefore(aside, at.next);
+      at.prev = last;
+    }
+    return made;
+  }
+
+  private fallback(e: unknown, at: Cursor, outer?: Cursor): Part {
+    this.failed = true;
+    const message = e instanceof Error ? e.message : String(e);
+    const made = owned(this.own, () => part((this.v.props.fallback as any)(message, () => this.retry()), at));
+    if (outer !== undefined) outer.prev = at.prev;
+    return made;
+  }
+
+  private swap(make: (at: Cursor) => Part): void {
+    const old = this.inner, { first } = old;
+    const at = new Cursor(first.parentNode!, first.previousSibling, false);
+    old.end();
+    this.own.end();
+    this.inner = build(() => make(at));
+    removeNodes(old);
+  }
+  private fail(e: unknown): void {
+    this.swap((at) => this.fallback(e, at));
+  }
+  /** After what else the handler changed has reached the page. */
+  private retry(): void {
+    const { own } = this;
+    queueMicrotask(() => { if (this.failed && this.own === own) this.swap((at) => this.place(at)); });
+  }
+
+  get first(): Node {
+    return this.inner.first;
+  }
+  get last(): Node {
+    return this.inner.last;
+  }
+  patch(v: unknown): boolean {
+    if (!(v instanceof Child) || v.c !== this.v.c || v.key !== this.key) return false;
+    this.v = v;
+    if (!this.failed) {
+      try {
+        const now = owned(this.own, () => patched(this.inner, v.props.children));
+        // A component below that failed has put the fallback here already.
+        if (!this.failed) this.inner = now;
+      } catch (e) {
+        this.fail(e);
+      }
+    }
+    return true;
+  }
+  end(): void {
+    this.inner.end();
+    this.own.end();
+  }
+}
+
+export class PortalPart implements Part {
+  key: Key;
+  first: Node;
+  private inner: Part;
+  constructor(private v: Child, at: Cursor) {
+    this.key = v.key;
+    this.first = at.put(new Text(""));
+    this.inner = part(v.props.children, new Cursor(document.body, document.body.lastChild, false));
+  }
+  get last(): Node {
+    return this.first;
+  }
+  patch(v: unknown): boolean {
+    if (!(v instanceof Child) || v.c !== this.v.c || v.key !== this.key) return false;
+    this.inner = patched(this.inner, v.props.children);
+    return true;
+  }
+  end(): void {
+    this.inner.end();
+    removeNodes(this.inner);
   }
 }
 
@@ -474,7 +631,7 @@ function check(v: unknown[]): void {
 /** Puts `v` into the page. */
 export function part(v: unknown, at: Cursor): Part {
   if (v instanceof Block) return new BlockPart(v, at);
-  if (v instanceof Child) return new ChildPart(v, at);
+  if (v instanceof Child) return (v.c as any).part === undefined ? new ChildPart(v, at) : new (v.c as any).part(v, at);
   if (Array.isArray(v)) return new ListPart(v, at);
   return new TextPart(at.text(textOf(v)), v);
 }

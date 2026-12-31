@@ -56,7 +56,7 @@ type With<A> = Omit<A, "class" | "hidden"> & Live & On;
 export type IntrinsicElements = Omit<Html0, "a" | "button" | "input" | "form" | "li" | "span"> & {
   a: With<AnchorAttrs>;
   button: Omit<With<ButtonAttrs>, "disabled"> & { disabled?: boolean | Signal<boolean> | Computed<boolean> };
-  input: With<InputAttrs> & { model?: Signal<string> };
+  input: With<InputAttrs> & { model?: Signal<string> | Signal<boolean> };
   form: With<FormAttrs>;
   li: With<HtmlAttrs>;
   span: With<HtmlAttrs>;
@@ -105,7 +105,7 @@ export function jsxAttr(name: string, v: AttrValue): string {
   if (typeof now === "string") {
     return ` ${name === "model" ? "value" : name}="${escapeHtml(now)}"`;
   }
-  return now ? ` ${name}` : "";
+  return now ? ` ${name === "model" ? "checked" : name}` : "";
 }
 
 function cssOf(style: Style): string {

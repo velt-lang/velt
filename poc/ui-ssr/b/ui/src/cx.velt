@@ -113,13 +113,14 @@ export class Cx {
     this.scope = new Scope(make, value, this.scope);
   }
 
-  /** Drops what was written after the first `length` characters, and what waits in it. */
-  cutBack(length: i64): void {
-    const kept = (this.parts.length > 0 ? this.parts[0] : this.out).take().slice(0, length);
+  /** Drops what was written since there were `length` characters in the output, `parts` finished ones and `holes`. */
+  cutTo(length: i64, parts: i64, holes: i64): void {
+    const last = (this.parts.length as i64) > parts ? this.parts[parts as usize] : this.out;
+    const kept = last.take().slice(0, length);
     this.out = new StringBuilder(16384);
     this.out.append(kept);
-    this.parts = [];
-    this.holes = [];
+    this.parts = this.parts.slice(0, parts);
+    this.holes = this.holes.slice(0, holes);
   }
 
   /** Starts loading what the component needs; the browser gets the value with the page. */

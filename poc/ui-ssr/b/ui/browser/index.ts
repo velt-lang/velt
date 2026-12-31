@@ -7,6 +7,8 @@ import type { Element } from "./jsx-runtime";
 
 export { signal, computed, Signal, Computed } from "../../../ui/browser/signal";
 export { Cx, Loaded } from "./cx";
+export { raw, state } from "./state";
+export * from "./more";
 export type { Child, Element, UiEvent } from "./jsx-runtime";
 
 /** `setup` runs once for each place the component stands in; the function it gives runs again when something it read changes. */
