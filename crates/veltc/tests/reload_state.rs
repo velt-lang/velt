@@ -232,8 +232,9 @@ fn put(dir: &TestDir, file: &str, text: &str) {
 }
 
 /// A program of top-level statements, `change` among them, whose variable `w` is made of a constant of another
-/// module. It shows `w` whenever that is another.
-fn top_level(change: &str) -> (Dev, TestDir) {
+/// module. It shows `w` whenever that is another. (The program is the last of the two, so that it ends before its
+/// directory goes.)
+fn top_level(change: &str) -> (TestDir, Dev) {
     let dir = TestDir::new();
     put(&dir, "lib.velt", "export const K = 6;\n");
     let program = format!(
@@ -252,7 +253,7 @@ setInterval(show, 5);
     );
     put(&dir, "main.velt", &program);
     let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
-    (dev, dir)
+    (dir, dev)
 }
 
 /// What top-level statements did to a variable they don't do again to one that is made again: the program
@@ -260,7 +261,7 @@ setInterval(show, 5);
 #[test]
 fn a_variable_that_top_level_statements_changed_restarts_the_program() {
     let each = |(change, was, is): (&str, &str, &str)| {
-        let (dev, dir) = top_level(change);
+        let (dir, dev) = top_level(change);
         dev.wait_stdout(dev.mark(), was).expect("starts");
         let mark = dev.mark();
         put(&dir, "lib.velt", "export const K = 7;\n");
@@ -305,7 +306,7 @@ setTimeout(() => { w = app.r.length * 10 + app.r[0]; }, 1);",
 /// that runs.
 #[test]
 fn a_variable_that_only_functions_change_is_made_again() {
-    let (dev, dir) = top_level("function more(): void { w += 10; }\nsetTimeout(more, 1);");
+    let (dir, dev) = top_level("function more(): void { w += 10; }\nsetTimeout(more, 1);");
     dev.wait_stdout(dev.mark(), "shows 16 1").expect("starts");
     let mark = dev.mark();
     put(&dir, "lib.velt", "export const K = 7;\n");
