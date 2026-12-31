@@ -9,13 +9,12 @@
 //   it). Lowering passes a share of the element instead of a borrow when the array is one
 //   other references may reach (velt_vir stabilize.rs), so the argument stays valid when a
 //   push moves the buffer or a `pop` drops the element. The methods visit the indices below
-//   the length they started with, and stop at the length the callback leaves when it is
-//   shorter: `forEach`, `filter`, `reduce`, `some` and `every` skip the missing indices as JS
-//   does; JS's `find` family visits them with `undefined`, which a `T` cannot be; `map`, whose
-//   JS result would have holes, panics. `mayAlias(this)` is a constant, false when
-//   no other reference to an array of this type can exist: the length cannot change then, and
-//   the plain loop on `this.length` is all that is compiled. Otherwise the loop compares the
-//   index with one bound `n`, lowered after a callback shortened the array.
+//   the length they started with, each where the array has it by then: `forEach`, `filter`,
+//   `reduce`, `some` and `every` skip the missing indices as JS does, and visit what a callback
+//   pushed there after it removed another; JS's `find` family visits them with `undefined`,
+//   which a `T` cannot be; `map`, whose JS result would have holes, panics. `mayAlias(this)` is
+//   a constant, false when no other reference to an array of this type can exist: the length
+//   cannot change then, and the plain loop on `this.length` is all that is compiled.
 // - Methods that return elements *out of* the array (`find`, `filter`, `slice`, `concat`) return
 //   the elements themselves, like JS: objects are shared (another reference to the same object,
 //   a count increment), numbers, bool and strings are copied.
@@ -56,12 +55,12 @@ extend<T> Array<T> {
       }
       return;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      f(this[i], i as i64);
-      if (this.length < n) {
-        n = this.length;
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
       }
+      f(this[i], i as i64);
     }
   }
 
@@ -93,11 +92,9 @@ extend<T> Array<T> {
       return out;
     }
     const n = this.length;
-    let end = n;
-    for (let i: usize = 0; i < end; i++) {
-      out.push(f(this[i], i as i64));
-      if (this.length < end) {
-        end = this.length;
+    for (let i: usize = 0; i < n; i++) {
+      if (i < this.length) {
+        out.push(f(this[i], i as i64));
       }
     }
     if (out.length < n) {
@@ -126,8 +123,11 @@ extend<T> Array<T> {
       }
       return out;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (needsDrop(this[i]) && isUnique(this)) {
         // Nothing `keep` can reach leads to the array: the element is still there. (A number is
         // held for nothing.)
@@ -142,9 +142,6 @@ extend<T> Array<T> {
           // it was written in two, and waits for that (half the time of the loop).
           out.push(share(x));
         }
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return out;
@@ -169,12 +166,12 @@ extend<T> Array<T> {
       }
       return acc;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      acc = f(acc, this[i], i as i64);
-      if (this.length < n) {
-        n = this.length;
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
       }
+      acc = f(acc, this[i], i as i64);
     }
     return acc;
   }
@@ -192,15 +189,15 @@ extend<T> Array<T> {
       }
       return undefined;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       // The element `pred` was given, whatever it did to the array.
       const x = share(this[i]);
       if (pred(x, i as i64)) {
         return x;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return undefined;
@@ -216,13 +213,13 @@ extend<T> Array<T> {
       }
       return -1;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (pred(this[i], i as i64)) {
         return i as i64;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return -1;
@@ -312,13 +309,13 @@ extend<T> Array<T> {
       }
       return false;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (pred(this[i], i as i64)) {
         return true;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return false;
@@ -340,13 +337,13 @@ extend<T> Array<T> {
       }
       return true;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (!pred(this[i], i as i64)) {
         return false;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return true;
