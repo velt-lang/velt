@@ -1,14 +1,15 @@
 // `component`, and what its setup is given.
 
-import type { Computed, Model as ModelOf, SignalOf } from "velvet/reactive";
-import type { AsyncState, DataKey, FetchContext } from "./data";
+import type { Computed, Model, SignalOf } from "velvet/reactive";
 import { Part } from "./element";
 import type { Child } from "./element";
 import type { ErrorScopeOptions } from "./errors";
 import type { Injectable } from "./inject";
-import type { EffectFn } from "./given";
+import type { EffectFn, UseDataFn } from "./given";
 import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, useDataOf, watchOf } from "./given";
 import type { Hook, Out } from "./out";
+import { modelOf } from "./model";
+import type { Bound } from "./model";
 import type { Ref } from "./ref";
 
 /**
@@ -24,23 +25,29 @@ export namespace Define {
   };
   /** What the component gives to a `ref` on its tag, with `expose`. */
   export type Expose<T> = { __exposed?: T };
-  /** A value the component shows and changes: `props.model.value`; on the tag a signal, `model={name}`. */
-  export type Model<T> = { model: ModelOf<T> };
+  /**
+   * A value the component shows and changes: `props.model.value`; on the tag a signal, `model={name}`, or
+   * a function that reads one field, `model={() => form.name}`.
+   */
+  export type Model<T> = { __model?: T };
 }
 
 export type SlotsOf<P> = P extends { __slots?: infer S } ? NonNullable<S> : {};
 export type ExposedOf<P> = P extends { __exposed?: infer T } ? NonNullable<T> : never;
-type Declares = "__slots" | "__exposed";
+export type ModelIn<P> = P extends { __model?: infer T } ? NonNullable<T> : never;
+type Plain<P> = "__slots" extends keyof P ? false : "__exposed" extends keyof P ? false : "__model" extends keyof P ? false : true;
+type Declares = "__slots" | "__exposed" | "__model";
 type OwnOf<P> = { [K in keyof P as K extends Declares ? never : K]: P[K] };
 
 /**
- * What may stand on the component's tag. It is `P` itself unless `P` declares a slot or something exposed:
+ * What may stand on the component's tag. It is `P` itself unless `P` declares a slot, a model or something exposed:
  * a tag is never given extras that the component doesn't have, as each costs every use of it.
  */
-export type Tag<P> = "__slots" extends keyof P
-  ? OwnOf<P> & { slots?: SlotsOf<P>; children?: Child } & RefOf<P>
-  : "__exposed" extends keyof P ? OwnOf<P> & RefOf<P> : P;
-type RefOf<P> = "__exposed" extends keyof P ? { ref?: Ref<ExposedOf<P>> } : {};
+export type Tag<P> = Plain<P> extends true ? P : More<P> & ("__model" extends keyof P ? { model: Bound<ModelIn<P>> } : {});
+/** What setup has of it: the same, but a model is always a `Model`. */
+export type Props<P> = Plain<P> extends true ? P : More<P> & ("__model" extends keyof P ? { model: Model<ModelIn<P>> } : {});
+type More<P> = OwnOf<P> & ("__slots" extends keyof P ? { slots?: SlotsOf<P>; children?: Child } : {}) &
+  ("__exposed" extends keyof P ? { ref?: Ref<ExposedOf<P>> } : {});
 
 export type Slots<P> = { default?: () => Child } & SlotsOf<P>;
 
@@ -125,8 +132,8 @@ export struct ContextOf<T, S, X> {
   get errorScope(): (options: ErrorScopeOptions) => void {
     return errorScopeOf(this.out);
   }
-  /** The page waits for it, on a server. `{ late: true }`: the page is sent before it, and it comes after. */
-  get useData(): <V>(key: DataKey, load: (context: FetchContext) => Promise<V>, options?: { late?: boolean }) => AsyncState<V> {
+  /** `useData(() => ["book", props.id], () => api.book(props.id))`. The page waits for it, on a server. `{ late: true }`: the page is sent before it, and it comes after. */
+  get useData(): UseDataFn {
     return useDataOf(this.out);
   }
   get expose(): (api: X) => void {
@@ -134,7 +141,27 @@ export struct ContextOf<T, S, X> {
     return (api) => out.expose(api);
   }
 }
-export type Context<P> = ContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+export type Context<P> = ContextOf<Props<P>, Slots<P>, ExposedOf<P>>;
+
+/** Known when `P` is compiled: its tag and its props are one type, so nothing has to be looked at. */
+function isPlain<P>(): bool {
+  const plain: any = undefined as (Plain<P> extends true ? undefined : null);
+  return plain === undefined;
+}
+
+/** The tag's props as setup has them: the same object, but for a model that was given as a function. */
+export function propsOf<P>(tag: Tag<P>, out: Out): Props<P> {
+  if (isPlain<P>()) {
+    return tag as Props<P>;
+  }
+  const given: any = tag;
+  if (typeof given.model !== "function") {
+    return given as Props<P>;
+  }
+  const all: any = { ...given };
+  all.model = modelOf<ModelIn<P>>(given.model as () => ModelIn<P>, out);
+  return all as Props<P>;
+}
 
 export function slotsOf(tag: any): any {
   const all: any = {};
@@ -156,7 +183,10 @@ export abstract class Made extends Part {
   abstract get setup(): any;
   /** The props of this use, for a target that compares them. */
   abstract get props(): any;
-  /** Runs the setup; the result writes what the component shows now. `props`: what setup is given in place of its own. */
+  /**
+   * Runs the setup; the result writes what the component shows now. `props`: what setup is given in place of its own; a
+   * `model` in it has been through `modelOf`.
+   */
   abstract start(out: Out, props?: any): (out: Out) => void;
 
   write(out: Out): void {
@@ -180,7 +210,7 @@ class MadeOf<P> extends Made {
     return this.own;
   }
   start(out: Out, props?: any): (out: Out) => void {
-    return this.run({ props: props === undefined ? this.own : (props as Tag<P>), out });
+    return this.run({ props: props === undefined ? propsOf<P>(this.own, out) : (props as Props<P>), out });
   }
 }
 

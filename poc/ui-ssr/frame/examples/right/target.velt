@@ -36,6 +36,9 @@ class Lines extends Out {
   errorScope(options: ErrorScopeOptions): void {}
   load(load: Load): void {}
   expose(api: any): void {}
+  writes(read: () => any): null {
+    return null;
+  }
 }
 
 const depth = defineInjectable<number>("depth", () => 0);
@@ -57,9 +60,20 @@ const Tree = component<{ name: string; below: string[] } & Define.Slot<"leaf", s
   };
 });
 
+const Input = component<Define.Model<string>>(({ props }) => (out) => out.text(props.model.value));
+const Form = component(({ signal }) => {
+  const form = signal({ name: "Ada", age: 3 });
+  const name = () => form.name;
+  return (out) => {
+    Input({ model: name }, out);
+    out.text(form.name);
+  };
+});
+
 function main() {
   const out = new Lines();
   Tree({ name: "top", below: ["mid", "low"], children: "a child" }, out);
   Tree({ name: "beside", below: [] }, out);
+  Form({}, out);
   console.log(out.lines.join("\n"));
 }

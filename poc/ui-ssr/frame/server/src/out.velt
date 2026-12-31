@@ -42,6 +42,9 @@ export class ServerOut extends Out {
     throw new Error("stub: lane server");
   }
   expose(api: any): void {}
+  writes(read: () => any): null {
+    return null;
+  }
 }
 
 /** What goes before the page: to be set before the first part of it is sent, else it throws. */

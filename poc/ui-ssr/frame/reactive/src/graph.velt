@@ -13,7 +13,8 @@ export abstract class Owner {
   abstract get active(): bool;
   /** Runs `run` as if it were called there. For what goes on after an `await`. */
   abstract within(run: () => void): void;
-  /** Ends all that was made in it: what is further in first, then its own, the last made first. A cleanup that throws stops none of the others. */
+  /** Ends all that was made in it. What is further in first: the cleanups of its effects, then its own (a component's
+   * onUnmounted), in each the last asked for first; then the same for this one. A cleanup that throws stops none of the others. */
   abstract end(): void;
 }
 

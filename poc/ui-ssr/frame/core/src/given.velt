@@ -3,7 +3,7 @@
 
 import { untrack } from "velvet/reactive";
 import type { Computed, SignalOf } from "velvet/reactive";
-import type { AsyncState, DataKey, FetchContext } from "./data";
+import type { AsyncState, FetchContext, Keyed } from "./data";
 import type { ErrorScopeOptions } from "./errors";
 import type { Injectable } from "./inject";
 import type { Hook, Moment, Out } from "./out";
@@ -17,7 +17,7 @@ export type ProvideFn = <V>(what: Injectable<V>, value: V) => void;
 export type InjectFn = <V>(what: Injectable<V>) => V;
 export type ErrorScopeFn = (options: ErrorScopeOptions) => void;
 export type UseDataFn = <V>(
-  key: DataKey,
+  key: Keyed,
   load: (context: FetchContext) => Promise<V>,
   options?: { late?: boolean },
 ) => AsyncState<V>;
@@ -59,6 +59,6 @@ export function errorScopeOf(out: Out): ErrorScopeFn {
   return (options) => out.errorScope(options);
 }
 export function useDataOf(out: Out): UseDataFn {
-  return <V>(key: DataKey, load: (context: FetchContext) => Promise<V>, options?: { late?: boolean }): AsyncState<V> =>
+  return <V>(key: Keyed, load: (context: FetchContext) => Promise<V>, options?: { late?: boolean }): AsyncState<V> =>
     out.useData(key, load, options?.late ?? false);
 }

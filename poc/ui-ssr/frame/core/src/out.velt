@@ -1,10 +1,10 @@
 // `Out`: where a component writes what it shows, and whose it is. A target has a class of its own that
 // extends this one, and makes one for each request (a server) or for each window, page or terminal.
 
-import { Computed, effect, onCleanup, signal as signalFor } from "velvet/reactive";
+import { Computed, effect, onCleanup, signal as signalFor, untrack } from "velvet/reactive";
 import type { SignalOf } from "velvet/reactive";
 import { AsyncState, keyText } from "./data";
-import type { DataKey, FetchContext, Load } from "./data";
+import type { FetchContext, Keyed, Load } from "./data";
 import type { Child, Key } from "./element";
 import type { ErrorScopeOptions } from "./errors";
 import { watchOf } from "./given";
@@ -19,7 +19,7 @@ export type Hook = () => void | Promise<void>;
 export type Moment = "created" | "mounted" | "updated" | "unmounted" | "sleep" | "wake";
 
 export abstract class Out {
-  // What a target writes itself: nine members, none with a type parameter.
+  // What a target writes itself: ten members, none with a type parameter.
 
   /** Null where everything is shown once: nothing is followed, effects never run. Else `followed` of "velvet/reactive/objects". */
   abstract get follows(): ((it: any) => any) | null;
@@ -40,6 +40,12 @@ export abstract class Out {
   /** Starts `load`, or takes what the server sent for its key. */
   abstract load(load: Load): void;
   abstract expose(api: any): void;
+  /**
+   * For `model={() => form.name}`: how to write the field of a followed object that `read` reads last, null when it reads
+   * none. A target that stays asks when the tag is made, so that an input that could never write is an error at once.
+   * A server only calls the function, and gives null.
+   */
+  abstract writes(read: () => any): ((value: any) => void) | null;
 
   // The same for all.
 
@@ -81,10 +87,22 @@ export abstract class Out {
     this.last.made = new Offer(what, value, this.last.made);
     return value;
   }
-  useData<T>(key: DataKey, load: (context: FetchContext) => Promise<T>, late: bool): AsyncState<T> {
+  /** `load` itself isn't followed, only `key` is. */
+  useData<T>(key: Keyed, load: (context: FetchContext) => Promise<T>, late: bool): AsyncState<T> {
     const state = new AsyncState<T>(keyText(key), load, late, this.follows !== null);
-    if (key !== null) {
+    if (state.key !== "") {
       this.load(state);
+    }
+    if (typeof key === "function" && this.follows !== null) {
+      effect(() => {
+        const now = keyText(key);
+        if (now !== state.key) {
+          untrack(() => {
+            state.rekey(now);
+            this.load(state);
+          });
+        }
+      });
     }
     return state;
   }

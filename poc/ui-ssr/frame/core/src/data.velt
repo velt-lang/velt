@@ -3,6 +3,8 @@ import type { Part } from "./element";
 
 /** What tells one load from another: a text, or parts. Null: nothing to load yet. */
 export type DataKey = string | (string | number | boolean | null)[] | null;
+/** `() => ["book", props.id]`: followed as a `computed` is; another key is another load. A key that never changes may stand by itself. */
+export type Keyed = DataKey | (() => DataKey);
 export type FetchContext = {
   /** Aborted when nobody wants the answer any more: another key, the component's end, the request's end. */
   signal: AbortSignal;
@@ -17,13 +19,21 @@ export type MatchArms<T, R> = {
   ready: (value: T) => R;
 };
 
-export function keyText(key: DataKey): string {
+export function keyText(keyed: Keyed): string {
+  if (typeof keyed === "function") {
+    return textOf(keyed());
+  }
+  return textOf(keyed);
+}
+
+function textOf(key: DataKey): string {
   return key === null ? "" : typeof key === "string" ? key : JSON.stringify(key);
 }
 
 /** A load, whatever it gives, for a target. */
 export abstract class Load {
-  readonly key: string;
+  /** "": nothing to load yet. */
+  key: string;
   /** The page is sent before it. */
   readonly late: bool;
 
@@ -65,6 +75,10 @@ export class AsyncState<T> extends Load {
   get error(): Error | null {
     const _ = this.steps.value;
     return this.failed;
+  }
+  /** The key is another one now: no value, "pending", and what was asked before is aborted. */
+  rekey(key: string): void {
+    throw new Error("stub: lane core");
   }
   /** Asks again; the old value stays until the answer is there. */
   refresh(): void {

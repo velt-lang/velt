@@ -1,7 +1,7 @@
 // A page's component: the core's context, and the page. (The code that runs in a browser is TypeScript with these names.)
-import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
 import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
-import type { ExposedOf, Slots, Tag } from "velvet/core";
+import type { ExposedOf, Props, Slots, Tag } from "velvet/core";
 import { Made, Out } from "velvet/core";
 import { WebOut } from "./out";
 import type { PageElement } from "./out";
@@ -24,7 +24,7 @@ class MadeHere<P> extends Made {
   }
   start(out: Out, props?: any): (out: Out) => void {
     const here = out as WebOut;
-    const render = this.run({ props: props === undefined ? this.own : (props as Tag<P>), out: here });
+    const render = this.run({ props: props === undefined ? propsOf<P>(this.own, here) : (props as Props<P>), out: here });
     return (out) => render(out as WebOut);
   }
 }
@@ -88,7 +88,7 @@ export struct WebContextOf<T, S, X> {
     return (api) => out.expose(api);
   }
 }
-export type WebContext<P> = WebContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+export type WebContext<P> = WebContextOf<Props<P>, Slots<P>, ExposedOf<P>>;
 
 /** For a page alone. */
 export function component<P = {}>(setup: (context: WebContext<P>) => (out: WebOut) => void): (props: Tag<P>, out: WebOut) => void {

@@ -1,6 +1,8 @@
 // A value seen another way, for inputs: `model={trimmed(name)}`.
 
+import { untrack } from "velvet/reactive";
 import type { Model } from "velvet/reactive";
+import type { Out } from "./out";
 
 export class View<A, B> implements Model<B> {
   private readonly of: Model<A>;
@@ -21,6 +23,38 @@ export class View<A, B> implements Model<B> {
   set value(b: B) {
     this.of.value = this.set(b, this.of.value);
   }
+}
+
+/** What a tag takes for a model: a signal or a view of one, or a function that reads one field, `() => form.name`. */
+export type Bound<T> = Model<T> | (() => T);
+
+/** The field that a function reads, as a value to be shown and changed. */
+class Reads<T> implements Model<T> {
+  private readonly read: () => T;
+  private readonly out: Out;
+
+  constructor(read: () => T, out: Out) {
+    this.read = read;
+    this.out = out;
+  }
+  get value(): T {
+    return this.read();
+  }
+  peek(): T {
+    return untrack(this.read);
+  }
+  set value(v: T) {
+    const write = this.out.writes(this.read);
+    if (write === null) {
+      throw new Error("model: give a signal, or a function that reads one field of a followed object last: () => form.name");
+    }
+    write(v);
+  }
+}
+
+/** For a target's own tags, and for what it gives a setup in place of its props. */
+export function modelOf<T>(bound: Bound<T>, out: Out): Model<T> {
+  return typeof bound === "function" ? new Reads<T>(bound, out) : bound;
 }
 
 /** `get` for the input, `set` for the signal. */

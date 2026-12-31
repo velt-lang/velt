@@ -20,16 +20,20 @@ export declare function ref<T>(): Ref<T>;
 export declare namespace Define {
   type Slot<N extends string, V = void> = { __slots?: { [K in N]?: [V] extends [void] ? () => Child : (value: V) => Child } };
   type Expose<T> = { __exposed?: T };
-  type Model<T> = { model: import("./index").Model<T> };
+  type Model<T> = { __model?: T };
 }
 export type SlotsOf<P> = P extends { __slots?: infer S } ? NonNullable<S> : {};
 export type ExposedOf<P> = P extends { __exposed?: infer T } ? NonNullable<T> : never;
-type OwnOf<P> = { [K in keyof P as K extends "__slots" | "__exposed" ? never : K]: P[K] };
-type RefOf<P> = "__exposed" extends keyof P ? { ref?: Ref<ExposedOf<P>> } : {};
-export type Tag<P> = "__slots" extends keyof P ? OwnOf<P> & { slots?: SlotsOf<P>; children?: Child } & RefOf<P> : "__exposed" extends keyof P ? OwnOf<P> & RefOf<P> : P;
+export type Bound<T> = Model<T> | (() => T);
+type ModelIn<P> = P extends { __model?: infer T } ? Exclude<T, undefined> : never;
+type Declares = "__slots" | "__exposed" | "__model";
+type More<P> = { [K in keyof P as K extends Declares ? never : K]: P[K] } & ("__slots" extends keyof P ? { slots?: SlotsOf<P>; children?: Child } : {}) & ("__exposed" extends keyof P ? { ref?: Ref<ExposedOf<P>> } : {});
+export type Tag<P> = Declares & keyof P extends never ? P : More<P> & ("__model" extends keyof P ? { model: Bound<ModelIn<P>> } : {});
+export type Props<P> = Declares & keyof P extends never ? P : More<P> & ("__model" extends keyof P ? { model: Model<ModelIn<P>> } : {});
 export type Slots<P> = { default?: () => Child } & SlotsOf<P>;
 
 export type DataKey = string | (string | number | boolean | null)[] | null;
+export type Keyed = DataKey | (() => DataKey);
 export interface AsyncState<T> {
   readonly state: "idle" | "pending" | "ready" | "refreshing" | "errored";
   readonly value: T | undefined;
@@ -48,7 +52,7 @@ export interface StoreContext {
 export declare function defineInjectable<T>(name: string, make?: (cx: StoreContext) => T): Injectable<T>;
 
 export interface Context<P> extends StoreContext {
-  readonly props: Tag<P>;
+  readonly props: Props<P>;
   readonly slots: Slots<P>;
   onCreated(run: Hook): void;
   onMounted(run: Hook): void;
@@ -58,7 +62,7 @@ export interface Context<P> extends StoreContext {
   onWake(run: () => void): void;
   provide<T>(what: Injectable<T>, value: T): void;
   errorScope(options: { fallback?: (error: Error, retry: () => void) => Part; onError?: (error: Error) => void }): void;
-  useData<T>(key: DataKey, load: (context: { signal: AbortSignal }) => Promise<T>, options?: { late?: boolean }): AsyncState<T>;
+  useData<T>(key: Keyed, load: (context: { signal: AbortSignal }) => Promise<T>, options?: { late?: boolean }): AsyncState<T>;
   expose(api: ExposedOf<P>): void;
 }
 /** `velvet/web`'s own: the core's and the page. */

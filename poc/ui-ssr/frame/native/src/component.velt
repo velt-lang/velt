@@ -1,7 +1,7 @@
 // A window's component: the core's context, and the window.
-import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
 import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
-import type { ExposedOf, Slots, Tag } from "velvet/core";
+import type { ExposedOf, Props, Slots, Tag } from "velvet/core";
 import { Made, Out } from "velvet/core";
 import { NativeOut, Window } from "./out";
 
@@ -23,7 +23,7 @@ class MadeHere<P> extends Made {
   }
   start(out: Out, props?: any): (out: Out) => void {
     const here = out as NativeOut;
-    const render = this.run({ props: props === undefined ? this.own : (props as Tag<P>), out: here });
+    const render = this.run({ props: props === undefined ? propsOf<P>(this.own, here) : (props as Props<P>), out: here });
     return (out) => render(out as NativeOut);
   }
 }
@@ -86,7 +86,7 @@ export struct NativeContextOf<T, S, X> {
     return (api) => out.expose(api);
   }
 }
-export type NativeContext<P> = NativeContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+export type NativeContext<P> = NativeContextOf<Props<P>, Slots<P>, ExposedOf<P>>;
 
 /** For windows alone, on every system that has them. */
 export function component<P = {}>(setup: (context: NativeContext<P>) => (out: NativeOut) => void): (props: Tag<P>, out: NativeOut) => void {

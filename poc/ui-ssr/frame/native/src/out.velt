@@ -39,6 +39,9 @@ export class NativeOut extends Out {
   load(load: Load): void {
     throw new Error("stub: lane native");
   }
+  writes(read: () => any): ((value: any) => void) | null {
+    throw new Error("stub: lane native");
+  }
   expose(api: any): void {
     throw new Error("stub: lane native");
   }

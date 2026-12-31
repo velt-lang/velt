@@ -1,7 +1,7 @@
 // A server's component: the core's context, and the request it is for.
-import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
 import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
-import type { ExposedOf, Slots, Tag } from "velvet/core";
+import type { ExposedOf, Props, Slots, Tag } from "velvet/core";
 import type { ResponseHead, ServerOut } from "./out";
 
 export struct ServerContextOf<T, S, X> {
@@ -70,13 +70,13 @@ export struct ServerContextOf<T, S, X> {
     return (api) => out.expose(api);
   }
 }
-export type ServerContext<P> = ServerContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+export type ServerContext<P> = ServerContextOf<Props<P>, Slots<P>, ExposedOf<P>>;
 
 /** For a server alone: elsewhere its tag is a type error. Its JSX has HTML's tags and is written directly. */
 export function component<P = {}>(setup: (context: ServerContext<P>) => (out: ServerOut) => void): (props: Tag<P>, out: ServerOut) => void {
   return (props: Tag<P>, out: ServerOut) => {
     const { offers } = out;
-    setup({ props, out })(out);
+    setup({ props: propsOf<P>(props, out), out })(out);
     out.offers = offers;
   };
 }
