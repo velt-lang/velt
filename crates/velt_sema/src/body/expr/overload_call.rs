@@ -425,13 +425,28 @@ impl FnCx<'_, '_> {
         let n = self.f.locals.len();
         let r = self.try_coerce(h, to);
         if r.is_err() {
-            self.f.locals.truncate(n);
-            self.f.kinds.truncate(n);
-            for s in &mut self.f.scopes {
-                s.members.retain(|(l, _)| (l.0 as usize) < n);
-            }
+            self.drop_locals_from(n);
         }
         r
+    }
+
+    /// Drops the locals declared since there were `n`, which nothing that is kept names.
+    fn drop_locals_from(&mut self, n: usize) {
+        self.f.locals.truncate(n);
+        self.f.kinds.truncate(n);
+        for s in &mut self.f.scopes {
+            s.members.retain(|(l, _)| (l.0 as usize) < n);
+        }
+    }
+
+    /// Would `h` convert to `to`? Nothing of the try stays in the function. The answer may be one the program asks
+    /// once (what a JSX runtime takes): the body checked first would have the try's locals else, and not have them
+    /// when it is checked again after an edit (`velt dev`).
+    pub(crate) fn would_convert(&mut self, h: hir::Expr, to: TyId) -> bool {
+        let n = self.f.locals.len();
+        let converts = self.try_coerce(h, to).is_ok();
+        self.drop_locals_from(n);
+        converts
     }
 
     /// Does [`Self::checked_narrow`] apply to a result of type `t` (a union, or nullable)?

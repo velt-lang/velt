@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::vir::{
-    AggId, BasicBlock, BlockId, Const, Function, Inline, Linkage, Local, LocalDecl, Program,
+    AggId, BasicBlock, BlockId, Const, ExternId, Function, Inline, Linkage, Local, LocalDecl,
+    Program,
 };
 
 /// The locals 0 to `N - 1` are aggregates, `N` to `2N - 1` pointers, each to one of them.
@@ -237,4 +238,28 @@ fn locals_live_no_longer_than_they_are_needed() {
     ]));
     assert_eq!((&l[1].end[..], &l[2].over[..]), (&[(0, 0)][..], &[0][..]));
     assert!(l[1].over.is_empty() && l[0].end.is_empty());
+}
+
+/// The landing pad of a call that unwinds finds what its local had before: the last result it gave.
+#[test]
+fn a_result_is_kept_for_the_landing_pad_of_the_call_that_gives_the_next() {
+    let mut f = func(&[
+        (vec![], vec![1]),
+        (vec![], vec![2, 3]),
+        (vec![Do::Write(1), Do::Read(1)], vec![1]),
+        (vec![Do::Read(0)], vec![]),
+    ]);
+    let call = |unwind| Terminator::Call {
+        callee: Callee::Extern(ExternId(0)),
+        args: vec![],
+        dest: Some(at(0, vec![])),
+        next: BlockId(2),
+        unwind,
+    };
+    f.blocks[1].term = call(Some(BlockId(3)));
+    let ends = |f: &Function| lifetimes(f)[2].over.clone();
+    assert_eq!(ends(&f), [0; 0]);
+    // One that can't unwind keeps nothing for it.
+    f.blocks[1].term = call(None);
+    assert_eq!(ends(&f), [0]);
 }
