@@ -1,4 +1,5 @@
-// HTML's tags on a server. (Which functions a runtime that writes must have: docs/internals/contracts/jsx.md.)
+// HTML's tags on a server. The lane adds what the compiler asks of a runtime with tags that writes: jsxWriteMarkup(out, markup),
+// jsxWriteText, jsxWriteAttr, jsxWriteChild, jsxWritten; no jsxWriteKey, as a server has no use for keys.
 
 import { Part } from "velvet/core";
 import type { Child as CoreChild, Key } from "velvet/core";

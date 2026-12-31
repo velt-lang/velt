@@ -1,7 +1,6 @@
-// JSX for components without tags. (`IntrinsicElements` is empty: a tag is an error here.)
+// JSX for components without tags: `Out`, and how a text, a child, a key and JSX as a value are written. (`IntrinsicElements` is empty: a tag is an error here.)
 // It needs the compiler that writes JSX to an `Out` and calls a tag's `(props, out) => void` with it.
 
-import { StringBuilder } from "velt/text";
 import { Part } from "./element";
 import type { Child, Key } from "./element";
 import type { Out } from "./out";
@@ -56,13 +55,4 @@ export function jsxComponent<P>(component: (props: P, out: Out) => void, props: 
     }
     component(props, out);
   });
-}
-
-// The contract asks for these too; without tags nothing calls them.
-export function jsx(tag: string, names: string[], values: AttrValue[], children: Child[], key: string | null): Element {
-  throw new Error(`<${tag}>: a component of the core has no tags`);
-}
-export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {}
-export function jsxBuilder(out: Out): StringBuilder {
-  return new StringBuilder(1);
 }
