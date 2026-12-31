@@ -83,6 +83,8 @@ enum Kind {
     Partial,
     /// Writes all of them.
     Full,
+    /// Writes all of them unless the call it is of unwinds: its landing pad finds what was there.
+    Returned,
 }
 
 /// The pointer origins and the accesses of the shared locals.
@@ -383,7 +385,7 @@ fn place_events(
         let kind = match kind {
             // Writing through a pointer stored in the local only reads the local.
             _ if derefs => Kind::Read,
-            Kind::Full if !place.proj.is_empty() => Kind::Partial,
+            Kind::Full | Kind::Returned if !place.proj.is_empty() => Kind::Partial,
             k => k,
         };
         out.push((local, kind));
@@ -484,8 +486,16 @@ fn term_events(
         | Terminator::Switch { value: op, .. }
         | Terminator::Return(op) => pointer_operand(ctx, origins, op, out),
         Terminator::Call {
-            callee, args, dest, ..
+            callee,
+            args,
+            dest,
+            unwind,
+            ..
         } => {
+            let written = match unwind {
+                Some(_) => Kind::Returned,
+                None => Kind::Full,
+            };
             if let Callee::Ptr(through) = callee {
                 pointer_operand(ctx, origins, &through.target, out);
             }
@@ -499,12 +509,12 @@ fn term_events(
                     _ => None,
                 };
                 match whole {
-                    Some(x) => out.push((x, Kind::Full)),
+                    Some(x) => out.push((x, written)),
                     None => pointer_operand(ctx, origins, a, out),
                 }
             }
             if let Some(dest) = dest {
-                place_events(ctx, origins, dest, Kind::Full, out);
+                place_events(ctx, origins, dest, written, out);
             }
         }
         Terminator::Goto(_) | Terminator::Unreachable => {}

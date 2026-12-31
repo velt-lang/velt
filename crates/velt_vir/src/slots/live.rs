@@ -13,7 +13,10 @@ struct Marks {
     live_out: Vec<u32>,
     init_in: Vec<u32>,
     touched: Vec<u32>,
+    /// Written whole in the block.
     kills: Vec<u32>,
+    /// Written whole by its call, if that returns.
+    returned: Vec<u32>,
     work: Vec<u32>,
     /// The blocks the local is live into.
     live_blocks: Vec<u32>,
@@ -29,6 +32,7 @@ impl Marks {
             init_in: none(),
             touched: none(),
             kills: none(),
+            returned: none(),
             work: Vec::new(),
             live_blocks: Vec::new(),
             visits: 0,
@@ -68,6 +72,7 @@ impl Scan {
             preds,
             num,
             reached_from,
+            pads,
             ..
         } = &self.cfg;
         let acc = &self.accesses[stamp as usize];
@@ -99,6 +104,10 @@ impl Scan {
                     killed = true;
                     m.kills[b as usize] = stamp;
                 }
+                Kind::Returned => {
+                    killed = true;
+                    m.returned[b as usize] = stamp;
+                }
                 _ => {}
             }
         }
@@ -112,7 +121,10 @@ impl Scan {
             }
             for &p in &preds[b as usize] {
                 m.live_out[p as usize] = stamp;
+                // (The way to a landing pad: the call wrote nothing.)
+                let returns = pads[p as usize] != Some(b);
                 if m.kills[p as usize] != stamp
+                    && !(returns && m.returned[p as usize] == stamp)
                     && m.live_in[p as usize] != stamp
                     && reached_from[p as usize] >= first
                 {
