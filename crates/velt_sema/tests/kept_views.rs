@@ -90,7 +90,7 @@ function main() { const p: P = { a: 1, b: \"b\" }; const all = [p]; rows(all); f
 
 #[test]
 fn a_list_that_generic_code_casts_to_is_looked_at_as_before() {
-    each(ROWS, &[("n = n * 2 - 1;", None), ("p.a = 7;", None)]);
+    each(ROWS, &[("n = n * 2 - 1;", None), ("p.a = 7;", LOCKS)]);
 }
 
 /// Passes after the look make types of their own here: for promises, tasks, what is thrown, and copies.
