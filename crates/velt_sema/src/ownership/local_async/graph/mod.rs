@@ -20,13 +20,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, DefInfo};
+use crate::defs::DefInfo;
 use crate::hir::{
     Block, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId,
 };
 
 mod any_stores;
 mod bind;
+mod build;
 mod call;
 mod dynamic;
 mod fields;
@@ -40,6 +41,8 @@ mod wire;
 
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Home, Why};
+pub(super) use build::build;
+pub(crate) use build::Libraries;
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::{inspects_only, is_param, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
@@ -91,7 +94,7 @@ pub(super) enum Node {
 /// A `transfer` settling a promise from another task (std's `resolve` off the promise's home):
 /// its value's node, the function it is in, and why its value crosses once that function may
 /// run off its task ([`super::settles`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Settle {
     pub node: usize,
     pub owner: DefId,
@@ -111,7 +114,7 @@ pub(super) const STORED: u8 = 4;
 /// The call passing an argument into a parameter: its span, and whose code it is in.
 pub(super) type Site = Option<(Span, Home)>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Graph {
     /// A growing recursive instantiation made the check fall back to the generic type.
     pub recursive_limit: std::cell::Cell<Option<DefId>>,
@@ -308,7 +311,7 @@ impl Graph {
 }
 
 /// Where a value goes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum To {
     /// Used here (read, compared, called, borrowed, matched): nowhere the graph follows.
     Drop,
@@ -321,67 +324,9 @@ pub(super) enum To {
 
 const STORE: To = To::Flag(STORED, None);
 
-/// The graph of every checked function body.
-pub(super) fn build(cx: &Ctx) -> Graph {
-    let mut g = Graph::default();
-    let dead = super::rest_branches::dead_closures(cx);
-    let twins = twins::only_for_twins(cx);
-    for i in 0..cx.defs.len() {
-        velt_common::give_up::point();
-        let d = DefId(i as u32);
-        if dead.contains(&d) {
-            g.skipped.push(d);
-            continue;
-        }
-        // In a check by units, std's code the program has (`lazy_std::walks`), asked before
-        // the definition is read: reading decodes it.
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let Some(info) = cx.try_fn(d) else {
-            continue;
-        };
-        if info.state != BodyState::Done {
-            continue;
-        }
-        let home = Home::of(cx, info.module);
-        let std = cx.scopes[info.module].is_std;
-        // A std body that isn't live never runs (`body::lazy_std::is_live`): one checked with its
-        // module, which no live code calls, would otherwise feed the graph values nothing makes
-        // (#2952: the settlers of a `runExecutor` no `new Promise` reaches).
-        if std && (twins.contains(&d) || !crate::body::lazy_std::is_live(cx, d)) {
-            if info.kind == crate::defs::FnKind::Closure {
-                g.skipped.push(d);
-            }
-            continue;
-        }
-        let mut w = Walk {
-            cx,
-            g: &mut g,
-            d,
-            f,
-            home,
-            std,
-            no_rest: !dead.is_empty(),
-        };
-        let ret = w.ret_node(d);
-        // What an async function returns is kept in its promise, in the heap, where a value of
-        // unknown origin may be read back (`await g()` through a `() => Promise<unknown>`).
-        if f.is_async {
-            w.g.seeds.push((ret, STORED, None));
-        }
-        if std && crate::names_cause::is_setter(cx, d) {
-            w.cause_set();
-        }
-        if std && super::record_views::is_write(&f.name) {
-            w.view_write();
-        }
-        w.block(&f.body.block, To::Node(ret, None));
-    }
-    super::unknown_callees::mark(cx, &mut g);
+/// What is known once every body was walked.
+fn finish_walk(cx: &Ctx, g: &mut Graph) {
+    super::unknown_callees::mark(cx, g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
     let getters = std::mem::take(&mut g.getters);
     for (key, to) in getters.reads {
@@ -389,9 +334,8 @@ pub(super) fn build(cx: &Ctx) -> Graph {
             g.connect(n, to);
         }
     }
-    dynamic::finish(cx, &mut g);
+    dynamic::finish(cx, g);
     g.dyn_calls.finish(cx);
-    g
 }
 
 struct Walk<'a, 'm> {

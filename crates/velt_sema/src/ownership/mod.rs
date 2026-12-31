@@ -64,7 +64,7 @@ pub(crate) use local_async::dynamic_classes;
 pub(crate) use local_async::{
     app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
     infer_local_async, literals_tell, record_changed_captures, subclasses_from, subclasses_now,
-    Crossing, ValueInstall, WholeProgram,
+    Crossing, Libraries, ValueInstall, WholeProgram,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{

@@ -75,6 +75,7 @@ mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
+pub(crate) use graph::Libraries;
 mod held_types;
 mod hits;
 mod holds;

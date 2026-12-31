@@ -99,6 +99,22 @@ impl Asked<'_> {
         matches!(self, Asked::On(..))
     }
 
+    /// Is this check to keep the graph of the libraries' functions: how many types the kept context has.
+    pub(crate) fn keeps_libraries(&self) -> Option<usize> {
+        match self {
+            Asked::Keep(types, _) => Some(*types),
+            _ => None,
+        }
+    }
+
+    /// The graph of the libraries' functions that is kept.
+    pub(crate) fn libraries(&self) -> Option<&crate::ownership::Libraries> {
+        match self {
+            Asked::By(rules, _) => rules.libraries.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Notes the callbacks of locks `ownership::check_locked` found.
     pub(crate) fn note_callbacks(&self, found: Callbacks) {
         if let Asked::On(rules, ..) = self {
@@ -128,6 +144,8 @@ pub(crate) struct Rules<'m> {
     /// The tables as the inference found them, where the short ways are compared ([`checks`]).
     tables: Vec<(&'static str, u64)>,
     modes: Kept<'m>,
+    /// The graph of the libraries' functions (`ownership::infer_local_async`).
+    libraries: Option<Rc<crate::ownership::Libraries>>,
     /// Of the passes that look at one body at a time (`crate::kept_block`).
     block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
@@ -219,6 +237,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         before,
                         tables,
                         modes,
+                        libraries: cx.for_reload.libraries.take(),
                         block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
