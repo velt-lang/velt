@@ -130,9 +130,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write
-      # The failing tests and the runs that passed before, for the issue (main-failure).
-      actions: read
     steps:
       - name: the check, every test shard and every golden shard passed
         id: result
@@ -153,16 +150,3 @@ jobs:
           fi
           echo "cancelled=$cancelled" >> "$GITHUB_OUTPUT"
           [ "$CHECK" = success ] && [ "$TESTS" = success ] && [ "$GOLDENS" = success ]
-      - if: failure() || cancelled()
-        uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github/actions/main-failure
-          persist-credentials: false
-      - if: failure() || cancelled()
-        uses: ./.github/actions/main-failure
-        with:
-          os: >-
-            ${{ startsWith(inputs.os, 'windows') && 'Windows'
-            || startsWith(inputs.os, 'macos') && 'macOS' || 'Linux' }}
-          cancelled: ${{ steps.result.outputs.cancelled || 'true' }}
-          details: ${{ steps.result.outputs.details }}
