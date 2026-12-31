@@ -1237,7 +1237,8 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `fnPropLen`, `fnPropKey`, `fnPropIdentity` and `fnPropIdentityOf` (velt_common `std_hooks`,
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
-program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
+program with writes through `any` that holds functions there gives every closure a counted one but
+those a module's initializers make once, which are known by their code as declared functions are), so the table maps the environment's address (a `u64`)
 to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
 1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
 taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
