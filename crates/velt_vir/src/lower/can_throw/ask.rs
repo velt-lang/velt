@@ -474,6 +474,20 @@ impl Cx<'_> {
         })
     }
 
+    /// The closure only called by its name, if any, whose code is made for another answer than its callers go by:
+    /// it would give its result by a pointer they don't hand it, or the other way round. None is, where a reload
+    /// (kept.rs) asks again what it has to.
+    pub(in crate::lower) fn made_otherwise(&mut self) -> Option<&str> {
+        let known = self.can_throw.clone()?;
+        let made: Vec<(DefId, Vec<TyId>, bool)> = (self.instances_throw.iter())
+            .filter(|((d, _), _)| known.by_name.contains(d))
+            .map(|((d, targs), yes)| (*d, targs.clone(), *yes))
+            .collect();
+        let other = |(d, targs, yes): &(_, Vec<_>, _)| self.closure_throws(*d, targs) != *yes;
+        let (d, ..) = made.into_iter().find(other)?;
+        Some(&self.fn_def(d).name)
+    }
+
     /// Is `d` a closure whose type says that it may throw, which it doesn't?
     pub(in crate::lower) fn quiet_closure(&mut self, d: DefId, targs: &[TyId]) -> bool {
         self.closure_type(d).is_some() && !self.closure_throws(d, targs)

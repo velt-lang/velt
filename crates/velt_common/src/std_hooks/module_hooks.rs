@@ -97,6 +97,9 @@ macro_rules! with_module_hooks {
             // sched.velt: the executor's module lock (sched_module.velt) beyond module state.
             /// The module lock before a function's properties held as `any` are reached (workers).
             sched_module_touch => lang_hooks_sched, "schedModuleTouch", sig(() -> void), lowered, prebuilt;
+            /// Module state's block for a slot nothing changes once it is initialized
+            /// (`(desc, slot)`): without the lock then (workers).
+            sched_module_fixed => lang_hooks_sched, "schedModuleFixed", sig((usize, u64) -> usize), lowered, prebuilt;
             /// The module lock around a `with`, `read` or `write` callback that may reach them:
             /// taken before the lock (whether it was) and given back after the unlock (workers).
             sched_module_with => lang_hooks_sched, "schedModuleWith", sig(() -> u8), lowered, prebuilt;
