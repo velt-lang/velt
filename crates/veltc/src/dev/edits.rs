@@ -13,6 +13,7 @@ mod import_names;
 mod runs_once;
 mod touched;
 mod users;
+mod written;
 
 pub use touched::touched;
 
@@ -47,6 +48,8 @@ struct File {
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// The variables these statements change ([`written`]).
+    changes: Vec<String>,
     /// The items the parser made ([`made`]).
     made: Vec<String>,
 }
@@ -249,6 +252,7 @@ impl File {
                 // One made by the parser, of nothing: the whole file.
                 let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
                 file.script = f.body.stmts.iter().map(text).collect();
+                file.changes = written::by(&module, &f.body);
             }
         }
         for (i, item) in items {
@@ -437,6 +441,21 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         }
     }
     Ok(changed)
+}
+
+impl Snapshot {
+    /// The module-level variables that the program's top-level statements changed when they ran, each file's by
+    /// their names in it ([`written`]).
+    pub fn changed_once(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .files
+            .values()
+            .flat_map(|f| f.changes.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
 }
 
 /// The functions and methods whose text differs from `old` to `new`, in the files of the program
