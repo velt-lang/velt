@@ -594,6 +594,10 @@ slot. `velt build` and `velt run` never use them.
   where a parameter is passed another way than the state stores it, every round goes through the
   entry. The fields of a state are numbered in the order of the locals and not by size, so the
   running code doesn't change when only the size of the child's state does.
+- A generator made in a loop (`for (const x of parts())`, `yield* parts()`, `for await`) is made again each round as
+  well. In a file that is edited the loop holds it as a generator object then, not in its own state (velt_vir
+  `makes_anew`), so each round's is of the newest version. A generator that is under way goes on with the version it
+  began with, as any code that runs.
 - Where a script declares `main` and starts it itself (`main();`), its statements are what
   `velt_main` starts, and `main` counts with them: an edit of its body restarts too.
 - Edits to functions that ran only during startup are swapped but do not run again.
