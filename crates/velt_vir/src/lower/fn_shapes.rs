@@ -71,12 +71,10 @@ impl Cx<'_> {
     /// The glue `g` of type `ty`, built last.
     pub(super) fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
         let work = Work::Glue(g, ty);
-        if let Some(&f) = self.work_map.get(&work) {
+        if let Some(f) = self.work_map.get(&work) {
             return f;
         }
-        let f = FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), f);
+        let f = self.add_func(&work);
         self.fn_tables.push((f, work));
         f
     }
@@ -114,7 +112,7 @@ impl Cx<'_> {
         let place = |e: &DefId| all.iter().find(|a| a.2 == *e).map(|a| a.0);
         let arrows: Vec<Option<Span>> = defaults.iter().map(place).collect();
         let mut out = vec![];
-        for (work, &fid) in &self.work_map {
+        for (work, fid) in self.work_map.iter() {
             let Some((mut d, thunk)) = value_def(work) else {
                 continue;
             };
@@ -143,7 +141,7 @@ impl Cx<'_> {
     /// subclass.
     pub(super) fn codes_taking_values(&mut self, params: &[TyId]) -> Vec<FuncId> {
         let values: Vec<(FuncId, DefId, Vec<TyId>, bool)> = (self.work_map.iter())
-            .filter_map(|(work, &fid)| {
+            .filter_map(|(work, fid)| {
                 let (d, thunk) = value_def(work)?;
                 Some((fid, d, value_args(work).to_vec(), thunk))
             })
@@ -178,7 +176,7 @@ impl Cx<'_> {
     /// order; the kind is what `console.log` writes (`KINDS`).
     fn fn_codes(&self) -> Vec<(FuncId, String, u32, u8)> {
         let mut out = vec![];
-        for (work, &fid) in &self.work_map {
+        for (work, fid) in self.work_map.iter() {
             let Some((d, thunk)) = value_def(work) else {
                 continue;
             };

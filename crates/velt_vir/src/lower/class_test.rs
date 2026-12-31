@@ -55,8 +55,7 @@ impl Cx<'_> {
 
     fn find_class_id_word(&mut self, ty: TyId, interface_table: bool) -> u64 {
         if interface_table && self.value_struct(ty) {
-            let n = self.value_ids.len() as u64;
-            return VALUE_IDS + *self.value_ids.entry(ty).or_insert(n);
+            return VALUE_IDS + u64::from(self.value_ids.count(ty));
         }
         match self.kind(ty) {
             // An enum's type is an `Adt` too, of no class.

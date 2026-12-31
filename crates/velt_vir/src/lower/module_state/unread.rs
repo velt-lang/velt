@@ -217,7 +217,7 @@ impl Cx<'_> {
         }
         // What is built after `velt_main` needs the first one.
         if self.unread.main_without && self.unread.needed.contains(&true) {
-            let main = self.work_map.get(&Work::Main).copied();
+            let main = self.work_map.get(&Work::Main);
             if let Some(f) = main.filter(|f| self.funcs[f.0 as usize].is_some()) {
                 self.unread.main_without = false;
                 self.lower_again(f, &Work::Main);
@@ -248,7 +248,7 @@ impl Cx<'_> {
         };
         let mut again: Vec<(FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, f)| turned(w) && self.funcs[f.0 as usize].is_some())
-            .map(|(w, &f)| (f, w.clone()))
+            .map(|(w, f)| (f, w.clone()))
             .collect();
         again.sort_by_key(|(f, _)| f.0);
         again.iter().for_each(|(f, w)| self.lower_again(*f, w));

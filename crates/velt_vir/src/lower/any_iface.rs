@@ -618,12 +618,10 @@ impl Cx<'_> {
 
     fn find_late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let work = Work::Glue(g, ty);
-        if let Some(&f) = self.work_map.get(&work) {
+        if let Some(f) = self.work_map.get(&work) {
             return f;
         }
-        let f = vir::FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), f);
+        let f = self.add_func(&work);
         self.iface_glues.push((f, work, None));
         f
     }

@@ -27,8 +27,7 @@ impl Cx<'_> {
     /// the order lowering meets them: never the id itself, which depends on what sema loaded and
     /// when, and the VIR must not (docs/internals/design/lazy-std.md "Loading on demand").
     pub(super) fn number_of(&mut self, kind: Numbered, id: u32) -> u32 {
-        let next = self.numbered.len() as u32 + 1;
-        let n = *self.numbered.entry((kind, id)).or_insert(next);
+        let n = self.numbered.count((kind, id)) + 1;
         let of = || match kind {
             Numbered::Type => TyId(id).say(),
             Numbered::Def => DefId(id).say(),

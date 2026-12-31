@@ -132,7 +132,7 @@ impl Cx<'_> {
         built: Option<&rustc_hash::FxHashSet<usize>>,
         mut record: impl FnMut(&str, Box<str>),
     ) {
-        for (work, id) in &self.work_map {
+        for (work, id) in self.work_map.iter() {
             let i = id.0 as usize;
             if built.is_some_and(|ids| !ids.contains(&i)) {
                 continue;

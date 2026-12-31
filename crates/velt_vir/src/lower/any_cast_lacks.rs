@@ -120,7 +120,7 @@ impl Cx<'_> {
         let glue = [Glue::AnySet, Glue::AnyTrySet, Glue::AnyDelete];
         for (t, name) in [&f.to, &f.from] {
             let written = self.inst.written.contains(t)
-                || (glue.iter()).any(|g| self.work_map.contains_key(&Work::Glue(*g, *t)));
+                || (glue.iter()).any(|g| self.work_map.get(&Work::Glue(*g, *t)).is_some());
             if written {
                 return Some(format!(
                     "this program writes to objects of type `{name}`, which the other wouldn't see"

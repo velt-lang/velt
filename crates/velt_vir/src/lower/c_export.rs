@@ -192,8 +192,8 @@ impl Cx<'_> {
         };
         if !self
             .work_map
-            .keys()
-            .any(|w| super::work_defs::work_def(w) == Some(mark))
+            .iter()
+            .any(|(w, _)| super::work_defs::work_def(w) == Some(mark))
         {
             return;
         }

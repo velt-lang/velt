@@ -221,7 +221,7 @@ pub(super) struct Cx<'h> {
     pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
-    pub(super) value_ids: FxHashMap<TyId, u64>,
+    pub(super) value_ids: Made<TyId, u32>,
     /// Slots are filled as the worklist is processed.
     pub(super) funcs: Vec<Option<Function>>,
     /// What is noted of those whose bodies are put away or handed over (noted.rs).
@@ -229,7 +229,7 @@ pub(super) struct Cx<'h> {
     /// `LowerOptions::packs_after`, and how many functions the pass has built.
     pub(super) packs_after: Option<usize>,
     pub(super) packed: usize,
-    pub(super) work_map: FxHashMap<Work, FuncId>,
+    pub(super) work_map: Made<Work, FuncId>,
     pub(super) queue: VecDeque<(FuncId, Work)>,
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and
     /// `AnyNumeric`, any_number.rs), built last, each with the number of such types then.
@@ -315,7 +315,7 @@ pub(super) struct Cx<'h> {
     /// Types whose values carry a reference count in this pass (boxing/).
     pub(super) boxing: boxing::Boxing,
     /// What [`Cx::number_of`] numbered so far.
-    pub(super) numbered: rustc_hash::FxHashMap<(program::Numbered, u32), u32>,
+    pub(super) numbered: Made<(program::Numbered, u32), u32>,
     /// Sharing facts observed in this pass (boxing/).
     pub(super) facts: boxing::Facts,
     /// Set while a `Callee::Dyn` call looks up its entry in a generic slot's instantiation table

@@ -379,7 +379,11 @@ impl Cx<'_> {
         literals: bool,
     ) -> Result<Vec<usize>, String> {
         // What is lowered is kept by the function's number: its callers would call the other one.
-        let built = |d: DefId| self.work_map.keys().any(|w| self.built_of(w) == Some(d));
+        let built = |d: DefId| {
+            self.work_map
+                .iter()
+                .any(|(w, _)| self.built_of(w) == Some(d))
+        };
         if let Some(&d) = moved.iter().find(|&&d| built(d)) {
             let name = match self.hir.def(d) {
                 hir::Def::Fn(f) => f.name.as_str(),
@@ -454,11 +458,11 @@ impl Cx<'_> {
                     // Without a function for each initializer, it is all of them.
                     || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
-            .map(|(w, &id)| (id, w.clone()))
+            .map(|(w, id)| (id, w.clone()))
             .collect();
         let mut after: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, _)| last(w))
-            .map(|(w, &id)| (id, w.clone()))
+            .map(|(w, id)| (id, w.clone()))
             .collect();
         redo.sort_by_key(|(id, _)| id.0);
         after.sort_by_key(|(id, _)| id.0);
@@ -600,7 +604,7 @@ impl Cx<'_> {
         }
         let wanted: FxHashSet<vir::FuncId> = readers.into_iter().collect();
         let mut again = vec![];
-        for (work, &id) in self.work_map.iter().filter(|(_, id)| wanted.contains(id)) {
+        for (work, id) in self.work_map.iter().filter(|(_, id)| wanted.contains(id)) {
             let plain = |d: DefId| match self.hir.def(d) {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,

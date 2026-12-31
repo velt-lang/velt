@@ -181,7 +181,7 @@ impl Cx<'_> {
             return FxHashSet::default();
         };
         (self.work_map.iter())
-            .filter_map(|(w, &f)| matches!(w, crate::lower::Work::Fn(g, _) if *g == d).then_some(f))
+            .filter_map(|(w, f)| matches!(w, crate::lower::Work::Fn(g, _) if *g == d).then_some(f))
             .collect()
     }
 

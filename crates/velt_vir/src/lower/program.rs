@@ -121,7 +121,7 @@ impl<'h> Cx<'h> {
             statics_table: None,
             cycle_descs: Default::default(),
             cycle_table: None,
-            value_ids: FxHashMap::default(),
+            value_ids: Default::default(),
             reassigned_slots: None,
             assigned_fields: None,
             fields_named: None,
@@ -140,7 +140,7 @@ impl<'h> Cx<'h> {
             noted: FxHashMap::default(),
             packs_after: None,
             packed: 0,
-            work_map: FxHashMap::default(),
+            work_map: Default::default(),
             queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
@@ -352,12 +352,10 @@ impl<'h> Cx<'h> {
         let shared =
             (!self.shapes.no_placeholders() && self.work_names_shared(&work)).then(|| work.clone());
         let work = self.in_mode(work, mode);
-        if let Some(&id) = self.work_map.get(&work) {
+        if let Some(id) = self.work_map.get(&work) {
             return id;
         }
-        let id = FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), id);
+        let id = self.add_func(&work);
         if let Work::Checked(w) = &work {
             // A program's function is called in its caller's mode; one of std's that asks calls
             // the program's code through a pointer. Glue runs a dispose at most.
@@ -381,11 +379,20 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// A number for the function of `work`, which has none yet: who asked for it builds it, or puts it with those
+    /// that are to be built.
+    pub(super) fn add_func(&mut self, work: &Work) -> FuncId {
+        let id = FuncId(self.funcs.len() as u32);
+        self.funcs.push(None);
+        self.work_map.insert(work.clone(), id);
+        id
+    }
+
     /// The function `func` gives for `work`, if something asked for it before: this never makes one.
     pub(super) fn func_made(&mut self, work: Work) -> Option<FuncId> {
         let work = self.one_for_functions(work);
         let work = self.in_mode(work, super::LkMode::Checked);
-        self.work_map.get(&work).copied()
+        self.work_map.get(&work)
     }
 
     /// `work` as it is run in mode `mode`.

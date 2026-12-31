@@ -75,9 +75,21 @@ impl<K: Eq + Hash, N: Copy> Made<K, N> {
         self.0.retain(|of, _| keep(of));
     }
 
+    pub(in crate::lower) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// In no order.
     pub(in crate::lower) fn iter(&self) -> impl Iterator<Item = (&K, N)> {
         self.0.iter().map(|(of, n)| (of, *n))
+    }
+}
+
+impl<K: Eq + Hash> Made<K, u32> {
+    /// The number of `of`, from 0 in the order they are asked for: there is no table of these.
+    pub(in crate::lower) fn count(&mut self, of: K) -> u32 {
+        let next = self.0.len() as u32;
+        *self.0.entry(of).or_insert(next)
     }
 }
 
@@ -224,6 +236,8 @@ mod tests {
         let mut made = Made::default();
         made.insert("twenty".to_string(), numbers[1]);
         assert_eq!((made.get("twenty"), made.get("six")), (Some(2), None));
+        let mut counted = Made::default();
+        assert_eq!(["b", "a", "b", "c"].map(|k| counted.count(k)), [0, 1, 0, 2]);
     }
 
     #[test]
