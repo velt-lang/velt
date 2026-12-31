@@ -250,8 +250,8 @@ impl Visit for Leaves {
     }
 
     fn expr(&mut self, e: &Expr) {
-        self.found |= matches!(e.kind, E::Throw(_))
-            || e.ty == self.never && matches!(e.kind, E::Call { .. });
+        self.found |=
+            matches!(e.kind, E::Throw(_)) || e.ty == self.never && matches!(e.kind, E::Call { .. });
     }
 }
 
