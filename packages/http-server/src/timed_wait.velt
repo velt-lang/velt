@@ -1,4 +1,4 @@
-// http-server (internal): waits with a time limit that don't tie a connection to its worker. Such a
+// http-server (internal): a wait with a time limit that doesn't tie a connection to its worker. Such a
 // wait lives in the I/O block of the worker that makes it, so the runtime keeps the task that made
 // one there for good (std/lang/hooks/sched_task.velt `FIXED`): a connection that waited once for a
 // slow client would be held back by every long request of that worker from then on. So with
@@ -7,11 +7,6 @@
 import { TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
 
-/** `conn.readableWithin(ms)`. */
-export async function readableWithin(conn: TcpStream, ms: number): Promise<bool> {
-  return workerCount() == 1 ? await conn.readableWithin(ms) : await spawn(readable(conn, ms));
-}
-
 /** `conn.drainedWithin(max, ms)`. */
 export async function drainedWithin(conn: TcpStream, max: number, ms: number): Promise<bool> {
   // Nothing queued: how much still waits to be sent.
@@ -19,10 +14,6 @@ export async function drainedWithin(conn: TcpStream, max: number, ms: number): P
     return true;
   }
   return workerCount() == 1 ? await conn.drainedWithin(max, ms) : await spawn(sent(conn, max, ms));
-}
-
-async function readable(conn: TcpStream, ms: number): Promise<bool> {
-  return await conn.readableWithin(ms);
 }
 
 async function sent(conn: TcpStream, max: number, ms: number): Promise<bool> {

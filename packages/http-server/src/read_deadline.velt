@@ -71,24 +71,10 @@ export class ReadDeadline {
       let t = this.timer;
       let s = this.signal;
       if (t == null || t.aborted || this.armed > deadline) {
-        const now = Date.now() as i64;
-        if (now >= deadline) {
+        t = await this.arm(deadline);
+        if (t == null) {
           return false;
         }
-        this.close();
-        const w = new AbortController();
-        // Not `AbortSignal.timeout`, which nothing can cancel.
-        const left = deadline - now;
-        const ms = left < LONGEST ? left : LONGEST;
-        // A timer's callback belongs to the task that set it, and an unref'd one keeps that task on
-        // its worker for good once it is due: not the connection's, which may leave a worker that is
-        // busy (timed_wait.velt).
-        const h = workerCount() == 1 ? aborting(w, ms) : await spawn(abortingApart(w, ms));
-        this.handle = h;
-        t = w.signal;
-        this.timer = t;
-        this.armed = now + ms;
-        this.timers++;
         s = null;
       }
       if (s == null || s.aborted || this.stop !== stop) {
@@ -102,6 +88,48 @@ export class ReadDeadline {
       // The stop, the deadline, or a timer armed for an earlier deadline: the loop tells.
     }
     return false;
+  }
+
+  /**
+   * Waits until `conn` may have input, as `readable`, with no signal that stops it: for a body, which
+   * a server that stops still reads. No timer of its own for each wait, and none that ties the
+   * task to its worker, as `readableWithin(ms)` does.
+   */
+  async readableBy(conn: TcpStream, deadline: i64): Promise<bool> {
+    while (true) {
+      let t = this.timer;
+      if (t == null || t.aborted || this.armed > deadline) {
+        t = await this.arm(deadline);
+        if (t == null) {
+          return false;
+        }
+      }
+      if (await conn.readableWithin(-1, t)) {
+        return true;
+      }
+    }
+  }
+
+  /// A new timer for `deadline` in place of the one there is; null when that has passed.
+  private async arm(deadline: i64): Promise<AbortSignal | null> {
+    const now = Date.now() as i64;
+    if (now >= deadline) {
+      return null;
+    }
+    this.close();
+    const w = new AbortController();
+    // Not `AbortSignal.timeout`, which nothing can cancel.
+    const left = deadline - now;
+    const ms = left < LONGEST ? left : LONGEST;
+    // A timer's callback belongs to the task that set it, and an unref'd one keeps that task on
+    // its worker for good once it is due: not the connection's, which may leave a worker that is
+    // busy (timed_wait.velt).
+    this.handle = workerCount() == 1 ? aborting(w, ms) : await spawn(abortingApart(w, ms));
+    const t = w.signal;
+    this.timer = t;
+    this.armed = now + ms;
+    this.timers++;
+    return t;
   }
 }
 
