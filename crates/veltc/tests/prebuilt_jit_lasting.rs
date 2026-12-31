@@ -99,7 +99,10 @@ impl Place {
             ("VELT_STD_OBJECT_STATS", "1"),
         ];
         let env: Vec<_> = own.iter().chain(more).copied().collect();
-        Dev::start_with_env(&self.app, &["-v"], &env)
+        let dev = Dev::start_with_env(&self.app, &["-v"], &env);
+        // (What a start takes is said before.)
+        says(&dev, Mark::default(), "velt dev: started");
+        dev
     }
 
     /// [`Self::new`], after a start that linked the library.
@@ -184,8 +187,10 @@ function said(n: i64): string { return [n].map((k) => `TAG1 ${k} 6`).join(); }
     ticks(&dev, "TAG1");
     assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
     let more = "[[n].map((k) => `TAG2 ${k} 6`).join()].map((s) => s).join()";
+    let mark = dev.mark();
     place.save(&program.replace("[n].map((k) => `TAG1 ${k} 6`).join()", more));
     ticks(&dev, "TAG2");
+    dev.wait_outcome(mark);
     assert_eq!(count(&dev, "cold front end"), 0, "{}", dev.transcript());
 }
 
@@ -277,8 +282,10 @@ fn the_version_that_is_kept_has_the_library() {
     says(&dev, Mark::default(), "velt dev: runs the version kept");
     let last = ticks(&dev, "TAG1");
     says(&dev, Mark::default(), CHECKED);
+    let mark = dev.mark();
     place.save(&main.replace("TAG1", "TAG2"));
     assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+    dev.wait_outcome(mark);
     for no in ["restarted", UNLIKE] {
         assert_eq!(count(&dev, no), 0, "{}", dev.transcript());
     }
@@ -321,6 +328,7 @@ fn a_save_that_overtakes_such_an_edit_restarts_for_it() {
     std::fs::write(&writer, &text).unwrap();
     place.save(&TASKS.replace("TAG1", "TAG2"));
     assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+    dev.wait_outcome(mark);
     assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
     let mark = dev.mark();
     std::fs::write(&writer, format!("{text}// edited\n")).unwrap();

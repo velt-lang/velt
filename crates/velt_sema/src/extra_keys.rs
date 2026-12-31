@@ -269,13 +269,13 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
-/// Is `d` a class of the program's (not an object literal's), whose instances can keep a key a view
-/// adds to them ([`extended`])? The field that holds them comes after all others, a base class of
-/// std's included.
+/// Is `d` a class (not an object literal's), whose instances can keep a key a view adds to them
+/// ([`extended`])? The field that holds them comes after all others, a base class of std's included. Not a
+/// record, which has any key.
 pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
     !cx.literal_structs.contains(&d)
-        && !crate::any_iface_sites::std_def(cx, d)
         && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+        && cx.prelude_adt("Record") != Some(d)
 }
 
 /// The names of the classes among `types`, which a view adds a field to, and of those that extend

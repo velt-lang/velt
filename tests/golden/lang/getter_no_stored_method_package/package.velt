@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// The getter, the literal and the call each in a package of their own.
+export const pkg: Package = {
+  name: "getter-no-stored-method",
+  version: "0.1.0",
+  dependencies: { slots: { path: "_slots" }, cells: { path: "_cells" } },
+};

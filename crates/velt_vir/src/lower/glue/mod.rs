@@ -36,7 +36,7 @@
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
-//! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
+//! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool, err: ptr) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | SpreadTaken | `(e: ptr, at: ptr, fields: ptr)` | the keys of the object at `at`, spread next, to those kept in `e` (extra_spread.rs) |
@@ -332,8 +332,8 @@ pub(crate) enum Glue {
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
     ToAnyParam,
-    /// `(src, out)`: the `any` at `src` (taken) converted to the type at `out`, or the
-    /// `TypeError` (shape/glue.rs).
+    /// `(src, out, err)`: the `any` at `src` (taken) converted to the type at `out`, or `false` and the
+    /// `TypeError` at `err` (shape/glue.rs).
     FromAny,
     /// [`Glue::FromAny`] at a conversion that may make a view (any_view.rs `any_unbox_view`).
     FromAnyView,
@@ -384,13 +384,10 @@ impl Glue {
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
-            Glue::ToAny
-            | Glue::ToAnyParam
-            | Glue::AnyErrorInto
-            | Glue::FromAny
-            | Glue::FromAnyView
-            | Glue::FromAnyKept
-            | Glue::FromAnyViewKept => (vec![Ptr, Ptr], Unit),
+            Glue::ToAny | Glue::ToAnyParam | Glue::AnyErrorInto => (vec![Ptr, Ptr], Unit),
+            Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
+                (vec![Ptr, Ptr, Ptr], Bool)
+            }
             Glue::ObjClone
             | Glue::KeptCopy
             | Glue::DynClone
@@ -440,7 +437,7 @@ impl Glue {
             Glue::View(part) => part.sig(),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
-            Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
+            Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool, Ptr], Ptr),
             Glue::AnyIface
             | Glue::AnyIfaceMember
             | Glue::AnyNumeric
@@ -576,7 +573,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::SpreadKeep => lw.spread_keep_glue((args[0], args[1]), ty),
             Glue::SpreadCopy => {
-                lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4]], ty)
+                lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4], args[5]], ty)
             }
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
@@ -643,7 +640,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::ToAny | Glue::ToAnyParam => lw.glue_to_any_body(args[0], args[1], ty, g),
             Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
-                lw.glue_from_any_body(args[0], args[1], (ty, g))
+                lw.glue_from_any_body([args[0], args[1], args[2]], (ty, g))
             }
         }
         let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));
