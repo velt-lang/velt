@@ -262,11 +262,12 @@ impl Ctx<'_> {
     /// whose bodies were checked for it: `units::glue`): what a pass over function bodies after
     /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            // (The unit first: most definitions are std's, of a finished one.)
-            .filter(|d| self.of_unit(*d) && self.is_asked(*d))
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
+        let done = |d: &DefId| self.fn_info(*d).state == crate::defs::BodyState::Done;
+        let of_unit = (self.fn_defs.iter().copied()).filter(|d| self.of_unit(*d));
+        match &self.for_reload.only {
+            None => of_unit.filter(done).collect(),
+            Some(only) => of_unit.filter(|d| only.contains(d)).filter(done).collect(),
+        }
     }
 
     /// Does a pass that is asked of some functions alone look at `d` ([`ForReload::only`])?

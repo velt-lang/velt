@@ -319,8 +319,8 @@ before them.
   uses after a move, and the shares and cells that come of them each read one function with its closures. Where
   the modes were asked of a few functions (C4), these passes look at those alone (`ForReload::only`, which
   `unit_fns`, `unit_defs` and `walked` go by), and every other function is put as it was after them in the kept
-  check. Compared before: what functions throw, which is inferred in between, the types and implementations, and
-  the constants these passes keep. What is kept of the bodies is written out (`DefTable::written_out`): 14 MB in
+  check. Compared before: what functions throw, which is inferred in between, and the types and implementations. A
+  check where these passes keep a constant keeps no answers of them. What is kept of the bodies is written out (`DefTable::written_out`): 14 MB in
   the largest app. What is written after them is written over it, so C5 has only the edited functions to look
   for. A debug compiler, or `VELT_RELOAD_CHECK=1`, runs them over the whole program beside it and compares.
 

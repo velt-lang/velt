@@ -9,8 +9,9 @@
 //! them after these passes ([`Block`]).
 //!
 //! What may be another beside is compared ([`Block::holds`]): what functions throw, which is inferred since the
-//! modes, the types and implementations, and the module constants these passes keep for a part moved out of one,
-//! the one thing two functions share here. Where that differs the passes go over the whole program.
+//! modes, and the types and implementations. Where that differs the passes go over the whole program. So they do
+//! in every reload of a check where they kept a module constant for a part moved out of one (`crate::kept_consts`),
+//! the one thing two functions share here: the check of the bodies finds nearly all of those before.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,12 +21,11 @@ use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Def, DefId, ExprKind as E, TyId};
+use crate::hir::{Def, DefId, TyId};
 use crate::kept_checks::surroundings;
 use crate::kept_rules::{checks, differs, Asked};
 use crate::ownership::again::Functions;
 use crate::units::codec::content_of;
-use crate::visit_ref;
 
 thread_local! {
     /// Why this thread's last check ran them over the whole program; `None`: it didn't.
@@ -46,8 +46,6 @@ pub(crate) struct Block<'m> {
     surroundings: [u64; 3],
     /// Every definition as they left it.
     after: Functions<'m>,
-    /// The constants they kept.
-    consts: Vec<DefId>,
 }
 
 fn throws(cx: &Ctx) -> Vec<Option<TyId>> {
@@ -65,9 +63,10 @@ pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
         Asked::On(_, types, waiting) => {
             let (types, waiting) = (*types, waiting.clone());
             let (throws, around) = (throws(cx), surroundings(cx, types));
-            let (reported, defs, kept) = (cx.diags.len(), cx.defs.len(), cx.kept_consts.len());
+            let sizes = |cx: &Ctx| (cx.diags.len(), cx.defs.len(), cx.kept_consts.len());
+            let before = sizes(cx);
             passes(cx);
-            if (cx.diags.len(), cx.defs.len()) != (reported, defs) {
+            if sizes(cx) != before {
                 return;
             }
             let waits = || waiting.load(Ordering::Relaxed);
@@ -87,7 +86,6 @@ pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
                 true => (after.defs.clone(), after.info.clone()),
                 false => return (cx.defs, cx.info) = (after.defs, after.info),
             };
-            let consts = cx.kept_consts[kept..].to_vec();
             // (Nobody else has the rules while they are made.)
             if let Asked::On(rules, ..) = &mut cx.rules {
                 if let Some(rules) = Rc::get_mut(rules) {
@@ -95,7 +93,6 @@ pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
                         throws,
                         surroundings: around,
                         after,
-                        consts,
                     });
                 }
             }
@@ -155,23 +152,7 @@ impl<'m> Block<'m> {
         if surroundings(cx, types) != self.surroundings {
             return Err("other types, implementations or function values");
         }
-        // The function that kept one may be an edited one, or need it no longer.
-        let names = |d: &DefId| {
-            let named = |def: &Option<Def>| {
-                let mut hit = false;
-                if let Some(Def::Fn(f)) = def {
-                    visit_ref::exprs(&f.body.block, &mut |e| {
-                        hit |= matches!(e.kind, E::Global(g) if self.consts.contains(&g));
-                    });
-                }
-                hit
-            };
-            named(&cx.defs[d.0 as usize]) || named(&self.after.defs[d.0 as usize])
-        };
-        match !self.consts.is_empty() && asked.iter().any(names) {
-            true => Err("a constant a moved part keeps"),
-            false => Ok(()),
-        }
+        Ok(())
     }
 
     /// `passes` for the functions `asked` alone, the others as they were left in the kept check. `Err`, and `cx`
@@ -205,7 +186,8 @@ impl<'m> Block<'m> {
         // another's too.
         if sizes(cx) != before || cx.defs.len() != self.throws.len() {
             cx.diags.truncate(before.0);
-            cx.kept_consts.truncate(before.1);
+            let consts = cx.kept_consts.split_off(before.1);
+            crate::kept_consts::unkeep(cx, consts);
             cx.made.consts.truncate(before.2);
             put(cx, was);
             return Err("something is reported, or a constant kept");
@@ -221,13 +203,8 @@ impl<'m> Block<'m> {
         (cx.defs, cx.info) = (self.after.defs.clone(), self.after.info.clone());
         put(cx, now);
         for (i, info) in others {
-            // (One these passes kept stays so.)
-            if !self.consts.contains(&DefId(i as u32)) {
-                cx.info[i] = info;
-            }
+            cx.info[i] = info;
         }
-        cx.kept_consts.extend(&self.consts);
-        cx.made.consts.extend(&self.consts);
         crate::timings::say(|| format!("kept: one body at a time, for {} functions", set.len()));
         Ok(())
     }
