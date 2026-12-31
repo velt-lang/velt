@@ -240,9 +240,7 @@ impl Finder {
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
-        let not_in_library = jit::IN_NONE.contains(&object);
-        if self.jit.is_some() && not_in_library || !prebuilt::linked_in(object, wasm, self.release)
-        {
+        if !prebuilt::linked_in(object, wasm, self.release) {
             return false;
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());

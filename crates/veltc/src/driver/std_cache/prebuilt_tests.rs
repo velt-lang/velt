@@ -435,7 +435,7 @@ fn a_module_lasts_for_what_its_object_holds() {
         let tls = tls.iter().map(|id| format!("velt_tls_get_{id}_64_0"));
         let kept = [tls.collect(), owned(statics), owned(held)];
         store_stand_in(&finder, tmp.path(), hook, kept);
-        finder.find(HOOKS[hook].module_entry).unwrap()
+        std::sync::Arc::new(finder.find(HOOKS[hook].module_entry).unwrap())
     };
     let word = "velt_word_00000000000000ab 0700000000000000";
     let not_velts = (HOOKS.iter())
