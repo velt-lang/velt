@@ -33,6 +33,7 @@ mod dynamic;
 mod fields;
 mod fn_fields;
 mod intrinsic;
+mod outside;
 mod records;
 mod spawned;
 mod twins;
@@ -326,6 +327,8 @@ const STORE: To = To::Flag(STORED, None);
 
 /// What is known once every body was walked.
 fn finish_walk(cx: &Ctx, g: &mut Graph) {
+    // (Of the libraries too, whose constants aren't in the graph kept of them.)
+    crate::timings::pass("local_async: outside functions", || outside::shares(cx, g));
     super::unknown_callees::mark(cx, g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
     let getters = std::mem::take(&mut g.getters);

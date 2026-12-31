@@ -1,0 +1,38 @@
+// A function that changes what it captured, in a `shared(...)` outside of every function: the same error as in one.
+type F = () => i64;
+
+function first(): F {
+  let n: i64 = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+function second(): F {
+  const seen: i64[] = [];
+  return () => {
+    seen.push(1);
+    return seen.length;
+  };
+}
+
+function third(): F {
+  let m: i64 = 0;
+  return () => {
+    m += 1;
+    return m;
+  };
+}
+
+const f = shared(first());
+
+class Has {
+  static readonly s = shared(second());
+  own = shared(third());
+}
+
+function main() {
+  const [s, own] = [Has.s, new Has().own];
+  console.log(f(), s(), own());
+}
