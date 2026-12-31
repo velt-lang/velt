@@ -50,6 +50,7 @@ mod std_methods;
 mod std_modules;
 mod std_uses;
 mod tested;
+mod two_in_one;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
