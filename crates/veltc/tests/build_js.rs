@@ -174,6 +174,11 @@ fn a_page_gets_its_own_halves_and_nothing_of_the_server() {
             "ui/rt.browser",
         ]
     );
+    // The maps hold the sources: a server is told which files they are.
+    let maps: Vec<String> = (names(dir).into_iter())
+        .filter(|n| n.ends_with(".map"))
+        .collect();
+    assert_eq!((maps.len(), &list["maps"]), (6, &serde_json::json!(maps)));
     if let Some(out) = printed(dir, &list) {
         assert_eq!(
             out,

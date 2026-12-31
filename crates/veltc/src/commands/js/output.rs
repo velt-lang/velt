@@ -12,7 +12,8 @@ use super::reach::{File, RUNTIME};
 use crate::driver::{BuildError, BuildOptions, Session};
 
 /// The list of what was written: `entry`, the page's first file; `files`, the name of each source's
-/// module; `external`, what the modules import that isn't among them.
+/// module; `maps`, the source maps, which hold the sources, so that a server can keep them back;
+/// `external`, what the modules import that isn't among them.
 pub(super) const LIST: &str = "js.json";
 
 pub(super) fn write(
@@ -75,7 +76,12 @@ pub(super) fn write(
         let _ = std::fs::remove_file(dir.join(old));
     }
     let entry = files.first().map(|f| &names[&f.module]);
-    let json = serde_json::json!({ "entry": entry, "files": list, "external": external });
+    let json = serde_json::json!({
+        "entry": entry,
+        "files": list,
+        "maps": written.iter().filter(|n| n.ends_with(".map")).collect::<Vec<_>>(),
+        "external": external,
+    });
     let file = dir.join(LIST);
     let text = serde_json::to_string_pretty(&json).unwrap_or_default() + "\n";
     std::fs::write(&file, text).map_err(|e| failed(&file, e))

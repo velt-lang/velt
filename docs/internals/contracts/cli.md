@@ -258,7 +258,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   written as JavaScript modules (`velt_js`; `commands::js`) into `<dir>`, else
   `target/velt/js/<stem>`: `<stem>-<hash>.js` with `.js.map` for each, where the hash covers the
   module and all it reaches, and `js.json`: `entry`, `files` (source, from the package's root, or
-  `<package>/<module>`, to the module's name) and `external` (packages left for whoever joins the
+  `<package>/<module>`, to the module's name), `maps` (the source
+  maps, which hold the sources: a server sends them only when it is told to) and `external` (packages left for whoever joins the
   modules). Modules a build before listed there are removed; other files stay. `--json` prints the
   list. The build has the condition `browser` (manifest.md) and no target's. What stays are the
   imports that are used as values, `import("./page")` among them. Three errors, the first two with
