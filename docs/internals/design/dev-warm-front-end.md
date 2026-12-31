@@ -315,6 +315,14 @@ before them.
   A pass that only reads a function is lent
   it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
 
+- *C4a, the graph of the libraries* (`crates/velt_sema/src/ownership/local_async/graph/build.rs`). Which async
+  closures stay on their task is found on a graph of where values flow, before the modes. Every check walks the
+  libraries' functions first, then the program's own; the kept check has the graph as it is in between
+  (`Libraries`), and a reload walks the program's own functions on a copy of it. It stands while the same functions
+  of the libraries run, the implementations and the functions used as values are the same, and the passes before
+  wrote of the libraries' definitions what they wrote then. All after the walk is done over the whole graph, so
+  nothing of an answer is kept. A debug compiler makes the libraries' graph anew and compares every field.
+
 - *C4b, passes over one body at a time* (`crates/velt_sema/src/kept_block.rs`). Soft moves, what may be moved, the
   uses after a move, and the shares and cells that come of them each read one function with its closures. Where
   the modes were asked of a few functions (C4), these passes look at those alone (`ForReload::only`, which
