@@ -24,6 +24,7 @@ mod errors_asked;
 mod few;
 mod found;
 mod generators;
+mod generic_sources;
 mod imports;
 mod key_orders;
 mod lazy_return;
