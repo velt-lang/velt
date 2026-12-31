@@ -36,7 +36,8 @@ pub use ast_names::{
 };
 /// A parsed module in a compact binary form, for caches of parsed modules (`codec`).
 pub use codec::{
-    decode_fragment, decode_module, encode_fragment, encode_module, Fragment, FORMAT as AST_FORMAT,
+    alike, decode_fragment, decode_module, encode_fragment, encode_module, Alike, Fragment, Value,
+    FORMAT as AST_FORMAT,
 };
 pub use js_number::js_number;
 pub use parser::default_types::{destructured_default_type, typed_by_defaults};
