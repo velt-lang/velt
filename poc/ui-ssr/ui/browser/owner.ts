@@ -9,7 +9,7 @@ interface Page {
   /** Loads that failed on the server. */
   failed?: Record<string, number>;
   /** Puts late content in its place (the server's inline script). */
-  late?: (id: number) => void;
+  late?: (id: number | string) => void;
 }
 export const page: Page = ((globalThis as any).__ui ??= { data: {} });
 

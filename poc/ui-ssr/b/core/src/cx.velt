@@ -1,0 +1,48 @@
+// What a component gets beside its props. The renderer makes it: `text` writes, or `turns` keeps the
+// page alive, and the component can't tell which.
+
+import { Run, Signal, Turns } from "./signal";
+
+/** One provided value; `outer` are those of the components above. */
+export class Scope {
+  readonly make: any;
+  readonly value: any;
+  readonly outer: Scope | null;
+
+  constructor(make: any, value: any, outer: Scope | null) {
+    this.make = make;
+    this.value = value;
+    this.outer = outer;
+  }
+}
+
+export abstract class Cx {
+  scope: Scope | null = null;
+
+  /** Null where a component is written once. */
+  abstract get turns(): Turns | null;
+  /** Where a component stays: `props` as one object for its whole life, whose fields are what the parent gave last. */
+  abstract follow(props: any): any;
+  /** Writes a text, where a component is written once. */
+  abstract text(s: string): void;
+  abstract onMounted(run: () => void): void;
+  abstract onUnmounted(run: () => void): void;
+
+  signal<T>(value: T): Signal<T> {
+    return new Signal<T>(value, this.turns);
+  }
+
+  /** Gives `value` to the components below the one that calls it. */
+  provide<T>(make: () => T, value: T): void {
+    this.scope = new Scope(make, value, this.scope);
+  }
+}
+
+export function find(from: Scope | null, make: any): Scope | null {
+  for (let s = from; s !== null; s = s.outer) {
+    if (s.make === make) {
+      return s;
+    }
+  }
+  return null;
+}

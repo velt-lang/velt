@@ -1,0 +1,14 @@
+// The terminal's tags; everything else of JSX is the core's.
+
+import type { Handler } from "core";
+import type { Child } from "core/jsx-runtime";
+
+export { Element, Fragment, jsx, jsxComponent } from "core/jsx-runtime";
+export type { AttrValue, Child, ElementChildrenAttribute } from "core/jsx-runtime";
+
+export interface IntrinsicElements {
+  box: { children?: Child };
+  row: { children?: Child };
+  text: { bold?: boolean; children?: Child };
+  button: { onPress: Handler; children?: Child };
+}

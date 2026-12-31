@@ -1,5 +1,4 @@
 // The types of JSX, for tsc; the code is the transform's (../transform.mjs) and block.ts's.
-import type { Signal } from "../../../ui/browser/signal";
 
 export type Child = JSX.Element | JSX.Element[] | string | number | boolean | null | undefined;
 export type Element = JSX.Element;
@@ -11,7 +10,8 @@ type Handler = (e: UiEvent) => void;
 interface Attrs {
   children?: Child | Child[];
   key?: string | number;
-  model?: Signal<string>;
+  /** A text, or true or false for a checkbox. */
+  model?: { value: string } | { value: boolean };
   onClick?: Handler;
   onInput?: Handler;
   onSubmit?: Handler;

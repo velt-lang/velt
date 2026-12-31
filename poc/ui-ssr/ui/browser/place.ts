@@ -2,7 +2,7 @@
 // meets them in the order the server wrote them, so the HTML needs no marks. Text that the parser
 // joined is split again, and a region puts an empty text node before and after itself.
 
-import { build, Computed, Signal } from "./signal";
+import { build, Computed, Signal, unread } from "./signal";
 import { Cx, effect, owned, Owner, owner } from "./owner";
 import { Call, Region, Tag, type Child } from "./jsx-runtime";
 
@@ -87,7 +87,27 @@ function placeTag(tag: Tag, at: Cursor): void {
   }
 }
 
-export function bindModel(el: HTMLInputElement, model: Signal<string>, found: boolean): void {
+export function bindModel(el: HTMLInputElement, model: { value: any }, found: boolean): void {
+  // A checkbox holds true or false, or is one text of a list; a radio button is one text of several.
+  const box = el.type === "checkbox", one = el.type === "radio";
+  if (box || one) {
+    const read = () => (one ? model.value === el.value : Array.isArray(model.value) ? model.value.includes(el.value) : model.value === true);
+    const show = () => effect(() => {
+      const on = read();
+      if (el.checked !== on) el.checked = on;
+    });
+    const take = () => {
+      if (one) { if (el.checked) model.value = el.value; return; }
+      const now = model.value;
+      model.value = !Array.isArray(now) ? el.checked : el.checked ? [...now, el.value] : now.filter((v: string) => v !== el.value);
+    };
+    const by = owner;
+    // All that was ticked is taken before any is shown: showing one radio button unticks another.
+    if (found) queueMicrotask(() => { if (unread(read) !== el.checked) take(); queueMicrotask(() => owned(by, show)); });
+    else show();
+    el.addEventListener("change", take);
+    return;
+  }
   const by = owner;
   const show = () => effect(() => {
     if (el.value !== model.value) el.value = model.value;
@@ -100,7 +120,9 @@ export function bindModel(el: HTMLInputElement, model: Signal<string>, found: bo
       owned(by, show);
     });
   }
-  el.addEventListener("input", () => (model.value = el.value));
+  el.addEventListener(el.localName === "select" ? "change" : "input", () => (model.value = el.value));
+  // A view may keep another text than was typed: shown when the input is left.
+  if (el.localName !== "select") el.addEventListener("change", () => (el.value = unread(() => model.value)));
 }
 
 export function setAttr(el: HTMLElement, name: string, value: unknown): void {

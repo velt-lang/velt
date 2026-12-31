@@ -6,6 +6,6 @@ import { blocks } from "./transform.mjs";
 const { build } = createRequire(new URL("../bench/node/", import.meta.url))("esbuild");
 const here = (p) => new URL(p, import.meta.url).pathname;
 const [entry, outfile, dev] = process.argv.slice(2);
-await build({ entryPoints: [entry], outfile, bundle: true, minify: true, format: "esm", target: "es2022", logLevel: "warning", define: { __DEV__: dev ? "true" : "false" }, plugins: [blocks], alias: { "ui/block": here("ui/browser/block.ts"), ui: here("ui/browser/index.ts") } });
+await build({ entryPoints: [entry], outfile, bundle: true, minify: true, format: "esm", target: "es2022", logLevel: "warning", define: { __DEV__: dev ? "true" : "false" }, plugins: [blocks], alias: { "ui/block": here("ui/browser/core/block.ts"), ui: here("ui/browser/index.ts"), core: here("ui/browser/index.ts"), shared: here("shared/src/lib.tsx") } });
 const js = readFileSync(outfile);
 console.log(`${outfile} ${js.length} bytes, ${gzipSync(js, { level: 9 }).length} gzip`);

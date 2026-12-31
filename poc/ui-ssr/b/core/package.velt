@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+// Components, state and lists, for any renderer: it knows no tag and no screen.
+export const pkg: Package = {
+  name: "core",
+  version: "0.0.1",
+};

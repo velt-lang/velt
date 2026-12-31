@@ -1,0 +1,45 @@
+// JSX without tags, for components that work with every renderer; a renderer's own runtime adds its tags.
+
+import { Element, List, Tag, Words } from "./element";
+import type { AttrValue } from "./element";
+
+export { Element } from "./element";
+export type { AttrValue } from "./element";
+export type ElementChildrenAttribute = { children: Child };
+export type Text = string | number | boolean | null | undefined;
+export type Child = Element | Element[] | Text;
+export interface IntrinsicElements {}
+
+export function elementOf(c: Child): Element {
+  if (c instanceof Element) {
+    return c;
+  }
+  if (Array.isArray(c)) {
+    return new List(c);
+  }
+  return new Words(c == null || typeof c === "boolean" ? "" : `${c}`);
+}
+
+/** An element of a renderer with tags. */
+export function jsx(tag: string, names: string[], values: AttrValue[], children: Child[], key: string | null): Element {
+  const e = new Tag(tag, names, values, Fragment(children, null));
+  e.key = key;
+  return e;
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element | null,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  const e = component(props) ?? new Words("");
+  e.key = key;
+  return e;
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  const e = new List(children.map((c) => elementOf(c)));
+  e.key = key;
+  return e;
+}

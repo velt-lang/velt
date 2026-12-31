@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "second",
+  version: "0.1.0",
+  entry: "server/main.velt",
+  dependencies: {
+    shared: { path: "../shared" },
+    ui: { path: "../ui" },
+    "velt/net/http/server": { path: "../../../../packages/http-server" },
+  },
+  jsx: { importSource: "ui" },
+};

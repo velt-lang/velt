@@ -2,11 +2,11 @@
 // that write themselves into the page's output (`Tree`, `Call`, the control components). An
 // element is written once, in document order, straight into the output of its request.
 
+import { Element } from "core";
+import type { Cx as Core } from "core";
 import type { Cx } from "./cx";
 
-export abstract class Element {
-  abstract write(cx: Cx): void;
-}
+export { Element, List } from "core";
 
 /** Finished markup. */
 export class Html extends Element {
@@ -17,7 +17,8 @@ export class Html extends Element {
     this.html = html;
   }
 
-  write(cx: Cx): void {
+  write(core: Core): void {
+    const cx = core as Cx;
     cx.out.append(this.html);
   }
 }
@@ -33,29 +34,14 @@ export class Tree extends Element {
     this.slots = slots;
   }
 
-  write(cx: Cx): void {
+  write(core: Core): void {
+    const cx = core as Cx;
     const n = this.slots.length;
     for (let i = 0; i < n; i++) {
       cx.out.append(this.strings[i]);
       this.slots[i].write(cx);
     }
     cx.out.append(this.strings[n]);
-  }
-}
-
-/** Elements in order (an array child). */
-export class List extends Element {
-  items: Element[];
-
-  constructor(items: Element[]) {
-    super();
-    this.items = items;
-  }
-
-  write(cx: Cx): void {
-    for (const item of this.items) {
-      item.write(cx);
-    }
   }
 }
 
@@ -68,7 +54,8 @@ export class Call extends Element {
     this.run = run;
   }
 
-  write(cx: Cx): void {
+  write(core: Core): void {
+    const cx = core as Cx;
     const scope = cx.scope;
     this.run(cx);
     cx.scope = scope;

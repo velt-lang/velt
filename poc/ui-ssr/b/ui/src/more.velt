@@ -1,0 +1,154 @@
+// The server's half of ui/browser/more.ts and state.ts: written as the browser first shows them.
+
+import { escapeHtml, StringBuilder } from "velt/text";
+import { Catch, Hole } from "./cx";
+import type { Cx } from "./cx";
+import { Call } from "./element";
+import { jsxWriteChild } from "./jsx-runtime";
+import type { Child } from "./jsx-runtime";
+import { finish } from "./settle";
+import { Signal } from "./signal";
+
+/** An object whose fields are followed; on the server it is the object itself. */
+export function state<T>(it: T): T {
+  return it;
+}
+
+export function raw<T>(it: T): T {
+  return it;
+}
+
+function open(cx: Cx, tag: string, name: string | undefined, classes: string | undefined): void {
+  cx.out.append(tag);
+  attr(cx, "name", name);
+  attr(cx, "class", classes);
+}
+
+function attr(cx: Cx, name: string, value: string | undefined): void {
+  if (value != null) {
+    cx.out.append(` ${name}="${escapeHtml(value)}"`);
+  }
+}
+
+export function TextArea(props: { name?: string; class?: string; model: Signal<string> }, cx: Cx): void {
+  open(cx, "<textarea", props.name, props.class);
+  // The parser drops a line break that comes first.
+  cx.out.append(props.model.value.startsWith("\n") ? ">\n" : ">");
+  cx.out.append(escapeHtml(props.model.value));
+  cx.out.append("</textarea>");
+}
+
+export function Radio(
+  props: { name?: string; class?: string; model: Signal<string>; value: string },
+  cx: Cx,
+): void {
+  open(cx, "<input type=\"radio\"", props.name, props.class);
+  attr(cx, "value", props.value);
+  cx.out.append(props.model.value === props.value ? " checked>" : ">");
+}
+
+export function Tick(
+  props: { name?: string; class?: string; model: Signal<string[]>; value: string },
+  cx: Cx,
+): void {
+  open(cx, "<input type=\"checkbox\"", props.name, props.class);
+  attr(cx, "value", props.value);
+  cx.out.append(props.model.value.includes(props.value) ? " checked>" : ">");
+}
+
+export function Select(
+  props: {
+    name?: string;
+    class?: string;
+    model: Signal<string>;
+    options: { value: string; label: string }[];
+  },
+  cx: Cx,
+): void {
+  open(cx, "<select", props.name, props.class);
+  cx.out.append(">");
+  for (const o of props.options) {
+    cx.out.append("<option");
+    attr(cx, "value", o.value);
+    cx.out.append(o.value === props.model.value ? " selected>" : ">");
+    cx.out.append(escapeHtml(o.label));
+    cx.out.append("</option>");
+  }
+  cx.out.append("</select>");
+}
+
+/** A signal seen another way: `get` for the input, `set` for the signal. */
+export function view<A, B>(of: Signal<A>, get: (a: A) => B, set: (b: B, old: A) => A): Signal<B> {
+  return new Signal<B>(get(of.value));
+}
+
+export function trimmed(of: Signal<string>): Signal<string> {
+  return new Signal<string>(of.value);
+}
+
+export function numeric(of: Signal<number>): Signal<string> {
+  return new Signal<string>(`${of.value}`);
+}
+
+/** The browser puts it at the end of the body; the server writes nothing. */
+export function Portal(props: { children: Child }, cx: Cx): void {}
+
+/**
+ * What fails in `children` is left out whole, and `fallback` stands in its place: also when it fails
+ * after its data has come, in a page that waits as in one that is sent in parts.
+ */
+export function ErrorScope(
+  props: { fallback: (message: string, retry: () => void, cx: Cx) => void; children: Child },
+  cx: Cx,
+): void {
+  const c = new Catch(`e${cx.nextHole++}`, props.fallback, cx);
+  const before = cx.aside();
+  cx.catches = c;
+  let late: Hole[] = [];
+  try {
+    jsxWriteChild(cx, props.children);
+  } catch (e) {
+    late = cx.aside().holes;
+    c.write(e, cx);
+  }
+  const now = cx.back(before);
+  cx.scope = c.scope;
+  cx.catches = c.outer;
+  if (now.parts.length === 0) {
+    put(c, now.out.take(), [...now.holes, ...late], cx);
+    return;
+  }
+  // Something in it waits for its data, and may fail then: so the scope waits as a whole.
+  const ready = async () => {
+    const before = cx.aside();
+    const late: Hole[] = [];
+    try {
+      await finish(now, cx, late);
+    } catch (e) {
+      cx.aside();
+      try {
+        c.write(e, cx);
+      } catch (again) {
+        cx.back(before);
+        throw again;
+      }
+    }
+    const html = cx.back(before).out.take();
+    return new Call((cx) => put(c, html, late, cx));
+  };
+  cx.holes.push(new Hole(cx.nextHole++, [], false, ready, cx.scope, cx.catches));
+  cx.parts.push(cx.out);
+  cx.out = new StringBuilder(1024);
+}
+
+/** With marks around it where something may still come. */
+function put(c: Catch, html: string, late: Hole[], cx: Cx): void {
+  if (late.length === 0) {
+    cx.out.append(html);
+    return;
+  }
+  cx.out.append(`<!--${c.id}-->${html}<!--/${c.id}-->`);
+  for (const hole of late) {
+    cx.holes.push(hole.later());
+  }
+}

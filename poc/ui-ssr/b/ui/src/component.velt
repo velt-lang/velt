@@ -24,6 +24,11 @@ export function writeComponent<P>(setup: Setup<P>, props: P, cx: Cx): void {
   cx.scope = scope;
 }
 
+/** The value of this moment, for setup: the browser does not follow it. */
+export function untrack<T>(read: () => T): T {
+  return read();
+}
+
 const FAILED = "This part could not be loaded.";
 
 // The component asked for data in its setup. What it can't show without (`cx.load`) holds back
@@ -50,7 +55,7 @@ function waiting(render: (cx: Cx) => void, cx: Cx): void {
         }
       });
     };
-    cx.holes.push(new Hole(id, keysOf(needed), false, ready, cx.scope));
+    cx.holes.push(new Hole(id, keysOf(needed), false, ready, cx.scope, cx.catches));
     cx.parts.push(cx.out);
     cx.out = new StringBuilder(1024);
     return;
@@ -61,7 +66,7 @@ function waiting(render: (cx: Cx) => void, cx: Cx): void {
     }
     return new Call(render);
   };
-  cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope));
+  cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope, cx.catches));
   if (!cx.stream) {
     cx.parts.push(cx.out);
     cx.out = new StringBuilder(1024);

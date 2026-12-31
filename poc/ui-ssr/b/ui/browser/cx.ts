@@ -1,8 +1,8 @@
 import { Signal } from "../../../ui/browser/signal";
 import { Cx as Base, owned, page, take, waiting } from "../../../ui/browser/owner";
 
-/** What to do when the late content with this number is in the page. */
-export const late = new Map<string, () => void>();
+/** What to do when the late content with this number is in the page; null: its place has gone from the page. */
+export const late = new Map<string, (() => void) | null>();
 
 /** A load: `value` is there when the render function runs (`cx.load`), or `undefined` until it comes (`cx.loadLate`). */
 export class Loaded<T> {
@@ -54,11 +54,24 @@ export class Cx extends Base {
   private needed: Loaded<any>[] = [];
   late: Loaded<any>[] = [];
 
+  /** The same as the `signal` of the library, for components that know no renderer. */
+  signal<T>(value: T): Signal<T> {
+    return new Signal(value);
+  }
+
   // @ts-expect-error: another kind of load than model A's
   load<T>(key: string, start: () => Promise<T>): Loaded<T> {
     const loaded = new Loaded(key, start);
     this.needed.push(loaded);
     return loaded;
+  }
+
+  /** After the page has the component. */
+  onMounted(run: () => void): void {
+    this.mounted(run);
+  }
+  onUnmounted(run: () => void): void {
+    this.ended(run);
   }
 
   loadLate<T>(key: string, start: () => Promise<T>): { readonly value: T | undefined; readonly failed: boolean; reload(): void } {

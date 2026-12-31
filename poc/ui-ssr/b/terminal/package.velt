@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "terminal",
+  version: "0.0.1",
+  dependencies: { core: { path: "../core" }, shared: { path: "../shared" } },
+  jsx: { importSource: "./src" },
+  entry: "src/main.tsx",
+};

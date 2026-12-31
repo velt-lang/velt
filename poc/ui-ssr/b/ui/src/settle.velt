@@ -1,0 +1,40 @@
+// Waits for the data without which a page, or an error scope in it, can't be shown.
+
+import { Written } from "./cx";
+import type { Cx, Hole } from "./cx";
+import type { Element } from "./element";
+
+/** Writes `el` and waits for the data that is needed; what may come later goes to `late`. */
+export async function settle(el: Element, cx: Cx, late: Hole[]): Promise<void> {
+  el.write(cx);
+  if (cx.holes.length > 0) {
+    await finish(cx.back(new Written(cx.out, [], [])), cx, late);
+  }
+}
+
+/** Writes `what`, whose places are filled in order, each when its data is there. */
+export async function finish(what: Written, cx: Cx, late: Hole[]): Promise<void> {
+  // `parts` is what was written before each waiting place, `out` what follows the last.
+  const texts = [...what.parts, what.out];
+  cx.out = texts[0];
+  let next = 1;
+  for (let i = 0; i < what.holes.length; i++) {
+    const hole = what.holes[i];
+    if (hole.late) {
+      late.push(hole);
+      continue;
+    }
+    try {
+      const content = await hole.ready();
+      cx.scope = hole.scope;
+      cx.catches = hole.catches;
+      await settle(content, cx, late);
+    } catch (e) {
+      // The others have started: somebody has to take what comes of them.
+      late.push(...what.holes.slice(i + 1));
+      throw e;
+    }
+    cx.out.append(texts[next].take());
+    next++;
+  }
+}

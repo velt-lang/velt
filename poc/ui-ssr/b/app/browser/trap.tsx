@@ -1,5 +1,5 @@
 // Ordinary mistakes in model B; the development build must name each.
-import { component, computed, first, mount, signal } from "ui";
+import { component, computed, mount, signal, untrack } from "ui";
 
 const Twice = component(() => {
   const count = signal(1);
@@ -18,7 +18,7 @@ const given = signal(1);
 const Taken = component<{ size: number }>((props) => {
   const { size } = props;
   const twice = computed(() => props.size * 2);
-  const start = first(() => props.size); // meant: not named
+  const start = untrack(() => props.size); // meant: not named
   return () => <p id="taken">{size}|{props.size}|{twice.value}|{start}</p>;
 });
 const Holder = component(() => () => <div><button id="more" onClick={() => { given.value += 1; }}>more</button><Taken size={given.value} /></div>);

@@ -1,0 +1,203 @@
+The study of a renderer behind a table on the server: patch -p1 < bench/table.patch, then b/bench/build.sh and bench/ir.sh.
+--- x/b/core/src/cx.velt
++++ x/b/core/src/cx.velt
+@@ -1,6 +1,7 @@
+ // What a component gets beside its props. The renderer makes it: `text` writes, or `turns` keeps the
+ // page alive, and the component can't tell which.
+ 
++import { StringBuilder } from "velt/text";
+ import { Run, Signal, Turns } from "./signal";
+ 
+ /** One provided value; `outer` are those of the components above. */
+@@ -25,6 +26,9 @@
+   abstract follow(props: any): any;
+   /** Writes a text, where a component is written once. */
+   abstract text(s: string): void;
++  abstract raw(): StringBuilder;
++  abstract amount(n: number): void;
++  abstract attr(s: string): void;
+   abstract onMounted(run: () => void): void;
+   abstract onUnmounted(run: () => void): void;
+ 
+--- x/b/ui/src/component.velt
++++ x/b/ui/src/component.velt
+@@ -2,18 +2,20 @@
+ // the server runs once, straight into the page's output.
+ 
+ import { StringBuilder } from "velt/text";
++import type { Cx as Core } from "core";
+ import { Call } from "./element";
+ import type { Element } from "./element";
+ import { Hole } from "./cx";
+ import type { Ask, Cx } from "./cx";
+ 
+-export type Setup<P> = (props: P, cx: Cx) => (cx: Cx) => void;
++export type Setup<P> = (props: P, cx: Cx) => (cx: Core) => void;
+ 
+ export function component<P = {}>(setup: Setup<P>): (props: P) => Element {
+   return (props: P) => new Call((cx) => writeComponent(setup, props, cx));
+ }
+ 
+-export function writeComponent<P>(setup: Setup<P>, props: P, cx: Cx): void {
++export function writeComponent<P>(setup: Setup<P>, props: P, core: Core): void {
++  const cx = core as Cx;
+   const scope = cx.scope;
+   const render = setup(props, cx);
+   if (cx.asked.length === 0) {
+@@ -33,7 +35,7 @@
+ 
+ // The component asked for data in its setup. What it can't show without (`cx.load`) holds back
+ // its place in the page; for the rest (`cx.loadLate`) it is rendered now and again when it is there.
+-function waiting(render: (cx: Cx) => void, cx: Cx): void {
++function waiting(render: (cx: Core) => void, cx: Cx): void {
+   const needed = cx.asked.filter((a) => !a.late);
+   const late = cx.asked.filter((a) => a.late);
+   cx.asked = [];
+@@ -64,7 +66,7 @@
+     for (const a of late) {
+       await a.arrive(cx);
+     }
+-    return new Call(render);
++    return new Call((cx) => render(cx));
+   };
+   cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope));
+   if (!cx.stream) {
+--- x/b/ui/src/cx.velt
++++ x/b/ui/src/cx.velt
+@@ -165,6 +165,15 @@
+   }
+ 
+   /** Browser only. */
++  raw(): StringBuilder {
++    return this.out;
++  }
++  amount(n: number): void {
++    this.out.appendNumber(n);
++  }
++  attr(s: string): void {
++    this.out.append(s);
++  }
+   follow(props: any): any {
+     return props;
+   }
+@@ -172,3 +181,27 @@
+   onUnmounted(run: () => void): void {}
+   effect(run: () => void): void {}
+ }
++
++/** A second renderer, so that the calls can't be made direct. */
++export class Other extends Core {
++  out: StringBuilder = new StringBuilder(64);
++  readonly turns: Turns | null = null;
++  n = 0;
++  text(s: string): void {
++    this.n += s.length;
++  }
++  raw(): StringBuilder {
++    return this.out;
++  }
++  amount(n: number): void {
++    this.n += n;
++  }
++  attr(s: string): void {
++    this.n += 1;
++  }
++  follow(props: any): any {
++    return props;
++  }
++  onMounted(run: () => void): void {}
++  onUnmounted(run: () => void): void {}
++}
+--- x/b/ui/src/jsx-runtime.velt
++++ x/b/ui/src/jsx-runtime.velt
+@@ -11,7 +11,8 @@
+ import type { Cx } from "./cx";
+ 
+ export { Element } from "./element";
+-export { Cx as Out } from "./cx";
++export { Cx as Out } from "core";
++import { Cx as Core } from "core";
+ export { writeComponent as jsxWriteComponent } from "./component";
+ export type ElementChildrenAttribute = { children: Child };
+ 
+@@ -181,23 +182,23 @@
+ 
+ // Writing straight to the page's output: what a component returns when it is called for it.
+ 
+-export function jsxBuilder(cx: Cx): StringBuilder {
+-  return cx.out;
++export function jsxBuilder(cx: Core): StringBuilder {
++  return cx.raw();
+ }
+ 
+-export function jsxWriteText(cx: Cx, s: string): void {
++export function jsxWriteText(cx: Core, s: string): void {
+   cx.text(s);
+ }
+ 
+-export function jsxWriteAttr(cx: Cx, name: string, v: AttrValue): void {
++export function jsxWriteAttr(cx: Core, name: string, v: AttrValue): void {
+   if (typeof v !== "function") {
+-    cx.out.append(jsxAttr(name, v));
++    cx.attr(jsxAttr(name, v));
+   }
+ }
+ 
+-export function jsxWriteChild(cx: Cx, c: Child): void {
++export function jsxWriteChild(cx: Core, c: Child): void {
+   if (typeof c === "number") {
+-    cx.out.appendNumber(c);
++    cx.amount(c);
+   } else if (c instanceof Element) {
+     c.write(cx);
+   } else if (Array.isArray(c)) {
+@@ -213,7 +214,7 @@
+   } else {
+     const now = c.value;
+     if (typeof now === "number") {
+-      cx.out.appendNumber(now);
++      cx.amount(now);
+     } else {
+       jsxWriteText(cx, now);
+     }
+@@ -221,6 +222,6 @@
+ }
+ 
+ /** A part that only writes, as a value: written when the page gets to it. */
+-export function jsxWritten(write: (cx: Cx) => void): Element {
+-  return new Call(write);
++export function jsxWritten(write: (cx: Core) => void): Element {
++  return new Call((cx) => write(cx));
+ }
+--- x/b/ui/src/render.velt
++++ x/b/ui/src/render.velt
+@@ -5,7 +5,7 @@
+ import { utf8Encode } from "velt/encoding";
+ import { BodyStream } from "velt/net/http";
+ 
+-export { Cx } from "./cx";
++export { Cx, Other } from "./cx";
+ 
+ /** The document around a page. */
+ export interface Shell {
+--- x/bench/velt/src/main.velt
++++ x/bench/velt/src/main.velt
+@@ -1,5 +1,5 @@
+ // main <ui|hand|cx> <shape> html | time <n> | count <n> | threads <tasks> <n>
+-import { Cx, renderNow } from "ui/render";
++import { Cx, Other, renderNow } from "ui/render";
+ import { StringBuilder } from "velt/text";
+ import { args } from "velt/process";
+ import { bookRows, smallPageData, tableRows } from "./data";
+@@ -47,6 +47,11 @@
+     }
+     return b.take();
+   }
++  if (inp.books.length === 7) {
++    const other = new Other();
++    page.small(inp.small).write(other);
++    return `${other.n}`;
++  }
+   const cx = new Cx();
+   if (how == "writer") {
+     return renderNow(shape == "deep-tree" ? writer.Level({ depth: 12, branching: 3 }) : writer.Table({ rows: inp.rows }), cx);

@@ -58,6 +58,39 @@ fn a_value_only_the_program_sees_is_a_literal_edit() {
     assert_eq!(taken(DRAWN, &edits), vec![true; edits.len()]);
 }
 
+/// A text that is only appended to a `StringBuilder`: short, long, empty, with what a format, JSON or
+/// UTF-8 would read, and beside others.
+#[test]
+fn an_appended_text_is_a_literal_edit() {
+    let src = "import { StringBuilder } from \"velt/text\";
+function page(name: string, n: number): string {
+  const b = new StringBuilder(8);
+  b.append(\"<h1>Books</h1>\");
+  b.append(name);
+  b.append(n > 1 ? \"many\" : \"one\");
+  b.append(`<p>${n}</p>`);
+  return b.take();
+}
+function main() { console.log(page(\"a\", 1), page(\"b\", 2)); }
+";
+    let edits = [
+        ("Books", "Book"),
+        (
+            "<h1>Book</h1>",
+            "<h1>All of the books there are, in a line that is no short text</h1>",
+        ),
+        (
+            "All of the books there are, in a line that is no short text",
+            "100 % \\\"é\\\" {x} 書",
+        ),
+        ("<h1>100 % \\\"é\\\" {x} 書</h1>", ""),
+        ("append(\"\")", "append(\"x\")"),
+        ("\"many\"", "\"more than one\""),
+        ("<p>", "<p class='n'>"),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
 /// Literal edits before and after another edit of the same body, and in two functions by turns:
 /// each is compared with the version before it, not with the kept check.
 #[test]

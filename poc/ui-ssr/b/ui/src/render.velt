@@ -1,7 +1,8 @@
 // Turns a page into HTML: at once, or as a stream when some of its data is late.
 
 import { Element } from "./element";
-import { Cx, Hole } from "./cx";
+import { Catch, Cx, Hole } from "./cx";
+import { settle } from "./settle";
 import { utf8Encode } from "velt/encoding";
 import { BodyStream } from "velt/net/http";
 
@@ -26,7 +27,7 @@ export function shellOf(html: string): Shell {
 // have the page already).
 const LATE =
   "<script>__ui={data:{},wait:{},late(i){let t=document.getElementById('ui'+i),w=document.createTreeWalker(document,128),a;" +
-  "while((a=w.nextNode())&&a.data!=i);if(!a)return;for(let n;(n=a.nextSibling).data!='/'+i;)n.remove();" +
+  "while((a=w.nextNode())&&a.data!=i);if(!a)return t&&t.remove();for(let n;(n=a.nextSibling).data!='/'+i;)n.remove();" +
   "a.after(t.content);t.remove()}}</script>";
 const START = "<script>__ui={data:{}}</script>";
 
@@ -34,38 +35,6 @@ const START = "<script>__ui={data:{}}</script>";
 export function renderNow(el: Element, cx: Cx): string {
   el.write(cx);
   return cx.out.take();
-}
-
-// Writes `el` into the page's output and waits for the data without `pending`; what is late goes
-// to `late`.
-async function settle(el: Element, cx: Cx, late: Hole[]): Promise<void> {
-  el.write(cx);
-  if (cx.holes.length === 0) {
-    return;
-  }
-  const holes = cx.holes;
-  const parts = cx.parts;
-  cx.holes = [];
-  cx.parts = [];
-  if (parts.length === 0) {
-    late.push(...holes);
-    return;
-  }
-  // `parts` is what was written before each waiting place; the output now is what follows the last.
-  parts.push(cx.out);
-  cx.out = parts[0];
-  let next = 1;
-  for (const hole of holes) {
-    if (hole.late) {
-      late.push(hole);
-      continue;
-    }
-    const content = await hole.ready();
-    cx.scope = hole.scope;
-    await settle(content, cx, late);
-    cx.out.append(parts[next].take());
-    next++;
-  }
 }
 
 function takeData(cx: Cx): string {
@@ -95,7 +64,12 @@ function escapeTitle(s: string): string {
 /** The page as one text, everything waited for, with the script that carries its data. */
 export async function pageText(el: Element, cx: Cx): Promise<string> {
   cx.stream = false;
-  await settle(el, cx, []);
+  const late: Hole[] = [];
+  await settle(el, cx, late);
+  // Of scopes that failed: nobody shows it, but it was started.
+  for (const hole of late) {
+    await hole.ready();
+  }
   return `${cx.out.take()}${START}${scriptOf(takeData(cx))}`;
 }
 
@@ -117,11 +91,46 @@ async function* chunks(page: string, late: Hole[], cx: Cx): AsyncGenerator<u8[]>
   // In page order; every load has started already.
   while (late.length > 0) {
     const hole = late.shift()!;
-    const content = await hole.ready();
-    cx.scope = hole.scope;
-    await settle(content, cx, late);
-    yield utf8Encode(
-      `<template id="ui${hole.id}">${cx.out.take()}</template>${scriptOf(`${takeData(cx)}__ui.late(${hole.id})`)}`,
-    );
+    let id = `${hole.id}`;
+    try {
+      const content = await hole.ready();
+      if (hole.catches?.gone ?? false) {
+        id = "";
+      } else {
+        cx.scope = hole.scope;
+        cx.catches = hole.catches;
+        await settle(content, cx, late);
+      }
+    } catch (e) {
+      const by = shownFor(hole.catches, e, cx);
+      if (by === null) {
+        console.error(`the content of "${hole.keys.join(", ")}" failed: ${e}`);
+      }
+      id = by?.id ?? "";
+    }
+    if (id !== "") {
+      yield utf8Encode(
+        `<template id="ui${id}">${cx.out.take()}</template>${scriptOf(`${takeData(cx)}__ui.late("${id}")`)}`,
+      );
+      continue;
+    }
+    // Its place is gone; what was loaded is still told, for who asks for it again.
+    yield utf8Encode(scriptOf(`${takeData(cx)}__ui.late("")`));
   }
+}
+
+/** Writes the fallback of the nearest scope that has one that works; null: nobody took the error. */
+function shownFor(catches: Catch | null, e: unknown, cx: Cx): Catch | null {
+  let why = e;
+  for (let c = catches; c !== null; c = c.outer) {
+    cx.aside();
+    try {
+      c.write(why, cx);
+      return c;
+    } catch (again) {
+      why = again;
+    }
+  }
+  cx.aside();
+  return null;
 }
