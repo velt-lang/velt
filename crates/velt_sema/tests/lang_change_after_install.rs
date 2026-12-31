@@ -7,6 +7,17 @@ use common::programs::load_src;
 
 /// The lines warned of in `body`, of a function that has `cfg`.
 fn warned(body: &str) -> Vec<String> {
+    let loaded = program(body);
+    let (program, diags) = loaded.check();
+    assert!(program.is_some(), "{}", loaded.render(&diags));
+    let said = loaded.render(&diags);
+    let lines = said
+        .lines()
+        .filter(|l| l.contains("may be changed after the install"));
+    lines.map(String::from).collect()
+}
+
+fn program(body: &str) -> common::programs::Loaded {
     let src = format!(
         "import {{ installOnWorkers }} from \"velt/task\";
 type Values = {{ v: number }};
@@ -15,6 +26,9 @@ class Row {{ name = \"a\"; }}
 class Data {{ rows: Row[] = [new Row()]; }}
 function rename(r: Row): void {{ r.name = \"b\"; }}
 function copy(d: Data): Data {{ return d.clone(); }}
+function put(c: Data, d: Data): void {{ c.rows = d.rows; }}
+function same(c: Data): Data {{ return c; }}
+class Pair {{ other: Data | null = null; constructor(public one: Data) {{}} }}
 function read(c: Values): number {{ return c.v; }}
 async function run(): Promise<string> {{
   const cfg = {{ v: 1 }};
@@ -23,14 +37,7 @@ async function run(): Promise<string> {{
 async function main() {{ console.log(await run()); }}
 "
     );
-    let loaded = load_src(&src);
-    let (program, diags) = loaded.check();
-    assert!(program.is_some(), "{}", loaded.render(&diags));
-    let said = loaded.render(&diags);
-    let lines = said
-        .lines()
-        .filter(|l| l.contains("may be changed after the install"));
-    lines.map(String::from).collect()
+    load_src(&src)
 }
 
 const INSTALL: &str = "const inst = installOnWorkers(async (n: number) => `${cfg.v}`);";
@@ -75,7 +82,33 @@ fn what_no_worker_can_miss_is_not() {
     }
 }
 
-/// Nothing of a deep copy is of what was installed, down to its elements; another copy has the same ones.
+/// What changes nothing of `d`, though it goes by deep copies of it.
+const OF_A_COPY: &[&str] = &[
+    "const c = d.clone(); rename(c.rows[0]);",
+    "for (const r of d.clone().rows) rename(r);",
+    "rename(d.rows.clone()[0]);",
+    "rename(d.rows.map((r) => r.clone())[0]);",
+    "rename(copy(d).rows[0]);",
+];
+
+/// What changes it: by another copy, which has the same elements, and by a deep one that some of `d` is put into.
+const OF_THE_OBJECT: &[&str] = &[
+    "rename(d.rows.slice()[0]);",
+    "rename(d.rows.map((r) => r)[0]);",
+    "const c = d.clone(); c.rows = d.rows; rename(c.rows[0]);",
+    "const c = d.clone(); c.rows.push(d.rows[0]); rename(c.rows[1]);",
+    // By another name, in a function or a closure, by a part, a function's result, and what holds the copy.
+    "const c = d.clone(); const e = c; e.rows = d.rows; rename(c.rows[0]);",
+    "const c = d.clone(); put(c, d); rename(c.rows[0]);",
+    "const c = d.clone(); const f = () => { c.rows = d.rows; }; f(); rename(c.rows[0]);",
+    "const c = d.clone(); const f = (x: Row[]) => { c.rows = x; }; f(d.rows); rename(c.rows[0]);",
+    "const c = d.clone(); const f = (x: Data) => { x.rows = d.rows; }; f(c); rename(c.rows[0]);",
+    "const c = d.clone(); const rs = c.rows; rs.push(d.rows[0]); rename(c.rows[1]);",
+    "const c = d.clone(); same(c).rows = d.rows; rename(c.rows[0]);",
+    "const cs = [d.clone()]; cs[0].rows = d.rows; rename(cs[0].rows[0]);",
+    "const b = new Pair(d.clone()); b.other = d; rename(b.other.rows[0]);",
+];
+
 #[test]
 fn a_part_of_a_deep_copy_is_not_of_the_object() {
     let on = |change: &str| {
@@ -83,23 +116,31 @@ fn a_part_of_a_deep_copy_is_not_of_the_object() {
             "const d = new Data(); const inst = installOnWorkers(async (n: number) => `${{d.rows.length}}`); {change} {USE}"
         ))
     };
-    for change in [
-        "const c = d.clone(); rename(c.rows[0]);",
-        "for (const r of d.clone().rows) rename(r);",
-        "rename(d.rows.clone()[0]);",
-        "rename(d.rows.map((r) => r.clone())[0]);",
-        "rename(copy(d).rows[0]);",
-    ] {
+    for change in OF_A_COPY {
         let said = on(change);
         assert!(said.is_empty(), "{change}: {said:?}");
     }
-    for change in [
-        "rename(d.rows.slice()[0]);",
-        "rename(d.rows.map((r) => r)[0]);",
-        "const c = d.clone(); c.rows = d.rows; rename(c.rows[0]);",
-        "const c = d.clone(); c.rows.push(d.rows[0]); rename(c.rows[1]);",
-    ] {
+    for change in OF_THE_OBJECT {
         let said = on(change);
         assert_eq!(said.len(), 1, "{change}: {said:?}");
+    }
+}
+
+/// The same in the handler, whose own changes are lost: an error.
+#[test]
+fn a_handler_may_change_its_deep_copies_alone() {
+    let refused = |change: &str| {
+        let handler = format!("async (n: number) => {{ {change} return `${{d.rows.length}}`; }}");
+        let body = format!("const d = new Data(); const inst = installOnWorkers({handler}); {USE}");
+        let loaded = program(&body);
+        let said = loaded.render(&loaded.check().1);
+        said.lines()
+            .any(|l| l.contains("error") && l.contains("captured `d`"))
+    };
+    for change in OF_A_COPY {
+        assert!(!refused(change), "{change}");
+    }
+    for change in OF_THE_OBJECT {
+        assert!(refused(change), "{change}");
     }
 }
