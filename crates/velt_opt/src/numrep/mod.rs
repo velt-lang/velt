@@ -56,8 +56,8 @@ use std::borrow::Cow;
 
 use velt_vir::math::MathOp;
 use velt_vir::vir::{
-    AggId, AggLayout, Callee, ExternFn, ExternId, Function, Intrinsic, Local, Operand, Rvalue,
-    StaticData, Stmt, Terminator, Ty,
+    AggId, AggLayout, Callee, Const, ExternFn, ExternId, Function, Intrinsic, Local, Operand,
+    Rvalue, StaticData, Stmt, Terminator, Ty,
 };
 
 use crate::locals::Usage;
@@ -229,9 +229,14 @@ impl<'p> Env<'p> {
         (self.params.get(&func.symbol)).map_or_else(String::new, |f| format!("{f:?}"))
     }
 
-    /// The twins calls of the formatters among `calls` may turn into.
-    pub fn twins(&self, calls: &[&Callee]) -> Vec<velt_vir::vir::FuncId> {
-        let of = (self.formatters.iter()).filter(|p| calls.contains(&p.float()));
+    /// The twins calls of the formatters among `named` may turn into.
+    pub fn twins(&self, named: &[Const]) -> Vec<velt_vir::vir::FuncId> {
+        let is_named = |p: &&print::Formatter| match p.float() {
+            Callee::Func(f) => named.contains(&Const::Func(*f)),
+            Callee::Extern(e) => named.contains(&Const::Extern(*e)),
+            Callee::Ptr(_) => false,
+        };
+        let of = self.formatters.iter().filter(is_named);
         of.filter_map(print::Formatter::twin).collect()
     }
 
