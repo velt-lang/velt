@@ -3,7 +3,7 @@
 //! build.
 
 use super::bodies::{gallery, gallery_with};
-use super::differential::{refused, Differential, Reload};
+use super::differential::{refused, reloads, Differential, Reload};
 use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
@@ -684,4 +684,44 @@ fn a_literal_beside_gpu_code_is_a_literal_edit() {
         ("), 10,", "), 2000,"),
     ];
     assert_eq!(taken(SHADED, &edits), [true, false, true, true]);
+}
+
+/// What is live of std goes by some texts too: a format's `%o`, the name of a member given to an `any`. A save of
+/// another text asks what the code reaches only where one may be such a text (velt_sema `kept_again.rs`).
+#[test]
+fn a_text_that_std_is_live_for_is_found_in_an_edit() {
+    let src = "const deep = { a: { b: { c: { d: 1 } } } };
+const given: any = {};
+function show(): void { console.log(\"it is %s\", deep); }
+function give(): void { given[\"other\"] = () => \"as text\"; console.log(JSON.stringify(given)); }
+show();
+give();
+";
+    for (from, to) in [
+        ("it is %s", "it is %o"),
+        ("it is %s", "it is not"),
+        ("\"other\"", "\"toJSON\""),
+        ("as text", "as another text"),
+    ] {
+        let out = reloads(src, &[src.replace(from, to), src.to_string()]);
+        assert_eq!(out.len(), 2, "{to}: {out:?}");
+    }
+}
+
+/// The source scans keep the place of a key such as `i` in `all[i] = 1`, which another length of a text before it
+/// moves: what they found isn't taken for the edited file's then (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_before_a_place_the_scans_keep_is_an_edit_of_its_own() {
+    let src = "function fill(): number[] {
+  console.log(\"fill it\");
+  const all: number[] = [0, 0];
+  for (let i = 0; i < 2; i++) all[i] = 1;
+  return all;
+}
+console.log(fill().length);
+";
+    let to = |text: &str| src.replace("fill it", text);
+    let out = reloads(src, &[to("fill in"), to("fill all of it"), src.to_string()]);
+    assert_eq!(out.len(), 3);
+    assert!(matches!(out[0], Reload::Warm), "nothing moves: {out:?}");
 }
