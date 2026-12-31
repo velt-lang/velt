@@ -114,5 +114,5 @@ export function keys(v: string): void {
   class Static {
     static readonly [v] = 1;
   }
-  console.log(new Object().m(), new Field(), new Method(), Static);
+  console.log(new Object().m(), new Field(), new Method(), new Static());
 }

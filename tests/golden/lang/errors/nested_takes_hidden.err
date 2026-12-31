@@ -14,3 +14,7 @@ nested_takes_hidden.velt:78:14: error: `Math` cannot be captured by a nested fun
 nested_takes_hidden.velt:87:14: error: `w` cannot be captured by a nested function
 nested_takes_hidden.velt:87:16: error: `n` cannot be captured by a nested function
 nested_takes_hidden.velt:95:9: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:103:17: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:107:6: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:110:6: error: `v` cannot be captured by a nested function
+nested_takes_hidden.velt:115:22: error: `v` cannot be captured by a nested function

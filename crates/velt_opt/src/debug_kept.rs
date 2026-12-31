@@ -306,10 +306,26 @@ pub fn optimize_debug_delta(
             }
         }
     }
+    debug_assert_eq!(
+        unheld(program, &params),
+        None,
+        "ICE: a call passes what its callee's code doesn't expect, and nobody told"
+    );
     *running = crate::DevParams::used(params);
     (kept.env).again(&program.externs, &program.funcs, &program.aggs, new);
     debug_passes(program, &kept.env, changed, t, |_, _, _| ());
     Ok(())
+}
+
+/// A function of `program` whose calls pass a parameter what `params` don't say, by symbol, and the one called:
+/// what [`optimize_debug_delta`] asks of the changed ones alone.
+fn unheld(program: &vir::Program, params: &numrep::params::ParamFacts) -> Option<(String, String)> {
+    let symbol = |i: usize| program.funcs[i].symbol.clone();
+    (0..program.funcs.len()).find_map(|i| {
+        let calls = numrep::params::calls_of(&program.funcs[i].whole());
+        let held = numrep::params::hold(params, &program.funcs, &calls);
+        held.err().map(|id| (symbol(i), symbol(id as usize)))
+    })
 }
 
 /// Would [`debug_inlined`] make function `i` a helper, where the others are ones as `helpers` says?
@@ -436,5 +452,47 @@ mod tests {
         };
         env.again(&next.externs, &next.funcs, &next.aggs, &changed);
         assert!(env.array.is_some() && env.array == of(&next).array);
+    }
+
+    /// Only the functions said to be changed are asked what they pass. One that nobody named is found by a
+    /// compiler with its checks on.
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "nobody told"))]
+    fn a_changed_caller_that_nobody_named_is_found() {
+        let calling = |n: i128| {
+            let mut p = program(&["callee", "caller"], &[]);
+            let end = std::mem::take(&mut p.funcs[1].blocks);
+            p.funcs[0] = Function {
+                blocks: end.clone(),
+                ..Function::new("callee".into(), vec![Ty::I32], Ty::Unit, Linkage::Internal)
+            };
+            p.funcs[1].blocks.push(BasicBlock {
+                stmts: vec![],
+                term: Terminator::Call {
+                    callee: vir::Callee::Func(vir::FuncId(0)),
+                    args: vec![Operand::Const(Const::int(n), Ty::I32)],
+                    dest: None,
+                    next: vir::BlockId(1),
+                    unwind: None,
+                },
+            });
+            p.funcs[1].blocks.extend(end);
+            p
+        };
+        let run = |functions: Vec<usize>| {
+            let (mut t, mut running) = (PassTimings::new(), crate::DevParams::default());
+            let mut first = calling(5);
+            let kept =
+                optimize_debug_kept(&mut first, &mut t, &mut running, |_| Box::new(|_, _| ()));
+            let mut kept = kept.expect("a sound program").0;
+            let new = Changed {
+                functions,
+                ..Changed::default()
+            };
+            optimize_debug_delta(&mut calling(-5), &mut kept, &new, &mut t, &mut running)
+        };
+        let named = run(vec![1]);
+        assert!(named.is_err_and(|why| why.contains("a parameter of `callee`")));
+        let _ = run(vec![]);
     }
 }
