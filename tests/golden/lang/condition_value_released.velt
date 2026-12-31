@@ -1,0 +1,84 @@
+// A value a call or a literal makes and only a condition reads is given back after the test, also where
+// every member of its union is truthy.
+// check: no leaks
+type S = { k: "a"; s: string } | { k: "b"; n: number };
+type W = { k: "a"; s: string } | string | number[];
+
+const long = "a text that is long enough for the heap ";
+const mk = (n: number): S => (n < 9 ? { k: "a", s: long + n } : { k: "b", n });
+const mw = (n: number): W =>
+  (n === 0 ? "" : n === 1 ? long + n : n === 2 ? [n] : { k: "a", s: long + n });
+const maybe = (n: number): S | null => (n > 2 ? mk(n) : null);
+const later = async (n: number): Promise<S> => mk(n);
+
+function conditions(n: number, other: S): string {
+  let out = "";
+  if (mk(n)) {
+    out += "if ";
+  }
+  if (mk(n) && n > 0) {
+    out += "and ";
+  }
+  if (n > 5 || mk(n)) {
+    out += "or ";
+  }
+  if (!mk(n)) {
+    out += "not ";
+  }
+  if (!!mk(n)) {
+    out += "twice ";
+  }
+  if (Boolean(mk(n))) {
+    out += "Boolean ";
+  }
+  if (mk(n) ?? other) {
+    out += "nothing ";
+  }
+  if ({ k: "a", s: long + n } as S) {
+    out += "literal ";
+  }
+  out += mk(n) ? "one " : "two ";
+  let i = 0;
+  while (mk(i) && i < 3) {
+    i++;
+  }
+  for (; mk(i) && i < 6;) {
+    i++;
+  }
+  do {
+    i++;
+  } while (mk(i) && i < 8);
+  return out + i;
+}
+
+function members(n: number): string {
+  let out = "";
+  for (let i = 0; i <= n; i++) {
+    out += mw(i) ? "t" : "f";
+    if (!mw(i)) {
+      out += "!";
+    }
+    out += maybe(i) ? "t " : "f ";
+  }
+  return out;
+}
+
+// The value is there after the test where it has a name.
+function named(n: number): string {
+  const s = mk(n);
+  const w = mw(n);
+  if (!s || !w) {
+    return "none";
+  }
+  return (s.k === "a" ? s.s : `${s.n}`) + (typeof w === "string" ? w : "");
+}
+
+async function awaited(n: number): Promise<string> {
+  return (await later(n)) ? "awaited" : "";
+}
+
+console.log(conditions(1, mk(2)));
+console.log(conditions(9, mk(2)));
+console.log(members(4));
+console.log(named(1), named(3), named(12));
+console.log(await awaited(3));
