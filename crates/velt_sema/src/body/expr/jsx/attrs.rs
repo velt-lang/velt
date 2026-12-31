@@ -18,6 +18,8 @@ pub(super) struct Attr {
     pub name: String,
     /// The value converted to `JSX.AttrValue`.
     pub value: hir::Expr,
+    /// The value as it is, for a runtime that takes one of any type (`Writer::any_value`).
+    pub own: Option<hir::Expr>,
     /// The value when it is known at compile time (the precompile lowering writes it out).
     pub fixed: Option<Fixed>,
     /// Written as `name=…` (not taken from a spread source).
@@ -34,6 +36,7 @@ impl Attr {
         Attr {
             name,
             value,
+            own: None,
             fixed: None,
             explicit: true,
             written,
@@ -85,6 +88,7 @@ impl FnCx<'_, '_> {
                         let attr = Attr {
                             name,
                             value,
+                            own: None,
                             fixed: None,
                             explicit: false,
                             written,
@@ -102,10 +106,12 @@ impl FnCx<'_, '_> {
                     let exp = fty.unwrap_or(p.attr_value);
                     let (h, fixed) = self.attr_value(p, value, Some(exp), *span);
                     let written = h.ty;
+                    let own = (p.writer.is_some_and(|w| w.any_value())).then(|| h.clone());
                     let value = self.attr_converted(p, h, fty, &n, tag);
                     let attr = Attr {
                         name: n,
                         value,
+                        own,
                         fixed,
                         explicit: true,
                         written,

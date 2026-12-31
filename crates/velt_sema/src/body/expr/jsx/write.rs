@@ -54,6 +54,8 @@ pub(crate) struct Writer {
 struct Tags {
     /// `jsxWriteAttr(out, name, value)`.
     attr: DefId,
+    /// Its `value` is a type parameter: it takes each value as it is, not as a `JSX.AttrValue`.
+    any_value: bool,
     parts: Parts,
 }
 
@@ -83,7 +85,14 @@ pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<O
         _ => None,
     };
     let tags = match (attr, parts) {
-        (Some(attr), Some(parts)) => Some(Some(Tags { attr, parts })),
+        (Some(attr), Some(parts)) => {
+            let value = cx.fn_info(attr).params.last().map(|p| p.ty);
+            Some(Some(Tags {
+                attr,
+                any_value: value.is_some_and(|t| matches!(cx.ty.kind(t), TyKind::Param(_))),
+                parts,
+            }))
+        }
         (None, None) if around == (None, None) => Some(None),
         _ => None,
     };
@@ -118,6 +127,11 @@ pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<O
 }
 
 impl Writer {
+    /// Does its `jsxWriteAttr` take a value of any type?
+    pub(super) fn any_value(&self) -> bool {
+        self.tags.is_some_and(|t| t.any_value)
+    }
+
     /// `jsxWriteMarkup`, where the runtime has it.
     fn markup(&self) -> Option<DefId> {
         match self.tags?.parts {
@@ -452,7 +466,7 @@ impl FnCx<'_, '_> {
         tag: &str,
         tag_span: Span,
     ) -> bool {
-        let Some(Tags { attr, parts }) = t.w.tags else {
+        let Some(Tags { attr, parts, .. }) = t.w.tags else {
             return false;
         };
         let spread = |a: &ast::JsxAttr| matches!(a, ast::JsxAttr::Spread { .. });
@@ -495,7 +509,11 @@ impl FnCx<'_, '_> {
                 _ => {
                     let span = a.value.span;
                     let name = self.str_lit(&a.name, span);
-                    self.write_call(t, attr, "jsxWriteAttr", vec![name, a.value], span);
+                    let value = match a.own {
+                        Some(own) if self.cx.dynamic(own.ty).is_none() => own,
+                        _ => a.value,
+                    };
+                    self.write_call(t, attr, "jsxWriteAttr", vec![name, value], span);
                 }
             }
         }

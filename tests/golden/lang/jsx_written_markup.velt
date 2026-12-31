@@ -54,5 +54,9 @@ function main() {
     </>
   ));
   show("spread", () => <p {...named}>{NAME}</p>);
+  show("types", (out) => {
+    const some: string | undefined = named.title.length > 3 ? "some" : undefined;
+    return <p title={some} n={COUNT} on={COUNT > 5} />;
+  });
   show("props", () => <Card text="<c> & 'd'" />);
 }

@@ -17,8 +17,18 @@ export function jsxWriteText(out: Out, text: string): void {
   out.text.append(escapeHtml(text));
 }
 
-export function jsxWriteAttr(out: Out, name: string, value: std.AttrValue): void {
-  out.text.append(std.jsxAttr(name, value));
+export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
+  if (typeIs<V, string>()) {
+    out.text.append(` ${name}="`);
+    out.text.append(escapeHtml(asType<string>(value)));
+    out.text.append("\"");
+  } else if (typeIs<V, number>()) {
+    out.text.append(` ${name}="${asType<number>(value)}"`);
+  } else if (typeIs<V, boolean>()) {
+    if (asType<boolean>(value)) {
+      out.text.append(` ${name}`);
+    }
+  }
 }
 
 export function jsxWriteChild(out: Out, child: std.Child): void {

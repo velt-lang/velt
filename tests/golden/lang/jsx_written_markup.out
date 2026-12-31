@@ -4,15 +4,15 @@ source:
   m <br></p>
 apostrophes:
   m <p
-  a title it's
+  a title string it's
   m >
   t it's
   t '
   m </p>
 constants:
   m <p
-  a title <b> & "q" 'a'
-  a class k <b> & "q" 'a'
+  a title string <b> & "q" 'a'
+  a class string k <b> & "q" 'a'
   m >
   t <b> & "q" 'a'
   t <b> & "q" 'a'3
@@ -30,9 +30,15 @@ conditions:
   c &lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;
 spread:
   c <p title="&lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;" id="&lt;id&gt;">&lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;</p>
+types:
+  m <p
+  a title other some
+  a n number 3
+  a on other false
+  m ></p>
 props:
   m <p
-  a title <c> & 'd'
+  a title string <c> & 'd'
   m >
   t <c> & 'd'
   m </p>
