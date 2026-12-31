@@ -217,6 +217,58 @@ give its task to worker 0, spawn(task, { worker: 0 })
 
 This cannot be a compile error: which worker runs a function is known only when it runs.
 
+### A host package with threads
+
+A host package whose `target` is `wasm32-unknown-unknown-threads` builds programs of several threads
+(`velt build --host`, contracts/workers.md). Its build has `velt_threads.mjs` beside the module, and its
+entry starts the program with that file's `runVelt`:
+
+```js
+import { modules } from "./velt_modules.mjs";
+
+// On worker 0: the host functions, by the packages' modules.
+export default async ({ port }, running) => {
+  running.then((rt) => { /* rt.memory, rt.enter(f) */ });
+  return Object.fromEntries(Object.entries(modules).map(([name, make]) => [name, make({ port })]));
+};
+
+// On the page: worker 0 imports this file too.
+if (typeof document !== "undefined") {
+  const { runVelt } = await import("./velt_threads.mjs");
+  const { port1, port2 } = new MessageChannel();
+  await runVelt(fetch("./program.wasm"), {
+    host: import.meta.url, data: { port: port2 }, transfer: [port2],
+  });
+}
+```
+
+The default export may give a promise (a page's graphics device, a list of files): the program is loaded
+and starts once that is fulfilled, and not at all where it is rejected, which rejects `runVelt`.
+`tests/host_threads.rs` holds this and what follows.
+
+`running` is a promise of the program as `loadVelt` gives it to an entry of one thread. It is fulfilled
+before `main` runs, and what was waiting for it then has run by the time `main` starts; the program needs
+the host functions first, so the default export must not wait for it.
+
+- `rt.enter(f)` runs `f`, which calls into the program, on worker 0, and `Deferred` (velt_web.mjs) settles
+  there as it does on one thread.
+- `rt.depth` is how many calls into the program are under way. A module that has something to do once the
+  program is left puts its own function in place of `rt.enter` and looks for 0 after the call: the glue's
+  own calls go through it too.
+- A panic, a trap or `process.exit` inside such a call ends the program, and `runVelt` on the page is
+  fulfilled with its code; an error of the module's own there rejects it, and so does the engine's
+  `RangeError` for calls too deep for its own stack.
+
+What such a module may count on:
+
+- It runs on worker 0, a Web Worker: there is no `document` and no event of one. It draws to an
+  `OffscreenCanvas` and hears of events by messages, both handed over in `transfer`.
+- Its functions are called on worker 0 only; a call from another worker ends the program (above).
+- `rt.memory.buffer` is shared: `TextDecoder` and most of the web's functions don't take a view of it, so
+  copy first. Another thread may add memory at any time: make the view when it is used.
+- On a page that isn't cross-origin isolated, and in a browser without `Atomics.waitAsync`, the program runs
+  on worker 0 alone, with the same modules.
+
 ## Compilation
 
 The build's target is `wasm32-unknown-unknown-threads` inside the compiler, so every cache keyed by
