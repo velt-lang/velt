@@ -251,9 +251,9 @@ main();
 }
 
 /// A member of a workspace whose package has not been looked at imports the name: the rename in the other
-/// member, the only file that is open, would leave it behind.
+/// member, the only file that is open, is made in it too.
 #[test]
-fn a_member_that_is_not_open_keeps_the_name() {
+fn a_member_that_is_not_open_is_changed_too() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let write = |file: &str, text: &str| {
         let path = tmp.path().join(file);
@@ -297,13 +297,12 @@ fn a_member_that_is_not_open_keeps_the_name() {
                 json!({ "textDocument": { "uri": lib }, "position": position(core, at), "newName": "gamma" }),
             )
         };
-        let refused = rename(2, "alpha");
-        let said = refused["error"]["message"].as_str().unwrap_or_default();
-        let main = Path::new("app").join("src").join("main.velt");
-        assert!(
-            said.contains(&*main.to_string_lossy()),
-            "{folder}: {refused:#}"
-        );
+        let given = rename(2, "alpha");
+        let changes = given["result"]["changes"].as_object();
+        let main = url(&tmp.path().join("app/src/main.velt"));
+        let uses = changes.and_then(|c| c.get(&main)?.as_array());
+        assert_eq!(uses.map(Vec::len), Some(2), "{folder}: {given:#}");
+        assert_eq!(changes.map(|c| c.len()), Some(2), "{folder}: {given:#}");
         let given = rename(3, "beta");
         assert!(given["result"]["changes"][&lib].is_array(), "{given:#}");
         server.request(4, "shutdown", Value::Null);
@@ -349,7 +348,7 @@ fn a_link_or_a_hidden_importer_keeps_the_name() {
         ("file", "lib.velt", "`alias.velt`"),
         ("ws", "linked/lib.velt", "`linked`"),
         ("index", "src/index.velt", "`other`"),
-        ("hidden", "lib.velt", "`.example/use.velt`"),
+        ("built", "lib.velt", "`target/use.velt`"),
     ];
     let file = dir("file");
     write(&file.join("lib.velt"), lib);
@@ -364,14 +363,41 @@ fn a_link_or_a_hidden_importer_keeps_the_name() {
     write(&dir("index/src").join("index.velt"), lib);
     symlink("src", index.join("other")).expect("a link");
     write(&index.join("use.velt"), &import("./other"));
-    write(&dir("hidden").join("lib.velt"), lib);
-    write(&dir("hidden/.example").join("use.velt"), &import("../lib"));
+    write(&dir("built").join("lib.velt"), lib);
+    write(&dir("built/target").join("use.velt"), &import("../lib"));
     for (folder, lib, why) in cases {
         let answer = alone(tmp.path(), folder, &format!("{folder}/{lib}"));
         let said = answer["error"]["message"].as_str().unwrap_or_default();
         assert!(said.contains(why), "{folder}: {answer:#}");
     }
     std::fs::remove_file(alias).expect("the link");
+    // One in a folder that hides, and one in a package that depends on this one by its path.
+    let package = |name: &str, more: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n")
+    };
+    let core = dir("core");
+    write(&core.join("package.velt"), &package("core", ""));
+    write(&dir("core/src").join("lib.velt"), lib);
+    write(
+        &dir("core/.example").join("use.velt"),
+        &import("../src/lib"),
+    );
+    let on_core = package("shown", ", dependencies: { core: { path: \"..\" } }");
+    write(&dir("core/shown").join("package.velt"), &on_core);
+    write(&dir("core/shown/src").join("main.velt"), &import("core"));
+    let answer = alone(tmp.path(), "core", "core/src/lib.velt");
+    for (user, spec) in [
+        (".example/use.velt", "../src/lib"),
+        ("shown/src/main.velt", "core"),
+    ] {
+        let changes = &answer["result"]["changes"][url(&core.join(user))];
+        let after = applied(&import(spec), changes);
+        assert_eq!(
+            after,
+            import(spec).replace("alpha", "renamed"),
+            "{answer:#}"
+        );
+    }
     write(&file.join("use.velt"), &import("./other"));
     let answer = alone(tmp.path(), "file", "file/lib.velt");
     assert!(answer["result"]["changes"].is_object(), "{answer:#}");

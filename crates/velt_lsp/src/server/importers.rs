@@ -1,5 +1,5 @@
-//! Who imports a name that a rename gives another: the files outside the document's program, open or on
-//! disk. The rename doesn't change them, so with one it is refused.
+//! Who imports a name that a rename gives another: the files outside the programs it has been made in, open or
+//! on disk. It is made in theirs next ([`super::renames`]).
 //!
 //! A file is known by its real path, whatever links lead to it, and every source file of the workspace is
 //! looked at ([`super::sources`]). What can't be told is a no: a folder that can't be read, a module that a
@@ -28,16 +28,16 @@ enum Says {
 }
 
 impl Server<'_> {
-    /// Refuses a rename to `new` that takes the names `lost` from the exports of modules, if a file other
-    /// than those it reaches, `inside`, imports one, or may.
-    pub(super) fn no_importer_is_left(
+    /// The files, other than those `inside`, that import one of the names `lost`, which modules no longer
+    /// export after a rename to `new`, or may; or why they can't be told.
+    pub(super) fn importers(
         &self,
         mut lost: Vec<(PathBuf, String)>,
         new: &str,
         inside: Vec<(PathBuf, Vec<ast::Import>)>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<PathBuf>, String> {
         let Some((module, name)) = lost.first().cloned() else {
-            return Ok(());
+            return Ok(vec![]);
         };
         let unknown = |why: String| {
             format!("`{name}` is exported, and which files import it can't be told: {why}")
@@ -121,23 +121,25 @@ impl Server<'_> {
             }
         }
         found.retain(|real, _| !reached.contains(real));
-        if found.is_empty() {
-            return Ok(());
-        }
-        let mut named: Vec<String> = (found.values().take(NAMED))
+        Ok(found.into_values().map(Path::to_path_buf).collect())
+    }
+
+    /// Why a rename of `name` is refused: it would leave `files` behind, which import it.
+    pub(super) fn left_behind(&self, name: &str, files: &[PathBuf]) -> String {
+        let mut named: Vec<String> = (files.iter().take(NAMED))
             .map(|path| format!("`{}`", self.shown(path)))
             .collect();
-        if found.len() > NAMED {
-            named.push(format!("{} more", found.len() - NAMED));
+        if files.len() > NAMED {
+            named.push(format!("{} more", files.len() - NAMED));
         }
-        Err(format!(
+        format!(
             "`{name}` is exported, and a rename from here would not reach the files that import it: {}",
             named.join(", ")
-        ))
+        )
     }
 
     /// `path` below the workspace's folder that has it.
-    fn shown(&self, path: &Path) -> String {
+    pub(super) fn shown(&self, path: &Path) -> String {
         let below = |root: &PathBuf| {
             let below = path.strip_prefix(root).ok().map(Path::to_path_buf);
             below.or_else(|| Some(path.strip_prefix(real(root)).ok()?.to_path_buf()))

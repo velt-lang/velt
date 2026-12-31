@@ -1,4 +1,5 @@
-//! A rename that would leave a file behind that imports the name is refused, and names the file.
+//! A rename reaches every file that imports the name, whether the document's program has it or not; where one
+//! can't be changed, or can't be told, the rename is refused and names the file.
 
 use lsp_types::Url;
 use serde_json::json;
@@ -43,7 +44,7 @@ fn left(answer: Result<usize, String>, name: &str, files: &[&str]) {
 #[test]
 fn an_exported_name_that_another_file_imports() {
     let files = [("il.velt", LIB), ("im.velt", MAIN)];
-    left(asked(&files, "make"), "make", &["im.velt"]);
+    assert_eq!(asked(&files, "make"), Ok(2));
     // Nobody imports these.
     assert_eq!(asked(&files, "LIMIT"), Ok(1));
     assert_eq!(asked(&files, "own"), Ok(1));
@@ -53,7 +54,7 @@ fn an_exported_name_that_another_file_imports() {
 fn one_of_two_importers_asks() {
     let other = "import { make as build } from \"./il\";\nconsole.log(build());";
     let files = [("im.velt", MAIN), ("il.velt", LIB), ("io.velt", other)];
-    left(asked(&files, "make"), "make", &["io.velt"]);
+    assert_eq!(asked(&files, "make"), Ok(3));
     assert_eq!(asked(&files[..2], "make"), Ok(2));
     // Its own name for it is no one else's.
     let files = [("io.velt", other), ("il.velt", LIB), ("im.velt", MAIN)];
@@ -68,25 +69,24 @@ fn a_name_that_is_exported_again() {
         "import { make } from \"./ir\";\nconsole.log(make());",
     );
     let lib = ("il.velt", LIB);
-    left(asked(&[lib, all, user], "make"), "make", &["iu.velt"]);
+    assert_eq!(asked(&[lib, all, user], "make"), Ok(2));
     assert_eq!(asked(&[lib, all, user], "LIMIT"), Ok(1));
     let one = ("ir.velt", "export { make as build } from \"./il\";");
-    left(asked(&[lib, one], "make"), "make", &["ir.velt"]);
+    assert_eq!(asked(&[lib, one], "make"), Ok(2));
     let whole = (
         "ir.velt",
         "import * as il from \"./il\";\nconsole.log(il.make());",
     );
-    left(asked(&[lib, whole], "make"), "make", &["ir.velt"]);
+    assert_eq!(asked(&[lib, whole], "make"), Ok(2));
     // Asked where it is imported through the other file.
     let second = (
         "iv.velt",
         "import { make } from \"./ir\";\nconsole.log(make());",
     );
-    left(
-        asked(&[user, lib, all, second], "make"),
-        "make",
-        &["iv.velt"],
-    );
+    assert_eq!(asked(&[user, lib, all, second], "make"), Ok(3));
+    // By a list, whose own importers have the name from it.
+    let list = ("ir.velt", "export { make } from \"./il\";");
+    assert_eq!(asked(&[lib, list, user, second], "make"), Ok(4));
 }
 
 #[test]
@@ -101,12 +101,8 @@ fn a_type_of_an_exported_namespace() {
     );
     let other = "import { Lib as L } from \"./in\";\nconst n: L.Row = 2;\nconsole.log(n);";
     assert_eq!(asked(&[lib], "Row"), Ok(1));
-    left(asked(&[lib, user], "Row"), "Lib", &["iw.velt"]);
-    left(
-        asked(&[lib, user, ("ix.velt", other)], "Row"),
-        "Lib",
-        &["iw.velt", "ix.velt"],
-    );
+    assert_eq!(asked(&[lib, user], "Row"), Ok(2));
+    assert_eq!(asked(&[lib, user, ("ix.velt", other)], "Row"), Ok(3));
 }
 
 /// A name that comes through `export *` of two modules is the first's: a rename must not give it to those who
@@ -123,11 +119,8 @@ fn the_new_name_is_imported_from_another_module() {
         "import { fresh } from \"./ir\";\nconsole.log(fresh());",
     );
     let lib = ("il.velt", LIB);
-    left(
-        asked(&[lib, beta, both, user], "make"),
-        "make",
-        &["iu.velt"],
-    );
+    let said = asked(&[lib, beta, both, user], "make").expect_err("another function's name");
+    assert!(said.contains("iu.velt"), "{said}");
     assert_eq!(asked(&[lib, beta, both], "make"), Ok(1));
 }
 
@@ -238,14 +231,15 @@ fn asked_on_disk(files: Files, links: Links) -> Vec<[Result<usize, String>; 2]> 
     answers.into()
 }
 
-/// A folder that hides, one of a build, one of npm, and a link that an importer is behind.
+/// A folder that hides, one of a build, one of npm, and a link that an importer is behind. (The loader of these
+/// tests knows no `../`: here they are found, and changed in `veltc`'s tests.)
 #[cfg(unix)]
 #[test]
 fn importers_behind_links_and_in_hidden_folders() {
     let make = |spec: &str| format!("import {{ make }} from \"{spec}\";\nconsole.log(make());");
     let (up, npm) = (make("../il"), make("../../il"));
-    let (linked, folder) = (make("./node_modules/core/il"), make("./node_modules/core"));
-    let cases: [(Files, Links, &str); 6] = [
+    let folder = make("./node_modules/core");
+    let cases: [(Files, Links, &str); 5] = [
         (&[("il.velt", LIB), (".example/u.velt", &up)], &[], "u.velt"),
         (&[("il.velt", LIB), ("target/u.velt", &up)], &[], "u.velt"),
         (
@@ -259,12 +253,6 @@ fn importers_behind_links_and_in_hidden_folders() {
             &[("ws/linked", "../real/deep")],
             "use.velt",
         ),
-        // npm's link to a package of the workspace.
-        (
-            &[("packages/a/il.velt", LIB), ("use.velt", &linked)],
-            &[("node_modules/core", "../packages/a")],
-            "use.velt",
-        ),
         (
             &[("src/index.velt", LIB), ("use.velt", &folder)],
             &[("node_modules/core", "../src")],
@@ -272,11 +260,7 @@ fn importers_behind_links_and_in_hidden_folders() {
         ),
     ];
     for (files, links, left_behind) in cases {
-        for (k, [make, limit]) in asked_on_disk(files, links).into_iter().enumerate() {
-            // Without the workspace's folder only a package's files are known.
-            if k == 0 && files[0].0.starts_with("packages/") {
-                continue;
-            }
+        for [make, limit] in asked_on_disk(files, links) {
             assert!(make.is_err(), "{files:?} {links:?}: {make:?}");
             // One file, named once.
             let times = make.as_ref().unwrap_err().matches(".velt`").count();
@@ -285,6 +269,11 @@ fn importers_behind_links_and_in_hidden_folders() {
             assert_eq!(limit, Ok(1));
         }
     }
+    // npm's link to a package of the workspace, which is known with the workspace's folder.
+    let linked = make("./node_modules/core/il");
+    let files = [("packages/a/il.velt", LIB), ("use.velt", linked.as_str())];
+    let said = asked_on_disk(&files, &[("node_modules/core", "../packages/a")]);
+    assert_eq!(said[1], [Ok(2), Ok(1)]);
 }
 
 /// A module that a link leads to, or that is in a folder one leads to, has other names: which files import it
@@ -323,18 +312,17 @@ fn a_module_with_a_link_to_it() {
 #[test]
 fn importers_that_are_not_open() {
     let dir = std::env::temp_dir().join(format!("velt-importers-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("deep")).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("il.velt"), LIB).unwrap();
-    let user = "import { make } from \"../il\";\nconsole.log(make());";
     for k in 0..5 {
-        std::fs::write(dir.join(format!("deep/u{k}.velt")), user).unwrap();
+        std::fs::write(dir.join(format!("u{k}.velt")), MAIN).unwrap();
     }
     let doc = Url::from_file_path(dir.join("il.velt")).unwrap();
     let root = Url::from_file_path(&dir).unwrap();
     let mut client = Client::start_with(json!({ "capabilities": {}, "rootUri": root }));
     client.open(&doc, LIB);
     let said = ask(&mut client, &doc, LIB, "make");
-    left(said, "make", &["u0.velt", "u2.velt", "2 more"]);
+    assert_eq!(said, Ok(6));
     assert_eq!(ask(&mut client, &doc, LIB, "LIMIT"), Ok(1));
     client.shutdown();
     #[cfg(unix)]
@@ -342,7 +330,7 @@ fn importers_that_are_not_open() {
         // The workspace's folder is a link to where the file is open: what it reaches isn't left behind.
         let link = dir.with_extension("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
-        std::fs::remove_dir_all(dir.join("deep")).unwrap();
+        (0..5).for_each(|k| std::fs::remove_file(dir.join(format!("u{k}.velt"))).unwrap());
         let main = "import { make } from \"./il\";\nconsole.log(make());";
         std::fs::write(dir.join("im.velt"), main).unwrap();
         let root = Url::from_file_path(&link).unwrap();
@@ -354,4 +342,79 @@ fn importers_that_are_not_open() {
         let _ = std::fs::remove_file(&link);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What is written in each file, and in what order the importers are found makes no difference.
+#[test]
+fn every_importer_is_changed() {
+    let files = [
+        ("il.velt", LIB),
+        ("ia.velt", "export { make } from \"./il\";\nexport { make as built } from \"./il\";"),
+        ("ib.velt", "import { make } from \"./ia\";\nconst o = { make };\nconsole.log(o.make());"),
+        ("ic.velt", "import { make as m, built } from \"./ia\";\nconsole.log(m(), built());"),
+        ("id.velt", "import * as il from \"./il\";\nfunction make(): number { return 3; }\nconsole.log(il.make(), make());"),
+        ("ie.velt", "import { LIMIT } from \"./il\";\nconsole.log(LIMIT, \"make\");"),
+    ];
+    let wanted = [
+        ("il.velt", LIB.replace("make", "fresh")),
+        ("ia.velt", "export { fresh } from \"./il\";\nexport { fresh as built } from \"./il\";".into()),
+        ("ib.velt", "import { fresh } from \"./ia\";\nconst o = { make: fresh };\nconsole.log(o.make());".into()),
+        ("ic.velt", "import { fresh as m, built } from \"./ia\";\nconsole.log(m(), built());".into()),
+        ("id.velt", "import * as il from \"./il\";\nfunction make(): number { return 3; }\nconsole.log(il.fresh(), make());".into()),
+    ];
+    let mut client = Client::start();
+    for (name, text) in files {
+        client.open(&uri(name), text);
+    }
+    let (line, col) = pos_of(LIB, "make", 0);
+    let mut params = at(&uri("il.velt"), line, col);
+    params["newName"] = json!("fresh");
+    let answer = client.request_raw("textDocument/rename", params);
+    let edit = answer.response_result.expect("a rename");
+    let changes = edit["changes"].as_object().unwrap();
+    assert_eq!(changes.len(), wanted.len(), "{changes:?}");
+    for (name, wanted) in wanted {
+        let text = files.iter().find(|f| f.0 == name).unwrap().1;
+        let after = super::applied(text, &changes[uri(name).as_str()]);
+        assert_eq!(after, wanted, "{name}");
+    }
+    client.shutdown();
+}
+
+/// An importer whose program can't take the new name: it has another thing of that name.
+#[test]
+fn an_importer_that_has_the_new_name() {
+    let user = "import { make } from \"./il\";\nconst fresh = 1;\nconsole.log(make(), fresh);";
+    let said = asked(&[("il.velt", LIB), ("iu.velt", user)], "make").expect_err("two things");
+    assert!(said.contains("iu.velt"), "{said}");
+}
+
+/// An importer with changes that aren't saved is what the editor shows: one that imports the name only there
+/// is changed there, and one that imports it only on disk isn't.
+#[test]
+fn an_importer_that_is_not_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (longer, without) = (format!("// More.\n\n{MAIN}"), "console.log(1);");
+    let files = [
+        ("il.velt", LIB, LIB),
+        ("im.velt", without, longer.as_str()),
+        ("io.velt", MAIN, without),
+    ];
+    let of = |name: &str| Url::from_file_path(tmp.path().join(name)).unwrap();
+    let root = Url::from_file_path(tmp.path()).unwrap();
+    let mut client = Client::start_with(json!({ "capabilities": {}, "rootUri": root }));
+    for (name, saved, shown) in files {
+        std::fs::write(tmp.path().join(name), saved).unwrap();
+        client.open(&of(name), shown);
+    }
+    let (line, col) = pos_of(LIB, "make", 0);
+    let mut params = at(&of("il.velt"), line, col);
+    params["newName"] = json!("fresh");
+    let answer = client.request_raw("textDocument/rename", params);
+    let edit = answer.response_result.expect("a rename");
+    let changes = edit["changes"].as_object().unwrap();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    let after = super::applied(&longer, &changes[of("im.velt").as_str()]);
+    assert_eq!(after, longer.replace("make", "fresh"));
+    client.shutdown();
 }
