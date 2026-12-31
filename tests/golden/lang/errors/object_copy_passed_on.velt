@@ -4,22 +4,27 @@
 type A = { a?: number; b?: number };
 type B = { b?: number };
 type C = { b?: number; a?: number };
+
 function show(x: C): void {
   console.log(x.a, x.b);
 }
+
 function pass(w: B): void {
   show(w);
 }
+
 pass({ a: 5, b: 1 } as A);
 
 // The later type's value is looked at whole.
 type D = { d: number; e?: string };
 type E = { d: number };
 type F = { d: number; e?: string; more?: boolean };
+
 function told(x: E): string {
   const f: F = x;
   return JSON.stringify(f);
 }
+
 const d: D = { d: 1, e: "lost" };
 console.log(told(d));
 
@@ -27,12 +32,44 @@ console.log(told(d));
 type G = { g: number; h?: number };
 type H = { g: number };
 type I = { g: number; i?: number };
+
 function last(x: I): number {
   const { h = 0 }: G = x;
   return h;
 }
+
 function first(x: H): number {
   return last(x);
 }
+
 const g: G = { g: 1, h: 7 };
 console.log(first(g));
+
+// To an optional parameter, to a constructor, from one constant to the next.
+function inner(x?: C): void {
+  console.log(x?.a);
+}
+
+function maybe(w?: B): void {
+  inner(w);
+}
+
+maybe({ a: 5, b: 1 } as A);
+
+class Keeps {
+  got: number;
+  constructor(x: C) {
+    this.got = x.a ?? -1;
+  }
+}
+
+function make(w: B): number {
+  return new Keeps(w).got;
+}
+
+const given: A = { a: 5, b: 1 };
+console.log(make(given));
+
+const between: B = given;
+const back: C = between;
+console.log(back.a);

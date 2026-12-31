@@ -1,0 +1,100 @@
+// Conversions through a type without a field where no value loses one that the program uses: values that
+// never meet, a field nobody reads, a way that isn't taken (#7055).
+interface One {
+  name?: string;
+}
+
+interface Two {
+  hint?: string;
+}
+
+// One member taken out of a union, where it is read.
+function define(what: string | (() => number), options?: One | Two): string {
+  if (typeof what === "string") {
+    return (options as (Two | undefined))?.hint ?? "no hint";
+  }
+  return (options as (One | undefined))?.name ?? "no name";
+}
+
+console.log(define("a", { hint: "h" }), define(() => 1, { name: "n" }), define("b"));
+
+// What `css` gets with an `id` never comes to `render`.
+type Full = { id?: string; cls?: string };
+type Base = { cls?: string };
+type Other = { cls?: string; id?: string };
+
+function css(b: Base): string {
+  return b.cls ?? "-";
+}
+
+function render(o: Other): string {
+  return (o.id ?? "none") + (o.cls ?? "");
+}
+
+const full: Full = { id: "i", cls: "c" };
+console.log(css(full));
+const base: Base = { cls: "b" };
+console.log(render(base), render({ id: "x" }));
+
+type Opt = { deep?: boolean; name?: string };
+type Named = { name?: string };
+
+function label(n: Named): string {
+  return n.name ?? "-";
+}
+
+function wrap(o: Opt): string {
+  return (o.deep ? "deep " : "") + label(o);
+}
+
+function plain(n: Named): string {
+  return wrap(n);
+}
+
+console.log(wrap({ name: "n", deep: true }), plain({ name: "q" }));
+
+type A = { a?: number; b?: number };
+type B = { b?: number };
+type C = { b?: number; a?: number };
+
+// The field isn't read of it, though another value of the type is printed.
+function show(x: C): void {
+  console.log(x.b);
+}
+
+function pass(w: B): void {
+  show(w);
+}
+
+pass({ a: 5, b: 1 } as A);
+const c: C = { b: 2, a: 3 };
+console.log(c);
+
+// It doesn't come so far.
+function some(w: B, whole: boolean): void {
+  if (whole) {
+    const o: C = w;
+    console.log(o.a);
+  }
+}
+
+some({ a: 5, b: 1 } as A, false);
+
+function early(w: B): void {
+  if (w.b === 1) {
+    return;
+  }
+  const o: C = w;
+  console.log(o.a);
+}
+
+early({ a: 5, b: 1 } as A);
+
+// The object never had the field.
+function all(w: B): void {
+  const o: C = w;
+  console.log(o.a, o.b);
+}
+
+const without: A = { b: 4 };
+all(without);

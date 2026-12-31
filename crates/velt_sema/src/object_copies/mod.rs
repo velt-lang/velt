@@ -539,7 +539,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             flagged[ci] = true;
         }
     }
-    passed_on::check(cx, &copies, (&views_made, &mut flagged), &looks);
+    passed_on::check(cx, &copies, (&views_made, &mut flagged), (&seen, &writes));
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
