@@ -13,7 +13,10 @@ that serves through `velt:worker` (packages/http-server's JS-host variant, condi
 
 - `--host <package>` names a package of the build's dependency graph whose `package.velt` has
   `host: { target, condition, entry, scaffold? }`. The build is for its `target` (one the
-  JavaScript glue runs: `wasm32-unknown-unknown`; a `--target` naming another is an error) and
+  JavaScript glue runs: `wasm32-unknown-unknown`, or `wasm32-unknown-unknown-threads` for programs of
+  several threads, design/wasm-threads.md "A host package with threads"; a `--target` naming another is
+  an error, `--threads` with a host of one thread too, and `build.wasm.threads` is left aside there with
+  a note) and
   adds its `condition` to the target's (`wasm`, `js`): a `#name` variant of any package under
   that condition is chosen before one under `js` when written first (`vpm::imports::conditions`).
   The host package is part of the build stamp's key.

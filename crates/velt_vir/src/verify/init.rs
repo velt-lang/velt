@@ -85,7 +85,7 @@ impl FnCheck<'_> {
         for (b, locals) in summary.exposed.iter().enumerate() {
             for &l in locals {
                 if unsafe_uses.contains(&(b as u32, l)) {
-                    let name = self.f.locals[l.0 as usize].name.as_deref().unwrap_or("");
+                    let name = self.f.locals[l.0 as usize].name().unwrap_or("");
                     let msg = format!("local _{} {name} may be used before it is assigned", l.0);
                     self.err(Some(b), msg);
                 }

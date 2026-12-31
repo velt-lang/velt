@@ -220,6 +220,9 @@ impl FnCx<'_, '_> {
         {
             return self.static_method_sig(object, prop, with_ret);
         }
+        if let Some(made) = crate::own_names::made(arg) {
+            return self.made_fn_sig(&made);
+        }
         let ast::ExprKind::Ident(id) = &arg.kind else {
             return None;
         };
@@ -265,6 +268,29 @@ impl FnCx<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// The [`FnSig`] of a function expression that uses its own name.
+    fn made_fn_sig(&mut self, made: &crate::own_names::Made) -> Option<FnSig> {
+        let mut params = vec![];
+        for (ty, optional) in &made.params {
+            params.push(match optional {
+                true => self.resolve_quiet(&crate::call_sigs::or_undefined((*ty).clone()))?,
+                false => self.resolve_quiet(ty)?,
+            });
+        }
+        let fixed = params.len() - usize::from(made.rest);
+        let first_optional = made.params.iter().position(|(_, optional)| *optional);
+        Some(FnSig {
+            required: first_optional.map_or(fixed, |k| k.min(fixed)),
+            params,
+            rest: made.rest,
+            ret: match made.ret {
+                Some(t) => Some(self.resolve_quiet(t)?),
+                None => None,
+            },
+            generic: false,
+        })
     }
 
     /// The type arguments of function `d` (named `name`) used as a value, from what is known of

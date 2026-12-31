@@ -245,6 +245,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     // The closures are created again, in order, under the names they had.
     unname(cx, &own_closures);
     renumber(cx, &own_closures, &kept);
+    cx.rec.offered = own_closures;
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
     let place = |d: DefId| match cx.global(d) {
@@ -334,6 +335,10 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
 
 /// The bodies `forget_all` forgot are checked again: what they added stands where it did.
 pub(crate) fn put_back(cx: &mut Ctx) {
+    // One that isn't made again has the body and the captures it had, and the passes after this go over every
+    // definition.
+    let offered = std::mem::take(&mut cx.rec.offered);
+    drop_unmade_closures(cx, &offered);
     cx.rec.type_orders_at.clear();
     let mut back = PutBack(std::mem::take(&mut cx.rec.places).into_iter());
     each_list(cx, &mut back);
