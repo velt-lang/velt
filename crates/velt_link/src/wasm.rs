@@ -149,7 +149,8 @@ fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> 
     // memory's start. Above the data (older linkers' own choice) it would write into them first.
     args.extend(["-z", STACK_SIZE, "--stack-first", "--fatal-warnings"].map(OsString::from));
     if req.release {
-        args.push("--strip-debug".into());
+        // The names of its functions too, as natively (`-s`): only the engine's own stack at a trap has them.
+        args.push("--strip-all".into());
     }
     Ok(args)
 }
@@ -376,7 +377,7 @@ mod tests {
                 STACK_SIZE,
                 "--stack-first",
                 "--fatal-warnings",
-                "--strip-debug"
+                "--strip-all"
             ]
         );
         assert!(args.iter().all(|a| !THREAD_ARGS.contains(&a.as_str())));

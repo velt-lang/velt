@@ -20,6 +20,10 @@ impl Ctx<'_> {
         sources.extend(self.object_impls.views.classes.iter().copied());
         self.own_sources(&mut sources);
         sources.extend(self.noted_subclasses());
+        let rows = self.rows_held();
+        sources.extend(rows);
+        let mut seen = FxHashSet::default();
+        sources.retain(|&t| seen.insert(t));
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
             .iter()

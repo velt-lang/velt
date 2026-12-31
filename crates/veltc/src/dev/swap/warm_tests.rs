@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
+mod borrows;
 mod c_constants;
 mod checks;
 mod closures;
@@ -22,16 +23,20 @@ mod errors_asked;
 mod few;
 mod found;
 mod generators;
+mod imports;
 mod key_orders;
 mod lazy_return;
 mod literals;
 mod made_items;
 mod modes;
 mod numbers;
+mod one_body;
+mod places;
 mod plain;
 mod plain_tuples;
 mod proxies;
 mod quiet;
+mod reach_std;
 mod readers;
 mod same_types;
 mod sized_numbers;
@@ -99,12 +104,19 @@ function later(): Promise<number> {
     ),
 ];
 
-/// A body that first reaches a std function: its code was never checked or made live, so the
-/// reload refuses (it once failed in lowering, killing `velt dev`).
+/// A body that first reaches a std function: its code was never checked or made live, and is for the
+/// reload (one that didn't once failed in lowering, killing `velt dev`).
 #[test]
-fn a_body_edit_reaching_std_code_first_refuses() {
+fn a_body_edit_reaching_std_code_first_reloads_warm() {
     for (src, from, to) in FIRST_STD_USES {
-        refused(&edit(src, from, to), "std");
+        let out = edit(src, from, to);
+        // (What `main` throws is found from what it calls: it is another function where the sort may throw.)
+        let throws = to.contains("sort");
+        let warm = |r: &Reload| match r {
+            Reload::Warm => !throws,
+            Reload::Refused(why) => throws && why == "the edit changes main",
+        };
+        assert!(out.iter().all(warm), "{from}: {out:?}");
     }
 }
 
@@ -429,6 +441,8 @@ function twice(n: number): number { return n * 2; }
             known: true,
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: Default::default(),
         };
@@ -438,6 +452,7 @@ function twice(n: number): number { return n * 2; }
             verbose: true,
             details: false,
             hands: false,
+            behind: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(
@@ -608,8 +623,9 @@ export function peek(): number { note(); return 0; }
     assert_eq!(reasons[0], "", "{reasons:?}");
 }
 
-/// A closure that captures something more gets another environment: the splice lowers the
-/// program whole (once it lowered the closure against the old environment, an internal error).
+/// A closure that captures something more is another one, with an environment of its own. One that captures an
+/// array, which none did before, says something new of the program: it is lowered whole (once the splice
+/// lowered the closure against the old environment, an internal error).
 #[test]
 fn an_edit_changing_a_closures_captures_lowers_whole() {
     let src = "function main() { console.log(run()); }
@@ -623,9 +639,8 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    // (What a closure captures are params of its function too, which are compared first.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("which params"), "{whole:?}");
+    assert!(whole.contains("(captures)"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

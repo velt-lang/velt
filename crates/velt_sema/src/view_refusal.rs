@@ -684,7 +684,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without its option.
-    fn view_core(&self, t: TyId) -> TyId {
+    pub(crate) fn view_core(&self, t: TyId) -> TyId {
         self.present(t)
     }
 

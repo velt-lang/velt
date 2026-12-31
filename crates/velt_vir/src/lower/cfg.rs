@@ -227,7 +227,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let index = velt_common::std_hooks::hook_index::panic_raise;
-        if self.cx.hir.hooks_demanded().contains(index) {
+        if self.cx.demands(index) {
             hooks::panic_raise(self, Construct::CatchUnwind, ty::Str::arg(msg)).emit(self);
         } else {
             let flush = Operand::Const(Const::Bool(!self.in_writer()), Ty::Bool);
