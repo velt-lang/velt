@@ -49,6 +49,10 @@ fn a_program_is_refused_them() {
             "export type M = typeof import(\"m\");",
             "`typeof import(...)` of a whole module is not supported yet (#936)",
         ),
+        (
+            "export const a = new (f())(1);",
+            "expected identifier, found `(`",
+        ),
         ("#!/usr/bin/env node\n", "unexpected character `#`"),
     ] {
         let (_, errors) = parse(src, false);

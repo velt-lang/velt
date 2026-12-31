@@ -211,7 +211,8 @@ pub struct ParseOptions<'a> {
     /// The module is only written as JavaScript (`velt_js`), never compiled: what JavaScript has
     /// and Velt hasn't is read too. `import(x)` is a call of the name `import`, `10n` a number with
     /// the suffix `n`, a class expression an arrow without parameters whose block, with the
-    /// expression's own span, holds the class; `typeof import("m")` is an empty query, and a first
+    /// expression's own span, holds the class; `new (x).y(v)`
+    /// a call of `(x).y`; `typeof import("m")` is an empty query, and a first
     /// line `#!…` a comment.
     pub for_js: bool,
 }
