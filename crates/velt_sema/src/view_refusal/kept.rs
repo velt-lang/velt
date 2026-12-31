@@ -126,6 +126,10 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
     }
     let mut noted = Noted::default();
     let accepted = cx.with_types_kept(|cx| cx.find_accepted(false, &mut noted));
+    // What a look adds to what it reads (the types generic code casts to) an answer taken would leave out.
+    if grown(&tables, &self::tables(cx)) {
+        return None;
+    }
     let made = (at..cx.ty.table.len())
         .map(|t| cx.ty.table.kind(TyId(t as u32)).clone())
         .collect();
@@ -145,6 +149,13 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
         walked: views.walked.clone(),
         newly: views.newly.clone(),
     })
+}
+
+/// Did the look change what it reads? (Its own answers are kept: `Kept::newly`, and the casts it takes out.)
+fn grown(before: &Tables, after: &Tables) -> bool {
+    let own = |name: &str| name == NEWLY || name == CASTS;
+    let mut pairs = before.iter().zip(after);
+    pairs.any(|(a, b)| a != b && !own(a.0))
 }
 
 /// How many types `cx` has, and a number for those from `from` on.
@@ -169,6 +180,9 @@ fn set<T: Clone + Ord + Codec>(of: &[T]) -> u64 {
 }
 
 type Tables = Vec<(&'static str, u64)>;
+
+const NEWLY: &str = "the types that are asked newly";
+const CASTS: &str = "whether a cast makes a view";
 
 /// What the look reads of tables, each with a number for what it holds.
 fn tables(cx: &mut Ctx) -> Tables {
@@ -280,10 +294,10 @@ fn of_views(views: &Views) -> Tables {
         targets_unboxed.1,
         *parsed,
         *built,
-        casts.is_empty(),
     ];
     vec![
         ("flags of views", content_of(&flags)),
+        (CASTS, casts.is_empty() as u64),
         ("the types it casts to", set(targets)),
         ("what it casts", set(casts_from)),
         ("the members of unions it casts to", set(members)),
@@ -303,7 +317,7 @@ fn of_views(views: &Views) -> Tables {
         ("the keys it writes through `any`", set(any_writes)),
         ("the keys a write may add", set(adding_writes)),
         ("the getters that convert", set(getters)),
-        ("the types that are asked newly", set(newly)),
+        (NEWLY, set(newly)),
         ("the literals made an `any`", set(made)),
         ("the writes that are tested", set(tests)),
         ("the types that hold generators", set(generator_holders)),
@@ -425,7 +439,7 @@ fn told(cx: &Ctx, (pairs, all, extended): &Accepted) -> String {
     casts.sort_unstable();
     casts.dedup();
     format!(
-        "{:?} {all} {:?} {} {:?} {:?} {:?} {:?} {:?} {casts:?} {:?} {:?} {:?}",
+        "{:?} {all} {:?} {} {:?} {:?} {:?} {:?} {:?} {casts:?} {:?} {:?} {:?} {:?}",
         in_order(pairs),
         in_order(extended),
         views.stopped,
@@ -437,5 +451,6 @@ fn told(cx: &Ctx, (pairs, all, extended): &Accepted) -> String {
         in_order(&views.fills),
         views.given,
         types(cx, 0),
+        of_views(views),
     )
 }

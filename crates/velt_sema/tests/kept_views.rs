@@ -81,6 +81,18 @@ function show(l: L): void { console.log(l); }
 function far(p: P, a: any): void { let n = 1; HERE; console.log(n, p.b); }
 function main() { const p: P = { a: 1, b: \"b\" }; view(p); write(p); show({ length: 1 }); console.log(read([1])); far(p, [1, 2]); }";
 
+/// A cast in generic code to a list: the look itself notes what the list's elements are converted to.
+const ROWS: &str = "type P = { a: number; b: string }; type Row = { a: number };
+function cast<T>(x: any): T { return x as T; }
+function rows(a: any): void { const r = cast<Row[]>(a); r[0].a = 2; }
+function far(p: P): void { let n = 1; HERE; console.log(n, p.a); }
+function main() { const p: P = { a: 1, b: \"b\" }; const all = [p]; rows(all); far(p); console.log(all[0].a); }";
+
+#[test]
+fn a_list_that_generic_code_casts_to_is_looked_at_as_before() {
+    each(ROWS, &[("n = n * 2 - 1;", None), ("p.a = 7;", None)]);
+}
+
 const SAID: Option<&str> = Some("what a function writes or converts");
 
 #[test]
