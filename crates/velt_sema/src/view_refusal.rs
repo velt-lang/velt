@@ -88,6 +88,7 @@ mod wide;
 mod writes;
 
 pub(crate) use assumed::ViewsFound;
+pub(crate) use same_type::LookKept;
 use assumed::{assumed_now, grow, more_than};
 use index::Index;
 use known::Known;
