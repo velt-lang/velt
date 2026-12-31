@@ -410,6 +410,28 @@ none is read before its code is made; and from there on all is as above, the che
   what is not handed over either (above). `VELT_DEV_KEEP=off` keeps none and runs none; `-v` says what was kept, and
   why a version that is there isn't run.
 
+**Code made behind the program** (`crates/velt_codegen_cl/src/dev/late.rs`, `entry_stubs.rs`). A start of a
+large program calls about a tenth of its functions. A process that runs a version it didn't build itself (handed
+over, or kept on disk) makes the code of those before the program starts, and the others' while it runs.
+
+- **Which ones**: those the last start called. A slot of the version a process starts with points at a stub first,
+  which notes the call and puts the function's code there, so only the first call goes through it. The list is
+  written beside the version kept on disk, 2 s and 6 s after a start. It only gives an order: it needn't be of the
+  same program, and without one all code is made first. The functions no slot stands for (above, "pinned") and
+  those that reach the module state always go first. So do std's handlers of signals and faults and the exit's flush of
+  standard output, with what they call: they may run anywhere, and must never wait.
+- **A call of a function without code** waits: its slot points at a stub that keeps the arguments, asks for the
+  function and blocks its thread until it is there. It goes before the others, with up to 256 it names, called or
+  as closures. What is new to a program (a click on a page nobody opened) calls hundreds of such functions one
+  after the other, so for 50 ms after one nothing else is begun. `-v` says how many calls waited, and the longest.
+- **In pieces** of about 40,000 statements, each a module of its own. The first defines all of the program's
+  statics, and the others name them by address, so a type has one table, as when all code is made at once.
+- **Beside the check of the version**, on one core less than there are. A save needs both; what a reload compares
+  with is gathered once all code is there.
+- **It can't fail quietly**: where code can't be made the process ends at once with the error (exit code 101),
+  without what an exit runs.
+- `VELT_DEV_LATE=off` makes all code first.
+
 Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in
 the new one. There the next host may start beside the
 running one, ahead of its answer. The running one says before it builds whether one may, and whether

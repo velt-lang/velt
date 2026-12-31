@@ -47,3 +47,15 @@ fn room_is_made_of_the_oldest() {
         assert_eq!(path.exists(), stays, "{}", path.display());
     }
 }
+
+/// The list of what a start called is there for the next one, though no version was kept before it was written.
+#[test]
+fn the_list_of_calls_needs_no_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = Place {
+        file: dir.path().join("dev-start").join("a-program"),
+        key: velt_build_cache::KeyHasher::new().finish(),
+    };
+    place.put_calls(&[3, 5]).unwrap();
+    assert_eq!(place.called(), HashSet::from([3, 5]));
+}
