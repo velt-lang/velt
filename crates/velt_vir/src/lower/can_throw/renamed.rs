@@ -18,6 +18,7 @@ use velt_sema::hir::{Def, DefId, Mentions, Program, TyId, TyTable};
 use super::again::Reading;
 use super::promises::{callee, Walked};
 use super::solve::Node;
+use super::traps::trap_types;
 use super::types::{alike, fill, Binds};
 use super::{may_throw, CanThrow, Made, Source};
 
@@ -404,7 +405,12 @@ impl Told<'_> {
     }
 
     /// Do the values of each function type throw as before, with the functions the bodies make values now?
-    fn values_stay(&self, was: &Reading, is: &Reading, (gone, came): (&[DefId], &[DefId])) -> bool {
+    fn values_stay(
+        &mut self,
+        was: &Reading,
+        is: &Reading,
+        (gone, came): (&[DefId], &[DefId]),
+    ) -> bool {
         type Value = (TyId, DefId, Option<Vec<TyId>>);
         let had: FxHashSet<Value> = (was.made.iter())
             .map(|(t, d, targs)| (*t, self.names.now(*d), targs.clone()))
@@ -421,6 +427,18 @@ impl Told<'_> {
                 && !self.before.by.contains_key(d)
                 && (!self.before.throws(*d) || self.before.made.iter().any(other))
         });
+        // A handler may have any function of a trap's type, whether it throws or not (`Solver::has_trap`).
+        let [_, _, proxies] = is.says;
+        if proxies && had != have {
+            let Some(traps) = trap_types(self.p, self.types, &[]) else {
+                return false;
+            };
+            let trap =
+                |t: TyId| (traps.iter()).any(|&a| alike(self.p, self.types, t, a, &mut vec![]));
+            if had.symmetric_difference(&have).any(|&(t, ..)| trap(t)) {
+                return false;
+            }
+        }
         let values = self.before.values.borrow();
         let quiet = |t: TyId| {
             let asked = values.iter().filter(|(_, yes)| !**yes);

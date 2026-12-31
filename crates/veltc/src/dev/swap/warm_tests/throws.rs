@@ -63,6 +63,37 @@ fn a_closure_that_comes_to_call_more_or_less_leaves_what_can_throw() {
     }
 }
 
+/// With a proxy in the program its handler may have any function value of a trap's type, one that throws nothing
+/// too: std's code that runs traps may throw then.
+#[test]
+fn a_function_that_may_be_a_trap_is_found() {
+    let handlers = [
+        "{}",
+        "{ get(t: any, k: string | symbol): any { return 5; } }",
+        "{ has(t: any, k: string | symbol): boolean { boom(9); return true; } }",
+    ];
+    let trap = "const g = (t: any, k: string | symbol, r: any): any => 7; n += [g].length;";
+    let other = "const g = (t: number): number => 7; n += [g].length;";
+    std::thread::scope(|s| {
+        for handler in handlers {
+            s.spawn(move || {
+                let app = APP.replace(
+                    "function main() {",
+                    &format!("const px = new Proxy({{ a: 1 }}, {handler});\nfunction read(): number {{ return px.a; }}\nfunction main() {{\n  console.log(read());"),
+                );
+                let mut d = Differential::start(&[("main.velt", &app)]).expect("the program builds");
+                for line in [trap, other] {
+                    for text in [&app.replace("/*4*/", line), &app] {
+                        // (Whatever it is found by: each version is compared.)
+                        let out = d.reload(&[("main.velt", text)]);
+                        assert!(!matches!(out, Reload::Refused(ref w) if w.contains("ICE")), "{out:?}");
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// Two that throw because of each other: once the reason is gone, neither does.
 #[test]
 fn a_closure_whose_last_reason_goes_throws_no_more() {
