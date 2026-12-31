@@ -145,8 +145,7 @@ use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use memo::WholeProgram;
-pub(crate) use record::record_changed_captures;
-pub(crate) use record_again::{left as captures_left, Kept as KeptCaptures};
+pub(crate) use record::{captures_left, record_changed_captures, KeptCaptures};
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes, literals_tell};
 pub(crate) use worker_roots::app_props;
 

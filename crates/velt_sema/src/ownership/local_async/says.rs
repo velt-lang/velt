@@ -171,16 +171,19 @@ impl<'a> Say<'a> {
             let params: Vec<TyId> = f.params[f.captures.len()..].iter().map(|p| p.ty).collect();
             out.push(fact(About::Typed, (d, params)));
         }
-        for (at, fns) in own.stored() {
+        for (at, fns) in &own.fields {
             match fns {
                 Some(fns) => out.extend(fns.iter().map(|g| fact(About::Stored, (at, Some(g))))),
                 None => out.push(fact(About::Stored, (at, None::<DefId>))),
             }
         }
-        let (spread, from_any, to_any) = own.conversions();
-        out.extend(spread.iter().map(|d| fact(About::Converted, (0u8, d))));
-        out.extend(from_any.iter().map(|d| fact(About::Converted, (1u8, d))));
-        out.extend(to_any.iter().map(|t| fact(About::Converted, (2u8, t))));
+        out.extend(own.spread.iter().map(|d| fact(About::Converted, (0u8, d))));
+        out.extend(
+            own.from_any
+                .iter()
+                .map(|d| fact(About::Converted, (1u8, d))),
+        );
+        out.extend(own.to_any.iter().map(|t| fact(About::Converted, (2u8, t))));
         let by_key = self.storing.said(cx, (d, &own), self.lits);
         out.extend(by_key.into_iter().map(|n| About::Keyed.fact(n)));
     }

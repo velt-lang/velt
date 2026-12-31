@@ -143,3 +143,26 @@ impl crate::KeptCheck {
         self.versions.borrow_mut().more_than_literals = Some(why);
     }
 }
+
+impl Versions {
+    /// Notes what [`left_of_passes`] says of the last reload.
+    pub(crate) fn passes_left(&mut self, left: [Option<&'static str>; 4]) {
+        [
+            self.calls_over_all,
+            self.block_over_all,
+            self.libraries_walked,
+            self.captures_over_all,
+        ] = left;
+    }
+}
+
+/// Why the last check's passes that keep answers went over the whole program: the checks that go down the
+/// calls, the passes of one body, the libraries' graph and the walks of captures. Each `None`: it didn't.
+pub(crate) fn left_of_passes() -> [Option<&'static str>; 4] {
+    [
+        crate::kept_calls::left(),
+        crate::kept_block::left(),
+        crate::ownership::libraries_left(),
+        crate::ownership::captures_left(),
+    ]
+}

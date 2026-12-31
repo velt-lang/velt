@@ -54,12 +54,12 @@ pub(super) enum Read {
 /// a value that is not a closure or a named function, or a spread makes such an object.
 #[derive(Default)]
 pub(in crate::ownership) struct Literals {
-    fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
+    pub(super) fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
-    spread: Vec<DefId>,
+    pub(super) spread: Vec<DefId>,
     /// Interfaces the program converts an `any` to: what it holds may implement them in ways
     /// not listed here.
-    from_any: Vec<DefId>,
+    pub(super) from_any: Vec<DefId>,
     /// The function values the program makes (closures, named functions used as values).
     values: Vec<DefId>,
     /// Each function value with the type it is made as: a function value converted to another
@@ -67,7 +67,7 @@ pub(in crate::ownership) struct Literals {
     made: Vec<(DefId, TyId)>,
     /// The types the program converts to a dynamic value (`any`, `unknown`, `object`,
     /// `Function`): a function read from one may be one of their methods.
-    to_any: Vec<TyId>,
+    pub(super) to_any: Vec<TyId>,
     /// A host or native extern may hand the program a function, an `any` or an interface value
     /// made outside it.
     outside: bool,
@@ -178,17 +178,6 @@ impl Literals {
         self.targets.take();
         self.by_shape.take();
         self.held.take();
-    }
-
-    /// The functions the object literals scanned store, by object type and field; `None`, another value.
-    pub(super) fn stored(&self) -> impl Iterator<Item = ((DefId, u32), Option<&[DefId]>)> {
-        (self.fields.iter()).map(|(at, fns)| (*at, fns.as_deref()))
-    }
-
-    /// The object types a spread makes, the interfaces an `any` is converted to, and the types converted
-    /// to a dynamic value.
-    pub(super) fn conversions(&self) -> (&[DefId], &[DefId], &[TyId]) {
-        (&self.spread, &self.from_any, &self.to_any)
     }
 
     /// Scan the initializers each class gives its own fields (`setup: F = (xs) => …`), and those

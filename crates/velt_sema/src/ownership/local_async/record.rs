@@ -17,6 +17,7 @@ use crate::visit;
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
 use super::keyed::Site;
+pub(crate) use super::record_again::{left as captures_left, Kept as KeptCaptures};
 use super::settled::body;
 use super::targets::Literals;
 
