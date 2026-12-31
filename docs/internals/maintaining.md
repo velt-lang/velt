@@ -255,9 +255,9 @@ not a reason for another round.
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
   commits since the last run that passed; fix it first. The gate after a push and in the scheduled
-  run is parallel jobs per OS (`main (<os>)`, `.github/workflows/main-gate.yml`): test shards, each
-  building and running every n-th test (shard 1 also lints and runs the doctests, `velt fmt`,
-  std-lint and the smoke test), and the goldens' build and shards (`queue-goldens.yml`, with the
+  run is parallel jobs per OS (`main (<os>)`, `.github/workflows/main-gate.yml`): a `check` job
+  (lints, the doctests, `velt fmt`, std-lint and the smoke test), the tests' build and shards as a
+  merge train has them (`queue-tests.yml`), and the goldens' (`queue-goldens.yml`, with the
   VIR identity); together they run what `cargo xtask check --full` runs, each step once. A tag
   runs the whole gate before the release publishes (`release.yml`). A push to `main` refreshes the
   build cache: on Linux every time (`main (ubuntu-latest)`), on Windows and macOS with the gate.
