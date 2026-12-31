@@ -65,6 +65,11 @@ pub(crate) struct ObjectImpls {
     /// Those written with type parameters (`o as Box<T>` in `view<T>`, `o as T`): the targets
     /// are also those they become where their definitions are instantiated (#1909).
     generic_targets: FxHashSet<TyId>,
+    /// Does the program's own code convert a value of a type written with type parameters to `any`
+    /// (`read(t)` in `pass<T>(t: T)`)? The types those become are sources too (`any_sources`).
+    generic_sources: bool,
+    /// The types of the objects that are held as `any` through such conversions alone.
+    pub(crate) generic_only: FxHashSet<TyId>,
     /// May a converted object be some interface that needs an implementation (set once every
     /// body is checked, `Ctx::some_iface_fillable`)?
     param_fillable: bool,
@@ -629,7 +634,7 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectImpls {
-        made, sources, seen, own, targets, views, generic_targets,
+        made, sources, seen, own, targets, views, generic_targets, generic_sources, generic_only,
         param_fillable, assign_setters, kept_fns,
         throw_checks, fresh_checks, downcast_from, widen, method_values, nested_unions,
     }
