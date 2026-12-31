@@ -224,3 +224,60 @@ fn a_value_of_a_type_with_a_field_more_restarts() {
     let restarted = "velt dev: restarted (";
     running.dev.wait_stderr(mark, restarted).expect("says so");
 }
+
+/// A file in which one statement declares two variables is told of an edited constant of another file as any is:
+/// its functions read the new one, and what is made of it is made again. Each beside what a fresh run shows.
+#[test]
+fn two_variables_of_one_statement_see_an_edited_constant() {
+    let each = |(declared, was, is): (&str, &str, &str)| {
+        let dir = TestDir::new();
+        let put = |file: &str, text: &str| {
+            std::fs::write(dir.path().join("t.tmp"), text).expect("written");
+            std::fs::rename(dir.path().join("t.tmp"), dir.path().join(file)).expect("renamed");
+        };
+        put("lib.velt", "export const K = 6;\n");
+        let program = format!(
+            "import {{ K }} from \"./lib\";
+{declared}
+function view(): string {{ return `shows ${{K}} ${{a}} ${{b}}`; }}
+let last = \"\";
+const show = () => {{
+  const now = view();
+  if (now !== last) {{ last = now; console.log(now); }}
+}};
+show();
+setInterval(show, 5);
+"
+        );
+        put("main.velt", &program);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+        (dev.wait_stdout(dev.mark(), was)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+        let mark = dev.mark();
+        put("lib.velt", "export const K = 7;\n");
+        (dev.wait_stdout(mark, is)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+    };
+    let programs = [
+        ("let a = 1, b = 2;", "shows 6 1 2", "shows 7 1 2"),
+        ("let a = K, b = 2;", "shows 6 6 2", "shows 7 7 2"),
+        (
+            "export const a = 1, b = K * 2;",
+            "shows 6 1 12",
+            "shows 7 1 14",
+        ),
+        (
+            "const o = { a: K, n: 1 }, { a, n: b } = o;",
+            "shows 6 6 1",
+            "shows 7 7 1",
+        ),
+        (
+            "let a = 1, b = 2;\nfor (let i = 0, n = K; i < n; i++) { b += 1; }",
+            "shows 6 1 8",
+            "shows 7 1 9",
+        ),
+    ];
+    let (a, b) = programs.split_at(3);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}

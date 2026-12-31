@@ -47,6 +47,8 @@ struct File {
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// Definitions in it overlap: `defs` has none, and `rest` is the whole text.
+    whole: bool,
     /// The items the parser made ([`made`]).
     made: Vec<String>,
 }
@@ -243,6 +245,25 @@ impl File {
             .filter(|(_, item)| !script(item))
             .collect();
         items.sort_by_key(|(_, item)| item.span.lo);
+        // `const A = 1, B = 2;` is an item for each, the first with all of the statement for its text: that ends
+        // where the next one starts.
+        let mut parts: Vec<(usize, ast::Item)> = vec![];
+        let starts: Vec<u32> = items.iter().map(|(_, item)| item.span.lo).collect();
+        for (k, (i, item)) in items.iter().enumerate() {
+            let next = starts.get(k + 1).copied().filter(|&lo| lo < item.span.hi);
+            if let (ast::ItemKind::Var(v), Some(lo)) = (&item.kind, next) {
+                if v.span.hi <= lo {
+                    let mut part = (*item).clone();
+                    part.span.hi = lo;
+                    parts.push((*i, part));
+                }
+            }
+        }
+        for (i, item) in &mut items {
+            if let Some((_, part)) = parts.iter().find(|(p, _)| p == i) {
+                *item = part;
+            }
+        }
         for item in module.items.iter().filter(|item| script(item)) {
             if let ast::ItemKind::Function(f) = &item.kind {
                 let text = |s: &ast::Stmt| src.get(s.span.lo as usize..s.span.hi as usize);
@@ -266,6 +287,7 @@ impl File {
                 // compare the whole text.
                 file.rest = src.to_string();
                 file.defs.clear();
+                file.whole = true;
                 return file;
             }
             file.rest.push_str(code(at, lo));
