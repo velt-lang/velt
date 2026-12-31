@@ -86,6 +86,12 @@ impl Propagation {
         dynamic: &mut types::Dynamic,
     ) -> bool {
         let mut changed = false;
+        for (n, w) in dynamic.stored.drain(..) {
+            if self.flags[n] & CROSSES == 0 {
+                self.set(n, CROSSES, Some(w));
+                changed = true;
+            }
+        }
         let found = std::mem::take(&mut dynamic.fn_fields);
         for ((key, ty), w) in by_name(cx, found.into_iter().map(|(k, t, w)| ((k, t.0), w))) {
             if !g.fn_fields.is_open(&key) {

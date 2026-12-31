@@ -66,6 +66,7 @@ pub(crate) struct Mark {
     children: usize,
     /// All definitions then.
     defs: usize,
+    pending_methods: usize,
 }
 
 impl Mark {
@@ -87,6 +88,7 @@ impl Mark {
             closures: None,
             children: children(cx).len(),
             defs: cx.info.len(),
+            pending_methods: cx.type_level.expanded.pending_methods.len(),
         }
     }
 
@@ -139,6 +141,10 @@ impl Mark {
 
     /// [`Self::rollback`], but for what `keep` holds for.
     fn undo(&self, cx: &mut Ctx, mut keep: impl FnMut(&Ctx, &Node) -> bool) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let since = split_children(cx, self.children);
         // Outside every body their notes are in the lists already, among the others.
         let outside = cx.rechecks.is_empty();
@@ -178,6 +184,10 @@ impl Mark {
     /// and what is made once. Its closures are created again by the next check
     /// (`reuse_closure`).
     pub(crate) fn rollback_own(&self, cx: &mut Ctx) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let kept = split_children(cx, self.children);
         let closures = drop_notes(cx, &self.lens, &[], &kept, false);
         self.restore_children(cx, kept);
@@ -308,6 +318,12 @@ fn drop_made(cx: &mut Ctx, made: Made, closures: Vec<DefId>, all: bool) -> Vec<D
     once_done::undone(cx, once);
     cx.rec.reported.retain(|d| !reported.contains(d));
     let fns = keep_impl_fns(cx, fns);
+    // A trial can be the first to ask for a list, as in
+    // Object.fromEntries(Object.entries(o)). Drop its pending entry with
+    // the function or the next use will call the discarded definition.
+    if !fns.is_empty() {
+        cx.kept_lists.take_made(&fns);
+    }
     let (stay, closures): (Vec<DefId>, Vec<DefId>) =
         (closures.into_iter()).partition(|c| cx.object_impls.keeps(*c));
     cx.closure_defs.extend(stay);

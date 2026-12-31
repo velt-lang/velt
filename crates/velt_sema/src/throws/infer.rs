@@ -118,7 +118,11 @@ fn start(cx: &mut Ctx, fns: &[DefId], std_end: Option<u32>) -> super::groups::Gr
     for &d in fns {
         let decl = cx.fn_info(d).declared_throws.map(|t| t.ty);
         let t = decl.flatten();
-        cx.fn_info_mut(d).throws = cx.canon_error(t);
+        let t = cx.canon_error(t);
+        // Written only where it is another: a record written is one of the table's own (`DefTable::share`).
+        if cx.fn_info(d).throws != t {
+            cx.fn_info_mut(d).throws = t;
+        }
     }
     for g in &groups.list {
         if let Some(b) = &g.bound {
@@ -264,6 +268,7 @@ impl Worklist {
     fn settle(&mut self, cx: &mut Ctx, guarded: &mut Guarded) -> bool {
         let mut changed = false;
         while let Some(i) = self.queue.pop_front() {
+            velt_common::give_up::point();
             self.queued[i as usize] = false;
             let d = self.open[i as usize];
             let (t, moved) = match guarded.ranges.contains_key(&d) {

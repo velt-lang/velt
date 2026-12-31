@@ -69,12 +69,16 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
 /// A type query may reach one still pending (`fill_pending`), so they are filled in dependency
 /// order, whatever the declaration order. What starts at definition `from` is being collected.
 pub(super) fn fill_deferred(cx: &mut Ctx, from: u32) {
-    if !cx.sigq.deferred_sigs.is_empty() {
+    let pending = std::mem::take(&mut cx.type_level.expanded.pending_methods);
+    if !cx.sigq.deferred_sigs.is_empty() || !pending.is_empty() {
         crate::decorators::check_before_bodies(cx, from);
         crate::body::iface_defaults_before_bodies(cx, from);
     }
     while let Some((&d, _)) = cx.sigq.deferred_sigs.first_key_value() {
         fill_pending(cx, d);
+    }
+    for question in pending {
+        question.check(cx);
     }
 }
 

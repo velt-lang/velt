@@ -2,7 +2,7 @@
 // A read of `searchParams` changes nothing of its URL (#6919): an async closure that may run on
 // another thread reads the one of a URL it captured, and so does a program that shares one. A
 // clone has its own pairs, and they are the clone's query.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   base = new URL("http://h/?limit=5&a=1");
