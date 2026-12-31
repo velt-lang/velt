@@ -229,6 +229,9 @@ export class Record<K, V> {
   private dropProto(key: K, value: V) {
     if (this.entries != null && setsProto(this, key, value)) {
       this.entries.delete(key);
+      if (value === null) {
+        this[RECORD_MARK_NULL_PROTO]();
+      }
     }
   }
 

@@ -214,6 +214,10 @@ export const RECORD_MAP = Symbol("recordMap");
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
 export const RECORD_POSITIONS = Symbol("recordPositions");
+/** `Record`: what `Object.assign` of another record does for the compiler. */
+export const RECORD_ASSIGN = Symbol("recordAssign");
+/** `Record`: what `Object.assign({}, r)` does for the compiler with the copy of `r` it made. */
+export const RECORD_ASSIGNED = Symbol("recordAssigned");
 /** `Record`: an entry defined, as a literal and a spread do, whatever its key. */
 export const RECORD_PUT = Symbol("recordPut");
 /** `Record`: what `set` does for the compiler. */

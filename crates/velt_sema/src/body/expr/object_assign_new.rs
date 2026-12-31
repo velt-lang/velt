@@ -38,7 +38,8 @@ impl FnCx<'_, '_> {
             return self.object_assign_call(type_args, args, want, span);
         };
         if fields == 0 {
-            return self.assign_spread(args, exp, span);
+            let h = self.assign_spread(args, exp, span);
+            return self.assigned_record(h, span);
         }
         for spread in [false, true] {
             let mark = Mark::here(self.cx);
@@ -54,6 +55,28 @@ impl FnCx<'_, '_> {
             self.restore_trial_frames(frames);
         }
         self.object_assign_call(type_args, args, want, span)
+    }
+
+    /// The record `h` that `Object.assign` made of its sources by spreading them, whose keys it would have
+    /// written: `__proto__` is none of them then (std/lang/hooks/record_proto.velt).
+    fn assigned_record(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
+        if !matches!(self.record_args(h.ty), Some((k, _)) if k == self.cx.ty.str_) {
+            return h;
+        }
+        let ty = h.ty;
+        let mut lets = vec![];
+        let made = self.temp("<assigned>", h, &mut lets);
+        let H::Local(l, _) = made.kind else {
+            unreachable!("ICE: a temporary is a local");
+        };
+        let checked = velt_common::std_key!(record_assigned);
+        let call = self.record_call(made, checked, &[], span);
+        lets.push(hir::Stmt {
+            kind: hir::StmtKind::Expr(call),
+            span,
+        });
+        let read = self.read_temp(l, ty, span);
+        self.with_lets(lets, read)
     }
 
     /// The object of the literal `args[0]` with the other `args` spread into it, in their order.

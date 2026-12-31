@@ -31,7 +31,9 @@ impl Casts<'_, '_> {
             Callee::Def(d, _) if std_def(self.cx, *d) => match self.record_method(*d) {
                 // A method that gives a record may give that one.
                 Some(_) if self.may_be_record(e.ty) => usize::from(self.reads_entry(*d)),
-                Some(velt_common::std_key!(record_extend)) => 2,
+                Some(
+                    velt_common::std_key!(record_extend) | velt_common::std_key!(record_assign),
+                ) => 2,
                 Some(_) => 1,
                 // `k in r`: the record comes second.
                 None if self.is_hook(*d, &IN) => 2,

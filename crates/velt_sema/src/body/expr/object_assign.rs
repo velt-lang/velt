@@ -572,7 +572,7 @@ impl FnCx<'_, '_> {
         read
     }
 
-    /// `target[RECORD_EXTEND](source)` of two records.
+    /// `target[RECORD_ASSIGN](source)` of two records.
     pub(super) fn record_entries_into(
         &mut self,
         target: hir::Expr,
@@ -601,7 +601,15 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(target) => target,
         };
-        self.record_call(target, velt_common::std_key!(record_extend), &[arg], span)
+        // (Of keys that are any string: `__proto__` among them is written, not defined.)
+        let strings = [target.ty, source.ty]
+            .into_iter()
+            .all(|t| matches!(self.record_args(t), Some((k, _)) if k == self.cx.ty.str_));
+        let method = match strings {
+            true => velt_common::std_key!(record_assign),
+            false => velt_common::std_key!(record_extend),
+        };
+        self.record_call(target, method, &[arg], span)
     }
 
     /// The fields an `Object.assign` target of type `t` (not a record) can be given, or `None`

@@ -20,8 +20,9 @@
 //! **The order.** An argument that is `undefined` takes its default where it is passed, before the arguments
 //! after it run. Where the program can tell (`f(a(), b())`, and the default of the first calls something or
 //! reads what `b` may change), a call of any function holds its arguments the same way, and the defaults come
-//! after them all (#7193, [`FnCx::default_sees_args`]). A default that is a literal can't tell, nor can one with
-//! no argument after it that changes anything: those calls are as they were.
+//! after them all (#7193, [`FnCx::default_sees_args`]). So does a call where an argument
+//! after it reads what the default may change (`f(a(), x)`, and the default changes `x`). A default that is a
+//! literal can't tell: those calls are as they were.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -188,33 +189,55 @@ impl FnCx<'_, '_> {
 
     /// Can the program tell that a default of the call of `c` runs before one of the arguments `args`: one
     /// that isn't constant, of an argument that may be `undefined`, with an argument after it that may change
-    /// something?
+    /// something, or that reads what the default may have changed?
     pub(super) fn default_sees_args(&mut self, c: &Callable, args: &[hir::Expr]) -> bool {
         let changes = |s: &mut Self, h: &hir::Expr| !pure(h) && s.changes_something(h);
-        let Some(last) = (0..args.len()).rev().find(|&i| changes(self, &args[i])) else {
-            return false;
+        let last = |s: &mut Self, sees: &mut dyn FnMut(&mut Self, &hir::Expr) -> bool| {
+            (0..args.len()).rev().find(|&i| sees(s, &args[i]))
         };
-        (args[..last].iter().zip(&c.params)).any(|(h, p)| {
-            let default = p.default.as_ref();
-            default.is_some_and(|d| self.may_be_undefined(h) && !constant(d))
+        let (written, read) = (
+            last(self, &mut { changes }),
+            last(self, &mut Self::may_differ),
+        );
+        (args.iter().zip(&c.params).enumerate()).any(|(i, (h, p))| {
+            let Some(d) = &p.default else { return false };
+            let before = |at: Option<usize>| at.is_some_and(|at| i < at);
+            (before(written) || before(read))
+                && self.may_be_undefined(h)
+                && !constant(d)
+                && (before(written) || changes(self, d))
         })
+    }
+
+    /// May the argument `h` be another value where it is read later: a variable that isn't `const`, a field?
+    fn may_differ(&mut self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Local(l, _) => !matches!(
+                self.f.kinds[l.0 as usize],
+                LocalKind::Const | LocalKind::Using | LocalKind::This | LocalKind::Temp
+            ),
+            H::Global(d) => self.cx.global(*d).is_some_and(|g| g.mutable),
+            _ => !constant(h),
+        }
     }
 
     /// Argument `h` for parameter `p` of a guarded call (`pre` is `Some`), held in a temporary
     /// first when it runs code. One whose default may run (`defaulted`: [`Self::defaulted_arg`])
     /// is held as checked (`first`), before the default is put in for `undefined`, so the
-    /// default reads the temporary; any other is held converted (`!first`).
+    /// default reads the temporary; any other is held converted (`!first`). `ordered`: a variable that a
+    /// default may change is held too.
     pub(super) fn hoist_arg(
         &mut self,
         h: hir::Expr,
         p: &ParamSig,
-        (first, defaulted): (bool, bool),
+        (first, defaulted, ordered): (bool, bool, bool),
         pre: &mut Option<Vec<hir::Stmt>>,
     ) -> hir::Expr {
         let Some(pre) = pre else {
             return h;
         };
-        if first != defaulted || p.mode == PassMode::BorrowMut || pure(&h) {
+        let stays = pure(&h) && !(ordered && self.may_differ(&h));
+        if first != defaulted || p.mode == PassMode::BorrowMut || stays {
             return h;
         }
         let (ty, span) = (h.ty, h.span);

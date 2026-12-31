@@ -237,7 +237,7 @@ impl FnCx<'_, '_> {
             .map(|()| vec![]);
         for (h, p) in checked.into_iter().zip(&c.params) {
             let defaulted = pre.is_some() && self.defaulted_arg(&h, p, ordered);
-            let h = self.hoist_arg(h, p, (true, defaulted), &mut pre);
+            let h = self.hoist_arg(h, p, (true, defaulted, ordered), &mut pre);
             let outer = self.cx.type_level.use_site.replace(h.span);
             let target = self.cx.subst(p.ty, &type_args);
             let target = match args.get(hargs.len()) {
@@ -305,7 +305,7 @@ impl FnCx<'_, '_> {
             if p.mode == PassMode::BorrowMut {
                 self.use_mutably(&mut h, "modify");
             }
-            let h = self.hoist_arg(h, p, (false, defaulted), &mut pre);
+            let h = self.hoist_arg(h, p, (false, defaulted, ordered), &mut pre);
             hargs.push(h);
         }
         for p in &c.params[args.len()..] {

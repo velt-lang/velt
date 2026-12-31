@@ -58,3 +58,32 @@ function push(): number { names.push("v"); return names.length; }
 function list(xs: string[] = names.slice(), k: number = 0): string { return xs.join() + k; }
 function noList(): string[] | undefined { return undefined; }
 console.log(list(noList(), push()));
+
+// A default that changes what an argument after it only reads.
+let seen = 1;
+const at = { n: 1 };
+function change(): number { seen++; at.n++; return seen * 10; }
+function sync(x: number = change(), y: number = 0): string { return x + "=" + y; }
+async function reads(x: number = change(), y: number = 0): Promise<string> { return x + "=" + y; }
+class R {
+  m(x: number = change(), y: number = 0): string { return x + "=" + y; }
+  async am(x: number = change(), y: number = 0): Promise<string> { return x + "=" + y; }
+}
+const lazy = async (x: number = change(), y: number = 0) => x + "=" + y;
+console.log(sync(undefined, seen), sync(undefined, at.n), sync(undefined, seen + 1));
+console.log(await reads(undefined, seen), await reads(undefined, at.n), await reads(undefined, seen + 1));
+console.log(new R().m(undefined, seen), await new R().am(undefined, seen), await new R().am(undefined, at.n));
+console.log(await lazy(undefined, seen), await lazy(undefined, at.n), seen);
+class Cell { v = 1; }
+let cell = new Cell();
+function swap(): number { cell = new Cell(); cell.v = 9; return 1; }
+function given(x: number = swap(), c: Cell = new Cell()): string { return x + "/" + c.v; }
+console.log(given(undefined, cell), cell.v);
+function local(from: string): string {
+  let name = from;
+  const rename = (): number => { name += "!"; return 1; };
+  const shown = (x: number = rename(), s: string = ""): string => x + s;
+  const first = shown(undefined as any, name);
+  return first + " " + name;
+}
+console.log(local("a name"));
