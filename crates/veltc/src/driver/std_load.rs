@@ -242,3 +242,11 @@ fn refusal(demanded: &[String]) -> velt_sema::StdBatch {
         ..Default::default()
     }
 }
+
+impl Session {
+    /// The parts of std the versions of the running program used, for the check of the next
+    /// (`velt_sema::Loads::std_before`).
+    pub(crate) fn std_before(&self) -> Vec<String> {
+        (self.counted_seed.as_ref()).map_or_else(Vec::new, velt_vir::CountedSeed::std_uses)
+    }
+}

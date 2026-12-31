@@ -25,6 +25,9 @@ pub(super) struct Cx<'h> {
     /// The numbers of the definitions that share a name (boxing/seed/names.rs).
     pub(super) name_numbers: std::cell::OnceCell<super::boxing::Names>,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
+    /// What was said of the functions of std that no live code calls any more, in a kept lowering
+    /// (`Cx::reached`).
+    pub(super) throws_left: FxHashMap<DefId, super::can_throw::OfOne>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -169,6 +172,8 @@ pub(super) struct Cx<'h> {
     /// What they were, where a reload's are others (kept_answers.rs).
     pub(super) fields_named: Option<index_order::Named>,
     pub(super) fn_writes_were: Option<write_effects::FnWrites>,
+    /// The answers of `value_params` functions were built with, in the program before.
+    pub(super) reached_were: Vec<(super::kept::About, u64)>,
     pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,

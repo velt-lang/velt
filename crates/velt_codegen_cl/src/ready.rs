@@ -85,6 +85,16 @@ impl Ready {
 
 /// What the caller does with the functions of a program right before they are compiled.
 pub trait Prepare: Sync {
+    /// What is to be said against `func`, function `id` of `program`, as it is before anything is done
+    /// with it: not asked of one that [`Self::before`] has. An `Err` stops the build.
+    fn lowered(
+        &self,
+        _program: &vir::Program,
+        _id: vir::FuncId,
+        _func: &vir::Function,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// The last changes to `func`, function `id` of `program`.
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function);
     /// Whether it may be compiled, once it is changed. An `Err` stops the build.
@@ -210,6 +220,9 @@ pub fn compile_functions(
                 }
             }
             (funcs, keys) = left;
+        }
+        for (at, func) in &funcs {
+            prepare.lowered(program, *at, func)?;
         }
         for (at, func) in &mut funcs {
             prepare.change(program, *at, func);

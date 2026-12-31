@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::notes::FnNotes;
+
 use super::{codec, Callee, Const, FuncId, Function, LocalDecl, Operand, Program, Terminator, Ty};
 
 /// The locals, blocks and places of a function, as [`codec`] writes them, in a block it may share with
@@ -20,6 +22,8 @@ pub struct Packed {
     blocks: u32,
     /// Noted of the body before it was put away ([`Function::pack_noting`]).
     calls: Option<Box<CallNotes>>,
+    /// What the body refers to, where that was known ([`Function::note_refers`]).
+    refers: Option<Box<FnNotes>>,
 }
 
 /// The same body, whether something is noted of it or not.
@@ -93,6 +97,7 @@ impl Packed {
             at,
             blocks,
             calls: calls.map(Box::new),
+            refers: None,
         }
     }
 
@@ -103,6 +108,11 @@ impl Packed {
     /// What was noted of the body, if anything.
     pub fn calls(&self) -> Option<&CallNotes> {
         self.calls.as_deref()
+    }
+
+    /// What the body refers to, if that was noted.
+    pub fn refers(&self) -> Option<&FnNotes> {
+        self.refers.as_deref()
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -145,6 +155,7 @@ impl Packer {
                 at: start..end,
                 blocks: funcs[i].blocks.len() as u32,
                 calls: None,
+                refers: None,
             };
             debug_assert!(
                 funcs[i].is_written_as(&packed),
@@ -193,6 +204,13 @@ impl Function {
         self.packed.calls = calls;
     }
 
+    /// Leaves with a body put away what it refers to, for the steps that ask only that.
+    pub(crate) fn note_refers(&mut self, refers: FnNotes) {
+        if self.is_packed() {
+            self.packed.refers = Some(Box::new(refers));
+        }
+    }
+
     pub(super) fn param_locals(&self) -> Vec<LocalDecl> {
         self.locals[..self.params.len().min(self.locals.len())].to_vec()
     }
@@ -209,9 +227,21 @@ impl Function {
         }
     }
 
+    /// A body put away is read as none, so what somebody writes there would go when it is taken out.
+    fn nothing_beside(&self) {
+        assert!(
+            self.blocks.is_empty()
+                && self.locs.is_empty()
+                && self.locals.len() <= self.params.len(),
+            "ICE: `{}` was written to while its body is put away",
+            self.symbol
+        );
+    }
+
     /// Takes the body out again, if it was put away.
     pub fn unpack(&mut self) {
         if self.is_packed() {
+            self.nothing_beside();
             let packed = std::mem::take(&mut self.packed);
             (self.locals, self.blocks, self.locs) =
                 codec::decode_body(&packed).expect("ICE: a packed function that can't be read");
@@ -235,6 +265,7 @@ impl Function {
         if !self.is_packed() {
             return work(self);
         }
+        self.nothing_beside();
         let packed = std::mem::take(&mut self.packed);
         (self.locals, self.blocks, self.locs) =
             codec::decode_body(&packed).expect("ICE: a packed function that can't be read");
@@ -277,6 +308,7 @@ impl Function {
         match self.is_packed() {
             false => Cow::Borrowed(self),
             true => {
+                self.nothing_beside();
                 let (locals, blocks, locs) = codec::decode_body(&self.packed)
                     .expect("ICE: a packed function that can't be read");
                 Cow::Owned(Function {

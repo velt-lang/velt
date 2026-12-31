@@ -207,20 +207,12 @@ pub fn compute<'a>(
 }
 
 impl ValueParams {
-    /// Of the finished program `hir`, in which only the definitions `again` may do something else
-    /// than in the one these are of: does every function that was there have the same? `moved`: the
-    /// numbers that are other functions' now, whose old ones no lowered code calls.
-    pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) -> bool {
+    /// Makes these those of the finished program `hir`, in which only the definitions `again` may do
+    /// something else than in the one they are of. `moved`: the numbers that are other functions' now.
+    pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) {
         if !moved.is_empty() {
             // Their callers may be anywhere, so every body is read.
-            let gone = again.iter().filter(|d| matches!(hir.def(**d), Def::Absent));
-            for d in moved.iter().chain(gone) {
-                self.params.remove(d);
-            }
-            let now = of_program(hir);
-            let same = self.same_in(&now);
-            *self = now;
-            return same;
+            return *self = of_program(hir);
         }
         let edited: Vec<(DefId, &FnDef)> = (again.iter())
             .filter_map(|&d| match hir.def(d) {
@@ -246,28 +238,16 @@ impl ValueParams {
             other |= was.as_ref().unwrap_or(&Part::default())
                 != self.parts.get(&d).unwrap_or(&Part::default());
             match self.params.get(&d) {
-                Some(&n) if n != f.params.len() => return false,
+                Some(&n) if n != f.params.len() => return *self = of_program(hir),
                 Some(_) => {}
                 None => params.push((d, f.params.len())),
             }
         }
         if !other {
-            self.params.extend(params);
-            return true;
+            return self.params.extend(params);
         }
         let fns: Vec<(DefId, &FnDef)> = fns_of(hir).collect();
-        let now = of_parts(&fns, std::mem::take(&mut self.parts));
-        let same = self.same_in(&now);
-        *self = now;
-        same
-    }
-
-    /// Has every function of these the same answers in `now`?
-    fn same_in(&self, now: &ValueParams) -> bool {
-        (self.params.iter())
-            .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
-            && now.methods == self.methods
-            && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c))
+        *self = of_parts(&fns, std::mem::take(&mut self.parts));
     }
 }
 
