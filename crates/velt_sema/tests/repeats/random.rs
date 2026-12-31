@@ -11,7 +11,7 @@ use velt_sema::repeats::Deps;
 
 use super::*;
 
-const LIB: &str = r#"
+pub(crate) const LIB: &str = r#"
 import type { Element } from "velt/jsx";
 export class Signal<T> {
   private now: T;
@@ -514,12 +514,20 @@ fn faults(all: &[Repeated], at: &[(u32, u32)], seen: &Seen, count: &mut Count) -
                         out.push(format!("C{c} value {id} read {place}, not in {}", say(d)));
                     }
                 }
-                let before = w[0].1.iter().find(|(i, ..)| i == id);
-                if before.is_some_and(|(_, v, _)| v != value) {
+                // Not there before, behind an early return or a condition, is a change too.
+                let before = w[0].1.iter().find(|(i, ..)| i == id).map(|(_, v, _)| v);
+                if before != Some(value) {
                     count.changes += 1;
                     if d.loose.is_empty() && !d.places.contains(act) {
                         out.push(format!("C{c} value {id} changed by `{act}`, not in {}", say(d)));
                     }
+                }
+            }
+            for (id, ..) in &w[0].1 {
+                let d = deps(*id);
+                let gone = !after.iter().any(|(i, ..)| i == id);
+                if gone && d.unknown.is_empty() && d.loose.is_empty() && !d.places.contains(act) {
+                    out.push(format!("C{c} value {id} gone by `{act}`, not in {}", say(d)));
                 }
             }
         }

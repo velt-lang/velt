@@ -226,3 +226,119 @@ fn nothing_is_looked_at_without_a_promise() {
     let l = load_src_at(&repo_root().join("tests/inline/main.velt"), "function main() { console.log(1); }");
     assert!(repeated(&l, &Promises::default()).is_empty());
 }
+
+/// A program with one component: `setup` before the function that may run again, `shown` in it.
+fn one(module: &str, setup: &str, shown: &str) -> (String, Deps) {
+    let lib = random::LIB.replace("export ", "").replace("import type { Element } from \"velt/jsx\";", "");
+    let src = format!(
+        "// @jsxImportSource velt/jsx\nimport type {{ Element }} from \"velt/jsx\";\n{lib}\n{module}\n\
+         type Props = {{ title: string; mark: Signal<number>; open?: Signal<boolean> }};\n\
+         const C = component<Props>((props) => {{ {setup}\n return () => <p>{{{shown}}}</p>; }});\nfunction main() {{}}\n"
+    );
+    let l = load_src_at(&repo_root().join("tests/inline/main.velt"), &src);
+    let all = repeated(&l, &promises(&[("component", 0, true)], &[("Signal", &["value"])]));
+    assert_eq!(all.len(), 1, "{src}");
+    let whole = list(&all[0].whole);
+    (whole, all[0].values[0].1.clone())
+}
+
+/// Each way to write into an object from somewhere else makes it one that may change; without
+/// it, the same value is known to depend on nothing.
+#[test]
+fn an_object_some_code_writes_into_is_not_still() {
+    let module = "class Rec implements HasN { n: number = 1; m: number = 2; f(): number { return 1; } }\ninterface HasN { n: number; f(): number }\ntype Pair = { a: number; b: number };\n";
+    let quiet = one(module, "const r = new Rec();", "r.n");
+    assert_eq!(quiet, (String::new(), Deps::default()));
+    for (more, change) in [
+        ("", "r.n = 2;"),
+        ("", "r.n++;"),
+        ("", "const o = r; o.n = 2;"),
+        ("class Adds extends Rec { add(): void { this.n += 1; } }", "new Adds().add();"),
+        ("function bump(r: Rec): void { r.n += 1; }", "bump(r);"),
+        ("function each(xs: Rec[]): void { for (const x of xs) x.n = 3; }", "each([r]);"),
+        ("", "[r].forEach((x) => { x.n = 2; });"),
+        ("function set<T, K extends keyof T>(o: T, k: K, v: T[K]): void { o[k] = v; }", "set(r, \"n\", 2);"),
+        ("", "const a: any = r; a.n = 2;"),
+        ("", "const h: HasN = r; h.n = 2;"),
+        ("", "Object.assign(r, { n: 2 });"),
+        ("", "({ a: r.n } = { a: 5 });"),
+        ("", "[r.n, r.m] = [r.m, r.n];"),
+        ("", "Reflect.set(r, \"n\", 2);"),
+    ] {
+        let setup = format!("const r = new Rec(); const go = () => {{ {change} }}; go();");
+        let (whole, d) = one(&format!("{module}{more}"), &setup, "r.n");
+        assert!(!d.loose.is_empty() || !d.unknown.is_empty() || !whole.is_empty(), "{change}: {}", say(&d));
+    }
+    // By a type of the same fields.
+    let (_, d) = one(module, "const r = { a: 1, b: 2 }; const p: Pair = r; const go = () => { p.a = 2; }; go();", "r.a");
+    assert!(!d.loose.is_empty(), "{}", say(&d));
+    // Another field of it is still.
+    let (_, d) = one(module, "const r = new Rec(); const go = () => { r.n = 2; }; go();", "r.m");
+    assert_eq!(d, Deps::default());
+}
+
+/// A list, a map or a set changed in place.
+#[test]
+fn a_list_some_code_changes_is_not_still() {
+    let (_, d) = one("", "const xs = [1, 2];", "xs.length");
+    assert_eq!(d, Deps::default());
+    for change in [
+        "xs.push(3);",
+        "xs[0] = 5;",
+        "xs.sort((a, b) => b - a);",
+        "xs.length = 0;",
+        "const ys = xs; ys.pop();",
+        "((l: number[]) => { l.reverse(); })(xs);",
+        "const a: any = xs; a.push(1);",
+        "[xs[0], xs[1]] = [xs[1], xs[0]];",
+    ] {
+        let (_, d) = one("", &format!("const xs = [1, 2]; const go = () => {{ {change} }}; go();"), "xs.join()");
+        assert!(!d.loose.is_empty(), "{change}: {}", say(&d));
+    }
+    let (_, d) = one("", "const m = new Map<string, number>(); const go = () => { m.set(\"a\", 1); }; go();", "m.get(\"a\") ?? 0");
+    assert!(!d.loose.is_empty(), "{}", say(&d));
+}
+
+/// The ways real code gets at a place.
+#[test]
+fn a_place_is_known_by_its_path() {
+    let module = "class Store { readonly count = signal(0); readonly sub = { deep: signal(1) }; }\n\
+        class Panel { readonly count: Signal<number>; constructor(c: Signal<number>) { this.count = c; } label(): string { return `n ${this.count.value}`; } }\n\
+        function text(s: Signal<number>): string { return `${s.value}`; }\n\
+        function of(s: Store): Signal<number> { return s.count; }\n";
+    for (setup, shown, places) in [
+        ("const s = signal(0);", "s.value", "s.value"),
+        ("", "props.mark.value", "props.mark, props.mark.value"),
+        ("", "text(props.mark)", "props.mark, props.mark.value"),
+        ("const st = new Store();", "st.sub.deep.value", "st.sub.deep.value"),
+        ("const st = new Store();", "of(st).value", "st.count.value"),
+        ("const p = new Panel(signal(0));", "p.label()", "p.count.value"),
+        ("const all = [signal(1), signal(2)];", "all.map((s) => s.value).join()", "all[].value"),
+        ("const s = signal(1); const twice = () => s.value * 2;", "twice() + 1", "s.value"),
+        ("const s = signal<number[]>([]);", "s.value.filter((x) => x > 1).length", "s.value"),
+        ("const { mark } = props;", "mark.value", "mark.value"),
+    ] {
+        let (whole, d) = one(module, setup, shown);
+        assert_eq!((whole.as_str(), say(&d)), ("", format!("[{places}]")), "{setup} {shown}");
+    }
+    // Known not to be known.
+    let (_, d) = one(module, "const by = new Map<string, Signal<number>>();", "by.get(\"a\")!.value");
+    assert!(!d.unknown.is_empty(), "{}", say(&d));
+}
+
+/// What does something can only run again as a whole.
+#[test]
+fn an_effect_is_seen() {
+    for shown in [
+        "(() => { props.mark.value = 1; return 1; })()",
+        "(() => { console.log(1); return 1; })()",
+    ] {
+        let (whole, _) = one("", "", shown);
+        assert!(!whole.is_empty(), "{shown}");
+    }
+    // Not the same each time, though nothing is written.
+    for shown in ["Date.now()", "new Date().getTime()", "Math.random()", "performance.now()"] {
+        let (whole, d) = one("", "", shown);
+        assert!(!whole.is_empty() || !d.loose.is_empty(), "{shown}: {}", say(&d));
+    }
+}
