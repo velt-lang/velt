@@ -1,0 +1,5 @@
+import { load } from "lib";
+
+type Row = { id: number };
+const rows = load<Row[]>('[{"id":4},{"id":5}]');
+console.log(rows.map((r) => r.id).join());
