@@ -9,9 +9,10 @@ use std::rc::Rc;
 use super::{twins, Graph, Home, To, Walk, STORED};
 use crate::ctx::Ctx;
 use crate::defs::BodyState;
-use crate::hir::{Def, DefId};
+use crate::hir::{Def, DefId, TyId};
 use crate::kept_checks::surroundings;
 use crate::kept_rules::{checks, differing, written, Written};
+use crate::units::codec::{content_of, names_types_from};
 
 thread_local! {
     /// Why this thread's last check walked the libraries' functions; `None`: it didn't.
@@ -38,6 +39,9 @@ pub(crate) struct Libraries {
     /// The types of the kept context, and what else a walk reads beside a body.
     types: usize,
     surroundings: [u64; 3],
+    /// Where a library's definition that a pass before wrote names a type made since the kept context: how many
+    /// types there were, and what those are.
+    later: Option<(usize, u64)>,
 }
 
 /// The functions there are to walk.
@@ -109,8 +113,31 @@ fn is_own(cx: &Ctx, d: DefId) -> bool {
         .is_some_and(|f| Home::of(cx, f.module) == Home::Program)
 }
 
+/// The types from `from` to `to`, as a number for what they are.
+fn kinds(cx: &Ctx, from: usize, to: usize) -> u64 {
+    let kinds = (from..to).map(|t| content_of(cx.ty.table.kind(TyId(t as u32))));
+    content_of(&kinds.collect::<Vec<u64>>())
+}
+
+/// [`Libraries::later`].
+fn later(cx: &Ctx, types: usize, before: &(Written, Written)) -> Option<(usize, u64)> {
+    let of_library = |d: &&u32| !is_own(cx, DefId(**d));
+    let names = (before.0.keys().filter(of_library))
+        .any(|&d| names_types_from(&cx.defs[d as usize], types))
+        || (before.1.keys().filter(of_library))
+            .any(|&d| names_types_from(&cx.info[d as usize], types));
+    let now = cx.ty.table.len();
+    names.then(|| (now, kinds(cx, types, now)))
+}
+
 impl Libraries {
     /// Why a save can't go on from it: something its walk read is another.
+    ///
+    /// What the program's own definitions say is not asked, though a call through an interface or a class of a
+    /// library's reaches methods of theirs: which it may reach is in the implementations, which are compared, and
+    /// in the program's classes, which no save changes that goes by a kept check (`crate::kept`,
+    /// `same_nested_items`). A constant's value is followed where the program names it, and by `outside::shares`
+    /// each time.
     fn stands(&self, cx: &Ctx, now: &Bodies) -> Result<(), &'static str> {
         // (What an edit adds comes after all there was.)
         if cx.defs.len() < self.definitions || cx.ty.table.len() < self.types {
@@ -123,6 +150,11 @@ impl Libraries {
         }
         if surroundings(cx, self.types)[1..] != self.surroundings[1..] {
             return Err("other implementations or function values");
+        }
+        let same =
+            |&(n, was): &(usize, u64)| n <= cx.ty.table.len() && kinds(cx, self.types, n) == was;
+        if !self.later.as_ref().is_none_or(same) {
+            return Err("other types in the libraries' definitions");
         }
         // What the passes before wrote of the libraries' definitions is what they wrote then.
         let own = |d: u32| is_own(cx, DefId(d));
@@ -165,12 +197,19 @@ pub(in crate::ownership::local_async) fn build(cx: &Ctx) -> Graph {
     if let Some(types) = cx.rules.keeps_libraries() {
         let mut graph = g.clone();
         graph.shrink();
+        let before = (written(&cx.defs, |_| false), written(&cx.info, |_| false));
+        let later = later(cx, types, &before);
+        debug_assert!(
+            later.is_some() || graph.tys.iter().all(|t| (t.0 as usize) < types),
+            "ICE: a value of the libraries' graph has a type that a save numbers anew"
+        );
         cx.for_reload.libraries.replace(Some(Rc::new(Libraries {
+            later,
             graph,
             walked: bodies.libraries.clone(),
             skipped: bodies.skipped.clone(),
             no_rest: bodies.no_rest,
-            before: (written(&cx.defs, |_| false), written(&cx.info, |_| false)),
+            before,
             definitions: cx.defs.len(),
             types,
             surroundings: surroundings(cx, types),
