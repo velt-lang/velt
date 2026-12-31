@@ -125,6 +125,12 @@ fn classes() {
         "class A { x = 1\n  private constructor(a: B) {} }",
         "class A { x = 1\n constructor(a ) {} }",
     );
+    strips(
+        "const A = class<T> extends B<T> { m?(a: T) {} };",
+        "const A = class extends B { m (a ) {} };",
+    );
+    // A field named so would be a getter.
+    strips("class A { get: B\n  x() {} }", "class A { get;\n x() {} }");
     // A `;` where the member before would go on.
     strips(
         "abstract class A {\n  a = b\n  abstract c(): void\n  *d() {} }",
@@ -155,7 +161,24 @@ fn enums_find_a_number_s_name_too() {
 }
 
 #[test]
+fn an_enum_s_texts_and_its_second_part() {
+    assert_eq!(
+        js("enum E { A = \"a\" + \"b\", B = A, C = (`c`) }"),
+        "var E = {}; E[\"A\"] = \"a\" + \"b\"; E[\"B\"] = E.A; E[\"C\"] = (`c`);"
+    );
+    assert_eq!(
+        js("export enum E { A }\nexport enum E { B = 1 }\n{ enum E { C } }"),
+        "export var E = {}; E[E[\"A\"] = 0] = \"A\";\n E[E[\"B\"] = 1] = \"B\";\n\
+         { let E = {}; E[E[\"C\"] = 0] = \"C\"; }"
+    );
+}
+
+#[test]
 fn imports_only_of_types_go() {
+    strips(
+        "import { A, B } from \"m\";\nexport type { A };\nexport { type B };",
+        "\n\n ",
+    );
     strips(
         "import A, { type B, C, D as E } from \"m\";\nlet x: C = E;",
         "import {  D as E } from \"m\";\nlet x  = E;",

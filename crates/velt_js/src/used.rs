@@ -107,7 +107,8 @@ fn used(module: &ast::Module, cuts: &Cuts) -> FxHashSet<u32> {
     for item in &module.items {
         if let ItemKind::Import(i) = &item.kind {
             if item.exported && i.from.is_empty() && !i.type_only {
-                exported.extend(i.names.iter().map(|n| n.name.name.as_str()));
+                let values = i.names.iter().filter(|n| !n.type_only);
+                exported.extend(values.map(|n| n.name.name.as_str()));
             }
         }
     }

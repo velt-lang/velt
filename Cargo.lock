@@ -1502,6 +1502,7 @@ name = "velt_js"
 version = "0.6.0"
 dependencies = [
  "rustc-hash 2.1.3",
+ "serde_json",
  "velt_common",
  "velt_syntax",
 ]

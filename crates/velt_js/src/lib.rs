@@ -12,6 +12,7 @@
 //! error at its place.
 
 mod cuts;
+mod enums;
 mod jsx;
 mod map;
 mod scan;

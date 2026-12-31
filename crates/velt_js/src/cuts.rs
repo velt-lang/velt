@@ -1,10 +1,12 @@
 //! What of a module's text goes, and what is written anew: found on the syntax tree, with the
 //! few signs the tree has no place for (`:`, `?`, a modifier) read forward from a place it has.
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E, ItemKind};
 use velt_syntax::visit::{walk_expr, walk_module, walk_pattern, Visit};
 
+use crate::enums::Enums;
 use crate::{scan, used};
 
 /// One place of the text that isn't copied.
@@ -27,8 +29,17 @@ pub(crate) enum What<'a> {
     Text(String, u32),
     /// The specifier of an import.
     Specifier(&'a str),
-    Enum(&'a ast::EnumDecl, bool),
+    Enum(EnumText<'a>),
     Tsx(&'a ast::JsxElement),
+}
+
+#[derive(Debug)]
+pub(crate) struct EnumText<'a> {
+    pub decl: &'a ast::EnumDecl,
+    /// Which of its members are texts.
+    pub texts: Vec<bool>,
+    /// `export var`, `let`, or nothing for more members of an enum declared before.
+    pub head: &'static str,
 }
 
 pub(crate) struct Cuts<'a> {
@@ -36,6 +47,11 @@ pub(crate) struct Cuts<'a> {
     /// By place, an outer one before those in it, which it hides.
     pub edits: Vec<Edit<'a>>,
     errors: Vec<Diagnostic>,
+    enums: Enums<'a>,
+    /// The enums of the module itself, by name, met so far.
+    declared: FxHashSet<&'a str>,
+    /// Where the module's own items start: what else there is stands in a block.
+    items: FxHashSet<u32>,
 }
 
 const MODIFIERS: [&str; 7] = [
@@ -53,6 +69,9 @@ pub(crate) fn of<'a>(module: &'a ast::Module, src: &'a str) -> Result<Cuts<'a>, 
         src,
         edits: vec![],
         errors: vec![],
+        enums: Enums::default(),
+        declared: FxHashSet::default(),
+        items: module.items.iter().map(|i| i.span.lo).collect(),
     };
     walk_module(module, &mut cuts);
     if !cuts.errors.is_empty() {
@@ -223,11 +242,15 @@ impl<'a> Cuts<'a> {
         for p in &s.params {
             self.decorators(&p.decorators);
             let name = p.pattern.as_ref().map_or(p.name.span, |x| x.span);
+            if name.lo == name.hi {
+                continue; // The `this` the parser adds.
+            }
             self.annotation(name.hi, Some(p.ty.span.hi));
             if let Some(x) = &p.pattern {
                 walk_pattern(x, self);
             }
-            let end = p.span.hi.max(name.hi).max(p.ty.span.hi);
+            let default = p.default.as_ref().map_or(0, |d| d.span.hi);
+            let end = name.hi.max(p.ty.span.hi).max(default);
             params = Some((params.map_or(name.lo, |x| x.0), end));
         }
         self.list(&List {
@@ -250,6 +273,9 @@ impl<'a> Cuts<'a> {
         let mut around: Option<(u32, u32)> = None;
         for p in params.iter() {
             let name = p.pattern.as_ref().map_or(p.name.span, |x| x.span);
+            if name.lo == name.hi {
+                continue; // The `this` the parser adds.
+            }
             let ty = p.ty.as_ref().map(|t| t.span.hi);
             self.annotation(name.hi, ty);
             if let Some(x) = &p.pattern {
@@ -275,10 +301,33 @@ impl<'a> Cuts<'a> {
         }
     }
 
+    /// The end of `class A`, or of `class` for one without a name (`const A = class<T> {}`).
+    fn class_name_end(&self, mut at: u32) -> Option<u32> {
+        let mut after_class = false;
+        loop {
+            let Some((lo, word)) = scan::word(self.src, at) else {
+                let next = scan::next(self.src, at, "=").filter(|_| !after_class);
+                at = match next {
+                    Some(end) => end,
+                    None => return after_class.then_some(at),
+                };
+                continue;
+            };
+            if after_class && matches!(word, "extends" | "implements") {
+                return Some(at);
+            }
+            at = lo + word.len() as u32;
+            if after_class {
+                return Some(at);
+            }
+            after_class = word == "class";
+        }
+    }
+
     fn type_decl(&mut self, item: Span, t: &'a ast::TypeDecl) {
         self.decorators(&t.decorators);
         self.modifiers(item.lo, t.name.span.lo);
-        let mut end = t.name.span.hi;
+        let mut end = self.class_name_end(item.lo).unwrap_or(t.name.span.hi);
         if !t.generics.is_empty() {
             self.angle(end);
             end = scan::list_end(self.src, end, '<', '>').unwrap_or(end);
@@ -323,6 +372,12 @@ impl<'a> Cuts<'a> {
             // `[key]`.
             let end = scan::next(self.src, f.name.span.hi, "]").unwrap_or(f.name.span.hi);
             self.annotation(end, Some(f.ty.span.hi));
+            // `get: string`, then a line with `x() {}`: without the type that is a getter.
+            if f.default.is_none() && matches!(f.name.name.as_str(), "get" | "set" | "static") {
+                if let Some(e) = self.edits.last_mut().filter(|e| e.lo >= end) {
+                    e.what = What::First(';');
+                }
+            }
         }
         for m in &t.methods {
             let sig = &m.decl.sig;
@@ -331,6 +386,12 @@ impl<'a> Cuts<'a> {
                 self.cut_whole(sig.span);
             } else {
                 self.modifiers(sig.span.lo, sig.name.span.lo);
+                // `m?() {}`.
+                let name = sig.name.span.hi;
+                let name = scan::next(self.src, name, "]").unwrap_or(name);
+                if let Some(end) = scan::next(self.src, name, "?") {
+                    self.cut(end - 1, end);
+                }
             }
         }
     }
@@ -365,27 +426,39 @@ impl<'a> Cuts<'a> {
 
     fn enumeration(&mut self, item: &ast::Item, e: &'a ast::EnumDecl) {
         self.decorators(&e.decorators);
-        self.put(item.span.lo, item.span.hi, What::Enum(e, item.exported));
+        let texts = self.enums.add(e);
+        // In a block an enum is the block's.
+        let own = self.items.contains(&item.span.lo);
+        let head = match (own, item.exported) {
+            (true, _) if !self.declared.insert(&e.name.name) => "",
+            (true, true) => "export var",
+            (true, false) => "var",
+            (false, _) => "let",
+        };
+        let text = EnumText {
+            decl: e,
+            texts,
+            head,
+        };
+        self.put(item.span.lo, item.span.hi, What::Enum(text));
         // `Both = Read | Write` names its members.
-        struct Names<'c, 'a>(&'c ast::EnumDecl, Vec<&'a ast::Ident>);
+        struct Names<'c, 'a>(&'c str, &'c Enums<'a>, Vec<&'a ast::Ident>);
         impl<'a> Visit<'a> for Names<'_, 'a> {
             fn expr(&mut self, x: &'a ast::Expr) {
                 if let E::Ident(i) = &x.kind {
-                    if self.0.variants.iter().any(|v| v.name.name == i.name) {
-                        self.1.push(i);
+                    if self.1.has(self.0, &i.name) {
+                        self.2.push(i);
                     }
                 }
             }
         }
-        for v in &e.variants {
-            let mut names = Names(e, vec![]);
-            if let Some(d) = &v.discriminant {
-                walk_expr(d, &mut names);
-            }
-            for i in names.1 {
-                let of = format!("{}.", e.name.name);
-                self.put(i.span.lo, i.span.lo, What::Text(of, i.span.lo));
-            }
+        let mut names = Names(&e.name.name, &self.enums, vec![]);
+        for d in e.variants.iter().filter_map(|v| v.discriminant.as_ref()) {
+            walk_expr(d, &mut names);
+        }
+        for i in names.2 {
+            let of = format!("{}.", e.name.name);
+            self.put(i.span.lo, i.span.lo, What::Text(of, i.span.lo));
         }
     }
 
@@ -539,6 +612,24 @@ impl<'a> Visit<'a> for Cuts<'a> {
                 [x] if x.span.lo == callee.span.lo => self.cut_after_value(x.span.hi, e.span.hi),
                 _ => self.angle(callee.span.hi),
             },
+            // `` tag<T>`…` ``, which the parser reads as two comparisons.
+            E::Binary {
+                op: ast::BinaryOp::Gt,
+                lhs,
+                rhs,
+            } if matches!(&rhs.kind, E::Template { .. } | E::Lit(ast::Lit::Str(_)))
+                && self.src[rhs.span.lo as usize..].starts_with('`')
+                && matches!(
+                    &lhs.kind,
+                    E::Binary {
+                        op: ast::BinaryOp::Lt,
+                        ..
+                    }
+                ) =>
+            {
+                let message = "tagged template literals are not supported yet";
+                self.errors.push(Diagnostic::error(message, e.span));
+            }
             E::New { class, .. } => self.class(class),
             E::Arrow { .. } => self.arrow(e),
             E::Jsx(j) => {

@@ -6,7 +6,7 @@ use velt_syntax::ast::{
     self, ExprKind as E, JsxAttr, JsxAttrName, JsxAttrValue, JsxChild, JsxElement,
 };
 
-use crate::cuts::{Cuts, What};
+use crate::cuts::{Cuts, EnumText, What};
 use crate::map::{string, Out};
 use crate::{How, Tsx};
 
@@ -146,9 +146,7 @@ impl<'c, 'a> Writer<'c, 'a> {
                     out.own(&string(&to), lo);
                 }
             }
-            What::Enum(e, exported) => {
-                self.lined(lo, hi, out, |w, out| w.enumeration(e, *exported, lo, out))
-            }
+            What::Enum(e) => self.lined(lo, hi, out, |w, out| w.enumeration(e, lo, out)),
             What::Tsx(j) => self.lined(lo, hi, out, |w, out| w.element(j, out)),
         }
     }
@@ -177,23 +175,22 @@ impl<'c, 'a> Writer<'c, 'a> {
     }
 
     /// `var E = {}; E[E["A"] = 0] = "A"; E["B"] = "b";`: a number's name is found by it too.
-    fn enumeration(&mut self, e: &'a ast::EnumDecl, exported: bool, at: u32, out: &mut Out) {
-        let name = &e.name.name;
-        let export = if exported { "export " } else { "" };
-        out.own(&format!("{export}var {name} = {{}};"), at);
+    fn enumeration(&mut self, e: &EnumText<'a>, at: u32, out: &mut Out) {
+        let name = &e.decl.name.name;
+        if !e.head.is_empty() {
+            out.own(&format!("{} {name} = {{}};", e.head), at);
+        }
         let mut next = "0".to_string();
-        for v in &e.variants {
+        for (v, text) in e.decl.variants.iter().zip(&e.texts) {
             let key = string(&v.name.name);
             let mut value = Out::default();
-            let mut named = true;
             match &v.discriminant {
                 Some(d) => {
                     self.copy(d.span.lo, d.span.hi, &mut value);
-                    named = !matches!(d.kind, E::Lit(ast::Lit::Str(_)));
                 }
                 None => value.own(&next, v.span.lo),
             }
-            let (open, close) = if named {
+            let (open, close) = if !text {
                 (format!(" {name}[{name}[{key}] = "), format!("] = {key};"))
             } else {
                 (format!(" {name}[{key}] = "), ";".to_string())
