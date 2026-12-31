@@ -2,7 +2,7 @@
 // written as the POC writes it. /static is a finished page: what Node's http can do at most.
 import cluster from "node:cluster";
 import http from "node:http";
-import { render, books } from "./list";
+import { page as list } from "./list";
 
 const workers = Number(process.env.WORKERS ?? "1");
 if (cluster.isPrimary && workers > 1) {
@@ -11,7 +11,7 @@ if (cluster.isPrimary && workers > 1) {
   process.on("SIGTERM", () => { for (const w of Object.values(cluster.workers!)) w!.kill(); process.exit(); });
 } else {
   const page = async () =>
-    `<!doctype html><html><head><title>Books</title></head><body><div id="app">${await render()}</div></body></html><script>__ui={data:{}}</script><script>Object.assign(__ui.data,{"books":${JSON.stringify(books).replaceAll("<", "\\u003c")}});</script>`;
+    `<!doctype html><html><head><title>Books</title></head><body><div id="app">${await list()}</div></body></html>`;
   const ready = await page();
   http.createServer(async (req, res) => {
     const body = req.url === "/static" ? ready : await page();

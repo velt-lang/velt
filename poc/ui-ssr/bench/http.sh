@@ -10,10 +10,12 @@ run() { # name path cores command…
   [ "$cores" = 0 ] && load=1-3
   taskset -c "$cores" "$@" > server.log 2>&1 & local pid=$!
   sleep 1
+  local before; before=$(for p in $pid $(cat /proc/$pid/task/*/children); do awk '/VmRSS/{print $2}' /proc/$p/status; done | awk '{s+=$1} END{print s}')
   taskset -c $load $oha -z 1s -c 64 --no-tui "http://127.0.0.1:$PORT$path" > /dev/null 2>&1
   taskset -c $load $oha -z "${secs}s" -c 64 --no-tui "http://127.0.0.1:$PORT$path" 2>&1 |
     awk -v n="$name" '/Requests\/sec/{r=$2} /99.00%/{p=$3" "$4} /\[200\]/{ok=$2} /Size\/request/{z=$2" "$3} END{printf "%-22s %9.0f/s  p99 %s  %s\n", n, r, p, z}'
-  awk -v n="$name" '/VmHWM|VmRSS/{printf "%-22s %s %d MB\n", n, $1, $2/1024}' /proc/$pid/status | tr '\n' ' '; echo
+  for p in $pid $(cat /proc/$pid/task/*/children); do awk '/VmRSS/{print $2}' /proc/$p/status; done |
+    awk -v n="$name" -v b="$before" '{s+=$1} END{printf "%-22s %d MB at rest, %d MB after the load\n", n, b/1024, s/1024}'
   kill $pid; wait $pid 2>/dev/null
 }
 for r in $(seq "${2:-1}"); do

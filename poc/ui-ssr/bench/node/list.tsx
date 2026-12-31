@@ -76,16 +76,21 @@ export function render(): Promise<string> {
   return renderToString(app);
 }
 
+/** With the data as JSON for the browser, as the POC and the page by hand write it. */
+export async function page(): Promise<string> {
+  return `${await render()}<script>__ui={data:{}}</script><script>Object.assign(__ui.data,{"books":${JSON.stringify(books).replaceAll("<", "\\u003c")}});</script>`;
+}
+
 const [mode, count] = process.argv.slice(2);
 if (mode === "html") {
-  process.stdout.write(await render());
+  process.stdout.write(await page());
 } else if (mode === "time") {
   const n = Number(count);
-  for (let i = 0; i < n / 2; i++) await render();
+  for (let i = 0; i < n / 2; i++) await page();
   const times: number[] = [];
   for (let i = 0; i < n; i++) {
     const t = performance.now();
-    await render();
+    await page();
     times.push(performance.now() - t);
   }
   times.sort((a, b) => a - b);
