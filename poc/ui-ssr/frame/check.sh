@@ -9,5 +9,5 @@ declare -A why=([server_on_page]="expected ServerOut, found WebOut" [page_on_ser
 for f in wrong/*.velt; do n=$(basename $f .velt); velt check $f 2>&1 | grep -qF "${why[$n]}" || { echo "$f: not refused with: ${why[$n]}"; bad=1; }; done
 cp ../web/browser/jsx-runtime.d.ts /tmp/tags.d.ts; python3 ../html/for_tsc.py; cmp -s /tmp/tags.d.ts ../web/browser/jsx-runtime.d.ts || { echo "the tags for tsc were older than html/src/lib.velt: written anew"; bad=1; }
 ../../bench/node/node_modules/.bin/tsc -p both || bad=1
-grep -rnE "^(export )?let " ../reactive/src/cells.velt ../core/src ../server/src ../html/src && { echo "a variable of the module"; bad=1; }
+grep -rnE "^(export )?let " ../reactive/src/cells.velt ../core/src ../ssr/src ../html/src && { echo "a variable of the module"; bad=1; }
 [ $bad = 0 ] && echo "types: $(ls wrong | wc -l) wrong programs refused, the right ones compile, tsc agrees"; exit $bad

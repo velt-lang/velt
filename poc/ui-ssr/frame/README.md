@@ -7,11 +7,11 @@ What the lanes compile against. A function whose body says `stub: lane …` is t
 | `reactive` | velvet/reactive | `cells.velt`: Signal, Computed, what `signal()` gives; `graph.velt`, `objects.velt`: stubs |
 | `core` | velvet/core | component, Context, slots, inject, watch, views of a model; `useData`'s steps are stubs |
 | `html` | velvet/web/html | types only: all elements of the HTML standard but the obsolete ones; `for_tsc.py` writes the same for the page |
-| `server` | velvet/web/server | ServerOut without the writing |
+| `ssr` | velvet/web/ssr | ServerOut without the writing |
 | `web` | velvet/web | the types in Velt, and `browser/*.d.ts`, the same for the page's TypeScript |
 | `native`, `phone` | | stand-ins for the examples: a window's context, and a phone's that adds to it |
 
-**Waits for the compiler that writes JSX to an `Out`:** `core/src/jsx-runtime.velt` and `server/src/jsx-runtime.velt` are the types and the core's functions; the examples in Velt call components as functions for that reason. `examples/both/*.tsx` are checked by `tsc` alone today.
+**Waits for the compiler that writes JSX to an `Out`:** `core/src/jsx-runtime.velt` and `ssr/src/jsx-runtime.velt` are the types and the core's functions; the examples in Velt call components as functions for that reason. `examples/both/*.tsx` are checked by `tsc` alone today.
 
 **`signal(…)`** takes literals, lists and plain values. An object of a class goes in as a field, `signal({ cart })` and `s.cart`; `examples/both/list.tsx` shows it. Neither checker refuses `signal(new Cart())`: tsc gives it the class's type, Velt a `Signal`.
 

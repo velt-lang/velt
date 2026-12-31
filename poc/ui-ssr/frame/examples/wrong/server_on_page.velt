@@ -1,6 +1,6 @@
 // error: server
 import { component } from "velvet/core";
-import { component as serverComponent, ServerOut } from "velvet/web/server";
+import { component as serverComponent, ServerOut } from "velvet/web/ssr";
 import { component as webComponent, WebOut } from "velvet/web";
 import { component as nativeComponent, NativeOut } from "velvet/native";
 import { component as phoneComponent, PhoneOut } from "velvet/phone";

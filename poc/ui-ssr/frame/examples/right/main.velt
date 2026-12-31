@@ -4,8 +4,8 @@ import { component, defineInjectable, Define, Last, Part, trimmed } from "velvet
 import type { Signal } from "velvet/core";
 import { component as nativeComponent, NativeOut, Window } from "velvet/native";
 import { component as phoneComponent, PhoneOut } from "velvet/phone";
-import { component as serverComponent, ServerOut } from "velvet/web/server";
-import type { IntrinsicElements } from "velvet/web/server/jsx-runtime";
+import { component as serverComponent, ServerOut } from "velvet/web/ssr";
+import type { IntrinsicElements } from "velvet/web/ssr/jsx-runtime";
 import { component as webComponent, WebOut } from "velvet/web";
 
 class Likes {
