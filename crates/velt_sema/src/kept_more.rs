@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use velt_syntax::ast::{ExprKind, Item, ItemKind, PatternKind};
+use velt_syntax::ast::{Item, ItemKind, PatternKind};
 
 use crate::collect::{collect_more, declare_more, Declared};
 use crate::ctx::Ctx;
@@ -64,24 +64,6 @@ impl More {
         })
     }
 
-    /// Will what the new ones add be refused after the check? In a program that views objects as other types, that is
-    /// the views of a new type, and of those a call makes (`component<Props>(…)`): the program's facts tell of its
-    /// views as one. So such a save goes to the cold check at once.
-    fn adds_views(&self, cx: &Ctx) -> bool {
-        let may = |item: &Item| match &item.kind {
-            ItemKind::Interface(_) | ItemKind::TypeAlias(_) => true,
-            ItemKind::Var(v) => {
-                (v.init.as_ref()).is_some_and(|e| matches!(e.kind, ExprKind::Call { .. }))
-            }
-            _ => false,
-        };
-        cx.object_impls.views.asked()
-            && self.modules().any(|m| {
-                let items = cx.modules[m].ast.items.iter();
-                items.filter(|i| self.has(m, i)).any(may)
-            })
-    }
-
     /// Puts them after the other items of their modules.
     pub(crate) fn put_last(&self, modules: &mut [(usize, SourceModule)]) {
         for (m, module) in modules {
@@ -118,9 +100,6 @@ impl More {
     ) -> Result<Option<Declared>, String> {
         if self.is_empty() {
             return Ok(None);
-        }
-        if self.adds_views(cx) {
-            return Err("a new type or constant may add views of objects".into());
         }
         self.says = self.outside_bodies(cx);
         let grown = old

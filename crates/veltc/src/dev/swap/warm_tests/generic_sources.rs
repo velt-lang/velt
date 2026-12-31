@@ -33,7 +33,7 @@ fn an_object_generic_code_takes_no_more_is_viewed_no_more() {
     let taken = format!("{OBJECT} return pass(o) + o.more;");
     let again = format!("{OBJECT} return pass(o) + \"-\" + o.more;");
     let kept = format!("{OBJECT} return o.name + o.more;");
-    assert_eq!(warm(&[&taken, &again, &kept, &again]), [true, false, false]);
+    assert_eq!(warm(&[&taken, &again, &kept, &again]), [true, true, true]);
 }
 
 #[test]

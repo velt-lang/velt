@@ -77,6 +77,9 @@ pub const MODULE_STATE: &str = "module state";
 /// The fact of which orders the program's literals write the keys of a type in.
 pub const KEY_ORDERS: &str = "key orders";
 
+/// What is said of the functions made for the types [`SHAPES`] tells of.
+const SHAPE_FNS: &str = "object types' functions";
+
 /// The fact of which functions of std a program has the code of.
 const REACHED_STD: &str = "reached std";
 
@@ -306,6 +309,13 @@ impl Summary {
             };
             let i = out.iter().take_while(|c| before(c)).count();
             out.insert(i, fact);
+        }
+        // One made for an object type that no code declares, as a view of its objects has: only code that is new
+        // makes such a type, or none does any more.
+        let (of_shapes, only_one): (Vec<&String>, Vec<&String>) =
+            only_one.into_iter().partition(|name| name.starts_with('{'));
+        if !of_shapes.is_empty() {
+            out.push(Change::News(SHAPE_FNS));
         }
         let mut fns: Vec<Change> = (self.fns.iter())
             .filter(|(name, hashes)| newer.fns.get(*name).is_some_and(|h| h != *hashes))
