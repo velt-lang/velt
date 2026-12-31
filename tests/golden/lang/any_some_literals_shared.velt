@@ -1,0 +1,64 @@
+// check: no leaks
+// An object under `any` seen at a type with a field of some literals and other values (`number | "auto"`):
+// the object itself, not a copy (#8084).
+type Size = { v: number; size: number | "auto" };
+type Side = { v: number; side: "left" | null };
+type Tree = { v: number; next: Tree | "end" };
+type Mixed = { v: number; m: "on" | true | 3 | string[] };
+type Opt = { v: number; o?: "a" | number };
+
+const a: any = { v: 1, size: "auto" };
+const x = a as Size;
+x.v = 4;
+console.log(a.v, x.size);
+a.v = 5;
+console.log(x.v);
+x.size = 7;
+console.log(a.size, x.size);
+a.size = "auto";
+console.log(x.size, x.size === "auto");
+
+const b: any = { v: 1, side: "left" };
+const y = b as Side;
+y.v = 2;
+y.side = null;
+console.log(b.v, b.side);
+
+const c: any = { v: 1, next: "end" };
+const d: any = { v: 2, next: c };
+const z = d as Tree;
+(z.next as Tree).v = 9;
+console.log(c.v, d.next.v, (z.next as Tree).next);
+
+const m: any = { v: 1, m: "on" };
+const n = m as Mixed;
+n.v++;
+console.log(m.v, n.m);
+
+const o: any = { v: 1 };
+const p = o as Opt;
+p.o = "a";
+p.v += 2;
+console.log(o.v, o.o);
+
+// Written through `any` to a field, and passed.
+class H {
+  t: Size | null = null;
+  set(s: Size): void { s.v = 11; }
+}
+const h = new H();
+const w: any = h;
+w.t = a;
+h.t!.v = 10;
+console.log(a.v, w.t === a);
+w.set(a);
+console.log(a.v);
+
+// In an array and a record.
+const list: any = [{ v: 1, size: "auto" }, { v: 2, size: 3 }];
+const sizes = list as Size[];
+sizes[0]!.v = 8;
+console.log(list[0].v, sizes[1]!.size);
+const map: any = { one: { v: 1, size: "auto" } };
+(map as Record<string, Size>)["one"]!.v = 6;
+console.log(map.one.v);

@@ -135,7 +135,7 @@ impl FnCx<'_, '_> {
         let probe = |lw: &mut Self, from: TyId, to: TyId| {
             let mut d = lw.error_expr(span);
             d.ty = from;
-            lw.try_coerce(d, to).is_ok()
+            lw.would_convert(d, to)
         };
         // A literal type compares as its base (`[BRAND]: true as const` and `[BRAND]: true`).
         let (a, b) = (self.cx.widened(a), self.cx.widened(b));
