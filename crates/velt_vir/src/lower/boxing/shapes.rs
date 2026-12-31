@@ -110,7 +110,7 @@ impl Cx<'_> {
         let mut out: FxHashMap<String, Vec<Shape>> = FxHashMap::default();
         for i in 0..self.hir.all_defs(crate::lower::record::between()).len() {
             let d = DefId(i as u32);
-            if self.is_left_over(d) {
+            if self.is_left_over(d) || !self.is_used(d) {
                 continue;
             }
             for (name, shape) in self.shapes_of(self.hir.def(d)) {
