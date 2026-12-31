@@ -22,5 +22,5 @@ order: <div id="1" title="2">3<b>4</b>5<b id="6">7</b><b>9</b>10</div> (1 2 3 4 
 reads: <div>old<b>new</b>new</div> (Leaf new)
 throws: thrown (a b)
 without an element: static, attributes, texts, conditions, rows, blocks, empty list, lists in conditions, texts of a list, fragment, twice, generic, tree, order, reads, throws
-yields: Leaf second <p>first<b>second</b></p> true
-waits: <p><div id="w1"><b>w2</b>w3</div><div id="w1"><b>w2</b>w3</div></p> (w1 w2 Leaf w2 w3) true
+yields: Leaf second <p>first<b>second</b></p>
+waits: <p><div id="w1"><b>w2</b>w3</div><div id="w1"><b>w2</b>w3</div></p> (w1 w2 Leaf w2 w3)

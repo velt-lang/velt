@@ -234,7 +234,8 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   its props like TS: typed values and children first, then arrow functions (children last when
   one of them is an arrow function). Children go into the
   children field: one child → the child itself, several → an array, each checked against the
-  field's type; children with no children field in `P` are an error.
+  field's type (of several arrays in it, `Part[] | Child[]`, the first that takes every element and text
+  among them, or beside a `{expr}` the one that takes what the others do); children with no children field in `P` are an error.
 - **Void elements:** a provider that writes some tags without an end tag declares them, as a
   string constant of space-separated tags (an error otherwise):
 
@@ -458,7 +459,7 @@ They return `void`. A set with parts missing is an error, and so are `jsxTextSep
 - **An arrow function given where `(…, out: Out) => void` is expected**, `Out` the one of the
   runtime of the file it is in. One that doesn't name the output, `(props) => <li/>`, gives it
   everything it returns. One that does, `(props, out) => …`, writes by hand: of what it returns only
-  JSX (and values that are or may be elements) is written. An `async` one doesn't write.
+  JSX, and a value that is or may be an element or a list of them, is written. An `async` one doesn't write.
 - **A function used as a tag that returns JSX**, `function Row(props) { return <li/>; }`. It is
   compiled twice where its module's runtime asks: as it is, and as a function that writes, which only
   written JSX calls. Not one that is `async`, a generator or overloaded, whose props are optional or
@@ -487,9 +488,9 @@ between the two.
 
 ### Order
 Everything runs in the order it is written, as TypeScript's `jsx()` calls run it: an element's
-attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written before the next is
-evaluated. The one difference: a function used as a tag runs where it stands, before the children
-that follow it, as with a provider that calls components at once.
+attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written
+before the next is evaluated, and a function used as a tag runs where it stands, before what follows
+it, as with a provider that calls components at once.
 - **After a throw** the output has what was written until then. A runtime that catches one, to show
   something in its place, takes its own output back to where it was (a mark before, a cut after); the
   golden's `guarded` does.
@@ -500,7 +501,9 @@ that follow it, as with a provider that calls components at once.
 
 The goldens `lang/jsx_written_text` (a page as elements and written, with what ran),
 `lang/jsx_written_numbers` (an output that is no text), `lang/jsx_written_functions`,
-`lang/jsx_written_values` and `lang/jsx_written_async` show all of it; `lang/errors/jsx_written_*` the messages.
+`lang/jsx_written_values`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
+is not) show all of it, `lang/jsx_component_second` a component's second parameter, and
+`lang/errors/jsx_written_*` the messages.
 
 ## Attributes of every component (optional exports)
 TypeScript checks a component element's attributes against `Props & JSX.IntrinsicAttributes`:

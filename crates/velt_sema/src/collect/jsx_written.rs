@@ -1,6 +1,6 @@
 //! The second definition of a function whose JSX can be written to an output instead of returned
 //! (`body/expr/jsx/write_fn.rs`), where the module's JSX runtime asks for it: `function Row(props)
-//! { return <li/>; }` is also declared as `Row (JSX out)(props, <output>): void`, a name no source
+//! { return <li/>; }` is also declared as `Row <JSX out>(props, <output>): void`, a name no source
 //! can spell. Only written JSX calls it; everything else gets the first, which returns an element.
 
 use velt_common::Span;
@@ -14,7 +14,7 @@ use crate::hir::DefId;
 
 /// The runtime's `Out` in a module with such definitions (a `JSX.Out` may be another's: a module can
 /// have a `JSX` of its own).
-const OUT_TYPE: &str = "(JSX output)";
+const OUT_TYPE: &str = "<JSX output>";
 
 fn name_of(function: &str) -> String {
     format!("{function} {OUT_PARAM}")
@@ -28,9 +28,6 @@ pub(crate) fn is_second(name: &str) -> bool {
 /// The second definition of `d`, a function (or a constant, which has none).
 pub(crate) fn second_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     let f = cx.try_fn(d)?;
-    if !cx.jsx.writes.contains(&f.module) {
-        return None;
-    }
     let name = f.name.rsplit("::").next()?;
     let Item::Def(second) = cx.scopes[f.module].items.get(&name_of(name))? else {
         return None;
@@ -39,12 +36,10 @@ pub(crate) fn second_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     (cx.static_copy_of.get(second) == Some(&d)).then_some(*second)
 }
 
-/// Notes which of the modules `ms` have a runtime that asks, and declares their second
-/// definitions; once every module's items are declared and the runtimes bound.
+/// Declares the second definitions of the modules `ms` whose runtime asks for them; once every module's items are declared and the runtimes bound.
 pub(super) fn declare(cx: &mut Ctx, ms: impl Iterator<Item = usize>, items: &mut ItemDefs) {
     for m in ms {
         let Some(t) = asks(cx, m) else { continue };
-        cx.jsx.writes.insert(m);
         // An editor asks what each name of the source is, which the first definition tells.
         // (Without an `Out` the runtime is refused, `write::writer`.)
         let Some(out) = export_of(cx, t, "Out").filter(|_| !cx.recording()) else {
@@ -75,7 +70,7 @@ pub(super) fn declare(cx: &mut Ctx, ms: impl Iterator<Item = usize>, items: &mut
 /// What the passes after the bodies' check report of a function's two definitions is of one place in
 /// the source: said once.
 pub(crate) fn say_once(cx: &mut Ctx) {
-    if cx.jsx.writes.is_empty() {
+    if !cx.jsx.asks.borrow().values().any(Option::is_some) {
         return;
     }
     let mut said = rustc_hash::FxHashSet::default();
@@ -92,12 +87,20 @@ fn first_name(item: &ast::Item) -> &str {
     }
 }
 
-/// The JSX runtime of module `m`, if it asks for its JSX to be written.
-fn asks(cx: &Ctx, m: usize) -> Option<usize> {
+/// The JSX runtime of module `m`, if it asks for its JSX to be written. (Found when first asked: a
+/// package's module may have been declared by a check before this one, `crate::units`.)
+pub(crate) fn asks(cx: &Ctx, m: usize) -> Option<usize> {
     let module = cx.modules[m];
     let path = module.jsx_runtime.as_ref().filter(|_| !module.is_std)?;
-    let t = cx.modules.iter().position(|x| x.path == *path)?;
-    (export_of(cx, t, ASKS).is_some() && export_of(cx, t, "jsxComponent").is_some()).then_some(t)
+    if let Some(known) = cx.jsx.asks.borrow().get(&m) {
+        return *known;
+    }
+    let runtime = cx.modules.iter().position(|x| x.path == *path);
+    let found = runtime.filter(|&t| {
+        export_of(cx, t, ASKS).is_some() && export_of(cx, t, "jsxComponent").is_some()
+    });
+    cx.jsx.asks.borrow_mut().insert(m, found);
+    found
 }
 
 /// The edited function `item` of module `m` as its second definition, and that definition; `None`
@@ -108,11 +111,9 @@ pub(crate) fn again(
     first: DefId,
     item: &ast::Item,
 ) -> Result<Option<(DefId, ast::FnDecl)>, String> {
-    if !cx.jsx.writes.contains(&m) {
-        return Ok(None);
-    }
     match (second_of(cx, first), second(item)) {
         (None, None) => Ok(None),
+        (None, _) if asks(cx, m).is_none() => Ok(None),
         (Some(d), Some(f)) => Ok(Some((d, f))),
         _ => Err("the edit changes whether a function's JSX can be written".into()),
     }

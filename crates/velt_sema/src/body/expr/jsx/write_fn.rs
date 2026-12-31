@@ -1,5 +1,5 @@
 //! Which functions write what they give back to an output (`write.rs`), where the module's JSX
-//! runtime asks for it (`write::ASKS`; [`Runtimes::writes`]):
+//! runtime asks for it (`collect::jsx_written::asks`):
 //! - an arrow function given where a function type `(…, out: Out) => void` is expected. One that
 //!   doesn't name the output gives it all that it returns; one that does writes by hand, and only
 //!   the JSX it returns is written for it;
@@ -23,7 +23,7 @@ use crate::hir::{self, TyId, TyKind};
 
 /// The output's name in every function that writes, which no source can spell. It is bound beside
 /// the name a function gives it, which code in it may hide.
-pub(crate) const OUT_PARAM: &str = "(JSX out)";
+pub(crate) const OUT_PARAM: &str = "<JSX out>";
 
 /// Does a function write what it returns (`Frame::jsx_out`)?
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,7 +43,7 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         exp: Option<TyId>,
     ) -> Writes {
-        if !self.cx.jsx.writes.contains(&self.module) {
+        if jsx_written::asks(self.cx, self.module).is_none() {
             return Writes::No;
         }
         let ast::ExprKind::Arrow {

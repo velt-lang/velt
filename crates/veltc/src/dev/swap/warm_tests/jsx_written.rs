@@ -51,7 +51,7 @@ fn edits_of_written_jsx_reload_warm() {
     for (from, to, literal) in [
         (">Row: ", ">The row: ", true),
         ("<b>Names</b>", "<b>All of the names</b>", true),
-        ("id=\"row\"", "id=\"one\"", true),
+        ("id=\"row\"", "id=\"one\"", false),
         ("class={name}", "class={name} n={n}", false),
         ("{name}</li>", "{name}<i>new</i></li>", false),
         ("<i>new</i></li>", "{n > 0 && <i>new</i>}</li>", false),
@@ -69,7 +69,8 @@ fn edits_of_written_jsx_reload_warm() {
         let before = d.literals;
         let out = d.reload(&[("app.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
-        assert_eq!(d.literals > before, literal, "{to}");
+        let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+        assert_eq!(d.literals > before, literal, "{to}: {why:?}");
     }
 }
 

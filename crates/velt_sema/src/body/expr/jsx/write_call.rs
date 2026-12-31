@@ -258,7 +258,7 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
         span: Span,
     ) -> ast::Expr {
-        let name = format!("(JSX props {})", span.lo);
+        let name = self.made_up_name("props");
         let e = ident(&name, span);
         let name = ast::Ident { name, span };
         let local = self.declare_local_mut(&name, props.ty, LocalKind::Let, false);

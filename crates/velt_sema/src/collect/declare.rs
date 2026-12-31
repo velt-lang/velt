@@ -61,6 +61,7 @@ pub(super) fn declare_std(cx: &mut Ctx, items: &mut ItemDefs) {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);
     }
+    super::jsx_written::declare(cx, ms.into_iter(), items);
     collect_prelude(cx);
 }
 

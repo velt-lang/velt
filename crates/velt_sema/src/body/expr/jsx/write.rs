@@ -315,7 +315,7 @@ impl FnCx<'_, '_> {
     /// change what it is in ([`Self::may_be_output`]).
     fn held_list(&mut self, t: &mut Writing<'_>, list: &ast::Expr) -> ast::Expr {
         let name = ast::Ident {
-            name: format!("(JSX list {})", list.span.lo),
+            name: self.made_up_name("list"),
             span: list.span,
         };
         let read = ident(&name.name, name.span);
@@ -327,6 +327,12 @@ impl FnCx<'_, '_> {
             span: list.span,
         });
         read
+    }
+
+    /// A name for a variable of the compiler's, another for each in a function. (Not by its place in the
+    /// text, which a save of what is before it moves.)
+    pub(super) fn made_up_name(&self, what: &str) -> String {
+        format!("<JSX {what} {}>", self.f.locals.len())
     }
 
     /// Is `h` part of a parameter that may be the output itself, for all that is known of a function

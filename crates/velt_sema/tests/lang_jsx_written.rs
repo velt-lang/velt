@@ -32,18 +32,16 @@ function main() { console.log(Row({ n: 1 }), Late({ n: 1 }), Plain({ n: 1 }), Lo
 #[test]
 fn a_tag_that_can_be_written_has_a_second_definition() {
     let seconds = |runtime: &str| -> Vec<String> {
-        let l = load(&format!(
-            "/** @jsxImportSource ./_jsx_write/{runtime} */\n{PAGE}"
-        ));
+        let l = load(&format!("/** @jsxImportSource ./{runtime} */\n{PAGE}"));
         let (p, d) = l.check();
         let names = functions(&p.unwrap_or_else(|| panic!("{}", l.render(&d))));
-        let second = names.into_iter().filter(|n| n.contains("(JSX"));
+        let second = names.into_iter().filter(|n| n.contains("<JSX"));
         second
             .map(|n| n.rsplit("::").next().unwrap_or_default().to_string())
             .collect()
     };
-    assert_eq!(seconds("out"), ["Row (JSX out)"]);
-    assert_eq!(seconds("objects"), [""; 0]);
+    assert_eq!(seconds("_jsx_write/out"), ["Row <JSX out>"]);
+    assert_eq!(seconds("_jsx_test_provider"), [""; 0]);
 }
 
 /// An error in a function that is checked twice is said once, whichever pass finds it.

@@ -106,8 +106,9 @@ pub(crate) struct Runtimes {
     /// The first error behind each `None`: a trial's rollback can take it away, and then the `None`
     /// no longer stands (`FnCx::jsx_provider`).
     pub(crate) refusals: FxHashMap<usize, (String, Span)>,
-    /// The modules whose runtime asks for its JSX to be written (`collect/jsx_written.rs`).
-    pub(crate) writes: rustc_hash::FxHashSet<usize>,
+    /// The runtime of each module that asks for its JSX to be written, `None` for one that doesn't
+    /// (`collect::jsx_written::asks`).
+    pub(crate) asks: std::cell::RefCell<FxHashMap<usize, Option<usize>>>,
 }
 
 impl FnCx<'_, '_> {

@@ -1,2 +1,0 @@
-// Elements alone: nothing is written.
-export * from "../core";

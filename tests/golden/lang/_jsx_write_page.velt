@@ -1,5 +1,5 @@
 /** @jsxImportSource ./_jsx_write/out */
-// The cases of `jsx_written`, in two files that differ in this pragma alone.
+// The cases of `jsx_written_text`.
 import { view } from "./_jsx_write/out/index";
 import { type Child, type Element, fail, say, sayTrue } from "./_jsx_write/core";
 

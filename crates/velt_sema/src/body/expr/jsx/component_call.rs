@@ -19,7 +19,7 @@ const PROPS_PARAM: &str = "props";
 /// And of what the runtime gives beside them.
 const SECOND_PARAM: &str = "out";
 /// The adapter's own variable for its props.
-const HELD_PROPS: &str = "(JSX props)";
+const HELD_PROPS: &str = "<JSX props>";
 
 impl FnCx<'_, '_> {
     /// The component as a value of the runtime's component type `expected`; `None` after a
