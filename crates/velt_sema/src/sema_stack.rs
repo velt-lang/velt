@@ -5,7 +5,7 @@
 /// which can exceed the 1 MB main-thread stack on Windows. Reserved, not committed, until used.
 /// Sized for chains of 10,000 (#7771), also in a compiler built guided by a profile, whose
 /// frames are twice as large.
-pub(crate) const SEMA_STACK_BYTES: usize = 256 << 20;
+pub const SEMA_STACK_BYTES: usize = 256 << 20;
 
 /// How much of the checking thread's stack inferring return types may use: the rest is left for
 /// checking the deepest body (`body::returns::ret_of`).

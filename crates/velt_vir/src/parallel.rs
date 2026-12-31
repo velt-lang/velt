@@ -39,6 +39,37 @@ where
     T: Sync,
     R: Send,
 {
+    map_chunks_on(WORKER_STACK_BYTES, items, (chunk, min_items), jobs, work)
+}
+
+/// [`map_chunks`] of work that goes down the checked bodies, however deep they are: with the checker's
+/// stack.
+pub(crate) fn map_chunks_deep<T, R>(
+    items: &[T],
+    chunk: usize,
+    min_items: usize,
+    jobs: usize,
+    work: impl Fn(usize, &[T]) -> R + Sync,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    let stack = velt_sema::SEMA_STACK_BYTES;
+    map_chunks_on(stack, items, (chunk, min_items), jobs, work)
+}
+
+fn map_chunks_on<T, R>(
+    stack: usize,
+    items: &[T],
+    (chunk, min_items): (usize, usize),
+    jobs: usize,
+    work: impl Fn(usize, &[T]) -> R + Sync,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
     let chunk = chunk.max(1);
     let chunks = items.len().div_ceil(chunk);
     let workers = if items.len() < min_items {
@@ -71,7 +102,7 @@ where
             .filter_map(|_| {
                 std::thread::Builder::new()
                     .name("velt-worker".into())
-                    .stack_size(WORKER_STACK_BYTES)
+                    .stack_size(stack)
                     .spawn_scoped(scope, run)
                     .ok()
             })
