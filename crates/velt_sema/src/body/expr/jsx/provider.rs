@@ -212,7 +212,7 @@ impl FnCx<'_, '_> {
     /// Does a value of type `from` convert to `to`?
     pub(super) fn fits(&mut self, from: TyId, to: TyId) -> bool {
         let probe = self.mk(H::Lit(Lit::Unit), from, Span::DUMMY);
-        self.try_coerce(probe, to).is_ok()
+        self.would_convert(probe, to)
     }
 }
 

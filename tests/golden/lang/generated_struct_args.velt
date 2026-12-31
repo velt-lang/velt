@@ -1,0 +1,30 @@
+// Functions made by a generator (#6955): given a small struct beside a call that may throw, given a function and
+// its arguments, and declared from one generator module in files of two directories.
+import { hand as handed, twice } from "./_struct_generators/one";
+import { other, twice as twiceToo } from "./_struct_generators/below/two";
+
+struct Small { n: i64; }
+struct Two { x: f64; y: f64; }
+struct Mixed { a: u8; b: u8; c: i32; }
+declare generated("./_struct_generators/index") function hand<R>(to: Small, v: R): i64;
+declare generated("./_struct_generators/index") function sum<R>(a: Two, m: Mixed, v: R): f64;
+declare generated("./_struct_generators/index") function apply<P extends any[], R>(fn: (...args: P) => R throws Error, args: P): R throws Error;
+function use<R>(fn: () => R throws Error): i64 {
+  const to: Small = { n: 5 };
+  try { return hand<R>(to, fn()); } catch (e) { return -1; }
+}
+function useTwo<R>(fn: () => R throws Error): f64 {
+  try { return sum<R>({ x: 1.5, y: 2 }, { a: 1 as u8, b: 2 as u8, c: 3 as i32 }, fn()); } catch (e) { return -1; }
+}
+function keep<P extends any[], R>(fn: (...args: P) => R throws Error, p: P): () => R throws Error { return () => apply<P, R>(fn, p); }
+function main() {
+  const to: Small = { n: 7 };
+  console.log(use(() => 1 as i64), use(() => "s"), hand<string>(to, "x"), hand<i64>({ n: 8 }, 1 as i64));
+  console.log(use((): i64 => { throw new Error("no"); }));
+  console.log(useTwo(() => 1), useTwo(() => "s"));
+  const k: i64 = 1000;
+  const f = keep((n: i64) => n + k, [1 as i64]);
+  console.log(f(), f(), keep((n: i64) => n + 1, [1 as i64])());
+  console.log(keep((a: string, b: number) => a + b, ["a", 2])());
+  console.log(handed<i64>({ n: 1 }, 1), other<i64>(1), other<string>("s"), twice<string>("a"), twiceToo<string>("b"), twiceToo<i64>(3));
+}
