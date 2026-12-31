@@ -164,10 +164,11 @@ fn reads_of(cx: &Ctx, names: &FxHashSet<&str>, copies: &[Copy]) -> Vec<(String, 
                 E::Assign { place, .. } => {
                     self.written.insert(&**place as *const Expr);
                 }
-                E::Field { base, index, .. } if !self.written.contains(&(e as *const Expr)) => {
-                    if !self.copied.contains(&(e.span, base.ty)) {
-                        self.note(base.ty, *index);
-                    }
+                E::Field { base, index, .. }
+                    if !self.written.contains(&(e as *const Expr))
+                        && !self.copied.contains(&(e.span, base.ty)) =>
+                {
+                    self.note(base.ty, *index);
                 }
                 _ => {}
             }
