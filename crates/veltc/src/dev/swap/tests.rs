@@ -232,6 +232,7 @@ fn host_reload(
         verbose: false,
         details: false,
         hands: false,
+        behind: true,
     };
     super::reload_with(session, &opts, flags, carried, |_| load)
 }
@@ -274,6 +275,8 @@ fn running(source: &str) -> (DevSession, super::Carried) {
         known: true,
         unlike: false,
         handed: None,
+        stale: Default::default(),
+        stand_for: vec![],
         keeper: Default::default(),
         closures: sess.closures.take().unwrap_or_default(),
     };

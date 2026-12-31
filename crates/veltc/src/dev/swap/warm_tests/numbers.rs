@@ -166,8 +166,8 @@ function main() {{
     }
 }
 
-/// A type that is new is the whole program's to lower. One that is gone keeps its number, which it has again when
-/// it is back.
+/// A type that is new is numbered after those lowering made. One that is gone keeps its number, which it has again
+/// when it is back.
 #[test]
 fn a_type_that_goes_and_comes_back_has_its_number() {
     let made = (
@@ -175,11 +175,9 @@ fn a_type_that_goes_and_comes_back_has_its_number() {
         "const pairs: [string, number][][] = [[[`a`, times.n]]]; times.n += pairs.length;",
     );
     let mut out = saves(&[made, NONE, made, ONE, made]);
+    // (With it come the functions of its type.)
     let first = out.remove(0);
-    assert!(
-        matches!(&first, Err(why) if why.starts_with("the edit makes other types")),
-        "{first:?}"
-    );
+    assert!(matches!(first, Ok(n) if n < 100), "{first:?}");
     few(&out);
 }
 

@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
                 self.spawn(&args[0], args.get(1), e.ty, true, false);
             }
             _ => {
-                self.expr(e);
+                self.expr_used(e, false);
             }
         }
         self.pop_scope();

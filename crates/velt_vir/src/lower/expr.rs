@@ -145,6 +145,11 @@ impl FnLower<'_, '_> {
     }
 
     pub(super) fn expr(&mut self, e: &hir::Expr) -> Operand {
+        self.expr_used(e, true)
+    }
+
+    /// Only the outermost expression of a statement can omit its result.
+    pub(super) fn expr_used(&mut self, e: &hir::Expr, used: bool) -> Operand {
         if self.dead() {
             return unit();
         }
@@ -158,7 +163,7 @@ impl FnLower<'_, '_> {
             // A read through a value of type `never` (never_receiver.rs).
             v
         } else {
-            self.expr_at(e)
+            self.expr_at(e, used)
         };
         self.forget_clean(clean);
         self.note_alloc_site(e);
@@ -171,7 +176,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `expr` once the location is set.
-    fn expr_at(&mut self, e: &hir::Expr) -> Operand {
+    fn expr_at(&mut self, e: &hir::Expr, used: bool) -> Operand {
         use hir::ExprKind as K;
         match &e.kind {
             K::Lit(l) => self.lit(l, e.ty),
@@ -202,7 +207,7 @@ impl FnLower<'_, '_> {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
                 let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
-                let v = self.call_value(callee, args, e.ty);
+                let v = self.call_value(callee, args, e.ty, used);
                 self.super_call = prev;
                 v
             }
