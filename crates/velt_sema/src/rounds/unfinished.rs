@@ -17,7 +17,7 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
         return Some("other views of objects");
     }
     if crate::kept_views::of_nothing(cx) {
-        return Some("views of an object the program makes no more");
+        return Some("views of an object no `any` holds any more");
     }
     if cx.deleted_grown(a) {
         return Some("deleted properties");
