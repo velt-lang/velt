@@ -304,7 +304,9 @@ shape of Deno's precompile transform, with text folded into the strings):
 - **Order:** the parts run in source order, as `tsc`'s calls do. `jsxTemplate(strings, slots)`
   evaluates every string before the slots, so a slot that is followed by a string with a dynamic
   part (`<div><Card n={f()} />{g()}</div>`) is bound to a temporary first, with the strings before
-  it.
+  it. A part that only reads a parameter, a `const` or a variable nothing assigns, of a primitive type,
+  is the same whenever it runs: it asks for no temporary (`<div><Card />{title}</div>`). So the
+  provider's `jsxEscape`, `jsxEscapeString` and `jsxAttr` must do nothing but give the text.
 - An element with an attribute spread or a `key` is not precompiled (it goes through `jsx`);
   its children may still be templates.
 - Precompiled output must be byte-identical to rendering the generic lowering (the golden
