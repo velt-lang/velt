@@ -1,0 +1,21 @@
+// http-server (internal): a wait with a time limit that doesn't tie a connection to its worker. Such a
+// wait lives in the I/O block of the worker that makes it, so the runtime keeps the task that made
+// one there for good (std/lang/hooks/sched_task.velt `FIXED`): a connection that waited once for a
+// slow client would be held back by every long request of that worker from then on. So with
+// several workers the wait is a task of its own, which ends with it.
+
+import { TcpStream } from "velt/net";
+import { workerCount } from "velt/task";
+
+/** `conn.drainedWithin(max, ms)`. */
+export async function drainedWithin(conn: TcpStream, max: number, ms: number): Promise<bool> {
+  // Nothing queued: how much still waits to be sent.
+  if ((conn.writeLater("") as number) <= max) {
+    return true;
+  }
+  return workerCount() == 1 ? await conn.drainedWithin(max, ms) : await spawn(sent(conn, max, ms));
+}
+
+async function sent(conn: TcpStream, max: number, ms: number): Promise<bool> {
+  return await conn.drainedWithin(max, ms);
+}
