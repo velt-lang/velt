@@ -34,8 +34,8 @@ pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
 mod places;
-pub(super) use places::files_of;
 use places::Places;
+pub(super) use places::{files_of, InFile};
 
 #[path = "delta.rs"]
 mod delta;
@@ -43,6 +43,10 @@ pub use delta::{Changed, Delta};
 
 #[path = "grown.rs"]
 pub(super) mod grown;
+
+#[path = "edited.rs"]
+mod edited;
+use edited::Edited;
 
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
@@ -213,13 +217,13 @@ impl KeptLowering {
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again, and those elsewhere whose code has
     /// places of `files` (a body edit moves the lines and columns after it), with what they newly
-    /// reach. `interfaces`: those of `program`, when known. Refused, nothing is kept and the
-    /// program comes back, to be lowered whole.
+    /// reach. `interfaces`: those of `program`, when known. `values`: the save changes values alone, which these
+    /// functions and constants hold. Refused, nothing is kept and the program comes back, to be lowered whole.
     pub fn splice(
         mut self,
         program: Box<hir::Program>,
         interfaces: Option<Arc<Summary>>,
-        files: &[FileId],
+        (files, values): (&[FileId], Option<&[DefId]>),
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
         // Without one, `program` is the kept one with other literals ([`Self::edited`]).
@@ -269,15 +273,34 @@ impl KeptLowering {
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
+        let before = (cx.locs.as_deref()).map(|had| edited::lines(had, files));
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
             let new = || super::srcloc::LocMap::new(sm, opts);
             had.map_or_else(new, |l| l.again(sm, opts)).into()
         });
-        let holds = self.places.of(files);
+        // (Where values are made is said of all functions of a file: that report has them all lowered.)
+        let only = match (values, &cx.locs, before, self.hir.as_deref()) {
+            (Some(values), Some(now), Some(before), Some(program)) if !cx.report_sites => {
+                edited::only(program, files, (&before, now), values)
+            }
+            _ => None,
+        };
+        let (only, holds) = match only {
+            Some((only, own)) => {
+                let lowered = cx.work_map.iter().map(|(w, id)| (id.0, cx.built_of(w)));
+                let guests = edited::guests(lowered, (files, &own), &self.places);
+                (Some(only), guests)
+            }
+            None => (None, self.places.of(files)),
+        };
+        let files = Edited {
+            files: files.to_vec(),
+            only,
+        };
         let old = self.replaced.as_deref();
-        match cx.relower(files, (old, &again, &moved), &holds, literals) {
+        match cx.relower(&files, (old, &again, &moved), &holds, literals) {
             Ok(built) => {
                 // (The first change copies a seed that is shared.)
                 let slots = cx.needed_slots();
@@ -402,7 +425,7 @@ impl Cx<'_> {
     /// `literals`: only values of literals changed.
     fn relower(
         &mut self,
-        files: &[FileId],
+        files: &Edited,
         (old, again, moved): (Option<&hir::Program>, &[DefId], &[DefId]),
         holds: &FxHashSet<u32>,
         literals: bool,
@@ -451,14 +474,11 @@ impl Cx<'_> {
             return Err(format!("the edit changes what can throw ({of})"));
         }
         let hir = self.hir;
-        let edited = |d: DefId| match hir.def(d) {
-            hir::Def::Fn(f) => files.contains(&f.span.file),
-            _ => false,
-        };
+        let edited = |d: DefId| files.has(hir.program(between), d);
         // What was lowered of one that is gone stays: a program made before may still run it.
         let gone = |d: DefId| matches!(hir.def(d), hir::Def::Absent);
         let edited_constant = |d: DefId| match hir.def(d) {
-            hir::Def::Global(g) => files.contains(&g.span.file),
+            hir::Def::Global(g) => files.only.is_none() && files.files.contains(&g.span.file),
             _ => false,
         };
         // Built from everything else: the function tables and the function releasing the
@@ -560,14 +580,14 @@ impl Cx<'_> {
                 "the edit tells lowering something new of the program ({what})"
             ));
         }
-        self.facts.keep_sites(&sites, files);
+        self.facts.keep_sites(&sites, &files.files);
         self.facts.keep_sites(&new_sites, &[]);
         // The counted types are closed over the facts, the declarations and types, and what the bodies
         // capture and hold in variables.
         let as_counted = matches!(news, News::Nothing)
             && !gone
             && self.types.len() == types
-            && (literals || old.is_some_and(|old| self.same_parts(old, files)));
+            && (literals || old.is_some_and(|old| self.same_parts(old, &files.files)));
         if as_counted && verifies() {
             self.check_closed();
         }

@@ -249,6 +249,14 @@ impl LocMap {
         })
     }
 
+    /// The lines of `file` as they were written; none where it isn't read.
+    pub(super) fn lines(&self, file: velt_common::FileId) -> Vec<String> {
+        let of = self.of.get(file.0 as usize).filter(|f| !f.is_deferred());
+        of.map_or(vec![], |f| {
+            f.written().split('\n').map(String::from).collect()
+        })
+    }
+
     /// Whether `span` lies in a standard-library file.
     pub(super) fn is_std(&self, span: Span) -> bool {
         self.std_files
