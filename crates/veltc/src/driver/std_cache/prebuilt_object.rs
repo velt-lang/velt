@@ -142,6 +142,7 @@ fn world(
         source_map: Some(&sess.sm),
         std_root: Some(std_root),
         file_names: None,
+        edited_files: None,
         debug_as_shown: false,
         cell_checks: false,
         debug_info: false,

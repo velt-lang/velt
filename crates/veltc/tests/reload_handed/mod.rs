@@ -250,6 +250,7 @@ fn a_save_while_the_version_is_checked_is_taken() {
     // The version after it is checked warm: nothing half made was kept.
     let mark = case.save("main.velt", &class.replace("own2", "own3"));
     case.prints(mark, "own3 part1");
+    case.dev.wait_outcome(mark);
     assert_eq!(
         case.said(mark, "the cold front end"),
         0,
@@ -327,6 +328,7 @@ fn a_version_that_panics_at_its_start_is_started_again_as_it_was() {
     );
     let mark = case.save("part.velt", &part("part2"));
     case.prints(mark, "own1 part2");
+    case.dev.wait_outcome(mark);
     assert_eq!(
         case.said(mark, RUNS),
         0,
@@ -395,6 +397,8 @@ async function main() {{
     let sorted = "const s = [n, 1]; s.sort((a, b) => a - b); out.push(String(s));";
     let caught =
         "try { throw new RangeError(\"far\"); } catch (e) { out.push((e as Error).name); }";
+    // It brings in classes that extend and override std's others.
+    let bytes = "out.push(String(new TextEncoder().encode(\"ab\").length));";
     let case = Case::start(&main("start", ""), &[]);
     for (text, body) in [
         ("one", map),
@@ -406,6 +410,8 @@ async function main() {{
         ("seven", ""),
         ("eight", any),
         ("nine", ""),
+        ("ten", bytes),
+        ("eleven", ""),
     ] {
         let mark = case.save("main.velt", &main(text, body));
         case.prints(mark, text);
@@ -562,6 +568,7 @@ fn a_version_that_is_another_program_ends_unheard() {
     case.says(mark, "program exited with code 70; waiting for changes");
     let next = case.save("part.velt", &part("part2"));
     case.prints(next, "own1 part2");
+    case.dev.wait_outcome(next);
     assert_eq!(case.said(next, RUNS), 0);
 }
 
@@ -697,6 +704,7 @@ fn a_version_is_built_where_it_is_not_handed_over() {
         case.prints(Mark::default(), "own1 part1");
         let mark = case.save("main.velt", &program(import, "two", more));
         case.prints(mark, "two");
+        case.dev.wait_outcome(mark);
         assert_eq!(
             case.said(mark, "handed over in "),
             0,

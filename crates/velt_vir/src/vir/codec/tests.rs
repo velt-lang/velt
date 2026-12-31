@@ -295,10 +295,10 @@ fn functions() -> Vec<Function> {
             dereferenceable: 1 << 40,
         },
     ];
-    f.locals[0].name = Some("a".into());
+    f.locals[0].set_name(Some("a".into()));
     f.locals[1].lent = true;
     f.locals[2].counts_live = true;
-    f.locals[3].debug = Some(Box::new(LocalDebug {
+    f.locals[3].set_debug(Some(LocalDebug {
         decl: at(9),
         end: Some(at(9)),
         ty: DebugTyId(4),

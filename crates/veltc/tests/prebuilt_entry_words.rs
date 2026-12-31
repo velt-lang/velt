@@ -160,6 +160,8 @@ fn a_program_and_the_library_of_velt_dev_share_each_kind_of_word() {
         printed.starts_with(&out.lines().collect::<Vec<_>>()),
         "{printed:?}"
     );
+    // (What a start takes is said before.)
+    (dev.wait_stderr(Mark::default(), "velt dev: started")).unwrap_or_else(|e| panic!("{e}"));
     let said = dev.stderr_since(Mark::default());
     let took = |l: &String| l.contains("std/lang/hooks/out_native: object found");
     assert_eq!(said.iter().any(took), SHARES, "{said:?}");

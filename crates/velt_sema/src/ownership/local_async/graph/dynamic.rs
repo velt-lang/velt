@@ -12,7 +12,7 @@ use crate::hir::{Callee, DefId, Expr, ExprKind as E, TyId};
 use super::{Graph, Node, To, Walk};
 
 /// A conversion into a dynamic type (`Graph::dynamic`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::ownership::local_async) struct DynConv {
     /// Its [`Node::Dyn`].
     pub node: usize,

@@ -1,0 +1,93 @@
+RangeError: range
+    at here
+TypeError: type
+    at here
+SyntaxError: syntax
+    at here
+ReferenceError: reference
+    at here
+EvalError: eval
+    at here
+URIError: uri
+    at here
+Late [TypeError]: late
+    at here
+Coded [RangeError]: coded
+    at here {
+  code: 4
+}
+Error: plain
+    at here {
+  [cause]: 'why'
+}
+RangeError: caused
+    at here {
+  [cause]: TypeError: inner
+      at there
+}
+--
+RangeError: range
+    at here {
+  label: 'seen'
+}
+RangeError: range {"label":"seen"} RangeError true
+TypeError: type
+    at here {
+  label: 'seen'
+}
+TypeError: type {"label":"seen"} TypeError false
+SyntaxError: syntax
+    at here {
+  label: 'seen'
+}
+SyntaxError: syntax {"label":"seen"} SyntaxError false
+ReferenceError: reference
+    at here {
+  label: 'seen'
+}
+ReferenceError: reference {"label":"seen"} ReferenceError false
+EvalError: eval
+    at here {
+  label: 'seen'
+}
+EvalError: eval {"label":"seen"} EvalError false
+URIError: uri
+    at here {
+  label: 'seen'
+}
+URIError: uri {"label":"seen"} URIError false
+Late [TypeError]: late
+    at here {
+  label: 'seen'
+}
+TypeError: late {"label":"seen"} Late false
+Coded [RangeError]: coded
+    at here {
+  code: 4,
+  label: 'seen'
+}
+RangeError: coded {"code":4,"label":"seen"} Coded true
+Error: plain
+    at here {
+  label: 'seen',
+  [cause]: 'why'
+}
+Error: plain {"label":"seen"} Error false
+RangeError: caused
+    at here {
+  label: 'seen',
+  [cause]: TypeError: inner
+      at there
+}
+RangeError: caused {"label":"seen"} RangeError true
+{
+  inside: RangeError: range
+      at here {
+    label: 'seen'
+  }
+} [
+  Late [TypeError]: late
+      at here {
+    label: 'seen'
+  }
+]

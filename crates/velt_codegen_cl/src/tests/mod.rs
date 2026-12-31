@@ -14,7 +14,7 @@ mod hot_swap;
 mod hot_swap_positions;
 mod hot_swap_state;
 mod hot_swap_tables;
-mod jit;
+pub(crate) mod jit;
 mod jit_relocs;
 mod keep_exports;
 mod keeps_registers;

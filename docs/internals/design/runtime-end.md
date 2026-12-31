@@ -170,8 +170,7 @@ runtime:
    each, exported; a JIT program that uses one calls its accessors there, as it calls the hooks.
    The objects keep their `initialexec` accesses, which a linked program needs: on Linux a
    library opened at run time takes them from glibc's spare static TLS, which the few words fit;
-   Mach-O and COFF have one model. Done: every prebuilt module is in a library but TLS and
-   regular expressions. The rule: a module whose function's address the C library or a live
+   Mach-O and COFF have one model. Done: every prebuilt module is in a library. The rule: a module whose function's address the C library or a live
    value may hold, or whose private state live code on other threads shares, stays where it is for as long as
    the process lives, as moving it between the program and a library would make that reload restart the
    program, or leave its state in the other copy (module state would start over; workers would

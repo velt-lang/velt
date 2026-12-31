@@ -34,7 +34,7 @@ use crate::CodegenResult;
 pub(super) fn out_beside_loops(function: &vir::Function) -> Option<vir::Local> {
     let out = vir::Local(function.params.len().checked_sub(1)? as u32);
     let decl = &function.locals[out.0 as usize];
-    if decl.name.as_deref() != Some("ret.out") || decl.ty != Ty::Ptr {
+    if decl.name() != Some("ret.out") || decl.ty != Ty::Ptr {
         return None;
     }
     let mut calls = false;

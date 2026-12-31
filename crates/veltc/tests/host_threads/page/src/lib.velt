@@ -1,0 +1,10 @@
+// A page the program talks to, from worker 0.
+
+/** Tells the page `text`. */
+export declare host("page:talk") function tell(text: string): void;
+/** What the page answers. */
+export declare host("page:talk") async function answer(): Promise<i32>;
+/** What the module did with the program before `main`: how often it entered it. */
+export declare host("page:talk") function before(): i32;
+/** Has the program been left, every call into it returned, since `main` began? */
+export declare host("page:talk") function left(): bool;
