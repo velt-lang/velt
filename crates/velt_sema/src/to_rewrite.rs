@@ -38,6 +38,8 @@ pub(crate) struct Look {
     pub assigned_param: bool,
     /// A function declared in a body (`nested_closures`).
     pub nested_fn: bool,
+    /// A function, class, enum or interface declared in a body (`taken_names`).
+    pub nested_item: bool,
 }
 
 /// The [`Look`]s of one check's rewrites, by syntax tree.
@@ -123,7 +125,10 @@ impl<'a> Visit<'a> for Finds<'a> {
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
         match &s.kind {
-            S::Item(i) => self.look.nested_fn |= matches!(i.kind, I::Function(_)),
+            S::Item(i) => {
+                self.look.nested_fn |= matches!(i.kind, I::Function(_));
+                self.look.nested_item |= !matches!(i.kind, I::TypeAlias(_));
+            }
             S::ForOf { pattern, .. } => visit::walk_pattern(pattern, self),
             S::Try {
                 catch: Some((Some(p), _)),
