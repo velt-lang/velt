@@ -402,8 +402,13 @@ fn assigned_locals(
 /// (`FnDef::shares_captures`, `crate::ownership::local_async`) and a generator closure's
 /// generators stay on the task that creates them, so their captures may live in cells.
 pub(crate) fn async_captured(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
+    async_captured_in(cx, cx.unit_defs())
+}
+
+/// [`async_captured`] of the functions among `defs`.
+pub(crate) fn async_captured_in(cx: &Ctx, defs: Vec<usize>) -> FxHashSet<(DefId, LocalId)> {
     let mut out = FxHashSet::default();
-    for i in cx.unit_defs() {
+    for i in defs {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

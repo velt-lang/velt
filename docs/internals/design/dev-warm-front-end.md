@@ -374,8 +374,17 @@ before them.
   has everything below it as in the kept check, so what is found of it from its body and from those it
   names is what was found.
   - `check_exclusive` (`ownership/exclusive/again.rs`) is asked again of reach. What it knows of each
-    function (what a call of it may replace, which parameters reach a function value) is the kept
-    check's where the functions other say what they said, and found anew over the program otherwise.
+    function (what a call of it may replace, which parameters reach a function value, whether it runs
+    code not known where it is called) is the kept check's where the functions other say what they
+    said. Otherwise it is asked again of reach alone (`stores_again.rs`, `value_params/again.rs`): it
+    follows from a body and from those it calls, never from its callers. Over the program only where so
+    many places come together in one function that they are cut to one, and where the answer for a method's name, which
+    stands for every method of that name, may be another.
+    Which closures may be called again while they run is a walk down the calls, and a call of a function value goes on
+    in every value that fits, so a closure of a library may come to a function that doesn't reach it.
+    The kept check notes which bodies each walk read and what each said to it (`reentrant_kept.rs`). Where one in reach
+    says something else, the closures whose walk read it are asked again; where a call gives a function
+    other values, or a value has another type, every closure is.
     It also looks sideways, where a call may run any function value or hook of the program: what such
     code may write is found anew and compared, and the functions whose check asked such a question
     are noted, and asked again every time.

@@ -24,6 +24,7 @@ use crate::hir::{
 use crate::visit_ref::{self, Visit};
 
 use super::fitting::run_by_call;
+use super::reentrant_kept::{Notes, Place, Walks};
 use super::stores::{primitive, runs_methods, Stores};
 use crate::ownership::evidence::closure_reassigns;
 use crate::ownership::fn_values::is_fn;
@@ -60,6 +61,11 @@ impl Again {
         same(&self.cells, &o.cells) && same(&self.counted, &o.counted)
     }
 
+    /// Has closure `d` those it has in `o`?
+    pub(super) fn same_of(&self, o: &Again, d: DefId) -> bool {
+        self.cells.get(&d) == o.cells.get(&d) && self.counted.get(&d) == o.counted.get(&d)
+    }
+
     /// Those of the closures `fns`.
     pub(super) fn of_only(mut self, fns: &FxHashSet<DefId>) -> Again {
         self.cells.retain(|d, _| fns.contains(d));
@@ -69,8 +75,13 @@ impl Again {
 }
 
 /// The captures of the closures `fns` that a closure changes and that may be called again by the
-/// code it runs.
-pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
+/// code it runs. `keep`: what the walks went by, for a reload.
+pub(super) fn captures(
+    cx: &mut Ctx,
+    stores: &Stores,
+    fns: &[DefId],
+    keep: Option<&mut Walks>,
+) -> Again {
     let mut found: Vec<(DefId, LocalId, TyId)> = vec![];
     for &d in fns {
         let info = cx.fn_info(d);
@@ -104,26 +115,29 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
         found.retain(|(_, _, t)| !matches!(cx.ty.kind(*t), TyKind::Adt(d, _) if *d == held));
     }
     let mut other: FxHashMap<DefId, bool> = FxHashMap::default();
-    let w = World {
-        cx,
-        stores,
-        given: OnceCell::new(),
-        calls: RefCell::default(),
-        fitting: RefCell::default(),
-    };
+    let w = World::of(cx, stores, keep.is_some().then(Default::default));
     found.retain(|(d, l, _)| {
         let again = other.entry(*d);
-        *again.or_insert_with(|| runs(&w, vec![*d], *d)) && open_use(&w, *d, *l)
+        let again = *again.or_insert_with(|| runs(&w, vec![*d], *d)) && open_use(&w, *d, *l);
+        w.walked(*d);
+        again
     });
+    if let (Some(keep), Some(notes)) = (keep, &w.notes) {
+        *keep = Walks::of(&w, notes.take(), w.given.get());
+    }
     let mut out = Again::default();
     if found.is_empty() {
         return out;
     }
-    let parents = super::super::cells::enclosing_fns(cx);
+    let around = around(cx, found.iter().map(|(d, ..)| *d));
+    let parents = match &around {
+        Some(around) => super::super::cells::enclosing_fns_in(cx, around),
+        None => super::super::cells::enclosing_fns(cx),
+    };
     // A rest entry runs on its closure's environment, and is made nowhere itself: it follows its
     // closure (`sync_hidden_entries`).
     found.retain(|(d, ..)| parents.contains_key(d));
-    let threaded = crate::moves::async_captured(cx);
+    let threaded = crate::moves::async_captured_in(cx, around.unwrap_or_else(|| cx.unit_defs()));
     for (d, l, t) in found {
         // Runs on several threads have their own copies of it, wherever on the way in it is
         // captured by them.
@@ -149,6 +163,22 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     out
 }
 
+/// The functions the closures `of` are in, one in another, in order, by the table the modes left. `None`: it
+/// doesn't have one of them, and every function is to be asked.
+fn around(cx: &Ctx, of: impl Iterator<Item = DefId>) -> Option<Vec<usize>> {
+    let mut out: Vec<usize> = vec![];
+    for mut d in of {
+        cx.kept_fns.parents.get(&d)?;
+        while let Some(&p) = cx.kept_fns.parents.get(&d) {
+            out.push(p.0 as usize);
+            d = p;
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
 /// Is a value of type `t` a class instance?
 fn is_class(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
@@ -158,14 +188,16 @@ fn is_class(cx: &Ctx, t: TyId) -> bool {
 }
 
 /// The program, and what its calls give the function params of its named functions.
-struct World<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    stores: &'a Stores,
+pub(super) struct World<'a, 'm> {
+    pub cx: &'a Ctx<'m>,
+    pub stores: &'a Stores,
     given: OnceCell<Given>,
     /// What each body looked at runs ([`World::calls_of`]).
     calls: RefCell<FxHashMap<DefId, Rc<BodyCalls>>>,
     /// The function values a call through a value of each type may run ([`run_by_call`]).
     fitting: RefCell<FxHashMap<TyId, Option<Rc<[DefId]>>>>,
+    /// What the walks read, where that is kept.
+    notes: Option<RefCell<Notes>>,
 }
 
 /// The functions a body runs that are known where they are called, each once; `None` where it runs
@@ -175,15 +207,46 @@ type BodyCalls = Option<Vec<DefId>>;
 /// For each param of a named function that gets function values: those its calls give it, `None`
 /// where one gives another than a closure or function written there.
 #[derive(Default)]
-struct Given {
+pub(super) struct Given {
     params: FxHashMap<(DefId, usize), Option<Vec<DefId>>>,
     /// The functions used as values: called from anywhere.
     values: FxHashSet<DefId>,
     /// The fewest arguments a call of each gives: a param past them may hold its default.
     fewest: FxHashMap<DefId, usize>,
+    /// The body at hand, and the bodies that say something of each function, where that is asked for.
+    at: Option<DefId>,
+    by: FxHashMap<DefId, Vec<DefId>>,
 }
 
-impl World<'_, '_> {
+impl<'a, 'm> World<'a, 'm> {
+    /// `notes`: what the walks read is noted there.
+    pub(super) fn of(cx: &'a Ctx<'m>, stores: &'a Stores, notes: Option<RefCell<Notes>>) -> Self {
+        World {
+            cx,
+            stores,
+            given: OnceCell::new(),
+            calls: RefCell::default(),
+            fitting: RefCell::default(),
+            notes,
+        }
+    }
+
+    /// A walk comes to function `at`.
+    fn reads(&self, at: DefId) {
+        if let Some(notes) = &self.notes {
+            notes.borrow_mut().now.insert(at);
+        }
+    }
+
+    /// What was read since the last closure was read for `d`.
+    fn walked(&self, d: DefId) {
+        if let Some(notes) = &self.notes {
+            let mut notes = notes.borrow_mut();
+            let read = std::mem::take(&mut notes.now);
+            notes.walks.push((d, read));
+        }
+    }
+
     /// What `f`, the body of `at`, runs. Many closures reach the same functions: each body is read once.
     fn calls_of(&self, at: DefId, f: &FnDef) -> Rc<BodyCalls> {
         if let Some(known) = self.calls.borrow().get(&at) {
@@ -216,12 +279,12 @@ impl World<'_, '_> {
         fit
     }
 
-    /// The function values variable `e` of `f` (the body of `at`) may hold, where it is a param,
-    /// or a capture of one, of a function that is only called by name and never assigns it.
-    fn param_values(&self, at: DefId, f: &FnDef, e: &Expr) -> Option<Vec<DefId>> {
+    /// The param that variable `e` of `f` (the body of `at`) is, or a capture of one, where its function is
+    /// one called by name and never assigns it.
+    fn place(&self, at: DefId, f: &FnDef, e: &Expr) -> Option<Place> {
         let l = match &e.kind {
             E::Local(l, _) => *l,
-            E::UnwrapSome(x, _) | E::WrapSome(x) => return self.param_values(at, f, x),
+            E::UnwrapSome(x, _) | E::WrapSome(x) => return self.place(at, f, x),
             _ => return None,
         };
         let (d, l) = crate::ownership::kept_fns::root(self.cx, at, f, l)?;
@@ -233,7 +296,17 @@ impl World<'_, '_> {
         if info.kind != FnKind::Free || info.rest || of.body.locals[l.0 as usize].mutable {
             return None;
         }
-        let given = self.given.get_or_init(|| Given::of(self.cx));
+        Some((d, i))
+    }
+
+    /// The function values variable `e` of `f` (the body of `at`) may hold, where it is such a param and its
+    /// function is only called by name.
+    fn param_values(&self, at: DefId, f: &FnDef, e: &Expr) -> Option<Vec<DefId>> {
+        let (d, i) = self.place(at, f, e)?;
+        if let Some(notes) = &self.notes {
+            notes.borrow_mut().places.insert((d, i));
+        }
+        let given = (self.given).get_or_init(|| Given::of(self.cx, self.notes.is_some()));
         let known = !given.values.contains(&d) && given.fewest.get(&d).is_some_and(|n| i < *n);
         match known {
             true => given.params.get(&(d, i)).cloned().flatten(),
@@ -243,10 +316,11 @@ impl World<'_, '_> {
 }
 
 impl Given {
-    /// Read off every call of the program.
-    fn of(cx: &Ctx) -> Given {
+    /// Read off every call of the program. `by`: with who says what.
+    fn of(cx: &Ctx, by: bool) -> Given {
         let mut out = Given::default();
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            out.at = by.then_some(DefId(i as u32));
             if let Some(Def::Fn(f)) = &cx.defs[i] {
                 visit_ref::block(&f.body.block, &mut out);
             }
@@ -263,20 +337,59 @@ impl Given {
                     .for_each(|init| visit_ref::expr(init, &mut out));
             }
         }
+        out.at = None;
         out
     }
+
+    /// The bodies that say something of the functions of `places`.
+    pub(super) fn givers(&self, places: &FxHashSet<Place>) -> FxHashSet<DefId> {
+        let by = places.iter().filter_map(|(d, _)| self.by.get(d));
+        by.flatten().copied().collect()
+    }
+
+    /// What is said of `places`, in order.
+    pub(super) fn of_places(&self, places: &FxHashSet<Place>) -> Vec<Said> {
+        let mut out = vec![];
+        for (d, i) in places {
+            let mut values = self.params.get(&(*d, *i)).cloned();
+            if let Some(Some(vs)) = &mut values {
+                vs.sort_unstable();
+            }
+            let (is_value, fewest) = (self.values.contains(d), self.fewest.get(d).copied());
+            if is_value || fewest.is_some() {
+                out.push(((*d, *i), is_value, fewest, values));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn note(&mut self, of: DefId) {
+        if let Some(at) = self.at {
+            let by = self.by.entry(of).or_default();
+            if by.last() != Some(&at) {
+                by.push(at);
+            }
+        }
+    }
 }
+
+/// What the calls of a body say of one param: its function is a value, the fewest arguments, and the function
+/// values it is given.
+type Said = (Place, bool, Option<usize>, Option<Option<Vec<DefId>>>);
 
 impl Visit for Given {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             E::FnRef(d, _) => {
+                self.note(*d);
                 self.values.insert(*d);
             }
             E::Call {
                 callee: Callee::Def(d, _),
                 args,
             } => {
+                self.note(*d);
                 let fewest = self.fewest.entry(*d).or_insert(args.len());
                 *fewest = args.len().min(*fewest);
                 for (i, a) in args.iter().enumerate() {
@@ -307,10 +420,11 @@ fn runs(w: &World, from: Vec<DefId>, d: DefId) -> bool {
     let mut seen: FxHashSet<DefId> = from.iter().copied().collect();
     let mut work = from;
     while let Some(at) = work.pop() {
+        w.reads(at);
         if !cx.runs_code.contains(&at) && !cx.reaches_writes.contains(&at) {
             continue;
         }
-        let (true, Some(Def::Fn(f))) = (stores.runs.contains_key(&at), &cx.defs[at.0 as usize])
+        let (true, Some(Def::Fn(f))) = (stores.runs_of(at).is_some(), &cx.defs[at.0 as usize])
         else {
             return true;
         };
@@ -403,19 +517,21 @@ impl Visit for Uses<'_, '_> {
 }
 
 /// What a body runs: functions known where they are called, and whether anything else.
-struct Calls<'a, 'm> {
+pub(super) struct Calls<'a, 'm> {
     w: &'a World<'a, 'm>,
     cx: &'a Ctx<'m>,
     /// The function whose body it is.
     at: DefId,
     f: &'a FnDef,
     named: bool,
-    other: bool,
-    callees: Vec<DefId>,
+    pub other: bool,
+    pub callees: Vec<DefId>,
+    /// The types of the function values it runs, and the params they are, instead of those that fit.
+    pub asked: Option<Vec<(TyId, Option<Place>)>>,
 }
 
 impl<'a, 'm> Calls<'a, 'm> {
-    fn of(w: &'a World<'a, 'm>, at: DefId, f: &'a FnDef, named: bool) -> Self {
+    pub fn of(w: &'a World<'a, 'm>, at: DefId, f: &'a FnDef, named: bool) -> Self {
         Calls {
             w,
             cx: w.cx,
@@ -424,6 +540,7 @@ impl<'a, 'm> Calls<'a, 'm> {
             named,
             other: false,
             callees: vec![],
+            asked: None,
         }
     }
 
@@ -448,6 +565,9 @@ impl<'a, 'm> Calls<'a, 'm> {
     /// The function value `e` is run: what the calls of a function give its param `e`, or one of
     /// those of the program that fit its type.
     fn value(&mut self, e: &Expr) {
+        if let Some(asked) = &mut self.asked {
+            return asked.push((e.ty, self.w.place(self.at, self.f, e)));
+        }
         match self.w.fitting(e) {
             Some(fit) => match self.w.param_values(self.at, self.f, e) {
                 Some(given) => self.callees.extend(given),

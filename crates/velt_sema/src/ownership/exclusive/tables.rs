@@ -1,18 +1,22 @@
 //! What the exclusive-access check goes by beside the body it is at: made by the whole check, kept for a
 //! reload's (`super::again`).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::reentrant_kept::Walks;
 use super::uses::{self, Aliases, Collector};
 use super::{let_borrow, overlap, reentrant, runs_code, stores};
 use crate::ctx::Ctx;
-use crate::defs::FnKind;
-use crate::hir::{Capture, Def, DefId, PassMode};
+use crate::defs::{DefInfo, FnKind};
+use crate::hir::{Capture, Def, DefId, FnDef, PassMode};
+use crate::value_params::ValueParams;
 
 /// What the check goes by beside the body it is at: found over the whole program.
 pub(super) struct Tables {
-    pub(super) stores: stores::Stores,
-    pub(super) value_params: crate::value_params::ValueParams,
+    pub(super) stores: Rc<stores::Stores>,
+    pub(super) value_params: Rc<ValueParams>,
     pub(super) replaced: overlap::Replaced,
     pub(super) written: runs_code::CodeWritten,
     /// The captures the closures that may be called again while they run got a cell for, or are counted.
@@ -20,9 +24,10 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    pub(super) fn of(cx: &mut Ctx, fns: &[DefId]) -> Tables {
+    /// `keep`: what the walks for the captures went by, for a reload.
+    pub(super) fn of(cx: &mut Ctx, fns: &[DefId], keep: Option<&mut Walks>) -> Tables {
         let stores = stores::param_stores(cx);
-        let again = reentrant::captures(cx, &stores, fns);
+        let again = reentrant::captures(cx, &stores, fns, keep);
         again.put(cx);
         Tables::from(cx, stores, again)
     }
@@ -31,6 +36,80 @@ impl Tables {
     pub(super) fn found(cx: &mut Ctx) -> Tables {
         let stores = stores::param_stores(cx);
         Tables::from(cx, stores, Default::default())
+    }
+
+    /// Those but for the captures, of an edit after which `reach`, with the closures of each, are the functions
+    /// that are other than in the program of `self` and those that reach one: asked of these alone. `None`: over
+    /// the whole program. `ran`: what `Ctx::runs_code` and `Ctx::reaches_writes` were.
+    pub(super) fn again(
+        &self,
+        cx: &mut Ctx,
+        ran: super::stores_again::Reaching,
+        reach: &[DefId],
+    ) -> Option<Tables> {
+        let value_params = {
+            let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
+                .filter_map(|d| match &cx.defs[d.0 as usize] {
+                    Some(Def::Fn(f)) => Some((*d, f)),
+                    _ => None,
+                })
+                .collect();
+            let is_method = |name: &str| {
+                cx.info.iter().any(|i| match i {
+                    DefInfo::Adt(a) => a.methods.contains_key(name),
+                    DefInfo::Iface(i) => i.methods.iter().any(|m| m.name == name),
+                    _ => false,
+                })
+            };
+            let calls = let_borrow::Checking(cx);
+            ValueParams::again(&self.value_params, &bodies, &calls, is_method)?
+        };
+        let stores = super::stores_again::again(cx, &self.stores, ran, reach)?;
+        Some(Tables {
+            replaced: overlap::Replaced::of(cx, &stores),
+            written: runs_code::borrowed_code_written(cx),
+            stores: Rc::new(stores),
+            value_params: Rc::new(value_params),
+            again: Default::default(),
+        })
+    }
+
+    /// The first function of which these tables, those of a reload, say something else than those found over the
+    /// whole program, and what: for a compiler that compares (`kept_rules::checks`). `cx` has the sets of these
+    /// tables, and has them after it.
+    pub(super) fn differs(&self, cx: &mut Ctx) -> Option<String> {
+        let sets = (cx.runs_code.clone(), cx.reaches_writes.clone());
+        let whole = Tables::found(cx);
+        let (runs, reaches) = (
+            std::mem::replace(&mut cx.runs_code, sets.0),
+            std::mem::replace(&mut cx.reaches_writes, sets.1),
+        );
+        let paths = |t: &Tables, d: DefId| {
+            t.stores.of_fn(d).map(|p| {
+                let mut p: Vec<String> = p.iter().map(|p| format!("{p:?}")).collect();
+                p.sort_unstable();
+                p
+            })
+        };
+        let all = crate::body::lazy_std::walked(cx, cx.defs.len());
+        all.into_iter().find_map(|i| {
+            let d = DefId(i as u32);
+            let Some(Def::Fn(f)) = &cx.defs[i] else {
+                return None;
+            };
+            let what = match () {
+                _ if paths(self, d) != paths(&whole, d) => "what it replaces",
+                _ if cx.runs_code.contains(&d) != runs.contains(&d) => "the code it runs",
+                _ if cx.reaches_writes.contains(&d) != reaches.contains(&d) => "what it writes",
+                _ if self.value_params.of_args(d, f.params.len())
+                    != whole.value_params.of_args(d, f.params.len()) =>
+                {
+                    "its params"
+                }
+                _ => return None,
+            };
+            Some(format!("{what}, of `{}`", cx.fn_info(d).name))
+        })
     }
 
     fn from(cx: &Ctx, stores: stores::Stores, again: reentrant::Again) -> Tables {
@@ -44,10 +123,10 @@ impl Tables {
                 Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
                 _ => None,
             });
-            crate::value_params::compute(fns, &let_borrow::Checking(cx))
+            Rc::new(crate::value_params::compute(fns, &let_borrow::Checking(cx)))
         };
         Tables {
-            stores,
+            stores: Rc::new(stores),
             value_params,
             replaced,
             written,

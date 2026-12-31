@@ -12,6 +12,10 @@
 //! Asked by the exclusivity check (`const`s, loops) and by lowering (`stable_borrow`); one scan of
 //! every body, then a walk up the callers from what changed.
 
+mod again;
+
+use std::rc::Rc;
+
 use rustc_hash::FxHashMap;
 
 use crate::replaced_holders::member;
@@ -35,6 +39,9 @@ pub struct ValueParams {
     /// What each body does with its function's params, of those that do something: what the rest is
     /// made of.
     parts: FxHashMap<DefId, Part>,
+    /// Those of the program this one is an edit of: the above is of the functions that reach an edited one
+    /// alone (`again`).
+    kept: Option<Rc<ValueParams>>,
 }
 
 /// The same answers, whatever bodies they come from.
@@ -63,6 +70,9 @@ impl ValueParams {
     /// Of a call of `def` with `args` arguments, the arguments (bit `i`: argument `i`) that may
     /// reach a function value. A closure's captures come before the params its arguments fill.
     pub fn of_args(&self, def: DefId, args: usize) -> u64 {
+        if let (Some(kept), false) = (&self.kept, self.params.contains_key(&def)) {
+            return kept.of_args(def, args);
+        }
         let bits = self.bits.get(&def).copied().unwrap_or(0);
         let skip = (self.params.get(&def).copied().unwrap_or(0)).saturating_sub(args);
         match skip < 64 {
@@ -73,9 +83,8 @@ impl ValueParams {
 
     /// Of `new` of `class` with `args` arguments, the arguments that may reach a function value.
     pub fn of_new(&self, class: DefId, args: usize) -> u64 {
-        self.ctors
-            .get(&class)
-            .map_or(0, |ctor| self.of_args(*ctor, args))
+        let kept = self.kept.as_ref().and_then(|k| k.ctors.get(&class));
+        (self.ctors.get(&class).or(kept)).map_or(0, |ctor| self.of_args(*ctor, args))
     }
 
     /// Of a call with `args` arguments of the method named `name` (its full name or not), chosen
@@ -84,7 +93,8 @@ impl ValueParams {
         let Some(name) = name else {
             return u64::MAX;
         };
-        let from_end = self.methods.get(member(name)).copied().unwrap_or(0);
+        let of = self.kept.as_deref().unwrap_or(self);
+        let from_end = of.methods.get(member(name)).copied().unwrap_or(0);
         (0..args.min(64))
             .filter(|i| {
                 let k = args - 1 - i;
@@ -382,6 +392,7 @@ fn of_parts(fns: &[(DefId, &FnDef)], parts: FxHashMap<DefId, Part>) -> ValuePara
         methods,
         ctors,
         parts,
+        kept: None,
     }
 }
 

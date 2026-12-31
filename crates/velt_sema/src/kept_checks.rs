@@ -58,7 +58,12 @@ pub(crate) fn surroundings(cx: &Ctx, types: usize) -> [u64; 3] {
     let types: Vec<u64> = (types..table.len())
         .map(|t| content_of(table.kind(TyId(t as u32))))
         .collect();
-    let values: Vec<DefId> = cx.fn_values.iter().map(|v| v.0).collect();
+    // Whoever asks goes by which are values, not by how often or where one is made.
+    let mut values: Vec<(DefId, Vec<TyId>)> = (cx.fn_values.iter())
+        .map(|(d, args, _)| (*d, args.clone()))
+        .collect();
+    values.sort_unstable();
+    values.dedup();
     [
         content_of(&types),
         content_of(&cx.impls),

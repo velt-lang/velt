@@ -89,7 +89,7 @@ impl Uses<'_, '_> {
     fn callee_reads(&self, callees: &[DefId], i: usize) -> bool {
         let mut bodies = vec![];
         for d in callees {
-            match self.stores.generated.get(d) {
+            match self.stores.bodies(*d) {
                 Some(own) => bodies.extend(own),
                 None if self.cx.fn_info(*d).generator.is_some() => return false,
                 None => bodies.push(d),

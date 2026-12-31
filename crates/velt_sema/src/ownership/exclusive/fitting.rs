@@ -19,7 +19,7 @@ pub(super) fn run_by_call(cx: &Ctx, stores: &Stores, f: &Expr) -> Option<Vec<Def
         return None;
     }
     stores.looked_around.set(true);
-    let values = stores.values.iter().copied();
+    let values = stores.values().iter().copied();
     Some(values.filter(|v| fits(cx, *v, params, *ret)).collect())
 }
 

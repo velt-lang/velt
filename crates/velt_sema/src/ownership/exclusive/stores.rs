@@ -3,6 +3,7 @@
 //! when the call replaces nothing on the way to it, so it needs no share (`let_borrow.rs`).
 
 use std::hash::BuildHasher;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -23,30 +24,35 @@ pub(super) type Path = Vec<Proj>;
 /// too), of the places it may replace: assign a value that is not Copy to, change in place, or
 /// move out of, itself or through the functions it calls. A place none of them is on the way
 /// to stays where it is while the function runs. A function not here may replace anything.
+#[derive(Default)]
 pub(super) struct Stores {
-    of: FxHashMap<DefId, Vec<Path>>,
+    pub(super) of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
-    virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
+    pub(super) virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
     /// What each function runs, for `runs_code::written_by`.
-    pub runs: FxHashMap<DefId, Runs>,
+    pub(super) runs: FxHashMap<DefId, Runs>,
     /// The program's function values: its closures, and the functions used as one. A call through
     /// a function value not known here runs one of them (`keeps.rs`).
-    pub values: Vec<DefId>,
+    pub(super) values: Vec<DefId>,
     /// The closures among them that are only passed to calls (`FnInfo::escaping`), so none is
     /// ever read from where it was stored. Only bodies of functions say so: one in a module
     /// constant's initializer (`const o = mk((q) => …)`) may be stored without being marked.
-    pub passed: FxHashSet<DefId>,
+    pub(super) passed: FxHashSet<DefId>,
     /// The bodies of each generated function (`runs_code::generated_bodies`), whose own is empty.
-    pub generated: FxHashMap<DefId, Vec<DefId>>,
+    pub(super) generated: FxHashMap<DefId, Vec<DefId>>,
     /// What each body says by itself, all the above is made of, as one number (`super::again`).
     pub said: FxHashMap<DefId, u64>,
     /// A question went to all function values of the program, or all its hooks, and not to those a body
     /// names (`super::again`).
     pub looked_around: std::cell::Cell<bool>,
+    /// Those of the program this one is an edit of, and the functions asked again since: what each function
+    /// says is here for these alone, and all that is one for the program is there (`super::stores_again`).
+    pub(super) kept: Option<Rc<Stores>>,
+    pub(super) own: FxHashSet<DefId>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
-const MAX_PATHS: usize = 16;
+pub(super) const MAX_PATHS: usize = 16;
 const MAX_LEN: usize = 8;
 
 impl Stores {
@@ -55,7 +61,7 @@ impl Stores {
     pub fn of_call(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<Path>> {
         let mut paths = vec![];
         for d in self.callees(cx, callee, args)? {
-            for p in self.of.get(&d)? {
+            for p in self.of_fn(d)? {
                 add(&mut paths, p.clone());
             }
         }
@@ -64,7 +70,40 @@ impl Stores {
 
     /// The paths function `d` may replace below its params, when known.
     pub fn of_fn(&self, d: DefId) -> Option<&[Path]> {
-        self.of.get(&d).map(|p| p.as_slice())
+        self.at(d).of.get(&d).map(|p| p.as_slice())
+    }
+
+    /// Where what function `d` says is.
+    fn at(&self, d: DefId) -> &Stores {
+        match &self.kept {
+            Some(kept) if !self.own.contains(&d) => kept,
+            _ => self,
+        }
+    }
+
+    /// Where what is one for the program is.
+    fn program(&self) -> &Stores {
+        self.kept.as_deref().unwrap_or(self)
+    }
+
+    /// What function `d` runs.
+    pub fn runs_of(&self, d: DefId) -> Option<&Runs> {
+        self.at(d).runs.get(&d)
+    }
+
+    /// The program's function values.
+    pub fn values(&self) -> &[DefId] {
+        &self.program().values
+    }
+
+    /// Is closure `d` only passed to calls?
+    pub fn is_passed(&self, d: DefId) -> bool {
+        self.at(d).passed.contains(&d)
+    }
+
+    /// The bodies of the generated function `d`.
+    pub fn bodies(&self, d: DefId) -> Option<&Vec<DefId>> {
+        self.program().generated.get(&d)
     }
 
     /// May function `d` run code not known where it is called (`runs_code.rs`)?
@@ -96,7 +135,8 @@ impl Stores {
             Callee::Virtual { .. } if cx.makes_unit() => None,
             Callee::Virtual { slot } => {
                 let (class, _) = cx.class_of(args.first()?.ty)?;
-                self.virtuals.get(&(class, *slot)).cloned()
+                let all = &self.program().virtuals;
+                all.get(&(class, *slot)).cloned()
             }
             _ => None,
         }
@@ -114,7 +154,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         passed: FxHashSet::default(),
         generated: super::runs_code::generated_bodies(cx),
         said: FxHashMap::default(),
-        looked_around: Default::default(),
+        ..Stores::default()
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
     // What each body tells `runs_code.rs`, found by the same walk.
@@ -213,7 +253,11 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
 
 /// What the body of `d` says by itself: what it replaces and its calls, what it runs, the closures it
 /// makes.
-fn says(cx: &mut Ctx, stores: &Stores, (d, f): (DefId, &FnDef)) -> (Own, Runs, Vec<DefId>) {
+pub(super) fn says(
+    cx: &mut Ctx,
+    stores: &Stores,
+    (d, f): (DefId, &FnDef),
+) -> (Own, Runs, Vec<DefId>) {
     let (mut found, mut runs, closures) = scan(cx, stores, (d, f));
     // Its body in a program may do more.
     if may_be_another(cx, d) {
@@ -255,14 +299,14 @@ pub(super) struct Runs {
 /// A call in a body: the functions it may run, and where its arguments (and a called closure's
 /// captures) are below the caller's params (`None`: somewhere unknown).
 #[derive(Hash)]
-struct Call {
-    callees: Vec<DefId>,
-    at: Vec<Option<Path>>,
+pub(super) struct Call {
+    pub callees: Vec<DefId>,
+    pub at: Vec<Option<Path>>,
 }
 
 /// Add `p` to `paths` unless a path there already covers it (is a prefix of it); keep at most
 /// [`MAX_PATHS`] (beyond that, the empty path, which covers everything). True when it changed.
-fn add(paths: &mut Vec<Path>, mut p: Path) -> bool {
+pub(super) fn add(paths: &mut Vec<Path>, mut p: Path) -> bool {
     p.truncate(MAX_LEN);
     if paths.iter().any(|q| p.starts_with(q)) {
         return false;
@@ -360,7 +404,7 @@ enum Root {
 }
 
 /// What a body replaces and its calls ([`scan`]); `None` when it may replace anything.
-type Own = Option<(Vec<Path>, Vec<Call>)>;
+pub(super) type Own = Option<(Vec<Path>, Vec<Call>)>;
 
 /// What `f`'s own body replaces, and its calls; `None` when it may replace anything (it awaits,
 /// constructs, or calls a function not known where the call is written). And, from the same

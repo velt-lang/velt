@@ -53,6 +53,7 @@ pub(crate) use cells::{
     assignment_in, box_cells, boxable_local, enclosing_fns_in, unshareable_note, Unshareable,
     NESTED_ASSIGN,
 };
+pub(crate) use exclusive::again::left as exclusive_left;
 pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
