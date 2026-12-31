@@ -132,6 +132,10 @@ impl Ctx<'_> {
             if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
                 continue;
             }
+            // A function or an instance of a class is read as itself, or refused there: never a copy.
+            if matches!(self.ty.kind(m), TyKind::FnPtr { .. }) || self.class_of(m).is_some() {
+                continue;
+            }
             if !self.view_object(m) {
                 return None;
             }
