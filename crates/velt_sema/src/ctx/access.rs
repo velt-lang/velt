@@ -9,16 +9,27 @@ use crate::hir::{DefId, TyId};
 
 impl<'m> Ctx<'m> {
     pub fn error(&mut self, d: Diagnostic) {
-        self.diags.push(d);
+        if !d.labels.first().is_some_and(|l| self.is_taken(l.span)) {
+            self.diags.push(d);
+        }
+    }
+
+    /// Does a nested declaration use a variable from around it at `at`? That is reported
+    /// (`crate::taken_names`), and what follows from it says no more.
+    pub(crate) fn is_taken(&self, at: Span) -> bool {
+        !self.taken_names.is_empty() && self.taken_names.contains(&at)
     }
 
     pub fn err(&mut self, msg: impl Into<String>, span: Span) {
-        self.diags.push(Diagnostic::error(msg, span));
+        self.error(Diagnostic::error(msg, span));
     }
 
     /// `msg` for a name `name` that nothing declares: with a note naming the import when it is
     /// one of the SIMD types, which are not global (`velt/simd`).
     pub fn not_found(&mut self, msg: String, name: &str, span: Span) {
+        if self.is_taken(span) {
+            return;
+        }
         if !self.poisoned.is_empty() && self.poisoned.contains(&(span.file, name.to_string())) {
             return;
         }
