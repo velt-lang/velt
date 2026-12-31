@@ -1,0 +1,49 @@
+// The keys of an object of a class that extends one of std's, held as an `any`: with a field added to it
+// and without, and of a class below that has members of its own.
+interface L { label?: string }
+
+class Plain extends TypeError {}
+class Below extends Plain {
+  code = 7;
+  get twice(): number { return this.code * 2; }
+}
+class Asks extends RangeError {
+  ask(): string { return "asked"; }
+}
+class Two { a = 1; b?: string; }
+class Same extends Two {}
+class Third extends Same { c = 3; }
+
+function keys(x: any): string {
+  let inOrder = "";
+  for (const k in x) inOrder += k + " ";
+  return `${Object.keys(x).join()} | ${inOrder}| ${JSON.stringify(Object.entries(x))}`;
+}
+function asked(x: any, names: string[]): string {
+  return names.map((n) => `${n}:${n in x}/${Object.hasOwn(x, n)}/${x.hasOwnProperty(n)}`).join(" ");
+}
+
+const names = ["message", "label", "code", "twice", "ask", "a", "b", "c", "toString", "constructor", "nothing"];
+const all: any[] = [
+  new RangeError("r"),
+  new Error("e"),
+  new Plain("p"),
+  new Below("b"),
+  new Asks("a"),
+  new Two(),
+  new Same(),
+  new Third(),
+];
+for (const x of all) {
+  console.log(keys(x));
+  console.log(asked(x, names));
+}
+for (const x of all) (x as L).label = "l";
+for (const x of all) {
+  console.log(keys(x));
+  console.log(asked(x, names));
+  console.log(delete x.nothing, delete x.label, "label" in x, keys(x));
+  (x as L).label = "again";
+  console.log(keys(x), (x as L).label, x.constructor.name);
+}
+console.log(all[3].twice, all[4].ask(), all[7].c);

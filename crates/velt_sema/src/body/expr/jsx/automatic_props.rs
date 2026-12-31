@@ -501,7 +501,7 @@ impl FnCx<'_, '_> {
             h = self.checked_as_written(h, target, what);
             if let Some(also) = d.also {
                 let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, at);
-                if self.try_coerce(probe, also).is_err() {
+                if !self.would_convert(probe, also) {
                     self.not_assignable(also, &h, what);
                 }
             }
@@ -517,7 +517,7 @@ impl FnCx<'_, '_> {
             return self.jsx_coerce(h, target, what);
         }
         let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
-        if self.try_coerce(probe, target).is_err() {
+        if !self.would_convert(probe, target) {
             self.not_assignable(target, &h, what);
         }
         h

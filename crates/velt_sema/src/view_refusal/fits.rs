@@ -52,6 +52,9 @@ impl Ctx<'_> {
                         None if wide => self.present_fit(h, w, known)?,
                         None => Fit::Wide(self.open_lists(h, w, known)?),
                     };
+                    if matches!(fit, Fit::Wide(_)) && self.some_literals(h, w) {
+                        known.walked.rule((from, to));
+                    }
                     let fit = match fit {
                         Fit::Same | Fit::Present if unwritten => Fit::Unwritten(None),
                         Fit::Checked(p) if unwritten => Fit::Unwritten(p),
@@ -132,7 +135,8 @@ impl Ctx<'_> {
                 false => Fit::Read,
             });
         }
-        let h = match self.view_object(h) || self.view_class(h) {
+        // (One of a class of std's too: `Ctx::views_as` asks whether it may be one.)
+        let h = match self.view_object(h) || self.object_class(h) {
             true => h,
             false => self.literal_object(h)?,
         };
