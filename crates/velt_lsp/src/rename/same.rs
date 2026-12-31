@@ -1,5 +1,5 @@
 //! What a rename changes held against what every name of the program denotes: before and after, by the
-//! syntax alone ([`crate::names`]).
+//! syntax ([`crate::names`]) and checked type references.
 
 use std::collections::HashMap;
 
@@ -10,52 +10,69 @@ use super::{analysis_is_library, Renamed};
 use crate::names::{self, Role, What};
 use crate::text_scan;
 
+pub(super) type Resolved = HashMap<usize, names::Names>;
+
+pub(super) fn resolved(
+    analysis: &crate::analysis::Analysis,
+    parsed: &HashMap<usize, (ast::Module, String)>,
+) -> Resolved {
+    let modules = &analysis.modules;
+    let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
+        .map(|(i, m)| (m.path.as_str(), i))
+        .collect();
+    let imports = |m: usize| {
+        let to = modules[m].imports.iter();
+        to.filter_map(|(spec, path)| Some((spec.as_str(), *by_path.get(path.as_str())?)))
+            .collect::<HashMap<_, _>>()
+    };
+    let own: Vec<usize> = (0..modules.len())
+        .filter(|m| !analysis_is_library(analysis, *m))
+        .collect();
+    let ast = |m: usize| match parsed.get(&m) {
+        Some((parsed, _)) => parsed,
+        None => &*modules[m].ast,
+    };
+    let modules: Vec<names::Module> = (0..modules.len())
+        .map(|m| names::Module {
+            ast: ast(m),
+            text: match parsed.get(&m) {
+                Some((_, text)) => text,
+                None => analysis.sm.get(modules[m].file).text(),
+            },
+            imports: imports(m),
+        })
+        .collect();
+    names::resolve(&modules, &own)
+}
+
 impl Renamed<'_> {
     /// Refuses `edits` unless the program is what it was after them, but for the name: read again, each
     /// name in it denotes what it did ([`names`]), none is given twice that wasn't, and every word that
     /// is spelled as the old name or the new one is understood.
-    pub(super) fn is_the_same(&self, edits: &[(Span, String)], new: &str) -> Result<(), String> {
+    pub(super) fn is_the_same(
+        &self,
+        before: &Resolved,
+        edits: &[(Span, String)],
+        new: &str,
+    ) -> Result<(), String> {
         let modules = &self.analysis.modules;
-        let by_path: HashMap<&str, usize> = (modules.iter().enumerate())
-            .map(|(i, m)| (m.path.as_str(), i))
-            .collect();
-        let imports = |m: usize| {
-            let to = modules[m].imports.iter();
-            to.filter_map(|(spec, path)| Some((spec.as_str(), *by_path.get(path.as_str())?)))
-                .collect::<HashMap<_, _>>()
-        };
         let moves: Vec<Moves> = (0..modules.len())
             .map(|m| Moves::of(edits, modules[m].file, new))
             .collect();
-        let mut parsed: HashMap<usize, ast::Module> = HashMap::new();
+        let mut parsed = HashMap::new();
         for (m, moves) in moves.iter().enumerate().filter(|(_, e)| !e.0.is_empty()) {
             let file = self.analysis.sm.get(modules[m].file);
             let (_, before) = parsed_as(&file.path, file.text());
-            let (after, errors) = parsed_as(&file.path, &moves.applied(file.text()));
+            let text = moves.applied(file.text());
+            let (after, errors) = parsed_as(&file.path, &text);
             if errors > before {
                 return Err(self.refusal(new, m, moves.0[0].lo));
             }
-            parsed.insert(m, after);
+            parsed.insert(m, (after, text));
         }
-        let own: Vec<usize> = (0..modules.len())
-            .filter(|m| !analysis_is_library(self.analysis, *m))
-            .collect();
-        let resolved = |after: bool| {
-            let ast = |m: usize| match parsed.get(&m).filter(|_| after) {
-                Some(parsed) => parsed,
-                None => &*modules[m].ast,
-            };
-            let modules: Vec<names::Module> = (0..modules.len())
-                .map(|m| names::Module {
-                    ast: ast(m),
-                    imports: imports(m),
-                })
-                .collect();
-            names::resolve(&modules, &own)
-        };
-        let (before, after) = (resolved(false), resolved(true));
-        for &m in &own {
-            let (before, after) = (&before[&m], &after[&m]);
+        let after = resolved(self.analysis, &parsed);
+        for (&m, before) in before {
+            let after = &after[&m];
             let moved = |what: &What| match what {
                 What::Declared(at) => {
                     let to = at.iter().map(|(m, lo)| (*m, moves[*m].to(*lo, Role::Own)));
@@ -65,8 +82,47 @@ impl Renamed<'_> {
             };
             let mut left = after.at.clone();
             for ((lo, role), what) in &before.at {
-                let to = left.remove(&(moves[m].to(*lo, *role), *role));
-                if to != Some(moved(what)) {
+                let dest = (moves[m].to(*lo, *role), *role);
+                let Some(to) = left.remove(&dest) else {
+                    return Err(self.refusal(new, m, *lo));
+                };
+                let known = || {
+                    let span = *before.type_ends.get(&(*lo, *role))?;
+                    after.type_ends.get(&dest)?;
+                    let def = self.analysis.ide.as_ref()?.def_of(span)?;
+                    (def.kind.is_type() && def.span != Span::DUMMY).then_some(def)
+                };
+                if to == moved(what) {
+                    // A use inside an unused alias need not have been checked.
+                    // It may still use the old name or start referring to the
+                    // renamed type when it already uses the new name.
+                    if self.def.kind.is_type()
+                        && before.type_ends.contains_key(&(*lo, *role))
+                        && match what {
+                            What::Letters(word) if word == self.name => {
+                                known().is_none_or(|d| d.same_def(&self.def))
+                            }
+                            What::Letters(word) if word == new => known().is_none(),
+                            _ => false,
+                        }
+                    {
+                        return Err(self.refusal(new, m, *lo));
+                    }
+                    continue;
+                }
+                // A namespace member, a local type, or a name also used by a type
+                // parameter somewhere in the file may be known only by its letters
+                // here. Use the checked declaration at that exact type name instead.
+                // `is_right` checks that the edited program still names it.
+                let same_type = self.def.kind.is_type()
+                    && matches!(what, What::Letters(_))
+                    && known().is_some_and(|d| match to {
+                        What::Letters(_) => d.same_def(&self.def),
+                        // After an inner type changes name, the syntax alone may
+                        // resolve an unchanged use of a module type again.
+                        _ => to == moved(&What::Declared(vec![(d.module, d.span.lo)])),
+                    });
+                if !same_type {
                     return Err(self.refusal(new, m, *lo));
                 }
             }
