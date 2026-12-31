@@ -122,6 +122,7 @@ fn checked<T: Send>(
                 entry_facts: None,
                 known,
                 same: None,
+                std_before: &[],
             });
             let (modules, budget) = (&l.modules, SEMA_STACK_BUDGET);
             let (out, _) = crate::check_timed(modules, l.root, opts, &[], None, loads, budget);
@@ -688,6 +689,7 @@ fn demanded(src: &str, known: &StdKnown, same: bool) -> Vec<String> {
         same: Some(&same),
         entries: None,
         entry_facts: None,
+        std_before: &[],
     };
     let opts = CheckOptions {
         check_only: true,

@@ -47,6 +47,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         )
     };
     let before = state(cx);
+    super::std_uses::walk_since(cx);
     let edited: Vec<usize> = defs.iter().filter_map(|&d| module_of(cx, d)).collect();
     walk_again(cx, defs, |m| edited.contains(&m));
     let changed = state(cx) != before || cx.std_missed;

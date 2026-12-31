@@ -16,6 +16,7 @@ mod features;
 mod fresh;
 mod importers;
 mod marks;
+mod renames;
 mod requests;
 mod says_same;
 mod slow;

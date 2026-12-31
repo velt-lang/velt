@@ -24,6 +24,7 @@ mod errors_asked;
 mod few;
 mod found;
 mod generators;
+mod generic_sources;
 mod imports;
 mod key_orders;
 mod lazy_return;
@@ -46,6 +47,7 @@ mod same_types;
 mod sized_numbers;
 mod std_methods;
 mod std_modules;
+mod std_uses;
 mod tested;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};

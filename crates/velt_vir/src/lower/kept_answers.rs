@@ -24,9 +24,9 @@
 //!   A function that stores something else is the one difference that doesn't lower the program
 //!   whole: the functions that read its answer, or were built with one made of it, are lowered
 //!   again (`readers`).
-//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
-//!   every body.
+//!   every body. Who was built with another answer is lowered again too.
+//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
 //!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
@@ -148,6 +148,7 @@ struct Whole {
     /// Where they are others.
     fn_writes: Option<write_effects::FnWrites>,
     fields_named: Option<index_order::Named>,
+    reached: Vec<(About, u64)>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
     refs: RefsMemo,
@@ -174,6 +175,8 @@ pub(in crate::lower) enum About {
     Writes(DefId, bool),
     /// `Cx::place_names_field` of this field.
     Assigned(DefId, u32),
+    /// `Cx::value_param_bits_of` a call of this function with so many arguments.
+    Reaches(DefId, u32),
     /// `Cx::field_written_as` of a field of this type.
     Written(TyId, u32, bool),
     /// `Cx::referring_closures` of this function type.
@@ -291,6 +294,7 @@ impl Cx<'_> {
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes_were.take(),
             fields_named: self.fields_named.take(),
+            reached: std::mem::take(&mut self.reached_were),
             field_writes: self.writes_were.take(),
             callee_stores: match same_callees {
                 true => FxHashMap::default(),
@@ -446,6 +450,12 @@ impl Cx<'_> {
                 _ => false,
             }));
         }
+        if let Some(now) = &self.value_params {
+            changed.extend(was.reached.iter().filter_map(|(about, was)| match about {
+                About::Reaches(d, args) if now.of_args(*d, *args as usize) != *was => Some(*about),
+                _ => None,
+            }));
+        }
         if let Some(was) = was.field_writes {
             let asked: Vec<About> = self.readers.keys().copied().collect();
             let now = self.field_writes.replace(was);
@@ -471,6 +481,9 @@ impl Cx<'_> {
                         About::Writes(d, _) | About::Body(d) => d,
                         // Asked apart (kept.rs `trace_again`).
                         About::Traced(_) => continue,
+                        About::Reaches(..) => {
+                            return differs("which params may reach a function value");
+                        }
                         About::Assigned(..) | About::Written(..) | About::LooseWrites(..) => {
                             return differs("which fields code writes");
                         }

@@ -77,3 +77,52 @@ fn a_write_that_is_not_lost_is_none() {
         );
     }
 }
+
+#[test]
+fn a_write_to_the_object_that_the_copy_does_not_show_is_a_warning() {
+    let copy = "const o: any = { v: 1, at: [1, 2] };\nconst x = o as { v: number; at: [number, number] };\n";
+    // Either way round, also where another field is read first.
+    both(&format!("{copy}x.v = 5;\nconsole.log(o.v);"), &[3]);
+    both(
+        &format!("{copy}o.v = 5;\nconsole.log(x.at.length, x.v);"),
+        &[3],
+    );
+    both(
+        &format!("{copy}o.v = 5;\nx.v += 1;\nconsole.log(x.v);"),
+        &[3],
+    );
+    for rest in [
+        // Read before it is written, or another field.
+        "console.log(x.v);\no.v = 5;\nconsole.log(o.v, x.at.length);",
+        // The copy is written before it is read, itself or by who it is given to.
+        "o.v = 5;\nx.v = 5;\nconsole.log(x.v);",
+        "o.v = 5;\nconst set = (t: { v: number; at: [number, number] }) => {\n  t.v = 5;\n};\nset(x);\nconsole.log(x.v);",
+        // Both are written, in either order.
+        "x.v = 5;\no.v = 5;\nconsole.log(x.v, o.v);",
+        "o.v = 5;\nx.v = 5;\nconsole.log(x.v, o.v);",
+    ] {
+        both(&format!("{copy}{rest}"), &[]);
+    }
+    // Written before the cast: the copy has it.
+    both(
+        "const o: any = { v: 1, at: [1, 2] };\no.v = 5;\nconst x = o as { v: number; at: [number, number] };\nconsole.log(x.v);",
+        &[],
+    );
+}
+
+#[test]
+fn an_object_seen_with_some_literals_is_no_copy() {
+    for (other, value) in [
+        ("number | \"x\"", "\"x\""),
+        ("\"x\" | null", "\"x\""),
+        ("{ a: number } | \"x\"", "\"x\""),
+        ("\"x\" | true", "true"),
+    ] {
+        both(
+            &format!(
+                "const o: any = {{ v: 1, other: {value} }};\nconst x = o as {{ v: number; other: {other} }};\nx.v = 5;\nconsole.log(o.v);\no.v = 6;\nconsole.log(x.v);"
+            ),
+            &[],
+        );
+    }
+}

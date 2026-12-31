@@ -31,7 +31,7 @@ mod links;
 mod replaced;
 mod snapshot;
 pub use contents::contents_hash;
-pub use snapshot::Snapshot;
+pub use snapshot::{Snapshot, SLACK};
 
 use super::handover::ReadFile;
 

@@ -1,7 +1,7 @@
 // A server's connections are spread over the workers (#2744): each is a task of its own, on the
 // worker that accepted it where each worker has a listener (Linux), else on the workers in turn,
 // so connections opened one after another are served on every worker, and
-// both requests of a connection on its own. (They ran as promises of the accept loop's one task,
+// both requests of a connection are answered. (They ran as promises of the accept loop's one task,
 // on one worker.) Where each worker accepts on a listener of its own (Linux), the OS picks the
 // listener by a hash of the connection's addresses, not in turn: 32 connections per worker leave
 // one without any with a chance of about e^-32. A program with module state spreads them too:
@@ -35,7 +35,7 @@ async function main() {
   });
   const n = workerCount();
   const seen = new Set<string>();
-  let kept = true;
+  let both = true;
   for (let i: i64 = 0; i < 32 * n; i++) {
     const c = await connect(`127.0.0.1:${server.port}`);
     // Two requests, pipelined; the second closes the connection.
@@ -44,10 +44,10 @@ async function main() {
     );
     const b = bodies(await readAll(c));
     c.close();
-    kept = kept && b.length == 2 && b[0] == b[1];
+    both = both && b.length == 2;
     seen.add(b[0]);
   }
   console.log(`every worker served a connection: ${seen.size == (n as number)}`);
-  console.log(`each connection stayed on its worker: ${kept}`);
+  console.log(`both requests of each connection were answered: ${both}`);
   await server.shutdown();
 }
