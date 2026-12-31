@@ -37,7 +37,7 @@ pub(super) struct Differential {
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
     /// What the running version counts.
-    seed: velt_vir::CountedSeed,
+    pub(super) seed: velt_vir::CountedSeed,
     /// The closures of the last version (`Session::closures`).
     pub(super) closures: std::sync::Arc<velt_sema::ClosureNames>,
 }

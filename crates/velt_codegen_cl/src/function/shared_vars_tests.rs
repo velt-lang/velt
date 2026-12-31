@@ -235,3 +235,37 @@ fn a_function_with_an_arm_for_each_type_has_the_variables_of_one_arm() {
     let f = &small.funcs[0];
     assert!(plan(f, |_| true).is_none());
 }
+
+/// The same of locals in memory and their stack slots (`slots`): a call that unwinds leaves what was there.
+#[test]
+fn a_read_finds_what_its_own_local_was_given_in_memory() {
+    let mut r = Random(0x2545_f491_4f6c_dd1d);
+    let mut sharing = 0;
+    for round in 0..8000 {
+        let (locals, blocks) = (3 + r.below(12), 4 + r.below(30));
+        let f = random(&mut r, locals, blocks);
+        // All but the parameter and the flag, which keep a place of their own.
+        let memory: Vec<bool> = (0..f.locals.len()).map(|i| i == 1 || i > 2).collect();
+        let slots = super::slots::plan(&Program::default(), &f, &memory, &|_| false);
+        let slots = slots.expect("a plan").local_slot;
+        let first = |i: usize| slots.iter().position(|s| *s == slots[i]).unwrap_or(i) as u32;
+        let own = |i: usize| if memory[i] { first(i) } else { i as u32 };
+        let with: Vec<u32> = (0..slots.len()).map(own).collect();
+        sharing += (0..).zip(&with).filter(|(i, w)| i != *w).count();
+        for _ in 0..30 {
+            let walk = Walk {
+                with: &with,
+                own: vec![None; with.len()],
+                shared: vec![None; with.len()],
+                writes: 0,
+            };
+            if let Some(b) = walk.wrong(&mut r, &f) {
+                panic!(
+                    "round {round}: bb{b} reads another's value, {with:?}:\n{:#?}",
+                    f.blocks
+                );
+            }
+        }
+    }
+    assert!(sharing > 4000, "only {sharing} locals shared a slot");
+}

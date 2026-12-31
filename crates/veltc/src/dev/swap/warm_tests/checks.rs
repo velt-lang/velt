@@ -683,6 +683,15 @@ function main() { far(\"b a\"); seen({ q: 1 }); }
         (copy, "try { n += 1; } catch { n = 2; }"),
     ];
     series(src, &edits);
+    let methods = "class Base { n = 1; go(): void { this.n += 1; } }
+class Sub extends Base { override go(): void { super.go(); this.n *= 3; } }
+function main() { const s: Base = new Sub(); s.go(); console.log(s.n); }
+";
+    series(methods, &[("super.go(); this.n *= 3;", "this.n *= 3;")]);
+    series(
+        methods,
+        &[("this.n *= 3;", "this.n *= 3; super.go(); super.go();")],
+    );
     // The first read, write and call of a member of an `any`: warm, or cold for what it needs of std.
     for to in [
         "const a: any = { q: n }; n += a.q as number;",
