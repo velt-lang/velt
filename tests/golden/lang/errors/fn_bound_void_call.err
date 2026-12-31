@@ -1,4 +1,0 @@
-fn_bound_void_call.velt:5:10: error: mismatched types
-fn_bound_void_call.velt:7:5: error: the type `(f64) => f64` does not satisfy the constraint `() => void`
-fn_bound_void_call.velt:8:5: error: the type `f64` does not satisfy the constraint `() => void`
-fn_bound_void_call.velt:15:23: error: mismatched types
