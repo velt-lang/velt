@@ -83,6 +83,7 @@ mod names;
 mod one_for_functions;
 mod rc;
 mod slot_uses;
+pub(crate) mod table_slots;
 mod thunk;
 mod trace;
 mod trace_dyn;

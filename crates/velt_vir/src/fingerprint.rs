@@ -56,6 +56,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHasher;
 
+use crate::asked_slots;
 use crate::vir::{
     AggId, BasicBlock, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue,
     StaticId, Stmt, Terminator, Ty,
@@ -339,8 +340,15 @@ impl<'p> Canon<'p> {
         let depth = path.len();
         path.push(id);
         // The bytes by their hash: written out as text they were most of a build's time here.
-        let bytes = fingerprint_of(data.bytes.as_slice());
-        let mut out = format!("{} {} {bytes:x}", data.align, data.bytes.len());
+        // A type's table is the same whatever the program asks of an `any` (`asked_slots`).
+        let table = match self.mode {
+            Mode::HotReload => asked_slots::table(self.program, data),
+            Mode::Link => None,
+        };
+        let without = table.map(|t| asked_slots::bytes_without(self.program, t, data));
+        let bytes = without.as_deref().unwrap_or(&data.bytes);
+        let (len, bytes) = (bytes.len(), fingerprint_of(bytes));
+        let mut out = format!("{} {len} {bytes:x}", data.align);
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -354,6 +362,9 @@ impl<'p> Canon<'p> {
             let _ = write!(out, " {symbol} {:?}", data.linkage);
         }
         for (offset, target) in &data.relocs {
+            if table.is_some_and(|t| asked_slots::is_asked(self.program, t, *offset, target)) {
+                continue;
+            }
             let _ = write!(out, " @{offset}=");
             let on_path = path.iter().position(|p| p == target_static(target));
             match target {

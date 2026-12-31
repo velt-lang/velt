@@ -95,6 +95,9 @@ fn ambiguous_change(old: &Facts, new: &Facts) -> Option<String> {
     keys.first().map(|k| ambiguous(k))
 }
 
+/// Why a version is not swapped in where one before the running one had another table.
+pub(crate) const TABLES_CHANGED: &str = "the tables of some types changed";
+
 /// Why a version is not swapped in, as [`classify`] and `kept::Kept::change` say it.
 pub(crate) const MAIN_CHANGED: &str = "main changed (it already ran)";
 
@@ -121,6 +124,20 @@ fn table_change(old: &Facts, new: &Facts) -> Option<String> {
         })
         .map(|(name, _)| name)
         .collect();
+    // Another function or number in a slot; and one is filled in the one table there is of its contents:
+    // where a program has two, neither is it.
+    let other = |print: &Fingerprint| {
+        let (Some(had), Some(now)) = (old.asked.get(print), new.asked.get(print)) else {
+            return false;
+        };
+        let twice = new.repeated.contains(print) || old.repeated.contains(print);
+        (now.iter()).any(|(at, what)| had.get(at).map_or(twice, |was| was != what))
+    };
+    let others: FxHashSet<&Fingerprint> = new.asked.keys().filter(|p| other(p)).collect();
+    if !others.is_empty() {
+        let of = |prints: &FxHashSet<Fingerprint>| prints.iter().any(|p| others.contains(p));
+        names.extend((new.type_tables.iter()).filter(|t| of(t.1)).map(|t| t.0));
+    }
     names.sort();
     (names.first()).map(|name| format!("the table of {} changed", roles::display_type(name)))
 }
@@ -220,6 +237,8 @@ pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String
             let name = roles::display(roles::within(k));
             !old.leaving.iter().any(|of| name.starts_with(of.as_str()))
         })
+        // (One in a slot that the program asks for no more is called by nobody.)
+        .filter(|k| !velt_vir::asked_slots::fills_one(k))
         .min_by_key(|k| (k.starts_with("_G"), *k))?;
     let name = roles::display(roles::within(key));
     Some(format!(

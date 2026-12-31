@@ -54,6 +54,11 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    /// The contents of static `i` of the next version, as `Facts::tables` has them.
+    pub fn static_print(&self, i: usize) -> Fingerprint {
+        self.names.static_fingerprint(StaticId(i as u32))
+    }
+
     /// The functions the running version, whose facts are `facts`, has with code that may make
     /// other values ([`super::classify::changed_functions`]).
     pub fn functions(&self, facts: &Facts) -> Vec<String> {
@@ -110,6 +115,11 @@ impl Kept {
     /// The contents of static `i` of the running version, as `Facts::tables` has them.
     pub fn static_print(&self, i: usize) -> Fingerprint {
         self.names.static_fingerprint(StaticId(i as u32))
+    }
+
+    /// The statics that `program`, the next version, has beside those of the running one.
+    pub fn added_statics(&self, program: &Program) -> std::ops::Range<usize> {
+        self.statics.len()..program.statics.len()
     }
 
     /// Compare `program`, of which what isn't `changed` is as in the running version, with

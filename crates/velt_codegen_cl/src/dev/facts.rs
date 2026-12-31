@@ -75,6 +75,8 @@ pub(crate) struct Facts {
     /// lack: those made before keep their code ([`super::DevSession::may_leave`]). None but while the
     /// two are compared.
     pub leaving: Vec<String>,
+    /// The slots filled as the program asks for them, by the contents of their table, which leave them out.
+    pub asked: super::tables::Asked,
 }
 
 /// The module state of a version (module-level `let`s, velt_vir lower/module_state.rs): one
@@ -117,6 +119,7 @@ impl Facts {
             repeated,
             type_tables: FxHashMap::default(),
             leaving: vec![],
+            asked: asked(program, &canon),
         };
         for data in &program.statics {
             for (_, target) in &data.relocs {
@@ -173,6 +176,8 @@ impl Facts {
         );
         add_table(&mut tables, canon, id, s);
         (self.tables, self.repeated) = tables;
+        let print = || canon.static_fingerprint(id);
+        super::tables::note_asked(&mut self.asked, program, s, print);
         if let Some(name) = table_type(program, s) {
             let prints = self.type_tables.entry(name.to_string()).or_default();
             prints.insert(canon.static_fingerprint(id));
@@ -331,6 +336,16 @@ fn tables(
     let mut out = Default::default();
     for (i, s) in program.statics.iter().enumerate() {
         add_table(&mut out, canon, StaticId(i as u32), s);
+    }
+    out
+}
+
+/// [`Facts::asked`] of `program`.
+fn asked(program: &Program, canon: &Canon) -> super::tables::Asked {
+    let mut out = FxHashMap::default();
+    for (i, s) in program.statics.iter().enumerate() {
+        let print = || canon.static_fingerprint(StaticId(i as u32));
+        super::tables::note_asked(&mut out, program, s, print);
     }
     out
 }

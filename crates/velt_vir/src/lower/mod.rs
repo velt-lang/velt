@@ -418,7 +418,7 @@ use crate::vir::{
 use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
-pub(crate) use glue::Glue;
+pub(crate) use glue::{table_slots, Glue};
 // The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
 #[cfg(test)]

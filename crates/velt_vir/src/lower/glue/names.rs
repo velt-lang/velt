@@ -4,7 +4,7 @@ use super::Glue;
 
 impl Glue {
     /// What its kind is called.
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Glue::Drop => "drop",
             Glue::Clone => "clone",

@@ -7,8 +7,8 @@ use velt_vir::vir::{Const, ExternId, Function, Program, StaticId};
 
 use super::super::positions;
 use super::{
-    function_facts, layouts, main_code, module_state, references, symbol, tables, type_tables,
-    unused_by, Facts, FunctionFacts, PinnedStatics, StateHooks, AT_A_TIME,
+    asked, function_facts, layouts, main_code, module_state, references, symbol, tables,
+    type_tables, unused_by, Facts, FunctionFacts, PinnedStatics, StateHooks, AT_A_TIME,
 };
 
 /// What making the code of a whole program goes by besides its [`Facts`] ([`Facts::read`]).
@@ -105,6 +105,7 @@ impl Facts {
             repeated,
             type_tables: FxHashMap::default(),
             leaving: vec![],
+            asked: asked(program, canon),
         };
         facts.layouts = layouts(program, canon);
         for data in &program.statics {

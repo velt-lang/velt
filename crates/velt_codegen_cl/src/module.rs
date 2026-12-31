@@ -509,9 +509,19 @@ pub(crate) fn declare_all<M: Module>(
         });
     }
     let seh_pads = crate::eh_pads::declare(module, call_conv, has_pads, &mut eh_unwind)?;
+    let mut roomy = match naming {
+        Naming::Dev(..) => crate::dev::positions::texts(program),
+        _ => Default::default(),
+    };
+    // A later version of `velt dev` fills slots of a type's table.
+    let tables = match naming {
+        Naming::Dev(..) => crate::dev::tables::whole(program),
+        _ => Default::default(),
+    };
     let mut statics = Vec::with_capacity(program.statics.len());
     for (i, s) in program.statics.iter().enumerate() {
         let (symbol, linkage, writable) = static_declaration(naming, i, s);
+        let writable = writable || tables.contains_key(&i);
         let declared = match symbol {
             Some(symbol) => module.declare_data(&symbol, linkage, writable, false),
             None => module.declare_anonymous_data(writable, false),
@@ -523,10 +533,7 @@ pub(crate) fn declare_all<M: Module>(
         externs: &externs,
         statics: &statics,
     };
-    let mut roomy = match naming {
-        Naming::Dev(..) => crate::dev::positions::texts(program),
-        _ => Default::default(),
-    };
+    roomy.extend(tables);
     // Defined after all declarations: relocations may point at any function, extern or static.
     for (i, s) in program.statics.iter().enumerate() {
         if naming.defines_static(i, s) {

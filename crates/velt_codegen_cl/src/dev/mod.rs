@@ -36,6 +36,7 @@ mod refresh;
 mod roles;
 mod running;
 mod statics;
+pub(crate) mod tables;
 mod told;
 mod trampoline;
 mod version;
@@ -347,6 +348,14 @@ impl DevSession {
         let whole = verifies().then(|| running.clone());
         let start = std::time::Instant::now();
         let mut change = kept.change(running, program, changed)?;
+        // A table that an earlier version had, which may lack what this one asks for.
+        let back = |i: usize| {
+            velt_vir::asked_slots::table(program, &program.statics[i]).is_some()
+                && self.tables.contains_key(&change.static_print(i))
+        };
+        if kept.added_statics(program).any(back) {
+            return None;
+        }
         if let Some(old) = &whole {
             let new = Facts::update(old, program, &changed.functions);
             let decision = classify::classify(old, &new);
@@ -409,6 +418,7 @@ impl DevSession {
                 state: desc.is_some(),
                 desc: desc.and_then(|d| part.statics.get(&d).copied()),
                 tables: part.statics.iter().filter_map(table).collect(),
+                empty: vec![],
             };
             timings.push(("part", start.elapsed()));
             let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
@@ -498,8 +508,14 @@ impl DevSession {
                 keys.retain(|k| !(same_sources && facts.main.contains(k)));
                 // State::New also covers programs without any module state.
                 let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
+                let tables = facts.tables.iter().map(|(&print, &i)| (print, i));
+                let Some(empty) = self.empty_slots(program, tables) else {
+                    return Ok(Reload::Restart(classify::TABLES_CHANGED.into()));
+                };
                 // Nothing compiled (e.g. only comments changed): no new module either.
-                if !keys.is_empty() {
+                if keys.is_empty() {
+                    self.fill(&empty)?;
+                } else {
                     let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                     let start = std::time::Instant::now();
                     let defined: Vec<usize> = (program.funcs.iter().enumerate())
@@ -518,7 +534,8 @@ impl DevSession {
                         Err(why) => return Ok(Reload::Restart(why)),
                     };
                     let own = |i: usize| part.statics.get(&i).copied();
-                    let statics = Statics::of(facts, own);
+                    let mut statics = Statics::of(facts, own);
+                    statics.empty = empty;
                     timings.push(("part", start.elapsed()));
                     let coming = (&define, Coming::Later(first));
                     self.install(&part.program, coming, &statics, state, timings)?;
@@ -617,12 +634,13 @@ impl DevSession {
             let at = ids.iter().filter_map(|i| version.statics.get(i).copied());
             self.positions.insert(key.to_string(), at.collect());
         }
+        self.take_in(program, &version, new_slots)?;
+        self.fill(&statics.empty)?;
         for (print, i) in own_tables {
             if let Some(&address) = version.statics.get(&i) {
                 self.tables.insert(print, address);
             }
         }
-        self.take_in(program, &version, new_slots)?;
         // The program finds what to run again before it reaches the new descriptor.
         let told = match (state, before, self.module_desc) {
             (State::Over(again), Some(before), Some(desc)) => {

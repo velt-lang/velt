@@ -176,6 +176,7 @@ pub const STR_TEXT_AGG_NAME: &str = "string text";
 pub const OBJECT_AGG_SUFFIX: &str = " object";
 
 pub mod arch;
+pub mod asked_slots;
 pub mod atomic;
 pub mod c_abi;
 pub mod c_struct_abi;

@@ -13,6 +13,8 @@ pub(super) struct Statics {
     pub(super) desc: Option<usize>,
     /// The tables that code may tell apart by address, by contents (`Facts::tables`).
     pub(super) tables: Vec<(Fingerprint, usize)>,
+    /// The slots to fill in the running program's tables, those of the whole program where this is a part.
+    pub(super) empty: Vec<super::tables::Empty>,
 }
 
 impl Statics {
@@ -25,6 +27,7 @@ impl Statics {
             .filter_map(|(&print, &i)| Some((print, index(i)?)));
         Statics {
             tables: tables.collect(),
+            empty: vec![],
             state: desc.is_some(),
             desc: desc.and_then(&index),
         }

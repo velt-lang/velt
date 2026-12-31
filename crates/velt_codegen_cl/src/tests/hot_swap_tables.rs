@@ -1,12 +1,14 @@
 //! A type's tables across `DevSession::reload` (#5220): code tells what an `any` holds by the
 //! address of its type's table, so every version uses one copy of a table that is the same, and a
-//! version where a type's table is another one restarts.
+//! version where a type's table is another one restarts. But for what it has as the program asks for it
+//! (`velt_vir::asked_slots`), which is written into that copy.
 
 use velt_vir::vir::Ty::*;
 
 use super::jit::stub_symbols;
 use super::*;
 use crate::{DevSession, Reload};
+use velt_vir::asked_slots::CYCLES;
 
 /// `made`, which gives the address of the table of `Pair` as code that makes an `any` stores it,
 /// and `told`, which gives it as code that converts one compares with (one of them edited at a
@@ -78,6 +80,131 @@ fn a_changed_table_restarts() {
     let reason = "the table of Pair changed".to_string();
     assert_eq!(outcome, Ok(Reload::Restart(reason)));
     assert_eq!(main(), 1);
+}
+
+/// The slot of the table of `Pair` that is filled as the program asks for it, past the end of the table
+/// without.
+const ASKED: u32 = 24;
+
+/// `made` gives the address of the table of `Pair`; `asks`, called for `velt_main`, calls what the slot
+/// [`ASKED`] of it holds, which returns `asks`, or without returns -1. With `twice` the program has the table
+/// two times. `cycles`: the number in the slot for the collection of cycles.
+fn asking(asks: Option<i64>, twice: bool, cycles: u8) -> Program {
+    let (mut pb, _) = ProgramBuilder::new();
+    let mut fb = FuncBuilder::internal("_Ganytruthy_4Pair", &[], Unit);
+    let b = fb.block();
+    fb.term(b, Terminator::Return(Operand::Const(Const::Unit, Unit)));
+    let mut relocs = vec![(0, Const::Func(pb.add(fb.finish())))];
+    if let Some(n) = asks {
+        let mut fb = FuncBuilder::internal("_Ganynumber_4Pair", &[], I32);
+        let b = fb.block();
+        fb.term(b, Terminator::Return(int(n.into(), I32)));
+        relocs.push((ASKED, Const::Func(pb.add(fb.finish()))));
+    }
+    let mut bytes = vec![0u8; if asks.is_some() { 32 } else { 16 }];
+    if cycles != 0 {
+        bytes.resize(CYCLES as usize + 8, 0);
+        bytes[CYCLES as usize] = cycles;
+    }
+    let table = pb.stat_with(&bytes, 8, relocs.clone());
+    let mut address = |name: &str, table| {
+        let mut fb = FuncBuilder::internal(name, &[], U64);
+        let a = fb.local(U64);
+        let b = fb.block();
+        let at = Operand::Const(Const::Static(table), Ptr);
+        fb.assign(b, a, Rvalue::Cast(at, U64));
+        fb.term(b, Terminator::Return(copy_local(a)));
+        pb.add(fb.finish())
+    };
+    let made = address("made", table);
+    if twice {
+        let other = pb.stat_with(&bytes, 8, relocs);
+        let mut fb = FuncBuilder::internal("other", &[], U64);
+        let a = fb.local(U64);
+        let b = fb.block();
+        let at = Operand::Const(Const::Static(other), Ptr);
+        fb.assign(b, a, Rvalue::Cast(at, U64));
+        fb.term(b, Terminator::Return(copy_local(a)));
+        pb.add(fb.finish());
+    }
+    let mut fb = FuncBuilder::internal("asks", &[], I32);
+    let ret = fb.local(I32);
+    let b = fb.block();
+    match asks {
+        None => fb.term(b, Terminator::Return(int(-1, I32))),
+        Some(_) => {
+            let (at, slot, code) = (fb.local(U64), fb.local(Ptr), fb.local(Ptr));
+            let next = fb.call(b, Callee::Func(made), vec![], Some(Place::local(at)));
+            let there = Rvalue::Binary(BinOp::Add, copy_local(at), int(ASKED.into(), U64));
+            fb.assign(next, at, there);
+            fb.assign(next, slot, Rvalue::Cast(copy_local(at), Ptr));
+            let word = Place {
+                local: slot,
+                proj: [Proj::Deref(Ptr)].into(),
+            };
+            fb.assign(next, code, Rvalue::Use(Operand::Copy(word)));
+            let callee = Callee::ptr(copy_local(code), vec![], I32);
+            let next = fb.call(next, callee, vec![], Some(Place::local(ret)));
+            fb.term(next, Terminator::Return(copy_local(ret)));
+        }
+    }
+    let asks = pb.add(fb.finish());
+    // (Not by `main` itself, whose code has run.)
+    let mut fb = FuncBuilder::internal("run", &[], I32);
+    let ret = fb.local(I32);
+    let b = fb.block();
+    let next = fb.call(b, Callee::Func(asks), vec![], Some(Place::local(ret)));
+    fb.term(next, Terminator::Return(copy_local(ret)));
+    let run = pb.add(fb.finish());
+    let (mut fb, b) = main_fb();
+    let ret = fb.local(I32);
+    let next = fb.call(b, Callee::Func(run), vec![], Some(Place::local(ret)));
+    fb.term(next, Terminator::Return(copy_local(ret)));
+    pb.add(fb.finish());
+    pb.p
+}
+
+/// What the program asks of an `any` for the first time is written into the running table, whose address
+/// `made`, never compiled again, gives. It stays there when no longer asked for, and runs the newest code when
+/// it is again.
+#[test]
+fn a_slot_asked_for_later_is_filled_in_place() {
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&asking(None, false, 0)).expect("load").main();
+    assert_eq!(main(), -1);
+    for (asks, functions) in [(Some(7), 2), (Some(8), 1), (None, 1), (Some(9), 2)] {
+        let outcome = session.reload(&asking(asks, false, 0));
+        assert_eq!(outcome, Ok(Reload::Swapped { functions }), "{asks:?}");
+        assert_eq!(i64::from(main()), asks.unwrap_or(-1));
+    }
+}
+
+/// Of two tables that are the same none is the one to fill.
+#[test]
+fn a_slot_of_a_table_there_is_twice_restarts() {
+    let mut session = DevSession::new(&stub_symbols());
+    let main = session.load(&asking(None, true, 0)).expect("load").main();
+    let outcome = session.reload(&asking(Some(7), true, 0));
+    let reason = "the table of Pair changed".to_string();
+    assert_eq!(outcome, Ok(Reload::Restart(reason)));
+    assert_eq!(main(), -1);
+}
+
+/// The slot for the collection of cycles holds a number that says what the type is: filled where there was none,
+/// kept where nobody asks, and never another one.
+#[test]
+fn a_number_in_a_slot_is_kept_and_never_another() {
+    let mut session = DevSession::new(&stub_symbols());
+    session.load(&asking(None, false, 0)).expect("load");
+    let mut reload = |asks, cycles| session.reload(&asking(asks, false, cycles)).unwrap();
+    let swapped = |functions| Reload::Swapped { functions };
+    assert_eq!(reload(None, 1), swapped(0));
+    assert_eq!(reload(Some(3), 1), swapped(2));
+    let changed = "the table of Pair changed".to_string();
+    assert_eq!(reload(Some(3), 2), Reload::Restart(changed));
+    assert_eq!(reload(Some(4), 0), swapped(1));
+    let changed = "the tables of some types changed".to_string();
+    assert_eq!(reload(Some(4), 2), Reload::Restart(changed));
 }
 
 /// `told` reads a word of a static that names a type's glue and says something of the code (what a closure that a
