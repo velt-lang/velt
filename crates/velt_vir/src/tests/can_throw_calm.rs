@@ -113,10 +113,18 @@ fn what_throws_is_found_past_the_quiet_functions() {
 /// are read, in every test of this crate that solves a program).
 #[test]
 fn bodies_are_read_the_same_on_several_threads() {
-    let before = crate::lower::BESIDE.get();
+    let before = crate::lower::BESIDE.get().0;
     lower_src(SRC);
-    let read = crate::lower::BESIDE.get() - before;
+    let read = crate::lower::BESIDE.get().0 - before;
     assert!(read > 20, "{read} bodies were compared");
+}
+
+/// What else takes a walk over every body is found beside what throws, once in a build.
+#[test]
+fn other_answers_are_found_beside_it() {
+    let before = crate::lower::BESIDE.get().1;
+    lower_src(SRC);
+    assert_eq!(crate::lower::BESIDE.get().1 - before, 3);
 }
 
 /// A reload whose bodies call and throw what they did keeps the answers; one that calls another

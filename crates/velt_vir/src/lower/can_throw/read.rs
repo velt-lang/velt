@@ -20,12 +20,6 @@ use crate::lower::known_calls::Calls;
 const CHUNK: usize = 64;
 const FEW: usize = 2_048;
 
-#[cfg(test)]
-thread_local! {
-    /// How many bodies were read on four threads too, and compared.
-    pub(crate) static BESIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// What a body has, or the first values of a class's fields or a constant's.
 #[derive(PartialEq)]
 pub(super) struct Had {
@@ -114,7 +108,10 @@ impl Reader<'_> {
         {
             let beside = self.all_by(7, 0, of, calls, 4);
             assert!(all == beside, "four threads read what one doesn't");
-            BESIDE.with(|n| n.set(n.get() + all.iter().flatten().count()));
+            super::BESIDE.with(|n| {
+                let (read, found) = n.get();
+                n.set((read + all.iter().flatten().count(), found));
+            });
         }
         all
     }

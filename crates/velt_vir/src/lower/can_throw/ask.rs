@@ -101,7 +101,7 @@ impl Cx<'_> {
         let calm = self.with_calm(o, |c| c.all(p)).unwrap_or_default();
         let checked = cfg!(debug_assertions) || strict();
         let some = !calm.is_empty();
-        let c = Rc::new(self.solve(o, calm));
+        let c = Rc::new(self.with_others_beside(o, |cx| cx.solve(o, calm)));
         // (After it: what the whole is found by, `known_calls`, stays.)
         // (Solved a second time only where the checks are on.)
         if let Some(d) = (checked && some).then(|| self.difference(o, &c)).flatten() {

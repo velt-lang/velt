@@ -23,6 +23,7 @@
 mod again;
 mod array_views;
 mod ask;
+mod beside;
 mod calm;
 mod edits;
 mod generated;
@@ -62,14 +63,14 @@ use types::{alike, fill};
 use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
+#[cfg(test)]
+pub(crate) use beside::BESIDE;
 pub(super) use calm::Calm;
 use made::Made;
 #[cfg(test)]
 pub(crate) use made::MADE_COMPARED;
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses, solved_in};
-#[cfg(test)]
-pub(crate) use read::BESIDE;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 pub(super) use standing::Standing;

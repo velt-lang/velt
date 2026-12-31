@@ -261,6 +261,7 @@ fn lower_passes<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+        cx.glue_slots.keep_all = want_seed || glue::demand_off();
         // Before anything asks what throws: instances that share a body have one answer.
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.packs_after = opts.packs_after.filter(|_| opts.asked.is_none());
@@ -300,7 +301,6 @@ fn lower_passes<'h>(
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
-        cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
