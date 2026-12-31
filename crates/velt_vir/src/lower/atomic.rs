@@ -422,6 +422,23 @@ impl Cx<'_> {
         }
     }
 
+    /// Has a value of `t` an `Atomic` among its own words, not in an array or an object it holds? A copy
+    /// of those words is another atomic.
+    pub(super) fn atomic_within(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        let t = self.ph_rep(t);
+        if !seen.insert(t) || self.is_class(t) {
+            return false;
+        }
+        match self.kind(t) {
+            TyKind::Adt(d, _) if is_atomic(self, d) => true,
+            TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
+                let parts = self.part_types(t);
+                parts.into_iter().any(|p| self.atomic_within(p, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// `span`, or the user code being lowered when `span` is in the standard library (a copy
     /// in `slice` is reported at the user's `s.items.slice()`).
     pub(super) fn user_span(&self, span: velt_common::Span) -> velt_common::Span {

@@ -291,7 +291,7 @@ impl FnCx<'_, '_> {
         let mark = self.cx.object_copies.mark();
         let mut probe = self.error_expr(span);
         probe.ty = from;
-        let converts = self.try_coerce(probe, to).is_ok();
+        let converts = self.would_convert(probe, to);
         self.cx.object_copies.rollback(mark);
         converts
     }

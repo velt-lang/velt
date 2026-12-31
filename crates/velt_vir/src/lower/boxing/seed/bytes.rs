@@ -187,6 +187,7 @@ impl CountedSeed {
             collections_run_code,
             any_call_keys,
             any_write_keys,
+            std_uses,
             proxies: proxied,
             no_await_steps,
             traced: all_traced,
@@ -211,7 +212,14 @@ impl CountedSeed {
             sets(out, s);
         }
         sets(out, in_cells);
-        for s in [any_call_keys, any_write_keys, modules, keeping, slots] {
+        for s in [
+            any_call_keys,
+            any_write_keys,
+            std_uses,
+            modules,
+            keeping,
+            slots,
+        ] {
             texts(out, s.iter());
         }
         for f in [own_flags, unseeded_flags, asks] {
@@ -223,7 +231,7 @@ impl CountedSeed {
             no_await_steps,
             for_build,
             outgrown,
-            started,
+            &started.0,
             borrowed,
         ] {
             flag(out, *f);
@@ -279,6 +287,7 @@ impl CountedSeed {
             in_cells,
             any_call_keys: read_set(c)?,
             any_write_keys: read_set(c)?,
+            std_uses: read_set(c)?,
             modules: read_set(c)?,
             keeping: read_set(c)?,
             slots: read_set(c)?,
@@ -290,7 +299,7 @@ impl CountedSeed {
             no_await_steps: read_flag(c)?,
             for_build: read_flag(c)?,
             outgrown: read_flag(c)?,
-            started: read_flag(c)?,
+            started: super::Started(read_flag(c)?),
             borrowed: read_flag(c)?,
             made: c.list(|c| Some((c.text()?, read_made(c)?, c.list(Chunks::text)?)))?,
             iface_tables: {

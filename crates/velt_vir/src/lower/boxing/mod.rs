@@ -56,7 +56,7 @@ pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
-pub(super) use seed::Names;
+pub(super) use seed::{Names, Started};
 pub(super) use tuples::calls_back;
 
 /// `Boxing::env_traced`: closure instances per cycle key.

@@ -437,6 +437,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         entry_facts: None,
         known: None,
         same: None,
+        std_before: &[],
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

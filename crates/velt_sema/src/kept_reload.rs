@@ -136,6 +136,10 @@ pub(crate) struct ForReload {
     /// The std modules the driver served for the check, which the kept check owns: a pass after the
     /// bodies that asks for one gets it, as it did in the check.
     pub served: Option<&'static crate::StdLoads>,
+    /// The parts of std that the versions before this one used ([`crate::Loads::std_before`]).
+    pub std_before: std::sync::Arc<rustc_hash::FxHashSet<String>>,
+    /// Those of them that came after the kept check, whose blocks of std's code are still to be walked.
+    pub std_since: Vec<String>,
     /// The bodies are checked again: what a pass asks for is given from `served`. (A body that asks
     /// for a module it didn't need before is refused, `body::lazy_std::reach_again`.)
     pub past_bodies: bool,
@@ -219,11 +223,17 @@ pub(crate) enum Member {
     Static(usize),
 }
 
-/// The function named `name` among `cx`'s definitions.
+/// The function named `name` among `cx`'s definitions, or the module constant after `const `.
 pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| DefId(i as u32))
-        .find(|&d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) && cx.fn_info(d).name == name)
+    let constant = name.strip_prefix("const ");
+    let is = |d: &DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name == name,
+        DefInfo::Global(g) => Some(&*g.name) == constant,
+        _ => false,
+    };
+    (0..cx.defs.len() as u32)
+        .map(DefId)
+        .find(is)
         .ok_or_else(|| format!("no function `{name}`"))
 }
 
