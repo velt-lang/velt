@@ -35,7 +35,7 @@ thread_local! {
     static LEFT: RefCell<Option<&'static str>> = const { RefCell::new(Some(NONE_KEPT)) };
 }
 
-const NONE_KEPT: &str = "no answer is kept";
+pub(crate) const NONE_KEPT: &str = "no answer is kept";
 
 /// Why this thread's last check looked for the views of the whole program, once: `None`, it didn't.
 pub(crate) fn left() -> Option<&'static str> {
@@ -105,12 +105,15 @@ fn asked(cx: &Ctx) -> bool {
 /// Looks for the views of `cx`, the kept check's after its passes, and keeps what is found.
 ///
 /// `from`: how many types the kept context has.
-pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
+pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Result<Kept, &'static str> {
     if !asked(cx) || crate::error_count(cx) > 0 {
-        return None;
+        return Err(NONE_KEPT);
     }
     // The passes after the look make types too, which a reload that comes to it doesn't have.
-    let (before, after) = cx.for_reload.types_at_look?;
+    let (before, after) = cx
+        .for_reload
+        .types_at_look
+        .ok_or("no answer is kept: the check made no look")?;
     cx.with_types_kept(|cx| cx.start_views());
     let (tables, types) = (tables(cx), types(cx, from..before));
     let at = cx.ty.table.len();
@@ -125,16 +128,16 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
         }
     }
     if cx.ty.table.len() != at {
-        return None;
+        return Err("no answer is kept: what is noted for it makes a type");
     }
     let mut noted = Noted::default();
     let accepted = cx.with_types_kept(|cx| cx.find_accepted(false, &mut noted));
     // What a look adds to what it reads (the types generic code casts to) an answer taken would leave out.
     if grown(&tables, &self::tables(cx)) {
-        return None;
+        return Err("no answer is kept: the look adds to what it reads");
     }
     if cx.ty.table.len() != at {
-        return None;
+        return Err("no answer is kept: another look makes another type");
     }
     let made = (before..after)
         .map(|t| cx.ty.table.kind(TyId(t as u32)).clone())
@@ -156,7 +159,10 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
         newly: views.newly.clone(),
     };
     let known = |t: &TyId| (t.0 as usize) < after;
-    kept.answers().iter().all(known).then_some(kept)
+    match kept.answers().iter().all(known) {
+        true => Ok(kept),
+        false => Err("no answer is kept: it names a type made after the look"),
+    }
 }
 
 impl Kept {
@@ -375,8 +381,8 @@ impl<'m> Ctx<'m> {
         let views = &self.object_impls.views;
         let before = (views.casts.clone(), views.newly.clone());
         let found = match rules.views_kept() {
-            Some(kept) => self.by_kept(&rules, kept, &other),
-            None => Err(NONE_KEPT),
+            Ok(kept) => self.by_kept(&rules, kept, &other),
+            Err(why) => Err(why),
         };
         LEFT.set(found.as_ref().err().copied());
         let found = match found {

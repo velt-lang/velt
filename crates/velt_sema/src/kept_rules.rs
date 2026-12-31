@@ -129,7 +129,7 @@ pub(crate) struct Rules<'m> {
     /// Of the checks that go down the calls (`crate::kept_calls`), and how many types the kept context has.
     calls: OnceCell<crate::kept_calls::Kept>,
     /// Which views of objects the program may make (`crate::view_refusal::kept`); `None`: it isn't asked.
-    views: OnceCell<Option<crate::view_refusal::kept::Kept>>,
+    views: OnceCell<Result<crate::view_refusal::kept::Kept, &'static str>>,
     types: usize,
     /// It may convert an `any` to a type parameter: so until a check looked.
     generic_conversions: Cell<bool>,
@@ -480,8 +480,9 @@ impl<'m> Rules<'m> {
         self.calls.get()
     }
 
-    pub(crate) fn views_kept(&self) -> Option<&crate::view_refusal::kept::Kept> {
-        self.views.get()?.as_ref()
+    pub(crate) fn views_kept(&self) -> Result<&crate::view_refusal::kept::Kept, &'static str> {
+        let kept = self.views.get().map(|v| v.as_ref().map_err(|why| *why));
+        kept.unwrap_or(Err(crate::view_refusal::kept::NONE_KEPT))
     }
 
     /// How many types the kept context has.
