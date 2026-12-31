@@ -345,7 +345,10 @@ throw doesn't always show in the machine values: a text or an object comes back 
 without the tag of an error in front. So the signature holds the size of what each pointer leads to, which the tag
 makes larger (`facts::signature`; not for an async function's step, which only gets frames of its own version). A function that is only
 called by name gets a slot of its own in the version that changes it, with all its callers compiled again; the
-old slot keeps the old code (`Left::resigned`). Where an earlier version took its address a value may call it,
+old slot keeps the old code (`Left::resigned`). A frame that calls it goes on with that code, which is right for a call
+that ends. A loop may never end, and no later edit of the function would show in it; so where any version so far
+calls the function by name in a loop (`rounds.rs`, an async function's and a generator's steps included), the
+program restarts, and says so. Where an earlier version took its address a value may call it,
 and the program restarts.
 
 **Code nobody uses any more.** What an edit leaves of std's functions, or of those the compiler makes for a type of

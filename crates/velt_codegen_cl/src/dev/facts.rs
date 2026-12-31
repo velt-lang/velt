@@ -11,7 +11,7 @@ use velt_vir::vir::{
 };
 
 use super::left::{Layouts, Tables};
-use super::roles;
+use super::{roles, rounds};
 mod read;
 
 pub(crate) use read::Read;
@@ -40,6 +40,8 @@ pub(crate) struct FunctionFacts {
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
     pub address_refs: Vec<String>,
+    /// What it calls by name in a loop ([`super::rounds`]).
+    pub called_again: Box<[u64]>,
 }
 
 /// Facts about a whole version.
@@ -278,6 +280,7 @@ pub(crate) fn function_facts(
         unnumbered,
         pinned_refs,
         address_refs,
+        called_again: rounds::called_again(program, func),
     };
     (fn_facts, main)
 }

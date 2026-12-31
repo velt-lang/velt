@@ -35,6 +35,7 @@ mod part;
 pub(crate) mod positions;
 mod refresh;
 mod roles;
+mod rounds;
 mod running;
 mod statics;
 mod told;

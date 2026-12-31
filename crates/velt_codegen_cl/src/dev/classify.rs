@@ -40,18 +40,28 @@ pub(crate) enum Decision {
     Swap(Vec<String>),
 }
 
-/// Does a call by name alone reach the function of this key?
-type ByName<'a> = &'a dyn Fn(&str) -> bool;
+/// Why the function of this key gets no slot of its own where it is called otherwise
+/// ([`super::left::Left::shares_slot`]); `None`: it gets one.
+type Shares<'a> = &'a dyn Fn(&str) -> Option<Shared>;
+
+/// See [`Shares`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Shared {
+    /// A value may call it, or it is known by its code.
+    Held,
+    /// A loop that may still run calls it.
+    Again,
+}
 
 /// Compare the running version `old` with `new`. `same_sources`: `new` is no edit, but what the sources of `old`
 /// give. `main` goes on as it is then, whatever `new` has for it, and so does a function that only `old` has, for
-/// the values that may still call it. `by_name`: does a function get a slot of its own where it is called
-/// otherwise ([`super::left::Left::is_by_name`])? `callers`: those of the ones that do.
+/// the values that may still call it. `shares`: which functions get no slot of their own where they are called
+/// otherwise? `callers`: those of the ones that do.
 pub(crate) fn classify(
     old: &Facts,
     new: &Facts,
     same_sources: bool,
-    (by_name, callers): (ByName, &[String]),
+    (shares, callers): (Shares, &[String]),
 ) -> Decision {
     let first: [Check; 4] = [
         ambiguous_change,
@@ -64,7 +74,7 @@ pub(crate) fn classify(
         false => &[main_change, removed_entry_point],
     };
     let why = (first.iter().find_map(|check| check(old, new)))
-        .or_else(|| signature_change(old, new, by_name))
+        .or_else(|| signature_change(old, new, shares))
         .or_else(|| of_an_edit.iter().find_map(|check| check(old, new)))
         .or_else(|| shifted_closures(old, new));
     match why {
@@ -85,7 +95,7 @@ pub(crate) fn main_has_state(old: &Facts, new: &Facts) -> bool {
 type Check = fn(&Facts, &Facts) -> Option<String>;
 
 /// Every reason for a restart: one of each kind, and all functions with another signature.
-pub(crate) fn reasons(old: &Facts, new: &Facts, by_name: ByName) -> Vec<String> {
+pub(crate) fn reasons(old: &Facts, new: &Facts, shares: Shares) -> Vec<String> {
     let checks: [Check; 7] = [
         ambiguous_change,
         layout_change,
@@ -96,8 +106,9 @@ pub(crate) fn reasons(old: &Facts, new: &Facts, by_name: ByName) -> Vec<String> 
         shifted_closures,
     ];
     let mut all: Vec<String> = checks.iter().filter_map(|of| of(old, new)).collect();
-    let held = other_signatures(old, new).filter(|key| !by_name(key));
-    all.extend(held.map(|key| other_signature(key)));
+    let held =
+        other_signatures(old, new).filter_map(|key| Some(other_signature(key, shares(key)?)));
+    all.extend(held);
     all
 }
 
@@ -137,11 +148,14 @@ pub(crate) fn ambiguous(key: &str) -> String {
     format!("`{}` has an ambiguous name", roles::display(key))
 }
 
-pub(crate) fn other_signature(key: &str) -> String {
-    format!(
-        "the signature of {} changed",
-        roles::display(roles::within(key))
-    )
+pub(crate) fn other_signature(key: &str, shared: Shared) -> String {
+    let name = roles::display(roles::within(key));
+    match shared {
+        Shared::Held => format!("the signature of {name} changed"),
+        Shared::Again => {
+            format!("the signature of {name} changed, which a loop that may still run calls")
+        }
+    }
 }
 
 pub(crate) fn closures_shifted(parent: &str) -> String {
@@ -223,9 +237,11 @@ fn describe_layout_change(name: &str, before: usize, after: usize) -> String {
     }
 }
 
-fn signature_change(old: &Facts, new: &Facts, by_name: ByName) -> Option<String> {
-    let first = (other_signatures(old, new).filter(|key| !by_name(key))).min();
-    first.map(|key| other_signature(key))
+fn signature_change(old: &Facts, new: &Facts, shares: Shares) -> Option<String> {
+    let first = other_signatures(old, new).filter_map(|key| Some((key, shares(key)?)));
+    first
+        .min()
+        .map(|(key, shared)| other_signature(key, shared))
 }
 
 fn main_change(old: &Facts, new: &Facts) -> Option<String> {

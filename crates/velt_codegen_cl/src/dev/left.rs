@@ -8,9 +8,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::fingerprint::Fingerprint;
 use velt_vir::vir::Program;
 
-use super::classify::{self, Decision};
-use super::facts::{Facts, Signature};
+use super::classify::{self, Decision, Shared};
+use super::facts::{Facts, FunctionFacts, Signature};
 use super::roles;
+use super::rounds;
 use super::running::Running;
 
 /// How each layout of a name is spelled, with its field count ([`Facts::layouts`]).
@@ -26,6 +27,8 @@ pub(super) struct Left {
     tables: Tables,
     /// The functions whose address an earlier version took and the running one doesn't: a value may call them.
     held: FxHashSet<String>,
+    /// What functions of earlier versions that are gone, or others now, call in a loop (`rounds::print`).
+    again: FxHashSet<u64>,
 }
 
 impl super::DevSession {
@@ -56,8 +59,8 @@ impl super::DevSession {
         let signature = |key: &str| next.funcs.get(key).map(|f| &f.signature);
         let again = (self.left).change(signature, &next.layouts, &next.type_tables);
         let mut all: Vec<String> = again.into_iter().collect();
-        let by_name = |key: &str| self.left.is_by_name(&running.facts, key);
-        all.extend(classify::reasons(&running.facts, &next, &by_name));
+        let shares = |key: &str| self.left.shares_slot(&running.facts, key);
+        all.extend(classify::reasons(&running.facts, &next, &shares));
         all
     }
 }
@@ -90,7 +93,12 @@ impl Left {
             .map(|(k, s)| of(k, s.len()) + s.keys().map(String::len).sum::<usize>());
         let tables = self.tables.iter().map(|(k, t)| of(k, t.len()));
         let held = self.held.iter().map(|k| of(k, 0));
-        functions.chain(layouts).chain(tables).chain(held).sum()
+        functions
+            .chain(layouts)
+            .chain(tables)
+            .chain(held)
+            .sum::<usize>()
+            + 16 * self.again.len()
     }
 
     /// Nothing the running version has takes the address of `keys` any more.
@@ -103,8 +111,12 @@ impl Left {
         let taken = |key: &&String| !new.address_taken.contains(*key);
         self.no_longer_taken(old.address_taken.iter().filter(taken).cloned());
         for (key, f) in &old.funcs {
-            if !new.funcs.contains_key(key) {
+            let now = new.funcs.get(key);
+            if now.is_none() {
                 self.signatures.insert(key.clone(), f.signature.clone());
+            }
+            if now.is_none_or(|now| now.fingerprint != f.fingerprint) {
+                self.again.extend(&f.called_again);
             }
         }
         for (name, spellings) in &old.layouts {
@@ -134,15 +146,20 @@ impl Left {
         if let Some(why) = self.change(signature, &new.layouts, &new.type_tables) {
             return Decision::Restart(why);
         }
-        let by_name = |key: &str| self.is_by_name(old, key);
-        classify::classify(old, new, same_sources, (&by_name, callers))
+        let shares = |key: &str| self.shares_slot(old, key);
+        classify::classify(old, new, same_sources, (&shares, callers))
     }
 
-    /// Does a call by name alone reach `key`, a function that `old`, which runs, or an earlier version has? Then
-    /// it can have a slot of its own where it is called otherwise. Not one a value may call, nor one that is
-    /// known by its code.
-    pub fn is_by_name(&self, old: &Facts, key: &str) -> bool {
-        !roles::is_pinned(key) && !old.address_taken.contains(key) && !self.held.contains(key)
+    /// Why `key`, a function that `old`, which runs, or an earlier version has, can't get a slot of its own where it
+    /// is called otherwise: a value may call it, it is known by its code, or a loop that may still run calls it, which
+    /// would do so for good ([`super::rounds`]). `None`: only calls that end reach it, by name.
+    pub fn shares_slot(&self, old: &Facts, key: &str) -> Option<Shared> {
+        if roles::is_pinned(key) || old.address_taken.contains(key) || self.held.contains(key) {
+            return Some(Shared::Held);
+        }
+        let key = rounds::print(key);
+        let calls = |f: &FunctionFacts| f.called_again.binary_search(&key).is_ok();
+        (self.again.contains(&key) || old.funcs.values().any(calls)).then_some(Shared::Again)
     }
 
     /// Is `key` called otherwise than by what runs, or by the last version that had it?
@@ -156,7 +173,7 @@ impl Left {
     pub fn resigned(&self, old: &Facts, new: &Facts) -> Vec<String> {
         let mut all: Vec<String> = (new.funcs.iter())
             .filter(|(key, f)| self.is_called_otherwise(old, key, &f.signature))
-            .filter(|(key, _)| self.is_by_name(old, key))
+            .filter(|(key, _)| self.shares_slot(old, key).is_none())
             .map(|(key, _)| key.clone())
             .collect();
         all.sort();
@@ -177,6 +194,6 @@ impl Left {
             .min();
         (classify::other_layout(&self.layouts, layouts, |_| false))
             .or_else(|| classify::other_table(&self.tables, tables))
-            .or_else(|| other.map(|key| classify::other_signature(key)))
+            .or_else(|| other.map(|key| classify::other_signature(key, Shared::Held)))
     }
 }

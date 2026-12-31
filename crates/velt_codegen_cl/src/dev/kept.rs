@@ -181,7 +181,7 @@ impl Kept {
         // One that is called otherwise, and by name alone, gets another slot: its callers are looked for in the
         // whole program.
         let other = |(_, k, f, _): &(usize, String, FunctionFacts, bool)| {
-            left.is_called_otherwise(facts, k, &f.signature) && left.is_by_name(facts, k)
+            left.is_called_otherwise(facts, k, &f.signature) && left.shares_slot(facts, k).is_none()
         };
         if funcs.iter().any(other) {
             return None;
@@ -212,7 +212,7 @@ impl Kept {
         let new: FxHashMap<&str, &facts::Signature> = new.collect();
         change.decision = match left.change(|k| new.get(k).copied(), &added.0, &added.1) {
             Some(why) => Decision::Restart(why),
-            None => self.decide(facts, &change),
+            None => self.decide(facts, &change, left),
         };
         Some(change)
     }
@@ -247,7 +247,7 @@ impl Kept {
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
     /// were only added, and the module state is the same, so no layout, table or state was lost. A
     /// function no longer used is still in the program (`Facts::unused`).
-    fn decide(&self, facts: &Facts, change: &Change) -> Decision {
+    fn decide(&self, facts: &Facts, change: &Change, left: &Left) -> Decision {
         let old = |k: &String| facts.funcs.get(k);
         let keys = |of: &dyn Fn(&String, &FunctionFacts) -> bool| {
             let funcs = change.funcs.iter().filter(|(_, k, f, _)| of(k, f));
@@ -261,7 +261,8 @@ impl Kept {
         }
         let signatures = keys(&|k, f| old(k).is_some_and(|o| o.signature != f.signature));
         if let Some(k) = signatures.first() {
-            return Decision::Restart(classify::other_signature(k));
+            let shared = left.shares_slot(facts, k).unwrap_or(classify::Shared::Held);
+            return Decision::Restart(classify::other_signature(k, shared));
         }
         if edited.iter().any(|k| facts.main.contains(*k)) {
             return Decision::Restart(classify::MAIN_CHANGED.into());

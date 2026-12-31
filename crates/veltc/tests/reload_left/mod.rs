@@ -240,3 +240,66 @@ const all = [made()];"
         ok(dev.wait_stdout(mark, &format!("first {prints}")));
     }
 }
+
+/// A loop that is under way when a save makes the function it calls throw, or no longer, shows every later version of
+/// it: such a save restarts, as the loop would go on with the function as it was. The other saves are swapped in.
+#[test]
+fn a_loop_under_way_calls_the_function_as_it_is_now() {
+    let show = "let last = \"\";
+function show(s: string): void { if (s !== last) { last = s; console.log(s); } }";
+    let round = "try { show(second()); } catch (e) { show(String(e)); }";
+    let own =
+        format!("{show}\nasync function main() {{ while (true) {{ {round} await sleep(5); }} }}");
+    let called = format!(
+        "{show}\nasync function run() {{ while (true) {{ {round} await sleep(5); }} }}
+async function main() {{ await run(); }}"
+    );
+    let helper = called.replace("show(second())", "show(helper())").replace(
+        "async function run",
+        "function helper(): string { return second(); }\nasync function run",
+    );
+    let generator = format!(
+        "{show}\nfunction* all(): Generator<string> {{ while (true) {{ yield second(); }} }}
+async function main() {{ for (const s of all()) {{ show(s); await sleep(5); }} }}"
+    );
+    for (how, rest) in [
+        ("main", own),
+        ("async", called),
+        ("generator", generator),
+        ("helper", helper),
+    ] {
+        let program = |by: usize, throws: bool| {
+            let line = if throws {
+                "if (limit < 0) throw new Error(\"no\");"
+            } else {
+                ""
+            };
+            format!(
+                "const limit = [1].length;
+function other(): string {{ if (limit < 0) throw new Error(\"no\"); return \"\"; }}
+function second(): string {{ {line} return \"r{by}\"; }}
+{rest}"
+            )
+            .replace("show(second())", "show(second() + other())")
+            .replace("yield second()", "yield second() + other()")
+        };
+        let dir = TestDir::new();
+        let path = dir.path().join("main.velt");
+        save(&path, program(0, false));
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
+        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{how}: {e}"));
+        ok(dev.wait_stdout(Mark::default(), "r0"));
+        let saves = [(true, true), (true, false), (false, true), (false, false)];
+        for (by, (throws, restarts)) in saves.into_iter().enumerate() {
+            let mark = dev.mark();
+            save(&path, program(by + 1, throws));
+            ok(dev.wait_stdout(mark, &format!("r{}", by + 1)));
+            let done = if restarts {
+                RESTARTED
+            } else {
+                "velt dev: hot-swapped"
+            };
+            ok(dev.wait_stderr(mark, done).map(drop));
+        }
+    }
+}
