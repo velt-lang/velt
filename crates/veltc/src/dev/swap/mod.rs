@@ -598,6 +598,9 @@ fn attempt(
     // Those that earlier saves left too: code made for them (what the cycle collector asks of an environment) is
     // in the program until all of it is lowered again.
     session.may_leave([carried.stale.names(), leaves].concat());
+    session.made_by(left.makers());
+    session.stand_for(&std::mem::take(&mut carried.stand_for));
+    session.stand_for(&sess.stand_for);
     session.widening(carried.params.widened(&sess.dev_params));
     session.knows(std::mem::take(&mut sess.dev_read));
     let outcome = match &changes.functions {

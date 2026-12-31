@@ -16,6 +16,7 @@ use std::rc::Rc;
 use velt_sema::hir::DefId;
 
 use super::closure_name;
+use super::fn_wrappers::Wrapper;
 use crate::atomic::{AtomicCall, Order, Rmw};
 use crate::lower::{cint, Cx, FnLower};
 use crate::tls::{living_word, LIVING_UNCOUNTED};
@@ -55,6 +56,25 @@ impl Cx<'_> {
         let f = self.fn_def(def);
         let has = (f.is_async || f.is_generator) && self.is_closure_literal(def);
         has.then(|| self.living_word(def)).flatten()
+    }
+
+    /// What the symbol of the function that gives back the environments of closure `def` starts with: for `velt
+    /// dev` that of a wrapper says where it holds the function it wraps, so that what is asked of the one can be
+    /// asked of the other (velt_codegen_cl `dev/outdated.rs`).
+    pub(in crate::lower) fn env_drop_prefix(&mut self, def: DefId) -> String {
+        let wraps = self.jit
+            && matches!(
+                self.fn_wrapper(def),
+                Some(Wrapper::Captured | Wrapper::Rest)
+            );
+        match wraps {
+            true => {
+                let ea = self.env_agg(def, &[]);
+                let at = self.aggs[ea.0 as usize].fields[self.env_header(def) as usize].1;
+                format!("{}{at}_", crate::ENV_DROP_WRAPPER)
+            }
+            false => "_Genv_drop".into(),
+        }
     }
 }
 
