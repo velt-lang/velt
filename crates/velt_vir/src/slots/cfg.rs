@@ -12,6 +12,8 @@ pub(super) struct Cfg {
     /// Per block: the largest `num` of a block with a path of one edge or more to it (0 for
     /// none). Some block numbered `n` or more reaches `b` if `reached_from[b] >= n`.
     pub(super) reached_from: Vec<u32>,
+    /// Per block: where its call goes that unwinds.
+    pub(super) pads: Vec<Option<u32>>,
 }
 
 impl Cfg {
@@ -63,6 +65,7 @@ impl Cfg {
             order,
             num,
             reached_from,
+            pads: function.blocks.iter().map(|b| pad(&b.term)).collect(),
         }
     }
 }
@@ -149,6 +152,13 @@ fn ways_out_last(succs: &[Vec<u32>], first: Vec<u32>) -> Vec<u32> {
         s.sort_by_key(|&b| std::cmp::Reverse(height[b as usize]));
     }
     postorder(&sorted)
+}
+
+fn pad(t: &Terminator) -> Option<u32> {
+    match t {
+        Terminator::Call { unwind, .. } => unwind.map(|pad| pad.0),
+        _ => None,
+    }
 }
 
 /// The blocks `t` can go to.

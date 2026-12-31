@@ -36,7 +36,9 @@ pub(crate) mod key_kinds;
 mod mapped;
 mod mapped_keys;
 mod members;
+mod positional;
 mod relate;
+mod shown;
 mod template;
 
 use relate::Slots;

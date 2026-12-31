@@ -74,6 +74,7 @@ impl Loader<'_> {
             entry_facts: None,
             known: None,
             same: None,
+            std_before: &[],
         });
     }
 }
