@@ -77,6 +77,11 @@ slot, one yes or no each, from the checked bodies:
   may be it. A program where one closure of the type `(x: number) => number` throws pays for a test
   at every call through that type; that is the price of leaving errors out of the types.
 - What is done with an `any` throws where something held as `any` can.
+- What reads or writes a view of an object, an array or a record throws, as the object may hold another
+  type's value by then, or be frozen.
+- In `velt dev`, where the program has views, each function of the files that are edited counts as one that
+  throws. Otherwise an edit that reads one more value could change the answer, and with it the code of
+  every caller, which can't be swapped while it runs.
 
 The code of a function and of its callers must agree, so whatever asks "may this throw" asks there. A
 function found to throw while its code is made, though the answer was no, is noted, and the lowering

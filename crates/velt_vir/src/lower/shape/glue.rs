@@ -7,8 +7,9 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::super::glue::Glue;
-use super::super::{ice, unit, FnLower, ScopeKind, Work};
-use crate::vir::{self, Callee, Operand, Place, Rvalue, Terminator};
+use super::super::operand::proj;
+use super::super::{cint, ice, unit, FnLower, ScopeKind, Work};
+use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// `make_dyn` of `e` (of a type built from a placeholder, `cty`) as `ty`, in a shared
@@ -57,7 +58,20 @@ impl FnLower<'_, '_> {
         let fvt = self.cx.ty(from);
         let src = self.copy_to_temp(v, fvt);
         let out = self.temp(vt);
-        let args = vec![self.addr(Place::local(src)), self.addr(Place::local(out))];
+        // What isn't of the type goes where one of the site's own conversions does.
+        let err = self.cx.hir.types().one_error.map(|e| {
+            let evt = self.cx.ty(e);
+            (Place::local(self.temp(evt)), e)
+        });
+        let ea = match &err {
+            Some((err, _)) => self.addr(err.clone()),
+            None => cint(0, Ty::Ptr),
+        };
+        let args = vec![
+            self.addr(Place::local(src)),
+            self.addr(Place::local(out)),
+            ea,
+        ];
         let glue = match (self.cx.view_site(a.span), self.any_exact_args) {
             (true, true) => Glue::FromAnyViewKept,
             (false, true) => Glue::FromAnyKept,
@@ -65,7 +79,15 @@ impl FnLower<'_, '_> {
             (false, false) => Glue::FromAny,
         };
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
-        self.call(Callee::Func(f), args, None, false);
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        if let Some((err, e)) = err {
+            let (good, refused) = (self.new_block(), self.new_block());
+            self.branch(Operand::Copy(ok), good, refused);
+            self.switch_to(refused);
+            self.trap_error_reported(|lw| lw.route_error(Operand::Copy(err), e));
+            self.switch_to(good);
+        }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
 
@@ -103,13 +125,28 @@ impl FnLower<'_, '_> {
         self.cx.shapes.std_glue = outer;
     }
 
-    /// `Glue::FromAny` of `ty`: `any_to` of an `any` after it is evaluated.
+    /// `Glue::FromAny` of `ty`: `any_to` of an `any` after it is evaluated; `false`, with the
+    /// `TypeError` at `err`, where it isn't of the type and one error type is all's.
     pub(in crate::lower) fn glue_from_any_body(
         &mut self,
-        src: vir::Local,
-        out: vir::Local,
+        [src, out, err]: [vir::Local; 3],
         (ty, glue): (TyId, Glue),
     ) {
+        let one = self.cx.hir.types().one_error.map(|e| {
+            let evt = self.cx.ty(e);
+            let caught = self.new_local(evt, Some("threw".into()));
+            let handler = self.new_block();
+            self.push_scope(ScopeKind::Try {
+                handler,
+                slot: caught,
+                ty: e,
+            });
+            self.cast_routes = true;
+            // (A view it makes converts its values where they are read, as a conversion written in
+            // the shared body does: looking at them here too ran a getter twice.)
+            self.cast_fail.written = true;
+            (caught, handler, evt)
+        });
         let outer = std::mem::replace(&mut self.cx.shapes.std_glue, true);
         let any = self.cx.any_ty();
         let av = self.cx.ty(any);
@@ -135,7 +172,17 @@ impl FnLower<'_, '_> {
             self.assign(dest, Rvalue::Use(r));
         }
         self.pop_scope();
-        self.terminate(Terminator::Return(unit()));
+        if one.is_some() {
+            self.scopes.pop();
+        }
+        let done = |b| Terminator::Return(Operand::Const(vir::Const::Bool(b), Ty::Bool));
+        self.terminate(done(true));
+        if let Some((caught, handler, evt)) = one {
+            self.switch_to(handler);
+            let to = proj(&Place::local(err), Proj::Deref(evt));
+            self.assign(to, Rvalue::Use(Operand::Copy(Place::local(caught))));
+            self.terminate(done(false));
+        }
         self.cx.shapes.std_glue = outer;
     }
 

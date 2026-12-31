@@ -1,0 +1,27 @@
+// A getter of an object seen through a view runs once for each read of the program, not where a list, a
+// spread or a call hands the view on.
+let gets = 0;
+const inner = { get p() { gets++; return 2; }, q: 3 };
+const px: any = new Proxy({ r: inner, l: [inner], n: 1 } as any, {});
+type T = { r: Record<string, number>; l: Record<string, number>[]; n: number };
+const seen = px as T;
+const copy: T = { ...seen };
+console.log("copied", gets);
+console.log(copy.r["p"], gets);
+console.log(copy.l[0]["p"], gets);
+const m = new Map<string, Record<string, number>>();
+const any1: any = [["a", inner]];
+for (const [k, v] of any1 as [string, Record<string, number>][]) m.set(k, v);
+console.log("map", gets);
+console.log(m.get("a")!["p"], gets);
+const rows = [inner] as any as Record<string, number>[];
+console.log(rows.map((r) => r["q"]).join(), gets);
+console.log(rows.filter((r) => r["p"] === 2).length, gets);
+const rr = { a: inner } as any as Record<string, Record<string, number>>;
+console.log(rr["a"]["q"], gets);
+for (const v of Object.values(rr)) console.log(v["p"], gets);
+const [first] = rows;
+console.log(first["p"], gets);
+function pick<T>(xs: T[]): T { return xs[0]; }
+console.log(pick(rows)["p"], gets);
+console.log([...rows].length, rows.slice().length, gets);
