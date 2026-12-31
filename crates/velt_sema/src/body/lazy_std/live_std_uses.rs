@@ -45,6 +45,32 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
     }
 }
 
+/// The versions of a running program since the kept check, which a reload goes on from, used the parts `names` of
+/// std: lowering builds their code for the next version too, so it is live there ([`walk_since`]).
+pub(crate) fn used_before(cx: &mut Ctx, names: &[String]) {
+    let noted = &cx.lazy.live.std_noted;
+    let had = |n: &&String| noted.contains(*n) || cx.for_reload.std_before.contains(*n);
+    let since: Vec<String> = names.iter().filter(|n| !had(n)).cloned().collect();
+    if !since.is_empty() {
+        let before = std::sync::Arc::make_mut(&mut cx.for_reload.std_before);
+        before.extend(since.iter().cloned());
+        cx.for_reload.std_since = since;
+    }
+}
+
+/// The definitions with a block that waited for a name of [`used_before`] are walked again.
+pub(super) fn walk_since(cx: &mut Ctx) {
+    let since = std::mem::take(&mut cx.for_reload.std_since);
+    let live = &mut cx.lazy.live;
+    if !since.is_empty() {
+        let (now, still): (Vec<_>, Vec<_>) = std::mem::take(&mut live.std_guarded)
+            .into_iter()
+            .partition(|(n, _)| since.contains(n));
+        live.std_guarded = still;
+        live.todo.extend(now.into_iter().map(|(_, d)| d));
+    }
+}
+
 /// The block after condition `cond` is checked next: when it is one of std's that only a program
 /// throwing a value that is no `Error` compiles ([`THROWN_MADE`]), and nothing noted that yet, the
 /// functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it walks the block,
