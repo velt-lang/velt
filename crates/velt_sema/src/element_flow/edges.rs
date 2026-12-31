@@ -336,6 +336,7 @@ impl<'a> Edges<'a, '_> {
                 match i {
                     Intrinsic::AnyTo | Intrinsic::AnyToExact
                         if self.container(e.ty)
+                            || self.may_be_container(e.ty)
                             || self.element_cast(args)
                             || self.with_rows.contains(&self.core(e.ty)) =>
                     {
@@ -470,6 +471,15 @@ impl<'a> Edges<'a, '_> {
         let t = self.core(t);
         matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
             || record_args(self.cx, t).is_some()
+    }
+
+    /// Is `t` a type parameter, or made of one: a list where the function is called for one
+    /// (`cast<Row[]>`)?
+    fn may_be_container(&self, t: TyId) -> bool {
+        matches!(
+            self.cx.ty.kind(self.core(t)),
+            TyKind::Param(_) | TyKind::Op(..)
+        )
     }
 
     fn flow(&mut self, from: &Expr, to: Place) {
