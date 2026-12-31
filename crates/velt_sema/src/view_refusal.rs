@@ -78,6 +78,7 @@ mod index;
 pub(crate) mod kept;
 mod known;
 mod lists;
+mod names;
 mod only_read;
 mod open_records;
 mod same_type;
@@ -236,18 +237,11 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> Accepted {
-        self.with_types_kept(|cx| {
-            let found = cx.accepted_in_look();
-            let at = &mut cx.for_reload.types_at_look;
-            *at = at.map(|(before, _)| (before, cx.ty.table.len()));
-            found
-        })
+        self.with_types_kept(|cx| cx.accepted_in_look())
     }
 
     fn accepted_in_look(&mut self) -> Accepted {
         self.start_views();
-        let types = self.ty.table.len();
-        self.for_reload.types_at_look = Some((types, types));
         if let Some(kept) = self.kept_views() {
             return kept;
         }

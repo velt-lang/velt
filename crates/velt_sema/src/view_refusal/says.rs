@@ -1,8 +1,8 @@
 //! What each function says that the look for views goes by ([`super::kept`]), as numbers: what it writes to, makes
 //! an `any` and converts one to, and which of its parameters it only reads.
 //!
-//! They are made of the numbers of types and definitions, so they mean the same only in checks that have the
-//! same types. What mentions a type parameter is its function's own. None says where in the function it is.
+//! They are made of definitions' numbers and of names of types that a reload has too ([`super::names`]). What
+//! mentions a type parameter is its function's own. None says where in the function it is.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -10,6 +10,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::lists::Sites;
+use super::names::Names;
 use super::uses::Does;
 use crate::any_iface_sites::Conversions;
 use crate::ctx::Ctx;
@@ -24,13 +25,15 @@ pub(super) struct Asked<'a> {
     conversions: Conversions,
     /// The types cast to that hold one an array has the fields of ([`Ctx::with_lists`]).
     lists: &'a [TyId],
+    names: &'a Names,
 }
 
 impl<'a> Asked<'a> {
-    pub(super) fn of(cx: &Ctx, lists: &'a [TyId]) -> Asked<'a> {
+    pub(super) fn of(cx: &Ctx, lists: &'a [TyId], names: &'a Names) -> Asked<'a> {
         Asked {
             conversions: Conversions::of(cx),
             lists,
+            names,
         }
     }
 
@@ -44,6 +47,9 @@ impl<'a> Asked<'a> {
             let own = types.iter().any(|t| cx.ty.mentions_param(*t));
             let mut s = DefaultHasher::new();
             own.then_some(d).hash(&mut s);
+            for t in types {
+                self.names.ty(cx, *t).hash(&mut s);
+            }
             what(&mut s);
             out.push(s.finish());
         };
@@ -52,16 +58,20 @@ impl<'a> Asked<'a> {
         visit::exprs(&f.body.block, &mut |e| {
             cx.list_site(e, self.lists, &mut sites);
             cx.note_does(e, &f.body.locals, &mut spent, &mut |does| match does {
-                Does::Place(t) => say(&[t], &|s| (20u8, t).hash(s)),
-                Does::Write(w) => say(w.at.as_slice(), &|s| {
-                    (21u8, w.at, &w.name, w.value, w.delete).hash(s)
+                Does::Place(t) => say(&[t], &|s| 20u8.hash(s)),
+                Does::Write(w) => {
+                    let types: Vec<TyId> = w.at.into_iter().chain(w.value).collect();
+                    let known = (w.at.is_some(), w.value.is_some());
+                    say(&types, &|s| (21u8, known, &w.name, w.delete).hash(s))
+                }
+                Does::Fill(w) => say(w.at.as_slice(), &|s| {
+                    (22u8, w.at.is_some(), &w.name).hash(s)
                 }),
-                Does::Fill(w) => say(w.at.as_slice(), &|s| (22u8, w.at, &w.name).hash(s)),
             });
         });
         for (kept, all) in [(true, sites.kept()), (false, sites.all())] {
             for t in all {
-                say(&[*t], &|s| (23u8, kept, *t).hash(s));
+                say(&[*t], &|s| (23u8, kept).hash(s));
             }
         }
         // What its callers convert for a parameter is only read where the parameter is.
