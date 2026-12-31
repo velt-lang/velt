@@ -32,6 +32,7 @@ mod dynamic;
 mod fields;
 mod fn_fields;
 mod intrinsic;
+mod outside;
 mod records;
 mod spawned;
 mod twins;
@@ -381,6 +382,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         }
         w.block(&f.body.block, To::Node(ret, None));
     }
+    outside::shares(cx, &mut g);
     super::unknown_callees::mark(cx, &mut g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
     let getters = std::mem::take(&mut g.getters);
