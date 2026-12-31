@@ -136,11 +136,9 @@ impl Tested {
     /// literal makes as an `any`, which is given room for it. Not a union's tag, by whose literals its
     /// members are told.
     pub(super) fn unfit_names(&self, cx: &Ctx) -> Vec<String> {
-        let made: FxHashSet<TyId> = cx.object_impls.views.made.iter().copied().collect();
         let mut out = vec![];
         for (from, name) in &self.unfit {
-            let plain = made.contains(from) && !cx.literal_struct(*from);
-            if plain && !self.tags.contains(name) && !out.contains(name) {
+            if cx.given_room(*from) && !self.tags.contains(name) && !out.contains(name) {
                 out.push(name.clone());
             }
         }
@@ -172,6 +170,27 @@ impl Ctx<'_> {
             return false;
         };
         self.holds_literals(have, want)
+    }
+
+    /// Is an object of type `from` one that a literal makes as an `any`, whose fields are given room for
+    /// what the program writes to them ([`Tested::unfit_names`])?
+    pub(super) fn given_room(&self, from: TyId) -> bool {
+        self.object_impls.views.made.contains(&from) && !self.literal_struct(from)
+    }
+
+    /// Is field `name` of `to` of [`Self::some_literals`] of the object's?
+    pub(super) fn some_literals_of(
+        &mut self,
+        to: TyId,
+        name: &str,
+        (have, fit): (TyId, &Fit),
+    ) -> bool {
+        if !matches!(fit, Fit::Wide(_)) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        want.is_some_and(|w| self.some_literals(have, w))
     }
 
     /// Is field `name` of `to` of the type whose literals the object's own field, of type `have`, is
