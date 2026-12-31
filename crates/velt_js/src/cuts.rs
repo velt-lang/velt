@@ -642,7 +642,11 @@ impl<'a> Visit<'a> for Cuts<'a> {
             }
             // A name that `define` in package.velt gives a value.
             E::Lit(lit) if self.is_defined(e.span) => {
-                if let Some(value) = literal(lit) {
+                if let Some(mut value) = literal(lit) {
+                    // `5.toFixed()` is no JavaScript.
+                    if scan::next(self.src, e.span.hi, ".").is_some() {
+                        value = format!("({value})");
+                    }
                     self.put(e.span.lo, e.span.hi, What::Text(value, e.span.lo));
                 }
             }
@@ -656,6 +660,11 @@ impl<'a> Visit<'a> for Cuts<'a> {
             E::Call { callee, args, .. } if matches!(&callee.kind, E::Ident(i) if i.name == "import") => {
                 if let Some(E::Lit(ast::Lit::Str(from))) = args.first().map(|a| &a.kind) {
                     let at = args[0].span;
+                    self.imports.push(Imported {
+                        from: from.clone(),
+                        span: at,
+                        names: vec![],
+                    });
                     self.put(at.lo, at.hi, What::Specifier(from));
                 }
             }

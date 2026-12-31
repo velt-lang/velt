@@ -64,10 +64,12 @@ pub struct Written {
     pub imports: Vec<Imported>,
 }
 
-/// An import that JavaScript keeps, or an `export … from`.
+/// An import that JavaScript keeps, `import("…")` too, or an `export … from`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Imported {
     pub from: String,
+    /// Where that stands.
+    pub span: Span,
     /// The names it takes, as the other module exports them, each with its place. None for the whole
     /// module (`import "./a"`, `import * as a`, `export * from`).
     pub names: Vec<(String, Span)>,

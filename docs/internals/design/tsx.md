@@ -218,8 +218,8 @@ what it imports as JavaScript modules ([the CLI](../contracts/cli.md)), without 
 types become white space, so lines and columns stay, and TSX the calls or shapes of its runtime. It
 always lints the files a page shares with the program, as errors. A `#name` gives a page a file of
 its own (`browser: "./src/clock.browser.ts"`), and an import of the server's file by its path is an
-error, so nothing of a server reaches a page unseen. A page's own files are TypeScript that Velt
-only reads; keep the first one outside `src/`, whose files `velt check` checks as Velt.
+error. (A file that takes nothing of std and that no `#name` names is like any other.) A page's own files
+are TypeScript that Velt only reads, but `.velt` files are Velt wherever they are; keep the first one outside `src/`, whose files `velt check` checks as Velt.
 
 ## Compilation
 

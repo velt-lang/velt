@@ -264,9 +264,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   list. The build has the condition `browser` (manifest.md) and no target's. What stays are the
   imports that are used as values, `import("./page")` among them. Three errors, the first two with
   the imports that lead there: a value of std; a file that a `#name` gives to another build,
-  imported by its path; and whatever `velt check --ts-compat` finds in the files a page shares with
-  the program. Not shared, so not checked, are the first file, what a `#name` gives to `browser` with
-  what only that imports, and the files of other packages. The TSX runtime (`jsx.importSource`)
+  imported by its path or given as the first file; and whatever `velt check --ts-compat` finds in the
+  files that must mean the same in both: those that the page shares with the program, and every
+  `.velt` file. Not checked are the first file, what a `#name` gives to `browser`, and the `.ts` and `.tsx`
+  files that only those import or that are another package's. A file that only the server imports, but
+  that takes nothing of std and that no `#name` gives to a build, is like any other: a page that names it gets
+  it. The TSX runtime (`jsx.importSource`)
   needs a form for a page; one that exports `template`, `block`, `child` and `spread` gets shapes, any other
   calls. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
   `--emit`, `-g` and `--report`; and no file.

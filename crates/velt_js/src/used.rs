@@ -48,6 +48,7 @@ pub(crate) fn imports<'a>(module: &'a ast::Module, cuts: &mut Cuts<'a>) {
             let names = i.names.iter().filter(|n| keeps(n));
             cuts.imports.push(Imported {
                 from: i.from.clone(),
+                span: i.from_span,
                 names: names.map(|n| (n.name.name.clone(), n.name.span)).collect(),
             });
         }

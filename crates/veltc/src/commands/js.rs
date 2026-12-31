@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use velt_common::Diagnostic;
+use velt_js::{How, Tsx};
 
 use super::build::{failure_code, report};
 use super::{lint, ts_compat};
 use crate::cli::BuildArgs;
-use crate::driver::{self, BuildError, Session};
+use crate::driver::{self, BuildError, BuildOptions, Session};
 
 mod output;
 mod reach;
@@ -41,28 +42,123 @@ pub(super) fn build_command(args: &BuildArgs) -> ExitCode {
 /// The folder written to.
 fn build(sess: &mut Session, args: &BuildArgs) -> Result<PathBuf, BuildError> {
     let input = args.input.as_deref().unwrap_or(Path::new(""));
-    super::project::check_input_file(input).map_err(BuildError::Failed)?;
-    let opts = super::check::options_for(input, args.locked)?;
-    let loaded = driver::load_for_js(sess, &opts)?;
-    let reached = reach::from_entry(sess, &opts, &loaded);
-    // What nothing in the script needs may be as it is: only the files it holds count.
-    let files: Vec<_> = reached.files.iter().map(|f| f.file).collect();
-    sess.diagnostics.retain(|d| match d.labels.first() {
-        Some(l) => files.contains(&l.span.file),
-        None => true,
-    });
-    sess.diagnostics.extend(reached.errors);
-    failed(sess)?;
-    shared(sess, &reached.shared, args.locked)?;
-    let base = driver::default_dir(input);
-    let stem = input.file_stem().unwrap_or_default();
+    let page = Page::read(std::mem::take(sess), input, args.locked).map_err(|failed| {
+        let (read, e) = *failed;
+        *sess = read;
+        e
+    })?;
+    shared(sess, input, &page.shared, args.locked)?;
     let dir = match &args.output {
         Some(dir) => dir.clone(),
-        None => base.join("js").join(stem),
+        None => (driver::default_dir(input).join("js")).join(input.file_stem().unwrap_or_default()),
     };
-    output::write(sess, &opts, &loaded, &reached.files, &dir)?;
-    failed(sess)?;
+    output::write(&page, &dir)?;
+    *sess = page.sess;
     Ok(dir)
+}
+
+/// The modules of a page's script, read and found to be such as a page may have; the files it shares
+/// with the program are not checked yet.
+pub(crate) struct Page {
+    sess: Session,
+    opts: BuildOptions,
+    loaded: velt_loader::Loaded,
+    files: Vec<reach::File>,
+    shared: Vec<PathBuf>,
+}
+
+/// A module as JavaScript, and its source map as JSON.
+pub(crate) struct Module {
+    pub text: String,
+    pub map: String,
+}
+
+impl Page {
+    /// Reads what `input` reaches. An error comes with the session, which has the diagnostics and the
+    /// files read.
+    pub(crate) fn read(
+        mut sess: Session,
+        input: &Path,
+        locked: bool,
+    ) -> Result<Page, Box<(Session, BuildError)>> {
+        let opts = super::project::check_input_file(input)
+            .map_err(BuildError::Failed)
+            .and_then(|()| super::check::options_for(input, locked));
+        let opts = match opts {
+            Ok(opts) => opts,
+            Err(e) => return Err(Box::new((sess, e))),
+        };
+        let loaded = match driver::load_for_js(&mut sess, &opts) {
+            Ok(loaded) => loaded,
+            Err(e) => return Err(Box::new((sess, e))),
+        };
+        let reached = reach::from_entry(&sess, &opts, &loaded);
+        // What nothing in the script needs may be as it is: only the files it holds count.
+        let files: Vec<_> = reached.files.iter().map(|f| f.file).collect();
+        sess.diagnostics.retain(|d| match d.labels.first() {
+            Some(l) => files.contains(&l.span.file),
+            None => true,
+        });
+        sess.diagnostics.extend(reached.errors);
+        if let Err(e) = failed(&sess) {
+            return Err(Box::new((sess, e)));
+        }
+        Ok(Page {
+            sess,
+            opts,
+            loaded,
+            files: reached.files,
+            shared: reached.shared,
+        })
+    }
+
+    /// The files of the script that file `i` imports.
+    pub(crate) fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        self.files[i].imports.iter().filter_map(|(_, to)| *to)
+    }
+
+    /// `src/page.tsx` for a file of the program's own package, `<package>/<module>` for another's.
+    pub(crate) fn name(&self, i: usize) -> String {
+        let module = &self.loaded.modules[self.files[i].module];
+        if module.package.is_some() {
+            return module.path.clone();
+        }
+        let above = self.opts.input.parent().unwrap_or(Path::new(""));
+        let root = vpm::manifest::find_package_root(above).unwrap_or_else(|| above.to_path_buf());
+        let absolute = |p: &Path| vpm::relpath::normalize(&vpm::relpath::absolute(p));
+        let path = &self.sess.sm.get(module.file).path;
+        vpm::relpath::relative(&absolute(path), &absolute(&root))
+    }
+
+    /// File `i` as JavaScript, with `address` of each file it imports.
+    pub(crate) fn write(&self, i: usize, address: &dyn Fn(usize) -> String) -> Module {
+        let f = &self.files[i];
+        let source = self.sess.sm.get(f.file).text();
+        let to = |spec: &str| (f.imports.iter()).find(|i| i.0 == spec).and_then(|i| i.1);
+        let how = How {
+            tsx: self.form(i),
+            specifier: &|spec| to(spec).map_or_else(|| spec.to_string(), address),
+        };
+        let out = velt_js::written(&self.loaded.modules[f.module].ast, source, &how);
+        let out = out.expect("ICE: a module that was written once is refused");
+        Module {
+            map: out.map.to_json(&self.name(i), source, &out.text),
+            text: out.text,
+        }
+    }
+
+    /// The form the TSX of file `i` is written in: shapes when its runtime has their functions, else the
+    /// calls every runtime has.
+    fn form(&self, i: usize) -> Tsx<'static> {
+        const SHAPES: [&str; 4] = ["template", "block", "child", "spread"];
+        let mut imports = self.files[i].imports.iter();
+        let runtime = imports.find(|(spec, _)| spec == reach::RUNTIME);
+        let gives = |to, n: &&str| reach::gives(&self.loaded, &self.files, to, n);
+        match runtime.and_then(|(_, to)| *to) {
+            Some(to) if SHAPES.iter().all(|n| gives(to, n)) => Tsx::Shapes(reach::RUNTIME),
+            _ => Tsx::Calls(reach::RUNTIME),
+        }
+    }
 }
 
 fn failed(sess: &Session) -> Result<(), BuildError> {
@@ -74,14 +170,19 @@ fn failed(sess: &Session) -> Result<(), BuildError> {
 
 /// The files a page shares with the program: checked as Velt, and what would run otherwise in
 /// JavaScript is an error, whatever the package's lint levels say.
-fn shared(sess: &mut Session, files: &[PathBuf], locked: bool) -> Result<(), BuildError> {
+fn shared(
+    sess: &mut Session,
+    entry: &Path,
+    files: &[PathBuf],
+    locked: bool,
+) -> Result<(), BuildError> {
     if files.is_empty() {
         return Ok(());
     }
     // A session of its own: the same files are loaded here for a program.
     let mut check = Session::new();
-    let (result, findings) = ts_compat::lint_files(&mut check, files, locked);
-    let package = lint::Package::around(&files[0]);
+    let (result, findings) = ts_compat::lint_files(&mut check, entry, files, locked);
+    let package = lint::Package::around(entry);
     let diags = findings
         .iter()
         // A file that is only imported for its types is not among them, and needn't be.

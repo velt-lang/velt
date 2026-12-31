@@ -217,6 +217,42 @@ fn a_name_changes_with_what_a_file_says_or_reaches() {
     assert_eq!(names(dir).len(), 13, "{:?}", names(dir));
 }
 
+/// Two files with one text that import others of the same names, and two that trade their texts.
+#[test]
+fn a_name_never_stands_for_two_texts() {
+    let made = shop();
+    let dir = made.path();
+    let index = "import { v as x } from \"./x\";
+import { v as y } from \"./y\";
+export const both: string = x + y;
+";
+    let set = |file: &str, text: &str| {
+        let text = format!("export const v: string = \"{text}\";\n");
+        write(dir, &format!("src/{file}.ts"), &text);
+    };
+    for (file, text) in [("a/x", "P"), ("a/y", "Q"), ("b/x", "Q"), ("b/y", "P")] {
+        set(file, text);
+        write(dir, &format!("src/{}/index.ts", &file[..1]), index);
+    }
+    let page = "import { both as a } from \"./a/index\";
+import { both as b } from \"./b/index\";
+console.log(a, b);
+";
+    write(dir, "src/page.tsx", page);
+    let before = built(dir);
+    if let Some(out) = printed(dir, &before) {
+        assert_eq!(out, "PQ QP\n");
+    }
+    set("a/x", "Q");
+    set("a/y", "P");
+    let after = built(dir);
+    assert_ne!(
+        before["files"]["src/a/index.ts"],
+        after["files"]["src/a/index.ts"]
+    );
+    assert_ne!(before["entry"], after["entry"]);
+}
+
 #[test]
 fn modules_in_a_circle_and_ones_loaded_later() {
     let made = shop();
@@ -273,6 +309,22 @@ fn std_is_refused_with_the_way_there() {
         said.contains("in the page by src/page.tsx -> src/list.tsx -> src/api/books.velt"),
         "{said}"
     );
+    // By `import()` too, each once and at its place.
+    write(dir, "src/list.tsx", LIST);
+    let clock = "export const now = () => import(\"./late\");\n";
+    write(dir, "src/clock.browser.ts", clock);
+    write(dir, "src/late.ts", "export * from \"./api/books\";\n");
+    write(
+        dir,
+        "src/page.tsx",
+        &PAGE.replace("declare", "import \"./late\";\ndeclare"),
+    );
+    let said = refused(dir);
+    assert_eq!(said.matches("error:").count(), 1, "{said}");
+    write(dir, "src/late.ts", "export const a: string = \"\";\n");
+    let clock = "export const now = () => import(\"velt/fs\");\n";
+    write(dir, "src/clock.browser.ts", clock);
+    assert!(refused(dir).contains("src/clock.browser.ts:1:33: error: `velt/fs`"));
 }
 
 #[test]
@@ -312,6 +364,22 @@ fn a_name_the_page_s_file_lacks_is_an_error() {
     let now = "export function now(): string { return \"star\"; }\n";
     write(dir, "src/clock.now.ts", now);
     built(dir);
+}
+
+#[test]
+fn a_page_doesn_t_begin_with_another_build_s_file() {
+    let made = shop();
+    let dir = made.path();
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--js", "src/clock.velt", "-o", "dist"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        said.contains("`src/clock.velt` is the `default` file of `#clock`"),
+        "{said}"
+    );
 }
 
 /// A runtime that has templates gets shapes, and only what is called is imported.
@@ -356,6 +424,20 @@ fn a_shared_file_must_mean_the_same_in_both() {
     let text = "export function shout(s: string): string { return s.length; }\n";
     write(dir, "src/text.ts", text);
     assert!(refused(dir).contains("src/text.ts:1:51: error:"));
+    // So is a `.velt` file that only the page's own files import: `7 / 2` is 3 in it.
+    write(
+        dir,
+        "src/text.ts",
+        "export function shout(s: string): string { return s; }\n",
+    );
+    let clock = "import { half } from \"./half\";
+export function now(): string { return \"\" + half(); }
+";
+    write(dir, "src/clock.browser.ts", clock);
+    let half = "export function half(): i32 { const a: i32 = 7; return a / 2; }\n";
+    write(dir, "src/half.velt", half);
+    let said = refused(dir);
+    assert!(said.contains("src/half.velt:1:25: error"), "{said}");
     // The page's own files are not looked at so.
     write(
         dir,

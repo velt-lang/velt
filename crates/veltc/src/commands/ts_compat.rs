@@ -36,22 +36,25 @@ pub(super) fn run(
     if let Err(msg) = one_package(&files) {
         return (Err(BuildError::Failed(msg)), vec![]);
     }
-    lint_files(sess, &files, args.locked)
+    lint_files(sess, &files[0], &files, args.locked)
 }
 
-/// Checks `files`, all of one package, as library modules, and lints those without errors.
+/// Checks `files` as library modules of the program around the file `around`, and lints those without
+/// errors.
 pub(super) fn lint_files(
     sess: &mut Session,
+    around: &Path,
     files: &[PathBuf],
     locked: bool,
 ) -> (Result<(), BuildError>, Vec<Finding>) {
     let Some((first, rest)) = files.split_first() else {
         return (Ok(()), vec![]);
     };
-    let opts = match super::check::options_for(first, locked) {
+    let mut opts = match super::check::options_for(around, locked) {
         Ok(opts) => opts,
         Err(e) => return (Err(e), vec![]),
     };
+    opts.input = first.clone();
     let scope = CheckScope {
         preload: vec![],
         require_main: false,

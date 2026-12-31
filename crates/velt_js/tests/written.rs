@@ -244,9 +244,17 @@ fn a_defined_name_is_its_value() {
     let defines = [
         ("__DEV__", Lit::Bool(false)),
         ("__NAME__", Lit::Str("a\"b".into())),
+        (
+            "__N__",
+            Lit::Int {
+                value: 5u128.into(),
+                suffix: None,
+            },
+        ),
     ];
     let defines = defines.map(|(n, l)| (n.to_string(), l)).into();
-    let source = "f(__DEV__, { __NAME__ }, (__DEV__) => __DEV__, true, null, undefined);";
+    let source =
+        "f(__DEV__, { __NAME__ }, (__DEV__) => __DEV__, true, null, __N__, __N__.toFixed());";
     let options = ParseOptions {
         defines: Some(&defines),
         ..Default::default()
@@ -258,7 +266,7 @@ fn a_defined_name_is_its_value() {
     };
     let out = written(&module, source, &how).expect("JavaScript").text;
     let expected =
-        "f(false, { __NAME__: \"a\\\"b\" }, (__DEV__) => __DEV__, true, null, undefined);";
+        "f(false, { __NAME__: \"a\\\"b\" }, (__DEV__) => __DEV__, true, null, 5, (5).toFixed());";
     assert_eq!(out, expected);
 }
 

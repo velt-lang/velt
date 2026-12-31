@@ -1,6 +1,6 @@
 //! Which files a page's script holds, and why each may be there.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use velt_common::{Diagnostic, FileId, Span};
@@ -18,15 +18,16 @@ pub(super) struct File {
     /// Its module in the load.
     pub module: usize,
     pub file: FileId,
-    /// What it imports once written: the specifier, and the file of the script it names (`None`: a
-    /// package that is left for whoever joins the modules).
+    /// What it imports once written: the specifier, and which of the files it names (`None`: a package
+    /// that is left for whoever joins the modules).
     pub imports: Vec<(String, Option<usize>)>,
 }
 
 pub(super) struct Reached {
     /// The first is the page's.
     pub files: Vec<File>,
-    /// Those of the package that the program has too.
+    /// Those that must mean the same in Velt and in JavaScript: what the package's program has too, and
+    /// every `.velt` file that is not itself what a `#name` gives to a page.
     pub shared: Vec<PathBuf>,
     pub errors: Vec<Diagnostic>,
 }
@@ -58,6 +59,8 @@ pub(super) fn from_entry(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -
     // Reached by imports that the program has as well, from a file that is no page's own.
     let mut shared: HashMap<usize, bool> = HashMap::from([(loaded.root, false)]);
     let mut queue = VecDeque::from([loaded.root]);
+    let start = Span::new(loaded.modules[loaded.root].file, 0, 0);
+    walk.other_build_s(loaded.root, loaded.root, start);
     while let Some(m) = queue.pop_front() {
         let module = &loaded.modules[m];
         let own_page = m != loaded.root && !shared[&m];
@@ -102,9 +105,22 @@ pub(super) fn from_entry(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -
             });
         }
     }
+    // From places in the load to places among the files.
+    let at: HashMap<usize, usize> = (files.iter().enumerate())
+        .map(|(i, f)| (f.module, i))
+        .collect();
+    for (_, to) in files.iter_mut().flat_map(|f| &mut f.imports) {
+        *to = to.and_then(|to| at.get(&to).copied());
+    }
     walk.missing_names(&files);
+    // A file met first as the page's own and then as shared is looked at twice.
+    let mut said = HashSet::new();
+    walk.errors
+        .retain(|e| said.insert((e.message.clone(), e.labels.first().map(|l| l.span))));
+    let own = |f: &File| loaded.modules[f.module].package.is_none();
+    let is_velt = |f: &File| walk.path(f.module).extension().is_some_and(|e| e == "velt");
     let shared = (files.iter())
-        .filter(|f| shared[&f.module] && loaded.modules[f.module].package.is_none())
+        .filter(|f| own(f) && shared[&f.module] || is_velt(f) && !walk.is_page_s(f.module))
         .map(|f| walk.path(f.module).to_path_buf())
         .collect();
     Reached {
@@ -141,13 +157,10 @@ impl Walk<'_> {
         kept.sort();
         kept.dedup();
         let place = |spec: &String| {
-            let items = module.ast.items.iter();
-            let found = items.filter_map(|i| match &i.kind {
-                velt_syntax::ast::ItemKind::Import(i) if i.from == *spec => Some(i.from_span),
-                _ => None,
-            });
-            let at = found.min_by_key(|s| s.lo);
-            at.unwrap_or(Span::new(module.file, 0, 0))
+            let written = self.takes.get(&m).into_iter().flatten();
+            let at = written.filter(|i| i.from == *spec).map(|i| i.span);
+            at.min_by_key(|s| s.lo)
+                .unwrap_or(Span::new(module.file, 0, 0))
         };
         kept.into_iter().map(|s| (s.clone(), place(&s))).collect()
     }
@@ -170,15 +183,20 @@ impl Walk<'_> {
         })
     }
 
+    /// Is module `m` what a `#name` of its package gives to `browser`, or the page's first file?
+    fn is_page_s(&self, m: usize) -> bool {
+        let Some(of) = self.variants(m).filter(|_| m != self.loaded.root) else {
+            return m == self.loaded.root;
+        };
+        let mut variants = of.map.values().flatten();
+        variants.any(|v| v.condition == BROWSER && same_file(&of.root, v, self.path(m)))
+    }
+
     /// Reports module `to`, which `m` imports by its path, when its package gives it to another
     /// build alone: a server's half has no place in a page.
     fn other_build_s(&mut self, m: usize, to: usize, span: Span) {
         let Some(of) = self.variants(to) else { return };
-        let is = |v: &&Variant| {
-            let file = of.root.join(v.target.trim_start_matches("./"));
-            vpm::relpath::normalize(&vpm::relpath::absolute(&file))
-                == vpm::relpath::normalize(&vpm::relpath::absolute(self.path(to)))
-        };
+        let is = |v: &&Variant| same_file(&of.root, v, self.path(to));
         let mut other = None;
         for (name, variants) in &of.map {
             let page = [BROWSER.to_string(), DEFAULT.to_string()];
@@ -213,7 +231,7 @@ impl Walk<'_> {
                     if gives(self.loaded, files, to, name) {
                         continue;
                     }
-                    let shown = self.shown(to);
+                    let shown = self.shown(files[to].module);
                     let message = format!("`{shown}` has no `{name}` that a page can import");
                     let error = Diagnostic::error(message, *span)
                         .with_note("a type goes with `import type` or `export type`");
@@ -278,36 +296,39 @@ impl Walk<'_> {
     }
 }
 
-/// Has module `m` a value `name` to give?
-pub(super) fn gives(loaded: &Loaded, files: &[File], m: usize, name: &str) -> bool {
-    gives_unseen(loaded, files, m, name, &mut vec![])
+/// Is `path` the file that variant `v` of a package at `root` names?
+fn same_file(root: &Path, v: &Variant, path: &Path) -> bool {
+    let plain = |p: &Path| vpm::relpath::normalize(&vpm::relpath::absolute(p));
+    plain(&root.join(v.target.trim_start_matches("./"))) == plain(path)
+}
+
+/// Has file `i` a value `name` to give?
+pub(super) fn gives(loaded: &Loaded, files: &[File], i: usize, name: &str) -> bool {
+    gives_unseen(loaded, files, i, name, &mut vec![])
 }
 
 fn gives_unseen(
     loaded: &Loaded,
     files: &[File],
-    m: usize,
+    i: usize,
     name: &str,
     seen: &mut Vec<usize>,
 ) -> bool {
-    if seen.contains(&m) {
+    if seen.contains(&i) {
         return false;
     }
-    seen.push(m);
-    let ast = &loaded.modules[m].ast;
+    seen.push(i);
+    let ast = &loaded.modules[files[i].module].ast;
     if super::output::exports(ast, name) {
         return true;
     }
-    let Some(file) = files.iter().find(|f| f.module == m) else {
-        return true;
-    };
     // `export * from`: of a package that isn't here, nobody can tell.
     let mut all = ast.items.iter().filter_map(|i| match &i.kind {
         velt_syntax::ast::ItemKind::Import(i) if i.all && !i.type_only => Some(&i.from),
         _ => None,
     });
     all.any(|from| {
-        let to = (file.imports.iter()).find(|(spec, _)| spec == from);
+        let to = (files[i].imports.iter()).find(|(spec, _)| spec == from);
         match to.and_then(|(_, to)| *to) {
             Some(to) => name != "default" && gives_unseen(loaded, files, to, name, seen),
             None => true,
