@@ -440,6 +440,11 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
 }
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
+    /// Has it `k`? Asked of a program that is compared with another, by no function.
+    pub(super) fn has(self, k: &K) -> bool {
+        self.1.contains_key(k)
+    }
+
     #[inline]
     #[track_caller]
     pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>

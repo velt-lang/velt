@@ -186,7 +186,14 @@ fn no_default(cx: &Ctx, t: usize, imp: &ast::Import, local: &ast::Ident) -> Diag
         ))
 }
 
-fn import_name(cx: &mut Ctx, m: usize, t: usize, imp: &ast::Import, n: &ast::ImportName) {
+/// Binds `n` of the import `imp` of module `t` in module `m`.
+pub(crate) fn import_name(
+    cx: &mut Ctx,
+    m: usize,
+    t: usize,
+    imp: &ast::Import,
+    n: &ast::ImportName,
+) {
     // A module's namespace that `t` re-exports (`export * as ns from "…"`): bound as
     // `import * as local` of that module.
     if let Some(s) = namespace_module(cx, t, &n.name.name) {
