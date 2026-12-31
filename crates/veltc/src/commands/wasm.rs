@@ -10,6 +10,7 @@ use std::process::Command;
 
 use super::project::Project;
 use crate::cli::BuildArgs;
+use crate::driver::HostBuild;
 
 /// The JS glue for browser builds (see the file's header).
 const GLUE: &str = include_str!("../../js/velt_web.mjs");
@@ -44,19 +45,25 @@ pub(super) fn refuse_wasi_threads(target: &str) -> Result<(), String> {
 
 /// The target of a browser build for several threads, when `args` or the root package ask for one:
 /// `--threads`, else `build.wasm.threads` in its package.velt (`project`). `None`: the build keeps
-/// its target. An error where `--threads` is given with a target that can't have them. Only the root
-/// package's setting counts: a browser build without threads notes the dependencies that have it.
+/// its target, a `--host` build its host package's. An error where `--threads` is given with a target
+/// that can't have them. Only the root package's setting counts: a browser build without threads notes
+/// the dependencies that have it.
 pub(super) fn thread_target(
     args: &BuildArgs,
     project: Option<&Project>,
+    host: Option<&HostBuild>,
 ) -> Result<Option<String>, String> {
     let setting = project.is_some_and(|p| p.manifest.wasm_threads());
     let target = args.target.as_deref();
-    if asks_for_threads(args.threads, setting, target, args.host.is_some())? {
+    if let Some(host) = host {
+        let left_aside = of_a_host(args.threads, setting, host)?;
+        left_aside.iter().for_each(|note| crate::style::note(note));
+        return Ok(None);
+    }
+    if asks_for_threads(args.threads, setting, target)? {
         return Ok(Some(format!("{BROWSER}{THREADS}")));
     }
-    let one_thread =
-        args.host.is_none() && target.is_some_and(|t| is_browser(t) && !has_threads(t));
+    let one_thread = target.is_some_and(|t| is_browser(t) && !has_threads(t));
     if let Some(p) = project.filter(|_| one_thread) {
         let mut names = vec![];
         for package in p.graph.packages().iter().filter(|dep| dep.root != p.root) {
@@ -71,21 +78,32 @@ pub(super) fn thread_target(
     Ok(None)
 }
 
-/// Whether a build for `target` (`host`: a `--host` package's) is one for several threads, with
-/// `--threads` (`flag`) or `build.wasm.threads` (`setting`).
-fn asks_for_threads(
-    flag: bool,
-    setting: bool,
-    target: Option<&str>,
-    host: bool,
-) -> Result<bool, String> {
+/// What `--threads` (`flag`) and `build.wasm.threads` (`setting`) mean for a `--host` build: its host
+/// package's target says whether it runs programs of several threads. Where it doesn't, the flag is an
+/// error and the setting is left aside, which the note says.
+fn of_a_host(flag: bool, setting: bool, host: &HostBuild) -> Result<Option<String>, String> {
+    if has_threads(&host.config.target) || !(flag || setting) {
+        return Ok(None);
+    }
+    let why = format!(
+        "host package `{}` runs a program on one thread (its target is `{}`)",
+        host.package, host.config.target
+    );
+    match flag {
+        true => Err(format!("`--threads`: {why}")),
+        false => Ok(Some(format!(
+            "`build.wasm.threads` of package.velt is left aside: {why}"
+        ))),
+    }
+}
+
+/// Whether a build for `target` is one for several threads, with `--threads` (`flag`) or
+/// `build.wasm.threads` (`setting`).
+fn asks_for_threads(flag: bool, setting: bool, target: Option<&str>) -> Result<bool, String> {
     let wasi = target.is_some_and(is_wasi);
     let browser = target.is_some_and(is_browser);
     let target = target.map(str::trim).unwrap_or_default();
     match flag {
-        true if host => Err("`--threads` is for a browser; a `--host` build is for its host \
-                                  package's platform, which runs a program on one thread"
-            .into()),
         true if wasi => Err(format!(
             "`--threads`: WASI has no threads (`{target}`); build for a browser: `--target {BROWSER}`"
         )),
@@ -93,7 +111,7 @@ fn asks_for_threads(
             "`--threads` is for a browser build, with `--target {BROWSER}`; a native program runs on \
              several threads without it"
         )),
-        _ => Ok((flag || setting) && browser && !host),
+        _ => Ok((flag || setting) && browser),
     }
 }
 
@@ -205,7 +223,7 @@ mod tests {
     /// `--threads` and `build.wasm.threads`, against each kind of target.
     #[test]
     fn threads_are_for_a_browser() {
-        let ask = |flag, setting, target| asks_for_threads(flag, setting, target, false);
+        let ask = asks_for_threads;
         for browser in [BROWSER, "wasm32-unknown-unknown-threads"] {
             for (flag, setting) in [(true, false), (false, true), (true, true)] {
                 assert_eq!(ask(flag, setting, Some(browser)), Ok(true));
@@ -226,10 +244,35 @@ mod tests {
         assert_eq!(ask(false, true, Some("wasm32-wasip1")), Ok(false));
         let e = ask(true, true, Some("wasm32-wasip1")).unwrap_err();
         assert!(e.starts_with("`--threads`") && e.contains("WASI"), "{e}");
-        // A host package's platform has one thread.
-        assert_eq!(asks_for_threads(false, true, None, true), Ok(false));
-        let e = asks_for_threads(true, false, None, true).unwrap_err();
-        assert!(e.contains("--host"), "{e}");
+    }
+
+    /// A `--host` build has the threads its host package's target has.
+    #[test]
+    fn a_host_package_says_by_its_target_whether_it_has_threads() {
+        let host = |target: &str| HostBuild {
+            program: "app".into(),
+            package: "a-page".into(),
+            root: "a-page".into(),
+            config: vpm::host::HostConfig {
+                target: target.into(),
+                ..Default::default()
+            },
+        };
+        let several = host("wasm32-unknown-unknown-threads");
+        for (flag, setting) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(of_a_host(flag, setting, &several), Ok(None));
+        }
+        let one = host(BROWSER);
+        assert_eq!(of_a_host(false, false, &one), Ok(None));
+        let why = "host package `a-page` runs a program on one thread (its target is \
+                   `wasm32-unknown-unknown`)";
+        let e = of_a_host(true, true, &one).unwrap_err();
+        assert_eq!(e, format!("`--threads`: {why}"));
+        let note = of_a_host(false, true, &one).unwrap().unwrap();
+        assert!(
+            note.starts_with("`build.wasm.threads`") && note.ends_with(why),
+            "{note}"
+        );
     }
 
     #[test]

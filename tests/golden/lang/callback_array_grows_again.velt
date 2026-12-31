@@ -1,0 +1,80 @@
+// A callback that removes an element of the array it is called for and later pushes one: the
+// pushed one stands where the method hasn't been yet, and is visited, as in Node. The callback
+// changes the array through another reference to it.
+
+let held: string[] = [];
+
+function visits(name: string, all: (visit: (v: string, i: number) => void) => void): void {
+  const out: string[] = [];
+  held = ["a", "b", "c", "d", "e".repeat(40)];
+  all((v, i) => {
+    out.push(`${i}:${v}`);
+    if (i === 1) {
+      held.pop();
+    }
+    if (i === 2) {
+      held.push("x".repeat(30), "never");
+    }
+  });
+  console.log(name, out.join(" "), held.length);
+}
+
+function main() {
+  visits("forEach", (visit) => held.forEach(visit));
+  visits("map", (visit) => {
+    const got = held.map((v, i) => {
+      visit(v, i);
+      return v.length;
+    });
+    console.log(got.join());
+  });
+  visits("filter", (visit) => {
+    const got = held.filter((v, i) => {
+      visit(v, i);
+      return i > 2;
+    });
+    console.log(got.join());
+  });
+  visits("some", (visit) => {
+    held.some((v, i) => {
+      visit(v, i);
+      return false;
+    });
+  });
+  visits("every", (visit) => {
+    held.every((v, i) => {
+      visit(v, i);
+      return true;
+    });
+  });
+  visits("reduce", (visit) => {
+    const got = held.reduce((sum, v, i) => {
+      visit(v, i);
+      return sum + v.length;
+    }, 0);
+    console.log(got);
+  });
+  visits("flatMap", (visit) => {
+    const got = held.flatMap((v, i) => {
+      visit(v, i);
+      return [v, "-"];
+    });
+    console.log(got.join(""));
+  });
+  // `find` and `findIndex` ask about a missing element too in Node, with `undefined`. Here one
+  // stands there again by then.
+  visits("find", (visit) => {
+    const got = held.find((v, i) => {
+      visit(v, i);
+      return i === 4;
+    });
+    console.log(got?.length);
+  });
+  visits("findIndex", (visit) => {
+    const got = held.findIndex((v, i) => {
+      visit(v, i);
+      return i === 4;
+    });
+    console.log(got);
+  });
+}

@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, Pat, TyId, UseMode};
 
+use super::live_tags::picks_member;
 use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
@@ -143,7 +144,8 @@ impl FnLower<'_, '_> {
             to: self.sub(ty),
             join: self.new_block(),
         };
-        let tag = self.live_tag_of(&sp, sty);
+        let picks = live.iter().any(|a| picks_member(&a.pat));
+        let tag = picks.then(|| self.live_tag_of(&sp, sty)).flatten();
         let outer_tag = std::mem::replace(&mut self.live_tag, tag);
         let pats: Vec<&Pat> = live.iter().map(|a| &a.pat).collect();
         let plan = live
@@ -482,9 +484,7 @@ impl FnLower<'_, '_> {
     /// Is `l` a variable the compiler made, whose name starts with `prefix`, that owns its value?
     fn hidden_as(&self, l: hir::LocalId, prefix: &str) -> bool {
         let info = &self.info[l.0 as usize];
-        let name = info
-            .vir
-            .and_then(|v| self.locals[v.0 as usize].name.as_deref());
+        let name = info.vir.and_then(|v| self.locals[v.0 as usize].name());
         info.droppable && name.is_some_and(|n| n.starts_with(prefix))
     }
 

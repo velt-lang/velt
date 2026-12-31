@@ -286,7 +286,7 @@ impl Ctx<'_> {
     /// Has class `from` a method `name`, where a view has a field of function type `t`?
     pub(super) fn replaces_method(&mut self, from: TyId, name: &str, t: TyId) -> bool {
         matches!(self.ty.kind(self.view_core(t)), TyKind::FnPtr { .. })
-            && self.view_class(from)
+            && self.object_class(from)
             && (self.class_members(from).iter())
                 .any(|m| m.0 == name && m.1.is_none() && m.2.is_none())
     }

@@ -307,7 +307,7 @@ fn forgets_after(p: &Program, callee: &Callee) -> bool {
     let f = &p.funcs[0];
     let forgets = |b: BlockId| match f.blocks[b.0 as usize].stmts.first() {
         Some(Stmt::Assign(to, Rvalue::Use(Operand::Const(Const::ZERO, U64)))) => {
-            f.locals[to.local.0 as usize].name.as_deref() == Some("ms.checked")
+            f.locals[to.local.0 as usize].name() == Some("ms.checked")
         }
         _ => false,
     };

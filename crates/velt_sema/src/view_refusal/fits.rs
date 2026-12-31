@@ -135,7 +135,8 @@ impl Ctx<'_> {
                 false => Fit::Read,
             });
         }
-        let h = match self.view_object(h) || self.view_class(h) {
+        // (One of a class of std's too: `Ctx::views_as` asks whether it may be one.)
+        let h = match self.view_object(h) || self.object_class(h) {
             true => h,
             false => self.literal_object(h)?,
         };
