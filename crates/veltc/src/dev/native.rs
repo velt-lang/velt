@@ -3,6 +3,7 @@
 //! (nothing is linked); a change to a package's C sources restarts the host instead of swapping
 //! ([`Fingerprint`]).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -54,7 +55,7 @@ impl Fingerprint {
 
 /// What the C sources held before a build, by hash, of those saved so shortly before it that the watcher can't
 /// tell them from ones saved during it (`watch`'s `SLACK`): else it would build again for a file that is new.
-pub struct Early(Vec<ReadFile>);
+pub struct Early(HashMap<PathBuf, u64>);
 
 impl Early {
     pub fn of(graph: Option<&PackageGraph>) -> Early {
@@ -64,18 +65,18 @@ impl Early {
             saved.is_some_and(|t| t.elapsed().map_or(true, |ago| ago < 5 * SLACK))
         };
         let read = |path: PathBuf| {
-            let contents = std::fs::read(&path).ok().map(|text| contents_hash(&text));
-            ReadFile { path, contents }
+            let hash = contents_hash(&std::fs::read(&path).ok()?);
+            Some((path, hash))
         };
         let all = source_files(graph).into_iter();
-        Early(all.filter(recent).map(read).collect())
+        Early(all.filter(recent).filter_map(read).collect())
     }
 
     /// The C sources there are after the build.
-    pub fn read_files(self, graph: Option<&PackageGraph>) -> Vec<ReadFile> {
-        let known = |path: PathBuf| {
-            let early = self.0.iter().find(|f| f.path == path);
-            early.cloned().unwrap_or_else(|| path.into())
+    pub fn read_files(&self, graph: Option<&PackageGraph>) -> Vec<ReadFile> {
+        let known = |path: PathBuf| ReadFile {
+            contents: self.0.get(&path).copied(),
+            path,
         };
         source_files(graph).into_iter().map(known).collect()
     }
