@@ -43,6 +43,14 @@ impl Sites {
     pub(super) fn only_read(&self, t: TyId) -> bool {
         self.all.contains(&t) && !self.kept.contains(&t)
     }
+
+    pub(super) fn kept(&self) -> &[TyId] {
+        &self.kept
+    }
+
+    pub(super) fn all(&self) -> &[TyId] {
+        &self.all
+    }
 }
 
 impl Ctx<'_> {
@@ -139,17 +147,21 @@ impl Ctx<'_> {
         Some(lists.iter().map(|&s| (s, to)).collect())
     }
 
+    /// Those of `targets` that are of arrays' fields, or have a field of such a type.
+    pub(super) fn with_lists(&mut self, targets: &[TyId]) -> Vec<TyId> {
+        let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
+        let (mut with, mut known) = (targets.to_vec(), Holders::default());
+        with.retain(|&t| known.holds(self, t, &mut is));
+        with
+    }
+
     /// The conversions to types of arrays' fields, and to those of `targets` with a field of one.
     pub(super) fn list_sites(&mut self, targets: &[TyId]) -> Sites {
         let mut out = Sites::default();
         if self.object_impls.views.casts.is_empty() {
             return out;
         }
-        let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
-        let mut with: Vec<TyId> = targets.to_vec();
-        let mut known = Holders::default();
-        with.retain(|&t| known.holds(self, t, &mut is));
-        let with = &with[..];
+        let with = &self.with_lists(targets)[..];
         // None of std's unit: reading a definition of it decodes it.
         for d in self.defs_past_std_unit(Question::Pass) {
             match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
@@ -182,8 +194,15 @@ impl Ctx<'_> {
         out
     }
 
+    /// The type a conversion to `t` is noted at, `with` being those with a field of an array's.
+    pub(super) fn list_site_type(&self, t: TyId, with: &[TyId]) -> Option<TyId> {
+        let core = self.view_core(t);
+        self.list_view_type(t)
+            .or(with.contains(&core).then_some(core))
+    }
+
     /// Notes `e`, met before its parts.
-    fn list_site(&self, e: &Expr, with: &[TyId], out: &mut Sites) {
+    pub(super) fn list_site(&self, e: &Expr, with: &[TyId], out: &mut Sites) {
         self.note_reads(e, &mut out.reads);
         let E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
@@ -192,9 +211,7 @@ impl Ctx<'_> {
         else {
             return;
         };
-        let core = self.view_core(e.ty);
-        let field = with.contains(&core).then_some(core);
-        let Some(t) = self.list_view_type(e.ty).or(field) else {
+        let Some(t) = self.list_site_type(e.ty, with) else {
             return;
         };
         if !out.all.contains(&t) {

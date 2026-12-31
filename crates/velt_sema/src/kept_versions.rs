@@ -64,6 +64,8 @@ pub(crate) struct Versions {
     pub block_over_all: Option<&'static str>,
     /// Why the graph of the libraries' functions was made again (`ownership::Libraries`).
     pub libraries_walked: Option<&'static str>,
+    /// The same of the look for views of objects (`crate::view_refusal::kept`).
+    pub views_over_all: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -78,6 +80,7 @@ impl Default for Versions {
             calls_over_all: None,
             block_over_all: None,
             libraries_walked: None,
+            views_over_all: None,
         }
     }
 }
@@ -114,6 +117,12 @@ impl crate::KeptCheck {
     /// looked at the functions asked again alone.
     pub fn block_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().block_over_all
+    }
+
+    /// Why that reload looked for the views of objects the whole program may make; `None`: it took the kept
+    /// check's answer.
+    pub fn views_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().views_over_all
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes

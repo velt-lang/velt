@@ -144,6 +144,7 @@ impl<'m> Way<'m> {
                 let why =
                     crate::timings::pass("kept: calls and types", || refused(cx, &rules, &asked));
                 LEFT.set(why);
+                cx.for_reload.same_calls = why.is_none();
                 match why {
                     Some(why) => {
                         crate::timings::say(|| format!("the calls over the whole program: {why}"));
@@ -249,7 +250,8 @@ fn refused<'m>(cx: &mut Ctx<'m>, rules: &Rules<'m>, asked: &[DefId]) -> Option<&
     other.or_else(|| kept.calls.news(cx, asked, |d| rules.body(d).clone()))
 }
 
-fn made_from(cx: &Ctx, from: usize) -> Vec<TyKind> {
+/// The types made since there were `from`.
+pub(crate) fn made_from(cx: &Ctx, from: usize) -> Vec<TyKind> {
     (from..cx.ty.table.len())
         .map(|t| cx.ty.table.kind(TyId(t as u32)).clone())
         .collect()
@@ -257,12 +259,17 @@ fn made_from(cx: &Ctx, from: usize) -> Vec<TyKind> {
 
 /// The types they made in the kept check, before (0) or after (1) the JSON types' check.
 fn make(cx: &mut Ctx, part: usize, rules: &Rules) {
-    for kind in rules.calls_kept().map_or(&[][..], |k| &k.made[part]) {
+    make_again(cx, rules.calls_kept().map_or(&[][..], |k| &k.made[part]));
+}
+
+/// Makes the types `made` in the kept check, none of which is there, in the same order.
+pub(crate) fn make_again(cx: &mut Ctx, made: &[TyKind]) {
+    for kind in made {
         let at = cx.ty.table.len();
         let t = cx.ty.intern(kind.clone());
         debug_assert_eq!(
             t.0 as usize, at,
-            "ICE: a type of the calls' checks was there"
+            "ICE: a type a kept check's pass made was there"
         );
     }
 }
