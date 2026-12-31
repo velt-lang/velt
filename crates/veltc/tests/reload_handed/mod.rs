@@ -395,6 +395,8 @@ async function main() {{
     let sorted = "const s = [n, 1]; s.sort((a, b) => a - b); out.push(String(s));";
     let caught =
         "try { throw new RangeError(\"far\"); } catch (e) { out.push((e as Error).name); }";
+    // It brings in classes that extend and override std's others.
+    let bytes = "out.push(String(new TextEncoder().encode(\"ab\").length));";
     let case = Case::start(&main("start", ""), &[]);
     for (text, body) in [
         ("one", map),
@@ -406,6 +408,8 @@ async function main() {{
         ("seven", ""),
         ("eight", any),
         ("nine", ""),
+        ("ten", bytes),
+        ("eleven", ""),
     ] {
         let mark = case.save("main.velt", &main(text, body));
         case.prints(mark, text);
