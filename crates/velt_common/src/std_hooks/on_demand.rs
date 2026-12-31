@@ -65,6 +65,11 @@ pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
 /// dispatch depend on whether the loop or the dispatch was checked first.
 pub const ANY_WALK: &str = "std/lang/hooks/any_walk::AnyWalk";
 
+/// The lock of a snapshot of module state while it is made (`sched_isolate`): held in the locals of its
+/// functions alone. A dispatch over the classes a dynamic value may hold leaves it out, as
+/// [`ANY_WALK`]: the executor's modules may be loaded before the dispatch is checked or after it.
+pub const ISOLATE_MAKING: &str = "std/lang/hooks/sched_isolate::Making";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,

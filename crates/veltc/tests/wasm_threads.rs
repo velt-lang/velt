@@ -432,7 +432,9 @@ fn every_build_gives_the_same_bytes() {
             assert_eq!(left, None, "left by {target} {flags:?}");
             let _ = std::fs::remove_dir_all(dir);
             let named = |name: &[u8]| first.windows(name.len()).any(|w| w == name);
-            assert!(named(b"tails.wasm"), "{target} {flags:?}: its name");
+            // A release module keeps no names.
+            let debug = flags.is_empty();
+            assert_eq!(named(b"tails.wasm"), debug, "{target} {flags:?}: its name");
         }
     }
 }

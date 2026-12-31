@@ -1,0 +1,39 @@
+// check: no leaks
+function read<T extends () => void>(o: { visit: T }): any {
+  const visit = o.visit;
+  return visit();
+}
+function test(): void {
+  const key = "result";
+  const obj = { key: key };
+  const s = read({ visit: () => key + "!" });
+  const held = read({ visit: () => obj });
+  const missing = read({ visit: () => undefined });
+  console.log(typeof s, s, s === "result!");
+  console.log(typeof held, JSON.stringify(held), held === obj);
+  console.log(typeof missing, missing === undefined);
+  console.log(JSON.stringify([s, held, missing]));
+  console.log(read({ visit() { return 13; } }));
+  let gets = 0;
+  const options = {
+    get visit() {
+      gets++;
+      return () => 17;
+    }
+  };
+  console.log(read({ visit: options.visit }), gets);
+}
+test();
+
+class Options<T extends () => void> {
+  gets: number = 0;
+  callback: T;
+  constructor(f: T) { this.callback = f; }
+  get visit(): T { this.gets++; return this.callback; }
+  read(): any {
+    const visit = this.visit;
+    return visit();
+  }
+}
+const o = new Options(() => 17);
+console.log(o.read(), o.gets);

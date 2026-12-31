@@ -148,7 +148,9 @@ pub fn request_reload(
 }
 
 /// The version after an answer that asks for a restart.
-fn read_program(reader: &mut BufReader<io::Take<&Stream>>) -> io::Result<Option<Vec<u8>>> {
+pub(super) fn read_program(
+    reader: &mut BufReader<io::Take<&Stream>>,
+) -> io::Result<Option<Vec<u8>>> {
     reader.get_mut().set_limit(super::MAX_LINE as u64);
     let mut line = String::new();
     reader.read_line(&mut line)?;

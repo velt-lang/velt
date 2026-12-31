@@ -586,6 +586,16 @@ impl Cx<'_> {
         self.types.left.has_def(d) || gone(d)
     }
 
+    /// Not a class of std's that no value is of, there for the tables that name it alone, nor a function of std's
+    /// that no live code calls, whose body was never checked: what is said of them holds of no value and no call.
+    pub(super) fn is_used(&self, d: DefId) -> bool {
+        match self.hir.def(d) {
+            velt_sema::hir::Def::Adt(a) => !a.absent,
+            velt_sema::hir::Def::Fn(_) => !self.hir.unchecked().contains(&d),
+            _ => true,
+        }
+    }
+
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
     /// in an earlier pass around one of its shape placeholders are left out: no value has them. So are those
     /// left over from the version before (`hir::LeftOver`): what that one counted of them is kept by itself
@@ -599,6 +609,7 @@ impl Cx<'_> {
         let defs = (0..self.hir.all_defs(o).len())
             .map(|i| DefId(i as u32))
             .filter(|&d| !self.is_left_over(d));
+        let defs = defs.filter(|&d| self.is_used(d));
         known::Known::of(types.chain(defs.filter_map(|d| self.plain_def_name(d))))
     }
 

@@ -2,7 +2,7 @@
 //! a rename that is given leaves the program without an error and with the same output, whatever it is
 //! that is renamed, and a new name is never refused without a reason that is written here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 use velt_common::FileId;
+use velt_syntax::{ast, visit};
 
 mod lsp_support;
 
@@ -79,12 +80,121 @@ fn programs() -> Vec<PathBuf> {
     all
 }
 
+/// Only declarations: a search for angle brackets would also try to rename type arguments.
+#[derive(Default)]
+struct TypeParameters {
+    places: BTreeSet<usize>,
+    overloads: BTreeMap<usize, String>,
+}
+
+impl TypeParameters {
+    fn add(&mut self, params: &[ast::GenericParam]) {
+        self.places
+            .extend(params.iter().map(|p| p.name.span.lo as usize));
+    }
+
+    fn methods(&mut self, params: &[ast::GenericParam], methods: &[ast::Method]) {
+        self.add(params);
+        for m in methods {
+            self.overloads(&m.decl);
+        }
+    }
+
+    // The usual walk takes only the signature with a body.
+    fn overloads(&mut self, f: &ast::FnDecl) {
+        for sig in &f.overloads {
+            self.add(&sig.generics);
+            for p in &sig.generics {
+                self.overloads
+                    .insert(p.name.span.lo as usize, sig.name.name.clone());
+            }
+            visit::walk_sig_types(sig, self);
+        }
+    }
+}
+
+impl<'a> visit::Visit<'a> for TypeParameters {
+    fn item(&mut self, item: &'a ast::Item) {
+        use ast::ItemKind as I;
+        match &item.kind {
+            I::Function(f) => self.overloads(f),
+            I::Class(t) | I::Struct(t) => self.methods(&t.generics, &t.methods),
+            I::Extend(t) => self.methods(&t.generics, &t.methods),
+            I::Interface(t) => {
+                self.add(&t.generics);
+                for m in &t.methods {
+                    self.add(&m.sig.generics);
+                }
+                for c in &t.call_sigs {
+                    self.add(&c.sig.generics);
+                }
+            }
+            I::TypeAlias(a) => self.add(&a.generics),
+            I::ExternFn(sig) => self.add(&sig.generics),
+            _ => {}
+        }
+    }
+
+    fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
+        self.add(&sig.generics);
+    }
+
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        visit::walk_pattern(&v.pattern, self);
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        if let ast::ExprKind::Arrow {
+            type_params,
+            params,
+            ..
+        } = &e.kind
+        {
+            self.add(type_params);
+            for d in params.iter().filter_map(|p| p.default.as_ref()) {
+                visit::walk_expr(d, self);
+            }
+        }
+    }
+
+    fn ty(&mut self, t: &'a ast::TypeExpr) {
+        match &t.kind {
+            ast::TypeExprKind::GenericFunction { type_params, .. } => self.add(type_params),
+            ast::TypeExprKind::Callable { sigs, .. } => {
+                for s in sigs {
+                    self.add(&s.sig.generics);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+struct Names {
+    declared: Vec<(usize, String)>,
+    parameters: Vec<(usize, String)>,
+    overloads: BTreeMap<usize, String>,
+    words: Vec<String>,
+}
+
 /// Where a name is declared in `text`, and every word in it that may be one.
-fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
+fn names(text: &str) -> Names {
     let (module, _) = velt_syntax::parse_file(FileId(0), text);
+    let mut parameters = TypeParameters::default();
+    visit::walk_module(&module, &mut parameters);
     let (uses, _) = velt_syntax::scope::uses(&module);
+    // A name of std's is given no other.
+    let of_std: BTreeSet<usize> = (module.items.iter())
+        .filter_map(|i| match &i.kind {
+            velt_syntax::ast::ItemKind::Import(i) if i.from.starts_with("velt/") => Some(&i.names),
+            _ => None,
+        })
+        .flat_map(|names| names.iter().filter(|n| n.alias.is_none()))
+        .map(|n| n.name.span.lo as usize)
+        .collect();
     let mut declared: BTreeSet<usize> = (uses.iter())
         .filter_map(|(_, d)| Some(d.as_ref()?.span.lo as usize))
+        .filter(|at| !of_std.contains(at))
         .collect();
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     // Words in comments and strings declare nothing.
@@ -111,13 +221,14 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
         }
         let commented = comments(lo);
         // What nothing uses, and types, which are no values. `_` declares nothing, and `<const T>` a type
-        // parameter, which an editor doesn't rename yet (#8081).
+        // parameter, already counted by the walk.
         let follows = text[before_ends..lo].trim().is_empty()
             && !text[..before_ends - before.len()]
                 .trim_end()
                 .ends_with(['<', ',']);
         if follows
-            && word != "_"
+            // (`const enum E`, `class extends B`.)
+            && !["_", "enum", "extends", "implements"].contains(&word)
             && [
                 "let",
                 "const",
@@ -142,13 +253,21 @@ fn names(text: &str) -> (Vec<(usize, String)>, Vec<String>) {
         (lo, text[lo..lo + end].to_string())
     };
     let declared = declared
-        .into_iter()
+        .difference(&parameters.places)
+        .copied()
         .map(name)
         .filter(|n| !n.1.is_empty())
         .collect();
     words.sort();
     words.dedup();
-    (declared, words)
+    let overloads = parameters.overloads;
+    let parameters = parameters.places.into_iter().map(name).collect();
+    Names {
+        declared,
+        parameters,
+        overloads,
+        words,
+    }
 }
 
 /// What `text` prints, run in `dir`, or what is said of it.
@@ -180,7 +299,8 @@ fn unnamed(text: &str, names: [&str; 2]) -> String {
         if let Some(at) = article.filter(|_| named) {
             out.replace_range(at.., "a ");
         }
-        article = (["a", "an"].contains(&word) && part.ends_with(' ')).then_some(out.len());
+        let is_article = ["a", "an"].contains(&word) && !named && part.ends_with(' ');
+        article = is_article.then_some(out.len());
         out.push_str(if named { "•" } else { word });
         for c in part[word.len()..].chars() {
             match c.is_whitespace() {
@@ -202,17 +322,28 @@ fn outputs_are_compared_by_words() {
     assert!(!same("an U or a V", "a zebra9 or an V"));
     assert!(!same("U is an UX", "zebra9 is a zebra9X"));
     assert!(!same("1 2", "12"));
+    // A name that is an article itself: `A` renamed to `a`.
+    let a = |text: &str| unnamed(text, ["A", "a"]);
+    assert_eq!(a("A a"), a("a a"));
+    assert_ne!(a("A a"), a("a"));
     assert!(!same("a b", "ab"));
     assert!(same("U { a: 1, b: 2 }", "zebra9 {\n  a: 1,\n  b: 2\n}"));
 }
 
 #[derive(Default)]
 struct Count {
+    ordinary: Replies,
+    parameters: Replies,
+    overload_refusals: AtomicUsize,
+    wrong: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct Replies {
     /// Refused a new name because a use of the old one isn't understood.
     unclear: AtomicUsize,
     given: AtomicUsize,
     refused: AtomicUsize,
-    wrong: Mutex<Vec<String>>,
 }
 
 /// The names of the golden at `path`, each renamed twice.
@@ -223,7 +354,12 @@ fn go_through(path: &Path, count: &Count) {
     let golden = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = tempfile::tempdir().expect("temp dir");
     let before = output(tmp.path(), &text).expect("a golden runs");
-    let (declared, words) = names(&text);
+    let Names {
+        declared,
+        parameters,
+        overloads,
+        words,
+    } = names(&text);
     let opened = tempfile::tempdir().expect("temp dir");
     let main = opened.path().join("main.velt");
     std::fs::write(&main, &text).expect("main");
@@ -234,7 +370,14 @@ fn go_through(path: &Path, count: &Count) {
     let doc = json!({ "uri": uri, "languageId": "velt", "version": 1, "text": text });
     server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
     let mut id = 1;
-    for (i, (lo, old)) in declared.iter().enumerate() {
+    // Append the parameters so the choice of a second name for every other declaration stays the same.
+    for (i, (lo, old)) in declared.iter().chain(&parameters).enumerate() {
+        let parameter = i >= declared.len();
+        let replies = if parameter {
+            &count.parameters
+        } else {
+            &count.ordinary
+        };
         let is_error = |name: &str| name.ends_with("Error");
         let fresh = if is_error(old) { FRESH_ERROR } else { FRESH };
         let taken = (words.iter().cycle().skip(i * 7 + 3).take(words.len()))
@@ -257,19 +400,36 @@ fn go_through(path: &Path, count: &Count) {
             };
             let changes = &answer["result"]["changes"][&uri];
             if !changes.is_array() {
-                count.refused.fetch_add(1, Relaxed);
+                replies.refused.fetch_add(1, Relaxed);
                 let why = answer["error"]["message"].as_str().unwrap_or("no edit");
                 if std::env::var_os("VELT_RENAME_PROGRAMS").is_some() {
-                    eprintln!("{golden} `{old}` -> `{new}` refused: {why}");
+                    let kind = if parameter {
+                        format!(":{} type parameter", text[..*lo].matches('\n').count() + 1)
+                    } else {
+                        String::new()
+                    };
+                    eprintln!("{golden}{kind} `{old}` -> `{new}` refused: {why}");
+                }
+                // Type parameters have no symbol of their own in the editor yet (#8081).
+                if parameter && why == "there is no symbol to rename here" {
+                    continue;
+                }
+                // An overload signature as a whole can name its implementation. Count that
+                // misleading reply only at its own type parameters (#8081).
+                if overloads.get(lo).is_some_and(|f| {
+                    why == format!("this is another name of `{f}`: rename it where it is exported")
+                }) {
+                    count.overload_refusals.fetch_add(1, Relaxed);
+                    continue;
                 }
                 if new == fresh && why.contains(UNCLEAR) {
-                    count.unclear.fetch_add(1, Relaxed);
+                    replies.unclear.fetch_add(1, Relaxed);
                 } else if new == fresh && !REFUSED.iter().any(|w| why.contains(w)) {
                     wrong(format!("refused: {why}"));
                 }
                 continue;
             }
-            count.given.fetch_add(1, Relaxed);
+            replies.given.fetch_add(1, Relaxed);
             let after = applied(&text, changes);
             match output(tmp.path(), &after) {
                 Ok(out) if unnamed(&out, [old, new]) == unnamed(&before, [old, new]) => {}
@@ -298,13 +458,65 @@ const REFUSED: &[&str] = &[
 /// Rather no than wrong, but seldom.
 const UNCLEAR: &str = "would mean something else";
 
-/// A comment that ends in `type` declares nothing of the line after it.
+/// A comment that ends in `type` declares nothing of the line after it, and no keyword is a name.
 #[test]
 fn a_comment_declares_no_name() {
     let text = "// Read as the value type.\n\ntype Slot = number;\nconst one: Slot = 1; // the const\nlet two = one;\nconsole.log(\"the type of\", class {}, <const T>(x: T) => x);\nconst last = 1;\n";
-    let (declared, _) = names(text);
+    let declared = names(text).declared;
     let declared: Vec<_> = declared.iter().map(|(_, name)| name.as_str()).collect();
     assert_eq!(declared, ["Slot", "one", "two", "last"]);
+    let text = "import { cycles } from \"velt/mem\";\nimport { m } from \"./m\";\nconst enum Kind { A }\nclass Base {}\nconst Dog = class extends Base {};\nconsole.log(cycles, m, Kind.A, Dog);\n";
+    let declared: Vec<_> = names(text)
+        .declared
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(declared, ["m", "Kind", "Base", "Dog"]);
+}
+
+#[test]
+fn the_scan_includes_type_parameters_but_not_type_arguments() {
+    let text = "type Alias<A> = A[];\n\
+        class Box<B> { map<M>(x: M): M { return x; } }\n\
+        interface Face<I> { f<F>(x: F): I; }\n\
+        type Callback = <C>(x: C) => C;\n\
+        function identity<T, U extends T = T>(x: U): T { return x; }\n\
+        const arrow = <const K>(x: K) => x;\n\
+        const a = identity<number>(arrow(1));\n";
+    let (_, errors) = velt_syntax::parse_file(FileId(0), text);
+    assert!(errors.is_empty(), "{errors:?}");
+    let names = names(text);
+    let at = |prefix: &str, name: &str| {
+        (
+            text.find(prefix).unwrap() + prefix.len() - name.len(),
+            name.to_string(),
+        )
+    };
+    assert_eq!(
+        names.parameters,
+        [
+            at("Alias<A", "A"),
+            at("Box<B", "B"),
+            at("map<M", "M"),
+            at("Face<I", "I"),
+            at("f<F", "F"),
+            at("= <C", "C"),
+            at("identity<T", "T"),
+            at(", U", "U"),
+            at("const K", "K"),
+        ]
+    );
+    assert!(!names.declared.iter().any(|(_, name)| name == "K"));
+}
+
+#[test]
+fn the_same_parameter_name_in_an_overload_and_its_body_is_tried_twice() {
+    let text = "function pick<T>(v: T): T;\nfunction pick<T>(v: T): T { return v; }\n";
+    let names = names(text);
+    let at = text.find("<T>").unwrap() + 1;
+    let body = text.rfind("<T>").unwrap() + 1;
+    assert_eq!(names.parameters, [(at, "T".into()), (body, "T".into())]);
+    assert_eq!(names.overloads, BTreeMap::from([(at, "pick".into())]));
 }
 
 #[test]
@@ -320,13 +532,23 @@ fn a_rename_that_is_given_is_right() {
             });
         }
     });
-    let (given, refused) = (count.given.into_inner(), count.refused.into_inner());
+    let (given, refused) = (
+        count.ordinary.given.into_inner(),
+        count.ordinary.refused.into_inner(),
+    );
     eprintln!(
         "{} programs: {given} renames given, {refused} refused",
         programs.len()
     );
-    let unclear = count.unclear.into_inner();
+    let unclear = count.ordinary.unclear.into_inner();
     eprintln!("{unclear} of them a new name for something not understood");
+    eprintln!(
+        "type parameters: {} renames given, {} refused ({} unclear, {} named the overload)",
+        count.parameters.given.into_inner(),
+        count.parameters.refused.into_inner(),
+        count.parameters.unclear.into_inner(),
+        count.overload_refusals.into_inner()
+    );
     assert!(unclear * 8 < given, "{unclear} unclear, {given} given");
     let wrong = count.wrong.into_inner().unwrap();
     assert!(

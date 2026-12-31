@@ -420,3 +420,33 @@ fn an_importer_that_is_not_saved() {
     assert_eq!(after, longer.replace("make", "fresh"));
     client.shutdown();
 }
+
+/// The workspace is opened by a path with a link in it, as every temporary folder of macOS has: its files on
+/// disk are walked by their real paths. Also where the module isn't saved yet, which has no real path.
+#[cfg(unix)]
+#[test]
+fn importers_in_a_workspace_opened_through_a_link() {
+    let up = "import { make } from \"../il\";\nconsole.log(make());";
+    let folder = "import { make } from \"..\";\nconsole.log(make());";
+    for (module, user) in [("il.velt", up), ("index.velt", folder)] {
+        for saved in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let ws = tmp.path().join("real/ws");
+            std::fs::create_dir_all(ws.join("deep")).unwrap();
+            std::fs::write(ws.join("deep/u.velt"), user).unwrap();
+            if saved {
+                std::fs::write(ws.join(module), LIB).unwrap();
+            }
+            std::os::unix::fs::symlink("real", tmp.path().join("link")).unwrap();
+            let opened = tmp.path().join("link/ws");
+            let root = Url::from_file_path(&opened).unwrap();
+            let doc = Url::from_file_path(opened.join(module)).unwrap();
+            let mut client = Client::start_with(json!({ "capabilities": {}, "rootUri": root }));
+            client.open(&doc, LIB);
+            let said = ask(&mut client, &doc, LIB, "make");
+            left(said, "make", &["deep/u.velt"]);
+            assert_eq!(ask(&mut client, &doc, LIB, "LIMIT"), Ok(1));
+            client.shutdown();
+        }
+    }
+}
