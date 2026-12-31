@@ -43,6 +43,10 @@ impl Cx<'_> {
         }
         let (types, roots) = self.module_reach(state);
         for (f, i, t) in params {
+            // A borrowed string is a share of its own where the call may replace it (param_attrs.rs).
+            if matches!(self.kind(t), TyKind::Str) {
+                continue;
+            }
             let reached = types.contains(&t)
                 || matches!(self.kind(t), TyKind::Adt(d, _)
                     if self.is_class(t) && roots.contains(&self.class_root(d)));

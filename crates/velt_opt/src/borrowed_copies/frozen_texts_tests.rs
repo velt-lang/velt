@@ -24,7 +24,11 @@ enum Case {
     Stored,
     /// The copy, or a string another function makes.
     Made,
-    /// The same, in a loop.
+    /// The same, made in a local of its own and moved.
+    MadeApart,
+    /// The same, that local also handed to a call that may keep it.
+    MadeApartKept,
+    /// The same as `Made`, in a loop.
     MadeInLoop,
     /// The same, both one after the other.
     MadeAfter,
@@ -132,7 +136,11 @@ fn body(fb: &mut FuncBuilder, fns: &Fns, obj: velt_vir::vir::AggId, case: Case) 
     };
     let mut b = entry;
     match case {
-        Case::Made | Case::MadeInLoop | Case::MadeByWriter => {
+        Case::Made
+        | Case::MadeApart
+        | Case::MadeApartKept
+        | Case::MadeInLoop
+        | Case::MadeByWriter => {
             if case == Case::MadeInLoop {
                 b = fb.block();
                 fb.goto(entry, b);
@@ -147,7 +155,20 @@ fn body(fb: &mut FuncBuilder, fns: &Fns, obj: velt_vir::vir::AggId, case: Case) 
             } else {
                 fns.makes
             };
-            let after = calls(fb, no, by);
+            let after = if matches!(case, Case::MadeApart | Case::MadeApartKept) {
+                let (made, slot) = (fb.local(Ty::Agg(STR_AGG)), fb.local(Ty::Ptr));
+                fb.assign(no, slot, Rvalue::AddrOf(Place::local(made)));
+                let after = fb.call(no, Callee::Func(by), vec![copy_local(slot)], None);
+                fb.assign(after, m, Rvalue::Use(copy_local(made)));
+                if case == Case::MadeApartKept {
+                    let args = vec![copy_local(slot)];
+                    fb.call(after, Callee::Extern(fns.other), args, None)
+                } else {
+                    after
+                }
+            } else {
+                calls(fb, no, by)
+            };
             fb.goto(after, join);
             b = join;
         }
@@ -243,6 +264,8 @@ fn a_copy_that_may_be_kept_or_taken_over_is_counted() {
 #[test]
 fn a_string_a_call_makes_keeps_its_drop() {
     assert_eq!(left(Case::Made), (0, 1));
+    assert_eq!(left(Case::MadeApart), (0, 1));
+    assert_eq!(left(Case::MadeApartKept), (1, 1));
     assert_eq!(left(Case::MadeByWriter), (1, 1));
 }
 

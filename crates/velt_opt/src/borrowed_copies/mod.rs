@@ -270,9 +270,30 @@ pub(crate) fn run(aggs: &[AggLayout], rt: &Runtime, func: &mut Function) -> bool
     run_mode(aggs, rt, func, false)
 }
 
-/// [`run`] on a function with a `frozen` param, before it is inlined into its callers.
+/// [`run`] on a function with a `frozen` param, before it is inlined into its callers. Only where a
+/// clone copies a text of such a param: what was just inlined still names its arguments through
+/// copies and its result's slot through a pointer, which are resolved first.
 pub(crate) fn run_frozen(aggs: &[AggLayout], rt: &Runtime, func: &mut Function) -> bool {
-    func.param_attrs.iter().any(|a| a.frozen) && run_mode(aggs, rt, func, false)
+    let sources: Vec<Local> = (func.blocks.iter())
+        .filter_map(|b| match &b.term {
+            Terminator::Call { callee, args, .. } if rt.clone.matches(callee) => args.first(),
+            _ => None,
+        })
+        .filter_map(|a| match a {
+            Operand::Copy(p) if p.proj.is_empty() => Some(p.local),
+            _ => None,
+        })
+        .collect();
+    if sources.is_empty() || !func.param_attrs.iter().any(|a| a.frozen) {
+        return false;
+    }
+    let texts = crate::frozen::texts(aggs, func);
+    if !sources.iter().any(|s| texts.contains(s)) {
+        return false;
+    }
+    crate::copyprop::run(func);
+    crate::addr_forward::run(aggs, func);
+    run_mode(aggs, rt, func, false)
 }
 
 /// Make the families of `func` that allow it string views (`views.rs`); returns whether
@@ -712,6 +733,15 @@ impl Cx<'_> {
                 {
                     f.addr_of.insert(x, a.local);
                 }
+            }
+        }
+        // A whole member written from another string local: that one is of the family too, with every
+        // use of it (the slot of a call that makes a string, `frozen_texts.rs`).
+        if let (true, Rvalue::Use(Operand::Copy(from))) = (into_family && !self.views, rv) {
+            if from.proj.is_empty() && self.is_string_local(from.local) {
+                f.members.insert(from.local);
+                f.needs_frozen = true;
+                return;
             }
         }
         // A whole member written from elsewhere is checked by `check_member_defs`.

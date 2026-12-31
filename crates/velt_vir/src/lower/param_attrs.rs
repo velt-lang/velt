@@ -20,7 +20,11 @@
 //!   or `RwLock`): nothing writes the object during the call but `Atomic` methods, which change
 //!   only the atomic's word, so `velt_opt` reads the other fields once (`frozen` pass), even
 //!   around atomic operations, fences and calls (docs/internals/design/atomics.md);
-//! - neither `noalias` nor `frozen` for a type whose values module state can reach
+//! - a borrowed string → `readonly` and `frozen` in every program, also where strings are parts of
+//!   counted objects or of module state: a caller hands over a share of a string that the call may
+//!   replace (docs/internals/design/semantics.md "Borrows through counted objects"), so the
+//!   callee's stays what it was passed. The callee's own reads after such a write rely on that too;
+//! - neither `noalias` nor `frozen` for any other type whose values module state can reach
 //!   ([`Cx::unfreeze_module_reach`]), see below;
 //! - the out-pointer of an aggregate / `Result` return → `noalias` (always a fresh caller temp);
 //! - every pointer to a value → `nonnull` + `dereferenceable(size)`;
@@ -122,7 +126,9 @@ impl Cx<'_> {
             // A shaped record turns into a plain one in place (`recordUnshape`) behind any
             // borrow of it, a read of the whole record included: neither read-only nor frozen.
             Some(PassMode::Borrow) => {
-                let unchanged = !written && self.unique_refs(ty) && !self.record_shaped(ty);
+                let unchanged = !written
+                    && (matches!(self.kind(ty), TyKind::Str) || self.unique_refs(ty))
+                    && !self.record_shaped(ty);
                 attrs.readonly = unchanged && !self.holds_mutex(ty, 0, true);
                 attrs.frozen = unchanged && !self.holds_mutex(ty, 0, false);
             }
