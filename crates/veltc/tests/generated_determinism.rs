@@ -5,7 +5,8 @@
 //! changed from run to run.
 //!
 //! The check: the generator's output and `--emit vir` of the golden that has such instances,
-//! from builds in fresh homes with the build cache off, are byte for byte the same.
+//! from builds in fresh homes with the build cache off, are byte for byte the same. So is the linked
+//! executable on Linux; a WebAssembly module: tests/wasm_threads.rs.
 
 mod no_window;
 mod test_dir;
@@ -66,6 +67,28 @@ fn generated_code_and_vir_are_the_same_in_every_build() {
         assert!(g == generated, "build {n}: the generated modules differ");
         assert!(v == vir, "build {n}: the VIR differs");
     }
+}
+
+/// The program linked in a directory of its own. Elsewhere the format has a time or an id of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_executable_is_the_same_bytes_in_every_build() {
+    let built = || {
+        let tmp = test_dir::TestDir::new();
+        let exe = tmp.path().join("same");
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("build")
+            .arg(program())
+            .arg("-o")
+            .arg(&exe)
+            .env("VELT_BUILD_CACHE", "off")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        std::fs::read(exe).unwrap()
+    };
+    assert!(built() == built());
 }
 
 /// A subclass with a hook still needs its writer even when its parent shares Error's.
