@@ -1,6 +1,7 @@
 //! A rename is right or refused: what it changes is applied, and the program is what it was but for the
 //! name, without an error.
 
+mod expressions;
 mod inner;
 mod keys;
 
