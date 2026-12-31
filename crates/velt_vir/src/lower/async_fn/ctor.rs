@@ -21,15 +21,17 @@ use crate::lower::{cint, ice, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// A fresh (unpolled) state at `dst`: tag 0 and every stored input.
+    /// A fresh (unpolled) state of `def` at `dst`: tag 0 and every stored input.
     pub(in crate::lower) fn init_state(
         &mut self,
+        def: DefId,
         info: &AsyncInfo,
         dst: &Place,
         vals: Vec<Option<Operand>>,
         spawned: bool,
     ) {
         self.assign(proj(dst, Proj::Field(0)), Rvalue::Use(cint(0, Ty::U32)));
+        self.note_state_made(def);
         for (i, v) in vals.into_iter().enumerate() {
             if let (Some(Some(field)), Some(v)) = (info.inputs.get(i), v) {
                 self.store(proj(dst, Proj::Field(*field)), v);
@@ -198,7 +200,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             });
         }
         let s = lw.temp(Ty::Agg(info.state));
-        lw.init_state(&info, &Place::local(s), vals, false);
+        lw.init_state(def, &info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
     }
 
@@ -402,7 +404,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let method = self.cx.fn_def(def).self_ty.is_some();
         self.transfer_given(&mut vals, &owned, |i| method && i == 0);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals, true);
+        self.init_state(def, &info, &Place::local(s), vals, true);
         Some((info, s))
     }
 
@@ -477,7 +479,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // The task may run on another thread: its captures are transferred.
         self.transfer_given(&mut vals, &owned, |_| true);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals, true);
+        self.init_state(def, &info, &Place::local(s), vals, true);
         Some((info, s))
     }
 }

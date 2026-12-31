@@ -232,8 +232,7 @@ impl Notes {
     /// slot that did, is not among them.
     pub fn made_of(&self, all: &[u32], from: &[u32], ran: &[&str]) -> Vec<u32> {
         let full = self.words[COUNT].load(Ordering::Acquire) >= FULL;
-        // A changed function that notes nothing: whoever ran it isn't known.
-        if full || ran.iter().any(|s| s.starts_with(UNNOTED)) {
+        if full {
             return all.to_vec();
         }
         let ran: FxHashSet<u64> = ran.iter().map(|s| function(s)).collect();
@@ -514,9 +513,6 @@ mod tests {
         notes.again(2);
         add(&notes, 2, ENDED);
         assert_eq!(notes.made_of(&all, &[0], &[]), [0, 1, 4, 5]);
-        // A function that notes nothing changed: any may have run it.
-        let hook = format!("{UNNOTED}5errorN1f");
-        assert_eq!(notes.made_of(&all, &[], &[&hook]), all);
     }
 
     #[test]

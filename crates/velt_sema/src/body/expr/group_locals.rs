@@ -15,9 +15,11 @@
 //! with a default), the test is that variable (`FnCx::missing_test`). Everywhere else `mo` is the
 //! `string` it was: a program that reads it as one costs and does what it did.
 //!
-//! An assignment to the variable sets the other too. A variable that a closure assigns has none, nor
-//! has one that is assigned and read in a closure: they hold `""`. So does what a group is written to
-//! where a type is written: `const mo: string = m[3]`, a field of a class.
+//! An assignment to the variable sets the other too, also one in a closure. A variable declared with
+//! another text has none until the check meets an assignment of a group to it (`let mo = ""; mo = m[3];`):
+//! then the body is checked again with one (`literal_locals::LateGroups`). A body without such an assignment
+//! is compiled as if there were no groups. What a group is written to where a type is written holds `""`:
+//! `const mo: string = m[3]`, a parameter, a field of a class.
 //!
 //! A value of an object or array literal whose type isn't given (`{ mo: m[3] }`, `[m[1], m[3]]`) is a
 //! `string | undefined` instead ([`FnCx::group_in_literal`]), as is a `let mo;` that is assigned one:
@@ -258,14 +260,31 @@ impl FnCx<'_, '_> {
             && self.f.locals[local.0 as usize].ty == self.cx.ty.str_
             && !self.cx.modules[self.module].is_std
             && (!hidden || is_pattern_temp(&name.name));
-        // One that is assigned later may be missing then (`let x = m[1]; x = m[3];`).
-        let later = self.assigned_later(&name.name);
-        let may_be = later || name.name.starts_with(ASSIGNED_LATER);
-        let holds = self.holds_group(&init) || may_be && self.is_any_group_read(&init);
-        if !plain || !holds || self.f.closure_assigned.contains_key(&name.name) {
+        if !plain {
             return init;
         }
-        let kind = match later {
+        // One that is assigned later may be missing then (`let x = m[1]; x = m[3];`).
+        let is_let = v.kind == ast::VarKind::Let;
+        let later = is_let && self.assigned_later(&name.name);
+        let may_be = later || name.name.starts_with(ASSIGNED_LATER);
+        let holds = self.holds_group(&init) || may_be && self.is_any_group_read(&init);
+        let by_closure = is_let && self.f.closure_assigned.contains_key(&name.name);
+        // Declared with something else, and assigned a group further down or by a closure.
+        let decl = self.f.locals[local.0 as usize].span;
+        let decided = self.literal.decided.is_late_group(decl);
+        self.group_passed(decl, &init);
+        if !decided && !hidden && (later || by_closure) {
+            let late = self.literal.late_groups.get_or_insert_default();
+            match holds {
+                // It has one below, unless a closure assigns it.
+                true => by_closure && late.found.insert(decl),
+                false => late.candidates.insert(decl),
+            };
+        }
+        if !decided && (!holds || by_closure) {
+            return init;
+        }
+        let kind = match later || by_closure {
             true => LocalKind::Let,
             false => LocalKind::Const,
         };
@@ -297,7 +316,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let span = init.span;
         let mut stmts = vec![];
-        let (test, value) = self.group_and_text(init, &mut stmts);
+        let (test, value) = match self.holds_group(&init) || self.maybe_missing(&init) {
+            true => self.group_and_text(init, &mut stmts),
+            false => (self.bool_lit(false, span), init),
+        };
         out.append(&mut stmts);
         let flag: Rc<str> = format!("#missing{}_{}", at.lo, local.0).into();
         let id = ast::Ident {
@@ -347,7 +369,21 @@ impl FnCx<'_, '_> {
         v: hir::Expr,
         stmts: &mut Vec<hir::Stmt>,
     ) -> hir::Expr {
-        if !self.f.group_flags.contains_key(&local) || v.ty != self.cx.ty.str_ {
+        if v.ty != self.cx.ty.str_ {
+            return v;
+        }
+        if self.literal.decided.has_late_groups() {
+            self.group_passed(self.decl_span(local), &v);
+        }
+        if !self.f.group_flags.contains_key(&local) {
+            if self.holds_group(&v) {
+                let decl = self.decl_span(local);
+                if let Some(late) = &mut self.literal.late_groups {
+                    if late.candidates.contains(&decl) {
+                        late.found.insert(decl);
+                    }
+                }
+            }
             return v;
         }
         let span = v.span;
@@ -362,6 +398,31 @@ impl FnCx<'_, '_> {
         let set = self.group_flag_set(local, test, span);
         stmts.extend(set);
         self.read_temp(held, str_, span)
+    }
+
+    /// `v` goes to the variable declared at `to`: notes the variables whose text it may be, in a body where
+    /// some are known to hold a group later (`literal_locals::LateGroups`).
+    fn group_passed(&mut self, to: Span, v: &hir::Expr) {
+        if !self.literal.decided.has_late_groups() {
+            return;
+        }
+        match &v.kind {
+            H::Local(l, _) => {
+                let from = self.decl_span(*l);
+                let late = self.literal.late_groups.get_or_insert_default();
+                late.passed.push((from, to));
+            }
+            H::If { then, els, .. } => {
+                self.group_passed(to, then);
+                self.group_passed(to, els);
+            }
+            H::Block(b) => {
+                if let Some(v) = &b.value {
+                    self.group_passed(to, v);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// `#missing = value;` for the variable `local`, if it has a flag.
@@ -392,12 +453,11 @@ impl crate::body::Frame {
         self.group_flags.contains_key(&l) || self.index_reads.contains_key(&l)
     }
 
-    /// The flag of the variable `l`, for a closure that captures it: one that is assigned later may
-    /// hold something else when the closure runs.
+    /// The flag of the variable `l`, for a closure that captures it, and the flag with it: an assignment sets
+    /// both, whenever the closure runs.
     pub(crate) fn captured_group_flag(&self, l: LocalId) -> Option<Flag> {
         let flag = self.group_flags.get(&l)?;
-        let name = &self.locals[l.0 as usize].name;
-        (!self.assign_ends.contains_key(name)).then(|| Flag {
+        Some(Flag {
             name: flag.name.clone(),
             local: None,
         })

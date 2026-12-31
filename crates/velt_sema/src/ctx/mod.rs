@@ -480,14 +480,14 @@ pub(crate) struct Ctx<'m> {
     pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
-    /// Slot methods of object literals returning the promise of a function value that never
-    /// rejects, and that type: made async when their dispatch group's promises may reject
-    /// (`collect::forwarders::await_forwarded`).
+    /// Slot methods of object literals returning the promise of a function value that never rejects, and
+    /// that type: async when their group's promises may reject (`collect::forwarders::await_forwarded`).
     pub promise_forwarders: Vec<(crate::hir::DefId, TyId)>,
     /// Items declared inside blocks, visible by name within their block.
     pub nested: Vec<crate::collect::NestedItem>,
     /// Names bound in each nested definition's enclosing functions ("cannot capture" error).
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
+    pub(crate) taken_names: FxHashSet<Span>, // Uses already refused: taken_names.rs
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
@@ -747,8 +747,8 @@ pub(crate) struct Ctx<'m> {
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
-    /// Integer types of locals declared from literals, by function and span (`literal_locals`).
-    pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// What earlier checks of a function decided about locals declared from literals (`literal_locals`).
+    pub literal_types: FxHashMap<DefId, crate::body::literal_locals::Decided>,
     /// The unions of returned object literals, where a field left out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `catch`es that take a check's error as the program is written.

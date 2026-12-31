@@ -1,9 +1,9 @@
 //! Room for edits in a program's own files and those of the packages it uses by path, for
 //! `velt dev` ([`LoadOptions::edit_room`], docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
-//! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
-//! a body's new length moves nothing after it, before each such declaration, so that a comment
-//! or a blank line above it doesn't either, and before each line of code in a body, so that the edit of one leaves
-//! the others of its body where they are too.
+//! each body of a top-level declaration and of each import's names (`velt_syntax::bodies`,
+//! [`velt_common::Room`]), so that a body's new length, or a name more, moves nothing after it, before each
+//! such declaration, so that a comment or a blank line above it doesn't either, and before each line of code in a
+//! body, so that the edit of one leaves the others of its body where they are too.
 //!
 //! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
 
@@ -15,8 +15,8 @@ use velt_syntax::ast::{self, ItemKind};
 
 /// The blanks each body gets: about a hundred lines more than it had when its check was kept.
 const PER_BODY: u32 = 4096;
-/// Those of a constant that is a literal, a list or a name: some hundred lines of a file may be
-/// such constants, and they grow little.
+/// Those of a constant that is a literal, a list or a name, and of an import's names: some hundred
+/// lines of a file may be such, and they grow little.
 const PER_VALUE: u32 = 256;
 /// Those before a top-level definition, for a comment above it: some eight lines more. A file has many
 /// definitions, and what stands between them grows little.
@@ -83,8 +83,8 @@ pub fn is_edited_here(path: &Path) -> bool {
     !cached && !path.components().any(|c| c.as_os_str() == "node_modules")
 }
 
-/// Where `src` has room, in order, and how many blanks each place gets: at the end of each body, before
-/// each top-level definition, before each line of code of a body, and at the end of the file.
+/// Where `src` has room, in order, and how many blanks each place gets: at the end of each body and of each
+/// import's names, before each top-level definition, before each line of code of a body, and at the end of the file.
 fn ends(path: &Path, src: &str) -> Vec<(End, u32)> {
     let opts = vpm::sources::parse_options(path);
     let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
@@ -100,6 +100,8 @@ fn ends(path: &Path, src: &str) -> Vec<(End, u32)> {
             out.push((End::Firm(item.span.lo), PER_GAP));
             at = item.span.hi;
         }
+        let names = velt_syntax::bodies::import_list(src, item);
+        out.extend(names.map(|(_, end)| (End::Firm(end), PER_VALUE)));
         let bodies = velt_syntax::bodies::bodies(src, item);
         out.extend((bodies.iter()).map(|b| {
             let blanks = if b.copied { PER_VALUE } else { PER_BODY };

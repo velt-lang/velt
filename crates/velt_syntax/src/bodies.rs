@@ -39,6 +39,28 @@ pub struct Body<'a> {
     pub copied: bool,
 }
 
+/// Where the names in braces of the import `item` of the source `src` are (`a, b as c` of
+/// `import d, { a, b as c } from "m"`): the offsets after the opening brace and of the closing one, before
+/// which blanks change nothing. `None` for any other item, a list of exports among them, and one written
+/// with a brace or a comment where it can't be told.
+pub fn import_list(src: &str, item: &ast::Item) -> Option<(u32, u32)> {
+    let ItemKind::Import(import) = &item.kind else {
+        return None;
+    };
+    if item.exported || import.from.is_empty() || crate::is_synthesized_import(import) {
+        return None;
+    }
+    let lo = item.span.lo as usize;
+    let text = src.get(lo..import.from_span.lo as usize)?;
+    let list = (text.trim_end_matches(['"', '\'', '`']).trim_end())
+        .strip_suffix("from")?
+        .trim_end()
+        .strip_suffix('}')?;
+    let open = list.find('{')? + 1;
+    let whole = !list[open..].contains(['{', '}']);
+    (whole && text.starts_with("import")).then_some(((lo + open) as u32, (lo + list.len()) as u32))
+}
+
 /// The bodies of `item` of the source `src`, in source order. A body the parser recovered or made
 /// itself, which is not in the source as it says, is left out.
 pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
@@ -96,9 +118,8 @@ pub fn is_made(mut e: &ast::Expr) -> bool {
     )
 }
 
-/// The body or bodies of the initializer `e` (module docs): it, or the outermost function literals
-/// in it.
-fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'a>>) {
+/// The bodies of the function literals in `e`, each before those in it, and whether it is a block.
+fn function_literals(e: &ast::Expr) -> Vec<(Span, bool)> {
     struct Literals(Vec<(Span, bool)>);
     impl<'a> Visit<'a> for Literals {
         fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
@@ -115,8 +136,50 @@ fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'
     }
     let mut found = Literals(vec![]);
     walk_expr(e, &mut found);
+    let mut found = found.0;
+    found.sort_by_key(|(s, _)| (s.lo, std::cmp::Reverse(s.hi)));
+    found
+}
+
+/// The text of `item` without the bodies of functions in it: what it says of a constant's value, of
+/// a type or of a class's fields.
+pub fn outline(src: &str, item: &ast::Item) -> String {
+    let mut inner: Vec<Span> = vec![];
+    match &item.kind {
+        ItemKind::Function(f) => inner.push(f.body.span),
+        ItemKind::Class(t) | ItemKind::Struct(t) => {
+            inner.extend(t.constructor.iter().map(|c| c.body.span));
+            inner.extend(t.methods.iter().map(|m| m.decl.body.span));
+            for e in t.fields.iter().filter_map(|f| f.default.as_ref()) {
+                inner.extend(function_literals(e).iter().map(|(s, _)| *s));
+            }
+        }
+        ItemKind::Var(ast::VarDecl { init: Some(e), .. }) => {
+            inner.extend(function_literals(e).iter().map(|(s, _)| *s));
+        }
+        _ => {}
+    }
+    inner.sort_by_key(|s| (s.lo, std::cmp::Reverse(s.hi)));
+    let (mut at, end) = (item.span.lo, item.span.hi);
+    let mut out = String::new();
+    let mut add = |lo: u32, hi: u32| out.push_str(src.get(lo as usize..hi as usize).unwrap_or(""));
+    for s in inner {
+        // One the parser made or recovered may be nowhere in the item.
+        if s.lo >= at && s.lo < s.hi && s.hi <= end {
+            add(at, s.lo);
+            at = s.hi;
+        }
+    }
+    add(at, end);
+    out
+}
+
+/// The body or bodies of the initializer `e` (module docs): it, or the outermost function literals
+/// in it.
+fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'a>>) {
+    let found = function_literals(e);
     let made = is_made(e);
-    if made || found.0.is_empty() {
+    if made || found.is_empty() {
         let text = src.get(e.span.lo as usize..e.span.hi as usize);
         if text.is_some_and(|t| !t.is_empty()) {
             out.push(Body {
@@ -128,11 +191,8 @@ fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'
         }
         return;
     }
-    found
-        .0
-        .sort_by_key(|(s, _)| (s.lo, std::cmp::Reverse(s.hi)));
     let mut end = 0;
-    for (span, is_block) in found.0 {
+    for (span, is_block) in found {
         let Some(text) = src.get(span.lo as usize..span.hi as usize) else {
             continue;
         };
@@ -217,6 +277,27 @@ mod tests {
     use velt_common::FileId;
 
     #[test]
+    fn an_outline_has_no_function_bodies() {
+        let src = "function f(a = 1): number { return 1; }
+class C { x = 2; static on = [() => { g(); }]; constructor() { } get v(): number { return 2; } }
+const App = component({ a: [3], b: (n: number) => { const h = () => 4; }, c: () => 5 }, K);
+const GAP = 6;
+enum E { A = 7 }
+";
+        let (module, diags) = crate::parse_file(FileId(0), src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let lines = [
+            "function f(a = 1): number ",
+            "class C { x = 2; static on = [() => ]; constructor()  get v(): number  }",
+            "const App = component({ a: [3], b: (n: number) => , c: () =>  }, K);",
+            "const GAP = 6;",
+            "enum E { A = 7 }",
+        ];
+        let found: Vec<String> = module.items.iter().map(|i| outline(src, i)).collect();
+        assert_eq!(found, lines);
+    }
+
+    #[test]
     fn where_the_code_in_bodies_starts() {
         let src = "function f(): void { a(); if (b) c(); else { d(); }
   const e = () => { g(); };
@@ -299,5 +380,32 @@ let c = function* () { yield 1; };
             "{ yield 1; }",
         ];
         assert_eq!(found, all);
+    }
+
+    #[test]
+    fn the_names_of_an_import() {
+        let src = "import { a, b as c } from \"./m\";
+import d, {
+  type e, // Last.
+} from './m'
+import {} from \"./m\";
+import * as all from \"./m\";
+import \"./m\";
+import f from \"./m\";
+import { g /* } */ } from \"./m\";
+export { h } from \"./m\";
+export { a };
+";
+        let (module, diags) = crate::parse_file(FileId(0), src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let lists = module.items.iter().map(|i| import_list(src, i));
+        let lists: Vec<Option<&str>> = lists
+            .map(|l| l.map(|(lo, hi)| &src[lo as usize..hi as usize]))
+            .collect();
+        let mut expected = vec![None; 9];
+        expected[0] = Some(" a, b as c ");
+        expected[1] = Some("\n  type e, // Last.\n");
+        expected[2] = Some("");
+        assert_eq!(lists, expected);
     }
 }

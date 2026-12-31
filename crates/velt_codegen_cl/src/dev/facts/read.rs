@@ -104,6 +104,7 @@ impl Facts {
             tables,
             repeated,
             type_tables: FxHashMap::default(),
+            leaving: vec![],
         };
         facts.layouts = layouts(program, canon);
         for data in &program.statics {
