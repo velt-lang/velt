@@ -12,6 +12,9 @@
 
 use crate::ast::*;
 
+mod taken;
+pub use taken::{taken_from_around, Taken};
+
 /// The identifier expressions (and shorthand properties, `{ x }`, and one-name type queries,
 /// `typeof x`) of `module` that refer to a name for which `wanted` holds and that nothing in
 /// scope declares, in source order.
@@ -81,6 +84,8 @@ struct Walker<'a, 'w, const ALL: bool> {
     uses: Vec<Use<'a>>,
     /// The names declared again in one scope, for [`uses`].
     twice: Vec<&'a Ident>,
+    /// For [`taken_from_around`].
+    around: Option<taken::Around<'a>>,
 }
 
 impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
@@ -92,6 +97,7 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
             declared: std::cell::Cell::new(false),
             uses: vec![],
             twice: vec![],
+            around: None,
         }
     }
 
@@ -131,7 +137,7 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
 
     /// The class at the head of type `t`, a value too.
     fn class(&mut self, t: &'a TypeExpr) {
-        if ALL {
+        if ALL || self.around.is_some() {
             if let TypeExprKind::Named { path, .. } = &t.kind {
                 path.first().into_iter().for_each(|id| self.reference(id));
             }
@@ -152,9 +158,17 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
             ObjectProp::Method(f) => &f.sig.name,
             _ => return,
         };
+        self.key(id);
+    }
+
+    /// [`Self::object_key`], also for the name of a class's member.
+    fn key(&mut self, id: &'a Ident) {
         if let Some(name) = crate::computed_key_name(id) {
-            let bound = self.bound(name.split('.').next().unwrap_or(name));
-            self.uses.push((id, bound));
+            let first = name.split('.').next().unwrap_or(name);
+            self.note_taken(first, id.span);
+            if ALL {
+                self.uses.push((id, self.bound(first)));
+            }
         }
     }
 
@@ -163,6 +177,7 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
             return;
         }
         let bound = self.bound(&id.name);
+        self.note_taken(&id.name, id.span);
         if ALL {
             self.uses.push((id, bound));
         } else if bound.is_none() {
@@ -237,6 +252,11 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
                 self.generic_queries(&t.generics);
                 self.decorators(&t.decorators);
                 t.extends.iter().for_each(|t| self.class(t));
+                if self.around.is_some() {
+                    let methods = t.methods.iter().map(|m| &m.decl.sig.name);
+                    let names = t.fields.iter().map(|f| &f.name).chain(methods);
+                    names.for_each(|name| self.key(name));
+                }
                 for field in &t.fields {
                     self.decorators(&field.decorators);
                     self.ty(&field.ty);
@@ -266,11 +286,20 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
                 .for_each(|m| self.function(&m.decl, None)),
             ItemKind::Enum(e) => {
                 self.decorators(&e.decorators);
-                for v in &e.variants {
-                    if let Some(d) = &v.discriminant {
-                        self.expr(d);
-                    }
+                // A member's value names the enum's members (`B = A + 1`). [`uses`] knows of no
+                // declaration of theirs.
+                let mut names = vec![];
+                if !ALL {
+                    e.variants
+                        .iter()
+                        .for_each(|v| self.bind(&v.name, &mut names));
                 }
+                self.enter(names);
+                e.variants
+                    .iter()
+                    .filter_map(|v| v.discriminant.as_ref())
+                    .for_each(|d| self.expr(d));
+                self.scopes.pop();
             }
             ItemKind::Var(v) => self.var(v),
             ItemKind::TypeAlias(a) => {
@@ -328,6 +357,8 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
         use TypeExprKind as T;
         match &t.kind {
             T::Query(path) => match path.as_slice() {
+                // (A type is no use of the variable.)
+                [_] if self.around.is_some() => {}
                 [id] => self.reference(id),
                 [id, ..] if ALL => self.reference(id),
                 _ => {}
@@ -457,7 +488,14 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
         for s in stmts {
             match &s.kind {
                 StmtKind::Var(v) => self.pattern_names(&v.pattern, names),
-                StmtKind::Item(item) => self.item_names(item, names),
+                StmtKind::Item(item) => {
+                    let from = names.len();
+                    self.item_names(item, names);
+                    if let Some(around) = &self.around {
+                        let new = names[from..].iter().map(|id| std::ptr::from_ref(*id));
+                        around.declared.borrow_mut().extend(new);
+                    }
+                }
                 _ => {}
             }
         }
@@ -564,7 +602,7 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
                     self.block(&b.stmts);
                 }
             }
-            StmtKind::Item(item) => self.item(item),
+            StmtKind::Item(item) => self.nested_item(item),
         }
     }
 
@@ -647,7 +685,7 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
                     self.class(name);
                 }
                 for p in props {
-                    if ALL {
+                    if ALL || self.around.is_some() {
                         self.object_key(p);
                     }
                     match p {

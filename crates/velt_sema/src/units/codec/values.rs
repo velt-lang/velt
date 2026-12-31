@@ -267,6 +267,27 @@ impl Codec for LocalId {
     }
 }
 
+/// Its types as definitions, apart from its other numbers.
+impl Codec for crate::hir::spread_lit::Plan {
+    fn enc(&self, w: &mut Writer) {
+        let mut rest = self.0.clone();
+        let mut types = vec![];
+        for i in crate::key_order::plan_types(self) {
+            types.push(DefId(std::mem::take(&mut rest[i])));
+        }
+        rest.enc(w);
+        types.enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        let mut all: Vec<u32> = Codec::dec(r);
+        let types: Vec<DefId> = Codec::dec(r);
+        for (i, d) in crate::key_order::plan_types(&all).into_iter().zip(types) {
+            all[i] = d.0;
+        }
+        Self(all)
+    }
+}
+
 /// A memo a unit keeps (`Ctx::js_api_modules`): as an `Option` of what it holds.
 impl<T: Codec + Clone> Codec for std::cell::OnceCell<T> {
     fn enc(&self, w: &mut Writer) {
