@@ -5,10 +5,17 @@
 //! It leaves by unwinding with a payload of its own, which is no internal error and prints nothing:
 //! what the work made goes as it does when a panic goes through it, and who started it gets `None`
 //! ([`until`]). Work on more threads takes the token along ([`token`], [`go_on`]).
+//!
+//! Work with a thread of its own may stand still at the point instead, with all it has, and go on from
+//! there later ([`Pause`]).
+
+mod pause;
+
+pub use pause::Pause;
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe, Location};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -18,6 +25,8 @@ pub struct Token {
     points: Arc<AtomicUsize>,
     /// Set by somebody the work gives way to, who may take it back once this work has left.
     flag: Option<Arc<AtomicBool>>,
+    /// Where it stands still instead of leaving.
+    pause: Option<Arc<Pause>>,
 }
 
 /// [`Token`]: no one told the work to stop.
@@ -35,6 +44,15 @@ impl Token {
         Token {
             points: Arc::new(AtomicUsize::new(points)),
             flag: None,
+            pause: None,
+        }
+    }
+
+    /// This token, whose work stands still at `pause` where it is told to stop.
+    pub fn standing_at(self, pause: Arc<Pause>) -> Token {
+        Token {
+            pause: Some(pause),
+            ..self
         }
     }
 
@@ -113,17 +131,40 @@ pub fn go_on<T>(token: Option<Token>, work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// What tells this thread's work to stop: for a thread that takes over a part of it.
+/// What tells this thread's work to stop: for a thread that takes it over while this one waits.
 pub fn token() -> Option<Token> {
     NOW.with(|n| n.borrow().clone())
 }
 
-/// A place the work may stop at: nothing is half done here that anyone would read later.
+/// What tells this thread's work to stop, for several threads that share a part of it: nothing where it
+/// stands still instead, which one thread alone can do for all.
+pub fn shared_token() -> Option<Token> {
+    token().filter(|t| t.pause.is_none())
+}
+
+/// A place the work may stop at: nothing is half done here that anyone would read later, and nothing
+/// is held that others wait for or fill.
+#[track_caller]
 pub fn point() {
-    let stops = NOW.with(|n| n.borrow().as_ref().is_some_and(Token::stops));
     // (Code that runs as a panic goes through can't start another.)
-    if stops && !std::thread::panicking() {
-        resume_unwind(Box::new(GivenUp));
+    if std::thread::panicking() {
+        return;
+    }
+    // (Not in the closure: that has a place of its own.)
+    let here = Location::caller();
+    let pause = NOW.with(|n| {
+        let now = n.borrow();
+        let token = now.as_ref()?;
+        let stops = match &token.pause {
+            Some(pause) => pause.is_over() || token.stops() || pause.steps_at(here),
+            None => token.stops(),
+        };
+        stops.then(|| token.pause.clone())
+    });
+    match pause {
+        None => {}
+        Some(Some(pause)) if pause.stand() => {}
+        Some(_) => resume_unwind(Box::new(GivenUp)),
     }
 }
 
