@@ -1,0 +1,158 @@
+/** @jsxImportSource ./_jsx_write/out */
+// The functions that write their JSX to an output (docs/internals/contracts/jsx.md "Writing to an
+// output"): as tags, in written JSX and as values; what they return; an output that is taken back
+// after a throw; and parts that wait.
+import { type AttrValue, type Child, type Element, fail, log, Out, say } from "./_jsx_write/core";
+import { guarded, made, stateful, view } from "./_jsx_write/out/index";
+import * as parts from "./_jsx_write_parts";
+
+// Values, whatever made them: the last parameter is the output.
+const Named = made((props: { name: string }) => <b>{props.name}</b>);
+const Bare: (out: Out) => void = () => <i>bare</i>;
+const Counter = stateful((props: { from: number }) => {
+  let n = props.from;
+  return () => {
+    n += 1;
+    return <p>{n}</p>;
+  };
+});
+const all = { Named, Counter };
+
+// By hand: what it adds itself, and the JSX of its arrow function, but no other result.
+function Hand(props: { n: number }, out: Out): void {
+  out.add(`<hr n=${props.n}>`);
+}
+
+const Both = made((props: { on: boolean; el: Element }, out) => {
+  out.add("(");
+  if (props.on) {
+    return props.el;
+  }
+  return out.parts.push(")");
+});
+const Hidden = made((props: { n: number }, out) => {
+  const text = `${props.n}`;
+  {
+    const out = [text];
+    return (
+      <b>
+        {out.length}
+        {out[0]}
+      </b>
+    );
+  }
+});
+
+function Generic<T>(props: { items: T[]; children: (item: T, out: Out) => void }, out: Out): void {
+  for (const item of props.items) {
+    props.children(item, out);
+  }
+}
+
+function Fails(props: { at: string }) {
+  return (
+    <div>
+      shown <b>{fail(props.at)}</b>
+    </div>
+  );
+}
+
+function Scope(props: { children: (out: Out) => void }, out: Out): void {
+  guarded(out, props.children, "failed");
+}
+
+async function later(s: string): Promise<string> {
+  await Promise.resolve();
+  return say(s);
+}
+
+async function main() {
+  console.log(
+    view(() => (
+      <p>
+        <Named name="n" />
+        <Bare />
+        <all.Named name="m" />
+        <Counter from={1} />
+        <all.Counter from={5} />
+      </p>
+    )),
+  );
+  console.log(
+    view(() => (
+      <parts.Card title="c">
+        <b>in</b>
+      </parts.Card>
+    )),
+  );
+
+  // As a value: its props are evaluated where it is written, and it can be shown twice.
+  log.length = 0;
+  const hand = <Hand n={say(4)} />;
+  const named = <Named name={await later("awaited")} />;
+  say("made both");
+  console.log(
+    view(() => (
+      <p>
+        {hand}
+        {named}
+        {hand}
+        {named}
+      </p>
+    )),
+    log.join(" "),
+  );
+  console.log(
+    <div>
+      {named}
+      <Bare />
+    </div>.text(),
+  );
+
+  console.log(
+    view(() => (
+      <>
+        <Both on={true} el={<i>el</i>} />
+        <Both on={false} el={<i />} />
+        <Hidden n={12} />
+      </>
+    )),
+  );
+  console.log(view(() => <Generic items={[1, 2]}>{(n) => <b>{n + 1}</b>}</Generic>));
+  console.log(
+    view((out) => {
+      out.add("first");
+      return <Generic<string> items={["a"]}>{(s) => (s === "a" ? <b>{s}</b> : null)}</Generic>;
+    }),
+  );
+
+  // What a throw leaves in the output, the runtime that catches it takes back.
+  console.log(
+    view(() => (
+      <p>
+        a
+        <Scope>
+          {() => (
+            <i>
+              b<Fails at="here" />
+            </i>
+          )}
+        </Scope>
+        c<Scope>{() => "d"}</Scope>
+      </p>
+    )),
+  );
+  const out = new Out();
+  try {
+    ((out: Out) => out)(out);
+    const draw: (out: Out) => void = () => (
+      <p>
+        left
+        <Fails at="there" />
+      </p>
+    );
+    draw(out);
+  } catch (e) {
+    console.log(out.parts.join("|"));
+  }
+}
