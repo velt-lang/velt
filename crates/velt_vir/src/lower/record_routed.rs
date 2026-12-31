@@ -251,9 +251,7 @@ impl FnLower<'_, '_> {
         };
         let hook = match record_method(&f.name)? {
             velt_common::std_key!(record_delete) => velt_common::std_hook!(record_delete_caught),
-            velt_common::std_key!(record_extend) | velt_common::std_key!(record_assign) => {
-                velt_common::std_hook!(record_extend_caught)
-            }
+            velt_common::std_key!(record_extend) => velt_common::std_hook!(record_extend_caught),
             _ => return None,
         };
         let rty = self.sub(args.first()?.ty);

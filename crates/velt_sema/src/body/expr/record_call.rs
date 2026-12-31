@@ -177,7 +177,6 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let writes = [
             velt_common::std_key!(record_extend),
-            velt_common::std_key!(record_assign),
             velt_common::std_key!(record_set_keyed),
             velt_common::std_key!(record_define_accessor),
             velt_common::std_key!(record_define_getter),

@@ -67,7 +67,6 @@ impl FnCx<'_, '_> {
             std_key!(record_set),
             std_key!(record_delete),
             std_key!(record_extend),
-            std_key!(record_assign),
         ];
         if !writes.contains(&method) || !self.record_of_strings(t) {
             return;

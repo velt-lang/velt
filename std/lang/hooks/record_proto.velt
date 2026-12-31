@@ -1,18 +1,7 @@
 // velt/lang/hooks (internal): the one key a write doesn't add to a record (std/prelude/record.velt).
 
-import { recordShapeKeyStr, recordShapedIs, recordViewIs } from "velt/lang/intrinsics";
-import {
-  RECORD_ASSIGN,
-  RECORD_ASSIGNED,
-  RECORD_AT,
-  RECORD_DELETE,
-  RECORD_ENTRIES,
-  RECORD_EXTEND,
-  RECORD_EXTEND_SYMBOLS,
-  RECORD_HAS,
-  RECORD_IS_NULL_PROTO,
-  RECORD_SET,
-} from "velt/lang/hooks/keys";
+import { recordShapeKeyStr } from "velt/lang/intrinsics";
+import { RECORD_IS_NULL_PROTO } from "velt/lang/hooks/keys";
 
 /**
  * Does `r[key] = value` reach the setter of `__proto__` that every object inherits, which does nothing with a
@@ -21,29 +10,4 @@ import {
 export function setsProto<K, V>(r: Record<K, V>, key: K, value: V): bool {
   const refused = value === null || (typeof value !== "object" && typeof value !== "function");
   return refused && recordShapeKeyStr(key) == "__proto__" && !r[RECORD_IS_NULL_PROTO]();
-}
-
-extend<V> Record<string, V> {
-  /** `Object.assign(this, other)`: the entries of `other` written, where a spread defines them. */
-  [RECORD_ASSIGN](other: Record<string, V>) {
-    // (No shape has the key, and a view's source writes each itself.)
-    if (recordShapedIs(other) || recordViewIs(other) || !other[RECORD_HAS]("__proto__")) {
-      this[RECORD_EXTEND](other);
-      return;
-    }
-    for (const [k, v] of other[RECORD_ENTRIES]()) {
-      this[RECORD_SET](k, v);
-    }
-    this[RECORD_EXTEND_SYMBOLS](other);
-  }
-
-  /** `Object.assign({}, other)`, `this` being a copy that a spread made: without the key its write doesn't make. */
-  [RECORD_ASSIGNED](): void {
-    if (recordShapedIs(this) || recordViewIs(this) || !this[RECORD_HAS]("__proto__")) {
-      return;
-    }
-    if (setsProto(this, "__proto__", this[RECORD_AT]("__proto__"))) {
-      this[RECORD_DELETE]("__proto__");
-    }
-  }
 }

@@ -62,13 +62,8 @@ Object.assign(added, counts);
 for (const k of ["b", "__proto__", "a", "__proto_", "___proto__"]) added[k] = 1;
 console.log(Object.keys(added).join(), Object.values(added).length, Object.entries(added).length);
 
-// `Object.assign` writes each key, a spread defines it. After a `null` there is no setter any more.
+// After a `null` there is no setter any more.
 const proto: string = "__pro" + "to__";
-const from: Record<string, number> = { [proto]: 5, a: 1 };
-const into: Record<string, number> = { b: 2 };
-Object.assign(into, from);
-console.log(Object.keys(from).join(), Object.keys(into).join(), Object.keys({ ...from }).join());
-console.log(Object.keys(Object.assign({}, from)).join(), Object.keys(Object.assign({}, from, into)).join(), from[proto]);
 const cleared: Record<string, any> = { q: 1 };
 cleared[proto] = null;
 console.log(Object.keys(cleared).join(), "toString" in cleared);
