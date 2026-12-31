@@ -109,8 +109,9 @@ impl Bodies {
 }
 
 fn is_own(cx: &Ctx, d: DefId) -> bool {
-    cx.try_fn(d)
-        .is_some_and(|f| Home::of(cx, f.module) == Home::Program)
+    (cx.try_fn(d).map(|f| f.module))
+        .or_else(|| cx.global(d).map(|g| g.module))
+        .is_some_and(|module| Home::of(cx, module) == Home::Program)
 }
 
 /// The types from `from` to `to`, as a number for what they are.
