@@ -146,7 +146,7 @@ fn error_blocks(program: &Program, func: &Function) -> Option<Vec<bool>> {
 
 /// Whether `place` is of a local with one of `names`.
 fn named(func: &Function, place: &Place, names: &[&str]) -> bool {
-    let name = |l: &velt_vir::vir::LocalDecl| l.name.as_deref().is_some_and(|n| names.contains(&n));
+    let name = |l: &velt_vir::vir::LocalDecl| l.name().is_some_and(|n| names.contains(&n));
     func.locals.get(place.local.0 as usize).is_some_and(name)
 }
 

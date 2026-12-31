@@ -94,13 +94,13 @@ fn a_view_of_one_type_is_none_of_another() {
     assert_eq!(with("place", "[1.5]) as f32[]"), [true, false, false]);
 }
 
-/// Without a proxy a view runs no trap, whatever else throws in the program.
+/// A view without a proxy runs no trap, but a read of it may find an element that isn't of its type, which
+/// is an error for the caller too (#8084): what reads an array of that type may throw, and nothing else.
 #[test]
-fn a_view_without_a_proxy_throws_nothing() {
+fn a_view_without_a_proxy_throws_for_its_own_type() {
     let v = lower_src(&TABLES.replace("VIEW", "w.names = some([\"b\"]) as string[];"));
-    for name in ["put", "at", "nameLength"] {
-        assert!(!method_throws(&v, name), "{name}");
-    }
+    let throws = ["put", "at", "nameLength"].map(|name| method_throws(&v, name));
+    assert_eq!(throws, [false, false, true]);
 }
 
 /// A class whose private field a proxy's trap can't answer for beside a public one, one that no proxy
@@ -244,8 +244,7 @@ fn what_an_any_runs_is_no_callback_of_the_program() {
 #[test]
 fn a_sort_and_a_record_throw_for_their_own_types() {
     for (view, throws) in [
-        // (A getter is no part of an array: a view without a proxy behind it runs nothing.)
-        ("w.least(some([2, 1]) as number[]);", ""),
+        ("w.least(some([2, 1]) as number[]);", "least"),
         (
             "w.counts = some({ a: 1 }) as Record<string, number>;",
             "count",
@@ -284,8 +283,8 @@ fn a_sort_that_cannot_throw_undoes_nothing() {
     }
 }
 
-/// Every array but those of a number, `bool` or `string` counted as one that may run a trap where one
-/// of them may, and every such array in a program that makes no proxy.
+/// Every array but those of a number, `bool` or `string` counted as one that may throw where one of them
+/// may. It goes by the type of the elements, whether or not there is a proxy behind it.
 #[test]
 fn an_array_throws_for_the_type_of_its_elements() {
     const LISTS: &str = "class Point { constructor(public x: number) {} }
@@ -307,18 +306,18 @@ w.stones = raw([new Stone(1)]) as Stone[];
 try { console.log(w.point(1), w.stone(1), w.row(1), w.maybe(1), w.stones.length); boom(\"2\"); } catch { console.log(\"caught\"); }
 ";
     const PROXY: &str = "new Proxy(xs, { get(o: any, k: any): any { boom(k); return o[k]; } })";
-    for (made, thrower) in [(PROXY, "stone"), ("xs", "")] {
+    for made in [PROXY, "xs"] {
         let v = lower_src(&LISTS.replace("MADE", made));
         for name in ["point", "stone", "row", "maybe"] {
-            assert_eq!(method_throws(&v, name), name == thrower, "{name}, {made}");
+            assert_eq!(method_throws(&v, name), name == "stone", "{name}, {made}");
         }
     }
 }
 
-/// A list of numbers may be a view that runs a trap only where the program makes a proxy of what may be a
-/// list: told by what makes the target, not by its type. One of objects may hold any proxy.
+/// A list that may be a view may throw whatever the program makes proxies of: of numbers, one that isn't a
+/// number is an error for the caller, as what the trap of a proxy throws is.
 #[test]
-fn a_list_of_numbers_goes_by_what_the_proxies_are_of() {
+fn a_list_that_may_be_a_view_throws_whatever_the_proxies_are_of() {
     const TARGETS: &str = "class Props { n = 1; }
 interface Sized { length: number }
 class Point { constructor(public x: number) {} }
@@ -361,12 +360,10 @@ try { console.log(w.count(1), w.point(1), String(made().a)); boom(\"2\"); } catc
         format!("function of(...t: any[]): any {{ return new Proxy(t, {HANDLER}); }} function made(): any {{ return of(1); }}"),
         format!("function made(): any {{ const h: any = {HANDLER}; const l: any = [1]; return new Proxy(l, h); }}"),
     ];
-    for (makers, counts) in [(&objects[..], false), (&lists[..], true)] {
-        for maker in makers {
-            let v = lower_src(&TARGETS.replace("MAKER", maker));
-            assert_eq!(method_throws(&v, "count"), counts, "{maker}");
-            assert!(method_throws(&v, "point"), "{maker}");
-        }
+    for maker in objects.iter().chain(&lists) {
+        let v = lower_src(&TARGETS.replace("MAKER", maker));
+        assert!(method_throws(&v, "count"), "{maker}");
+        assert!(method_throws(&v, "point"), "{maker}");
     }
 }
 

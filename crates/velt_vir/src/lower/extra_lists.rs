@@ -152,8 +152,11 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.
+    /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops. One of a class goes in
+    /// as its topmost base with room for such keys, whose glue hands it to its own class's
+    /// (any_subclass.rs): each subclass would have a whole `any` table otherwise.
     fn as_any(&mut self, vp: &Place, ty: TyId) -> Place {
+        let ty = self.cx.top_keeping(ty);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let out = Place::local(self.temp(avt));
@@ -194,6 +197,65 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(own);
         rest(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// [`Self::format_added`] behind the entries of a collection, of which it has none where `empty`.
+    pub(super) fn format_added_behind(
+        &mut self,
+        buf: &Operand,
+        empty: Operand,
+        at: (&Place, TyId),
+        child: &Operand,
+    ) {
+        if self.cx.extras_slot(at.1).is_none() {
+            return;
+        }
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let entries = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, empty, no));
+        let before = self.rvalue_temp(Ty::U32, Rvalue::Cast(entries, Ty::U32));
+        self.format_added(buf, (before, &[]), at, child);
+    }
+
+    /// In `console.log` of the object at `vp` of type `ty`, a `Map`, a `Set` or an error: the keys its type
+    /// lacks, which a view added, and those it has but for `shown`. `before`: what stands before them, as std's
+    /// hook has it.
+    pub(super) fn format_added(
+        &mut self,
+        buf: &Operand,
+        (before, shown): (Operand, &[String]),
+        (vp, ty): (&Place, TyId),
+        child: &Operand,
+    ) {
+        let (Some(has), Some(ep)) = (self.has_extras(vp, ty), self.extras_place(vp, ty)) else {
+            return;
+        };
+        let (some, done) = (self.new_block(), self.new_block());
+        self.branch(has, some, done);
+        self.switch_to(some);
+        self.push_scope(ScopeKind::Block);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        let x = self.as_any(vp, ty);
+        let xa = self.addr(x.clone());
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let own = self.name_array(shown);
+        let own = self.array_arg(&own, sa);
+        hooks::extra_inspect_added(
+            self,
+            Construct::ExtraKeys,
+            ty::Str::arg(buf.clone()),
+            ty::Any::arg(xa),
+            ty::ExtraKeys::arg(e),
+            ty::Array::<ty::Str>::arg(own),
+            ty::U32::arg(before),
+            ty::U32::arg(child.clone()),
+        )
+        .emit(self);
+        let any = self.cx.any_ty();
+        self.drop_glue(x, any);
+        self.pop_scope();
         self.goto(done);
         self.switch_to(done);
     }
@@ -254,7 +316,9 @@ impl FnLower<'_, '_> {
         let svt = self.cx.ty(sa);
         let names = Place::local(self.temp(svt));
         let args = vec![Operand::Copy(Place::local(data)), self.addr(names.clone())];
-        self.call_glue(Glue::AnyKeys, ty, args);
+        // (As the base class's, whose glue hands an object that has other keys to its own class's.)
+        let of = self.cx.top_keeping(ty);
+        self.call_glue(Glue::AnyKeys, of, args);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));

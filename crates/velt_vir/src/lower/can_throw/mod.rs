@@ -32,6 +32,7 @@ mod made;
 mod missing;
 mod promises;
 mod questions;
+mod read;
 mod read_generators;
 mod record_views;
 mod scan;
@@ -68,6 +69,8 @@ use made::Made;
 pub(crate) use made::MADE_COMPARED;
 #[cfg(test)]
 pub(crate) use missing::{ignoring_errors_of, lost_misses, solved_in};
+#[cfg(test)]
+pub(crate) use read::BESIDE;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 pub(super) use standing::Standing;

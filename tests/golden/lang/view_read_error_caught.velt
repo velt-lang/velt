@@ -1,0 +1,66 @@
+// check: no leaks
+// An object or an array seen through `any` at a type that a value in it isn't of by the time it is read:
+// the read's TypeError goes to a `catch` in any caller, through a method called by an `any`, an interface,
+// a function value and a generator (#8084). Node reads the value as it is.
+type I = { n: number };
+
+function tried(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "read");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  } finally {
+    console.log("done");
+  }
+}
+
+// An element of an array that a method is called with.
+class First {
+  row: I | null = null;
+  first(l: I[]): number { return l[0]!.n; }
+  sum(l: I[]): number { let s = 0; for (const x of l) s += x.n; return s; }
+}
+const h = new First();
+const w: any = h;
+const bad: any = { n: "x" };
+const good: any = { n: 2 };
+tried("method", () => { console.log(w.first([bad])); });
+tried("method, a good one", () => { console.log(w.first([good])); });
+tried("loop", () => { console.log(w.sum([good, bad])); });
+
+interface Shape { area(): number }
+class Box implements Shape {
+  constructor(private side: I) {}
+  area(): number { return this.side.n * this.side.n; }
+}
+class Unit implements Shape { area(): number { return 1; } }
+function* parts(o: I): Generator<number> { yield 1; yield o.n; }
+
+function main(): void {
+  // An object given another value after it was written: one whose field holds anything.
+  const g: any = JSON.parse('{"n":4}');
+  const h = new First();
+  const w: any = h;
+  w.row = g;
+  const c = g as I;
+  console.log(h.row!.n, c.n);
+  g.n = "x";
+  const read = (o: I): number => o.n;
+  const deep = (o: I): number => read(o) + 1;
+  tried("field", () => { console.log(h.row!.n); });
+  tried("cast", () => { console.log(c.n); });
+  tried("two calls down", () => { console.log(deep(c)); });
+  const fs: ((o: I) => number)[] = [read, deep];
+  tried("function value", () => { for (const f of fs) console.log(f(c)); });
+
+  const shapes: Shape[] = [new Unit(), new Box(c)];
+  tried("interface", () => { for (const s of shapes) console.log(s.area()); });
+
+  tried("generator", () => { for (const p of parts(c)) console.log(p); });
+
+  // Read again once it holds a number.
+  g.n = 6;
+  console.log(h.row!.n, deep(c), w.first([g]));
+}
+main();
