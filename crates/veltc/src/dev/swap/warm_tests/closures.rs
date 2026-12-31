@@ -412,3 +412,38 @@ function main() {
         }
     }
 }
+
+/// A function literal in another one goes, which the check of what runs beside a borrow had changed: its body as
+/// that left it isn't put back.
+#[test]
+fn a_literal_in_another_goes_that_a_check_had_changed() {
+    let src = "class Bus {
+  subs: (() => void)[] = [];
+  add(f: () => void): void { this.subs.push(f); }
+}
+function boom(n: number): void { if (n > 3) throw new Error(\"boom\"); }
+function bang(n: number): void { if (n > 4) throw new Error(\"bang\"); }
+function calm(n: number): number { return n * 2; }
+function build(bus: Bus): number {
+  let n = 0;
+  bus.add(() => { n += calm(n); const near = (a: number): number => a + n; n = near(n); });
+  const own = (k: number): number => { const late = () => { bang(n); }; bus.add(late); late(); return k + 1; };
+  return own(n);
+}
+function main() {}
+";
+    let edited = src
+        .replace(
+            "const near = (a: number): number => a + n; n = near(n);",
+            "n = calm(n);",
+        )
+        .replace(
+            "const late = () => { bang(n); }; bus.add(late); late();",
+            "try { boom(n); } catch { n = 1; }",
+        );
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    // (They may be built cold, for what the program's types say; `Differential` fails where the check does.)
+    for text in [edited.as_str(), src] {
+        d.reload(&[("main.velt", text)]);
+    }
+}

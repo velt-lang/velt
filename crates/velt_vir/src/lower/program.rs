@@ -27,6 +27,7 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            throws_solved: 0,
             calm: None,
             calm_checked: None,
             solved_for: None,

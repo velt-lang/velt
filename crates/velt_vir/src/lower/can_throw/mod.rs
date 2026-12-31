@@ -35,6 +35,7 @@ mod questions;
 mod read;
 mod read_generators;
 mod record_views;
+mod renamed;
 mod scan;
 mod settlers;
 mod shapes;
@@ -131,10 +132,12 @@ impl Closures<'_> {
 }
 
 /// The answers of a program.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct CanThrow {
     /// By definition: does it throw whatever its type arguments are?
     fns: Vec<bool>,
+    /// By definition: the how manieth function it was that was found to throw, after one it throws by.
+    found: Vec<u32>,
     /// Do instances of one shape share a body (shape/mod.rs), and so an answer?
     shapes: bool,
     /// The types of the functions a generic function is given and calls.
@@ -171,6 +174,8 @@ pub(super) struct CanThrow {
     /// The value types of the promises that may reject, some in type parameters (promises.rs);
     /// `None`: any.
     promises: Option<Vec<TyId>>,
+    /// The functions a call of which has a part in `promises`; `None`: no call has.
+    promising: Option<FxHashSet<solve::Node>>,
     /// What a proxy may stand in for, by which this was found.
     standing: Standing,
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
@@ -193,7 +198,7 @@ impl CanThrow {
     }
 
     /// In what the two are no one answer, with what one of them has alone. Not looked at: `values`, the
-    /// questions asked so far, and by what a proxy may stand in for they were found.
+    /// questions asked so far, in which order they were found, who calls what makes promises, and by what a proxy may stand in for they were found.
     pub(super) fn difference(&self, other: &CanThrow) -> Option<String> {
         fn apart<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
             (a != b).then(|| format!("{name}: {a:?} | {b:?}"))
@@ -210,6 +215,7 @@ impl CanThrow {
         }
         let CanThrow {
             fns,
+            found: _,
             shapes,
             by,
             slots,
@@ -225,6 +231,7 @@ impl CanThrow {
             made,
             raw,
             promises,
+            promising: _,
             standing,
             runs_traps,
             arrays,
