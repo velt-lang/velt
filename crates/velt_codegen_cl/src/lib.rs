@@ -83,8 +83,8 @@ pub use dev::{
 };
 pub use finished::Finished;
 pub use hook_libraries::{
-    hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
-    ForeignImport,
+    hook_library_foreign_import, hook_library_open, load_hook_library, load_lasting_library,
+    open_hook_library, ForeignImport,
 };
 pub use isa::has_thread_local_data;
 pub use kept::{

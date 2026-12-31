@@ -35,6 +35,9 @@ impl DevSession {
             };
             let runtime = &self.runtime;
             let word = *self.static_atomics.entry(id).or_insert_with(|| {
+                if let Some(word) = crate::hook_libraries::word(s, id) {
+                    return word;
+                }
                 let mut start = [0u8; 8];
                 let n = s.bytes.len().min(8);
                 start[..n].copy_from_slice(&s.bytes[..n]);
