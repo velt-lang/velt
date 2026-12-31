@@ -25,6 +25,7 @@ mod reload_bench;
 mod reload_elsewhere;
 mod reload_handed;
 mod reload_kept;
+mod reload_left;
 mod reload_old_code;
 mod reload_outdated;
 mod reload_report;

@@ -10,11 +10,12 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
-use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId};
+use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId, Ty};
 use velt_vir::Changed;
 
 use super::classify::{self, Decision};
 use super::facts::{self, Facts, FunctionFacts};
+use super::left::Left;
 use super::roles;
 
 /// See the module docs.
@@ -33,6 +34,8 @@ pub(crate) struct Kept {
     /// The functions that refer to each pinned one ([`FunctionFacts::pinned_refs`]).
     pinned_users: FxHashMap<String, FxHashSet<String>>,
     hooks: facts::StateHooks,
+    /// The functions whose address nothing takes any more, since this was asked last ([`Self::no_longer_taken`]).
+    dropped: Vec<String>,
 }
 
 /// A version of which functions changed, compared with the running one.
@@ -90,6 +93,7 @@ impl Kept {
             refs,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
+            dropped: vec![],
         };
         for data in &program.statics {
             kept.count_static(program, data);
@@ -98,6 +102,11 @@ impl Kept {
             kept.add(key, f);
         }
         kept
+    }
+
+    /// The functions whose address the versions since the last call took no more.
+    pub fn no_longer_taken(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.dropped)
     }
 
     /// The contents of static `i` of the running version, as `Facts::tables` has them.
@@ -113,6 +122,7 @@ impl Kept {
         facts: &Facts,
         program: &Program,
         changed: &Changed,
+        left: &Left,
     ) -> Option<Change> {
         let known = self.keys.len();
         if program.funcs.len() < known || !self.same_tables(program, changed) {
@@ -160,6 +170,14 @@ impl Kept {
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
             now.push(refs(func));
         }
+        // One that is called otherwise, and by name alone, gets another slot: its callers are looked for in the
+        // whole program.
+        let other = |(_, k, f, _): &(usize, String, FunctionFacts, bool)| {
+            left.is_called_otherwise(facts, k, &f.signature) && left.is_by_name(facts, k)
+        };
+        if funcs.iter().any(other) {
+            return None;
+        }
         // Another reference, a new function or a new table: what is reached may be another.
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
@@ -172,6 +190,7 @@ impl Kept {
             refs.iter().copied()
         };
         let unused = others.then(|| facts::unused_by(program, refs_now));
+        let added = facts::added(program, &canon, self.aggs.len(), self.statics.len());
         let mut change = Change {
             refs: now,
             unused,
@@ -179,7 +198,12 @@ impl Kept {
             names: canon.into_names(),
             funcs,
         };
-        change.decision = self.decide(facts, &change);
+        let new = (change.funcs.iter()).map(|(_, k, f, _)| (k.as_str(), &f.signature));
+        let new: FxHashMap<&str, &(Vec<Ty>, Ty)> = new.collect();
+        change.decision = match left.change(|k| new.get(k).copied(), &added.0, &added.1) {
+            Some(why) => Decision::Restart(why),
+            None => self.decide(facts, &change),
+        };
         Some(change)
     }
 
@@ -338,6 +362,7 @@ impl Kept {
                 if *n == 0 {
                     self.addresses.remove(k);
                     facts.address_taken.remove(k);
+                    self.dropped.push(k.clone());
                 }
             }
         }
@@ -461,8 +486,13 @@ mod tests {
                 changed.push(i);
             }
             let now = program(&refs);
-            let change = (kept.change(&facts, &now, &Changed::functions_of(&now, changed.clone())))
-                .expect("only functions changed");
+            let change = (kept.change(
+                &facts,
+                &now,
+                &Changed::functions_of(&now, changed.clone()),
+                &Left::default(),
+            ))
+            .expect("only functions changed");
             let whole = facts::unused(&now);
             let told = change.unused.as_ref().unwrap_or(&facts.unused);
             assert_eq!(*told, whole, "{refs:?}");

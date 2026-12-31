@@ -567,6 +567,9 @@ fn attempt(
         return again(verbose, LIBRARY_RESTARTS);
     }
     if let Some(reason) = changed {
+        if reasons::asked() {
+            reasons::say(session.ready(), &program, (&running, next.as_ref()));
+        }
         let files = files_read(&sess, opts, carried);
         carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
         carried.seed = Some(running);
@@ -606,6 +609,7 @@ fn attempt(
     session.stand_for(&sess.stand_for);
     session.widening(carried.params.widened(&sess.dev_params));
     session.knows(std::mem::take(&mut sess.dev_read));
+    let had = session.functions_left();
     let outcome = match &changes.functions {
         Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
@@ -636,10 +640,19 @@ fn attempt(
         };
         crate::style::line(format_args!("velt dev: made again: {some}{more}"));
     }
+    if verbose && session.functions_left() > had {
+        crate::style::line(format_args!(
+            "velt dev: {} functions of earlier versions stay for the values that may call them",
+            session.functions_left()
+        ));
+    }
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes. After a restart that was refused the program
     // may go on: its new host fails to build.
+    if restarts && reasons::asked() {
+        reasons::say(session, &program, (&running, next.as_ref()));
+    }
     if restarts {
         let files = files_read(&sess, opts, carried);
         carried.hands(flags, &program, next.as_ref(), &sess.dev_params, &files);
@@ -678,6 +691,7 @@ pub(super) mod behind;
 mod carried;
 mod compare;
 mod late;
+mod reasons;
 mod requests;
 mod settled;
 mod stale;

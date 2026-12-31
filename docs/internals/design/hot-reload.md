@@ -321,10 +321,26 @@ order, each with its message:
 | a layout name lost a structure and gained another | `Point gained a field` |
 | the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
-| a signature changed | `the signature of greet changed` |
+| the signature of a function whose address live data may hold changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
-| a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| a key of the program's own whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| a function, a layout or a type's table that earlier versions had is there again, and otherwise | as of one that changed |
 | a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
+
+**Functions called otherwise.** Old and new code share a function's slot, so one that takes or returns other
+machine values can't be put behind it: a frame that still runs calls it the old way. A function that is only
+called by name gets a slot of its own in the version that changes it, with all its callers compiled again; the
+old slot keeps the old code (`Left::resigned`). Where an earlier version took its address a value may call it,
+and the program restarts.
+
+**Code nobody uses any more.** What an edit leaves of std's functions, or of those the compiler makes for a type of
+std's or a built-in one, without a use (the clone of an `Error`, once no `throw` is left) needs no restart: values made before still
+call it, and it stays as the old code of a changed function does, until 200 swaps keep 128 MB. A function of
+the program's own restarts, as a handler that was taken out would go on being called with no word; so does what is
+made for a type of the program's own, as values of the type before the edit would live on. By name the
+session remembers how each that is gone was called and laid out (`velt_codegen_cl/src/dev/left.rs`): where the
+name comes back otherwise, old values would meet the new, and the program restarts. `velt dev -v` says how many
+such functions there are.
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus the functions the module state's block is reached through when an
@@ -491,6 +507,8 @@ swap does not change. Callbacks in std modules are compiled Velt code, never fun
 runtime keeps.
 
 **Tests**:
+- `VELT_DEV_REASONS=1` prints every reason a save has to restart (`velt dev: restarts, as ...`), where `velt dev` says
+  the first alone: to measure what a change of the rules frees. It compares the whole program once more.
 - `velt_codegen_cl` `src/tests/hot_swap.rs` (hand-built VIR: old code reaching new code through
   direct calls, function values and a pinned entry; restart reasons; repeated swaps) and
   `src/tests/hot_swap_state.rs` (which module state descriptor swapped code reaches);
