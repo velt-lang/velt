@@ -37,7 +37,7 @@ impl FnLower<'_, '_> {
         match &inner.kind {
             E::Local(l, _) => {
                 let v = self.info.get(l.0 as usize)?.vir?;
-                self.locals.get(v.0 as usize)?.name.clone()
+                self.locals.get(v.0 as usize)?.name().map(str::to_string)
             }
             E::Global(d) => match self.cx.hir.def(*d) {
                 hir::Def::Global(g) => g.name.rsplit("::").next().map(str::to_string),
