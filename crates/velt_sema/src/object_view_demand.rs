@@ -456,7 +456,7 @@ impl Ctx<'_> {
     }
 
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
-    fn note_element_target(&mut self, t: TyId) {
+    pub(crate) fn note_element_target(&mut self, t: TyId) {
         let core = self.present(t);
         if self.view_object(core) {
             self.note_new_target(t, core);
@@ -575,38 +575,6 @@ impl Ctx<'_> {
             self.ty.kind(t),
             TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _)
         )
-    }
-
-    /// `u as T` in `cast<T>`, `u as Box<T>`: the object types such a target becomes where its
-    /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
-    /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
-    pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        if !self.object_impls.views.generic
-            || self.object_impls.sources.is_empty()
-                && !self.holds_lists_as_any()
-                && self.held_records().is_empty()
-        {
-            return vec![];
-        }
-        let mut keep = |cx: &mut Ctx, t: TyId| {
-            let t = cx.present(t);
-            matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.is_object_type(t)
-        };
-        crate::check_work::add_generic_cast_walk();
-        let out = crate::any_iface_sites::instantiated_targets(self, &mut keep);
-        // (`cast<A | B>`: the object converted is one of a member.)
-        let mut objects = vec![];
-        for of in out {
-            let t = self.present(of);
-            for m in self.union_members(t).unwrap_or_else(|| vec![t]) {
-                let m = self.present(m);
-                if self.view_object(m) && !objects.contains(&m) {
-                    self.note_new_target(of, m);
-                    objects.push(m);
-                }
-            }
-        }
-        objects
     }
 }
 

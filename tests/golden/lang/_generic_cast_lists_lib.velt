@@ -1,0 +1,4 @@
+export function loadHere<T>(s: string): T {
+  const v: any = JSON.parse(s);
+  return v as T;
+}
