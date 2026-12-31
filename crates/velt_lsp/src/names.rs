@@ -15,9 +15,12 @@ use velt_syntax::visit::{self, Visit};
 
 use crate::index;
 
+mod expressions;
+
 /// A module: its tree, and the module each specifier of its imports names.
 pub struct Module<'a> {
     pub ast: &'a ast::Module,
+    pub text: &'a str,
     pub imports: HashMap<&'a str, usize>,
 }
 
@@ -56,6 +59,8 @@ pub struct Names {
     pub type_ends: BTreeMap<(u32, Role), Span>,
     /// Keys and type queries may be folded away before the check records their use.
     pub values: Vec<Span>,
+    /// An expression's written name and the declaration it renames with.
+    pub expressions: Vec<(Span, Span)>,
     /// The names that are given twice: in one scope, at the top of the module, or among its exports.
     pub twice: Vec<String>,
     /// What it exports, by name.
@@ -200,7 +205,7 @@ impl<'a> Program<'a> {
             twice: twice.iter().map(|id| id.name.clone()).collect(),
             ..Names::default()
         };
-        for (id, declared) in uses {
+        for &(id, declared) in &uses {
             let what = match declared {
                 Some(d) if !is_top(d) => What::Declared(vec![(m, d.span.lo)]),
                 Some(d) => own(&d.name),
@@ -210,6 +215,9 @@ impl<'a> Program<'a> {
         }
         let mut found = Found::default();
         visit::walk_module(module, &mut found);
+        found
+            .expressions
+            .record(m, self.modules[m].text, &uses, &mut out);
         out.texts = std::mem::take(&mut found.texts);
         for id in &found.declared {
             let what = match is_top(id) {
@@ -339,6 +347,7 @@ impl<'a> Program<'a> {
 /// The names a walk of a module finds that its scopes ([`velt_syntax::scope::uses`]) don't have.
 #[derive(Default)]
 struct Found<'a> {
+    expressions: expressions::Expressions<'a>,
     /// Names that are declared.
     declared: Vec<&'a Ident>,
     /// Properties, by themselves.
@@ -489,6 +498,7 @@ impl<'a> Visit<'a> for Found<'a> {
                 self.signature(sig);
             }
             I::Class(t) | I::Struct(t) => {
+                self.expressions.classes.push(&t.name);
                 self.declared.push(&t.name);
                 self.generics(&t.generics);
                 self.letters.extend(t.fields.iter().map(|f| &f.name));
@@ -572,6 +582,13 @@ impl<'a> Visit<'a> for Found<'a> {
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
         self.pattern(&v.pattern);
+        if let (ast::VarKind::Const, ast::PatternKind::Ident(id), Some(E::Function(f))) =
+            (v.kind, &v.pattern.kind, v.init.as_ref().map(|e| &e.kind))
+        {
+            if f.sig.is_generator && id.name == f.sig.name.name {
+                self.expressions.generators.insert(f.sig.name.span.lo, id);
+            }
+        }
     }
 
     fn ty(&mut self, t: &'a ast::TypeExpr) {
@@ -617,6 +634,9 @@ impl<'a> Visit<'a> for Found<'a> {
     }
 
     fn expr(&mut self, e: &'a ast::Expr) {
+        if matches!(e.kind, E::Arrow { .. } | E::Function(_)) {
+            self.expressions.functions.push(e.span);
+        }
         match &e.kind {
             E::Member { object, prop, .. } => {
                 let object = match &object.kind {
