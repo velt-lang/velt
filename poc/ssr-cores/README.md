@@ -154,6 +154,38 @@ Pinning leaves work waiting behind a slow page while another worker has time. At
 are past what the machine can do and none is better. A task for each render doesn't help: it costs
 0.4 µs, and its answer goes back to the pinned connection.
 
+### The same in the HTTP server
+
+A trial: `VELT_SERVE_TASKS=move` starts a connection's task without pinning it (`accept.velt`; not for a
+server with `maxConnections`). It still starts on the worker that accepted it. 3 workers, rates as
+above, 48 connections, `fast/place`, medians of 4 or 5 rounds:
+
+| load | tasks | p50 µs | p99 µs | p99.9 µs |
+|---|---|---:|---:|---:|
+| 6,000/s, 1 slow in 50 | pinned | 55 | 13,750 | 18,888 |
+| | move | 48 | 6,070 | 11,065 |
+| again | pinned | 58 | 9,678 | 14,592 |
+| | pinned, no monitor | 48 | 13,352 | 18,088 |
+| | move | 52 | 5,438 | 10,342 |
+| | move, no monitor | 48 | 10,832 | 14,732 |
+| 12,000/s, 1 slow in 50 | pinned | 2,407 | 38,870 | 50,465 |
+| | move | 345 | 19,273 | 28,765 |
+| 60,000/s, small only | pinned | 28 | 118 | 588 |
+| | move | 28 | 108 | 318 |
+
+The gain is the scheduler's monitor (`VELT_RESCUE=0` turns it off): it moves what waits behind a worker
+that has been in one poll for about 2 ms, and may not move pinned tasks. At full load, requests/s best
+(median) of 5 or 6 rounds:
+
+| page | tasks | 1 worker | 2 | 3 | p99 at the most workers |
+|---|---|---:|---:|---:|---:|
+| tree | pinned | 28,788 (28,388) | 59,467 (58,175) | 97,954 (91,279) | 938 |
+| tree | move | 28,721 (28,529) | 58,267 (53,942) | 93,608 (89,592) | 1,238 |
+| small | pinned | 113,617 (96,173) | 264,633 (251,764) | | 368 |
+| small | move | 110,138 (104,798) | 257,475 (246,819) | | 460 |
+
+A waiting request takes 16.3 KB either way.
+
 ## 4. A store that all read and some write
 
 The small page from a store, no HTTP, 6 to 8 rounds of 80 ms, best run at 1 and 4 workers:

@@ -226,6 +226,8 @@ export async function acceptOn<H extends Http2>(
     async (scope: TaskScope): Promise<void> => {
       let backoff: i64 = 0;
       let next: i64 = 0;
+      // A trial (poc/ssr-cores): connections free to leave their worker.
+      const moving = process.env.VELT_SERVE_TASKS == "move";
       while (!stopped.aborted) {
         try {
           const conn = await listener.accept();
@@ -248,7 +250,7 @@ export async function acceptOn<H extends Http2>(
           }
           // A task from the call; the scope waits for its handle: nothing else awaits it.
           const served =
-            limit == null
+            limit == null && moving
               ? spawn(
                 connection(
                   conn,
@@ -262,10 +264,9 @@ export async function acceptOn<H extends Http2>(
                   http2,
                   secure,
                 ),
-                { worker: to },
               )
-              : spawn(
-                counted(
+              : limit == null
+                ? spawn(
                   connection(
                     conn,
                     handler,
@@ -278,11 +279,27 @@ export async function acceptOn<H extends Http2>(
                     http2,
                     secure,
                   ),
-                  conn,
-                  limit,
-                ),
-                { worker: to },
-              );
+                  { worker: to },
+                )
+                : spawn(
+                  counted(
+                    connection(
+                      conn,
+                      handler,
+                      maxHead,
+                      maxBody,
+                      idle,
+                      limits,
+                      stopped,
+                      h2,
+                      http2,
+                      secure,
+                    ),
+                    conn,
+                    limit,
+                  ),
+                  { worker: to },
+                );
           next = next + 1 == workers ? 0 : next + 1;
           const task = scope.spawn(served);
         } catch (e) {

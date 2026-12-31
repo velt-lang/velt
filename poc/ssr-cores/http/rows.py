@@ -27,6 +27,7 @@ TICK = os.sysconf("SC_CLK_TCK")
 
 
 def command(server, port, w):
+    server = server.split("@")[0]
     kind, *rest = server.split("/")
     if kind == "node":
         return ["node", f"{here}/node/server.mjs", port, str(w)]
@@ -35,6 +36,11 @@ def command(server, port, w):
     if kind == "move":
         return [f"{where}/move", port, rest[0]]
     return [f"{where}/{kind}", port, *rest]
+
+
+def setting(server):
+    """`server/...@NAME=value` starts the server with that variable."""
+    return dict(x.split("=") for x in server.split("@")[1:])
 
 
 def cpu(pid):
@@ -92,7 +98,7 @@ for r in range(rounds):
                 port = str(free.getsockname()[1])
             proc = subprocess.Popen(
                 ["taskset", "-c", ",".join(cores[:w]), *command(s, port, w)],
-                env={**os.environ, "VELT_THREADS": str(w)}, stdout=subprocess.DEVNULL, start_new_session=True)
+                env={**os.environ, "VELT_THREADS": str(w), **setting(s)}, stdout=subprocess.DEVNULL, start_new_session=True)
             try:
                 wait(port, proc)
                 time.sleep(0.15 * w if s.startswith("node") else 0.02)

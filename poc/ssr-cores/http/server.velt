@@ -4,11 +4,22 @@
 // global Request and Response. shared: the handler captured a `shared<Data>`; captured: the plain
 // object, of which every request gets a copy.
 import { page, PLACE, PROPS, STD } from "../render/pages.velt";
-import { makeData } from "../render/data.velt";
+import { Data, makeData } from "../render/data.velt";
 import { HttpRequest, HttpResponse, serve, serveHttp } from "velt/net/http/server";
 import { args } from "velt/process";
 
 const HTML = "text/html; charset=utf-8";
+
+// "heavy": the table made 100 times over, some 5 ms of work, answered with the last one.
+function made(d: Data, name: string, way: i64): string {
+  if (name == "heavy") {
+    for (let i = 0; i < 99; i++) {
+      page("table", d, 1, way);
+    }
+    return page("table", d, 1, way);
+  }
+  return page(name, d, 1, way);
+}
 
 function answer(res: HttpResponse, html: string): void {
   res.header("content-type", HTML);
@@ -16,7 +27,9 @@ function answer(res: HttpResponse, html: string): void {
 }
 
 function nameOf(req: HttpRequest): string {
-  return req.pathIs("/small") ? "small" : req.pathIs("/table") ? "table" : "tree";
+  return req.pathIs("/small")
+    ? "small"
+    : req.pathIs("/table") ? "table" : req.pathIs("/heavy") ? "heavy" : "tree";
 }
 
 async function main() {
@@ -30,7 +43,7 @@ async function main() {
         res.send("Hello, World!");
         return;
       }
-      answer(res, page(nameOf(req), d, 1, way));
+      answer(res, made(d, nameOf(req), way));
     });
   } else if (a[1] == "fast") {
     const d = makeData();
@@ -39,7 +52,7 @@ async function main() {
         res.send("Hello, World!");
         return;
       }
-      answer(res, page(nameOf(req), d, 1, way));
+      answer(res, made(d, nameOf(req), way));
     });
   } else {
     const d = shared(makeData());
