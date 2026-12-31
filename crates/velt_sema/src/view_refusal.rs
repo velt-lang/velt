@@ -91,6 +91,7 @@ pub(crate) use assumed::ViewsFound;
 use assumed::{assumed_now, grow, more_than};
 use index::Index;
 use known::Known;
+pub(crate) use same_type::LookKept;
 use uses::{Uses, Write};
 
 /// What [`Ctx::accepted_views`] finds.
