@@ -15,7 +15,7 @@
 //! So is a string at a type with its `length`, where only members of the result are read
 //! (`ObjectViews::strings`): anything else would tell the new object from the string.
 
-use velt_sema::hir::{self, TyId};
+use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
@@ -24,12 +24,53 @@ use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, Work};
+use super::{cint, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Where a cast boxed a value of a known type ([`FnLower::any_object_fill`]): that type, and the
 /// target's members that are getters of its class.
 type FillSource<'a> = Option<(TyId, &'a [(String, Getter)])>;
+
+/// The `stdUsed` name of "a conversion asks whether a key that reads as `undefined` is there".
+pub(super) const KEEPS_UNDEFINED: &str = "anyKeepsUndefined";
+
+impl Cx<'_> {
+    /// May an object of type `t` have a key that reads as `undefined`: a record of such values, or an object
+    /// with a field that may be? In every other table the conversion finds no `has` slot, so a `Date` or a
+    /// `{ n: number }` held as `any` costs nothing more.
+    pub(super) fn may_keep_undefined(&mut self, t: TyId) -> bool {
+        let may = |cx: &Self, f: TyId| {
+            cx.is_dynamic(f)
+                || match cx.raw_kind(f) {
+                    TyKind::Option(_, n) => n.has_undefined(),
+                    TyKind::Unit => true,
+                    _ => false,
+                }
+        };
+        if let Some(v) = self.view_record_value(t) {
+            return may(self, v);
+        }
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return false;
+        };
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return false;
+        };
+        if a.name == super::any_proxy::PRELUDE_PROXY {
+            return true;
+        }
+        if a.name
+            .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+        {
+            return false;
+        }
+        let extended = a.kind == hir::AdtKind::Class && self.has_subclasses(d);
+        extended
+            || self.extras_part(t).is_some()
+            || self.demands(velt_common::std_hooks::hook_index::added_index)
+            || self.adt_field_tys(t).into_iter().any(|f| may(self, f))
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Where the `any` at `p` (of type `from`, owned) holds an object and `ty` is an object type
@@ -532,22 +573,37 @@ impl FnLower<'_, '_> {
     }
 
     /// Has the object `data` of the table `desc` that is converted, or of the type `src` where that is
-    /// known, the key at `key`? What its glue can't tell counts as no.
+    /// known, the key at `key`, which reads as `undefined`? What its glue can't tell counts as no, and so
+    /// does a table without the slot ([`Cx::may_keep_undefined`]).
     fn converted_has(
         &mut self,
         (data, desc, src): (&Operand, &Operand, Option<TyId>),
         key: &Operand,
     ) -> Operand {
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
         let args = vec![data.clone(), key.clone(), cint(0, Ty::Ptr)];
-        let st = match src {
-            Some(s) => self.direct_glue(Glue::AnyHas, s, args),
-            None => {
-                self.cx.note_any_has();
-                self.any_slot(desc.clone(), SLOT_HAS, args, vec![Ty::Ptr; 3])
-            }
-        };
         let yes = cint(HAS_YES, Ty::U8);
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes))
+        if let Some(s) = src {
+            if !self.cx.may_keep_undefined(s) {
+                return no;
+            }
+            let st = self.direct_glue(Glue::AnyHas, s, args);
+            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes));
+        }
+        self.cx.note_std_use(KEEPS_UNDEFINED);
+        let has = Place::local(self.temp(Ty::Bool));
+        self.assign(has.clone(), Rvalue::Use(no));
+        let slot = self.dispatch(desc.clone(), SLOT_HAS);
+        let null = Rvalue::Binary(BinOp::Eq, slot, cint(0, Ty::Ptr));
+        let null = self.rvalue_temp(Ty::Bool, null);
+        let (ask, done) = (self.new_block(), self.new_block());
+        self.branch(null, done, ask);
+        self.switch_to(ask);
+        let st = self.any_slot(desc.clone(), SLOT_HAS, args, vec![Ty::Ptr; 3]);
+        self.assign(has.clone(), Rvalue::Binary(BinOp::Eq, st, yes));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(has)
     }
 
     /// Call the glue `g` of the type `src` directly, not through an `any`'s descriptor; its

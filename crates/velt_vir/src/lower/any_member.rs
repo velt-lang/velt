@@ -180,7 +180,9 @@ impl Cx<'_> {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has.get() {
+        if self.boxing.any_has.get()
+            || self.std_used(super::any_object_fill::KEEPS_UNDEFINED) && self.may_keep_undefined(ty)
+        {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
         if self.boxing.any_delete.get() {
