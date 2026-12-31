@@ -2,6 +2,7 @@
 //! name, without an error.
 
 mod inner;
+mod keys;
 
 use lsp_types::Url;
 use serde_json::{json, Value};
