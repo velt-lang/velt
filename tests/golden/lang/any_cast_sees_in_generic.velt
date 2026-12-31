@@ -1,0 +1,10 @@
+// A parsed object cast in generic code: a write to it is seen through the cast (#8084).
+type I = { n: number };
+function put(o: any): void { o.n = 9;
+}
+function to<T>(x: any): T { return x as T;
+}
+const g: any = JSON.parse('{"n":4}');
+const c = to<I>(g);
+g.n = 9;
+console.log(c.n);

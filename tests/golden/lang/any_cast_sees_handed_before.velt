@@ -1,0 +1,12 @@
+// A parsed object that nothing else gets: a write to another object of that field changes nothing (#8084).
+type I = { n: number };
+function put(o: any): void { o.n = 9;
+}
+function main(): void {
+const g: any = JSON.parse("{\"n\":4}");
+g.n = 7;
+const c = g as I;
+put({ n: 1 });
+console.log(c.n);
+}
+main();

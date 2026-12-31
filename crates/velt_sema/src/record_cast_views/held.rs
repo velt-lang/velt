@@ -16,6 +16,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use super::apart::Apart;
 use super::looks::{self, Keys, Look};
 use crate::any_iface_sites::{held_types, std_def};
 use crate::ctx::Ctx;
@@ -30,12 +31,14 @@ use crate::visit_ref::{self as visit, Visit};
 const PARSE: [&str; 2] = ["JSON.parse", "jsonParseFromContext"];
 
 /// A variable, by the function it is in.
-type Var = (DefId, LocalId);
+pub(super) type Var = (DefId, LocalId);
 
 /// What the program converts from an `any`, and where a value cast comes from.
-struct Sites<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    f: DefId,
+pub(super) struct Sites<'a, 'm> {
+    pub(super) cx: &'a Ctx<'m>,
+    pub(super) f: DefId,
+    /// The values nothing else gets to.
+    pub(super) apart: Apart,
     /// The conversions, by the span of the value: the type, and the variable the value is.
     casts: Vec<(Span, TyId, Option<Var>)>,
     /// Those of what `JSON.parse` just returned.
@@ -55,8 +58,14 @@ struct Sites<'a, 'm> {
     /// The variables given another value, or into whose value the program puts one through `any`,
     /// which may be an object with a view of its own.
     changed: FxHashSet<Var>,
-    /// Where the program puts a value into one through an `any` (`raw.name = "b"`).
-    sets: Vec<(Var, Span)>,
+    /// Where the program puts a value into an object through an `any` (`raw.name = "b"`), or takes one
+    /// out, and the variable that holds the object, or one the object is within; `None`: another way to
+    /// it (a module's constant, a field, a call), and any `delete`.
+    sets: Vec<(Option<Var>, Span)>,
+    /// Those whose object is what the variable holds, by the span of its use there.
+    bases: FxHashSet<Span>,
+    /// The variables declared with an object made there, by a literal or `JSON.parse`.
+    fresh: FxHashSet<Var>,
     loops: Vec<(DefId, Span)>,
     /// The casts of what such a variable holds, or of a part of it, by the span of the value; the
     /// variables the results are given to, and the writes to a field of one.
@@ -95,6 +104,15 @@ fn root(e: &Expr) -> Option<LocalId> {
             args,
         } => root(args.first()?),
         _ => super::variable(e),
+    }
+}
+
+/// Does `e` make an object, seen as an `any`, that nothing else has?
+fn makes_object(e: &Expr) -> bool {
+    match &e.kind {
+        E::ToDyn { expr, .. } | E::Upcast(expr) => makes_object(expr),
+        E::New { .. } | E::AdtLit { .. } => true,
+        _ => false,
     }
 }
 
@@ -171,13 +189,38 @@ impl Sites<'_, '_> {
                 || self.loops_around(v, cast).any(|l| inside(l, at))
         };
         // (A closure may run at any time.)
-        self.sets.iter().any(|s| s.0 == v && after(s.1)) || self.set_within(v)
+        self.sets.iter().any(|s| s.0 == Some(v) && after(s.1)) || self.set_within(v)
+    }
+
+    /// May the program put a value into what is cast at `cast` after it, through an `any`? `of`: the
+    /// variable that holds it, or what it is within. A value put into anything else counts, by
+    /// whichever way the program came to it, but for an object only its own variable has; nothing does
+    /// where nothing else gets to the value cast (`super::apart`).
+    fn set_any(&self, of: Option<Var>, cast: Span) -> bool {
+        let another = |s: &(Option<Var>, Span)| !s.0.is_some_and(|v| self.alone(v, s.1));
+        if let Some(mut vars) = self.apart.vars(cast) {
+            return vars.any(|v| self.set_after(v, cast));
+        }
+        let own = of.is_some_and(|v| self.set_after(v, cast));
+        own || (self.sets.iter()).any(|s| (of.is_none() || s.0 != of) && another(s))
+    }
+
+    /// Has the write at `at` the object that `v` holds, which is made where that is declared and which
+    /// nothing else gets?
+    fn alone(&self, v: Var, at: Span) -> bool {
+        let uses = self.used.get(&v).map_or(&[][..], Vec::as_slice);
+        let its = |u: &Look| at.file == u.at.file && at.lo <= u.at.lo && u.at.hi <= at.hi;
+        let given = |u: &Look| !self.bases.contains(&u.at) && u.takes();
+        self.fresh.contains(&v)
+            && !self.captured.contains_key(&v)
+            && uses.iter().any(|u| its(u) && self.bases.contains(&u.at))
+            && !uses.iter().any(given)
     }
 
     /// Does a closure put a value into what `v` holds?
     fn set_within(&self, v: Var) -> bool {
         (self.captured.get(&v).into_iter().flatten())
-            .any(|&v| self.sets.iter().any(|s| s.0 == v) || self.set_within(v))
+            .any(|&v| self.sets.iter().any(|s| s.0 == Some(v)) || self.set_within(v))
     }
 
     /// Is `v` given another value, or one put into its value, also in a closure?
@@ -187,7 +230,7 @@ impl Sites<'_, '_> {
     }
 
     /// Is `e` a call of `JSON.parse`?
-    fn is_parse(&self, e: &Expr) -> bool {
+    pub(super) fn is_parse(&self, e: &Expr) -> bool {
         match &e.kind {
             E::Call {
                 callee: Callee::Def(d, _),
@@ -207,6 +250,7 @@ impl Sites<'_, '_> {
 
 impl Visit for Sites<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
+        self.group_stmt(s);
         if let S::Let {
             local,
             init: Some(init),
@@ -214,6 +258,9 @@ impl Visit for Sites<'_, '_> {
         {
             let at = (self.f, *local);
             self.declared.insert(at, s.span);
+            if self.is_parse(init) || makes_object(init) {
+                self.fresh.insert(at);
+            }
             if self.is_parse(init) {
                 self.holds.insert(at);
                 self.records.insert(at, None);
@@ -234,6 +281,7 @@ impl Visit for Sites<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        self.group_expr(e);
         // A closure's capture of a variable is a use of it.
         if let E::Closure(c) = &e.kind {
             if let Some(Some(Def::Fn(f))) = self.cx.defs.get(c.0 as usize) {
@@ -260,7 +308,9 @@ impl Visit for Sites<'_, '_> {
             } => {
                 let of = args.first().and_then(root).map(|l| (self.f, l));
                 self.changed.extend(of);
-                self.sets.extend(of.map(|v| (v, e.span)));
+                self.sets.push((of, e.span));
+                let held = args.first().filter(|x| super::variable(x).is_some());
+                self.bases.extend(held.map(|x| x.span));
             }
             E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
                 if let E::Local(l, _) = &place.kind {
@@ -304,6 +354,37 @@ impl Visit for Sites<'_, '_> {
     }
 }
 
+/// The types of the casts of a value into which the program may put one after it, through an `any`
+/// ([`Sites::set_any`]).
+fn set_casts(sites: &Sites<'_, '_>) -> FxHashSet<TyId> {
+    (sites.casts.iter())
+        .filter(|(at, ..)| sites.set_any(sites.of.get(at).map(|of| of.0), *at))
+        .map(|c| c.1)
+        .collect()
+}
+
+/// The casts of a value nothing but the cast ever sees (module docs), and the types of the other
+/// casts.
+fn seen_casts(sites: &Sites<'_, '_>) -> (FxHashSet<Span>, FxHashSet<TyId>) {
+    let unseen: FxHashSet<Span> = (sites.casts.iter())
+        .filter(|(at, _, of)| {
+            // In a loop it is cast again, with what was written before.
+            let alone = |v: &Var| {
+                sites.holds.contains(v)
+                    && sites.named.get(v) == Some(&2)
+                    && sites.loops_around(*v, *at).next().is_none()
+            };
+            sites.parsed.contains(at) || of.as_ref().is_some_and(alone)
+        })
+        .map(|c| c.0)
+        .collect();
+    let kept = (sites.casts.iter())
+        .filter(|c| !unseen.contains(&c.0))
+        .map(|c| c.1)
+        .collect();
+    (unseen, kept)
+}
+
 impl Ctx<'_> {
     /// The pairs of a record type held as `any` and an object type such a value is converted to,
     /// where the program writes to one of the latter, or compares one with a dynamic value (module
@@ -325,8 +406,13 @@ impl Ctx<'_> {
         if records.is_empty() {
             return vec![];
         }
-        let (unseen, kept) = self.seen_casts();
-        let set = self.set_casts();
+        let sites = self.dynamic_casts();
+        let (unseen, kept) = seen_casts(&sites);
+        let mut set = set_casts(&sites);
+        // One in generic code (`x as T`) is of each type it is made for.
+        if set.iter().any(|&t| self.has_type_params(t)) {
+            set.extend(self.instantiated_view_targets());
+        }
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !unseen.contains(at));
         let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();
@@ -368,39 +454,6 @@ impl Ctx<'_> {
             .map(|(at, name, _)| (*at, name.clone()))
             .chain(views.element_writes.iter().cloned())
             .collect()
-    }
-
-    /// The types of the casts of a variable into whose value the program puts one after it, through
-    /// the `any`.
-    fn set_casts(&self) -> FxHashSet<TyId> {
-        let sites = self.dynamic_casts();
-        (sites.of.iter())
-            .filter(|(at, (v, ..))| sites.set_after(*v, **at))
-            .map(|(_, of)| of.2)
-            .collect()
-    }
-
-    /// The casts of a value nothing but the cast ever sees (module docs), and the types of the other
-    /// casts.
-    fn seen_casts(&self) -> (FxHashSet<Span>, FxHashSet<TyId>) {
-        let sites = self.dynamic_casts();
-        let unseen: FxHashSet<Span> = (sites.casts.iter())
-            .filter(|(at, _, of)| {
-                // In a loop it is cast again, with what was written before.
-                let alone = |v: &Var| {
-                    sites.holds.contains(v)
-                        && sites.named.get(v) == Some(&2)
-                        && sites.loops_around(*v, *at).next().is_none()
-                };
-                sites.parsed.contains(at) || of.as_ref().is_some_and(alone)
-            })
-            .map(|c| c.0)
-            .collect();
-        let kept = (sites.casts.iter())
-            .filter(|c| !unseen.contains(&c.0))
-            .map(|c| c.1)
-            .collect();
-        (unseen, kept)
     }
 
     /// Notes in `lost` the writes to a field of a copy of a record held as `any` that the program
@@ -496,7 +549,7 @@ impl Ctx<'_> {
         if writes.is_empty() && compared.is_empty() {
             return true;
         }
-        let (kept, mut told) = (self.seen_casts().1, Holders::default());
+        let (kept, mut told) = (seen_casts(&self.dynamic_casts()).1, Holders::default());
         !(to.into_iter()).any(|t| {
             kept.contains(&t)
                 && (compared.contains(&t) || self.holds_written(t, &writes, &mut told))
@@ -504,9 +557,13 @@ impl Ctx<'_> {
     }
 
     fn dynamic_casts(&self) -> Sites<'_, '_> {
+        // (A `delete` is a call of std's, by one of several functions.)
+        let mut deleted = self.object_impls.views.deleted.iter();
+        let deletes = deleted.any(|(t, _)| t.is_none());
         let mut out = Sites {
             cx: self,
             f: super::CONSTANTS,
+            apart: Apart::default(),
             casts: vec![],
             parsed: FxHashSet::default(),
             holds: FxHashSet::default(),
@@ -517,7 +574,9 @@ impl Ctx<'_> {
             looks: FxHashMap::default(),
             captured: FxHashMap::default(),
             changed: FxHashSet::default(),
-            sets: vec![],
+            sets: deletes.then_some((None, Span::DUMMY)).into_iter().collect(),
+            bases: FxHashSet::default(),
+            fresh: FxHashSet::default(),
             loops: vec![],
             of: FxHashMap::default(),
             results: FxHashMap::default(),

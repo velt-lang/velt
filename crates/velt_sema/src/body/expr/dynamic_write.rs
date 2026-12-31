@@ -501,6 +501,12 @@ impl FnCx<'_, '_> {
             if let Some(name) = whole_number(&k) {
                 self.note_dynamic_write(&name, index.span);
             }
+            // One of a literal type is one of its names (`k: "a" | "b"`), a constant's is its own.
+            let mut names = self.cx.record_key_names(k.ty).unwrap_or_default();
+            names.extend(self.constant_key(index));
+            for name in names {
+                self.note_dynamic_write(&name, index.span);
+            }
             if !self.cx.scopes[self.module].is_std {
                 let kind = self.cx.ty.kind(kt);
                 let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));

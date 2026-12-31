@@ -1,0 +1,12 @@
+// An object put into a parsed one, which others have too: a write to it is seen through the cast (#8084).
+type I = { n: number };
+function put(o: any): void { o.n = 9;
+}
+function f(h: any): void {
+const g: any = JSON.parse('{"a":{"n":4}}');
+g.a = h;
+const c = g.a as I;
+h.n = 9;
+console.log(c.n);
+}
+f(JSON.parse('{"n":4}'));

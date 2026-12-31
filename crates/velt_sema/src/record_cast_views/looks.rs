@@ -51,6 +51,11 @@ impl Look {
         }
     }
 
+    /// Does it hand on the value itself?
+    pub fn takes(&self) -> bool {
+        self.keys.is_empty() && self.how == How::Taken
+    }
+
     /// May it see a write to the entry at `to`? `views`: the types whose conversions are views, which
     /// have the entries the type doesn't name too.
     pub fn sees(&self, cx: &Ctx, to: &Keys, views: &dyn Fn(TyId) -> bool) -> bool {
@@ -125,6 +130,24 @@ pub(super) fn path(cx: &Ctx, e: &Expr) -> Option<(LocalId, Span, Keys)> {
     }
 }
 
+/// Does `i` only test the `any` it is given?
+fn tests_one(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::AnyTypeof
+            | Intrinsic::AnyTruthy
+            | Intrinsic::AnyIsPromise
+            | Intrinsic::AnyIsArray
+            | Intrinsic::AnyIsBuffer
+            | Intrinsic::AnyIsList
+    )
+}
+
+/// Does `i` only test or compare what it is given?
+pub(super) fn tests(i: Intrinsic) -> bool {
+    tests_one(i) || matches!(i, Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq)
+}
+
 /// The uses of variables that `e` makes of its operands or is itself.
 pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
     let look = |x: &Expr, how: How| {
@@ -141,14 +164,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             .collect()
     };
     match callee {
-        Callee::Intrinsic(
-            Intrinsic::AnyTypeof
-            | Intrinsic::AnyTruthy
-            | Intrinsic::AnyIsPromise
-            | Intrinsic::AnyIsArray
-            | Intrinsic::AnyIsBuffer
-            | Intrinsic::AnyIsList,
-        ) => first(How::Tested),
+        Callee::Intrinsic(i) if tests_one(*i) => first(How::Tested),
         Callee::Intrinsic(Intrinsic::AnyStrictEq | Intrinsic::AnyLooseEq) => {
             args.iter().filter_map(|x| look(x, How::Tested)).collect()
         }

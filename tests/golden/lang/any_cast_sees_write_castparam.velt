@@ -1,0 +1,8 @@
+// A write to a parsed object after it was cast is seen through the cast, whichever way it goes (#8084).
+type I = { n: number };
+const parse = (s: string): any => JSON.parse(s);
+function see(o: any): I { return o as I;
+} const g: any = JSON.parse("{\"n\":4}");
+const c = see(g);
+g.n = 9;
+console.log(c.n);

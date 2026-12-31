@@ -1,0 +1,19 @@
+// check: no leaks
+// Deep equality of a parsed object that is seen through a cast, by all the keys it has (#8084).
+interface Slots { d?: number }
+type Outer = { slots: Slots; list: Slots[] };
+const parse = (s: string): any => JSON.parse(s);
+const g = parse('{"d":1,"e":2}');
+const s = g as Slots;
+s.d = 3;
+console.log(g.d);
+const same = parse('{"d":3,"e":2}') as Slots;
+const other = parse('{"d":3,"e":4}') as Slots;
+const less: Slots = { d: 3 };
+console.log(deepEqual(s, same), deepEqual(s, other), deepEqual(s, less), deepEqual(less, s));
+const a: Outer = { slots: s, list: [s] };
+const b: Outer = { slots: same, list: [same] };
+console.log(deepEqual(a, b), deepEqual(a, { slots: other, list: [] }));
+g.e = 4;
+console.log(deepEqual(s, same), deepEqual(s, other));
+console.log(JSON.stringify(s), Object.keys(s).join());
