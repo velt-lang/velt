@@ -2,7 +2,7 @@
 //! says something else, in the definition or beside it.
 
 use rustc_hash::FxHashMap;
-use velt_common::{FileId, Room, SourceMap};
+use velt_common::{FileId, Room, SourceMap, Span};
 
 use super::{sets_of_defs, Digest, Digests, Files, ModuleNames, Own};
 use crate::hir::{self, Def, DefId, FnWrapped, FreshClosure, Program};
@@ -168,7 +168,7 @@ fn what_is_said_beside_a_definition_counts() {
         let Def::Fn(f) = p.def(d) else {
             panic!("`count` is a function")
         };
-        let (ty, ret) = (f.params[0].ty, f.ret);
+        let (ty, ret, span) = (f.params[0].ty, f.ret, f.span);
         let digest = |p: &Program| digests(p).of(d).expect("a digest").digest;
         let was = digest(&p);
         assert_eq!(was, digest(&p));
@@ -206,6 +206,26 @@ fn what_is_said_beside_a_definition_counts() {
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::New(ty))),
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::Several(ty))),
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::New(ret))),
+            Box::new(move |p| _ = p.closure_changes.insert(d, (false, vec![]))),
+            Box::new(move |p| _ = p.closure_changes.insert(d, (true, vec![]))),
+            Box::new(move |p| {
+                _ = p
+                    .closure_changes
+                    .insert(d, (true, vec![("n".into(), span)]))
+            }),
+            Box::new(move |p| {
+                _ = p
+                    .closure_changes
+                    .insert(d, (true, vec![("m".into(), span)]))
+            }),
+            Box::new(move |p| {
+                let later = Span {
+                    lo: span.lo + 1,
+                    ..span
+                };
+                p.closure_changes
+                    .insert(d, (true, vec![("n".into(), later)]));
+            }),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Hidden(other))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Entry(other))),
             Box::new(move |p| _ = p.fn_wrappers.insert(d, FnWrapped::Method(hir::LocalId(0)))),

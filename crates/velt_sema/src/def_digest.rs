@@ -152,6 +152,17 @@ impl<'p> Digests<'p> {
         Some(hashed((name, line, at.lo - begin - room, len)))
     }
 
+    /// A place in the body of the function `of`, from where that starts: its line and column follow,
+    /// as the function's own part has the lines of its body ([`Self::lines`]).
+    fn within(&self, of: Option<&Def>, at: Span) -> Option<Digest> {
+        match of {
+            Some(Def::Fn(f)) if f.span.file == at.file && f.span.lo <= at.lo => {
+                Some(hashed((at.lo - f.span.lo, at.hi.wrapping_sub(at.lo))))
+            }
+            _ => self.at(at),
+        }
+    }
+
     /// Where `d` starts and the part of its file its places are in ([`Own::place`]), also where it
     /// has no digest.
     pub fn place(&mut self, d: DefId) -> Option<Near> {
@@ -349,6 +360,14 @@ impl<'p> Digests<'p> {
             Some((m, own, hidden)) => Some((self.name(*m)?, *own, hidden)),
         };
         let targets = p.cpu_targets.get(&d);
+        let changes = match p.closure_changes.get(&d) {
+            None => None,
+            Some((alone, all)) => {
+                let of = p.defs.get(d.0 as usize);
+                let all = all.iter().map(|(n, at)| Some((n, self.within(of, *at)?)));
+                Some((*alone, all.collect::<Option<Vec<_>>>()?))
+            }
+        };
         Some(hashed((
             sets,
             upcasts?,
@@ -358,6 +377,7 @@ impl<'p> Digests<'p> {
             bounds,
             copied,
             decorators?,
+            changes,
         )))
     }
 }
