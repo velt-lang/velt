@@ -69,7 +69,7 @@ pub fn has_out_pointer(f: &Function) -> bool {
     let last = f.params.len().wrapping_sub(1);
     f.ret == Ty::Unit
         && f.params.last() == Some(&Ty::Ptr)
-        && f.locals.get(last).and_then(|l| l.name.as_deref()) == Some("ret.out")
+        && f.locals.get(last).and_then(|l| l.name()) == Some("ret.out")
 }
 
 /// How an access at a point uses a local's bytes.

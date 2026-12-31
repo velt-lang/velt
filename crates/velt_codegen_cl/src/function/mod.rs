@@ -398,7 +398,7 @@ fn allocate_locals(
     };
     // Memory locals: debug info finds a described local's slot by its key; the others share
     // slots where their live ranges allow (`slots`).
-    let keyed = |i: usize| describe && function.locals[i].debug.is_some();
+    let keyed = |i: usize| describe && function.locals[i].debug().is_some();
     let plan = slots::plan(program, function, in_memory, &keyed)?;
     // Cranelift's frame offsets are 32-bit, and past them it panics.
     let frame: u64 = (plan.slots.iter())
@@ -440,7 +440,7 @@ fn allocate_locals(
     let mut shown = vec![false; split.fields.len()];
     if describe {
         for (i, local) in function.locals.iter().enumerate() {
-            if local.debug.is_some() && !shown.is_empty() {
+            if local.debug().is_some() && !shown.is_empty() {
                 shown[pointer(i).map_or(i, |(to, _)| to.0 as usize)] = true;
             }
         }
@@ -455,7 +455,7 @@ fn allocate_locals(
     let mut struct_slots = FxHashMap::default();
     let mut next = function.locals.len();
     for (i, local) in function.locals.iter().enumerate() {
-        let shadow = describe && local.debug.is_some();
+        let shadow = describe && local.debug().is_some();
         if let Some(Some(split)) = split.fields.get(i) {
             let slot = match shown[i] {
                 true => Some(keyed_slot(builder, i, local.ty)?),
@@ -513,7 +513,7 @@ fn allocate_locals(
         });
     }
     for (i, local) in function.locals.iter().enumerate() {
-        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug.is_some()) else {
+        let Some((to, offset)) = pointer(i).filter(|_| describe && local.debug().is_some()) else {
             continue;
         };
         if let Some(&slot) = struct_slots.get(&to.0) {

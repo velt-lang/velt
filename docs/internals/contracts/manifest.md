@@ -661,7 +661,7 @@ package directory inside it, which the record would still vouch for.
   compiler knows no platform; this object is all a platform is: `target` (a triple; the build
   checks it is one the JavaScript glue runs), `condition` (spelled as a condition, not a
   built-in one), `entry` (a `.mjs`/`.js` module below `./src/` whose file name is not one the
-  build writes: `program.wasm`, `velt_web.mjs`, `velt_serve.mjs`, `velt_modules.mjs`, `hosts`,
+  build writes: `program.wasm`, `velt_web.mjs`, `velt_threads.mjs`, `velt_serve.mjs`, `velt_modules.mjs`, `hosts`,
   `.velt-host`, and the by-products `program.o`, `program.entry.o`, `program.wasm.build-stamp`,
   `program.wasm.link-stamp`; `vpm::host::BUILD_FILES`), and `scaffold` (optional: a
   `/`-separated path inside the build's directory, every component a name (no trailing `/`),

@@ -18,3 +18,4 @@ typed the value is not a number (it is a string)
 later the value is not a number (it is a string)
 null written 4
 nested ["a",["b"]]
+kind the value is not a Row (it is a string)
