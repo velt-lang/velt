@@ -393,7 +393,10 @@ fn attempt(
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
         } else if let (true, Some(Ok(of))) = (sess.show_details, aligned) {
-            crate::style::line(format_args!("velt dev: {} numbers are free", of.empty));
+            crate::style::line(format_args!(
+                "velt dev: {} numbers of closures are free",
+                of.empty
+            ));
         }
         match out {
             Ok(Some(p)) => {
@@ -481,6 +484,7 @@ fn attempt(
             edited = velt_codegen_cl::Edited {
                 functions: super::edits::functions(before, &own, &opts.input),
                 touched: super::edits::touched(before, &own),
+                changed_once: before.changed_once(),
             };
         }
         if let (true, Some(before)) = (verbose, &carried.own) {

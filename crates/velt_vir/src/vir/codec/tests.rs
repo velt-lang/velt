@@ -295,10 +295,10 @@ fn functions() -> Vec<Function> {
             dereferenceable: 1 << 40,
         },
     ];
-    f.locals[0].name = Some("a".into());
+    f.locals[0].set_name(Some("a".into()));
     f.locals[1].lent = true;
     f.locals[2].counts_live = true;
-    f.locals[3].debug = Some(Box::new(LocalDebug {
+    f.locals[3].set_debug(Some(LocalDebug {
         decl: at(9),
         end: Some(at(9)),
         ty: DebugTyId(4),
@@ -690,6 +690,21 @@ fn a_body_put_away_has_its_calls_noted() {
     assert_eq!(f.packed, plain.packed, "the same body");
     f.with_body(|_| ());
     assert!(f.packed.calls().is_none(), "put away again");
+}
+
+/// What is written into a function whose body is put away would be lost with the next look at the body.
+#[test]
+#[should_panic(expected = "ICE: `f` was written to while its body is put away")]
+fn nothing_is_written_beside_a_body_put_away() {
+    let mut f = Function::new("f".into(), vec![], Ty::Unit, Linkage::Internal);
+    let end = || BasicBlock {
+        stmts: vec![],
+        term: Terminator::Unreachable,
+    };
+    f.blocks = vec![end()];
+    f.pack();
+    f.blocks.push(end());
+    f.unpack();
 }
 
 /// Places are written as runs over the ends of blocks, however the blocks lie.

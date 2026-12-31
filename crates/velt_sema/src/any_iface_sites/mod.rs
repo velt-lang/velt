@@ -39,12 +39,14 @@ mod made_classes;
 mod said;
 mod scan;
 pub(crate) mod taken;
+mod thrown_held;
 pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 pub(crate) use said::{each_instance, Instance};
 pub(crate) use scan::{Key, Scan};
 use scan::{Scanner, Site};
+pub(crate) use thrown_held::holds_thrown;
 
 /// A unit of code: what its own code holds, and the definitions instantiated for it beside that code
 /// (the methods its calls through tables and its instances may run, a class's base).
@@ -166,7 +168,7 @@ pub(crate) fn instantiated_conversions(cx: &mut Ctx) -> Vec<TyId> {
 /// no type parameters left (`throws::any_calls`). The standard library's conversions count only
 /// for what the program gives its type parameters: its own values held as `any` are its own.
 pub(crate) fn held_types(cx: &mut Ctx) -> Vec<TyId> {
-    held_types_but(cx, &FxHashSet::default())
+    cx.held_in_look(|cx| held_types_but(cx, &FxHashSet::default()))
 }
 
 /// [`held_types`] but for the conversions in the functions `but`.
@@ -204,6 +206,31 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
     // A call through an interface doesn't tell every type argument of the class it reaches
     // (`iface_sites`: the `K` of a map's walk over its values, which is a `MapWalk<V>`). What such a
     // one is held as is known where the class's instance is made.
+    carry(cx, &callers, start, &mut |cx, t, _, _| {
+        if !cx.ty.has_error(t) {
+            out.push(t);
+        }
+    });
+    out.sort_unstable_by_key(|t| t.0);
+    out.dedup();
+    out
+}
+
+/// The types that generic definitions of the program's own convert to `any`, as each site
+/// instantiating them makes them ([`held_types`]).
+pub(crate) fn held_in_generics(cx: &mut Ctx) -> Vec<TyId> {
+    // Reported later, as in `instantiated_conversions`.
+    if crate::instantiation_cycles::has_growing_cycle(cx) {
+        return vec![];
+    }
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    let mut start = vec![];
+    for (d, u) in units.iter().filter(|(d, _)| !std_def(cx, *d)) {
+        let held = u.held.iter().filter(|t| cx.has_type_params(**t));
+        start.extend(held.map(|t| (*d, *t, 0, Span::DUMMY)));
+    }
+    let mut out = vec![];
     carry(cx, &callers, start, &mut |cx, t, _, _| {
         if !cx.ty.has_error(t) {
             out.push(t);

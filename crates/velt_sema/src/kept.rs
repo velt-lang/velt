@@ -349,12 +349,13 @@ impl KeptCheck {
     /// they were: the fast path's reload of an edit, before it has edits), from the context kept
     /// after the bodies' check: those bodies' first checks undone (`recheck::forget`), checked
     /// again, and the passes after the bodies' check run (`crate::reanalyze`). `Err` says why a
-    /// reload would take the cold check instead.
+    /// reload would take the cold check instead. With the program: what is another in the bodies than in the kept
+    /// check, if anything is, for which no first edit of theirs would be one of literals alone ([`Versions::edit`]).
     pub fn reload_unchanged(
         &self,
         names: &[String],
         opts: crate::CheckOptions,
-    ) -> Result<Box<crate::hir::Program>, String> {
+    ) -> Result<(Box<crate::hir::Program>, Option<String>), String> {
         struct Shared<'a>(&'a Ctx<'static>, &'a Assumed);
         // SAFETY: the clone is made, used and dropped on sema's thread while this thread waits
         // for it; nothing else uses the kept context meanwhile (`&self`), so the `Rc`s it
@@ -378,8 +379,12 @@ impl KeptCheck {
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
+            let other = kept_literals::bodies(&cx, defs.iter().copied()).and_then(|again| {
+                let (was, gpu) = (Version::default(), GpuCode::of(kept));
+                Versions::edit(kept, &cx, &was, &again, &gpu).err()
+            });
             reaches_more(&mut cx, &defs)?;
-            finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
+            finish(cx, opts, from, assumed.clone()).map(|(p, _)| (p, other))
         })
     }
 
@@ -711,7 +716,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None),
+                                    (None, None, None),
                                 ));
                             }
                         }
@@ -734,13 +739,21 @@ impl KeptCheck {
                 next,
                 why,
                 crate::kept_rules::left(),
-                (crate::kept_calls::left(), crate::kept_block::left()),
+                (
+                    crate::kept_calls::left(),
+                    crate::kept_block::left(),
+                    crate::ownership::libraries_left(),
+                ),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
-        (versions.calls_over_all, versions.block_over_all) = left;
+        (
+            versions.calls_over_all,
+            versions.block_over_all,
+            versions.libraries_walked,
+        ) = left;
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),
