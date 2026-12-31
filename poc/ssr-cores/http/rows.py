@@ -3,7 +3,7 @@
 
 rows.py <dir with the programs> <rounds> <ms> <connections> <server cores> <paths> <servers> <workers>
 Lists are comma lists. The first <workers> of the server's cores are the server's (`0,1,2`); the
-other cores of the machine are the generator's. A path `/small+/table:50` asks for /table once in
+other cores of the machine are the generator's, or those of GENERATOR_CORES. A path `/small+/table:50` asks for /table once in
 50 requests. Runs are interleaved: every round starts each server once at each worker count.
 The server's busiest threads are kept on a core each, for every server alike (render/pin.velt).
 Rows: requests/s best (median, lowest); p50, p99 and p99.9 in us (medians); the server's CPU time a request (user
@@ -22,7 +22,7 @@ where, rounds, ms, conns = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.
 cores, paths, servers = sys.argv[5].split(","), sys.argv[6].split(","), sys.argv[7].split(",")
 workers = [int(w) for w in sys.argv[8].split(",")]
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-others = [str(c) for c in range(os.cpu_count()) if str(c) not in cores] or cores
+others = os.environ["GENERATOR_CORES"].split(",") if "GENERATOR_CORES" in os.environ else [str(c) for c in range(os.cpu_count()) if str(c) not in cores] or cores
 TICK = os.sysconf("SC_CLK_TCK")
 
 
@@ -35,6 +35,8 @@ def command(server, port, w):
         return [f"{where}/ssr-cores", "serve", port, str(w)]
     if kind == "move":
         return [f"{where}/move", port, rest[0]]
+    # `base:server/...` is the program `server` of <dir>/base.
+    kind = kind.replace(":", "/")
     return [f"{where}/{kind}", port, *rest]
 
 
