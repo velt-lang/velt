@@ -26,6 +26,9 @@ pub(in crate::lower) struct Standing {
     pub arrays: Viewed,
     /// The records that may be views.
     pub records: Viewed,
+    /// Is a file, by number, one that `velt dev` takes edits of (srcloc.rs)? Not what a proxy stands in for,
+    /// but as lasting.
+    pub edited: Rc<[bool]>,
 }
 
 pub(super) fn shape(a: &hir::AdtDef) -> Vec<String> {
@@ -110,7 +113,13 @@ impl Cx<'_> {
             shapes: self.field_names_of(b.proxy_types.all(o)),
             arrays,
             records,
+            edited: self.edited_files(),
         }
+    }
+
+    fn edited_files(&self) -> Rc<[bool]> {
+        let locs = self.locs.as_ref();
+        locs.map(|l| l.edited.clone()).unwrap_or_default()
     }
 
     /// Did this pass, whose counted types are the program's, `b`, find what throws by others that a
@@ -131,6 +140,7 @@ impl Cx<'_> {
         seeded: Option<Standing>,
     ) {
         self.standing = seeded.unwrap_or_else(|| self.standing_of(&self.boxing, record::between()));
+        self.standing.edited = self.edited_files();
         self.can_throw = c.filter(|c| !c.found_by_another(&self.standing));
     }
 }

@@ -298,6 +298,10 @@ pub struct LowerOptions<'a> {
     /// What the program calls a file that isn't std's ([`FileName`]); `None`, also of a file: its
     /// path as loaded.
     pub file_names: Option<&'a NamesFiles<'a>>,
+    /// `velt dev`: is a file that isn't std's one that is edited while the program runs, its own or that of
+    /// a package it uses by path? Each function of one counts as one that throws in a program with views
+    /// (lower/can_throw/array_views.rs `is_edited`). `None`: the program isn't edited.
+    pub edited_files: Option<&'a (dyn Fn(&Path) -> bool + 'a)>,
     /// Debug information calls every file what the texts do, std's too: a program to give away.
     pub debug_as_shown: bool,
     /// Debug builds against a debug runtime: report the creation, count changes and transfers

@@ -195,6 +195,14 @@ impl Solver<'_, '_> {
                 && self.records.is_empty())
     }
 
+    /// Is what is at `span` code that `velt dev` takes edits of, in a program with views? Whether such a
+    /// function throws goes by each value it reads or writes, as that may be a view, so nearly any edit
+    /// could change it, and the code of all who call it with it: a running one can't be swapped. Each counts as
+    /// one that throws, then no edit changes that.
+    pub(super) fn is_edited(&self, span: velt_common::Span) -> bool {
+        self.view_errors() && self.edited.get(span.file.0 as usize) == Some(&true)
+    }
+
     /// What the stable sort of an array that is a view may throw besides (array_view_ops.rs
     /// `view_sort_branch`), for the sort's own type parameter: where no array of the type is a view it
     /// has no such branch.
