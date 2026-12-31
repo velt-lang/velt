@@ -741,7 +741,6 @@ impl Cx<'_> {
             if from.proj.is_empty() && self.is_string_local(from.local) {
                 f.members.insert(from.local);
                 f.needs_frozen = true;
-                return;
             }
         }
         // A whole member written from elsewhere is checked by `check_member_defs`.
