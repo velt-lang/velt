@@ -19,6 +19,7 @@ use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::Summary;
 
 use super::boxing::told::News;
+use super::can_throw::Reached;
 use super::std_defs::StdDefs;
 use super::whole::Whole;
 use super::work_defs::work_def;
@@ -338,6 +339,9 @@ impl KeptLowering {
                     self.seed.refresh_closures(cx, &closures_changed);
                 }
                 self.seed.refresh_passing(cx, &built);
+                if let Some(program) = self.hir.as_deref() {
+                    self.seed.uses_std(program, None);
+                }
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);
@@ -411,8 +415,21 @@ impl Cx<'_> {
             // Callers elsewhere are compiled for what throws.
             self.calm = None;
             let now = self.can_throw(between);
-            if let Some(of) = before.other_answers(&now, self.hir.program(between), again, &shared)
-            {
+            let mut reached = vec![];
+            for (&d, old) in again.iter().zip(old.into_iter().cycle()) {
+                match self.reached(d, old, (&before, &now)) {
+                    Reached::Before => {}
+                    Reached::Newly => reached.push(d),
+                    Reached::Otherwise => {
+                        let name = &self.fn_def(d).name;
+                        return Err(format!(
+                            "the edit changes what can throw (`{name}` is back, and otherwise)"
+                        ));
+                    }
+                }
+            }
+            let p = self.hir.program(between);
+            if let Some(of) = before.other_answers(&now, p, again, &shared, &reached) {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed

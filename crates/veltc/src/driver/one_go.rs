@@ -23,6 +23,15 @@ use compare::Compare;
 use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
 use crate::backend::Backend;
 
+/// From how many functions on the bodies of a program are put away as lowering makes them, to be taken
+/// out again a group at a time. To write one down and read it costs about as much as to verify it, which
+/// is nothing beside what the lists of 50,000 take, over 500 MB, and too much for a small program. A
+/// debug compiler does it much sooner, so that the tests go this way.
+pub(super) const PACKS_AFTER: usize = match cfg!(debug_assertions) {
+    true => 256,
+    false => 8192,
+};
+
 /// Whether a build goes this way: one with Cranelift whose optimized program nobody else reads.
 pub(super) fn applies(sess: &Session, opts: &BuildOptions) -> bool {
     !opts.release
@@ -106,9 +115,9 @@ fn run_with(
     let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
     let made = velt_codegen_cl::compile_functions(program, &cg, cache, &steps);
     let mut ready = made.map_err(|e| match lock(&steps.failed).first_key_value() {
-        Some((_, why)) => BuildError::Ice(format!(
-            "VIR verification failed after optimization:\n  {why}"
-        )),
+        Some((_, (when, why))) => {
+            BuildError::Ice(format!("VIR verification failed{when}:\n  {why}"))
+        }
         None => BuildError::Failed(format!("code generation failed: {e}")),
     })?;
     sess.record("compile", t);
@@ -128,13 +137,33 @@ struct Steps {
     target: String,
     /// The time of each pass, over all threads.
     passes: Mutex<velt_opt::PassTimings>,
-    /// What the verifier has to say, by function.
-    failed: Mutex<BTreeMap<u32, String>>,
+    /// What the verifier has to say, by function, and of which of its bodies.
+    failed: Mutex<BTreeMap<u32, (&'static str, String)>>,
     compare: Option<Compare>,
     before: Option<Before>,
 }
 
+impl Steps {
+    fn wrong(&self, id: vir::FuncId, when: &'static str, errs: &[String]) -> String {
+        let why = errs.join("\n  ");
+        lock(&self.failed).insert(id.0, (when, why.clone()));
+        why
+    }
+}
+
 impl velt_codegen_cl::Prepare for Steps {
+    fn lowered(
+        &self,
+        program: &vir::Program,
+        id: vir::FuncId,
+        func: &vir::Function,
+    ) -> Result<(), String> {
+        let mut t = velt_opt::PassTimings::new();
+        let verified = t.time("verify", || velt_vir::verify_function(program, id, func));
+        lock(&self.passes).add(&t);
+        verified.map_err(|errs| self.wrong(id, "", &errs))
+    }
+
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function) {
         if let Some(compare) = &self.compare {
             compare.before(program, id, func, &self.plan);
@@ -158,11 +187,7 @@ impl velt_codegen_cl::Prepare for Steps {
         let mut t = velt_opt::PassTimings::new();
         let verified = t.time("verify", || velt_vir::verify_function(program, id, func));
         lock(&self.passes).add(&t);
-        verified.map_err(|errs| {
-            let why = errs.join("\n  ");
-            lock(&self.failed).insert(id.0, why.clone());
-            why
-        })
+        verified.map_err(|errs| self.wrong(id, " after optimization", &errs))
     }
 
     fn finished(&self, made: &velt_codegen_cl::Finished<'_>) {
@@ -249,5 +274,67 @@ mod tests {
         let (object, _) =
             velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![]).unwrap();
         assert!(object == wanted);
+    }
+
+    const SHAPES: &str = "class P {\n  constructor(public n: number) {}\n}\nfunction half(p: P): \
+        number {\n  if (p.n === 0) throw new Error(\"none\");\n  return p.n / 2;\n}\nfunction main() \
+        {\n  const ps = [new P(3), new P(0)];\n  for (const p of ps) {\n    try {\n      \
+        console.log(half(p), JSON.stringify(ps));\n    } catch (e) {\n      console.log(`${e}`);\n    \
+        }\n  }\n}\n";
+
+    /// Bodies put away as lowering makes them: from the first, from one on, or none.
+    #[test]
+    fn bodies_put_away_make_the_same_object() {
+        let opts = BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(SHAPES.into()),
+            ..Default::default()
+        };
+        let object = |after: usize| {
+            let mut sess = Session::new();
+            (sess.one_go, sess.packs_after) = (true, Some(after));
+            let mut program = compile(&mut sess, &opts)
+                .unwrap_or_else(|e| panic!("{e:?}: {}", sess.render_diagnostics()));
+            let cg = velt_codegen_cl::CodegenOptions {
+                target: opts.target(),
+                optimize: false,
+                cpu: None,
+            };
+            let ready = sess.ready.take().expect("compiled");
+            velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut vec![])
+                .unwrap()
+                .0
+        };
+        let whole = object(usize::MAX);
+        for after in [0, 100] {
+            assert!(object(after) == whole, "put away after {after}");
+        }
+    }
+
+    /// Nobody verifies a body before this: one it compiles is verified first, put away or not.
+    #[test]
+    fn a_wrong_body_is_told_before_it_is_compiled() {
+        let opts = BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(SHAPES.into()),
+            ..Default::default()
+        };
+        for put_away in [false, true] {
+            let mut sess = Session::new();
+            let mut program = compile(&mut sess, &opts)
+                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()));
+            let half = (program.funcs.iter_mut()).find(|f| f.symbol.ends_with("half"));
+            let half = half.expect("the function");
+            half.blocks[0].term = vir::Terminator::Goto(vir::BlockId(9999));
+            if put_away {
+                half.pack();
+            }
+            match run(&mut sess, &opts, &mut program) {
+                Err(BuildError::Ice(why)) => {
+                    assert!(why.starts_with("VIR verification failed:"), "{why}")
+                }
+                _ => panic!("a wrong body was compiled"),
+            }
+        }
     }
 }

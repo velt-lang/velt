@@ -321,6 +321,9 @@ impl Ctx<'_> {
                 };
                 crate::check_work::add_view_pairs(may.len());
                 for s in may.into_iter().map(|i| sources[i]) {
+                    if self.copied_as_before(s, t) {
+                        continue;
+                    }
                     match self.adding_pair((s, t), from, &mut made, (&uses, &mut known)) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
@@ -333,8 +336,10 @@ impl Ctx<'_> {
                 true => all(),
                 false => index.fitting(cx, t, (&uses, &mut known)),
             };
-            pairs.extend(self.member_pairs(&sources, &mut may));
-            pairs.extend(self.element_pairs(&sources, &mut may));
+            let mut more = self.member_pairs(&sources, &mut may);
+            more.extend(self.element_pairs(&sources, &mut may));
+            more.retain(|&(s, t)| !self.copied_as_before(s, t));
+            pairs.extend(more);
         }
         crate::timings::record("views: pairs of the casts", began.elapsed());
         pairs.extend(self.list_pairs(&casts, &sites));
@@ -366,9 +371,10 @@ impl Ctx<'_> {
             false => index.fitting(cx, t, (&uses, &mut known.borrow_mut())),
         };
         let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
-        let given = timings::pass("views: pairs of the given", || {
+        let mut given = timings::pass("views: pairs of the given", || {
             self.given_pairs(&sources, &mut may, &mut held)
         });
+        given.retain(|&(s, t)| !self.copied_as_before(s, t));
         pairs.extend(given);
         let began = std::time::Instant::now();
         let mut known = known.into_inner();
@@ -448,7 +454,8 @@ impl Ctx<'_> {
                         false => index.fitting(self, m, (&uses, &mut known)),
                     };
                     let may = may.into_iter().map(|i| sources[i]);
-                    let more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    let mut more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    more.retain(|&(s, t)| !self.copied_as_before(s, t));
                     got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
                     pairs.extend(more);
                 }
@@ -619,6 +626,12 @@ impl Ctx<'_> {
                 {
                     known.tested.note((from, to), name);
                     continue;
+                }
+                // Of a type that was a copy before, no write is refused that the copy took: it is a view
+                // only where the object, a literal that is given room for the value, can hold it.
+                if tested && !self.given_room(from) && self.some_literals_of(to, name, (*have, fit))
+                {
+                    return false;
                 }
                 if tested && known.tested.takes(w, (from, to), name) {
                     known.tested.unfit(from, name);

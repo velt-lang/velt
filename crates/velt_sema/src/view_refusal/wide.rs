@@ -49,10 +49,12 @@ impl Ctx<'_> {
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
         let mut parts = vec![];
         for h in of {
-            if to
-                .iter()
-                .any(|&w| self.one_type(h, w) || self.holds_literals_of(w, h) || self.numbers(h, w))
-            {
+            if to.iter().any(|&w| {
+                self.one_type(h, w)
+                    || self.holds_literals_of(w, h)
+                    || self.holds_literals_of(h, w)
+                    || self.numbers(h, w)
+            }) {
                 continue;
             }
             // An object of another type: each object type it may be seen as.
@@ -230,6 +232,21 @@ impl Ctx<'_> {
             TyKind::Float(_) => t != self.ty.f64,
             _ => false,
         }
+    }
+
+    /// Has a view's field of type `want` only some literals of what the object's, of type `have`, may
+    /// hold: a `number | "auto"` of a `string`? The object is looked through as it is cast
+    /// (`crate::view_refusal::walked`): another string is refused there, not where it is read.
+    pub(super) fn some_literals(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        let to = self.union_members(w).unwrap_or_else(|| vec![w]);
+        of.into_iter().any(|h| {
+            !to.iter().any(|&w| self.one_type(h, w))
+                && to
+                    .iter()
+                    .any(|&w| !self.one_type(h, w) && self.holds_literals_of(h, w))
+        })
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?

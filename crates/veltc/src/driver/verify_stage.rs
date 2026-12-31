@@ -7,13 +7,13 @@ use velt_vir::vir;
 use super::{warm, BuildError, Session};
 
 /// Check `program`, whose functions `dev_opt` says are done passed already: what is wrong with one
-/// is the compiler's error. Of a program whose optimizer keeps what it learns (`kept`) only what isn't
-/// in one function: that verifies each while its body is out.
+/// is the compiler's error. Of a program whose functions are each verified by who takes their bodies out
+/// (`later`: the optimizer that keeps what it learns, and `one_go`) only what isn't in one function.
 pub(super) fn run(
     sess: &mut Session,
     program: &vir::Program,
     dev_opt: Option<&warm::DevOpt>,
-    kept: bool,
+    later: bool,
 ) -> Result<(), BuildError> {
     // From here on the stages have work for every core: one compile of a package's C goes on beside.
     vpm::native::c_build::leave_cores(usize::MAX);
@@ -21,11 +21,11 @@ pub(super) fn run(
     let verified = match dev_opt {
         // The functions of the last version passed already.
         Some(warm::DevOpt::Done(changed)) => velt_vir::verify_changed(program, changed),
-        _ if kept => velt_vir::verify_tables(program),
+        _ if later => velt_vir::verify_tables(program),
         _ => velt_vir::verify(program),
     };
     sess.record("verify", t);
-    verified.map_err(|errs| match kept {
+    verified.map_err(|errs| match later {
         true => wrong(&errs),
         false => BuildError::Ice(format!(
             "VIR verification failed:\n  {}\n--- VIR ---\n{program}",

@@ -153,6 +153,7 @@ fn check_without_generators(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -178,6 +179,7 @@ fn check_without_generators(
         entry_facts,
         known,
         same: Some(&same),
+        std_before: &std_before,
     });
     crate::driver::check_starts();
     let (out, diags) =
@@ -267,6 +269,7 @@ fn check_offered(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -292,6 +295,7 @@ fn check_offered(
         entry_facts,
         known,
         same: Some(&same),
+        std_before: &std_before,
     });
     let keep = shared.lock().is_ok_and(|s| s.0.keep_check);
     crate::driver::check_starts();
@@ -348,6 +352,7 @@ fn rounds(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -392,6 +397,7 @@ fn rounds(
             entry_facts,
             known,
             same: Some(&same),
+            std_before: &std_before,
         });
         let (gen, srcs) = (&input, &sources[..]);
         crate::driver::check_starts();
