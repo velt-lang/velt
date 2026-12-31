@@ -999,9 +999,10 @@ A module constant that holds a function without captures, or a class as a value,
 whenever it is made, so reading it takes no lock (velt_vir `module_state/fixed.rs`): the read calls
 `schedModuleFixed(desc, slot)`, which answers as `schedModuleState` does and takes the lock only
 where the slot is not initialized yet, and then uses the function itself. `velt_module_ready` stores
-its count with release order for that. As before are a program without the executor, one whose
-functions have identities of their own (their environments' counts are not atomic), a `velt dev`
-version, a worker's isolate, and a variable the program assigns.
+its count with release order for that. As before are a program without the executor, a `velt dev`
+version, a worker's isolate, and a variable the program assigns. In a program that compares functions,
+such a function has no environment either: its code, which makes one function only, is its identity, as
+a declared function's is ("Function properties" below).
 
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
