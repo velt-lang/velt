@@ -12,6 +12,9 @@
 
 use crate::ast::*;
 
+mod taken;
+pub use taken::{taken_from_around, Taken};
+
 /// The identifier expressions (and shorthand properties, `{ x }`, and one-name type queries,
 /// `typeof x`) of `module` that refer to a name for which `wanted` holds and that nothing in
 /// scope declares, in source order.
@@ -39,13 +42,12 @@ pub type Use<'a> = (&'a Ident, Option<&'a Ident>);
 /// Every use of a value by its name in `module`, in source order, and the names a scope declares again.
 /// More counts than for [`free_values`]: the class of `new`, `instanceof`, `extends` and a struct's
 /// literal, which is looked up as a value as well as a type, the names in decorators, the first name of
-/// `typeof a.b` in a type, and the parameter a type predicate tells of.
+/// `typeof a.b` in a type, computed object keys and the parameter a type predicate tells of.
 pub fn uses(module: &Module) -> (Vec<Use<'_>>, Vec<&Ident>) {
     crate::on_parser_thread(|| {
-        let mut w = Walker::new(&|_| true);
-        w.uses = Some(vec![]);
+        let mut w = Walker::<true>::new(&|_| true);
         w.module(module);
-        let mut uses = w.uses.unwrap_or_default();
+        let mut uses = w.uses;
         uses.sort_by_key(|(id, _)| id.span.lo);
         (uses, w.twice)
     })
@@ -55,7 +57,7 @@ pub fn uses(module: &Module) -> (Vec<Use<'_>>, Vec<&Ident>) {
 fn walk_module<'a, 'w>(
     module: &'a Module,
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
-) -> Walker<'a, 'w> {
+) -> Walker<'a, 'w, false> {
     let mut w = Walker::new(wanted);
     w.module(module);
     w
@@ -64,42 +66,14 @@ fn walk_module<'a, 'w>(
 /// The identifiers of expression `e` (an arrow function, say) that name a value nothing inside
 /// `e` declares, as [`free_values`] finds them: the names `e` takes from its surroundings.
 pub fn free_in_expr(e: &Expr) -> Vec<&Ident> {
-    let mut w = Walker::new(&|_| true);
+    let mut w = Walker::<false>::new(&|_| true);
     w.expr(e);
     w.out
 }
 
-/// A variable of a function that a declaration nested in it (a function, a class) uses.
-pub struct Taken<'a> {
-    pub used: &'a Ident,
-    /// The names of the nested declarations between the variable and its use, outermost first.
-    pub by: Vec<&'a Ident>,
-}
-
-/// The variables (parameters, `const`s, loops' and `catch`es') that declarations nested in a function
-/// use from around them, in source order. A nearer declaration of the name is what is used.
-pub fn taken_from_around(module: &Module) -> Vec<Taken<'_>> {
-    crate::on_parser_thread(|| {
-        let mut w = Walker::new(&|_| true);
-        w.around = Some(Around::default());
-        w.module(module);
-        let mut taken = w.around.map(|a| a.taken).unwrap_or_default();
-        taken.sort_by_key(|t| t.used.span.lo);
-        taken
-    })
-}
-
-/// What [`taken_from_around`] keeps of where the walk is.
-#[derive(Default)]
-struct Around<'a> {
-    /// The nested declarations the walk is in, each with how many scopes are around it.
-    nested: Vec<(usize, &'a Ident)>,
-    /// The names nested declarations have given, which are no variables.
-    declared: std::cell::RefCell<std::collections::HashSet<*const Ident>>,
-    taken: Vec<Taken<'a>>,
-}
-
-struct Walker<'a, 'w> {
+/// Only the editor asks for all bindings. Keep the extra lookups out of
+/// the walk for free names used by the loader and checker.
+struct Walker<'a, 'w, const ALL: bool> {
     wanted: &'w (dyn Fn(&str) -> bool + Sync),
     /// The wanted names each enclosing scope declares, innermost last.
     scopes: Vec<Vec<&'a Ident>>,
@@ -107,21 +81,21 @@ struct Walker<'a, 'w> {
     /// A wanted name is declared somewhere.
     declared: std::cell::Cell<bool>,
     /// Every use with its declaration, for [`uses`].
-    uses: Option<Vec<Use<'a>>>,
+    uses: Vec<Use<'a>>,
     /// The names declared again in one scope, for [`uses`].
     twice: Vec<&'a Ident>,
     /// For [`taken_from_around`].
-    around: Option<Around<'a>>,
+    around: Option<taken::Around<'a>>,
 }
 
-impl<'a, 'w> Walker<'a, 'w> {
+impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
     fn new(wanted: &'w (dyn Fn(&str) -> bool + Sync)) -> Self {
         Walker {
             wanted,
             scopes: vec![],
             out: vec![],
             declared: std::cell::Cell::new(false),
-            uses: None,
+            uses: vec![],
             twice: vec![],
             around: None,
         }
@@ -137,7 +111,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     fn enter(&mut self, names: Vec<&'a Ident>) {
-        if self.uses.is_some() {
+        if ALL {
             let again = |(i, id): (usize, &&'a Ident)| {
                 names[..i].iter().any(|n| n.name == id.name).then_some(*id)
             };
@@ -163,7 +137,7 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     /// The class at the head of type `t`, a value too.
     fn class(&mut self, t: &'a TypeExpr) {
-        if self.uses.is_some() || self.around.is_some() {
+        if ALL || self.around.is_some() {
             if let TypeExprKind::Named { path, .. } = &t.kind {
                 path.first().into_iter().for_each(|id| self.reference(id));
             }
@@ -171,8 +145,25 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     fn decorators(&mut self, ds: &'a [Decorator]) {
-        if self.uses.is_some() {
+        if ALL {
             ds.iter().for_each(|d| self.expr(&d.expr));
+        }
+    }
+
+    /// The editor also needs the binding of the name in `[key]`.
+    /// Keep the parser's identifier (with brackets), but look up its contents.
+    fn object_key(&mut self, prop: &'a ObjectProp) {
+        let id = match prop {
+            ObjectProp::KeyValue(k, _) => k,
+            ObjectProp::Method(f) => &f.sig.name,
+            _ => return,
+        };
+        if let Some(name) = crate::computed_key_name(id) {
+            let first = name.split('.').next().unwrap_or(name);
+            self.note_taken(first, id.span);
+            if ALL {
+                self.uses.push((id, self.bound(first)));
+            }
         }
     }
 
@@ -181,35 +172,11 @@ impl<'a, 'w> Walker<'a, 'w> {
             return;
         }
         let bound = self.bound(&id.name);
-        if self.around.as_ref().is_some_and(|a| !a.nested.is_empty()) {
-            self.note_taken(id);
-        }
-        if let Some(uses) = &mut self.uses {
-            uses.push((id, bound));
-        }
-        if bound.is_none() {
+        self.note_taken(&id.name, id.span);
+        if ALL {
+            self.uses.push((id, bound));
+        } else if bound.is_none() {
             self.out.push(id);
-        }
-    }
-
-    /// Notes a use of `id` in a nested declaration, if it is of a variable around that.
-    fn note_taken(&mut self, id: &'a Ident) {
-        let has = |s: &Vec<&'a Ident>| s.iter().any(|b| b.name == id.name);
-        // (The first scope is the module's.)
-        let Some(depth) = self.scopes.iter().rposition(has).filter(|d| *d > 0) else {
-            return;
-        };
-        let bound = self.bound(&id.name).map(std::ptr::from_ref);
-        let Some(around) = &mut self.around else {
-            return;
-        };
-        if bound.is_some_and(|b| around.declared.get_mut().contains(&b)) {
-            return;
-        }
-        let inside = around.nested.iter().filter(|(outside, _)| depth < *outside);
-        let by: Vec<_> = inside.map(|(_, name)| *name).collect();
-        if !by.is_empty() {
-            around.taken.push(Taken { used: id, by });
         }
     }
 
@@ -277,6 +244,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         match &item.kind {
             ItemKind::Function(f) => self.function(f, None),
             ItemKind::Struct(t) | ItemKind::Class(t) => {
+                self.generic_queries(&t.generics);
                 self.decorators(&t.decorators);
                 t.extends.iter().for_each(|t| self.class(t));
                 for field in &t.fields {
@@ -292,6 +260,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 t.methods.iter().for_each(|m| self.function(&m.decl, None));
             }
             ItemKind::Interface(i) => {
+                self.generic_queries(&i.generics);
                 i.fields.iter().for_each(|f| self.ty(&f.ty));
                 i.call_sigs.iter().for_each(|s| self.signature(&s.sig));
                 for m in &i.methods {
@@ -310,7 +279,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 // A member's value names the enum's members (`B = A + 1`). [`uses`] knows of no
                 // declaration of theirs.
                 let mut names = vec![];
-                if self.uses.is_none() {
+                if !ALL {
                     e.variants
                         .iter()
                         .for_each(|v| self.bind(&v.name, &mut names));
@@ -323,7 +292,10 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.scopes.pop();
             }
             ItemKind::Var(v) => self.var(v),
-            ItemKind::TypeAlias(a) => self.ty(&a.ty),
+            ItemKind::TypeAlias(a) => {
+                self.generic_queries(&a.generics);
+                self.ty(&a.ty);
+            }
             ItemKind::Augment(a) => a.items.iter().for_each(|i| self.item(i)),
             ItemKind::Namespace(n) => n.items.iter().for_each(|i| self.item(i)),
             ItemKind::ExternFn(sig) => self.signature(sig),
@@ -345,8 +317,20 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.scopes.pop();
     }
 
+    /// A bound such as T extends Parameters<typeof f>[0] also names f.
+    fn generic_queries(&mut self, params: &'a [GenericParam]) {
+        if ALL {
+            for p in params {
+                for ty in p.bounds.iter().chain(&p.default) {
+                    self.ty(ty);
+                }
+            }
+        }
+    }
+
     /// The parameter, return and `throws` types of `sig`.
     fn sig_types(&mut self, sig: &'a FnSig) {
+        self.generic_queries(&sig.generics);
         self.decorators(&sig.decorators);
         sig.params
             .iter()
@@ -366,7 +350,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 // (A type is no use of the variable.)
                 [_] if self.around.is_some() => {}
                 [id] => self.reference(id),
-                [id, ..] if self.uses.is_some() => self.reference(id),
+                [id, ..] if ALL => self.reference(id),
                 _ => {}
             },
             T::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
@@ -376,7 +360,12 @@ impl<'a, 'w> Walker<'a, 'w> {
             | T::Weak(x)
             | T::TupleRest(x)
             | T::TupleOptional(x) => self.ty(x),
-            T::GenericFunction { ty, .. } => self.ty(ty),
+            T::GenericFunction {
+                type_params, ty, ..
+            } => {
+                self.generic_queries(type_params);
+                self.ty(ty);
+            }
             T::Tuple { elems: xs, .. } | T::Union(xs) | T::Intersection(xs) => {
                 xs.iter().for_each(|x| self.ty(x));
             }
@@ -403,7 +392,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 self.ty(value);
             }
             T::Predicate { param, ty, .. } => {
-                if self.uses.is_some() {
+                if ALL {
                     self.reference(param);
                 }
                 ty.iter().for_each(|x| self.ty(x));
@@ -463,7 +452,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// The block of a function whose parameters are the innermost scope, after its own name if it is
     /// `named`: a name declared in it is none of theirs.
     fn body_block(&mut self, stmts: &'a [Stmt], named: bool) {
-        if self.uses.is_some() {
+        if ALL {
             let mut names = vec![];
             self.block_names(stmts, &mut names);
             let params = self.scopes.last().map_or(&[][..], |s| s.as_slice());
@@ -607,25 +596,6 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    /// A declaration in a block.
-    fn nested_item(&mut self, item: &'a Item) {
-        let name = match &item.kind {
-            ItemKind::Function(f) => Some(&f.sig.name),
-            ItemKind::Struct(t) | ItemKind::Class(t) => Some(&t.name),
-            ItemKind::Enum(e) => Some(&e.name),
-            ItemKind::Interface(i) => Some(&i.name),
-            _ => None,
-        };
-        let outside = self.scopes.len();
-        if let (Some(around), Some(name)) = (&mut self.around, name) {
-            around.nested.push((outside, name));
-            self.item(item);
-            self.around.as_mut().and_then(|a| a.nested.pop());
-        } else {
-            self.item(item);
-        }
-    }
-
     fn exprs(&mut self, es: &'a [Expr]) {
         es.iter().for_each(|e| self.expr(e));
     }
@@ -678,6 +648,9 @@ impl<'a, 'w> Walker<'a, 'w> {
             }
             E::New { class, args } => {
                 self.class(class);
+                if ALL {
+                    self.ty(class);
+                }
                 self.exprs(args);
             }
             E::Yield { arg, .. } => {
@@ -702,6 +675,9 @@ impl<'a, 'w> Walker<'a, 'w> {
                     self.class(name);
                 }
                 for p in props {
+                    if ALL || self.around.is_some() {
+                        self.object_key(p);
+                    }
                     match p {
                         ObjectProp::KeyValue(_, x) | ObjectProp::Spread(x) => self.expr(x),
                         ObjectProp::Shorthand(id) => self.reference(id),
@@ -711,8 +687,13 @@ impl<'a, 'w> Walker<'a, 'w> {
             }
             E::Function(f) => self.function(f, Some(&f.sig.name)),
             E::Arrow {
-                params, ret, body, ..
+                type_params,
+                params,
+                ret,
+                body,
+                ..
             } => {
+                self.generic_queries(type_params);
                 let mut names = vec![];
                 for p in params {
                     match &p.pattern {
@@ -776,5 +757,4 @@ impl<'a, 'w> Walker<'a, 'w> {
 }
 
 #[cfg(test)]
-#[path = "scope_tests.rs"]
 mod tests;

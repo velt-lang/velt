@@ -96,3 +96,12 @@ export function member(v: number): number {
   }
   return E.A;
 }
+
+export function key(v: string): object {
+  class C {
+    m(): object {
+      return { [v]: 1 };
+    }
+  }
+  return new C().m();
+}

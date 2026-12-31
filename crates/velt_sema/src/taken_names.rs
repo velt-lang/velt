@@ -37,7 +37,7 @@ pub(crate) fn check(
         (taken.into_iter())
             .map(|t| {
                 let by = t.by.iter().map(|id| id.span).collect();
-                (t.used.name.clone(), t.used.span, by)
+                (t.name.to_string(), t.at, by)
             })
             .collect()
     });
