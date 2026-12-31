@@ -80,6 +80,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) viewed: Viewed,
     /// The record types whose values may be views (record_views.rs).
     pub(super) records: Viewed,
+    /// The files `velt dev` takes edits of (`Self::is_edited`).
+    pub(super) edited: std::rc::Rc<[bool]>,
     /// Do instances of one shape share a body in this build (shape/mod.rs)?
     pub(super) shapes: bool,
     /// The definitions of which nothing has to be read (calm.rs), by number; empty: none are known.
@@ -140,6 +142,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(|i| DefId(i as u32)),
             traps: false,
             viewed: standing.arrays.clone(),
+            edited: standing.edited.clone(),
             records: standing.records.clone(),
             shapes: false,
             calm: vec![],
@@ -197,6 +200,7 @@ impl<'p, 't> Solver<'p, 't> {
     pub(super) fn trap_flags(&mut self) {
         let p = self.p;
         self.traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        self.traps |= self.view_errors();
         self.out.runs_traps = self.traps || !self.views.is_empty();
     }
 
@@ -242,6 +246,9 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                     if missed.contains(&d) {
                         found.push(Source::Always);
+                    }
+                    if !is_std(&f.name) && self.is_edited(f.span) {
+                        found = vec![Source::Always];
                     }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
@@ -300,7 +307,10 @@ impl<'p, 't> Solver<'p, 't> {
                 }
                 Def::Adt(a) => {
                     if let Some(had) = had {
-                        let found = self.body(Node::Inits(d), had);
+                        let mut found = self.body(Node::Inits(d), had);
+                        if firsts(a).any(|e| self.is_edited(e.span)) {
+                            found = vec![Source::Always];
+                        }
                         if !found.is_empty() {
                             self.sources.push((Node::Inits(d), found));
                         }
@@ -575,6 +585,9 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn edges(&mut self) {
+        if self.view_errors() {
+            self.yes(Node::Getter);
+        }
         self.run_by_std();
         self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
@@ -702,6 +715,10 @@ impl<'p, 't> Solver<'p, 't> {
         self.finish_traps();
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
+        }
+        if self.view_errors() {
+            self.out.traps = true;
+            self.out.arrays = ArrayTraps::ALL;
         }
         self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
