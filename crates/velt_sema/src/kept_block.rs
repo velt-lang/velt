@@ -15,7 +15,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 use rustc_hash::FxHashSet;
 
@@ -60,8 +59,8 @@ fn throws(cx: &Ctx) -> Vec<Option<TyId>> {
 /// Runs `passes`: over the whole program, or for the functions of a reload that were asked again.
 pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
     match &cx.rules {
-        Asked::On(_, types, waiting) => {
-            let (types, waiting) = (*types, waiting.clone());
+        Asked::On(_, types) => {
+            let types = *types;
             let (throws, around) = (throws(cx), surroundings(cx, types));
             let sizes = |cx: &Ctx| (cx.diags.len(), cx.defs.len(), cx.kept_consts.len());
             let before = sizes(cx);
@@ -69,7 +68,6 @@ pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
             if sizes(cx) != before {
                 return;
             }
-            let waits = || waiting.load(Ordering::Relaxed);
             // Taken, not copied: another copy of what was written is 20 MB for a moment.
             let mut after = Functions {
                 defs: std::mem::take(&mut cx.defs),
@@ -77,15 +75,10 @@ pub(crate) fn run(cx: &mut Ctx, passes: fn(&mut Ctx)) {
             };
             // Over what the modes left: what is as it was is there once. The bodies written out: a save reads
             // each once at most, and they are 2,400 of a large program.
-            let shared = (after.defs)
-                .write_out_changed(&waits, |now, was| content_of(now) == content_of(was))
-                && (after.info)
-                    .share_changed(&waits, |now, was| content_of(now) == content_of(was));
+            (after.defs).write_out_changed(|now, was| content_of(now) == content_of(was));
+            (after.info).share_changed(|now, was| content_of(now) == content_of(was));
             // What is written from here on is written over these, here as in a reload.
-            (cx.defs, cx.info) = match shared {
-                true => (after.defs.clone(), after.info.clone()),
-                false => return (cx.defs, cx.info) = (after.defs, after.info),
-            };
+            (cx.defs, cx.info) = (after.defs.clone(), after.info.clone());
             // (Nobody else has the rules while they are made.)
             if let Asked::On(rules, ..) = &mut cx.rules {
                 if let Some(rules) = Rc::get_mut(rules) {

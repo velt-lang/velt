@@ -25,6 +25,7 @@
 //!   copy of it): the first problem marks the [`Reader`] failed and empties it, so everything
 //!   after decodes as zeros (the first variant, empty lists) and the whole value is dropped.
 
+mod alike;
 mod nodes;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,9 @@ mod tests;
 use velt_common::{FileId, Span};
 
 use crate::ast;
+
+pub(crate) use alike::places;
+pub use alike::{alike, Alike, Value};
 
 /// The version of the encoding: the first bytes of every encoded module.
 pub const FORMAT: &[u8; 8] = b"vast\x00\x00\x00\x19";
@@ -46,6 +50,7 @@ pub fn encode_module(module: &ast::Module, file: FileId) -> Vec<u8> {
         out: Vec::with_capacity(4096),
         file,
         foreign: None,
+        only: None,
     };
     w.out.extend_from_slice(FORMAT);
     module.enc(&mut w);
@@ -84,6 +89,7 @@ pub fn encode_fragment<T: Fragment>(
         out: Vec::with_capacity(256),
         file,
         foreign: Some(foreign),
+        only: None,
     };
     w.out.extend_from_slice(FORMAT);
     node.enc_fragment(&mut w);
@@ -159,6 +165,8 @@ pub struct Writer<'f> {
     file: FileId,
     /// The number a span's other file is stored as ([`encode_fragment`]); `None`: its id.
     foreign: Option<&'f mut dyn FnMut(FileId) -> u32>,
+    /// Not to be read again as it is, but to compare modules or to give one other values ([`alike`]).
+    only: Option<alike::Only<'f>>,
 }
 
 impl Writer<'_> {
@@ -472,21 +480,24 @@ const SPAN_DUMMY: u64 = 2;
 /// the file for a span of another file.
 impl Codec for Span {
     fn enc(&self, w: &mut Writer) {
-        if *self == Span::DUMMY {
+        let Some(this) = w.place(*self) else {
+            return;
+        };
+        if this == Span::DUMMY {
             w.uint(SPAN_DUMMY);
             return;
         }
-        let tag = if self.file == w.file {
+        let tag = if this.file == w.file {
             SPAN_OWN
         } else {
             SPAN_FOREIGN
         };
-        w.uint((u64::from(self.lo) << 2) | tag);
-        w.uint(u64::from(self.hi.wrapping_sub(self.lo)));
+        w.uint((u64::from(this.lo) << 2) | tag);
+        w.uint(u64::from(this.hi.wrapping_sub(this.lo)));
         if tag == SPAN_FOREIGN {
             let n = match &mut w.foreign {
-                Some(number) => number(self.file),
-                None => self.file.0,
+                Some(number) => number(this.file),
+                None => this.file.0,
             };
             w.uint(u64::from(n));
         }

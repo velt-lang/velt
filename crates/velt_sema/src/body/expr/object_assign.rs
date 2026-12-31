@@ -163,9 +163,12 @@ impl FnCx<'_, '_> {
         let checked: Vec<hir::Expr> = (sources.iter())
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
-        for s in &checked {
-            // A source's keys copied (`Ctx::assigned_at`).
-            self.cx.note_assigned(s.ty);
+        for (src, s) in sources.iter().zip(&checked) {
+            // A source's keys copied (`Ctx::assigned_at`): not those of an object written here, which
+            // is no view of another and has the keys its type says.
+            if !matches!(src.kind, ast::ExprKind::Object(_)) {
+                self.cx.note_assigned(s.ty);
+            }
         }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {

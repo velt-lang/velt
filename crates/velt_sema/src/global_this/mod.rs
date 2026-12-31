@@ -31,7 +31,7 @@
 mod keys;
 mod walk;
 
-pub(crate) use keys::names_global;
+pub(crate) use keys::{const_key, names_global};
 
 pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
 
@@ -97,6 +97,11 @@ impl GlobalProps {
         self.sites
             .retain_mut(|s| at(s.module).map(|m| s.module = m).is_some());
         self.homes.retain(|_, m| at(*m).map(|n| *m = n).is_some());
+    }
+
+    /// Does the program use none?
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sites.is_empty() && self.defined.is_empty() && self.write_only.is_empty()
     }
 
     /// Is `d` the variable of a property of `globalThis`?

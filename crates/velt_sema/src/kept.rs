@@ -34,16 +34,16 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
 use crate::generated::Slots;
 use crate::hir::DefId;
+use crate::kept_again::{check_again, reaches_more};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
-use crate::kept_literals::{self, GpuCode, Reloaded, Version};
-use crate::kept_owned::{Ends, Owned};
-use crate::kept_probe::probe;
+use crate::kept_literals::{self, GpuCode, Reloaded};
+use crate::kept_owned::{Ends, Late, Loader, Owned};
+use crate::kept_probe::{probe, Probed};
 use crate::kept_reload::{
-    code_at, find_code, find_fn, others_stay, same_at, same_nested_items, same_signature,
-    same_source, signature, Code,
+    code_at, find_edited, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
 };
-use crate::kept_versions::Versions;
+use crate::kept_versions::{Version, Versions};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
@@ -251,6 +251,7 @@ impl PendingKept {
             checked: self.checked,
             load_said: vec![],
             library_files: vec![],
+            later: RefCell::default(),
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
@@ -286,6 +287,9 @@ pub struct KeptCheck {
     /// The std files of the modules the check called in `velt dev`'s hook library and so didn't
     /// load, as the driver's entries of what they were: the driver's to set and to read.
     pub library_files: Vec<String>,
+    /// What the driver goes on loading std modules with, for a reload that is the first to need one: the
+    /// driver's to set and to read.
+    pub later: RefCell<Option<Box<dyn std::any::Any>>>,
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
@@ -374,6 +378,7 @@ impl KeptCheck {
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
+            reaches_more(&mut cx, &defs)?;
             finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
         })
     }
@@ -396,7 +401,7 @@ impl KeptCheck {
         replaced: Vec<(usize, velt_syntax::ast::Module)>,
         root: usize,
         edited: &[(String, String)],
-        opts: crate::CheckOptions,
+        (opts, load): (crate::CheckOptions, Option<Late>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
@@ -417,7 +422,7 @@ impl KeptCheck {
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);
         }
-        self.reload_as(&modules.modules, root, edited, opts, literals)
+        self.reload_as(&modules.modules, root, edited, (opts, load), literals)
     }
 
     /// The program after an edit of function bodies alone (dev-warm-front-end.md step 3 "C3"):
@@ -436,20 +441,21 @@ impl KeptCheck {
         edited: &[(String, String)],
         opts: crate::CheckOptions,
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-        match self.reload_as(modules, root, edited, opts, false)? {
+        match self.reload_as(modules, root, edited, (opts, None), false)? {
             Reloaded::Program(p, diags) => Ok((p, diags)),
             Reloaded::Literals(..) => Err("ICE: literals not asked for".into()),
         }
     }
 
     /// [`Self::reload`]; with `literals`, an edit of literals alone gives what it changes of the
-    /// last version's finished program instead of a program.
+    /// last version's finished program instead of a program. `load`: the driver's, for a std module that
+    /// the edit is the first to need.
     fn reload_as(
         &self,
         modules: &[SourceModule],
         root: usize,
         edited: &[(String, String)],
-        opts: crate::CheckOptions,
+        (opts, load): (crate::CheckOptions, Option<Late>),
         literals: bool,
     ) -> Result<Reloaded, String> {
         struct Shared<'a>(
@@ -459,6 +465,8 @@ impl KeptCheck {
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
             &'a std::sync::OnceLock<GpuCode>,
+            Option<&'a [SourceModule]>,
+            Option<Loader<'a>>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -483,6 +491,9 @@ impl KeptCheck {
             &self.copies,
             &self.scans,
             &self.gpu,
+            self.owned.input.as_deref().filter(|_| literals),
+            load.zip(self.owned.loads.as_deref())
+                .map(|(late, kept)| Loader { late, kept }),
         );
         let last = self.versions.borrow().last.clone();
         {
@@ -491,7 +502,7 @@ impl KeptCheck {
             versions.next_numbers = Default::default();
         }
         let (mut out, next, why, over_all, left) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu, input, loader) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Before the clone, which borrows its modules: dropped after it.
@@ -499,27 +510,65 @@ impl KeptCheck {
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
             cx.std_missed = false;
-            // Everything edited is found in the old modules before any is swapped.
-            let mut found = vec![];
-            for (module, name) in edited {
-                let (def, m, at) = find_code(&cx, module, name)?;
-                (modules.get(m))
-                    .filter(|n| n.path == cx.modules[m].path)
-                    .ok_or("the modules moved")?;
-                found.push((def, m, at));
+            if let Some(loader) = loader {
+                // SAFETY: `cx` is dropped before this returns, but for the literals' way, which takes them out.
+                unsafe { loader.give(&mut cx) };
+                for path in loader.late.globals {
+                    cx.demand_std(path);
+                }
             }
-            let mut edited_modules: Vec<usize> = found.iter().map(|&(_, m, _)| m).collect();
-            edited_modules.sort_unstable();
-            edited_modules.dedup();
+            let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
-            let (Some(kept_facts), Some(answer)) = (
-                &cx.for_reload.source_facts,
+            // Where only texts and numbers that name nothing are others, they find the same, if it
+            // has no place in an edited file, which the edit moves.
+            let known = crate::timings::pass("kept: alike", || {
+                let placed = &cx.for_reload.source_facts.as_ref()?.files;
+                let globals = !cx.global_props.is_empty();
+                let made = |&m: &usize| {
+                    let (old, new) = (input?.get(m)?, modules.get(m)?);
+                    if placed.contains(&old.file.0) {
+                        return None;
+                    }
+                    Some((
+                        m,
+                        crate::kept_alike::rewritten(old, new, cx.modules[m], globals)?,
+                    ))
+                };
+                // (A save of a comment moves code of a file and names no code of it.)
+                let mut others = (input?.iter().zip(modules).enumerate())
+                    .filter(|(m, _)| !edited_modules.contains(m));
+                if !others.all(|(_, (old, new))| std::sync::Arc::ptr_eq(&old.ast, &new.ast)) {
+                    return None;
+                }
+                let modules: Vec<_> = edited_modules.iter().map(made).collect::<Option<_>>()?;
+                let facts = cx.for_reload.source_facts.clone()?;
+                Some(Probed {
+                    facts,
+                    modules,
+                    groups: None,
+                })
+            });
+            let ask = || {
                 crate::timings::pass("kept: probe", || {
                     probe(modules, root, opts, &edited_modules, scans)
-                }),
-            ) else {
+                })
+            };
+            #[cfg(debug_assertions)]
+            if let Some(known) = &known {
+                let differs = match ask() {
+                    Some(asked) => asked.differs(known),
+                    None => Some("nothing is found".into()),
+                };
+                assert!(
+                    differs.is_none(),
+                    "ICE: the rewrites make another program of an edited value: {differs:?}"
+                );
+            }
+            let (Some(kept_facts), Some(answer)) =
+                (&cx.for_reload.source_facts, known.or_else(ask))
+            else {
                 return Err("the source rewrites and scans were not kept".into());
             };
             probed = answer;
@@ -579,9 +628,15 @@ impl KeptCheck {
                 // SAFETY: the clone, and every definition it makes from this module, lives only
                 // until this closure returns, and is dropped before `probed`, which is not
                 // changed from here on.
+                let old = cx.modules[*m];
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
+            }
+            // (The program's own come first, `ctx.set_closure_groups`.)
+            for (had, now) in (cx.closure_groups.iter_mut()).zip(probed.groups.iter().flatten()) {
+                had.arrows.clone_from(&now.arrows);
             }
             // Bodies that aren't checked again go by the answers there were.
             crate::source_answers::ask_again(&mut cx, &probed.modules)?;
@@ -615,10 +670,17 @@ impl KeptCheck {
             crate::timings::record("kept: bodies again", again.elapsed());
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
+            // (Those the check of the bodies asked for. What the walk of what they reach loads comes after, and
+            // no number in them is of that.)
+            let loads = cx.loads_added[kept.loads_added.len()..].to_vec();
+            // Did the walk reach more of std than the kept check has? It says so once.
+            let mut more = None;
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
                 let said = last.said.as_ref().unwrap_or(kept_said);
                 if cx.diags.len() != from || kept_literals::said_in(said, &were) {
                     why = Some("something is reported of the edited code".to_string());
+                } else if last.loads != loads {
+                    why = Some("the edited code needs other modules of std".to_string());
                 } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
@@ -626,25 +688,45 @@ impl KeptCheck {
                     });
                     match edit {
                         Ok(edit) => {
-                            crate::timings::finish();
-                            let next = Version::of(&cx, next.clone(), said);
-                            copies.drop_later(cx);
-                            return Ok((
-                                Reloaded::Literals(Box::new(edit), said.clone()),
-                                Some(next),
-                                None,
-                                None,
-                                (None, None, None),
-                            ));
+                            let names = edit.may_name();
+                            if names || cfg!(debug_assertions) {
+                                let now = reaches_more(&mut cx, &ids);
+                                assert!(
+                                    names || now == Ok(last.more_of_std),
+                                    "ICE: a value reaches something new"
+                                );
+                                more = Some(now?);
+                            }
+                            // (The finished program of the last version has the std code that one reached.)
+                            if names && (last.more_of_std || more == Some(true)) {
+                                why = Some("a value may name other code of std".to_string());
+                            } else {
+                                crate::timings::finish();
+                                let reached = last.more_of_std;
+                                let next = Version::of(&cx, next.clone(), (loads, reached), said);
+                                cx.loads = None;
+                                copies.drop_later(cx);
+                                return Ok((
+                                    Reloaded::Literals(Box::new(edit), said.clone()),
+                                    Some(next),
+                                    None,
+                                    None,
+                                    (None, None, None),
+                                ));
+                            }
                         }
                         Err(what) => why = Some(what),
                     }
                 }
             }
-            if let Some(rules) = copies.rules() {
+            let more = match more {
+                Some(more) => more,
+                None => reaches_more(&mut cx, &ids)?,
+            };
+            if let Some(rules) = copies.answers.found() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
-            let next = next.map(|bodies| Version::of(&cx, bodies, &[]));
+            let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more), &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|v| v.with_said(&diags));
             Ok((
@@ -680,81 +762,19 @@ impl KeptCheck {
     }
 
     /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
-    /// made after (`crate::kept_numbers`), or leaves it its own, and says why.
+    /// made after (`crate::kept_numbers`), or leaves it its own, and says why. `types`: `before`'s, and after them
+    /// those its lowering made.
     pub fn align(
         &self,
-        before: &crate::hir::Program,
+        (before, types): (&crate::hir::Program, &crate::hir::TyTable),
         program: &mut crate::hir::Program,
         files: &[velt_common::FileId],
     ) -> Result<crate::Aligned, String> {
         let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align(before, program, files)?;
+        let (numbers, done) = crate::kept_numbers::align((before, types), program, files)?;
         versions.next_numbers = numbers;
         Ok(done)
     }
-}
-
-/// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
-/// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
-/// order of the first checks, and what they now reach of std walked. `Err` when an edit changes
-/// what other bodies' checks read of its function (`signature`), or makes std code live that wasn't
-/// checked or loaded. `Ok`: how many diagnostics there were before the bodies were checked again.
-fn check_again(
-    cx: &mut Ctx<'static>,
-    defs: &[DefId],
-    mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
-) -> Result<usize, String> {
-    // The clone checks on this thread: how deep its checks nest is measured from here.
-    cx.stack_base = crate::stack_address();
-    let name = |cx: &Ctx, d: DefId| match cx.global(d) {
-        Some(g) => g.name.clone(),
-        None => cx.fn_info(d).name.clone(),
-    };
-    let mut order: Vec<(usize, DefId)> = vec![];
-    for &d in defs {
-        let at = crate::body::recheck::recorded_at(cx, d);
-        order.push((
-            at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
-            d,
-        ));
-    }
-    order.sort_by_key(|&(at, d)| (at, d.0));
-    let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
-    let pure = crate::body::pure_init::asked(cx, defs);
-    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
-        return Err(format!("`{}` was not recorded", name(cx, d)));
-    }
-    let from = cx.diags.len();
-    for &(_, d) in &order {
-        swap(cx, d)?;
-    }
-    for &(_, d) in &order {
-        match cx.global(d).is_some() {
-            true => crate::body::ensure_global(cx, d),
-            false => crate::body::ensure_body(cx, d),
-        }
-    }
-    crate::body::recheck::put_back(cx);
-    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
-        return Err(why);
-    }
-    for (d, sig) in before {
-        if !same_signature(cx, d, &sig) {
-            return Err(format!(
-                "the edit changes what other code sees of `{}`: its type, what it returns or throws",
-                name(cx, d)
-            ));
-        }
-    }
-    crate::body::pure_init::as_asked(cx, &pure)?;
-    let reached = crate::body::lazy_std::reach_again(cx, defs);
-    if let Some(why) = cx.recheck_refused() {
-        return Err(why);
-    }
-    if reached {
-        return Err("the edit reaches std code the kept check did not check or load".into());
-    }
-    Ok(from)
 }
 
 /// The passes after the bodies' check, on a context whose edited bodies were checked again;

@@ -598,6 +598,7 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
+                        self.forwarded_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
                         let h = self.void_read_result(h);

@@ -209,6 +209,17 @@ impl TyTable {
         self.iterators.number(to);
     }
 
+    /// Adds the types `other` has after those of this table, which are its first.
+    pub fn add_after(&mut self, other: &TyTable) {
+        for i in self.kinds.len()..other.kinds.len() {
+            let (kind, mentions) = (other.kinds[i].clone(), other.mentions[i]);
+            let t = self.push(kind.clone(), mentions);
+            if other.map.get(&kind) == Some(&t) {
+                self.map.entry(kind).or_insert(t);
+            }
+        }
+    }
+
     /// What a type of kind `kind` mentions, by what its parts do.
     fn mentions_of(&self, kind: &TyKind) -> Mentions {
         let of = |ts: &[TyId]| {

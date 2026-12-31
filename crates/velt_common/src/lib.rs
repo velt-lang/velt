@@ -59,7 +59,7 @@ impl Span {
 }
 
 pub use deferred::DeferredRead;
-pub use room::Room;
+pub use room::{End, Room};
 pub use u128_words::U128;
 
 /// A source file: its path and its text. The text of a file added with

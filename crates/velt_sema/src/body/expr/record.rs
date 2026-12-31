@@ -210,6 +210,7 @@ impl FnCx<'_, '_> {
                 synth(kind, span)
             }
         };
+        self.note_record_key(&obj, &key);
         if let Some(m) = self.record_view_key_ty(obj.ty, &key) {
             // A named member takes a value of its declared type (`r.items = []`, `r.n ??= 7`).
             let h = self.expr(&value, Some(m), Want::Move);

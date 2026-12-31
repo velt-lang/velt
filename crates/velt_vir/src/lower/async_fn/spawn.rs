@@ -139,7 +139,7 @@ impl FnLower<'_, '_> {
         }
         let fut = match self.kind(p.ty) {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
-                let v = self.call_indirect(p, &[], pty, false);
+                let v = self.call_indirect(p, &[], pty, false, true);
                 let v = self.take_owned(v);
                 self.start_staying(p, &v, pty);
                 v
