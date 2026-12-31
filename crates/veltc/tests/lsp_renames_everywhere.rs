@@ -183,8 +183,18 @@ fn names(text: &str) -> Names {
     let mut parameters = TypeParameters::default();
     visit::walk_module(&module, &mut parameters);
     let (uses, _) = velt_syntax::scope::uses(&module);
+    // A name of std's is given no other.
+    let of_std: BTreeSet<usize> = (module.items.iter())
+        .filter_map(|i| match &i.kind {
+            velt_syntax::ast::ItemKind::Import(i) if i.from.starts_with("velt/") => Some(&i.names),
+            _ => None,
+        })
+        .flat_map(|names| names.iter().filter(|n| n.alias.is_none()))
+        .map(|n| n.name.span.lo as usize)
+        .collect();
     let mut declared: BTreeSet<usize> = (uses.iter())
         .filter_map(|(_, d)| Some(d.as_ref()?.span.lo as usize))
+        .filter(|at| !of_std.contains(at))
         .collect();
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     // Words in comments and strings declare nothing.
@@ -217,7 +227,8 @@ fn names(text: &str) -> Names {
                 .trim_end()
                 .ends_with(['<', ',']);
         if follows
-            && word != "_"
+            // (`const enum E`, `class extends B`.)
+            && !["_", "enum", "extends", "implements"].contains(&word)
             && [
                 "let",
                 "const",
@@ -288,7 +299,8 @@ fn unnamed(text: &str, names: [&str; 2]) -> String {
         if let Some(at) = article.filter(|_| named) {
             out.replace_range(at.., "a ");
         }
-        article = (["a", "an"].contains(&word) && part.ends_with(' ')).then_some(out.len());
+        let is_article = ["a", "an"].contains(&word) && !named && part.ends_with(' ');
+        article = is_article.then_some(out.len());
         out.push_str(if named { "•" } else { word });
         for c in part[word.len()..].chars() {
             match c.is_whitespace() {
@@ -310,6 +322,10 @@ fn outputs_are_compared_by_words() {
     assert!(!same("an U or a V", "a zebra9 or an V"));
     assert!(!same("U is an UX", "zebra9 is a zebra9X"));
     assert!(!same("1 2", "12"));
+    // A name that is an article itself: `A` renamed to `a`.
+    let a = |text: &str| unnamed(text, ["A", "a"]);
+    assert_eq!(a("A a"), a("a a"));
+    assert_ne!(a("A a"), a("a"));
     assert!(!same("a b", "ab"));
     assert!(same("U { a: 1, b: 2 }", "zebra9 {\n  a: 1,\n  b: 2\n}"));
 }
@@ -442,13 +458,20 @@ const REFUSED: &[&str] = &[
 /// Rather no than wrong, but seldom.
 const UNCLEAR: &str = "would mean something else";
 
-/// A comment that ends in `type` declares nothing of the line after it.
+/// A comment that ends in `type` declares nothing of the line after it, and no keyword is a name.
 #[test]
 fn a_comment_declares_no_name() {
     let text = "// Read as the value type.\n\ntype Slot = number;\nconst one: Slot = 1; // the const\nlet two = one;\nconsole.log(\"the type of\", class {}, <const T>(x: T) => x);\nconst last = 1;\n";
     let declared = names(text).declared;
     let declared: Vec<_> = declared.iter().map(|(_, name)| name.as_str()).collect();
     assert_eq!(declared, ["Slot", "one", "two", "last"]);
+    let text = "import { cycles } from \"velt/mem\";\nimport { m } from \"./m\";\nconst enum Kind { A }\nclass Base {}\nconst Dog = class extends Base {};\nconsole.log(cycles, m, Kind.A, Dog);\n";
+    let declared: Vec<_> = names(text)
+        .declared
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(declared, ["m", "Kind", "Base", "Dog"]);
 }
 
 #[test]
