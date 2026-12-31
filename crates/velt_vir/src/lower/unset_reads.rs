@@ -119,7 +119,7 @@ impl FnLower<'_, '_> {
         }
         // A local lowering has no VIR local for (one a closure's frame holds) has no name here.
         let vir = self.info.get(local.0 as usize).and_then(|i| i.vir);
-        let name = vir.and_then(|v| self.locals.get(v.0 as usize)?.name.as_deref());
+        let name = vir.and_then(|v| self.locals.get(v.0 as usize)?.name());
         if name.is_some_and(|n| n.starts_with(['#', '<'])) {
             self.note_unset_deref(init);
         }

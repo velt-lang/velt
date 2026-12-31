@@ -17,6 +17,7 @@ use crate::hir::{Def, DefId, Expr, ExprKind as E, Lit, TyId, TyKind};
 use crate::ownership::local_async::types;
 
 /// A value put in a record.
+#[derive(Clone, PartialEq)]
 pub(super) struct Put {
     /// Under which key, where that is known.
     pub name: Option<String>,

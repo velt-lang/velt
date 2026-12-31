@@ -59,7 +59,7 @@ fn program(case: Case) -> Program {
     };
     let named = |fb: FuncBuilder| {
         let mut f = fb.finish();
-        f.locals[1].name = Some(OUT.into());
+        f.locals[1].set_name(Some(OUT.into()));
         f
     };
 

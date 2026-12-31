@@ -58,6 +58,25 @@ fn putting_a_function_in_shared_changes_the_program_not_the_closures() {
     assert!(!plain.changes_held.contains(&d1));
 }
 
+/// Also where no function's body has the `shared(...)`: in a module constant's value, or a field's.
+#[test]
+fn a_function_shared_outside_of_functions_is_asked_what_it_changes() {
+    // (One the compiler can follow there is an error: tests/golden/lang/errors/shared_outside_functions_changes.velt.)
+    let make = "type F = () => i64;\nfunction make(): F { let n: i64 = 0; return () => { n += 1; return n; }; }\n\
+         interface Makes { it(): F }\nclass Maker implements Makes { it(): F { return make(); } }\n\
+         function maker(): Makes { return new Maker(); }";
+    for rest in [
+        "const s = shared(maker().it());\nfunction main() { console.log(s()); }",
+        "const all = [make()];\nconst s = shared(all[0]);\nfunction main() { console.log(s()); }",
+        "class Has { static s = shared(maker().it()); }\nfunction main() { const s = Has.s; console.log(s()); }",
+        "class Has { s = shared(maker().it()); }\nfunction main() { const s = new Has().s; console.log(s()); }",
+    ] {
+        let p = ok_src(&format!("{make}\n{rest}"));
+        let (d, _) = function(&p, "make::{closure#0}");
+        assert!(p.changes_held.contains(&d), "{rest}");
+    }
+}
+
 /// Which closures change what they captured is kept from one to the next. `near` calls the function
 /// that changes it, in a closure within a closure; `deep`, asked first, reaches it through so many
 /// others that the walk ends on the way: that it found no change says nothing about `near`.

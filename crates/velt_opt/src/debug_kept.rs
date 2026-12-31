@@ -56,7 +56,8 @@ fn symbol_hash(f: &vir::Function) -> u64 {
 
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
 /// [`optimize_debug_delta`] needs. What it knows of the parameters from the calls is rounded, so
-/// that few edits change it (`numrep::params::merge_rounded`). The functions are verified as they
+/// that few edits change it, and nothing is said of the functions of `libraries`
+/// (`numrep::params::merge_rounded`). The functions are verified as they
 /// were lowered while their bodies are out for the first step: what is wrong with one is the error.
 ///
 /// `reader` is given the program and reads each function that is put away once it is as it stays,
@@ -66,6 +67,7 @@ pub fn optimize_debug_kept<R: Send>(
     program: &mut vir::Program,
     t: &mut PassTimings,
     running: &mut crate::DevParams,
+    libraries: &crate::Libraries,
     reader: impl for<'p> Fn(&'p vir::Program) -> Reader<'p, R>,
 ) -> Result<(DebugKept, Vec<Option<R>>), Vec<String>> {
     let inline::Helped {
@@ -78,6 +80,7 @@ pub fn optimize_debug_kept<R: Send>(
         &program.funcs,
         &program.statics,
         &calls,
+        libraries,
     ));
     let params = Arc::new(params);
     let env = numrep::Env::with_params(
@@ -417,8 +420,13 @@ mod tests {
         let run = |next: &mut Program, new: &Changed| {
             let (mut t, mut running) = (PassTimings::new(), crate::DevParams::default());
             let mut first = program(&["a", "b"], &[]);
-            let kept =
-                optimize_debug_kept(&mut first, &mut t, &mut running, |_| Box::new(|_, _| ()));
+            let kept = optimize_debug_kept(
+                &mut first,
+                &mut t,
+                &mut running,
+                &Default::default(),
+                |_| Box::new(|_, _| ()),
+            );
             let mut kept = kept.expect("a sound program").0;
             optimize_debug_delta(next, &mut kept, new, &mut t, &mut running)
         };
@@ -492,8 +500,13 @@ mod tests {
         let run = |functions: Vec<usize>| {
             let (mut t, mut running) = (PassTimings::new(), crate::DevParams::default());
             let mut first = calling(5);
-            let kept =
-                optimize_debug_kept(&mut first, &mut t, &mut running, |_| Box::new(|_, _| ()));
+            let kept = optimize_debug_kept(
+                &mut first,
+                &mut t,
+                &mut running,
+                &Default::default(),
+                |_| Box::new(|_, _| ()),
+            );
             let mut kept = kept.expect("a sound program").0;
             let new = Changed {
                 functions,
