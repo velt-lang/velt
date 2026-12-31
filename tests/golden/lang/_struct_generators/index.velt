@@ -1,0 +1,9 @@
+import { InstanceRequest, Output } from "velt/generate";
+export function hand(req: InstanceRequest, out: Output): void { out.line(`return ${req.params[0]}.n;`); }
+export function sum(req: InstanceRequest, out: Output): void {
+  const [a, m] = [req.params[0], req.params[1]];
+  out.line(`return ${a}.x + ${a}.y * 10 + (${m}.a as f64) * 100 + (${m}.b as f64) * 1000 + (${m}.c as f64) * 10000;`);
+}
+export function apply(req: InstanceRequest, out: Output): void { out.line(`return ${req.params[0]}(...${req.params[1]});`); }
+export function other(req: InstanceRequest, out: Output): void { out.line("return 2;"); }
+export function twice(req: InstanceRequest, out: Output): void { out.line(`return \`\${${req.params[0]}} \${${req.params[0]}}\`;`); }

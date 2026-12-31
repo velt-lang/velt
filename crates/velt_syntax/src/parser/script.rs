@@ -9,7 +9,9 @@
 //! function the code makes names (an arrow, a function expression, a method, a function declared
 //! in a block; #1872): as in Node, that function sees the module's variable, which it may assign
 //! from another task (a request handler), and what the statements assign after making it, where
-//! a local of `main` would be captured as a copy. When module state can't hold one that only
+//! a local of `main` would be captured as a copy. In a file that imports `installOnWorkers`, the other
+//! names of an object that stays and the object literals holding it stay too, where such a function names
+//! them (#7147): one object on a worker, which gets a copy of the module and one of the function. When module state can't hold one that only
 //! a function the code makes keeps there (a promise, a variable a `Mutex` `with` callback uses:
 //! types the parser can't see), sema checks the program again with it in `main`, where it was
 //! before (`velt_sema` `script_locals`). Sema initializes the
@@ -245,6 +247,7 @@ impl Parser<'_> {
                 v.kind == VarKind::Const && names.iter().any(|n| decorated.contains(n));
             keep[i] |= above || by_closure || by_decorator;
         }
+        let installs = installs_on_workers(items);
         loop {
             let mut changed = false;
             for (i, item) in items.iter().enumerate() {
@@ -257,7 +260,16 @@ impl Parser<'_> {
                 let names = bound_names(&v.pattern);
                 let used = (0..items.len())
                     .any(|j| j != i && keep[j] && names.iter().any(|n| free[j].contains(n)));
-                if used {
+                // A closure's other name for an object that stays, or an object holding it: a worker gets a
+                // copy of the module, and one of the closure with what it captured. As a local of `main` this
+                // would be copied with the closure, and be another object there (#7147). Not in a file that
+                // installs nothing: code reaches a local with fewer instructions.
+                let beside = || {
+                    installs
+                        && captured.iter().any(|n| names.contains(n))
+                        && holds_kept(items, &keep, v)
+                };
+                if used || beside() {
                     keep[i] = true;
                     changed = true;
                 }
@@ -427,6 +439,107 @@ fn fresh_object(e: &Expr) -> bool {
         ExprKind::Paren(e) | ExprKind::Cast { expr: e, .. } => fresh_object(e),
         _ => false,
     }
+}
+
+/// Does `items` import std's `installOnWorkers`, by name or with all of its module?
+fn installs_on_workers(items: &[Item]) -> bool {
+    items.iter().any(|it| match &it.kind {
+        ItemKind::Import(imp) => {
+            (imp.names.iter()).any(|n| n.name.name == "installOnWorkers")
+                || imp.namespace.is_some() && imp.from == "velt/task"
+        }
+        _ => false,
+    })
+}
+
+/// What an object that a variable names was made as.
+#[derive(Clone, Copy, PartialEq)]
+enum Made<'a> {
+    Class(&'a str),
+    Array,
+    Literal,
+}
+
+impl Made<'_> {
+    /// Is a variable of the written type `ty` one that no check narrows? Of the class itself, but not of a base
+    /// class (`const b: Base = new Sub(); if (b instanceof Sub) …`), and not where a cast says what it is.
+    fn is(self, ty: Option<&TypeExpr>) -> bool {
+        match (self, ty.map(|t| &t.kind)) {
+            (_, None) => true,
+            (Made::Class(c), Some(TypeExprKind::Named { path, .. })) => {
+                matches!(path.as_slice(), [n] if n.name == c)
+            }
+            (Made::Array, Some(TypeExprKind::Array(_))) => true,
+            _ => false,
+        }
+    }
+}
+
+/// The object `e` makes, if it makes one.
+fn made(e: &Expr) -> Option<Made<'_>> {
+    match &e.kind {
+        ExprKind::Paren(e) => made(e),
+        ExprKind::New { class, .. } if fresh_object(e) => match &class.kind {
+            TypeExprKind::Named { path, .. } => match path.as_slice() {
+                [c] => Some(Made::Class(&c.name)),
+                _ => None,
+            },
+            _ => None,
+        },
+        ExprKind::Array(_) | ExprKind::NumArray(_) => Some(Made::Array),
+        ExprKind::Object(_) => Some(Made::Literal),
+        _ => None,
+    }
+}
+
+/// Is variable `v` another name for an object that a variable which stays (`keep`) is made with, or an object
+/// literal that holds one? Not where checks narrow it, which they do for a local alone ([`Made::is`]).
+fn holds_kept(items: &[Item], keep: &[bool], v: &VarDecl) -> bool {
+    kept_object(items, keep, v, &mut vec![]).is_some()
+}
+
+fn kept_object<'a>(
+    items: &'a [Item],
+    keep: &[bool],
+    v: &'a VarDecl,
+    seen: &mut Vec<Span>,
+) -> Option<Made<'a>> {
+    if seen.contains(&v.pattern.span) {
+        return None;
+    }
+    seen.push(v.pattern.span);
+    let mut init = v.init.as_ref()?;
+    while let ExprKind::Paren(e) = &init.kind {
+        init = e;
+    }
+    let uses = super::script_names::expr_free_uses(init);
+    let own = bound_names(&v.pattern);
+    if (uses.iter()).any(|u| u.deferred && own.contains(&u.name)) {
+        return None;
+    }
+    let mut named = |name: &str| {
+        let of = |(item, keep): (&'a Item, &bool)| match &item.kind {
+            ItemKind::Var(of) if bound_names(&of.pattern).iter().any(|n| n == name) => {
+                Some((of, *keep))
+            }
+            _ => None,
+        };
+        let (of, keeps) = items.iter().zip(keep).find_map(of)?;
+        match of.init.as_ref().and_then(made).filter(|_| keeps) {
+            Some(made) => Some(made).filter(|m| m.is(of.ty.as_deref())),
+            None => kept_object(items, keep, of, seen),
+        }
+    };
+    let made = match &init.kind {
+        ExprKind::Ident(name) => named(&name.name)?,
+        ExprKind::Object(_) => {
+            let held = uses.iter().filter(|u| !u.deferred);
+            { held }.find_map(|u| named(&u.name))?;
+            Made::Literal
+        }
+        _ => return None,
+    };
+    Some(made).filter(|m| m.is(v.ty.as_deref()))
 }
 
 /// The names the functions that `init` makes refer to.
