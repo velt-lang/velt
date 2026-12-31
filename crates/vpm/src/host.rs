@@ -28,6 +28,7 @@ pub const BUILD_FILES: &[&str] = &[
     "program.wasm.build-stamp",
     "program.wasm.link-stamp",
     "velt_web.mjs",
+    "velt_threads.mjs",
     "velt_serve.mjs",
     "velt_modules.mjs",
     "hosts",
