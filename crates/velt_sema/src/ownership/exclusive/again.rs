@@ -7,16 +7,31 @@
 //! outcome. What looks further than that is made again over the program and compared: what code not
 //! known where it runs may replace or write.
 
+use std::cell::RefCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{captures_two, check_fns, let_borrow, overlap, reentrant, runs_code, stores, Tables};
+use super::reentrant_kept::{captures_again, Walks};
+use super::{captures_two, check_fns, let_borrow, overlap, runs_code, stores, Tables};
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef};
 use crate::units::codec::content_of;
 
+thread_local! {
+    /// What this thread's last check asked again beside the functions that reach an edited one.
+    static ASKED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// What this thread's last check asked again beside the functions that reach an edited one, once; `None`: it
+/// didn't go by the kept answers.
+pub(crate) fn left() -> Option<String> {
+    ASKED.take()
+}
+
 /// The kept check's answers, and what it made of the bodies.
 pub(crate) struct Kept {
     tables: Tables,
+    walks: Walks,
     two: bool,
     /// The functions whose check asked about function values or hooks they don't name: asked again
     /// each time.
@@ -37,7 +52,8 @@ impl Kept {
             .map(|d| content_of(&cx.defs[d.0 as usize]))
             .collect();
         velt_common::give_up::point();
-        let tables = Tables::of(cx, &fns);
+        let mut walks = Walks::default();
+        let tables = Tables::of(cx, &fns, Some(&mut walks));
         let two = captures_two(cx, &fns);
         let around = check_fns(cx, &fns, &tables, two);
         if cx.diags.len() != reported {
@@ -50,6 +66,7 @@ impl Kept {
             .collect();
         Some(Kept {
             tables,
+            walks,
             two,
             around,
             runs_code: cx.runs_code.clone(),
@@ -90,7 +107,6 @@ impl Kept {
     }
 
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
-        let fns: Vec<DefId> = cx.unit_fns();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         // A body it changed is put back only over the one it was made of: one that isn't in reach is no
         // other, so it is as it was when the kept check came here.
@@ -111,25 +127,39 @@ impl Kept {
             self.tables.value_params.say_the_same(&bodies, &calls)
         };
         let made;
-        let tables = match same {
+        let (tables, how) = match same {
             true => {
                 cx.runs_code = self.runs_code.clone();
                 cx.reaches_writes = self.reaches_writes.clone();
-                &self.tables
+                (&self.tables, "kept")
             }
             false => {
-                made = Tables::found(cx);
-                &made
+                let ran = (&self.runs_code, &self.reaches_writes);
+                let (found, how) = match self.tables.again(cx, ran, reach) {
+                    Some(found) => (found, "by those that reach it"),
+                    None => (Tables::found(cx), "over the program"),
+                };
+                made = found;
+                (&made, how)
             }
         };
-        let again = reentrant::captures(cx, &tables.stores, &fns);
-        if !again.same_but_for(&self.tables.again, &is_reached) {
-            return Err("other captures a closure changes while it runs");
+        if crate::kept_rules::checks() {
+            if let Some(what) = tables.differs(cx) {
+                panic!("ICE: the kept tables of check_exclusive ({how}) are other than a whole check's: {what}");
+            }
         }
-        again.of_only(&is_reached).put(cx);
-        if overlap::Replaced::of(cx, &tables.stores) != self.tables.replaced
-            || runs_code::borrowed_code_written(cx) != self.tables.written
-        {
+        let was = (&self.tables.again, &self.walks);
+        let (captures, closures) = captures_again(cx, was, &tables.stores, (other, &is_reached))?;
+        captures.put(cx);
+        ASKED.set(Some(format!("{how}, closures: {closures}")));
+        let as_before = match how {
+            "kept" => {
+                overlap::Replaced::of(cx, &tables.stores) == self.tables.replaced
+                    && runs_code::borrowed_code_written(cx) == self.tables.written
+            }
+            _ => tables.replaced == self.tables.replaced && tables.written == self.tables.written,
+        };
+        if !as_before {
             return Err("other places that code not known where it runs may write");
         }
         let two = self.two || captures_two(cx, reach);

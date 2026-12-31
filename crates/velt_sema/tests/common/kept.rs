@@ -30,7 +30,23 @@ pub fn padded(code: &str) -> String {
     format!("{code:<48}")
 }
 
-/// `why`, of a reload of `src` with `from` ([`padded`]) replaced in function `f`.
+/// A reload of `src` with `from` ([`padded`]) replaced in function `f`.
+pub fn reload(
+    kept: &KeptCheck,
+    src: &str,
+    f: &str,
+    (from, to): (&str, &str),
+) -> Result<(), String> {
+    let from = padded(from);
+    assert_eq!(src.matches(&from).count(), 1, "{from}");
+    let l = load_src(&src.replacen(&from, &padded(to), 1));
+    let names = [("main".to_string(), f.to_string())];
+    kept.prepare(&Default::default());
+    let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// `why`, of a [`reload`] that goes by the kept modes.
 pub fn asked_for(
     kept: &KeptCheck,
     src: &str,
@@ -38,13 +54,7 @@ pub fn asked_for(
     (from, to): (&str, &str),
     why: impl Fn(&KeptCheck) -> Option<String>,
 ) -> Option<String> {
-    let from = padded(from);
-    assert_eq!(src.matches(&from).count(), 1, "{from}");
-    let l = load_src(&src.replacen(&from, &padded(to), 1));
-    let names = [("main".to_string(), f.to_string())];
-    kept.prepare(&Default::default());
-    let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
-    r.unwrap_or_else(|e| panic!("{to}: {e}"));
+    reload(kept, src, f, (from, to)).unwrap_or_else(|e| panic!("{to}: {e}"));
     assert_eq!(kept.over_the_whole_program(), None, "{to}: the modes");
     why(kept)
 }

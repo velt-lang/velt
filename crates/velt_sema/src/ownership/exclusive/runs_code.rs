@@ -154,7 +154,7 @@ pub(super) fn written_by(cx: &Ctx, stores: &Stores, d: DefId) -> Option<CodeWrit
     let mut work = vec![d];
     while let Some(d) = work.pop() {
         // A function being checked is taken out: what it writes is not read here.
-        let (r, true) = (stores.runs.get(&d)?, cx.defs[d.0 as usize].is_some()) else {
+        let (r, true) = (stores.runs_of(d)?, cx.defs[d.0 as usize].is_some()) else {
             return None;
         };
         if r.runs {

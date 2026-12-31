@@ -65,11 +65,13 @@ mod overlap;
 mod pattern_borrow;
 mod reads;
 mod reentrant;
+mod reentrant_kept;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
 mod stored;
 mod stores;
+mod stores_again;
 mod tables;
 mod this_alias;
 mod uses;
@@ -115,7 +117,7 @@ pub(super) fn cursor_param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> Fx
 
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
-    let tables = Tables::of(cx, &fns);
+    let tables = Tables::of(cx, &fns, None);
     let two = captures_two(cx, &fns);
     check_fns(cx, &fns, &tables, two);
 }

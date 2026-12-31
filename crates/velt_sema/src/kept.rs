@@ -721,7 +721,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None, None, None),
+                                    (None, None, None, None, None),
                                 ));
                             }
                         }
@@ -749,6 +749,7 @@ impl KeptCheck {
                     crate::kept_block::left(),
                     crate::ownership::libraries_left(),
                     crate::view_refusal::kept::left(),
+                    crate::ownership::exclusive_left(),
                 ),
             ))
         })?;
@@ -760,6 +761,7 @@ impl KeptCheck {
             versions.block_over_all,
             versions.libraries_walked,
             versions.views_over_all,
+            versions.exclusive_asked,
         ) = left;
         drop(versions);
         match &mut out {

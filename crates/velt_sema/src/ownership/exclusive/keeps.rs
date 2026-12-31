@@ -176,9 +176,9 @@ impl<'a, 'm> Walk<'a, 'm> {
             return KEPT;
         }
         stores.looked_around.set(true);
-        for d in &stores.values {
+        for d in stores.values() {
             let info = cx.fn_info(*d);
-            if stored && stores.passed.contains(d) {
+            if stored && stores.is_passed(*d) {
                 continue;
             }
             found |= match info.params.get(i) {

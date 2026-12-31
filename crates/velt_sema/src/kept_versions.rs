@@ -66,6 +66,8 @@ pub(crate) struct Versions {
     pub libraries_walked: Option<&'static str>,
     /// The same of the look for views of objects (`crate::view_refusal::kept`).
     pub views_over_all: Option<&'static str>,
+    /// What the check of exclusive access asked again (`crate::ownership::exclusive_left`).
+    pub exclusive_asked: Option<String>,
 }
 
 impl Default for Versions {
@@ -81,6 +83,7 @@ impl Default for Versions {
             block_over_all: None,
             libraries_walked: None,
             views_over_all: None,
+            exclusive_asked: None,
         }
     }
 }
@@ -138,6 +141,13 @@ impl crate::KeptCheck {
     /// check's answer.
     pub fn views_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().views_over_all
+    }
+
+    /// What the check of exclusive access asked again in that reload of functions that don't reach an edited one:
+    /// what functions replace, and the closures that may be called again while they run. `None`: the reload didn't
+    /// go by the kept answers.
+    pub fn exclusive_asked_again(&self) -> Option<String> {
+        self.versions.borrow().exclusive_asked.clone()
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes
