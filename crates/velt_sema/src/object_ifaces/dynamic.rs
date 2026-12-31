@@ -13,6 +13,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
     // A target written with type parameters is each one it becomes at the sites instantiating
     // its definition (`view<number>` converts to `Box<number>`), as lowering converts there.
     let generic = std::mem::take(&mut cx.object_impls.generic_targets);
+    cx.note_generic_sources(!(generic.is_empty() && cx.object_impls.targets.is_empty()));
     // The bodies of a unit convert the objects of the programs too, which aren't known yet: each
     // program makes the implementations for its own, from the targets the unit keeps.
     let for_programs = (cx.makes_unit()).then(|| generic.clone());
